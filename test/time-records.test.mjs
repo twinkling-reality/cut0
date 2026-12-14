@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Q, seconds, rateOf, RATES, nearestFrame, onGrid, timecodeSeconds, tv, readTv, conformName, formatRateName } from '../src/time.mjs';
-import { parseSubject, toRange, validateClaim, validateVerdict, validateOwnerWords, checkHold, mergeHolds, readTime, RESERVED_KINDS, RESERVED_SHAPES, STEP_REQUIRED } from '../src/records.mjs';
+import { parseSubject, toRange, validateClaim, validateVerdict, validateOwnerWords, checkHold, mergeHolds, readTime } from '../src/records.mjs';
 
 const video = { id: 'a0123456789abcdef', type: 'video', rate: '30000/1001', duration: 10.01, sound: { rate: 48000 } };
 const audio = { id: 'afedcba9876543210', type: 'audio', duration: 5, sound: { rate: 48000 } };
@@ -93,15 +93,3 @@ test('verdicts, owner words, holds', () => {
   assert.equal(mergeHolds(null, null), null);
 });
 
-test('reserved kinds have a fixed shape; decision options are records with a choice key', () => {
-  assert.deepEqual(RESERVED_KINDS, ['branch', 'decision', 'concept', 'concept_link', 'step', 'action', 'guide', 'practice']);
-  assert.deepEqual(Object.keys(STEP_REQUIRED), ['why', 'check']);
-  assert.match(RESERVED_SHAPES.step.why, /required/);
-  for (const k of ['run', 'seq', 'time', 'source', 'actor', 'app_version', 'tool', 'summary', 'target', 'value', 'result', 'evidence']) assert.ok(k in RESERVED_SHAPES.action, k);
-  for (const k of ['panel', 'control', 'value', 'at', 'do', 'check', 'who', 'predict']) assert.match(RESERVED_SHAPES.guide.subgoals, new RegExp(k), k);
-  assert.ok('fade' in RESERVED_SHAPES.practice && 'state' in RESERVED_SHAPES.practice);
-  for (const k of ['choice', 'id', 'label', 'recommended', 'song']) assert.ok(k in RESERVED_SHAPES.option, k);
-  assert.match(RESERVED_SHAPES.option.song, /song_in/);
-  assert.match(RESERVED_SHAPES.option.song, /film_in/);
-  assert.ok(Object.isFrozen(RESERVED_SHAPES));
-});

@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { tmpDir, rng } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor, VIEW_TABLES } from '../src/store.mjs';
-import { RESERVED_KINDS } from '../src/records.mjs';
 
 const lane = agentActor('lane-a', { tool: 'test-model', version: '1' });
 const other = agentActor('lane-b');
@@ -77,7 +76,10 @@ test('events are append-only and the database refuses what only the owner may wr
   assert.throws(() => raw(s, { kind: 'observation', type: 'extractor', actor: 'cut0.x', payload: { name: 'x' } }), /extractor run/);
   assert.throws(() => raw(s, { kind: 'claim', actor: 'cut0.fake' }), /cut0 names/);
   assert.throws(() => raw(s, { kind: 'run', type: 'extractor', actor: 'probe' }), /cut0 names/);
-  for (const kind of RESERVED_KINDS) assert.throws(() => raw(s, { kind }), /may not write/, `reserved kind ${kind}`);
+  for (const kind of ['precedent', 'practice']) assert.throws(() => raw(s, { kind, payload: { scope: 'item' } }), /owner's, or relayed/, kind);
+  assert.throws(() => raw(s, { kind: 'precedent', actor: 'relayed', payload: { scope: 'rule', words_kind: 'paraphrase' } }), /verbatim/);
+  for (const kind of ['decision', 'branch', 'step', 'guide']) assert.throws(() => raw(s, { kind, type: 'extractor', actor: 'cut0.x' }), /may not write/, kind);
+  assert.throws(() => raw(s, { kind: 'no-such-kind' }), /may not write/);
   assert.throws(() => agentActor('owner'), (e) => e.name === 'Refusal');
   assert.throws(() => agentActor('cut0.probe'), (e) => e.name === 'Refusal');
   s.close();

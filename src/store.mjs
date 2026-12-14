@@ -17,12 +17,14 @@ import {
   SCHEMA_VERSION, validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
   mergeHolds, round6,
 } from './records.mjs';
+import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
 
 export const VERSION = '0.1.0';
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold'];
-const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words'];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', ...GRAPH_KINDS.owner];
+const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
-const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export'];
+const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon];
+const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
 export const extractorActor = (name, tool, version) => ({ actor: `cut0.${name}`, type: 'extractor', tool, version });
@@ -72,8 +74,8 @@ CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
   BEGIN SELECT RAISE(ABORT, 'answers and owner words are the owner''s, or relayed'); END;
 CREATE TRIGGER IF NOT EXISTS events_relayed BEFORE INSERT ON events
-  WHEN NEW.actor = 'relayed' AND (NEW.actor_type <> 'agent' OR NEW.kind NOT IN ('answer', 'owner_words'))
-  BEGIN SELECT RAISE(ABORT, 'relayed events are answers and owner words only'); END;
+  WHEN NEW.actor = 'relayed' AND (NEW.actor_type <> 'agent' OR NEW.kind NOT IN (${sqlList(RELAYED_KINDS)}))
+  BEGIN SELECT RAISE(ABORT, 'relayed events are the owner''s words: answers, owner words, precedents and practice'); END;
 CREATE TRIGGER IF NOT EXISTS events_release BEFORE INSERT ON events
   WHEN NEW.kind = 'hold' AND json_extract(NEW.payload, '$.release') = 1 AND NEW.actor_type <> 'owner'
   BEGIN SELECT RAISE(ABORT, 'only the owner releases a hold'); END;
@@ -84,7 +86,7 @@ CREATE TRIGGER IF NOT EXISTS events_daemon_names BEFORE INSERT ON events
   WHEN (NEW.actor_type IN ('extractor', 'daemon') AND NEW.actor NOT LIKE 'cut0.%')
     OR (NEW.actor_type = 'agent' AND NEW.actor LIKE 'cut0%')
   BEGIN SELECT RAISE(ABORT, 'cut0 names are the daemon''s own'); END;
-`;
+${GRAPH_TRIGGERS}`;
 
 const VIEWS = `
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, title TEXT NOT NULL);
@@ -124,7 +126,7 @@ CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL,
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
-`;
+${GRAPH_VIEWS}`;
 
 const JOBS = `
 CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, project TEXT, ref TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, after TEXT NOT NULL,
@@ -133,7 +135,7 @@ CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, project TEXT, ref TEXT,
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
 `;
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search'];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 const requestMeta = (r = {}) => ({ sec_fetch_site: r.sec_fetch_site ?? null, sec_fetch_mode: r.sec_fetch_mode ?? null, user_agent: r.user_agent ?? null });
@@ -164,6 +166,7 @@ export function openStore(file) {
   db.exec('PRAGMA synchronous = FULL');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
+  syncTriggers(db);
   db.exec(VIEWS);
   db.exec(JOBS);
 
@@ -190,8 +193,12 @@ export function openStore(file) {
   };
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
+  // One write transaction. Inside another, it joins the outer one, so several writes commit or fail together.
+  let depth = 0;
   function tx(fn) {
+    if (depth) return fn();
     db.exec('BEGIN IMMEDIATE');
+    depth++;
     try {
       const out = fn();
       db.exec('COMMIT');
@@ -200,6 +207,8 @@ export function openStore(file) {
       db.exec('ROLLBACK');
       head = q.head.get() ?? { id: 0, hash: ZERO };
       throw e;
+    } finally {
+      depth--;
     }
   }
 
@@ -335,6 +344,7 @@ export function openStore(file) {
         if (Number.isInteger(p.cursor)) db.prepare('UPDATE lanes SET cursor = ? WHERE name = ?').run(p.cursor, ev.actor);
         break;
       default:
+        applyGraph({ db, index }, ev, p);
         break;
     }
   }
@@ -854,7 +864,8 @@ export function openStore(file) {
       const match = terms.slice(0, 12).map((t, i, a) => `"${t}"${i === a.length - 1 && t.length >= 3 ? '*' : ''}`).join(' ');
       const where = ['search MATCH ?'];
       const args = [match];
-      if (project) { where.push('project = ?'); args.push(project); }
+      // Records of no project (concepts) are found from every project.
+      if (project) { where.push("(project = ? OR project = '')"); args.push(project); }
       if (types?.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
       where.push(`class IN (${classes.map(() => '?').join(', ')})`);
       args.push(...classes);
@@ -939,9 +950,36 @@ export function openStore(file) {
     },
     events(after = 0, limit = 1000) { return db.prepare('SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?').all(after, limit); },
 
+    // Run several writes as one: all of them land, or none.
+    atomic(fn) { return tx(fn); },
     close() { db.close(); },
   };
+  Object.assign(store, graphStore({
+    db, tx, append, needProject,
+    assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
+    getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
+    getClaim: (id) => claimOut(q.claim.get(id)),
+  }));
   return store;
+}
+
+// Create each trigger of this version, and replace any older one of the same name whose text differs.
+function syncTriggers(db) {
+  const want = [...SCHEMA.matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)([\s\S]*?END;)/g)].map(([, name, rest]) => ({ name, sql: `CREATE TRIGGER ${name}${rest}` }));
+  const have = new Map(db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").all().map((r) => [r.name, r.sql]));
+  const stale = want.filter((t) => have.has(t.name) && have.get(t.name) !== t.sql.replace(/;$/, ''));
+  if (!stale.length) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const t of stale) {
+      db.exec(`DROP TRIGGER ${t.name}`);
+      db.exec(t.sql);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }
 
 // "1001/30000" as a number.

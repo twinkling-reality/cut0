@@ -14,32 +14,7 @@ export const CLASSES = ['N', 'P', 'D'];
 export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
 export const BASES = ['measured', 'judged'];
 export const SETTINGS = { 'share.speech': 'boolean' };
-// Record kinds named for later and not built yet; the store refuses them today.
-export const RESERVED_KINDS = ['branch', 'decision', 'concept', 'concept_link', 'step', 'action', 'guide', 'practice'];
-// The shapes those kinds will take, fixed now so what is written later fits. A decision asks one
-// question under a stable choice key; each option is a record of its own, not prose in a plan.
-// Only an owner verdict picks an option.
-export const RESERVED_SHAPES = Object.freeze({
-  decision: { choice: 'stable key for the question across versions, e.g. "opening.song"', question: 'text', options: 'option ids, in order', branch: 'branch version id or null' },
-  option: {
-    choice: 'the decision\'s choice key', id: 'option id, unique within the choice', label: 'short text', recommended: 'true on at most one option of a choice',
-    media: 'range URIs that show it', song: '{ asset: song asset id, song_in: seconds in the song, film_in: seconds in the film } for music',
-  },
-  branch: { id: 'branch version id', parent: 'branch it forks from, or null', label: 'short text' },
-  concept: { id: 'concept id', label: 'short text' },
-  concept_link: { from: 'concept or record id', to: 'concept or record id', relation: 'dotted lowercase name' },
-  // Logs keep what was done but not why: a step says why and how to check it when it is taken.
-  step: { do: 'what was done, in the tool\'s own words', why: 'required: what it is for, written when the step is taken', check: 'required: how to see it worked', decision: 'decision id or null' },
-  action: {
-    run: 'run id', seq: 'order within the run', time: 'when', source: 'where it was recorded', actor: 'who acted', app_version: 'editor and version',
-    tool: 'tool used', summary: 'one line', target: 'what it acted on', value: 'the value set', result: 'what happened', evidence: 'ids it rests on',
-  },
-  guide: {
-    goal: 'what the guide gets done', why: 'why it matters',
-    subgoals: '[{ label, predict: what you should see, why, steps: [{ panel, control, value, at, do, check, who }] }]',
-  },
-  practice: { step: 'guide step id', state: 'the owner\'s state on the step', fade: 'how much help is still shown, from full to none' },
-});
+// Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
 export const STEP_REQUIRED = Object.freeze({
   why: 'add why: what this step is for, in one line, written when you take it (a log keeps what was done, never why).',
