@@ -1,0 +1,94 @@
+// The local extractors: loudness and motion with ffmpeg, sound events, speech and Vision with
+// Apple's frameworks through one Swift tool built from source. Speech runs only with
+// CUT0_TEST_SPEECH=1, since it uses the Mac's speech model and the `say` voice.
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { tmpDir, makeMedia, BIN_DIR } from './helpers.mjs';
+import { createExtractor, heldFrames } from '../src/extract.mjs';
+import { speechSpans, moments, topLabels } from '../src/ingest.mjs';
+
+let dir;
+let media;
+let ex;
+before(async () => {
+  dir = tmpDir('extract');
+  media = await makeMedia(path.join(dir, 'in'), ['tone.wav', 'held.mp4', 'clip30.mp4', 'still.jpg']);
+  ex = createExtractor({ binDir: BIN_DIR, workDir: path.join(dir, 'work') });
+});
+
+test('the Swift tool builds from source and names its version and the OS', { timeout: 300000 }, async () => {
+  const v = await ex.info();
+  assert.match(v.ffmpeg, /^\d+\.\d+/);
+  assert.equal(v.extract, 'cut0-extract 1');
+  assert.match(v.os, /\d+\.\d+/);
+  assert.equal(typeof v.speech_available, 'boolean');
+});
+
+test('loudness of a -20 dBFS 997 Hz tone: -23 LUFS integrated, flat momentary curve', async () => {
+  const out = await ex.loudness(media['tone.wav'], { duration: 10, key: 'tone' });
+  assert.ok(Math.abs(out.integrated - -23) <= 0.2, `ebur128 ${out.integrated}`);
+  assert.ok(Math.abs(out.integrated_blocks - -23.01) <= 0.2, `blocks ${out.integrated_blocks}`);
+  assert.ok(out.lra <= 0.5, `lra ${out.lra}`);
+  assert.equal(out.momentary.step, 0.05);
+  assert.ok(out.momentary.values.length >= 180, String(out.momentary.values.length));
+  const mid = out.momentary.values.slice(10, -10);
+  assert.ok(Math.max(...mid) - Math.min(...mid) < 0.1);
+});
+
+test('motion finds the one held frame in a moving test pattern', async () => {
+  const out = await ex.motion(media['held.mp4'], { duration: 4, key: 'held' });
+  assert.equal(out.ydif.length, 120);
+  assert.equal(out.held.length, 1, JSON.stringify(out.held));
+  assert.equal(out.held[0].frame, 60);
+  assert.ok(Math.abs(out.held[0].t - 2) < 0.04);
+  const clean = await ex.motion(media['clip30.mp4'], { duration: 4, key: 'clean' });
+  assert.equal(clean.held.length, 0);
+  assert.deepEqual(heldFrames([5, 5, 5, 5, 5, 0.1, 5, 5, 5, 5], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map((h) => h.frame), [5]);
+});
+
+test('sound events on a tone: windows with labels and no speech; so speech is never transcribed', async () => {
+  const wav = await ex.wav(media['tone.wav'], 'tone16');
+  const out = await ex.sound(wav);
+  assert.ok(out.windows.length >= 8, String(out.windows.length));
+  assert.ok(out.windows.every((w) => w.speech < 0.5), 'no window hears speech in a pure tone');
+  assert.deepEqual(speechSpans(out.windows), []);
+  assert.ok(topLabels(out.windows).length > 0);
+});
+
+test('Vision on a test pattern: one frame a second with labels and no people', async () => {
+  const out = await ex.vision(media['clip30.mp4'], { every: 1, size: 256 });
+  assert.ok(out.frames.length >= 3 && out.frames.length <= 5, String(out.frames.length));
+  assert.ok(out.frames.every((f) => Array.isArray(f.labels) && (f.people ?? 0) === 0));
+  const still = await ex.vision(media['still.jpg'], { size: 256 });
+  assert.equal(still.frames.length, 1);
+});
+
+test('moments: pieces of at least a second that cover the asset, cut where content changes', () => {
+  const asset = { duration: 10 };
+  const windows = Array.from({ length: 10 }, (_, i) => ({ t: i, d: 1, speech: i >= 4 && i < 7 ? 0.9 : 0, top: [[i < 5 ? 'music' : 'wind', 0.8]] }));
+  const motion = { times: Array.from({ length: 300 }, (_, k) => k / 30), values: Array.from({ length: 300 }, (_, k) => (k < 240 ? 4 : 0.1)) };
+  const out = moments(asset, { windows, motion });
+  assert.equal(out[0].t, 0);
+  assert.equal(out[out.length - 1].t_end, 10);
+  for (let i = 1; i < out.length; i++) assert.equal(out[i].t, out[i - 1].t_end);
+  assert.ok(out.every((m) => m.t_end - m.t >= 1));
+  const why = out.flatMap((m) => m.why);
+  assert.ok(why.includes('speech starts') && why.includes('speech ends'), why.join());
+  assert.ok(why.includes('picture goes still'), why.join());
+  assert.ok(why.some((w) => w.startsWith('sound: wind')), why.join());
+});
+
+test('speech: transcribed with word times, only where speech was heard', { skip: process.env.CUT0_TEST_SPEECH === '1' ? false : 'set CUT0_TEST_SPEECH=1 to run the Mac speech model', timeout: 300000 }, async () => {
+  const aiff = path.join(dir, 'say.aiff');
+  execFileSync('say', ['-o', aiff, 'The quick brown fox jumps over the lazy dog.']);
+  const wav = await ex.wav(aiff, 'say16');
+  const heard = await ex.sound(wav);
+  const spans = speechSpans(heard.windows);
+  assert.ok(spans.length >= 1);
+  const out = await ex.speech([{ file: wav, offset: 0 }], { locale: 'en-US' });
+  const text = out.files.flatMap((f) => f.segments.map((s) => s.text)).join(' ');
+  assert.match(text.toLowerCase(), /quick brown fox/);
+  assert.ok(out.files[0].segments[0].words.length >= 5);
+});

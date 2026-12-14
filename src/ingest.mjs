@@ -1,0 +1,505 @@
+// Ingest: point at a folder, then background jobs, one at a time, niced, paused while the Mac is
+// busy: probe every media file (scan), make a proxy and poster (proxy), measure loudness and
+// motion (ffmpeg), hear sound events (SoundAnalysis), transcribe speech only where speech was
+// heard (SpeechTranscriber), look at one frame a second (Vision), cut each asset into moments where
+// its content changes (segment), and hash the whole file (hash). Each extractor run is registered;
+// what it measured goes in as observations of that run.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, SAFE_INPUT, holdTag } from './media.mjs';
+import { extractorActor, VERSION } from './store.mjs';
+import { toRange, round6 } from './records.mjs';
+
+const SKIP_DIRS = /\.(fcpbundle|photoslibrary|app|bundle|lrlibrary|cocatalog|imovielibrary|tvlibrary)$/i;
+const SPEECH_GATE = 0.5; // SoundAnalysis speech confidence from which a window counts as speech
+const SPEECH_PAD = 0.3;
+const SEGMENT = { min: 1, loudness_jump: 8, moving: 2.0, still: 0.5 };
+const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation opens directly
+
+export const mediaType = (file) => {
+  const ext = path.extname(file).toLowerCase();
+  if (VIDEO_EXT.has(ext)) return 'video';
+  if (STILL_EXT.has(ext)) return 'image';
+  if (AUDIO_EXT.has(ext)) return 'audio';
+  return null;
+};
+
+// Media files under a folder: not hidden, not inside app or library bundles, never through a link.
+export async function listMedia(folder) {
+  const out = [];
+  const walk = async (dir) => {
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!SKIP_DIRS.test(e.name)) await walk(p); } else if (e.isFile() && mediaType(p)) out.push(p);
+    }
+  };
+  await walk(folder);
+  return out;
+}
+
+export function createIngest({ store, extractor, dataDir, log = () => {}, loadLimit = 20, pollMs = 5000 }) {
+  const dirs = {
+    proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
+  };
+  let running = false;
+  let stopping = false;
+  let wake = null;
+  let current = null;
+  const waiters = [];
+  const paused = { now: false, load: 0 };
+
+  const actor = async (name, tool) => {
+    const v = await extractor.info();
+    const isApple = ['sound', 'speech', 'vision'].includes(name);
+    return extractorActor(name, tool, isApple ? `${v.extract}; macOS ${v.os}` : name === 'segment' ? VERSION : `ffmpeg ${v.ffmpeg}`);
+  };
+  const progress = (job) => {
+    let last = 0;
+    return (p, note) => {
+      const now = Date.now();
+      if (now - last < 250 && p < 1) return;
+      last = now;
+      store.jobProgress(job.id, p, note);
+    };
+  };
+  const servedRoots = (project) => [...store.folders(project).map((f) => f.path), path.join(dataDir, 'store')];
+
+  // ---------- jobs ----------
+
+  async function scan(job) {
+    const { folder, reference } = job.data;
+    const files = await listMedia(folder);
+    const report = progress(job);
+    const probe = await actor('probe', 'ffprobe');
+    let added = 0;
+    let failed = 0;
+    for (const [i, file] of files.entries()) {
+      report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`);
+      try {
+        const real = await fsp.realpath(file);
+        const { id } = await contentId(real);
+        const known = store.assetPaths(id, job.project).some((p) => p.path === real);
+        if (known) continue;
+        const info = await inspect(real, 'path', { id });
+        const { asset, added: isNew } = store.recordAsset(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
+        if (isNew) { added++; queueAsset(job.project, asset, job.id); }
+      } catch (e) {
+        failed++;
+        log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
+      }
+    }
+    return { note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}`, data: { files: files.length, added, failed } };
+  }
+
+  function queueAsset(project, asset, after) {
+    const ref = asset.id;
+    const proxy = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
+    const ids = [proxy.id];
+    const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound);
+    let sound = null;
+    if (audio) {
+      ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [after] }).id);
+      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [after] });
+      ids.push(sound.id);
+      ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
+    }
+    if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
+    if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxy.id] }).id);
+    let seg = null;
+    if (asset.type !== 'image') seg = store.enqueueJob({ project, ref, kind: 'segment', after: ids });
+    store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
+  }
+
+  const sourceOf = (project, id) => store.assetPaths(id, project)[0]?.path ?? store.assetPaths(id)[0]?.path;
+
+  async function proxy(job) {
+    const asset = store.getAsset(job.ref);
+    const file = sourceOf(job.project, asset.id);
+    const hold = store.holdOf(asset.id, file);
+    const m = withHold({ ...asset, path: file, hash: asset.id, hold: hold ?? undefined, reasons: asset.reasons ?? [], proxy: !!asset.proxy, plan: asset.plan });
+    const env = await actor('proxy', 'ffmpeg');
+    if (hold === true) {
+      store.assetMedia(env, asset.id, { status: 'held', poster_status: 'held' });
+      return { note: 'held: no proxy or poster is made' };
+    }
+    let serve = file;
+    let note = null;
+    let tag = null;
+    if (m.proxy) {
+      const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+      serve = made.out;
+      note = made.note;
+      tag = made.held_tag ?? null;
+    }
+    const update = { status: 'ready', serve, proxy: !!m.proxy, reasons: m.reasons, note, held_tag: tag, poster_status: 'none' };
+    if (asset.type !== 'audio') {
+      try {
+        const p = await makePoster({ ...m, hold: hold ?? undefined }, serve, { posterDir: dirs.posters });
+        Object.assign(update, { poster: p.out, poster_at: p.at, poster_status: 'ready' });
+      } catch (e) {
+        Object.assign(update, { poster_status: 'failed', poster_error: e.message.split('\n')[0] });
+      }
+    }
+    store.assetMedia(env, asset.id, update);
+    return { note: m.proxy ? `proxy made (${m.reasons.join(', ')})` : 'plays as it is' };
+  }
+
+  async function loudness(job) {
+    const asset = store.getAsset(job.ref);
+    const file = sourceOf(job.project, asset.id);
+    const out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job) });
+    const env = await actor('loudness', 'ffmpeg ebur128 and BS.1770 K-weighted 50 ms blocks');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { block_s: 0.05, window_s: 0.4, ebur128: 'peak=true' } });
+    store.observe(run, [
+      { name: 'loudness.summary', value: { integrated: out.integrated, lra: out.lra, true_peak: out.true_peak, integrated_blocks: out.integrated_blocks, unit: 'LUFS' }, text: 'loudness integrated' },
+      { name: 'loudness.momentary', value: { ...out.momentary, unit: 'LUFS' } },
+    ]);
+    return { note: `integrated ${out.integrated ?? 'silent'} LUFS` };
+  }
+
+  async function motion(job) {
+    const asset = store.getAsset(job.ref);
+    const file = sourceOf(job.project, asset.id);
+    const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job) });
+    const env = await actor('motion', 'ffmpeg signalstats YDIF');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { scale: 320, deinterlace: asset.plan?.interlaced ? 'bwdif send_field' : null, held_rule: 'under 15% of the median of 4 frames each side, median 1.0 or more, alone within 2 frames' } });
+    const sorted = [...out.ydif].slice(1).sort((a, b) => a - b);
+    const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+    store.observe(run, [
+      { name: 'motion.ydif', value: { times: out.times, values: out.ydif, unit: 'mean luma change from the frame before, 8-bit' } },
+      { name: 'motion.held', value: { count: out.held.length, frames: out.held }, text: out.held.length ? `held frame stutter ${out.held.length}` : '' },
+      { name: 'motion.summary', value: { frames: out.ydif.length, median } },
+    ]);
+    return { note: `${out.ydif.length} frames, ${out.held.length} held` };
+  }
+
+  async function sound(job) {
+    const asset = store.getAsset(job.ref);
+    const file = sourceOf(job.project, asset.id);
+    const wav = await extractor.wav(file, `${asset.id}-16k`);
+    const out = await extractor.sound(wav);
+    const env = await actor('sound', 'SoundAnalysis');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { classifier: out.classifier, window_s: 1, overlap: 0.5, floor: 0.3 } });
+    const spans = speechSpans(out.windows);
+    const labels = topLabels(out.windows);
+    store.observe(run, [
+      { name: 'sound.windows', value: { windows: out.windows } },
+      { name: 'sound.labels', value: { labels }, text: labels.map((l) => l[0].replace(/_/g, ' ')).join(' ') },
+      { name: 'sound.speech', value: { spans, seconds: round6(spans.reduce((a, [s, e]) => a + e - s, 0)), gate: SPEECH_GATE }, text: spans.length ? 'speech heard' : '' },
+    ]);
+    return { note: `${out.windows.length} windows; speech in ${spans.length} spans` };
+  }
+
+  async function speech(job) {
+    const asset = store.getAsset(job.ref);
+    const [gate] = store.listObservations({ project: job.project, asset: asset.id, name: 'sound.speech', full: true });
+    const spans = gate?.value?.spans ?? [];
+    if (!gate) return { status: 'skipped', note: 'no sound analysis to gate on' };
+    if (!spans.length) return { status: 'skipped', note: 'no speech heard by SoundAnalysis: not transcribed' };
+    const v = await extractor.info();
+    if (!v.speech_available) return { status: 'skipped', note: 'SpeechTranscriber is not available on this Mac' };
+    const file = sourceOf(job.project, asset.id);
+    const wav = await extractor.wav(file, `${asset.id}-16k`);
+    const pieces = [];
+    for (const [i, [s, e]] of spans.entries()) {
+      const start = Math.max(0, s - SPEECH_PAD);
+      const end = Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD);
+      const piece = path.join(dirs.work, `${asset.id}-speech-${i}.wav`);
+      await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', wav, '-ss', String(start), '-t', String(end - start), '-c:a', 'pcm_s16le', piece]);
+      pieces.push({ file: piece, offset: round6(start) });
+    }
+    let out;
+    try {
+      out = await extractor.speech(pieces, { onProgress: progress(job) });
+    } catch (e) {
+      if (e.code === 3) return { status: 'skipped', note: `no speech model installed (${e.message}); cut0 never installs one` };
+      throw e;
+    } finally {
+      for (const p of pieces) await fsp.rm(p.file, { force: true });
+    }
+    const env = await actor('speech', 'SpeechTranscriber');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, gate: SPEECH_GATE, pad_s: SPEECH_PAD, pieces: pieces.length } });
+    const hold = store.holdOf(asset.id, file);
+    const items = [];
+    for (const f of out.files) {
+      for (const seg of f.segments ?? []) {
+        let about;
+        try {
+          const r = toRange(asset, seg.t, Math.max(seg.t_end, seg.t + 0.05));
+          about = { asset: asset.id, in: r.in.toString(), out: r.out.toString() };
+        } catch { continue; }
+        // Words the owner held stay on the Mac (class N); other transcript lines are P: shared only if the owner says so.
+        const held = hold === true || (Array.isArray(hold) && hold.some(([a, b]) => seg.t < b && seg.t_end > a));
+        items.push({ name: 'speech.text', about, value: { text: seg.text, words: seg.words, locale: out.locale }, text: seg.text, class: held ? 'N' : 'P', derived: [gate.id] });
+      }
+    }
+    if (items.length) store.observe(run, items);
+    return { note: `${items.length} lines (${out.locale}) from ${pieces.length} speech pieces` };
+  }
+
+  async function vision(job) {
+    const asset = store.getAsset(job.ref);
+    const src = sourceOf(job.project, asset.id);
+    const served = asset.media?.serve;
+    const file = asset.type === 'image' || AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
+    const out = await extractor.vision(file, { every: 1, size: 512, onProgress: progress(job) });
+    const env = await actor('vision', 'Vision');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 512, label_floor: 0.3, read: file === src ? 'source' : 'proxy' } });
+    const frames = out.frames;
+    const labels = topLabels(frames.map((f) => ({ top: f.labels ?? [], d: 1 })));
+    const people = frames.map((f) => f.people ?? 0);
+    const items = [
+      { name: 'vision.frames', value: { frames: frames.map(({ t, labels: l, people: p, faces, aesthetics, utility, change, moves, grow }) => ({ t, labels: l, people: p, faces, aesthetics, utility, change, moves, grow })) } },
+      { name: 'vision.labels', value: { labels }, text: labels.map((l) => l[0].replace(/_/g, ' ')).join(' ') },
+      { name: 'vision.people', value: { max: Math.max(0, ...people), frames_with_people: people.filter((p) => p > 0).length, frames: people.length }, text: Math.max(0, ...people) > 0 ? 'people' : '' },
+    ];
+    store.observe(run, items);
+    return { note: `${frames.length} frames, ${out.ms_per_frame ?? '?'} ms a frame` };
+  }
+
+  async function segment(job) {
+    const asset = store.getAsset(job.ref);
+    const get = (name) => store.listObservations({ project: job.project, asset: asset.id, name, full: true })[0] ?? null;
+    const used = { sound: get('sound.windows'), loud: get('loudness.momentary'), motion: get('motion.ydif') };
+    const speechLines = store.listObservations({ project: job.project, asset: asset.id, name: 'speech.text' });
+    const pieces = moments(asset, {
+      windows: used.sound?.value.windows ?? [], momentary: used.loud?.value ?? null, motion: used.motion?.value ?? null,
+      speech: speechLines.map((o) => [o.about.in_s, o.about.out_s]),
+    });
+    if (!pieces.length) return { status: 'skipped', note: 'nothing to segment' };
+    const env = await actor('segment', 'cut0 moments');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: SEGMENT });
+    const derived = [used.sound?.id, used.loud?.id, used.motion?.id].filter(Boolean);
+    const items = [];
+    for (const p of pieces) {
+      let r;
+      try { r = toRange(asset, p.t, p.t_end); } catch { continue; }
+      items.push({
+        name: 'segment.moment', about: { asset: asset.id, in: r.in.toString(), out: r.out.toString() }, derived,
+        value: { why: p.why, speech: p.speech, loudness: p.loudness, motion: p.motion, sound: p.sound },
+        text: [...p.why, p.sound?.replace(/_/g, ' '), p.speech > 0.5 ? 'speech' : ''].filter(Boolean).join(' '),
+      });
+    }
+    store.observe(run, items);
+    return { note: `${items.length} moments` };
+  }
+
+  async function hash(job) {
+    const asset = store.getAsset(job.ref);
+    if (asset.full_hash) return { status: 'skipped', note: 'already hashed' };
+    const sha = await fullHash(sourceOf(job.project, asset.id));
+    store.assetHash(await actor('hash', 'sha256'), asset.id, sha);
+    return { note: 'hashed' };
+  }
+
+  // A post's media item: its proxy and poster, made with the hold on its file as it is now.
+  async function postMedia(job) {
+    const post = store.getPost(job.ref);
+    const m = post?.media.find((x) => x.n === job.data.n);
+    if (!m) return { status: 'skipped', note: 'the post or its media is gone' };
+    const hold = store.holdOf(m.asset, m.source ?? m.path);
+    if (hold === true) {
+      store.postMediaUpdate(post.id, m.n, { status: 'held', poster_status: 'held' });
+      return { note: 'held' };
+    }
+    const item = withHold({ ...m, hash: m.asset, hold: hold ?? undefined });
+    const update = {};
+    let served = m.path;
+    try {
+      if (item.proxy) {
+        const made = await makeProxy(item, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        served = made.out;
+        Object.assign(update, { serve: served, status: 'ready', note: made.note, held_tag: made.held_tag ?? null });
+      } else Object.assign(update, { serve: m.path, status: 'ready', held_tag: null });
+    } catch (e) {
+      store.postMediaUpdate(post.id, m.n, { status: 'failed', error: String(e.stderr || e.message).split('\n')[0], poster_status: 'none' });
+      throw e;
+    }
+    if (m.type !== 'audio') {
+      try {
+        const p = await makePoster(item, served, { posterDir: dirs.posters });
+        Object.assign(update, { poster: p.out, poster_at: p.at, poster_status: 'ready' });
+      } catch (e) {
+        Object.assign(update, { poster_status: 'failed', poster_error: e.message.split('\n')[0] });
+      }
+    } else update.poster_status = 'none';
+    store.postMediaUpdate(post.id, m.n, update);
+    return { note: item.proxy ? 'proxy made' : 'plays as it is' };
+  }
+
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, 'post-media': postMedia };
+
+  // ---------- the worker loop ----------
+
+  async function loop() {
+    running = true;
+    while (!stopping) {
+      const load = os.loadavg()[0];
+      if (load > loadLimit) {
+        paused.now = true;
+        paused.load = load;
+        await sleep(pollMs);
+        continue;
+      }
+      paused.now = false;
+      const job = store.nextJob();
+      if (!job) {
+        for (const w of waiters.splice(0)) w();
+        await new Promise((r) => { wake = r; setTimeout(r, pollMs); });
+        wake = null;
+        continue;
+      }
+      current = store.startJob(job.id);
+      const t0 = Date.now();
+      try {
+        const out = (await KINDS[job.kind](current)) ?? {};
+        store.finishJob(job.id, out.status ?? 'done', { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000) } });
+      } catch (e) {
+        log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
+        store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000) } });
+      }
+      current = null;
+    }
+    running = false;
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  return {
+    dirs,
+    paused,
+    start() {
+      fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
+      const n = store.requeueRunning();
+      if (n) log(`requeued ${n} jobs that were running when the daemon stopped`);
+      if (!running) loop();
+    },
+    kick() { wake?.(); },
+    // Resolves when no job is queued or running.
+    idle() {
+      if (!store.nextJob() && !current && !store.listJobs({ status: 'queued', limit: 1 }).length) return Promise.resolve();
+      return new Promise((r) => { waiters.push(r); wake?.(); });
+    },
+    async stop() {
+      stopping = true;
+      wake?.();
+      while (running) await sleep(20);
+    },
+    // Start (or restart) ingest of one folder of a project.
+    folder(project, folder, { reference = false } = {}) {
+      const job = store.enqueueJob({ project, ref: folder, kind: 'scan', data: { folder, reference } });
+      wake?.();
+      return job;
+    },
+    queuePostMedia(post) {
+      for (const m of post.media) {
+        if (m.status === 'pending' || m.poster_status === 'pending') store.enqueueJob({ project: post.project, ref: post.id, kind: 'post-media', data: { n: m.n } });
+      }
+      wake?.();
+    },
+    remake(kind, project, ref, data = {}) {
+      store.enqueueJob({ project, ref, kind, data });
+      wake?.();
+    },
+    servedRoots,
+  };
+}
+
+// What of a probe is kept on the asset (class D): no path, no file name.
+export function probeOf(info) {
+  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'transfer', 'color',
+    'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
+  return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
+}
+
+// Spans of speech from SoundAnalysis windows: windows at or over the gate, joined when under a second apart.
+export function speechSpans(windows) {
+  const spans = [];
+  for (const w of windows) {
+    if ((w.speech ?? 0) < SPEECH_GATE) continue;
+    const s = w.t;
+    const e = w.t + (w.d ?? 1);
+    const last = spans[spans.length - 1];
+    if (last && s - last[1] < 1) last[1] = Math.max(last[1], e);
+    else spans.push([s, e]);
+  }
+  return spans.map(([s, e]) => [round6(s), round6(e)]);
+}
+
+// The labels heard or seen most, by summed confidence: [[label, share], ...].
+export function topLabels(windows, n = 8) {
+  const sum = new Map();
+  let total = 0;
+  for (const w of windows) {
+    for (const [label, c] of w.top ?? []) {
+      sum.set(label, (sum.get(label) ?? 0) + c * (w.d ?? 1));
+      total += c * (w.d ?? 1);
+    }
+  }
+  return [...sum].sort((a, b) => b[1] - a[1]).slice(0, n).map(([l, v]) => [l, Math.round((v / (total || 1)) * 1000) / 1000]);
+}
+
+// Moments: the asset cut where its content changes, second by second: speech starts or ends, the
+// sound heard changes and stays changed, loudness jumps by 8 LU or more, or the picture goes from
+// still to moving or back. Pieces are at least a second long and cover the whole asset.
+export function moments(asset, { windows = [], momentary = null, motion = null, speech = [] }) {
+  const D = asset.duration ?? 0;
+  const n = Math.floor(D);
+  if (n < 1) return D > 0 ? [{ t: 0, t_end: D, why: ['start'], speech: 0, loudness: null, motion: null, sound: null }] : [];
+  const sec = Array.from({ length: n }, () => ({ speech: false, label: null, loud: [], motion: [] }));
+  for (const w of windows) {
+    const i = Math.floor(w.t + 0.5 * (w.d ?? 1));
+    if (i >= 0 && i < n) {
+      if ((w.speech ?? 0) >= SPEECH_GATE) sec[i].speech = true;
+      if (!sec[i].label && w.top?.[0]) sec[i].label = w.top[0][0];
+    }
+  }
+  for (const [s, e] of speech) for (let i = Math.floor(s); i < Math.min(n, Math.ceil(e)); i++) if (i >= 0) sec[i].speech = true;
+  if (momentary) {
+    momentary.values.forEach((v, k) => {
+      const i = Math.floor(momentary.t0 + k * momentary.step - 0.2);
+      if (i >= 0 && i < n && v > -120) sec[i].loud.push(v);
+    });
+  }
+  if (motion) motion.values.forEach((v, k) => { const i = Math.floor(motion.times[k] ?? 0); if (k > 0 && i >= 0 && i < n) sec[i].motion.push(v); });
+  const energyMean = (a) => (a.length ? 10 * Math.log10(a.reduce((s, v) => s + 10 ** (v / 10), 0) / a.length) : null);
+  const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
+  const loud = sec.map((s) => energyMean(s.loud));
+  const mot = sec.map((s) => mean(s.motion));
+  const state = mot.map((m) => (m === null ? null : m >= SEGMENT.moving ? 'moving' : m < SEGMENT.still ? 'still' : null));
+  const why = new Map();
+  const add = (i, w) => { if (i > 0 && i < n) why.set(i, [...(why.get(i) ?? []), w]); };
+  let lastState = state[0];
+  for (let i = 1; i < n; i++) {
+    if (sec[i].speech !== sec[i - 1].speech) add(i, sec[i].speech ? 'speech starts' : 'speech ends');
+    if (sec[i].label && sec[i].label !== sec[i - 1].label && sec[i + 1]?.label === sec[i].label) add(i, `sound: ${sec[i].label.replace(/_/g, ' ')}`);
+    if (loud[i] !== null && loud[i - 1] !== null && Math.abs(loud[i] - loud[i - 1]) >= SEGMENT.loudness_jump) add(i, loud[i] > loud[i - 1] ? 'louder' : 'quieter');
+    if (state[i] && lastState && state[i] !== lastState) add(i, state[i] === 'moving' ? 'picture starts moving' : 'picture goes still');
+    if (state[i]) lastState = state[i];
+  }
+  const cuts = [0, ...[...why.keys()].sort((a, b) => a - b).filter((i) => i >= SEGMENT.min), D];
+  const out = [];
+  for (let k = 0; k < cuts.length - 1; k++) {
+    const a = cuts[k];
+    const b = cuts[k + 1];
+    if (b - a < SEGMENT.min && out.length) { out[out.length - 1].t_end = b; continue; }
+    const range = sec.slice(Math.floor(a), Math.ceil(b));
+    const labels = range.map((s) => s.label).filter(Boolean);
+    const common = labels.length ? [...labels.reduce((m, l) => m.set(l, (m.get(l) ?? 0) + 1), new Map())].sort((x, y) => y[1] - x[1])[0][0] : null;
+    const l = energyMean(range.flatMap((s) => s.loud));
+    const m = mean(range.flatMap((s) => s.motion));
+    out.push({
+      t: a, t_end: b, why: k === 0 ? ['start'] : why.get(a) ?? ['start'],
+      speech: range.length ? Math.round((range.filter((s) => s.speech).length / range.length) * 100) / 100 : 0,
+      loudness: l === null ? null : Math.round(l * 10) / 10, motion: m === null ? null : Math.round(m * 100) / 100, sound: common,
+    });
+  }
+  return out;
+}
+
+export { holdTag };

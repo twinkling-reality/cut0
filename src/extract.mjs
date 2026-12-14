@@ -1,0 +1,257 @@
+// MediaExtractor: the local tools that measure media. ffmpeg measures loudness and motion; a small
+// Swift tool (native/cut0-extract.swift, built on first use with swiftc) runs Apple's SoundAnalysis,
+// SpeechTranscriber and Vision. Every tool runs niced, reads only local files and reports progress.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ffmpeg, run, NICE, SAFE_INPUT, toolVersion } from './media.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
+// BS.1770 K-weighting at 48 kHz: the high shelf, then the high pass.
+const K_WEIGHT = 'biquad=b0=1.53512485958697:b1=-2.69169618940638:b2=1.19839281085285:a0=1:a1=-1.69065929318241:a2=0.73248077421585,'
+  + 'biquad=b0=1:b1=-2:b2=1:a0=1:a1=-1.99004745483398:a2=0.99007225036621';
+const BLOCK = 0.05; // seconds per loudness block (2400 samples at 48 kHz)
+
+// A path inside a filter graph option: quote the characters the graph parser treats as syntax.
+const graphPath = (p) => p.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/:/g, '\\:').replace(/,/g, '\\,');
+const r2 = (x) => Math.round(x * 100) / 100;
+const r3 = (x) => Math.round(x * 1000) / 1000;
+const log10 = (x) => Math.log10(x);
+const lufs = (ms) => (ms > 0 ? -0.691 + 10 * log10(ms) : -Infinity);
+
+// Run the Swift tool: JSON lines on stdout, {"progress": x} lines reported, the {"done": true} line returned.
+function runLines(bin, args, { input, onProgress, onItem } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(NICE[0], [...NICE.slice(1), bin, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let buf = '';
+    let err = '';
+    const items = [];
+    let done = null;
+    let error = null;
+    let head = null;
+    const line = (l) => {
+      if (!l.trim()) return;
+      let o;
+      try { o = JSON.parse(l); } catch { return; }
+      if (o.done) done = o;
+      else if (o.error && !('file' in o)) error = o.error;
+      else if (typeof o.progress === 'number' && Object.keys(o).length === 1) onProgress?.(o.progress);
+      else if (!head && ('locale' in o || 'installed' in o)) head = o;
+      else { items.push(o); onItem?.(o); }
+    };
+    child.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    });
+    child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (buf) line(buf);
+      if (code === 0 && done) resolve({ done, items, head });
+      else reject(Object.assign(new Error(error ?? `cut0-extract exited ${code}: ${err.split('\n').filter(Boolean).slice(-2).join(' ')}`), { code, head }));
+    });
+    if (input !== undefined) child.stdin.end(input);
+    else child.stdin.end();
+  });
+}
+
+export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), workDir, log = () => {} } = {}) {
+  let building = null;
+  let versions = null;
+
+  // Build the Swift tool once per source version, into binDir, named by the source's hash.
+  async function tool() {
+    if (building) return building;
+    building = (async () => {
+      const src = await fsp.readFile(SWIFT_SOURCE);
+      const tag = crypto.createHash('sha256').update(src).digest('hex').slice(0, 12);
+      fs.mkdirSync(binDir, { recursive: true, mode: 0o700 });
+      const bin = path.join(binDir, `cut0-extract-${tag}`);
+      if (fs.existsSync(bin)) return bin;
+      const tmp = `${bin}.part-${process.pid}`;
+      log(`building cut0-extract (${tag})`);
+      await run(NICE[0], [...NICE.slice(1), 'swiftc', '-O', SWIFT_SOURCE, '-o', tmp], { timeoutMs: 5 * 60 * 1000 });
+      await fsp.rename(tmp, bin);
+      return bin;
+    })();
+    building.catch(() => { building = null; });
+    return building;
+  }
+
+  // Tool names and versions, for every extractor run's registration.
+  async function info() {
+    if (versions) return versions;
+    const ff = await toolVersion();
+    let sw = null;
+    try {
+      const bin = await tool();
+      const { stdout } = await run(bin, ['version'], { timeoutMs: 20000 });
+      sw = JSON.parse(stdout.trim().split('\n').pop());
+    } catch (e) {
+      log(`cut0-extract unavailable: ${e.message}`);
+    }
+    versions = {
+      ffmpeg: ff,
+      extract: sw ? `cut0-extract ${sw.version}` : null,
+      os: sw?.os ?? null,
+      speech_available: !!sw?.speech_available,
+    };
+    return versions;
+  }
+
+  // Decode the first sound track to 16 kHz mono WAV in the work folder (for SoundAnalysis and Speech).
+  async function wav(file, key, { start, duration } = {}) {
+    fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+    const out = path.join(workDir, `${key}.wav`);
+    if (fs.existsSync(out)) return out;
+    const tmp = `${out}.part-${process.pid}.wav`;
+    const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+    if (start !== undefined) args.push('-ss', String(start));
+    args.push(...SAFE_INPUT, '-i', file);
+    if (duration !== undefined) args.push('-t', String(duration));
+    args.push('-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
+    await ffmpeg(args);
+    await fsp.rename(tmp, out);
+    return out;
+  }
+
+  return {
+    tool,
+    info,
+    wav,
+
+    // Loudness: momentary loudness (400 ms) every 50 ms from K-weighted block powers, plus
+    // integrated loudness, loudness range and true peak from ffmpeg's ebur128 on the same pass.
+    async loudness(file, { duration, key, onProgress }) {
+      fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+      const blocksFile = path.join(workDir, `${key}.k50`);
+      const graph = `[0:a:0]aresample=48000,asplit=2[k][e];[k]${K_WEIGHT},asetnsamples=n=2400:p=0,`
+        + `astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=mode=print:file='${graphPath(blocksFile)}'[ko];`
+        + '[e]ebur128=peak=true:framelog=quiet[eo]';
+      const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'info', ...SAFE_INPUT, '-i', file, '-filter_complex', graph,
+        '-map', '[ko]', '-f', 'null', '-', '-map', '[eo]', '-f', 'null', '-'], { onProgress, duration });
+      const text = await fsp.readFile(blocksFile, 'utf8');
+      await fsp.rm(blocksFile, { force: true });
+      // One mean square per 50 ms block: the sum over channels of 10^(RMS_dB/10).
+      const blocks = [];
+      let cur = null;
+      for (const l of text.split('\n')) {
+        let m = /^frame:\d+\s+pts:\d+\s+pts_time:([\d.]+)/.exec(l);
+        if (m) { if (cur) blocks.push(cur); cur = { t: Number(m[1]), ms: 0 }; continue; }
+        m = /^lavfi\.astats\.\d+\.RMS_level=(.+)$/.exec(l);
+        if (m && cur && m[1] !== '-inf' && m[1] !== 'nan') cur.ms += 10 ** (Number(m[1]) / 10);
+      }
+      if (cur) blocks.push(cur);
+      const momentary = [];
+      for (let i = 7; i < blocks.length; i++) {
+        let s = 0;
+        for (let j = i - 7; j <= i; j++) s += blocks[j].ms;
+        const v = lufs(s / 8);
+        momentary.push(Number.isFinite(v) ? Math.max(-120, r2(v)) : -120);
+      }
+      const summary = /Integrated loudness:\s+I:\s+(-?[\d.]+|-inf) LUFS[\s\S]*?Loudness range:\s+LRA:\s+(-?[\d.]+) LU[\s\S]*?True peak:\s+Peak:\s+(-?[\d.]+|-inf) dBFS/.exec(stderr);
+      const num = (s) => (s === undefined || s === '-inf' ? null : Number(s));
+      // The same integrated loudness from our own blocks (BS.1770 gating), as a cross-check.
+      const windows = [];
+      for (let i = 7; i < blocks.length; i += 2) {
+        let s = 0;
+        for (let j = i - 7; j <= i; j++) s += blocks[j].ms;
+        windows.push(s / 8);
+      }
+      const gated = windows.filter((w) => lufs(w) > -70);
+      let own = null;
+      if (gated.length) {
+        const rel = lufs(gated.reduce((a, b) => a + b, 0) / gated.length) - 10;
+        const kept = gated.filter((w) => lufs(w) > rel);
+        if (kept.length) own = r2(lufs(kept.reduce((a, b) => a + b, 0) / kept.length));
+      }
+      return {
+        integrated: num(summary?.[1]), lra: num(summary?.[2]), true_peak: num(summary?.[3]), integrated_blocks: own,
+        // The first value is the window that ends at 0.4 s.
+        momentary: { t0: r3(8 * BLOCK), step: BLOCK, values: momentary },
+      };
+    },
+
+    // Motion: the mean change in luma from the frame before (signalstats YDIF), for every frame,
+    // and the frames held when the picture around them moves (a duplicated or frozen frame).
+    async motion(file, { duration, key, interlaced = false, onProgress }) {
+      fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+      const out = path.join(workDir, `${key}.ydif`);
+      const vf = [interlaced ? 'bwdif=mode=send_field' : null, 'scale=320:-2:flags=fast_bilinear', 'format=yuv420p', 'signalstats',
+        `metadata=mode=print:key=lavfi.signalstats.YDIF:file='${graphPath(out)}'`].filter(Boolean).join(',');
+      const args = (hw) => ['-nostdin', '-hide_banner', '-loglevel', 'error', ...(hw ? ['-hwaccel', 'videotoolbox'] : []), ...SAFE_INPUT, '-i', file,
+        '-map', '0:v:0', '-vf', vf, '-f', 'null', '-'];
+      try {
+        await ffmpeg(args(true), { onProgress, duration });
+      } catch {
+        await ffmpeg(args(false), { onProgress, duration });
+      }
+      const text = await fsp.readFile(out, 'utf8');
+      await fsp.rm(out, { force: true });
+      const t = [];
+      const y = [];
+      let n = null;
+      for (const l of text.split('\n')) {
+        let m = /^frame:(\d+)\s+pts:\S+\s+pts_time:(\S+)/.exec(l);
+        if (m) { n = Number(m[1]); t[n] = Number(m[2]); continue; }
+        m = /^lavfi\.signalstats\.YDIF=(.+)$/.exec(l);
+        if (m && n !== null) y[n] = Number(m[1]);
+      }
+      const ydif = y.map((v) => (Number.isFinite(v) ? r2(v) : 0));
+      const times = t.map((v) => r3(v ?? 0));
+      return { times, ydif, held: heldFrames(ydif, times) };
+    },
+
+    // SoundAnalysis over the file's sound: the top classes and the speech confidence per 1 s window (0.5 s hop).
+    async sound(wavFile) {
+      const bin = await tool();
+      const { done, items } = await runLines(bin, ['sound', wavFile]);
+      return { windows: items, seconds: done.seconds, wall_s: done.wall_s, classifier: done.classifier };
+    },
+
+    // SpeechTranscriber on the given pieces of sound ({ file, offset }). Throws code 3 when no model is installed.
+    async speech(pieces, { locale = 'auto', onProgress } = {}) {
+      const bin = await tool();
+      const input = pieces.map((p) => `${p.file}\t${p.offset}`).join('\n') + '\n';
+      const { done, items, head } = await runLines(bin, ['speech', '--locale', locale], { input, onProgress });
+      return { locale: head?.locale ?? done.locale, installed: head?.installed ?? [], files: items, audio_s: done.audio_s, wall_s: done.wall_s };
+    },
+
+    // Vision on one frame a second (a still is one frame).
+    async vision(file, { every = 1, size = 512, onProgress } = {}) {
+      const bin = await tool();
+      const { done, items } = await runLines(bin, ['vision', '--every', String(every), '--size', String(size), file], { onProgress });
+      return { frames: items, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
+    },
+  };
+}
+
+// A frame is held when it barely changes (under 15 percent of the median change of the four frames
+// on each side) while the picture around it moves (that median is 1.0 or more), and no other frame
+// within two of it is low too: regular pairs from deinterlaced fields are not held frames.
+export function heldFrames(y, times = []) {
+  const low = new Array(y.length).fill(false);
+  const med = new Array(y.length).fill(0);
+  for (let i = 1; i < y.length; i++) {
+    const nb = [];
+    for (let j = Math.max(1, i - 4); j <= Math.min(y.length - 1, i + 4); j++) if (j !== i) nb.push(y[j]);
+    if (!nb.length) continue;
+    nb.sort((a, b) => a - b);
+    med[i] = nb.length % 2 ? nb[(nb.length - 1) / 2] : (nb[nb.length / 2 - 1] + nb[nb.length / 2]) / 2;
+    low[i] = med[i] >= 1.0 && y[i] < 0.15 * med[i];
+  }
+  const out = [];
+  for (let i = 1; i < y.length; i++) {
+    if (!low[i]) continue;
+    let lone = true;
+    for (let j = Math.max(1, i - 2); j <= Math.min(y.length - 1, i + 2); j++) if (j !== i && low[j]) lone = false;
+    if (lone) out.push({ frame: i, t: times[i] ?? null, ydif: y[i], around: r2(med[i]) });
+  }
+  return out;
+}

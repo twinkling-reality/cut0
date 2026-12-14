@@ -1,0 +1,467 @@
+// Media: probe with ffprobe, make an H.264 proxy when a browser could not play the source, make a
+// poster frame, and serve either with HTTP Range. Sources are only ever read.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { Refusal } from './refusal.mjs';
+import { rateOf, timecodeSeconds } from './time.mjs';
+
+export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
+export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
+export const AUDIO_EXT = new Set(['.wav', '.aif', '.aiff', '.mp3', '.m4a', '.flac', '.caf', '.aac', '.ogg', '.opus']);
+const IMAGE_OK = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif']);
+const AUDIO_OK = new Set(['aac', 'mp3', 'flac', 'opus', 'pcm_s16le', 'pcm_s24le']);
+const MP4_BRANDS = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'M4A ', 'dash', 'mp71']);
+const HDR_TRANSFER = new Set(['arib-std-b67', 'smpte2084']);
+export const MIME = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav', '.flac': 'audio/flac', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif',
+};
+export const NICE = ['nice', '-n', '10'];
+// ffprobe and ffmpeg read only local files in these containers: no playlists, no network, no
+// concat lists, so a file inside a root cannot make them read anything outside it.
+export const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,mxf,avi,wav,w64,aiff,caf,mp3,flac,aac,ogg,image2,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif,gif_pipe';
+export const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS];
+const CHUNK = 1024 * 1024;
+const SAMPLE = 64 * 1024;
+
+// A content id from the size and a partial hash: the first and last MiB and eight blocks between.
+// The same bytes at any path get the same id. The full hash comes later, in the background.
+export async function contentId(file) {
+  const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const { size } = await fh.stat();
+    const h = crypto.createHash('sha256').update(`cut0 content id 1\n${size}\n`);
+    const read = async (pos, len) => {
+      const buf = Buffer.alloc(Math.max(0, Math.min(len, size - pos)));
+      if (buf.length) await fh.read(buf, 0, buf.length, pos);
+      h.update(buf);
+    };
+    if (size <= 4 * CHUNK) await read(0, size);
+    else {
+      await read(0, CHUNK);
+      for (let i = 1; i <= 8; i++) await read(Math.floor((size * i) / 9), SAMPLE);
+      await read(size - CHUNK, CHUNK);
+    }
+    return { id: `a${h.digest('hex').slice(0, 16)}`, size };
+  } finally {
+    await fh.close();
+  }
+}
+
+export async function fullHash(file) {
+  const h = crypto.createHash('sha256');
+  const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    for await (const chunk of fh.createReadStream({ highWaterMark: 4 * CHUNK })) h.update(chunk);
+  } finally {
+    await fh.close().catch(() => {});
+  }
+  return h.digest('hex');
+}
+
+// Copy a file into the content-addressed store (a clone on APFS, so it costs no space).
+export async function copyIntoStore(file, id, storeDir) {
+  fs.mkdirSync(storeDir, { recursive: true, mode: 0o700 });
+  const out = path.join(storeDir, id + path.extname(file).toLowerCase());
+  if (fs.existsSync(out)) return out;
+  const tmp = `${out}.part-${process.pid}`;
+  await fsp.copyFile(file, tmp, fs.constants.COPYFILE_FICLONE);
+  await fsp.rename(tmp, out);
+  return out;
+}
+
+export const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
+
+export function run(cmd, args, { timeoutMs = 10 * 60 * 1000 } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs }, (err, stdout, stderr) => {
+      if (err) {
+        err.stderr = String(stderr || '');
+        reject(err);
+      } else resolve({ stdout: String(stdout), stderr: String(stderr) });
+    });
+  });
+}
+
+// ffmpeg, niced (the Mac is in use). With onProgress and a duration, reports 0 to 1 from -progress.
+// With onLine, every stdout line is handed over (for filters that print to stdout).
+export function ffmpeg(args, { onProgress, duration, onLine, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
+    const child = spawn(NICE[0], [...NICE.slice(1), 'ffmpeg', ...extra, ...args], { stdio: ['ignore', 'pipe', 'pipe'], signal });
+    let err = '';
+    let buf = '';
+    child.stdout.on('data', (d) => {
+      if (!onLine) return;
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    });
+    child.stderr.on('data', (d) => {
+      const s = String(d);
+      if (onProgress && duration) {
+        for (const m of s.matchAll(/out_time_us=(\d+)/g)) onProgress(Math.min(1, Number(m[1]) / 1e6 / duration));
+      }
+      err += s;
+      if (err.length > 40000) err = err.slice(-40000);
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (onLine && buf) onLine(buf);
+      if (code === 0) resolve({ stderr: err });
+      else reject(Object.assign(new Error(`ffmpeg exited ${code}`), { stderr: err.split('\n').filter((l) => l && !/^\w+=/.test(l)).slice(-6).join('\n') }));
+    });
+  });
+}
+
+let ffmpegVersion = null;
+export async function toolVersion() {
+  if (!ffmpegVersion) {
+    try {
+      const { stdout } = await run('ffmpeg', ['-hide_banner', '-version'], { timeoutMs: 10000 });
+      ffmpegVersion = /ffmpeg version (\S+)/.exec(stdout)?.[1] ?? 'unknown';
+    } catch { ffmpegVersion = 'unknown'; }
+  }
+  return ffmpegVersion;
+}
+
+const ratio = (s) => {
+  if (!s || typeof s !== 'string') return null;
+  const [a, b] = s.split(/[/:]/).map(Number);
+  if (!b) return Number.isFinite(a) && a > 0 ? a : null;
+  return a > 0 ? a / b : null;
+};
+const round3 = (x) => (x === null || x === undefined ? null : Math.round(x * 1000) / 1000);
+export const even = (x) => Math.max(2, 2 * Math.round(x / 2));
+
+// Is the MP4 index (moov) before the media data (mdat)? Reads only the top-level box headers.
+export async function moovFirst(file) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    let pos = 0;
+    const buf = Buffer.alloc(16);
+    while (pos + 8 <= size) {
+      await fh.read(buf, 0, 16, pos);
+      let len = buf.readUInt32BE(0);
+      const type = buf.toString('latin1', 4, 8);
+      if (type === 'moov') return true;
+      if (type === 'mdat') return false;
+      if (len === 1) len = Number(buf.readBigUInt64BE(8));
+      else if (len === 0) return false;
+      if (len < 8) return false;
+      pos += len;
+    }
+    return false;
+  } finally {
+    await fh.close();
+  }
+}
+
+function rotationOf(stream) {
+  for (const sd of stream.side_data_list || []) if (typeof sd.rotation === 'number') return sd.rotation;
+  const tag = Number(stream.tags?.rotate);
+  return Number.isFinite(tag) ? -tag : 0;
+}
+
+// Probe one file and decide how it will be served. Refuses with a fix when it cannot be used.
+export async function inspect(file, field = 'path', { id } = {}) {
+  let st;
+  try {
+    st = await fsp.stat(file);
+  } catch {
+    throw new Refusal({ field, fix: `${file} does not exist on this Mac: check the path, and give the absolute path of the file itself.` });
+  }
+  if (!st.isFile()) throw new Refusal({ field, fix: `${file} is a folder, not a file: give the path of one video, still or sound file.` });
+  try { await fsp.access(file, fs.constants.R_OK); } catch {
+    throw new Refusal({ field, fix: `${file} cannot be read by the daemon (permissions).` });
+  }
+  const ext = path.extname(file).toLowerCase();
+  let probe;
+  try {
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', file], { timeoutMs: 30000 });
+    probe = JSON.parse(stdout);
+  } catch (e) {
+    const why = (e.stderr || e.message).split('\n').find((l) => /whitelist|Invalid data/.test(l)) ? 'not a plain video, still or sound file (playlists and lists of other files are refused)' : (e.stderr || e.message).split('\n')[0].trim();
+    throw new Refusal({ field, fix: `ffprobe cannot read ${path.basename(file)} (${why}): give a video, still or sound file.` });
+  }
+  const fmt = probe.format || {};
+  const streams = probe.streams || [];
+  const v = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  const a = streams.find((s) => s.codec_type === 'audio');
+  const hash = id ?? (await contentId(file)).id;
+  const base = { hash, bytes: st.size };
+  const isImage = IMAGE_OK.has(ext) || STILL_EXT.has(ext) || /(_pipe|image2)/.test(fmt.format_name || '');
+  const tags = { ...(fmt.tags || {}) };
+  const taken = tags['com.apple.quicktime.creationdate'] ?? null;
+  const created = tags.creation_time ?? null;
+  const sound = a ? { codec: a.codec_name, channels: a.channels ?? null, rate: Number(a.sample_rate) || null } : null;
+
+  if (isImage && v) {
+    const proxy = !IMAGE_OK.has(ext);
+    return {
+      ...base, type: 'image', width: v.width ?? null, height: v.height ?? null, duration: null, fps: null,
+      codec: v.codec_name, proxy, reasons: proxy ? [`${ext.slice(1)} still, made into JPEG`] : [],
+      status: proxy ? 'pending' : 'ready', poster_status: 'pending',
+    };
+  }
+  if (v) {
+    const reasons = [];
+    const brand = fmt.tags?.major_brand;
+    const pix = v.pix_fmt || '';
+    const transfer = v.color_transfer || '';
+    const interlaced = v.field_order && !['progressive', 'unknown'].includes(v.field_order);
+    if (v.codec_name !== 'h264') reasons.push(`${v.codec_name} video`);
+    if (pix && pix !== 'yuv420p' && pix !== 'yuvj420p') reasons.push(`pixel format ${pix}`);
+    if (HDR_TRANSFER.has(transfer)) reasons.push(transfer === 'arib-std-b67' ? 'HLG HDR' : 'PQ HDR');
+    if (interlaced) reasons.push('interlaced');
+    if (a && a.codec_name !== 'aac') reasons.push(`${a.codec_name} sound`);
+    if (!/mp4/.test(fmt.format_name || '') || (brand && !MP4_BRANDS.has(brand))) reasons.push(brand === 'qt  ' ? 'QuickTime container' : `${fmt.format_name} container`);
+    else if (!(await moovFirst(file))) reasons.push('MP4 index at the end');
+    const rot = rotationOf(v);
+    const sar = ratio(v.sample_aspect_ratio) || 1;
+    let w = v.width, h = v.height;
+    if (sar && sar !== 1) w = even(w * sar);
+    if (Math.abs(rot) === 90 || Math.abs(rot) === 270) [w, h] = [h, w];
+    const proxy = reasons.length > 0;
+    const fps = round3(ratio(v.avg_frame_rate) || ratio(v.r_frame_rate));
+    const rate = rateOf(v.avg_frame_rate && !v.avg_frame_rate.endsWith('/0') ? v.avg_frame_rate : v.r_frame_rate);
+    const tc = v.tags?.timecode ?? tags.timecode ?? streams.find((s) => s.codec_type === 'data' && s.tags?.timecode)?.tags.timecode ?? null;
+    const tcStart = tc && rate ? timecodeSeconds(tc, rate) : null;
+    return {
+      ...base, type: 'video', width: w, height: h, duration: round3(Number(fmt.duration) || Number(v.duration) || null),
+      fps, rate: rate ? String(rate) : null, frames: Number(v.nb_frames) || null, codec: v.codec_name,
+      audio: a ? a.codec_name : null, sound, transfer: transfer || null,
+      color: { primaries: v.color_primaries ?? null, transfer: transfer || null, matrix: v.color_space ?? null },
+      field_order: v.field_order ?? null, rotation: rot, timecode: tc, tc_start: tcStart ? String(tcStart) : '0',
+      taken, created, proxy, reasons, status: proxy ? 'pending' : 'ready', poster_status: 'pending',
+      plan: { pix, sar, interlaced: !!interlaced, hdr: HDR_TRANSFER.has(transfer), deep: /1[02]/.test(pix), codedW: v.width, codedH: v.height, hasAudio: !!a },
+    };
+  }
+  if (a) {
+    const proxy = !AUDIO_OK.has(a.codec_name);
+    return {
+      ...base, type: 'audio', width: null, height: null, duration: round3(Number(fmt.duration) || null), fps: null,
+      codec: a.codec_name, audio: a.codec_name, sound, taken, created, proxy, reasons: proxy ? [`${a.codec_name} sound`] : [],
+      status: proxy ? 'pending' : 'ready', poster_status: 'none',
+    };
+  }
+  throw new Refusal({ field, fix: `${path.basename(file)} has no picture or sound that ffprobe can read.` });
+}
+
+function videoArgs(src, out, m, { hardware }) {
+  const p = m.plan;
+  const long = Math.max(m.width, m.height);
+  const scale = long > 1920 ? 1920 / long : 1;
+  const outW = even(m.width * scale);
+  const outH = even(m.height * scale);
+  // Interlaced sources are deinterlaced one frame per field, so 60i stays 59.94p.
+  const fps = (m.fps || 30) * (p.interlaced && !hardware ? 2 : 1);
+  const rate = Math.min(20e6, Math.max(1.5e6, Math.round(8e6 * (outW * outH * fps) / (1920 * 1080 * 30))));
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+  let vf;
+  if (hardware) {
+    // HDR or 10-bit: decode and tone map to SDR Rec. 709 on the GPU, then turn it upright.
+    args.push('-hwaccel', 'videotoolbox', '-hwaccel_output_format', 'videotoolbox_vld');
+    const turned = Math.abs(m.rotation) === 90 || Math.abs(m.rotation) === 270;
+    const codedW = turned ? outH : outW;
+    const codedH = turned ? outW : outH;
+    vf = [`scale_vt=w=${codedW}:h=${codedH}:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709`];
+    if (m.rotation === -90 || m.rotation === 270) vf.push('transpose_vt=dir=clock');
+    else if (m.rotation === 90 || m.rotation === -270) vf.push('transpose_vt=dir=cclock');
+    else if (Math.abs(m.rotation) === 180) vf.push('transpose_vt=dir=reversal');
+  } else {
+    vf = [];
+    if (p.interlaced) vf.push('bwdif=mode=send_field');
+    if (p.sar && p.sar !== 1) vf.push('scale=trunc(iw*sar/2)*2:ih', 'setsar=1');
+    if (scale < 1) vf.push(`scale=${outW}:${outH}`);
+    vf.push('format=yuv420p');
+  }
+  args.push(...SAFE_INPUT, '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf.join(','),
+    '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
+    '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', '-f', 'mp4', out);
+  return args;
+}
+
+// Black and silence the held ranges of a playable file. The source is never served for held media.
+async function makeHeld(m, base, proxyDir) {
+  const tag = holdTag(m.hold);
+  const ext = m.type === 'audio' ? '.m4a' : '.mp4';
+  const out = path.join(proxyDir, `${m.hash}-held-${tag}${ext}`);
+  if (fs.existsSync(out)) return out;
+  const tmp = `${out}.part-${process.pid}${ext}`;
+  const when = m.hold.map(([a, b]) => `between(t,${a},${b})`).join('+');
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', base, '-map', '0:v:0?', '-map', '0:a:0?'];
+  if (m.type === 'video') {
+    const fps = m.fps || 30;
+    args.push('-vf', `drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='${when}',format=yuv420p`,
+      '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(Math.max(1.5e6, Math.round(8e6 * (m.width * m.height * fps) / (1920 * 1080 * 30)))),
+      '-g', String(Math.max(1, Math.round(fps / 2))));
+  }
+  if (m.audio || m.type === 'audio') args.push('-af', `volume=0:enable='${when}'`, '-c:a', 'aac', '-b:a', '160k');
+  args.push('-movflags', '+faststart', '-f', 'mp4', tmp);
+  await ffmpeg(args);
+  await fsp.rename(tmp, out);
+  return out;
+}
+
+const HELD_REASON = 'held ranges blacked out and silenced';
+
+// Make the proxy a browser can play. Returns { out, note }. Reuses a finished proxy of the same file.
+export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}) {
+  fs.mkdirSync(proxyDir, { recursive: true });
+  if (Array.isArray(m.hold)) {
+    const own = m.reasons.filter((r) => r !== HELD_REASON);
+    const base = own.length ? (await makeProxy({ ...m, hold: undefined, reasons: own }, { proxyDir, log, onProgress })).out : m.path;
+    return { out: await makeHeld(m, base, proxyDir), note: null, held_tag: holdTag(m.hold) };
+  }
+  const ext = m.type === 'image' ? '.jpg' : m.type === 'audio' ? '.m4a' : '.mp4';
+  const out = path.join(proxyDir, m.hash + ext);
+  if (fs.existsSync(out)) return { out, note: null };
+  const tmp = `${out}.part-${process.pid}${ext}`;
+  let note = null;
+  if (m.type === 'image') {
+    await run(NICE[0], [...NICE.slice(1), 'sips', '-s', 'format', 'jpeg', m.path, '--out', tmp]);
+  } else if (m.type === 'audio') {
+    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
+      { onProgress, duration: m.duration });
+  } else {
+    const hardware = m.plan.hdr || m.plan.deep;
+    try {
+      await ffmpeg(videoArgs(m.path, tmp, m, { hardware }), { onProgress, duration: m.duration });
+    } catch (e) {
+      if (!hardware) throw e;
+      log(`hardware proxy failed for ${m.hash}, trying software: ${String(e.stderr).split('\n')[0]}`);
+      await ffmpeg(videoArgs(m.path, tmp, { ...m, plan: { ...m.plan, hdr: false, deep: false } }, { hardware: false }), { onProgress, duration: m.duration });
+      note = 'not tone mapped (software fallback)';
+    }
+  }
+  await fsp.rename(tmp, out);
+  return { out, note };
+}
+
+// A poster time outside every held range.
+function posterTime(m) {
+  const dur = m.duration || 0;
+  const inHold = (t) => Array.isArray(m.hold) && m.hold.some(([a, b]) => t >= a && t <= b);
+  const tries = [Math.min(1, dur / 3), ...(Array.isArray(m.hold) ? m.hold.map(([, b]) => b + 0.25) : [])];
+  return tries.find((t) => t < dur && !inHold(t)) ?? null;
+}
+
+export async function makePoster(m, served, { posterDir }) {
+  fs.mkdirSync(posterDir, { recursive: true });
+  const at = m.type === 'video' ? posterTime(m) : 0;
+  if (at === null) throw new Error('every moment is held: no poster');
+  const tag = Array.isArray(m.hold) ? `-held-${holdTag(m.hold)}` : '';
+  const out = path.join(posterDir, `${m.hash}${tag}.jpg`);
+  if (fs.existsSync(out)) return { out, at };
+  const tmp = `${out}.part-${process.pid}.jpg`;
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+  if (m.type === 'video') args.push('-ss', String(at));
+  args.push(...SAFE_INPUT, '-i', served, '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3', '-f', 'image2', tmp);
+  await ffmpeg(args);
+  await fsp.rename(tmp, out);
+  return { out, at };
+}
+
+// Apply the hold on a file to an inspected item: hold true is never served; ranges are blacked out and silenced.
+export function withHold(m, field = 'hold') {
+  if (!m.hold) return { ...m, reasons: (m.reasons ?? []).filter((r) => r !== HELD_REASON), proxy: (m.reasons ?? []).some((r) => r !== HELD_REASON) };
+  if (m.hold === true) return { ...m, status: 'held', poster_status: 'held', proxy: false };
+  if (m.type === 'image') throw new Refusal({ field, fix: 'hold ranges apply to video or sound; for a still use "hold": true.' });
+  return { ...m, proxy: true, status: 'pending', reasons: [...m.reasons, HELD_REASON] };
+}
+
+export function sendJson(res, status, body, headers = {}) {
+  const data = Buffer.from(JSON.stringify(body));
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': data.length, 'cache-control': 'no-store', ...headers });
+  res.end(data);
+}
+
+// RFC 9110 single byte ranges: 206 with Content-Range, 416 with bytes */size, 200 when Range is absent or ignored.
+export function parseRange(header, size) {
+  if (!header) return null;
+  const m = /^\s*bytes\s*=\s*(.+)$/i.exec(header);
+  if (!m) return null; // another unit: ignore the header
+  const specs = m[1].split(',').map((s) => s.trim()).filter(Boolean);
+  if (specs.length !== 1) return specs.length === 0 ? 'bad' : null; // several ranges: serve the whole file
+  const r = /^(\d*)-(\d*)$/.exec(specs[0]);
+  if (!r || (r[1] === '' && r[2] === '')) return 'bad';
+  if (size === 0) return 'bad';
+  if (r[1] === '') {
+    const n = Number(r[2]);
+    if (n === 0) return 'bad';
+    return { start: Math.max(0, size - n), end: size - 1 };
+  }
+  const start = Number(r[1]);
+  const end = r[2] === '' ? size - 1 : Math.min(Number(r[2]), size - 1);
+  if (start >= size || end < start) return 'bad';
+  return { start, end };
+}
+
+// Serve one file with Range. The stored path must still be the file's real path (no link was
+// swapped in), it must sit inside one of the given roots, and it is opened with O_NOFOLLOW.
+export async function serveFile(req, res, file, type, { roots } = {}) {
+  let real;
+  try { real = await fsp.realpath(file); } catch { return sendJson(res, 404, { error: 'file is gone' }); }
+  if (real !== file || (roots && !inside(real, roots))) return sendJson(res, 403, { error: 'refused', line: 'This file is no longer where it was checked, or is outside the served folders.' });
+  let fh;
+  try { fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch {
+    return sendJson(res, 403, { error: 'refused', line: 'This file cannot be opened safely.' });
+  }
+  const st = await fh.stat();
+  if (!st.isFile()) { await fh.close(); return sendJson(res, 403, { error: 'refused', line: 'Not a file.' }); }
+  const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  const base = {
+    'content-type': type, 'accept-ranges': 'bytes', etag, 'last-modified': st.mtime.toUTCString(),
+    'cache-control': 'private, max-age=0, must-revalidate', 'x-content-type-options': 'nosniff',
+  };
+  let range = parseRange(req.headers.range, st.size);
+  const ifRange = req.headers['if-range'];
+  if (range && ifRange && ifRange !== etag && ifRange !== base['last-modified']) range = null;
+  if (range === 'bad') {
+    await fh.close();
+    res.writeHead(416, { ...base, 'content-range': `bytes */${st.size}`, 'content-length': 0 });
+    return res.end();
+  }
+  if (!range && req.headers['if-none-match'] === etag) {
+    await fh.close();
+    res.writeHead(304, base);
+    return res.end();
+  }
+  const { start, end } = range || { start: 0, end: st.size - 1 };
+  const headers = { ...base, 'content-length': st.size === 0 ? 0 : end - start + 1 };
+  if (range) headers['content-range'] = `bytes ${start}-${end}/${st.size}`;
+  res.writeHead(range ? 206 : 200, headers);
+  if (req.method === 'HEAD' || st.size === 0) { await fh.close(); return res.end(); }
+  const stream = fh.createReadStream({ start, end });
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
+}
+
+export const holdTag = (hold) => crypto.createHash('sha1').update(JSON.stringify(hold)).digest('hex').slice(0, 8);
+
+// Serve one media item by its status and the hold on its file now. A file held whole is never
+// served; one with held ranges is served only from a copy made with exactly those ranges blacked out.
+export function serveMedia(req, res, m, which, { hold = null, roots, onStale } = {}) {
+  if (!m) return sendJson(res, 404, { error: 'no such media' });
+  if (hold === true) return sendJson(res, 403, { held: true, line: 'This media is held: it is never shown or served.' });
+  if (Array.isArray(hold) && m.held_tag !== holdTag(hold)) {
+    onStale?.();
+    return sendJson(res, 503, { status: 'pending', line: 'A hold changed; a copy with the held ranges blacked out is being made.' }, { 'retry-after': '2' });
+  }
+  if (which === 'poster') {
+    if (m.poster_status === 'pending') return sendJson(res, 503, { status: 'pending' }, { 'retry-after': '2' });
+    if (m.poster_status !== 'ready' || !m.poster) return sendJson(res, 404, { error: 'no poster for this media', status: m.poster_status });
+    return serveFile(req, res, m.poster, 'image/jpeg', { roots });
+  }
+  if (m.status === 'pending') return sendJson(res, 503, { status: 'pending', line: 'The proxy is being made; try again in a few seconds.' }, { 'retry-after': '2' });
+  if (m.status === 'failed') return sendJson(res, 500, { status: 'failed', error: m.error });
+  if (m.status !== 'ready') return sendJson(res, 404, { error: 'not ready', status: m.status });
+  const file = m.serve || m.path;
+  return serveFile(req, res, file, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', { roots });
+}
