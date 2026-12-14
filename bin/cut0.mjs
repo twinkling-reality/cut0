@@ -10,7 +10,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
-             [--board <dir>] [--load-limit 20] [--accept-log]
+             [--board <dir>] [--load-limit 20] [--accept-log] [--backups <dir>]
+  backup                                    (a backup of the database now, with the lead token)
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
   token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference]
@@ -119,6 +120,7 @@ async function main(argv) {
       const d = await startDaemon({
         port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
+        backupDir: typeof a.backups === 'string' ? a.backups : undefined,
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
       });
       const quit = async () => { await d.stop(); process.exit(0); };
@@ -126,6 +128,9 @@ async function main(argv) {
       process.on('SIGTERM', quit);
       return null;
     }
+    case 'backup':
+      a.lead = true;
+      return call(a, 'POST', '/api/backup', {});
     case 'board-link': {
       const { defaultKeyDir } = await import('../src/daemon.mjs');
       let keys = typeof a.keys === 'string' ? path.resolve(a.keys) : null;

@@ -20,6 +20,7 @@ import { createIngest } from './ingest.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
+import { backupNow, scheduleBackups } from './backup.mjs';
 import { sendJson, serveMedia, inside } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
@@ -365,6 +366,11 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, door.read(ctx, url.searchParams.get('uri')));
         if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await readJson(req)));
         if (p === '/api/tokens/revoke' && req.method === 'POST') return sendJson(res, 200, door.revoke(ctx, await readJson(req)));
+        if (p === '/api/backup' && req.method === 'POST') {
+          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
+          const b = backupNow(store.db, backupDir, { force: true });
+          return sendJson(res, 201, { name: b.name, bytes: b.bytes, head: b.head, pruned: b.pruned.length, line: `Backed up ${b.head} events as ${b.name} (${b.bytes} bytes) in the backups folder.` });
+        }
         if (p === '/api/status' && req.method === 'GET') {
           if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
           const { running, ...jobs } = store.jobSummary();
@@ -417,13 +423,18 @@ export async function startDaemon(opts = {}) {
 
   for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
   ingest.start();
+  // A backup every night, into the data folder's backups folder unless --backups names another.
+  const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
+  const backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
-    ownerSession: session,
+    ownerSession: session, backupDir,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
+    backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     async stop() {
+      backups?.stop();
       await ingest.stop();
       await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
       store.close();
