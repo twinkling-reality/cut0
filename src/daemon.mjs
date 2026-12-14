@@ -89,6 +89,8 @@ export async function startDaemon(opts = {}) {
   const realData = fs.realpathSync(dataDir);
   const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a);
   const footage = [].concat(opts.footage ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
+  // Folders of the owner's notes: where a precedent's quoted source is looked up to show its line.
+  const notes = [].concat(opts.notes ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
 
   // ---------- the key folder, the chain and the head ----------
   const keyDir = path.resolve(opts.keyDir ?? defaultKeyDir(realData));
@@ -150,7 +152,7 @@ export async function startDaemon(opts = {}) {
   try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, log });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code

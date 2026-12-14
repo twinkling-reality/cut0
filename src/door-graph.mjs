@@ -1,0 +1,452 @@
+// Story records through the door: decisions, the owner's precedents, branch versions of a part,
+// concepts and their links, and the build log (steps, actions, guides). Agents add them with
+// propose, search them with find (one phrasing or several, with topics), read them by address, and
+// get the owner's standing precedents pushed to them whenever a call names a part or topics (brief,
+// propose, find and board_post): searching alone misses the general rules.
+//
+// Nothing here widens what the owner said: each precedent goes out with its own scope (one item, a
+// kind of item, or a standing rule), its words marked verbatim or paraphrase, and its status
+// (standing, open, superseded, reversed); replaced ones come after what replaced them. Sources are
+// quoted by text and file; the line is found when the source is shown. The door's filters apply:
+// class P only when the owner turns on share.private for the project, nothing about held media.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Refusal, isStr } from './refusal.mjs';
+import { readTime } from './records.mjs';
+import { recordUnderHold } from './holds.mjs';
+import { inside } from './media.mjs';
+import { partKey, WHOLE_FILM } from './graph.mjs';
+
+export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
+// What propose takes besides claims, in the order they are written (a link or step may name a
+// concept added in the same call), and the event kind of each.
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action' };
+export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary'];
+const HELD = Object.freeze({ withheld: 'about media the owner holds' });
+const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents only when the owner turns on share.private for this project' });
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
+const MAX_NOTE = 4 * 1024 * 1024;
+const RANGE_URI = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/;
+const ASSET_URI = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
+const short = (v, n = 120) => {
+  const s = String(v ?? '').replace(/\s+/g, ' ').trim();
+  return s.length > n ? `${s.slice(0, n - 3)}...` : s;
+};
+const secs = (t) => (t === null || t === undefined ? null : readTime(t)?.toNumber() ?? null);
+
+// What a media address is about: an asset, and seconds for a range.
+export function aboutOf(uri) {
+  let m = RANGE_URI.exec(uri ?? '');
+  if (m) return { asset: m[1], in_s: secs(m[2]), out_s: secs(m[3]) };
+  m = ASSET_URI.exec(uri ?? '');
+  return m ? { asset: m[1], in_s: null, out_s: null } : null;
+}
+
+// Where a quote is in a text now: the 1-based line it starts on, or null. Runs of white space count
+// as one space, so a quote still matches after the text is rewrapped.
+export function lineOfQuote(text, quote) {
+  if (!isStr(quote)) return null;
+  let i = text.indexOf(quote);
+  if (i < 0) {
+    const want = quote.replace(/\s+/g, ' ').trim();
+    let flat = '';
+    const at = [];
+    let space = false;
+    for (let k = 0; k < text.length; k++) {
+      if (/\s/.test(text[k])) { space = true; continue; }
+      if (space && flat) { flat += ' '; at.push(k); }
+      space = false;
+      flat += text[k];
+      at.push(k);
+    }
+    const j = flat.indexOf(want);
+    if (j < 0) return null;
+    i = at[j];
+  }
+  return text.slice(0, i).split('\n').length;
+}
+
+export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
+  const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
+  const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
+  // May a record go out: class D always, class P when the owner shares it, class N never.
+  const seen = (project, cls) => cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']);
+  const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
+  const noteCache = new Map();
+
+  // ---------- views ----------
+
+  function decisionView(d) {
+    if (!d || !seen(d.project, d.class)) return null;
+    const media = (list) => list.map((u) => (shown(aboutOf(u)) ? u : HELD));
+    return {
+      ...d,
+      options: d.options.map((o) => ({ ...o, ...(o.media ? { media: media(o.media) } : {}), ...(o.song && heldOf(o.song.asset) ? { song: HELD } : {}) })),
+    };
+  }
+  function precedentView(p) {
+    if (!p || !seen(p.project, p.class)) return null;
+    return { ...p, line: precedentLine(p) };
+  }
+  function branchView(b) {
+    if (!b || !seen(b.project, b.class)) return null;
+    return {
+      ...b,
+      ranges: b.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r : HELD)),
+      ...(b.song && heldOf(b.song.asset) ? { song: HELD } : {}),
+    };
+  }
+  const linkShown = (l) => (l.project ? seen(l.project, l.class) : l.class === 'D') && shown(aboutOf(l.from));
+  function conceptView(c) {
+    if (!c) return null;
+    return { ...c, examples: c.examples.filter(linkShown), used_by: c.used_by.filter(linkShown) };
+  }
+  const stepView = (s) => (s && seen(s.project, s.class) ? s : null);
+  const guideView = (g) => (g && seen(g.project, g.class) ? g : null);
+
+  // One line that says what the owner said and how far it reaches.
+  function precedentLine(p) {
+    const labels = (rs) => rs.map((r) => `"${short(r.label ?? r.id, 60)}"`).join(', ');
+    const what = {
+      pick: () => `picked "${short(p.pick?.label ?? p.pick?.id, 80)}"`,
+      rejection: () => (p.scope === 'kind' ? `no to a kind of item: ${short(p.kind_of, 80)}`
+        : p.scope === 'rule' ? 'no, as a standing rule' : `no to this one item${p.rejected.length ? ` (${labels(p.rejected)})` : ''}, not to others like it`),
+      rule: () => 'standing rule',
+      delegation: () => 'left the choice to the agents',
+      reversal: () => `reversed ${p.supersedes.join(', ')}`,
+      ask: () => 'asked for',
+      correction: () => 'correction',
+      note: () => 'note',
+      question: () => 'open question',
+    }[p.kind]?.() ?? p.kind;
+    const q = p.question ? ` on "${short(p.question, 80)}"` : '';
+    const who = p.voice === 'owner' ? 'owner' : 'relayed';
+    const words = p.words ? `; ${who}, ${p.words.kind}: "${short(p.words.text, 160)}"` : `; ${who}, no words recorded`;
+    const st = p.status === 'standing' ? '' : ` [${p.status}${p.superseded_by ? ` by ${p.superseded_by}` : ''}]`;
+    return `${what}${q}${words}${st}`;
+  }
+  const compact = (p) => ({
+    id: p.id, uri: p.uri, line: p.line ?? precedentLine(p), kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
+    part: p.part, topics: p.topics, voice: p.voice, words: p.words, ...(p.decision ? { decision: p.decision } : {}),
+  });
+
+  const lineOf = {
+    decision: (d) => ({ id: d.id, type: 'decision', uri: d.uri, line: `decision "${short(d.question, 100)}" (${d.status}; ${d.options.length} options${d.part ? `; part ${d.part}` : ''})`, status: d.status }),
+    precedent: (p) => ({ id: p.id, type: 'precedent', uri: p.uri, line: p.line, status: p.status, scope: p.scope }),
+    branch: (b) => ({ id: b.id, type: 'branch', uri: b.uri, line: `version "${short(b.label, 80)}" of ${b.part_label ?? b.part} (${b.duration_s} s, ${b.ranges.length} ranges${b.parent ? `, from ${b.parent}` : ''})` }),
+    concept: (c) => ({ id: c.id, type: 'concept', uri: c.uri, line: `${c.prefLabel}${c.altLabel?.length ? ` (${c.altLabel.slice(0, 3).join(', ')})` : ''}: ${short(c.definition, 140)}` }),
+    step: (s) => ({ id: s.id, type: 'step', uri: s.uri, line: `step: ${short(s.do, 80)}; why: ${short(s.why, 60)}; check: ${short(s.check, 60)}` }),
+    guide: (g) => ({ id: g.id, type: 'guide', uri: g.uri, line: `guide "${short(g.title, 80)}": ${short(g.goal, 100)}` }),
+  };
+  const viewOf = {
+    decision: (id) => decisionView(store.getDecision(id)),
+    precedent: (id) => precedentView(store.getPrecedent(id)),
+    branch: (id) => branchView(store.getBranch(id)),
+    concept: (id) => conceptView(store.getConcept(id)),
+    step: (id) => stepView(store.getStep(id)),
+    guide: (id) => guideView(store.getGuide(id)),
+  };
+  // A search hit of a story record as one line, null when it may not go out, undefined for other types.
+  function line(hit) {
+    if (!GRAPH_TYPES.includes(hit.type)) return undefined;
+    const v = viewOf[hit.type](hit.ref);
+    return v ? lineOf[hit.type](v) : null;
+  }
+
+  // ---------- what a call declares ----------
+
+  function declared(a) {
+    const out = {};
+    if (a.part !== undefined && a.part !== null) {
+      if (!isStr(a.part) || a.part.length > 200 || !partKey(a.part)) throw new Refusal({ field: 'part', fix: 'part names a part of the film, e.g. "Opening" or "intro-tv". Part names: read cut0://vocabulary.' });
+      out.part = partKey(a.part);
+    }
+    if (a.topics !== undefined && a.topics !== null) {
+      if (!Array.isArray(a.topics) || a.topics.length > 12 || a.topics.some((t) => typeof t !== 'string' || t.length > 32 || !SLUG.test(t))) {
+        throw new Refusal({ field: 'topics', fix: 'topics are up to 12 short lowercase words or dashed words, e.g. ["song", "pace"]. Topic names: read cut0://vocabulary.' });
+      }
+      out.topics = [...new Set(a.topics)];
+    }
+    return out;
+  }
+  function phrasingsOf(a) {
+    if (a.phrasings === undefined) return [];
+    if (!Array.isArray(a.phrasings) || !a.phrasings.length || a.phrasings.length > 8 || a.phrasings.some((p) => !isStr(p) || p.length > 500)) {
+      throw new Refusal({ field: 'phrasings', fix: 'phrasings is a list of 1 to 8 texts of up to 500 characters: the same question put several ways, in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary).' });
+    }
+    return a.phrasings;
+  }
+
+  // The owner's precedents an agent must follow for a part and topics, found without searching.
+  function standing(project, { part, topics } = {}) {
+    if (!project || (!part && !topics?.length)) return undefined;
+    return store.standingFor({ project, part: part ?? null, topics: topics ?? [], projects: seen }).map(precedentView).filter(Boolean).map(compact);
+  }
+  // Every live precedent of a project that reaches past one item, and those about the whole film.
+  function standingAll(project) {
+    return store.listPrecedents({ project, status: ['standing', 'open'] })
+      .filter((p) => p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || !p.part || p.part === WHOLE_FILM)
+      .map(precedentView).filter(Boolean).map(compact);
+  }
+
+  // ---------- search and lists ----------
+
+  // The union of one or more phrasings: precedents and decisions first, best first, then the other
+  // types asked for. Up to `limit` of each group.
+  function search({ text, phrasings = [], project, part, topics, types, limit = 20 }) {
+    const all = [...(isStr(text) ? [text] : []), ...phrasings];
+    const want = types?.length ? types.filter((t) => GRAPH_TYPES.includes(t)) : ['precedent', 'decision', 'concept'];
+    const items = [];
+    if (want.includes('precedent') || want.includes('decision')) {
+      const hits = store.searchPrecedents({ phrasings: all, project, part, topics: topics ?? [], projects: seen, limit: limit * 2 });
+      items.push(...hits.filter((h) => want.includes(h.type)).map((h) => line({ type: h.type, ref: h.id })).filter(Boolean).slice(0, limit));
+    }
+    const rest = want.filter((t) => t !== 'precedent' && t !== 'decision');
+    if (rest.length) {
+      const hits = store.search({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], limit: limit * 3, any: true });
+      items.push(...hits.map(line).filter(Boolean).slice(0, limit));
+    }
+    return items;
+  }
+  function list(type, { project, part, status, kind, decision, branch }) {
+    const pk = part ?? undefined;
+    const rows = {
+      decision: () => store.listDecisions({ project, part: pk }).map(decisionView),
+      precedent: () => store.listPrecedents({ project, part: pk, status, kind }).map(precedentView),
+      branch: () => store.listBranches({ project, part: pk }).map(branchView),
+      concept: () => store.listConcepts().map(conceptView),
+      step: () => store.listSteps({ project, decision, branch }).map(stepView),
+      guide: () => store.listGuides({ project }).map(guideView),
+    }[type]();
+    return rows.filter(Boolean).filter((r) => type !== 'decision' || !status || r.status === status).map((r) => lineOf[type](r));
+  }
+
+  // ---------- writing ----------
+
+  // The record lists a propose call carries, checked for shape.
+  function listsIn(a) {
+    const out = [];
+    for (const k of Object.keys(RECORD_LISTS)) {
+      if (a[k] === undefined) continue;
+      if (!Array.isArray(a[k]) || !a[k].length || a[k].length > 500) throw new Refusal({ field: k, fix: `${k} is a list of 1 to 500 records.` });
+      out.push(k);
+    }
+    return out;
+  }
+  // Write each list; a refusal names the list and the item. Runs inside the caller's transaction.
+  function writeLists(env, project, a, lists) {
+    const out = {};
+    const at = (e, f) => {
+      if (e instanceof Refusal) e.problems = e.problems.map((p) => ({ ...p, field: `${f}.${p.field}` }));
+      return e;
+    };
+    for (const k of Object.keys(RECORD_LISTS).filter((x) => lists.includes(x))) {
+      if (k === 'actions') {
+        const r = store.addActions(env, project, a.actions);
+        out.actions = r.ids;
+        if (r.skipped) out.actions_skipped = r.skipped;
+        continue;
+      }
+      out[k] = a[k].map((item, i) => {
+        try {
+          if (k === 'concepts') return store.putConcept(env, item).id;
+          if (k === 'decisions') return store.addDecision(env, project, item).id;
+          if (k === 'branches') return store.addBranch(env, project, item).id;
+          if (k === 'links') return store.addLink(env, project, item).id;
+          if (k === 'steps') return store.addStep(env, project, item).id;
+          return store.addGuide(env, project, item).id;
+        } catch (e) { throw at(e, `${k}[${i}]`); }
+      });
+    }
+    return out;
+  }
+
+  // An inbox item about a precedent, as this reader may see it.
+  function inboxItem(item) {
+    if (item.type !== 'precedent') return item;
+    if (seen(item.project, item.class)) return item;
+    return { event: item.event, type: item.type, project: item.project, precedent: item.precedent, time: item.time, author: item.author, ...PRIVATE };
+  }
+
+  // ---------- sources ----------
+
+  // Each source with the line its quote starts on now, in the notes folders the owner named.
+  function located(sources) {
+    return (sources ?? []).map((s) => ({ ...s, line: noteLine(s.file, s.quote) }));
+  }
+  function noteLine(file, quote) {
+    if (!notesReal.length || typeof file !== 'string' || !NOTE_EXT.has(path.extname(file).toLowerCase())) return null;
+    for (const root of notesReal) {
+      const full = path.resolve(root, file);
+      if (!inside(full, [root])) continue;
+      let real;
+      let st;
+      try { real = fs.realpathSync(full); st = fs.statSync(real); } catch { continue; }
+      if (!inside(real, notesReal) || !st.isFile() || st.size > MAX_NOTE) continue;
+      const key = `${real}\n${st.mtimeMs}\n${quote}`;
+      if (!noteCache.has(key)) {
+        if (noteCache.size > 2000) noteCache.clear();
+        let text = '';
+        try { text = fs.readFileSync(real, 'utf8'); } catch { /* unreadable: no line */ }
+        noteCache.set(key, lineOfQuote(text, quote));
+      }
+      const n = noteCache.get(key);
+      if (n) return n;
+    }
+    return null;
+  }
+
+  // ---------- reads ----------
+
+  function partsOf(project) {
+    const parts = new Map();
+    const add = (key, label) => { if (key && !parts.has(key)) parts.set(key, label ?? key); };
+    store.listDecisions({ project, live: false }).filter((d) => seen(d.project, d.class)).forEach((d) => add(d.part, d.part_label));
+    store.listBranches({ project }).filter((b) => seen(b.project, b.class)).forEach((b) => add(b.part, b.part_label));
+    store.listPrecedents({ project }).filter((p) => seen(p.project, p.class)).forEach((p) => add(p.part, p.part_label));
+    return [...parts].map(([key, label]) => ({ key, label }));
+  }
+  function vocabulary() {
+    const v = store.vocabulary({ projects: seen });
+    const parts = store.listProjects().flatMap((p) => partsOf(p.id).map((x) => ({ project: p.id, ...x })));
+    return { ...v, parts };
+  }
+  const brief = (a = {}) => {
+    const project = a.project;
+    store.needProject(project);
+    const d = declared(a);
+    const p = store.getProject(project);
+    const part = d.part ?? null;
+    const rules = part || d.topics?.length ? standing(project, d) : standingAll(project);
+    const open = store.listDecisions({ project, part: part ?? undefined }).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
+    const versions = store.listBranches({ project, part: part ?? undefined }).map(branchView).filter(Boolean);
+    return {
+      project: { id: p.id, title: p.title }, part, topics: d.topics ?? [],
+      standing: rules,
+      open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, part: x.part, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended ? { recommended: true } : {}) })) })),
+      branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, part: b.part, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
+      parts: partsOf(project),
+      read_next: ['cut0://vocabulary', `cut0://precedents/${project}${part ? `/${part}` : ''}`, `cut0://md/${project}/brief`],
+      line: `${p.title}${part ? `, part ${part}` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}.`,
+    };
+  };
+  function precedentsOf(project, partText) {
+    store.needProject(project);
+    const part = partText ? partKey(partText) : null;
+    const all = store.listPrecedents({ project, part: part ?? undefined }).map(precedentView).filter(Boolean);
+    const wide = (p) => (p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) ? 0 : 1);
+    const byTime = (x, y) => (x.time < y.time ? 1 : x.time > y.time ? -1 : 0);
+    const live = all.filter((p) => p.status === 'standing' || p.status === 'open').sort((x, y) => wide(x) - wide(y) || byTime(x, y));
+    const replaced = all.filter((p) => p.status === 'superseded' || p.status === 'reversed').sort(byTime);
+    const open = store.listDecisions({ project, part: part ?? undefined }).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
+    return {
+      project, part,
+      precedents: [...live, ...replaced].map((p) => ({ ...p, source: located(p.source) })),
+      open_decisions: open.map((x) => lineOf.decision(x)),
+      search: `find {"project": "${project}"${part ? `, "part": "${part}"` : ''}, "phrasings": ["...", "..."], "topics": [...]}`,
+    };
+  }
+
+  // ---------- Markdown ----------
+
+  const one = (s) => String(s ?? '').replace(/\s*\n\s*/g, ' ');
+  const HEAD = 'Read-only: made from cut0\'s records. Changes go through cut0 (propose, the board), never into this file.';
+  function mdPrecedent(p) {
+    const out = [`- **${p.id}** ${one(p.line)}`];
+    for (const s of p.source ?? []) out.push(`  - source: ${one(s.file)}${s.line ? `, line ${s.line} now` : ''}: "${one(short(s.quote, 300))}"`);
+    if (p.rejected?.some((r) => r.reason)) for (const r of p.rejected.filter((x) => x.reason)) out.push(`  - turned down "${one(r.label ?? r.id)}": ${one(r.reason)}`);
+    return out.join('\n');
+  }
+  const markdown = {
+    brief(project) {
+      const b = guard(brief({ project }));
+      return [
+        `# ${one(b.project.title)}`, '', HEAD, '', '## Standing precedents', '',
+        ...(b.standing.length ? b.standing.map((p) => `- **${p.id}** ${one(p.line)}`) : ['None yet.']), '',
+        '## Open decisions', '',
+        ...(b.open_decisions.length ? b.open_decisions.map((d) => `- **${d.id}** ${one(d.question)} (${d.options.map((o) => `${o.id}: ${one(o.label)}${o.recommended ? ', recommended' : ''}`).join('; ')})`) : ['None.']), '',
+        '## Parts', '',
+        ...(b.parts.length ? b.parts.map((p) => `- ${one(p.label)} (\`${p.key}\`)`) : ['None named yet.']), '',
+        '## Versions', '',
+        ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.part}, ${x.duration_s} s${x.parent ? `, from ${x.parent}` : ''}`) : ['None yet.']), '',
+      ].join('\n');
+    },
+    precedents(project) {
+      const v = guard(precedentsOf(project));
+      const parts = new Map();
+      for (const p of v.precedents) {
+        const k = p.part ?? WHOLE_FILM;
+        if (!parts.has(k)) parts.set(k, []);
+        parts.get(k).push(p);
+      }
+      const out = [`# Precedents: ${project}`, '', HEAD, '', 'Each line keeps the owner\'s scope: one item, a kind of item, or a standing rule. Superseded and reversed ones come after what replaced them.', ''];
+      for (const [k, list] of parts) out.push(`## ${k}`, '', ...list.map(mdPrecedent), '');
+      if (!v.precedents.length) out.push('None yet.', '');
+      return out.join('\n');
+    },
+    decisions(project) {
+      const list = guard(store.listDecisions({ project }).map(decisionView).filter(Boolean));
+      const out = [`# Decisions: ${project}`, '', HEAD, ''];
+      for (const d of list) {
+        out.push(`## ${d.id}: ${one(d.question)}`, '', `Status: ${d.status}${d.part ? `. Part: ${d.part}` : ''}${d.topics?.length ? `. Topics: ${d.topics.join(', ')}` : ''}.`, '');
+        for (const o of d.options) out.push(`- ${o.id}: ${one(o.label)}${o.recommended ? ' (recommended)' : ''}`);
+        if (d.context) out.push('', one(d.context));
+        out.push('');
+      }
+      if (!list.length) out.push('None yet.', '');
+      return out.join('\n');
+    },
+    glossary() {
+      const list = guard(store.listConcepts().map(conceptView));
+      const out = ['# Glossary', '', HEAD, ''];
+      for (const c of list) {
+        out.push(`## ${one(c.prefLabel)}`, '');
+        if (c.altLabel?.length) out.push(`Also: ${c.altLabel.map(one).join(', ')}.`, '');
+        out.push(one(c.definition), '');
+        if (c.scopeNote) out.push(one(c.scopeNote), '');
+        for (const a of c.app_steps ?? []) {
+          out.push(`${a.app}${a.version ? ` ${a.version}` : ''}:`, '', ...a.steps.map((s, i) => `${i + 1}. ${one(s)}`), '');
+        }
+        if (c.broader?.length || c.related?.length) out.push(`See: ${[...(c.broader ?? []), ...(c.related ?? [])].join(', ')}.`, '');
+        if (c.sources?.length) out.push(`Sources: ${c.sources.join(' ')}`, '');
+      }
+      return out.join('\n');
+    },
+  };
+
+  // A story-record address as an object, or null when the address is not one of these.
+  function read(uri) {
+    let m;
+    const found = (v, what, id) => {
+      if (!v) throw new Refusal({ field: 'uri', fix: `no ${what} ${id}.` }, 404);
+      return v;
+    };
+    if ((m = /^cut0:\/\/decision\/(d\d+)$/.exec(uri))) return { uri, decision: found(viewOf.decision(m[1]), 'decision', m[1]) };
+    if ((m = /^cut0:\/\/precedent\/(t\d+)$/.exec(uri))) {
+      const p = found(viewOf.precedent(m[1]), 'precedent', m[1]);
+      return { uri, precedent: { ...p, source: located(p.source) } };
+    }
+    if ((m = /^cut0:\/\/branch\/(b\d+)$/.exec(uri))) return { uri, branch: found(viewOf.branch(m[1]), 'branch', m[1]) };
+    if ((m = /^cut0:\/\/step\/(s\d+)$/.exec(uri))) return { uri, step: found(viewOf.step(m[1]), 'step', m[1]) };
+    if ((m = /^cut0:\/\/guide\/(g\d+)$/.exec(uri))) return { uri, guide: found(viewOf.guide(m[1]), 'guide', m[1]) };
+    if ((m = /^cut0:\/\/concept\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, concept: found(viewOf.concept(m[1]), 'concept', m[1]) };
+    if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
+    if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
+    if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
+      let part = null;
+      try { part = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the part in cut0://precedents/<project>/<part> is a part key, e.g. "intro-tv".' }); }
+      return { uri, ...precedentsOf(m[1], part) };
+    }
+    if (uri === 'cut0://md/glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };
+    if ((m = /^cut0:\/\/md\/([^/]+)\/([a-z]+)$/.exec(uri))) {
+      if (!MD_VIEWS.includes(m[2])) throw new Refusal({ field: 'uri', fix: `the Markdown views are ${MD_VIEWS.map((v) => `cut0://md/<project>/${v}`).join(', ')}.` }, 404);
+      if (m[2] === 'glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };
+      store.needProject(m[1]);
+      return { uri, mimeType: 'text/markdown', markdown: markdown[m[2]](m[1]) };
+    }
+    return null;
+  }
+
+  return { line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary };
+}

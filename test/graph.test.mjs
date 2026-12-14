@@ -206,6 +206,16 @@ test('steps and guide steps say why and how to check; actions are evidence, once
   s.addPractice(relayed, 'demo', { guide: g, step: 2, state: 'stuck', text: 'I got lost on the hold' });
   out = s.getGuide(g);
   assert.deepEqual(out.subgoals.map((sg) => sg.steps[0].fade), ['full', 'full'], 'stuck puts the help back, and no earlier subgoal shows less');
+  // Only the owner's steps hold back the fade of earlier subgoals: a step the agent does is not practised.
+  const render = { label: 'Render', steps: [{ do: 'Render the timeline', why: 'to see the hold play', check: 'no render bar is left', who: 'agent' }] };
+  const g2 = s.addGuide(lane, 'demo', { ...guide, subgoals: [guide.subgoals[0], render] }).id;
+  s.addPractice(OWNER, 'demo', { guide: g2, step: 1, state: 'done-unaided' });
+  assert.deepEqual(s.getGuide(g2).subgoals.map((sg) => sg.steps[0].fade), ['hint', 'full'], 'an agent step in the last subgoal does not cap the owner\'s earlier one');
+  const g3 = s.addGuide(lane, 'demo', { ...guide, subgoals: [guide.subgoals[0], render, guide.subgoals[1]] }).id;
+  s.addPractice(OWNER, 'demo', { guide: g3, step: 1, state: 'done-unaided' });
+  assert.deepEqual(s.getGuide(g3).subgoals.map((sg) => sg.steps[0].fade), ['full', 'full', 'full'], 'an owner step after the agent step still does');
+  s.addPractice(OWNER, 'demo', { guide: g3, step: 3, state: 'done-unaided' });
+  assert.deepEqual(s.getGuide(g3).subgoals.map((sg) => sg.steps[0].fade), ['hint', 'full', 'hint']);
   s.close();
 });
 

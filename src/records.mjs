@@ -15,7 +15,9 @@ export const SCHEMA_KEYED = 2;
 export const CLASSES = ['N', 'P', 'D'];
 export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
 export const BASES = ['measured', 'judged'];
-export const SETTINGS = { 'share.speech': 'boolean' };
+// share.speech lets class P transcript lines reach agents; share.private lets the other class P
+// records (decisions, precedents and the rest of the story records marked P) reach them.
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean' };
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
 export const STEP_REQUIRED = Object.freeze({

@@ -616,6 +616,23 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       if (!asset && !path) throw new Refusal({ field: 'asset', fix: 'give the asset id (or the file path) whose hold the owner releases.' });
       return { kind: 'hold', project, ref: null, about: asset ? { asset } : null, class: 'N', payload: { asset, path, release: true, request: requestMeta(request) } };
     },
+    // Story records in the owner's voice: a pick, a no, a rule and the rest (graph.mjs), how a
+    // guide's step went, and a link from a record or range to a concept.
+    precedent(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.precedentDraft(OWNER, project, rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    practice(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.practiceDraft(OWNER, project, rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    link(input, request) {
+      const { project = null, ...rest } = input ?? {};
+      const d = store.linkDraft(OWNER, project, rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
   };
   // The event as it is signed: what will be stored, without its id and chain hashes.
   const signedForm = (d) => ({
@@ -990,11 +1007,16 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     inbox(lane, after = 0, limit = 100) {
       const rows = db.prepare(`SELECT e.* FROM events e WHERE e.id > ? AND (
           (e.kind IN ('answer', 'comment') AND e.actor IN (${OWNER_VOICES.map(() => '?').join(', ')}) AND e.ref IN (SELECT id FROM posts WHERE lane = ?))
-          OR (e.kind = 'verdict' AND e.ref IN (SELECT id FROM claims WHERE author = ?)))
-        ORDER BY e.id LIMIT ?`).all(after, ...OWNER_VOICES, lane, lane, limit + 1);
+          OR (e.kind = 'verdict' AND e.ref IN (SELECT id FROM claims WHERE author = ?))
+          OR (e.kind = 'precedent' AND json_extract(e.payload, '$.decision') IN (SELECT id FROM decisions WHERE author = ?)))
+        ORDER BY e.id LIMIT ?`).all(after, ...OWNER_VOICES, lane, lane, lane, limit + 1);
       const more = rows.length > limit;
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
+        if (r.kind === 'precedent') {
+          // The owner's ruling on a decision this lane asked: the precedent's id, kind, pick and words.
+          return { event: id, type: 'precedent', project: r.project, precedent: r.ref, class: r.class, ...v };
+        }
         const target = r.kind === 'verdict' ? q.claim.get(r.ref) : q.postRow.get(r.ref);
         const about = r.kind === 'verdict' ? { claim: r.ref, predicate: target?.predicate, subject: target?.subject } : { post: r.ref, post_title: target?.title, post_kind: target?.kind };
         return { event: id, type: r.kind, project: r.project, ...about, ...v };
@@ -1020,12 +1042,16 @@ export function openStore(file, { key = null, onHead = null } = {}) {
 
     // ---------- search (FTS5) ----------
 
-    // Words in claims, observation labels and text, owner words and posts. Each word must appear;
-    // the last may be a prefix. Returns { ref, type, class, project, asset, score } best first.
-    search({ text, project, types, classes = ['D'], limit = 50 } = {}) {
+    // Words in claims, observation labels and text, owner words, posts and story records. Each word
+    // must appear, and the last may be a prefix; with any, a record needs only one of the words (or
+    // the start of a longer one). Returns { ref, type, class, project, asset, score } best first.
+    search({ text, project, types, classes = ['D'], limit = 50, any = false } = {}) {
       const terms = String(text ?? '').match(/[\p{L}\p{N}_]+/gu) ?? [];
       if (!terms.length) return [];
-      const match = terms.slice(0, 12).map((t, i, a) => `"${t}"${i === a.length - 1 && t.length >= 3 ? '*' : ''}`).join(' ');
+      const stem = (t) => t.replace(/(?:ings?|ed|es|s|ly)$/, '');
+      const match = any
+        ? [...new Set(terms.slice(0, 64).map((t) => t.toLowerCase()))].flatMap((t) => (t.length >= 5 && stem(t).length >= 4 ? [`"${t}"`, `"${stem(t)}"*`] : [`"${t}"`])).join(' OR ')
+        : terms.slice(0, 12).map((t, i, a) => `"${t}"${i === a.length - 1 && t.length >= 3 ? '*' : ''}`).join(' ');
       const where = ['search MATCH ?'];
       const args = [match];
       // Records of no project (concepts) are found from every project.

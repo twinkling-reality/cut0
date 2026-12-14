@@ -15,12 +15,19 @@ const P = 'io.modelcontextprotocol/';
 
 export const INSTRUCTIONS = [
   'cut0 holds what is known about a video project: assets (footage, stills, sound) with content ids, what local tools measured about them (observations: loudness, motion, held frames, sound events, speech, Vision labels, moments), what agents propose (claims), and the owner\'s verdicts and words.',
-  'Find things with find (words and filters) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
-  'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence. Claims never overwrite anything; only the owner accepts, rejects, picks or edits them.',
-  'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers and verdicts with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
-  'Start ingest of a folder with ingest; export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml.',
+  'It also holds the story records: decisions put to the owner, the owner\'s precedents (picks, noes, rules, each with its own scope), versions of each part of the film, editing concepts and the links to them, and the build log (steps with why and check, actions, guides).',
+  'Before you work on a part of the film, call brief with the part and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
+  'Find things with find (words, or several phrasings in the owner\'s words from cut0://vocabulary, plus topics) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
+  'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
+  'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
+  'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml. The lead starts ingest of a folder with ingest.',
   'You never see footage, frames or file paths through this door: you get measurements and ids.',
 ].join(' ');
+const STORY_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
+const declareProps = {
+  part: { type: 'string', description: 'the part of the film this is about, e.g. "intro-tv": the owner\'s standing precedents for it come back in standing' },
+  topics: { type: 'array', items: { type: 'string' }, description: 'topic names from cut0://vocabulary, e.g. ["song", "pace"]: standing precedents that share one come back too' },
+};
 
 const madeSchema = {
   type: 'object', description: 'How this was made. how and basis always; rough, silent and unseen for preview and comparison.',
@@ -38,17 +45,24 @@ const subjectSchema = {
 export const TOOLS = [
   {
     name: 'find', title: 'Find in the project memory',
-    description: 'Search claims, observations (labels, speech, moments, held frames), owner words and board posts by words, or list a project\'s assets, claims, observations, posts or owner words by filters. Returns ids, one line each, and cut0:// addresses for read.',
+    description: 'Search claims, observations (labels, speech, moments, held frames), owner words, board posts and story records (decisions, precedents, branches, concepts, steps, guides) by words, or list them by filters. '
+      + 'For the owner\'s precedents, send phrasings: the same question put 3 to 5 ways in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary); their union is searched. '
+      + 'With part or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
+        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'several ways of saying what you look for; a record needs to match only some of their words' },
         project: { type: 'string' },
-        type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words'] },
+        ...declareProps,
+        type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words', ...STORY_TYPES] },
         asset: { type: 'string', description: 'only records about this asset id' },
         in: { type: ['number', 'string'] }, out: { type: ['number', 'string'], description: 'with asset: only records overlapping in..out seconds' },
         name: { type: 'string', description: 'observations whose name starts with this, e.g. "speech" or "segment.moment"' },
-        predicate: { type: 'string' }, status: { type: 'string', enum: ['proposed', 'accepted', 'rejected', 'edited', 'picked'] }, author: { type: 'string' },
+        predicate: { type: 'string' },
+        status: { type: 'string', description: 'claims: proposed, accepted, rejected, edited, picked; precedents: standing, open, superseded, reversed; decisions: open, relayed, picked, rejected, delegated, answered' },
+        kind: { type: 'string', description: 'assets: video, image, audio; precedents: pick, rejection, rule, delegation, reversal, ask, correction, note, question' },
+        author: { type: 'string' }, decision: { type: 'string' }, branch: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
       },
       additionalProperties: false,
@@ -60,21 +74,36 @@ export const TOOLS = [
     name: 'read', title: 'Read a cut0 address',
     description: 'Read one cut0:// address: cut0://projects, cut0://project/<id> (assets, ingest progress, exports), cut0://asset/<id> (probe, observations, moments, claims), '
       + 'cut0://range/<asset>/<in>-<out> (loudness, motion, held frames, sound, Vision, moments, speech, claims and owner words in that range), cut0://observation/<id> (the full series), '
-      + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>.',
+      + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>, '
+      + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
+      + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first), cut0://vocabulary (words for find phrasings, no records), '
+      + 'and Markdown views cut0://md/<project>/brief, /precedents, /decisions and cut0://md/glossary.',
     inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
   },
   {
-    name: 'propose', title: 'Propose claims',
+    name: 'propose', title: 'Propose claims and story records',
     description: 'Add claims to a project: what you conclude about the project, an asset or a range. Each claim: subject, predicate (dotted lowercase, e.g. "pick", "story.role", "shot.type"), value, confidence 0 to 1, '
       + 'basis ("measured" from observations or "judged"), how (short text), evidence (ids it rests on), and supersedes (your own earlier claim with no verdict yet). '
-      + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status.',
+      + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status. '
+      + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, part, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
+      + 'branches {part, label, parent, rationale, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
+      + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, decision, branch, evidence}; '
+      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}. Only the owner records precedents.',
     inputSchema: {
       type: 'object',
       properties: {
         project: { type: 'string' },
         model: { type: 'string', description: 'the model you run on, as you know it' },
+        ...declareProps,
+        decisions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        branches: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        concepts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        links: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        steps: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        guides: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        actions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         claims: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
@@ -88,14 +117,23 @@ export const TOOLS = [
           },
         },
       },
-      required: ['project', 'claims'],
+      required: ['project'],
     },
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'brief', title: 'Brief for a part of the film',
+    description: 'What to know before working on a part: the owner\'s standing precedents for that part and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
+      + 'the open decisions, the versions of the part, and the parts named so far. Without part or topics: every precedent that reaches past one item, and those about the whole film.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, ...declareProps }, required: ['project'], additionalProperties: false },
+    annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
   },
   {
     name: 'board_post', title: 'Post to the owner\'s board',
     description: 'Post one output for the owner: a preview, comparison, measurement, decision, recipe, critique, design or document. '
-      + 'Media are absolute paths of files on this Mac; the door probes them, copies files from outside the served folders into its own store, makes H.264 proxies when needed and serves them only to the board. '
+      + 'Media are absolute paths of files inside the folders cut0 serves (ingested folders and the owner\'s --footage folders); the door probes them, makes H.264 proxies when needed and serves them only to the board. '
+      + 'With part or topics, the owner\'s standing precedents for them come back in standing. '
       + 'Returns { id, url, line }: give the owner the url. detail by kind: preview {}; comparison { items: [{ media, label }], sync }; '
       + 'measurement { unit, series, about }; decision { type: "taste" | "logistics", question, options: [{ id, label, media: [n] }], recommend, answer: "pick" | "yes-no" | "text", evidence: [post ids] }; '
       + 'recipe { editor, steps: [{ do, why, check, t, media }] } where every step says why and how to check it; critique { issues: [{ severity, where, text }] }; design { sections }; document {} with the text in body. '
@@ -107,7 +145,7 @@ export const TOOLS = [
         media: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, label: { type: 'string' }, hold: { description: 'true, or [[t, t_end], ...]: keep the file, or parts of it, from being shown or served. A hold stays on the file.' } }, required: ['path'] } },
         made: madeSchema, detail: { type: 'object' }, supersedes: { type: 'string' },
         where: { type: 'object', properties: { section: { type: 'string' }, film_t: { type: ['number', 'null'] }, film_t_end: { type: ['number', 'null'] } }, required: ['section'] },
-        key: { type: 'string' },
+        key: { type: 'string' }, ...declareProps,
       },
       required: ['project', 'kind', 'title', 'made'],
     },
@@ -115,7 +153,7 @@ export const TOOLS = [
   },
   {
     name: 'board_inbox', title: 'Read the owner\'s answers and verdicts',
-    description: 'The owner\'s answers and comments on your posts and verdicts on your claims, verbatim with times, after a cursor. Pass the reply\'s next back as after next time and store it with lane_checkpoint. '
+    description: 'The owner\'s answers and comments on your posts, verdicts on your claims and rulings (precedents) on your decisions, verbatim with times, after a cursor. Pass the reply\'s next back as after next time and store it with lane_checkpoint. '
       + 'Without after, it starts at your last checkpoint\'s cursor. Authors: owner (on the board) or relayed (the owner\'s chat words, recorded by the lead).',
     inputSchema: { type: 'object', properties: { after: { type: 'integer', minimum: 0 } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
@@ -152,8 +190,10 @@ export const TOOLS = [
   },
   {
     name: 'relay', title: 'Relay the owner\'s chat words',
-    description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). Authored relayed, never owner.',
-    inputSchema: { type: 'object', properties: { post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' }, chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' }, project: { type: 'string' }, about: {}, context: { type: 'string' } } },
+    description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
+      + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, part, source: [{file, quote}], said_at}}): '
+      + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went. Authored relayed, never owner.',
+    inputSchema: { type: 'object', properties: { post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' }, chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' }, project: { type: 'string' }, about: {}, context: { type: 'string' }, precedent: { type: 'object' }, practice: { type: 'object' } } },
   },
 ];
 
@@ -164,6 +204,17 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://observation/{id}', name: 'observation', description: 'One observation with its full series', mimeType: 'application/json' },
   { uriTemplate: 'cut0://claim/{id}', name: 'claim', description: 'One claim with the owner\'s verdicts', mimeType: 'application/json' },
   { uriTemplate: 'cut0://post/{id}', name: 'post', description: 'One post on the review board', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://decision/{id}', name: 'decision', description: 'A decision put to the owner, its options and status', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://precedent/{id}', name: 'precedent', description: 'One of the owner\'s precedents, with its scope, words and sources', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://precedents/{project}/{part}', name: 'precedents', description: 'The owner\'s precedents for a part (and the whole film), live ones first', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a part of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://concept/{id}', name: 'concept', description: 'An editing concept: definition, aliases, broader and related ones, Final Cut steps, examples', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions or glossary', mimeType: 'text/markdown' },
+];
+export const FIXED = [
+  { uri: 'cut0://vocabulary', name: 'vocabulary', description: 'Feeling words, topic names, part names, and concept names and aliases, for writing find phrasings. No records.', mimeType: 'application/json' },
+  { uri: 'cut0://concepts', name: 'concepts', description: 'Every editing concept, by id', mimeType: 'application/json' },
+  { uri: 'cut0://md/glossary', name: 'glossary', description: 'The concepts as a read-only Markdown glossary', mimeType: 'text/markdown' },
 ];
 
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } });
@@ -254,7 +305,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
     case 'resources/list':
       try {
         const { projects } = door.read(ctx, 'cut0://projects');
-        return { result: { resources: [{ uri: 'cut0://projects', name: 'projects', mimeType: 'application/json' }, ...projects.map((p) => ({ uri: p.uri, name: p.id, title: p.title, mimeType: 'application/json' }))] } };
+        return { result: { resources: [{ uri: 'cut0://projects', name: 'projects', mimeType: 'application/json' }, ...FIXED, ...projects.map((p) => ({ uri: p.uri, name: p.id, title: p.title, mimeType: 'application/json' }))] } };
       } catch (e) {
         return { error: { code: -32603, message: e.message } };
       }
@@ -263,6 +314,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
     case 'resources/read':
       try {
         const out = door.read(ctx, params.uri);
+        if (out?.mimeType === 'text/markdown') return { result: { contents: [{ uri: params.uri, mimeType: 'text/markdown', text: out.markdown }] } };
         return { result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(out) }] } };
       } catch (e) {
         if (e instanceof Refusal) return { error: { code: e.status === 404 ? notFound : -32602, message: e.problems.map((p) => p.fix).join(' '), data: { uri: params.uri } } };

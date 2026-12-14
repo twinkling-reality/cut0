@@ -9,14 +9,17 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
 
-  serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--board <dir>]
-             [--load-limit 20] [--accept-log]
+  serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
+             [--board <dir>] [--load-limit 20] [--accept-log]
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
   token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference]
   status     [--project <id>]
-  find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words]
+  find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
+             [--phrasing <text>]... [--part <part>] [--topics song,pace]
+  brief      --project <id> [--part <part>] [--topics song,pace]
   read       <cut0:// address>
+  md         --project <id> --out <dir>      (writes brief, precedents, decisions and glossary as read-only .md)
   propose    --project <id> --file <claims.json>       (a JSON list of claims)
   post       --file <post.json>
   inbox      [--after <n>]
@@ -33,14 +36,14 @@ const USAGE = `usage: cut0 <command> [options]
   its chain or head, and says so in the log.`;
 
 function parse(argv) {
-  const out = { _: [], footage: [] };
+  const out = { _: [], footage: [], notes: [], phrasing: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { out._.push(a); continue; }
     const key = a.slice(2);
     const next = argv[i + 1];
     const v = next !== undefined && !next.startsWith('--') ? argv[++i] : true;
-    if (key === 'footage') out.footage.push(v);
+    if (key === 'footage' || key === 'notes' || key === 'phrasing') out[key].push(v);
     else out[key] = v;
   }
   return out;
@@ -77,6 +80,35 @@ async function call(a, method, route, body) {
 
 const readFileJson = (f) => JSON.parse(fs.readFileSync(path.resolve(f), 'utf8'));
 
+// The project's Markdown views as files an agent can read with its own tools. Each file is read-only
+// (mode 444) and is replaced whole on every run: edits to it change nothing in cut0.
+async function markdownFiles(a) {
+  if (typeof a.project !== 'string' || typeof a.out !== 'string') { console.error('md needs --project <id> and --out <dir>'); return 2; }
+  const api = a.api ?? process.env.CUT0_API ?? 'http://127.0.0.1:4756';
+  const token = a.token ?? process.env.CUT0_LANE_TOKEN;
+  const dir = path.resolve(a.out);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const view of ['brief', 'precedents', 'decisions', 'glossary']) {
+    let res;
+    try {
+      res = await fetch(`${api}/api/read?uri=${encodeURIComponent(`cut0://md/${a.project}/${view}`)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    } catch (e) {
+      console.error(`cannot reach the cut0 daemon at ${api}: ${e.cause?.code ?? e.message}. Start it with: cut0 serve`);
+      return 1;
+    }
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) { console.error(out.line ?? JSON.stringify(out)); return res.status >= 500 ? 1 : 2; }
+    const file = path.join(dir, `${view}.md`);
+    if (fs.existsSync(file)) fs.chmodSync(file, 0o644);
+    const tmp = `${file}.part-${process.pid}`;
+    fs.writeFileSync(tmp, out.markdown, { mode: 0o644 });
+    fs.renameSync(tmp, file);
+    fs.chmodSync(file, 0o444);
+  }
+  console.log(`Wrote brief.md, precedents.md, decisions.md and glossary.md for ${a.project}, read-only.`);
+  return 0;
+}
+
 async function main(argv) {
   const a = parse(argv);
   const [cmd, ...rest] = a._;
@@ -85,7 +117,7 @@ async function main(argv) {
     case 'serve': {
       const { startDaemon } = await import('../src/daemon.mjs');
       const d = await startDaemon({
-        port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage,
+        port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
       });
@@ -114,7 +146,12 @@ async function main(argv) {
       break;
     case 'ingest': return tool('ingest', { project: a.project, folder: a.folder && path.resolve(a.folder), title: a.title, reference: !!a.reference });
     case 'status': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(a.project ? `cut0://project/${a.project}` : 'cut0://projects')}`);
-    case 'find': return tool('find', { text: rest.join(' ') || undefined, project: a.project, type: a.type });
+    case 'find': return tool('find', {
+      text: rest.join(' ') || undefined, project: a.project, type: a.type, ...(a.phrasing.length ? { phrasings: a.phrasing } : {}),
+      ...(typeof a.part === 'string' ? { part: a.part } : {}), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}),
+    });
+    case 'brief': return tool('brief', { project: a.project, ...(typeof a.part === 'string' ? { part: a.part } : {}), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}) });
+    case 'md': return markdownFiles(a);
     case 'read': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(rest[0] ?? '')}`);
     case 'propose': return tool('propose', { project: a.project, claims: readFileJson(a.file) });
     case 'post': return tool('board_post', readFileJson(a.file));

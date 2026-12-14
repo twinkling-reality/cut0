@@ -18,6 +18,7 @@ import { underHold, recordUnderHold } from './holds.mjs';
 import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
+import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -38,6 +39,7 @@ export function budgetOf(b = {}) {
   return out;
 }
 export const WITHHELD = '[withheld: path]';
+const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'link', steps: 'step', guides: 'guide', actions: 'action' };
 // What a file path or a media file name looks like: an extension of a media file anywhere, a path of
 // two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
 const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));
@@ -59,7 +61,7 @@ export function checkShape(value, field) {
 }
 // Which scope each tool needs.
 export const TOOL_SCOPES = {
-  find: 'read', read: 'read', board_inbox: 'read', lane_resume: 'read',
+  find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read',
   propose: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
 };
@@ -70,9 +72,10 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], log = () => {} }) {
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {} }) {
   const exportDir = path.join(dataDir, 'exports');
   const calls = new Map();
+  const graph = createGraphDoor({ store, notes, guard: (x) => guard(x) });
 
   // ---------- who is calling ----------
 
@@ -104,7 +107,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   function nValues() {
     const h = store.head().id;
     if (nCache.head === h) return nCache.values;
-    const set = new Set([dataDir, keyDir, ...footage].filter(Boolean));
+    const set = new Set([dataDir, keyDir, ...footage, ...notes].filter(Boolean));
     const folders = new Set(store.allFolders());
     // Every folder and media file path, and each file's name with its extension (names can carry people's names).
     for (const p of [...store.allPaths(), ...store.allMediaPaths()]) {
@@ -187,6 +190,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : allowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...withheld(w.class) });
 
   function line(hit) {
+    const story = graph.line(hit);
+    if (story !== undefined) return story;
     if (hit.type === 'claim') {
       const c = store.getClaim(hit.ref);
       return c && claimView(c) && { id: c.id, type: 'claim', uri: `cut0://claim/${c.id}`, line: `${c.predicate} = ${short(c.value)} on ${span(c.about)} (${c.status}, ${c.author})`, status: c.status };
@@ -220,11 +225,22 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
       if (a.project !== undefined) store.needProject(a.project);
       const types = a.type ? [].concat(a.type) : undefined;
-      const known = ['claim', 'observation', 'post', 'owner_words', 'asset'];
+      const known = ['claim', 'observation', 'post', 'owner_words', 'asset', ...GRAPH_TYPES];
       if (types && types.some((t) => !known.includes(t))) throw new Refusal({ field: 'type', fix: `type is one of ${known.join(', ')}.` });
+      const phrasings = graph.phrasingsOf(a);
+      const said = graph.declared(a);
+      // The owner's standing precedents for a declared part and topics come with every answer.
+      const standing = a.project ? graph.standing(a.project, said) : undefined;
+      const out = (items) => ({ count: items.length, items, ...(standing ? { standing } : {}) });
+      if (phrasings.length) {
+        if (types && types.some((t) => !GRAPH_TYPES.includes(t))) throw new Refusal({ field: 'type', fix: `phrasings search story records: type is one of ${GRAPH_TYPES.join(', ')}, or left out for precedents, decisions and concepts.` });
+        return out(graph.search({ text: a.text, phrasings, project: a.project, part: said.part, topics: said.topics, types, limit }));
+      }
       let items = [];
       if (isStr(a.text)) {
-        const hits = store.search({ text: a.text, project: a.project, types: types?.filter((t) => t !== 'asset'), classes: a.project ? classes(a.project) : ['D'], limit: limit * 4 });
+        const shared = a.project ? store.settingsOf(a.project) : {};
+        const cls = ['D', ...(shared['share.speech'] || shared['share.private'] ? ['P'] : [])];
+        const hits = store.search({ text: a.text, project: a.project, types: types?.filter((t) => t !== 'asset'), classes: cls, limit: limit * 4 });
         for (const h of hits) {
           if (a.asset && h.asset !== a.asset) continue;
           const l = line(h);
@@ -242,9 +258,15 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         if (t === 'observation') items = store.listObservations({ project: a.project, asset: a.asset, prefix: a.name, overlap }).map((o) => line({ type: 'observation', ref: o.id })).filter(Boolean);
         if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
         if (t === 'owner_words') items = store.listOwnerWords({ project: a.project, asset: a.asset }).map((w) => line({ type: 'owner_words', ref: w.id, project: a.project })).filter(Boolean);
+        if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, part: said.part, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
         items = items.slice(0, limit);
       }
-      return { count: items.length, items };
+      return out(items);
+    },
+
+    brief(ctx, a = {}) {
+      need(ctx, 'read');
+      return graph.brief(a);
     },
 
     read(ctx, a = {}) {
@@ -255,12 +277,29 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     propose(ctx, a = {}) {
       const b = need(ctx, 'propose');
       sameLane(ctx, a);
-      const n = Array.isArray(a.claims) ? a.claims.length : 0;
-      const used = store.countSince(ctx.lane, ['claim'], hourAgo());
-      if (used + n > b.claims_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
+      const lists = graph.listsIn(a);
+      const said = graph.declared(a);
+      if (a.claims === undefined && !lists.length) throw new Refusal({ field: 'claims', fix: `add claims, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
+      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + lists.reduce((s, k) => s + a[k].length, 0);
+      const used = store.countSince(ctx.lane, ['claim', ...Object.values(RECORD_LISTS)], hourAgo());
+      if (used + n > b.claims_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims and records in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
       if (Array.isArray(a.claims)) checkShape(a.claims, 'claims');
-      const ids = store.propose(env({ ...ctx, model: a.model ?? ctx.model }), a.project, a.claims);
-      return { ids, line: `Proposed ${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''}) in ${a.project}. The owner's verdicts come back in board_inbox.` };
+      for (const k of lists) checkShape(a[k], k);
+      const who = env({ ...ctx, model: a.model ?? ctx.model });
+      // Claims and records land together, or none of them.
+      const { ids, records } = store.atomic(() => ({
+        ids: a.claims !== undefined ? store.propose(who, a.project, a.claims) : [],
+        records: lists.length ? graph.writeLists(who, a.project, a, lists) : {},
+      }));
+      const standing = graph.standing(a.project, said);
+      const counts = [
+        ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
+        ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : k}`),
+      ];
+      return {
+        ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this part and its topics.` : ''}`,
+      };
     },
 
     async board_post(ctx, input = {}) {
@@ -269,6 +308,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (store.countSince(ctx.lane, ['post'], hourAgo()) >= b.posts_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} posted ${b.posts_per_hour} times in the last hour, its budget.` }, 429);
       const p = validatePost({ ...input, lane: ctx.lane });
       checkShape({ key: input.key, title: p.title, body: p.body, detail: p.detail, where: p.where, labels: p.media.map((m) => m.label ?? '') }, 'post');
+      const pushed = graph.standing(p.project, graph.declared(input));
       const seen = store.db.prepare('SELECT id FROM posts WHERE lane = ? AND key = ?').get(ctx.lane, p.key);
       if (seen) {
         const first = store.getPost(seen.id);
@@ -311,7 +351,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const proxies = files.filter((f) => f.proxy);
       if (proxies.length) notes.push(`making ${proxies.length === 1 ? 'a proxy' : `${proxies.length} proxies`} (${[...new Set(proxies.flatMap((f) => f.reasons))].join(', ')})`);
       if (p.supersedes) notes.push(`folds ${p.supersedes} under it`);
-      return { id: post.id, url: `${origin}/#/p/${post.id}`, line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${notes.length ? `; ${notes.join('; ')}` : ''}.` };
+      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(pushed ? { standing: pushed } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${notes.length ? `; ${notes.join('; ')}` : ''}.` };
     },
 
     board_inbox(ctx, a = {}) {
@@ -319,7 +359,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       sameLane(ctx, a);
       if (a.after !== undefined && !(Number.isInteger(a.after) && a.after >= 0)) throw new Refusal({ field: 'after', fix: 'after must be the "next" number from your last inbox read, or 0.' });
       const from = Number.isInteger(a.after) ? a.after : (store.lane(ctx.lane)?.cursor ?? 0);
-      return store.inbox(ctx.lane, from);
+      const box = store.inbox(ctx.lane, from);
+      return { ...box, items: box.items.map(graph.inboxItem) };
     },
 
     lane_checkpoint(ctx, cp = {}) {
@@ -338,7 +379,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const row = store.lane(lane);
       const cursor = row?.cursor ?? 0;
       const posts = store.listPosts({ lane }).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
-      const inbox = store.inbox(lane, cursor);
+      const box = store.inbox(lane, cursor);
+      const inbox = { ...box, items: box.items.map(graph.inboxItem) };
       const open = posts.filter((p) => p.kind === 'decision' && p.status === 'open').length;
       const claims = store.listClaims({ author: lane });
       return {
@@ -417,12 +459,24 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
     relay(ctx, a = {}) {
       need(ctx, 'relay');
+      const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane };
+      // The owner's ruling or rule from chat, as a precedent; or how a guide's step went, as practice.
+      if (a.precedent !== undefined || a.practice !== undefined) {
+        const what = a.precedent !== undefined ? 'precedent' : 'practice';
+        checkShape(a[what], what);
+        if (what === 'precedent') {
+          const r = store.addPrecedent(voice, a.project, a.precedent);
+          return { id: r.id, duplicate: r.duplicate, line: `${r.duplicate ? 'Already recorded' : 'Recorded'} the owner's words as precedent ${r.id} (author relayed).` };
+        }
+        const r = store.addPractice(voice, a.project, a.practice);
+        return { event: r.event, line: `Recorded how the step went (event ${r.event}, author relayed).` };
+      }
       checkShape({ text: a.text, context: a.context }, 'relay');
       if (a.post !== undefined) {
         const ev = store.relay(ctx.lane, a);
         return { id: ev.id, line: `Relayed the owner's chat words on ${a.post} (event ${ev.id}, author relayed).` };
       }
-      const ev = store.words({ actor: 'relayed', type: 'agent', relayed_by: ctx.lane }, a);
+      const ev = store.words(voice, a);
       return { id: ev.ref, line: `Recorded the owner's words as ${ev.ref} (author relayed).` };
     },
   };
@@ -526,6 +580,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const { file, ...rest } = x;
       return { uri, export: rest };
     }
+    const story = graph.read(uri);
+    if (story) return story;
     throw new Refusal({ field: 'uri', fix: `${uri} is not a cut0 address this door knows. Try "cut0://projects".` }, 404);
   }
 

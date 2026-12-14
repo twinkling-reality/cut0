@@ -60,10 +60,10 @@ test('2026-07-28: server/discover, tools/list and results carry resultType and s
   assert.match(r.json.result.instructions, /propose/);
   const list = await mcp(tok, 'tools/list');
   const names = list.json.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['find', 'read', 'propose', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml']);
+  assert.deepEqual(names, ['find', 'read', 'propose', 'brief', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml']);
   assert.ok(!names.includes('relay'), 'relay needs the relay scope');
   const ro = await mcp(readOnly, 'tools/list');
-  assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'board_inbox', 'lane_resume']);
+  assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'brief', 'board_inbox', 'lane_resume']);
   const t = await mcp(tok, 'resources/templates/list');
   assert.ok(t.json.result.resourceTemplates.some((x) => x.uriTemplate === 'cut0://range/{asset}/{in}-{out}'));
 });

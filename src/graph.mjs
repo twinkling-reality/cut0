@@ -689,6 +689,19 @@ export function graphStore(ctx) {
     return { class: cls, payload: { title, goal, why, subgoals, ...extra, ...(supersedes ? { supersedes } : {}) } };
   }
 
+  function checkPractice(env, project, input) {
+    const c = check();
+    const g = typeof input?.guide === 'string' ? get('SELECT * FROM guides WHERE id = ?', input.guide) : null;
+    if (!g || g.project !== project) throw new Refusal({ field: 'guide', fix: `guide ${JSON.stringify(input?.guide)} is not in project ${project}.` }, 404);
+    const steps = JSON.parse(g.data).subgoals.flatMap((sg) => sg.steps.map((s) => s.n));
+    if (!steps.includes(input.step)) c.fail('step', `step is one of guide ${g.id}'s step numbers: ${steps.join(', ')}.`);
+    const state = c.oneOf(input.state, 'state', PRACTICE_STATES, { required: true });
+    const fade = c.oneOf(input.fade, 'fade', FADES);
+    const text = c.text(input.text, 'text', { required: env.actor === 'relayed', max: 4000, fix: 'add text: the owner\'s words saying how the step went.' });
+    c.done();
+    return { guide: g.id, payload: { guide: g.id, step: input.step, state, ...(fade ? { fade } : {}), ...(text ? { text } : {}), ...(env.relayed_by ? { relayed_by: env.relayed_by } : {}) } };
+  }
+
   // ---------- outputs ----------
 
   function decisionOut(row) {
@@ -764,7 +777,8 @@ export function graphStore(ctx) {
   }
   // Backward fading: help on a step goes from full to hint to label to goal as the owner does that
   // technique unaided; a "stuck" puts it back to full. The last subgoal fades first, so no subgoal
-  // shows less help than any subgoal after it.
+  // shows less help than any of the owner's steps after it. Steps the agent does are not practised
+  // by the owner, so they hold back no earlier subgoal.
   function fadeOf(g, practice) {
     const history = new Map();
     const keyOf = (s) => s.technique ?? `step:${s.n}`;
@@ -780,7 +794,7 @@ export function graphStore(ctx) {
     let cap = FADES.length - 1;
     for (let i = levels.length - 1; i >= 0; i--) {
       levels[i] = levels[i].map((l) => Math.min(l, cap));
-      cap = Math.min(cap, ...levels[i]);
+      cap = Math.min(cap, ...levels[i].filter((l, j) => g.subgoals[i].steps[j].who !== 'agent'));
     }
     return g.subgoals.map((sg, i) => ({ ...sg, steps: sg.steps.map((s, j) => ({ ...s, fade: FADES[levels[i][j]] })) }));
   }
@@ -844,6 +858,23 @@ export function graphStore(ctx) {
         }
         return { id: append({ ...env, project, ref: (id) => `d${id}`, class: d.class }, 'decision', d.payload).ref, duplicate: false };
       });
+    },
+    // The event a precedent, practice or link of the owner will be, without writing it: the owner's
+    // begin and finish (store.ownerBegin) build them this way.
+    precedentDraft(env, project, input) {
+      needProject(project);
+      const p = checkPrecedent(env, project, input);
+      return { kind: 'precedent', project, ref_prefix: 't', class: p.class, payload: p.payload };
+    },
+    practiceDraft(env, project, input) {
+      needProject(project);
+      const { guide, payload } = checkPractice(env, project, input);
+      return { kind: 'practice', project, ref: guide, class: 'D', payload };
+    },
+    linkDraft(env, project, input) {
+      if (project !== null && project !== undefined) needProject(project);
+      const l = checkLink(env, project ?? null, input);
+      return { kind: 'concept_link', project: l.project, ref_prefix: 'l', class: l.class, payload: l.payload };
     },
     addPrecedent(env, project, input, request) {
       needProject(project);
@@ -920,17 +951,9 @@ export function graphStore(ctx) {
     },
     addPractice(env, project, input, request) {
       needProject(project);
-      const c = check();
-      const g = typeof input?.guide === 'string' ? get('SELECT * FROM guides WHERE id = ?', input.guide) : null;
-      if (!g || g.project !== project) throw new Refusal({ field: 'guide', fix: `guide ${JSON.stringify(input?.guide)} is not in project ${project}.` }, 404);
-      const steps = JSON.parse(g.data).subgoals.flatMap((sg) => sg.steps.map((s) => s.n));
-      if (!steps.includes(input.step)) c.fail('step', `step is one of guide ${g.id}'s step numbers: ${steps.join(', ')}.`);
-      const state = c.oneOf(input.state, 'state', PRACTICE_STATES, { required: true });
-      const fade = c.oneOf(input.fade, 'fade', FADES);
-      const text = c.text(input.text, 'text', { required: env.actor === 'relayed', max: 4000, fix: 'add text: the owner\'s words saying how the step went.' });
-      c.done();
-      const payload = { guide: g.id, step: input.step, state, ...(fade ? { fade } : {}), ...(text ? { text } : {}), ...(env.relayed_by ? { relayed_by: env.relayed_by } : {}), ...(env.type === 'owner' && request ? { request } : {}) };
-      return tx(() => ({ event: append({ actor: env.actor, type: env.type, project, ref: g.id }, 'practice', payload).id }));
+      const { guide, payload: p } = checkPractice(env, project, input);
+      const payload = { ...p, ...(env.type === 'owner' && request ? { request } : {}) };
+      return tx(() => ({ event: append({ actor: env.actor, type: env.type, project, ref: guide }, 'practice', payload).id }));
     },
 
     getDecision: (id) => decisionOut(decisionRow(id)),
