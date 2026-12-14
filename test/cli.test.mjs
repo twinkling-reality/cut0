@@ -1,0 +1,76 @@
+// The command line: a lane token from CUT0_LANE_TOKEN, one line out, exit 0 done, 2 refused,
+// 1 when the daemon cannot be reached.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import net from 'node:net';
+import { execFile } from 'node:child_process';
+import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, ROOT } from './helpers.mjs';
+
+let d;
+let dir;
+let tok;
+const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
+// Async on purpose: the daemon runs in this process.
+const cli = (args, env = {}) => new Promise((resolve) => {
+  execFile(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, CUT0_API: d.api, ...env } }, (err, stdout, stderr) => {
+    resolve({ code: err ? err.code : 0, stdout, stderr });
+  });
+});
+
+before(async () => {
+  dir = tmpDir('cli');
+  await makeMedia(path.join(dir, 'footage'), ['clip30.mp4']);
+  d = await startTestDaemon('cli', { dataDir: path.join(dir, 'data') });
+  tok = await mint(d, 'lane-cli');
+});
+after(async () => { await d?.stop(); });
+
+test('ingest, status, find, read and propose with a lane token', async () => {
+  const env = { CUT0_LANE_TOKEN: tok };
+  const ing = await cli(['ingest', '--project', 'demo', '--folder', path.join(dir, 'footage')], env);
+  assert.equal(ing.code, 0, ing.stderr);
+  assert.match(ing.stdout, /Created project demo/);
+  await waitFor(() => { const j = d.store.jobSummary('demo'); return j.total > 1 && j.idle; }, { timeoutMs: 120000 });
+  const st = await cli(['status', '--project', 'demo', '--json'], env);
+  assert.equal(st.code, 0);
+  assert.equal(JSON.parse(st.stdout).ingest.idle, true);
+  const f = await cli(['find', 'loudness', '--project', 'demo', '--json'], env);
+  assert.ok(JSON.parse(f.stdout).count >= 1);
+  const claims = path.join(dir, 'claims.json');
+  fs.writeFileSync(claims, JSON.stringify([{ subject: 'project', predicate: 'mood', value: 'calm', confidence: 0.5 }]));
+  const p = await cli(['propose', '--project', 'demo', '--file', claims], env);
+  assert.equal(p.code, 0, p.stderr);
+  assert.match(p.stdout, /Proposed 1 claim/);
+  const r = await cli(['read', 'cut0://projects', '--json'], env);
+  assert.ok(JSON.parse(r.stdout).projects.some((x) => x.id === 'demo'));
+});
+
+test('exit 2 with the fix on stderr when refused; exit 1 when the daemon is not there', async () => {
+  const none = await cli(['find', 'x']);
+  assert.equal(none.code, 2);
+  assert.match(none.stderr, /lane token/);
+  const bad = await cli(['ingest', '--project', 'demo', '--folder', '/no/such/folder'], { CUT0_LANE_TOKEN: tok });
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /does not exist/);
+  const free = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+  const down = await cli(['status'], { CUT0_LANE_TOKEN: tok, CUT0_API: `http://127.0.0.1:${free}` });
+  assert.equal(down.code, 1);
+  assert.match(down.stderr, /cannot reach/);
+  const help = await cli([]);
+  assert.equal(help.code, 0);
+  assert.match(help.stderr, /usage: cut0/);
+});
+
+test('the lead mints a lane token with the lead token from the data folder; a lane token cannot', async () => {
+  const m = await cli(['token', 'mint', '--lane', 'lane-new', '--data', d.dataDir]);
+  assert.equal(m.code, 0, m.stderr);
+  const token = m.stdout.trim().split('\n').pop();
+  assert.match(token, /^cut0_/);
+  const use = await cli(['resume'], { CUT0_LANE_TOKEN: token });
+  assert.equal(use.code, 0);
+  assert.match(use.stdout, /lane-new/);
+  const lane = await cli(['token', 'mint', '--lane', 'lane-x'], { CUT0_LANE_TOKEN: tok });
+  assert.equal(lane.code, 2);
+});

@@ -1,0 +1,274 @@
+// MCP over Streamable HTTP at POST /mcp. Revision 2026-07-28 first: every request carries its
+// version, client and capabilities in _meta, mirrored in MCP-Protocol-Version, Mcp-Method and
+// Mcp-Name headers; no session, no initialize. Clients of 2025-11-25 and earlier still work: they
+// send initialize, and every later request of theirs is answered statelessly in their revision.
+// JSON responses only. The caller's lane and scopes come from its bearer token (checked by the daemon).
+import { KINDS, HOW, BASIS } from './posts.mjs';
+import { Refusal } from './refusal.mjs';
+import { VERSION } from './store.mjs';
+
+export const MODERN = '2026-07-28';
+export const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
+export const SUPPORTED = [MODERN, LEGACY[0]];
+const SERVER_INFO = { name: 'cut0', version: VERSION };
+const P = 'io.modelcontextprotocol/';
+
+export const INSTRUCTIONS = [
+  'cut0 holds what is known about a video project: assets (footage, stills, sound) with content ids, what local tools measured about them (observations: loudness, motion, held frames, sound events, speech, Vision labels, moments), what agents propose (claims), and the owner\'s verdicts and words.',
+  'Find things with find (words and filters) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
+  'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence. Claims never overwrite anything; only the owner accepts, rejects, picks or edits them.',
+  'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers and verdicts with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
+  'Start ingest of a folder with ingest; export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml.',
+  'You never see footage, frames or file paths through this door: you get measurements and ids.',
+].join(' ');
+
+const madeSchema = {
+  type: 'object', description: 'How this was made. how and basis always; rough, silent and unseen for preview and comparison.',
+  properties: {
+    how: { type: 'string', enum: HOW }, basis: { type: 'string', enum: BASIS }, rough: { type: 'boolean' }, silent: { type: 'boolean' },
+    unseen: { type: 'string', description: 'what this does not show or let you hear' },
+  },
+  required: ['how', 'basis'],
+};
+const subjectSchema = {
+  description: 'What the claim is about: "project", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", or {"asset", "in", "out"} in seconds (numbers, or exact like "1001/30000").',
+  anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } }, required: ['asset'] }],
+};
+
+export const TOOLS = [
+  {
+    name: 'find', title: 'Find in the project memory',
+    description: 'Search claims, observations (labels, speech, moments, held frames), owner words and board posts by words, or list a project\'s assets, claims, observations, posts or owner words by filters. Returns ids, one line each, and cut0:// addresses for read.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
+        project: { type: 'string' },
+        type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words'] },
+        asset: { type: 'string', description: 'only records about this asset id' },
+        in: { type: ['number', 'string'] }, out: { type: ['number', 'string'], description: 'with asset: only records overlapping in..out seconds' },
+        name: { type: 'string', description: 'observations whose name starts with this, e.g. "speech" or "segment.moment"' },
+        predicate: { type: 'string' }, status: { type: 'string', enum: ['proposed', 'accepted', 'rejected', 'edited', 'picked'] }, author: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'read', title: 'Read a cut0 address',
+    description: 'Read one cut0:// address: cut0://projects, cut0://project/<id> (assets, ingest progress, exports), cut0://asset/<id> (probe, observations, moments, claims), '
+      + 'cut0://range/<asset>/<in>-<out> (loudness, motion, held frames, sound, Vision, moments, speech, claims and owner words in that range), cut0://observation/<id> (the full series), '
+      + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>.',
+    inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'propose', title: 'Propose claims',
+    description: 'Add claims to a project: what you conclude about the project, an asset or a range. Each claim: subject, predicate (dotted lowercase, e.g. "pick", "story.role", "shot.type"), value, confidence 0 to 1, '
+      + 'basis ("measured" from observations or "judged"), how (short text), evidence (ids it rests on), and supersedes (your own earlier claim with no verdict yet). '
+      + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string' },
+        model: { type: 'string', description: 'the model you run on, as you know it' },
+        claims: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              subject: subjectSchema, predicate: { type: 'string' }, value: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              basis: { type: 'string', enum: ['measured', 'judged'] }, how: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' } },
+              supersedes: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] },
+            },
+            required: ['subject', 'predicate', 'value'],
+          },
+        },
+      },
+      required: ['project', 'claims'],
+    },
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'board_post', title: 'Post to the owner\'s board',
+    description: 'Post one output for the owner: a preview, comparison, measurement, decision, recipe, critique, design or document. '
+      + 'Media are absolute paths of files on this Mac; the door probes them, copies files from outside the served folders into its own store, makes H.264 proxies when needed and serves them only to the board. '
+      + 'Returns { id, url, line }: give the owner the url. detail by kind: preview {}; comparison { items: [{ media, label }], sync }; '
+      + 'measurement { unit, series, about }; decision { type: "taste" | "logistics", question, options: [{ id, label, media: [n] }], recommend, answer: "pick" | "yes-no" | "text", evidence: [post ids] }; '
+      + 'recipe { editor, steps: [{ do, why, check, t, media }] } where every step says why and how to check it; critique { issues: [{ severity, where, text }] }; design { sections }; document {} with the text in body. '
+      + 'Use key (the same on every retry) so a retry never posts twice, and supersedes to post a new version of your own earlier post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string' }, kind: { type: 'string', enum: KINDS }, title: { type: 'string' }, body: { type: 'string' },
+        media: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, label: { type: 'string' }, hold: { description: 'true, or [[t, t_end], ...]: keep the file, or parts of it, from being shown or served. A hold stays on the file.' } }, required: ['path'] } },
+        made: madeSchema, detail: { type: 'object' }, supersedes: { type: 'string' },
+        where: { type: 'object', properties: { section: { type: 'string' }, film_t: { type: ['number', 'null'] }, film_t_end: { type: ['number', 'null'] } }, required: ['section'] },
+        key: { type: 'string' },
+      },
+      required: ['project', 'kind', 'title', 'made'],
+    },
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'board_inbox', title: 'Read the owner\'s answers and verdicts',
+    description: 'The owner\'s answers and comments on your posts and verdicts on your claims, verbatim with times, after a cursor. Pass the reply\'s next back as after next time and store it with lane_checkpoint. '
+      + 'Without after, it starts at your last checkpoint\'s cursor. Authors: owner (on the board) or relayed (the owner\'s chat words, recorded by the lead).',
+    inputSchema: { type: 'object', properties: { after: { type: 'integer', minimum: 0 } }, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'lane_checkpoint', title: 'Save where this lane is',
+    description: 'Store where your lane is, so a fresh session can pick up with lane_resume. cursor is the next value from your last board_inbox read.',
+    inputSchema: { type: 'object', properties: { done: { type: 'string' }, next: { type: 'string' }, open_questions: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } }, cursor: { type: 'integer', minimum: 0 } } },
+  },
+  {
+    name: 'lane_resume', title: 'Pick up a lane',
+    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, and the owner\'s answers, comments and verdicts since your stored cursor.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'ingest', title: 'Ingest a folder',
+    description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress: read cut0://project/<id>.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' } }, required: ['project', 'folder'] },
+  },
+  {
+    name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
+    description: 'Write ranges, in order, as one FCPXML 1.14 sequence. ranges: claim ids, observation ids (e.g. moments), range addresses or {"asset", "in", "out"}. '
+      + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. The owner opens the file from the board.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string' }, name: { type: 'string' }, title: { type: 'string' }, ranges: { type: 'array', minItems: 1, items: {} },
+        labels: { type: 'array', items: { type: 'string' } }, rate: { type: 'string', description: 'e.g. "30000/1001" or "25"' },
+      },
+      required: ['project', 'name', 'ranges'],
+    },
+  },
+  {
+    name: 'relay', title: 'Relay the owner\'s chat words',
+    description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). Authored relayed, never owner.',
+    inputSchema: { type: 'object', properties: { post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' }, chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' }, project: { type: 'string' }, about: {}, context: { type: 'string' } } },
+  },
+];
+
+export const TEMPLATES = [
+  { uriTemplate: 'cut0://project/{id}', name: 'project', description: 'A project: assets, ingest progress, exports, open decisions', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://asset/{id}', name: 'asset', description: 'An asset: probe, observations, moments, claims', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://range/{asset}/{in}-{out}', name: 'range', description: 'A range of an asset in exact seconds: what was measured and claimed in it', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://observation/{id}', name: 'observation', description: 'One observation with its full series', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://claim/{id}', name: 'claim', description: 'One claim with the owner\'s verdicts', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://post/{id}', name: 'post', description: 'One post on the review board', mimeType: 'application/json' },
+];
+
+const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } });
+const decodeHeader = (v) => {
+  const m = /^=\?base64\?(.*)\?=$/.exec(v ?? '');
+  return m ? Buffer.from(m[1], 'base64').toString('utf8') : v;
+};
+
+function toolResult(structured) {
+  const content = [{ type: 'text', text: JSON.stringify(structured) }];
+  for (const item of structured?.items ?? []) if (item?.uri) content.push({ type: 'resource_link', uri: item.uri, name: item.id, description: item.line });
+  return { content, structuredContent: structured, isError: false };
+}
+function toolRefusal(e) {
+  const text = `Refused. Fix and call again:\n${e.problems.map((p) => `- ${p.field}: ${p.fix}`).join('\n')}`;
+  return { content: [{ type: 'text', text }], structuredContent: { error: 'refused', problems: e.problems }, isError: true };
+}
+
+// Handle one JSON-RPC message. Returns { status, body } (body undefined for 202).
+export async function handleMcp({ msg, headers, door, ctx }) {
+  if (Array.isArray(msg)) return { status: 400, body: rpcError(null, -32600, 'Batches are not supported: send one JSON-RPC message per request.') };
+  if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    if (msg && msg.jsonrpc === '2.0' && msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) return { status: 202 };
+    return { status: 400, body: rpcError(msg?.id, -32600, 'Invalid request: expected a JSON-RPC 2.0 message with a method.') };
+  }
+  const { id, method } = msg;
+  const params = msg.params ?? {};
+  if (id === undefined) return { status: 202 };
+  const meta = params._meta ?? {};
+  const header = headers['mcp-protocol-version'];
+  const modern = meta[`${P}protocolVersion`] !== undefined || header === MODERN || method === 'server/discover';
+  const tools = TOOLS.filter((t) => door.toolsFor(ctx).includes(t.name));
+
+  if (!modern) {
+    // 2025-11-25 and earlier: initialize, then stateless requests in that revision.
+    if (method === 'initialize') {
+      const asked = params.protocolVersion;
+      return {
+        status: 200,
+        body: {
+          jsonrpc: '2.0', id,
+          result: { protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0], capabilities: { tools: { listChanged: false }, resources: {} }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS },
+        },
+      };
+    }
+    if (header !== undefined && !LEGACY.includes(header)) {
+      return { status: 400, body: rpcError(id, -32022, 'Unsupported protocol version', { supported: SUPPORTED, requested: header }) };
+    }
+    const out = await serve(method, params, { tools, door, ctx, legacy: true });
+    return { status: 200, body: out.error ? { jsonrpc: '2.0', id, error: out.error } : { jsonrpc: '2.0', id, result: out.result } };
+  }
+
+  // 2026-07-28: validate the per-request metadata and the mirrored headers.
+  const version = meta[`${P}protocolVersion`];
+  if (typeof version !== 'string') return { status: 400, body: rpcError(id, -32602, `Invalid params: _meta["${P}protocolVersion"] is required.`) };
+  if (version !== MODERN) return { status: 400, body: rpcError(id, -32022, 'Unsupported protocol version', { supported: SUPPORTED, requested: version }) };
+  if (meta[`${P}clientCapabilities`] === undefined) return { status: 400, body: rpcError(id, -32602, `Invalid params: _meta["${P}clientCapabilities"] is required.`) };
+  const mismatch = (what) => ({ status: 400, body: rpcError(id, -32020, `Header mismatch: ${what}`) });
+  if (header !== version) return mismatch(`MCP-Protocol-Version header ${header ?? '(missing)'} does not match the body's ${version}`);
+  if (headers['mcp-method'] !== method) return mismatch(`Mcp-Method header ${headers['mcp-method'] ?? '(missing)'} does not match the body's ${method}`);
+  const nameOf = method === 'tools/call' ? params.name : method === 'resources/read' ? params.uri : undefined;
+  if (nameOf !== undefined && decodeHeader(headers['mcp-name']) !== nameOf) return mismatch(`Mcp-Name header does not match the body's ${nameOf}`);
+  const modernCtx = { ...ctx, client: meta[`${P}clientInfo`] ?? null };
+  const out = await serve(method, params, { tools, door, ctx: modernCtx, legacy: false });
+  if (out.error) return { status: out.error.code === -32601 ? 404 : 200, body: { jsonrpc: '2.0', id, error: out.error } };
+  return { status: 200, body: { jsonrpc: '2.0', id, result: { resultType: 'complete', ...out.result, _meta: { [`${P}serverInfo`]: SERVER_INFO } } } };
+}
+
+async function serve(method, params, { tools, door, ctx, legacy }) {
+  const notFound = legacy ? -32002 : -32602;
+  switch (method) {
+    case 'server/discover':
+      return { result: { supportedVersions: SUPPORTED, capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS } };
+    case 'ping':
+      return { result: {} };
+    case 'tools/list':
+      return { result: { tools } };
+    case 'tools/call': {
+      const name = params.name;
+      if (!tools.some((t) => t.name === name)) return { error: { code: -32602, message: `Unknown tool: ${name}. Tools for this token: ${tools.map((t) => t.name).join(', ')}.` } };
+      try {
+        return { result: toolResult(await door.call(name, ctx, params.arguments)) };
+      } catch (e) {
+        if (e instanceof Refusal || e?.name === 'Refusal') return { result: toolRefusal(e) };
+        return { result: { content: [{ type: 'text', text: e.withheld ? e.message : `The door failed: ${door.scrub(e.message)}` }], isError: true } };
+      }
+    }
+    case 'resources/list':
+      try {
+        const { projects } = door.read(ctx, 'cut0://projects');
+        return { result: { resources: [{ uri: 'cut0://projects', name: 'projects', mimeType: 'application/json' }, ...projects.map((p) => ({ uri: p.uri, name: p.id, title: p.title, mimeType: 'application/json' }))] } };
+      } catch (e) {
+        return { error: { code: -32603, message: e.message } };
+      }
+    case 'resources/templates/list':
+      return { result: { resourceTemplates: TEMPLATES } };
+    case 'resources/read':
+      try {
+        const out = door.read(ctx, params.uri);
+        return { result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(out) }] } };
+      } catch (e) {
+        if (e instanceof Refusal) return { error: { code: e.status === 404 ? notFound : -32602, message: e.problems.map((p) => p.fix).join(' '), data: { uri: params.uri } } };
+        return { error: { code: -32603, message: e.message } };
+      }
+    default:
+      return { error: { code: -32601, message: `Method not found: ${method}. This server offers server/discover, tools/list, tools/call, resources/list, resources/templates/list and resources/read.` } };
+  }
+}
