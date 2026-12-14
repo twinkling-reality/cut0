@@ -14,13 +14,14 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { openStore, DAEMON } from './store.mjs';
-import { Refusal } from './refusal.mjs';
+import { Refusal, checkProjectId } from './refusal.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupNow, scheduleBackups } from './backup.mjs';
+import { importBoard } from './board-import.mjs';
 import { sendJson, serveMedia, inside } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
@@ -366,6 +367,12 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, door.read(ctx, url.searchParams.get('uri')));
         if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await readJson(req)));
         if (p === '/api/tokens/revoke' && req.method === 'POST') return sendJson(res, 200, door.revoke(ctx, await readJson(req)));
+        if (p === '/api/import/board' && req.method === 'POST') {
+          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
+          const a = await readJson(req);
+          checkProjectId(a.project, 'project');
+          return sendJson(res, 201, await importBoard({ store, project: a.project, from: a.from, lane: ctx.lane, log }));
+        }
         if (p === '/api/backup' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
           const b = backupNow(store.db, backupDir, { force: true });

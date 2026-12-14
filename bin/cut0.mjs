@@ -12,6 +12,8 @@ const USAGE = `usage: cut0 <command> [options]
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
              [--board <dir>] [--load-limit 20] [--accept-log] [--backups <dir>]
   backup                                    (a backup of the database now, with the lead token)
+  import-board --project <id> [--from http://127.0.0.1:4747]
+                                            (decisions, answers and media of an earlier board, read with GET only)
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
   token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference]
@@ -128,6 +130,9 @@ async function main(argv) {
       process.on('SIGTERM', quit);
       return null;
     }
+    case 'import-board':
+      a.lead = true;
+      return call(a, 'POST', '/api/import/board', { project: a.project, from: a.from ?? 'http://127.0.0.1:4747' });
     case 'backup':
       a.lead = true;
       return call(a, 'POST', '/api/backup', {});

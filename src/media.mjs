@@ -52,6 +52,31 @@ export async function contentId(file) {
   }
 }
 
+// The same content id from bytes that arrive in order, such as an HTTP body, given their size.
+// Only the sampled parts are kept while the rest streams past.
+export async function contentIdOfStream(size, chunks) {
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('the size of the bytes is needed first');
+  const parts = size <= 4 * CHUNK ? [[0, size]]
+    : [[0, CHUNK], ...Array.from({ length: 8 }, (_, k) => [Math.floor((size * (k + 1)) / 9), SAMPLE]), [size - CHUNK, CHUNK]];
+  const bufs = parts.map(([pos, len]) => Buffer.alloc(Math.max(0, Math.min(len, size - pos))));
+  let at = 0;
+  for await (const c of chunks) {
+    const chunk = Buffer.isBuffer(c) ? c : Buffer.from(c.buffer, c.byteOffset, c.byteLength);
+    const end = at + chunk.length;
+    if (end > size) throw new Error(`more than the ${size} bytes expected`);
+    parts.forEach(([pos], i) => {
+      const lo = Math.max(pos, at);
+      const hi = Math.min(pos + bufs[i].length, end);
+      if (lo < hi) chunk.copy(bufs[i], lo - pos, lo - at, hi - at);
+    });
+    at = end;
+  }
+  if (at !== size) throw new Error(`${at} bytes arrived of the ${size} expected`);
+  const h = crypto.createHash('sha256').update(`cut0 content id 1\n${size}\n`);
+  for (const b of bufs) h.update(b);
+  return { id: `a${h.digest('hex').slice(0, 16)}`, size };
+}
+
 export async function fullHash(file) {
   const h = crypto.createHash('sha256');
   const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
