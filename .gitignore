@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+dist/
+*.log
+.env
+.env.*
+/internal/
+/data/
+*.mov
+*.mp4
+*.m4v
+*.wav
+*.fcpbundle
