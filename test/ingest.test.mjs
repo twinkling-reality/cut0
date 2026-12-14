@@ -25,7 +25,7 @@ before(async () => {
   d = await startTestDaemon('ingest', { dataDir: path.join(dir, 'data') });
   tok = await mint(d, 'lane-a');
   const t0 = Date.now();
-  const r = await tool(d, tok, 'ingest', { project: 'demo', folder, title: 'Demo' });
+  const r = await tool(d, d.leadToken, 'ingest', { project: 'demo', folder, title: 'Demo' });
   assert.equal(r.status, 200, r.text);
   await idle(d);
   wall = (Date.now() - t0) / 1000;
@@ -103,12 +103,12 @@ test('full hashes come in the background; progress reaches 1 for every finished 
 
 test('ingesting the same folder again adds nothing; a second project shares assets by content id', async () => {
   const events = d.store.head().id;
-  await tool(d, tok, 'ingest', { project: 'demo', folder });
+  await tool(d, d.leadToken, 'ingest', { project: 'demo', folder });
   await idle(d);
   const scans = d.store.listJobs({ project: 'demo' }).filter((j) => j.kind === 'scan');
   assert.match(scans[0].note, /0 new/);
   assert.equal(d.store.head().id, events, 'no new events');
-  await tool(d, tok, 'ingest', { project: 'second', folder });
+  await tool(d, d.leadToken, 'ingest', { project: 'second', folder });
   await idle(d, 'second');
   assert.equal(d.store.listAssets('second').length, 6);
   assert.equal(d.store.db.prepare('SELECT count(*) AS n FROM assets').get().n, 6, 'one asset per file across projects');

@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
 
-  serve      [--port 4756] [--data <dir>] [--footage <dir>]... [--board <dir>] [--load-limit 20]
-  token      mint --lane <name> [--scopes read,propose,post,ingest,export] | revoke --lane <name>
+  serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--board <dir>]
+             [--load-limit 20] [--accept-log]
+  board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
+  token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference]
   status     [--project <id>]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words]
@@ -23,9 +25,12 @@ const USAGE = `usage: cut0 <command> [options]
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
 
-  Every command but serve talks to the daemon at --api (default http://127.0.0.1:4756)
-  with the token in CUT0_LANE_TOKEN or --token. token uses the lead's token from
-  --data <dir>/lead.token when no --token is given.`;
+  Every command but serve and board-link talks to the daemon at --api (default
+  http://127.0.0.1:4756) with the token in CUT0_LANE_TOKEN or --token. token uses the lead's
+  token from --data <dir>/lead.token when no --token is given; ingest needs the lead's token.
+  The key folder (--keys) holds the log key, the log head and the owner session; by default it
+  is in ~/Library/Application Support/cut0. --accept-log starts even when the log does not match
+  its chain or head, and says so in the log.`;
 
 function parse(argv) {
   const out = { _: [], footage: [] };
@@ -81,12 +86,26 @@ async function main(argv) {
       const { startDaemon } = await import('../src/daemon.mjs');
       const d = await startDaemon({
         port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage,
+        keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
       });
       const quit = async () => { await d.stop(); process.exit(0); };
       process.on('SIGINT', quit);
       process.on('SIGTERM', quit);
       return null;
+    }
+    case 'board-link': {
+      const { defaultKeyDir } = await import('../src/daemon.mjs');
+      let keys = typeof a.keys === 'string' ? path.resolve(a.keys) : null;
+      if (!keys) {
+        const data = path.resolve(a.data ?? defaultData());
+        if (!fs.existsSync(data)) { console.error(`no data folder at ${data}: give --data, or start cut0 serve first`); return 2; }
+        keys = defaultKeyDir(fs.realpathSync(data));
+      }
+      const f = path.join(keys, 'board-link');
+      if (!fs.existsSync(f)) { console.error('no board link yet: start cut0 serve, which writes one'); return 2; }
+      console.log(fs.readFileSync(f, 'utf8').trim());
+      return 0;
     }
     case 'token':
       a.lead = true;

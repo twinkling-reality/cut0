@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { Refusal } from './refusal.mjs';
 import {
-  Q, seconds, RATES, PROJECT_RATES, isProjectRate, formatRateName, conformName, nearestFrame, frameAtOrBefore, onGrid, tv,
+  Q, seconds, RATES, PROJECT_RATES, isProjectRate, formatRateName, conformName, nearestFrame, frameAtOrBefore, onGrid, tv, rateOf,
 } from './time.mjs';
 
 export const FCPXML_VERSION = '1.14';
@@ -65,8 +65,8 @@ export function buildFcpxml({ title, event, clips, rate }) {
     if (c.asset.type === 'image') throw new Refusal({ field: `clips[${i}]`, fix: `${c.asset.id} is a still; stills are not exported yet. Give video or sound ranges.` });
     if (c.asset.type === 'video' && !c.asset.rate) throw new Refusal({ field: `clips[${i}]`, fix: `${c.asset.id} has no frame rate in its probe.` });
   }
-  let seq = rate ? seconds(rate) : sequenceRate(clips);
-  if (!isProjectRate(seq)) throw new Refusal({ field: 'rate', fix: `rate must be one a Final Cut project can have: ${PROJECT_RATES.map((r) => conformName(r)).join(', ')}.` });
+  let seq = rate !== undefined && rate !== null ? rateOf(rate) : sequenceRate(clips);
+  if (!seq || !isProjectRate(seq)) throw new Refusal({ field: 'rate', fix: `rate must be one a Final Cut project can have: ${PROJECT_RATES.map((r) => conformName(r)).join(', ')}.` });
   seq = PROJECT_RATES.find((r) => r.eq(seq));
   const warnings = [];
   const res = [];
@@ -97,9 +97,11 @@ export function buildFcpxml({ title, event, clips, rate }) {
     const a = c.asset;
     const grid = ownGrid(a);
     const start = a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n);
-    const whole = floorTo(seconds(a.duration ?? 0), grid);
+    const whole = floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid);
     const id = newId();
-    const field = a.field_order && ['tt', 'tb'].includes(a.field_order) ? 'upper first' : a.field_order && ['bb', 'bt'].includes(a.field_order) ? 'lower first' : undefined;
+    // FFmpeg names field order as coded then shown (tb: top coded first, bottom shown first). Final Cut's
+    // fieldOrder is the field shown first, so tt and bt are upper first, bb and tb lower first.
+    const field = ['tt', 'bt'].includes(a.field_order) ? 'upper first' : ['bb', 'tb'].includes(a.field_order) ? 'lower first' : undefined;
     const fmt = a.type === 'video' ? formatFor(a.width, a.height, grid, colorSpace(a.color), field) : undefined;
     const sound = a.sound;
     const line = `    <asset${attrs({

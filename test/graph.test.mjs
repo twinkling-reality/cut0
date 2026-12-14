@@ -69,13 +69,14 @@ test('precedents are the owner\'s voice; relayed ones carry the words and say if
   assert.equal(p.said_at, '2026-01-31T16:34:00Z');
   assert.equal(p.part, partKey('Intro: the opening'), 'part and topics come from the decision');
   assert.deepEqual(p.topics, ['look', 'colour']);
-  assert.equal(s.getDecision(d).status, 'picked');
+  assert.equal(s.getDecision(d).status, 'relayed', 'a relayed pick waits for the owner to confirm or correct it');
   // The owner changes the pick: the newer ruling supersedes the older.
   const t2 = s.addPrecedent(OWNER, 'demo', { kind: 'pick', decision: d, pick: 'B', text: 'actually the afterglow' }, { sec_fetch_site: 'same-origin' });
   assert.equal(s.getPrecedent(t1).status, 'superseded');
   assert.equal(s.getPrecedent(t1).superseded_by, t2.id);
   assert.equal(s.getPrecedent(t2.id).words.kind, 'verbatim', 'the owner on the board is always verbatim');
   assert.equal(s.getDecision(d).ruling, t2.id);
+  assert.equal(s.getDecision(d).status, 'picked');
   s.close();
 });
 

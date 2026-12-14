@@ -27,9 +27,9 @@ before(async () => {
 });
 after(async () => { await d?.stop(); });
 
-test('ingest, status, find, read and propose with a lane token', async () => {
+test('ingest with the lead token; status, find, read and propose with a lane token', async () => {
   const env = { CUT0_LANE_TOKEN: tok };
-  const ing = await cli(['ingest', '--project', 'demo', '--folder', path.join(dir, 'footage')], env);
+  const ing = await cli(['ingest', '--project', 'demo', '--folder', path.join(dir, 'footage')], { CUT0_LANE_TOKEN: d.leadToken });
   assert.equal(ing.code, 0, ing.stderr);
   assert.match(ing.stdout, /Created project demo/);
   await waitFor(() => { const j = d.store.jobSummary('demo'); return j.total > 1 && j.idle; }, { timeoutMs: 120000 });
@@ -51,9 +51,12 @@ test('exit 2 with the fix on stderr when refused; exit 1 when the daemon is not 
   const none = await cli(['find', 'x']);
   assert.equal(none.code, 2);
   assert.match(none.stderr, /lane token/);
-  const bad = await cli(['ingest', '--project', 'demo', '--folder', '/no/such/folder'], { CUT0_LANE_TOKEN: tok });
+  const bad = await cli(['ingest', '--project', 'demo', '--folder', '/no/such/folder'], { CUT0_LANE_TOKEN: d.leadToken });
   assert.equal(bad.code, 2);
   assert.match(bad.stderr, /does not exist/);
+  const lane = await cli(['ingest', '--project', 'demo', '--folder', '/no/such/folder'], { CUT0_LANE_TOKEN: tok });
+  assert.equal(lane.code, 2);
+  assert.match(lane.stderr, /"ingest" scope/);
   const free = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
   const down = await cli(['status'], { CUT0_LANE_TOKEN: tok, CUT0_API: `http://127.0.0.1:${free}` });
   assert.equal(down.code, 1);
@@ -73,4 +76,14 @@ test('the lead mints a lane token with the lead token from the data folder; a la
   assert.match(use.stdout, /lane-new/);
   const lane = await cli(['token', 'mint', '--lane', 'lane-x'], { CUT0_LANE_TOKEN: tok });
   assert.equal(lane.code, 2);
+});
+
+test('board-link prints the unused one-time link from the key folder; without one it says how to get one', async () => {
+  const r = await cli(['board-link', '--keys', d.keyDir]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.trim(), d.bootstrap);
+  assert.equal(fs.statSync(path.join(d.keyDir, 'board-link')).mode & 0o777, 0o600);
+  const none = await cli(['board-link', '--keys', path.join(dir, 'no-keys-here')]);
+  assert.equal(none.code, 2);
+  assert.match(none.stderr, /start cut0 serve/);
 });

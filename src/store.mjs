@@ -3,8 +3,10 @@
 //
 // Every event carries its project, its actor (owner, agent, extractor or daemon, with the tool or
 // model and its version), what it is about (an asset and a range), what it was derived from, its
-// data class and the schema version. Events are hash-chained: each stores the hash of the one
-// before it, so an edit made outside the daemon shows up when the chain is checked.
+// data class and the schema version. Events are chained: each stores a hash over itself and the hash
+// of the one before it, an HMAC-SHA256 under a key kept outside the data folder (schema 2), so an
+// edit made outside the daemon shows up when the chain is checked, even with the hashes recomputed.
+// Tokens, settings and holds are read from the log itself, never from rows in the view tables.
 //
 // The database itself refuses UPDATE and DELETE on events, any verdict, setting or comment not
 // written by the owner, owner words or answers not written by the owner or relayed, an observation
@@ -14,9 +16,11 @@ import crypto from 'node:crypto';
 import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
-  SCHEMA_VERSION, validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
-  mergeHolds, round6,
+  SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
+  mergeHolds, checkHold, round6,
 } from './records.mjs';
+import { ownerChallenge, eventHash as signedHash, challengeStore } from './owner/owner.mjs';
+import { b64u } from './owner/util.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
 
 export const VERSION = '0.1.0';
@@ -138,12 +142,32 @@ export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_
   'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
-const requestMeta = (r = {}) => ({ sec_fetch_site: r.sec_fetch_site ?? null, sec_fetch_mode: r.sec_fetch_mode ?? null, user_agent: r.user_agent ?? null });
+const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
   'about_asset', 'about_in', 'about_out', 'derived_from', 'class', 'payload'];
-const eventHash = (prev, row) => sha256(`${prev}\n${JSON.stringify(COLS.map((c) => row[c] ?? null))}`);
+function eventHash(prev, row, key) {
+  const text = `${prev}\n${JSON.stringify(COLS.map((c) => row[c] ?? null))}`;
+  if (row.schema >= SCHEMA_KEYED) return key ? crypto.createHmac('sha256', key).update(text).digest('hex') : null;
+  return sha256(text);
+}
+const plain = (v) => JSON.parse(JSON.stringify(v ?? {}));
+const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold'];
+const ROW_SUM = (1n << 120n) - 1n;
+
+// One hold event applied to a map of holds by key. A release by asset clears every hold on that
+// asset, including holds placed by path.
+function applyHold(map, p, ev) {
+  if (p.release) {
+    for (const [k, h] of map) if ((p.asset && (k === `asset:${p.asset}` || h.asset === p.asset)) || (p.path && k === `path:${p.path}`)) map.delete(k);
+    return;
+  }
+  for (const key of [p.asset ? `asset:${p.asset}` : null, p.path ? `path:${p.path}` : null].filter(Boolean)) {
+    const old = map.get(key);
+    map.set(key, { asset: p.asset ?? null, path: p.path ?? null, hold: mergeHolds(old ? old.hold : null, p.hold), event: ev.id, actor: ev.actor });
+  }
+}
 
 // Searchable words of a value: strings, and the strings inside lists and objects.
 function words(v, out = []) {
@@ -160,7 +184,9 @@ export function autoKey(p) {
   return `auto:${sha256(basis).slice(0, 20)}`;
 }
 
-export function openStore(file) {
+// key: the HMAC key for the chain (new events are schema 2); without one, events are chained with
+// SHA-256 (schema 1). onHead(head) is called after each commit that moved the log head.
+export function openStore(file, { key = null, onHead = null } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = FULL');
@@ -193,8 +219,33 @@ export function openStore(file) {
   };
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
+  // Tokens, settings and holds as the log says, built from the events at open and kept up to date by
+  // append(). Rows written into their view tables from outside change nothing here.
+  const auth = { tokens: new Map(), settings: new Map(), holds: new Map() };
+  function authApply(ev) {
+    if (!AUTH_KINDS.includes(ev.kind)) return;
+    const p = JSON.parse(ev.payload);
+    if (ev.kind === 'token') {
+      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: ev.actor, note: p.note ?? null, revoked: false });
+    } else if (ev.kind === 'revoke') {
+      for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) t.revoked = true;
+    } else if (ev.kind === 'setting') {
+      if (!auth.settings.has(ev.project)) auth.settings.set(ev.project, new Map());
+      auth.settings.get(ev.project).set(p.name, p.value);
+    } else applyHold(auth.holds, p, ev);
+  }
+  function loadAuth() {
+    auth.tokens.clear();
+    auth.settings.clear();
+    auth.holds.clear();
+    const kinds = AUTH_KINDS.map((k) => `'${k}'`).join(', ');
+    for (const ev of db.prepare(`SELECT id, time, kind, project, actor, payload FROM events WHERE kind IN (${kinds}) ORDER BY id`).iterate()) authApply(ev);
+  }
+  loadAuth();
+
   // One write transaction. Inside another, it joins the outer one, so several writes commit or fail together.
   let depth = 0;
+  let moved = false;
   function tx(fn) {
     if (depth) return fn();
     db.exec('BEGIN IMMEDIATE');
@@ -202,10 +253,14 @@ export function openStore(file) {
     try {
       const out = fn();
       db.exec('COMMIT');
+      if (moved && onHead) onHead({ ...head });
+      moved = false;
       return out;
     } catch (e) {
       db.exec('ROLLBACK');
       head = q.head.get() ?? { id: 0, hash: ZERO };
+      moved = false;
+      loadAuth();
       throw e;
     } finally {
       depth--;
@@ -293,9 +348,13 @@ export function openStore(file) {
         index(p.text, ev.ref, 'owner_words', ev.project, ev.class, ev.about_asset);
         break;
       case 'hold': {
+        if (p.release) {
+          if (p.asset) db.prepare('DELETE FROM holds WHERE key = ? OR asset = ?').run(`asset:${p.asset}`, p.asset);
+          if (p.path) db.prepare('DELETE FROM holds WHERE key = ?').run(`path:${p.path}`);
+          break;
+        }
         const keys = [p.asset ? `asset:${p.asset}` : null, p.path ? `path:${p.path}` : null].filter(Boolean);
         for (const key of keys) {
-          if (p.release) { db.prepare('DELETE FROM holds WHERE key = ?').run(key); continue; }
           const old = q.hold.get(key);
           const merged = mergeHolds(old ? JSON.parse(old.hold) : null, p.hold);
           db.prepare('INSERT OR REPLACE INTO holds (key, asset, path, hold, event, actor) VALUES (?, ?, ?, ?, ?, ?)')
@@ -352,24 +411,24 @@ export function openStore(file) {
   // Append one event and apply it. `env` names the actor and what the event is about.
   function append(env, kind, payload) {
     const id = head.id + 1;
-    const time = new Date().toISOString();
+    const time = env.time ?? new Date().toISOString();
     const ref = typeof env.ref === 'function' ? env.ref(id) : env.ref ?? null;
     let body = payload;
-    if (env.type === 'owner') {
-      // Room for the owner's proof: a passkey assertion over this challenge (the event and the log head before it).
-      const challenge = sha256(`${JSON.stringify([kind, env.project ?? null, ref, payload])}\n${head.hash}`);
-      body = { ...payload, owner: { head: { id: head.id, hash: head.hash }, challenge, proof: null } };
-    }
+    // An owner event carries its proof: how the owner's board sent it ("session"), with the challenge
+    // it answered (see ownerBegin), or null when it was written without one.
+    if (env.type === 'owner') body = { ...payload, owner: { proof: env.proof ?? null } };
     const row = {
-      id, time, schema: SCHEMA_VERSION, kind, project: env.project ?? null, actor: env.actor, actor_type: env.type,
+      id, time, schema: key ? SCHEMA_KEYED : SCHEMA_VERSION, kind, project: env.project ?? null, actor: env.actor, actor_type: env.type,
       actor_tool: env.tool ?? null, actor_version: env.version ?? null, run: env.run ?? null, ref,
       about_asset: env.about?.asset ?? null, about_in: env.about?.in ?? null, about_out: env.about?.out ?? null,
       derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(body),
     };
-    const hash = eventHash(head.hash, row);
+    const hash = eventHash(head.hash, row, key);
     q.insertEvent.run(...COLS.map((c) => row[c]), head.hash, hash);
     head = { id, hash };
+    moved = true;
     apply(row);
+    authApply(row);
     return { id, time, ref };
   }
 
@@ -382,7 +441,7 @@ export function openStore(file) {
     }
     return row;
   }
-  const settingsOf = (project) => Object.fromEntries(db.prepare('SELECT name, value FROM settings WHERE project = ?').all(project).map((r) => [r.name, JSON.parse(r.value)]));
+  const settingsOf = (project) => Object.fromEntries([...(auth.settings.get(project) ?? new Map())].sort(([a], [b]) => a.localeCompare(b)));
 
   // ---------- reading ----------
 
@@ -439,6 +498,7 @@ export function openStore(file) {
       if (!request?.sec_fetch_site || !request?.sec_fetch_mode) out.unverified = true;
       out.proof = owner?.proof ? owner.proof.type : 'none';
     }
+    if (author === 'relayed') out.relayed = true;
     return out;
   }
   const answerOut = (row) => voice(row.event, row.time, row.author, row.data);
@@ -456,7 +516,9 @@ export function openStore(file) {
       body: data.body, made: data.made, detail: data.detail, where: data.where ?? null, key: row.key,
       media: q.mediaRows.all(id).map((m) => ({ ...JSON.parse(m.data), n: m.n })),
       supersedes: row.supersedes, superseded_by: row.superseded_by, older,
-      status: answers.length ? 'answered' : 'open',
+      // A relayed answer stays open for the owner to confirm or correct; only the owner's own answer closes it.
+      status: answers.some((a) => a.author === 'owner') ? 'answered' : answers.length ? 'relayed' : 'open',
+      ...(answers.length && !answers.some((a) => a.author === 'owner') ? { confirm: 'relayed, confirm or correct' } : {}),
       answers, answer: answers.length ? answers[answers.length - 1] : null, comments,
     };
   }
@@ -471,16 +533,105 @@ export function openStore(file) {
   }
 
   // Check every event's hash against the one before it. Returns the first event that does not match.
-  function verifyChain() {
-    let prev = ZERO;
-    let n = 0;
-    for (const row of db.prepare(`SELECT ${COLS.join(', ')}, prev, hash FROM events ORDER BY id`).iterate()) {
+  // Unkeyed (schema 1) events may only come before the first keyed one. With incremental, only the
+  // events after the last check are read.
+  let verified = { id: 0, hash: ZERO, keyed: false };
+  function verifyChain({ incremental = false } = {}) {
+    let { id: n, hash: prev, keyed } = incremental ? verified : { id: 0, hash: ZERO, keyed: false };
+    for (const row of db.prepare(`SELECT ${COLS.join(', ')}, prev, hash FROM events WHERE id > ? ORDER BY id`).iterate(n)) {
       n++;
-      if (row.prev !== prev || eventHash(prev, row) !== row.hash || row.id !== n) return { ok: false, events: n, bad: row.id };
+      if (row.schema >= SCHEMA_KEYED) keyed = true;
+      else if (keyed) return { ok: false, events: n, bad: row.id, why: 'an unkeyed event after keyed ones' };
+      if (row.prev !== prev || row.id !== n || eventHash(prev, row, key) !== row.hash) return { ok: false, events: n, bad: row.id };
       prev = row.hash;
     }
-    return { ok: true, events: n, head: prev };
+    verified = { id: n, hash: prev, keyed };
+    return { ok: true, events: n, head: prev, keyed };
   }
+
+  // ---------- the owner's events: begin, then finish ----------
+  //
+  // Each owner action is built first, without writing: the events exactly as they will be stored
+  // (actor, time, project, ref, about, class, payload). Begin returns them with a challenge:
+  //   challenge = SHA-256("cut0.owner.v1" \n head \n nonce \n canonicalJSON([SHA-256(canonicalJSON(event)), ...]))
+  // over the log head and a random nonce, single use, valid for 2 minutes. Finish takes the challenge
+  // and the events back, checks they are the ones it was issued for, and only then appends them,
+  // each with its proof: "session" (the board's per-launch session). A passkey assertion over the
+  // same challenge fits the same place.
+  const pending = challengeStore({ ttlMs: 120000 });
+  const hold404 = (asset) => { if (typeof asset !== 'string' || !q.asset.get(asset)) throw new Refusal({ field: 'asset', fix: `no asset ${JSON.stringify(asset)}.` }, 404); };
+  function wordsDraft(env, input, request) {
+    const project = input?.project;
+    needProject(project);
+    const w = validateOwnerWords(input || {});
+    let s = null;
+    if (input.about !== undefined) {
+      const getAsset = (id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null);
+      s = parseSubject(input.about, { project, getAsset }, 'about');
+    }
+    const payload = { ...w, ...(s ? { subject: s.subject } : {}), ...(env.type === 'owner' ? { request: requestMeta(request) } : {}) };
+    if (env.relayed_by) payload.relayed_by = env.relayed_by;
+    return { kind: 'owner_words', project, ref_prefix: 'w', about: s?.about ?? null, class: w.class, payload };
+  }
+  const own = {
+    verdict(input, request) {
+      const v = validateVerdict(input || {});
+      const row = q.claim.get(v.target);
+      if (!row) throw new Refusal({ field: 'target', fix: `claim ${v.target} does not exist.` }, 404);
+      return { kind: 'verdict', project: row.project, ref: v.target, about: row.asset ? { asset: row.asset, in: row.t_in, out: row.t_out } : null, class: 'D', payload: { ...v, request: requestMeta(request) } };
+    },
+    words: (input, request) => wordsDraft(OWNER, input, request),
+    setting(input, request) {
+      needProject(input?.project);
+      const s = validateSetting(input || {});
+      return { kind: 'setting', project: input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
+    },
+    answer(input, request) {
+      const post = getPost(input?.post);
+      const a = validateAnswer(input || {}, post);
+      return { kind: 'answer', project: post.project, ref: post.id, about: null, class: 'D', payload: { ...a, request: requestMeta(request) } };
+    },
+    // The owner confirms an answer a lane relayed from chat: the owner's own answer, with the same words.
+    confirm(input, request) {
+      const post = getPost(input?.post);
+      if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input?.post)} does not exist.` }, 404);
+      const r = post.answers.find((x) => x.id === input.event && x.author === 'relayed');
+      if (!r) throw new Refusal({ field: 'event', fix: `event ${JSON.stringify(input.event)} is not a relayed answer on ${post.id}.` }, 404);
+      const a = validateAnswer({ post: post.id, option: r.option, yes: r.yes, text: r.text }, post);
+      return { kind: 'answer', project: post.project, ref: post.id, about: null, class: 'D', payload: { ...a, confirms: r.id, request: requestMeta(request) } };
+    },
+    comment(input, request) {
+      const post = getPost(input?.post);
+      const c = validateComment(input || {}, post);
+      delete c.source;
+      return { kind: 'comment', project: post.project, ref: post.id, about: null, class: 'D', payload: { ...c, request: requestMeta(request) } };
+    },
+    hold(input, request) {
+      hold404(input?.asset);
+      const hold = checkHold(input.hold, 'hold');
+      return { kind: 'hold', project: input.project ?? null, ref: null, about: { asset: input.asset }, class: 'N', payload: { asset: input.asset, path: null, hold, request: requestMeta(request) } };
+    },
+    release(input, request) {
+      const { asset = null, path = null, project = null } = input ?? {};
+      if (!asset && !path) throw new Refusal({ field: 'asset', fix: 'give the asset id (or the file path) whose hold the owner releases.' });
+      return { kind: 'hold', project, ref: null, about: asset ? { asset } : null, class: 'N', payload: { asset, path, release: true, request: requestMeta(request) } };
+    },
+  };
+  // The event as it is signed: what will be stored, without its id and chain hashes.
+  const signedForm = (d) => ({
+    kind: d.kind, actor: 'owner', time: d.time, project: d.project ?? null, ref: d.ref ?? null,
+    ...(d.ref_prefix ? { ref_prefix: d.ref_prefix } : {}), about: d.about ?? null, class: d.class, payload: d.payload,
+  });
+  function writeOwner(drafts, proofFor = () => null) {
+    return tx(() => drafts.map((d, i) => append({
+      ...OWNER, time: d.time, project: d.project ?? null, ref: d.ref_prefix ? (id) => `${d.ref_prefix}${id}` : d.ref ?? null,
+      about: d.about ?? undefined, class: d.class, proof: proofFor(i),
+    }, d.kind, d.payload)));
+  }
+  const draftOf = (op, input, request) => {
+    if (!Object.hasOwn(own, op)) throw new Refusal({ field: 'op', fix: `op is one of ${Object.keys(own).join(', ')}.` });
+    return { ...own[op](input, request), time: new Date().toISOString() };
+  };
 
   const store = {
     db,
@@ -568,18 +719,53 @@ export function openStore(file) {
     hold(env, { asset = null, path = null, hold, project = null }) {
       return tx(() => append({ ...env, project, class: 'N', about: asset ? { asset } : undefined }, 'hold', { asset, path, hold }));
     },
-    ownerRelease({ asset = null, path = null, project = null }, request) {
-      if (!asset && !path) throw new Refusal({ field: 'asset', fix: 'give the asset id (or the file path) whose hold the owner releases.' });
-      return tx(() => append({ ...OWNER, project, class: 'N' }, 'hold', { asset, path, release: true, request: requestMeta(request) }));
-    },
-    // The hold on a file now: true, a list of ranges, or null.
+    ownerRelease(input, request) { return writeOwner([draftOf('release', input, request)])[0]; },
+    ownerHold(input, request) { return writeOwner([draftOf('hold', input, request)])[0]; },
+    // The hold on a file now, as the log says: true, a list of ranges, or null. It merges the holds
+    // on the asset (by content id, wherever its bytes are), on any path recorded with it, and on this path.
     holdOf(asset, path) {
       let h = null;
-      for (const key of [asset ? `asset:${asset}` : null, path ? `path:${path}` : null].filter(Boolean)) {
-        const row = q.hold.get(key);
-        if (row) h = mergeHolds(h, JSON.parse(row.hold));
+      for (const [k, v] of auth.holds) {
+        if ((asset && (k === `asset:${asset}` || v.asset === asset)) || (path && k === `path:${path}`)) h = mergeHolds(h, v.hold);
       }
       return h;
+    },
+    heldOf(asset) { return store.holdOf(asset, null); },
+    // Every asset with a hold on it now: Map of asset id to its hold.
+    heldAssets() {
+      const out = new Map();
+      for (const v of auth.holds.values()) if (v.asset) out.set(v.asset, mergeHolds(out.get(v.asset) ?? null, v.hold));
+      return out;
+    },
+
+    // The owner's events, in two steps. ops: [{ op, ...input }], 1 to 50 of them.
+    ownerBegin(ops, request) {
+      const list = Array.isArray(ops) ? ops : [ops];
+      if (list.length < 1 || list.length > 50) throw new Refusal({ field: 'ops', fix: 'send 1 to 50 owner actions in ops.' });
+      const time = new Date().toISOString();
+      const drafts = list.map((o, i) => {
+        if (!o || typeof o !== 'object') throw new Refusal({ field: `ops[${i}]`, fix: 'each action is an object with op, e.g. {"op": "verdict", "target": "c12", "verdict": "accept"}.' });
+        const { op, ...input } = o;
+        const d = draftOf(op, input, request);
+        return { ...d, time, about: d.about ? plain(d.about) : null, payload: plain(d.payload) };
+      });
+      const events = drafts.map(signedForm);
+      const hashes = events.map(signedHash);
+      const nonce = b64u(crypto.randomBytes(16));
+      const challenge = ownerChallenge({ head: head.hash, nonce, hashes });
+      const key = pending.issue({ challenge, head: head.hash, nonce, hashes, drafts });
+      return { challenge: key, head: head.hash, events, hashes, expires_in_s: 120 };
+    },
+    ownerFinish({ challenge, events } = {}, proof = { type: 'session' }) {
+      let entry;
+      try { entry = pending.take(typeof challenge === 'string' ? challenge : ''); } catch (e) {
+        throw new Refusal({ field: 'challenge', fix: `${e.message}: begin again.` }, 401);
+      }
+      const same = Array.isArray(events) && events.length === entry.hashes.length && events.every((e, i) => { try { return signedHash(e) === entry.hashes[i]; } catch { return false; } });
+      if (!same || !ownerChallenge({ head: entry.head, nonce: entry.nonce, hashes: entry.hashes }).equals(entry.challenge)) {
+        throw new Refusal({ field: 'events', fix: 'the events differ from the ones this challenge was issued for: begin again.' }, 409);
+      }
+      return writeOwner(entry.drafts, (i) => ({ type: proof.type, v: 1, head: entry.head, nonce: entry.nonce, batch: entry.hashes, index: i }));
     },
 
     // ---------- extractor runs and observations ----------
@@ -661,7 +847,7 @@ export function openStore(file) {
       if (overlap) { where.push('((in_s < ? AND out_s > ?) OR (asset IS NOT NULL AND in_s IS NULL))'); args.push(overlap[1], overlap[0]); }
       return db.prepare(`SELECT * FROM claims ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY event LIMIT ?`).all(...args, limit).map(claimOut);
     },
-    currentValues(project, subject) { return currentOf(store.listClaims({ project, subject, live: false })); },
+    currentValues(project, subject, { classes } = {}) { return currentOf(store.listClaims({ project, subject, live: false }).filter((c) => !classes || classes.includes(c.class))); },
     verdictsOn(id) {
       return db.prepare('SELECT * FROM verdicts WHERE target = ? ORDER BY event').all(id)
         .map((v) => ({ event: v.event, time: v.time, verdict: v.verdict, ...(v.value !== null ? { value: json(v.value) } : {}), ...(v.note ? { note: v.note } : {}) }));
@@ -669,32 +855,14 @@ export function openStore(file) {
 
     // ---------- the owner's own records (owner routes in the daemon only) ----------
 
-    ownerVerdict(input, request) {
-      const v = validateVerdict(input || {});
-      const row = q.claim.get(v.target);
-      if (!row) throw new Refusal({ field: 'target', fix: `claim ${v.target} does not exist.` }, 404);
-      return tx(() => append({ ...OWNER, project: row.project, ref: v.target, about: row.asset ? { asset: row.asset, in: row.t_in, out: row.t_out } : undefined },
-        'verdict', { ...v, request: requestMeta(request) }));
-    },
-    ownerWords(input, request) { return store.words(OWNER, input, request); },
+    ownerVerdict(input, request) { return writeOwner([draftOf('verdict', input, request)])[0]; },
+    ownerWords(input, request) { return writeOwner([draftOf('words', input, request)])[0]; },
     words(env, input, request) {
-      const project = input?.project;
-      needProject(project);
-      const w = validateOwnerWords(input || {});
-      let s = null;
-      if (input.about !== undefined) {
-        const getAsset = (id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null);
-        s = parseSubject(input.about, { project, getAsset }, 'about');
-      }
-      const payload = { ...w, ...(s ? { subject: s.subject } : {}), ...(env.type === 'owner' ? { request: requestMeta(request) } : {}) };
-      if (env.relayed_by) payload.relayed_by = env.relayed_by;
-      return tx(() => append({ actor: env.actor, type: env.type, project, ref: (id) => `w${id}`, about: s?.about ?? undefined, class: w.class }, 'owner_words', payload));
+      if (env.type === 'owner') return store.ownerWords(input, request);
+      const d = wordsDraft(env, input, request);
+      return tx(() => append({ actor: env.actor, type: env.type, project: d.project, ref: (id) => `w${id}`, about: d.about ?? undefined, class: d.class }, 'owner_words', d.payload));
     },
-    ownerSetting(input, request) {
-      needProject(input?.project);
-      const s = validateSetting(input || {});
-      return tx(() => append({ ...OWNER, project: input.project }, 'setting', { ...s, request: requestMeta(request) }));
-    },
+    ownerSetting(input, request) { return writeOwner([draftOf('setting', input, request)])[0]; },
     listOwnerWords({ project, overlap, asset, limit = 500 } = {}) {
       const where = [];
       const args = [];
@@ -725,19 +893,23 @@ export function openStore(file) {
       checkLane(lane);
       const raw = `cut0_${crypto.randomBytes(24).toString('base64url')}`;
       const hash = sha256(raw);
-      tx(() => append({ ...env, class: 'N', ref: lane }, 'token', { hash, lane, scopes, budget, note }));
+      // One live token per lane: a new one revokes the lane's old ones.
+      tx(() => {
+        if ([...auth.tokens.values()].some((t) => t.lane === lane && !t.revoked)) append({ ...env, class: 'N', ref: lane }, 'revoke', { lane, replaced: true });
+        append({ ...env, class: 'N', ref: lane }, 'token', { hash, lane, scopes, budget, note });
+      });
       return { token: raw, lane, scopes, budget };
     },
     tokenFor(raw) {
       if (typeof raw !== 'string' || !raw.startsWith('cut0_')) return null;
-      const row = q.token.get(sha256(raw));
-      if (!row || row.revoked) return null;
-      return { lane: row.lane, scopes: JSON.parse(row.scopes), budget: JSON.parse(row.budget), event: row.event };
+      const t = auth.tokens.get(sha256(raw));
+      if (!t || t.revoked) return null;
+      return { lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, event: t.event };
     },
     revokeTokens(env, { lane, token }) {
       return tx(() => append({ ...env, class: 'N', ref: lane ?? null }, 'revoke', token ? { hash: sha256(token) } : { lane: checkLane(lane) }));
     },
-    tokens() { return db.prepare('SELECT lane, scopes, budget, time, revoked, note FROM tokens ORDER BY event').all().map((r) => ({ ...r, scopes: JSON.parse(r.scopes), budget: JSON.parse(r.budget), revoked: !!r.revoked })); },
+    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, note: t.note })); },
     // How many events of these kinds an actor wrote since a time (for budgets).
     countSince(actor, kinds, since) {
       return db.prepare(`SELECT count(*) AS n FROM events WHERE actor = ? AND kind IN (${kinds.map(() => '?').join(', ')}) AND time >= ?`).get(actor, ...kinds, since).n;
@@ -790,17 +962,9 @@ export function openStore(file) {
       return tx(() => append({ ...DAEMON, project: post.project, ref: postId, class: 'N' }, 'post-media', { ...info, n }));
     },
 
-    ownerAnswer(input, request) {
-      const post = getPost(input?.post);
-      const a = validateAnswer(input || {}, post);
-      return tx(() => append({ ...OWNER, project: post.project, ref: post.id }, 'answer', { ...a, request: requestMeta(request) }));
-    },
-    ownerComment(input, request) {
-      const post = getPost(input?.post);
-      const c = validateComment(input || {}, post);
-      delete c.source;
-      return tx(() => append({ ...OWNER, project: post.project, ref: post.id }, 'comment', { ...c, request: requestMeta(request) }));
-    },
+    ownerAnswer(input, request) { return writeOwner([draftOf('answer', input, request)])[0]; },
+    ownerConfirm(input, request) { return writeOwner([draftOf('confirm', input, request)])[0]; },
+    ownerComment(input, request) { return writeOwner([draftOf('comment', input, request)])[0]; },
     // The owner's chat words, verbatim, recorded by a lane with the relay scope. Authored relayed, never owner.
     relay(lane, input) {
       const post = getPost(input?.post);
@@ -819,7 +983,7 @@ export function openStore(file) {
     },
     queue(project) {
       return db.prepare(`SELECT id FROM posts WHERE kind = 'decision' AND superseded_by IS NULL ${project ? 'AND project = ?' : ''}
-        AND NOT EXISTS (SELECT 1 FROM answers WHERE answers.post = posts.id) ORDER BY event`).all(...(project ? [project] : [])).map((r) => getPost(r.id));
+        AND NOT EXISTS (SELECT 1 FROM answers WHERE answers.post = posts.id AND answers.author = 'owner') ORDER BY event`).all(...(project ? [project] : [])).map((r) => getPost(r.id));
     },
 
     // The owner's answers and comments on a lane's posts, and the owner's verdicts on its claims, after a cursor.
@@ -947,6 +1111,27 @@ export function openStore(file) {
         db.exec(VIEWS);
         for (const ev of db.prepare('SELECT * FROM events ORDER BY id').all()) apply(ev);
       });
+    },
+    // An order-free digest of each view table: its row count and a sum of row hashes.
+    viewDigests() {
+      const out = {};
+      for (const t of VIEW_TABLES) {
+        let sum = 0n;
+        let n = 0;
+        for (const row of db.prepare(`SELECT * FROM ${t}`).iterate()) {
+          sum = (sum + BigInt(`0x${sha256(JSON.stringify(row)).slice(0, 30)}`)) & ROW_SUM;
+          n++;
+        }
+        out[t] = `${n}:${sum.toString(16)}`;
+      }
+      return out;
+    },
+    // Rebuild every view from the log and say which tables differed from what they held.
+    rebuildViews() {
+      const before = store.viewDigests();
+      store.rebuild();
+      const after = store.viewDigests();
+      return { changed: VIEW_TABLES.filter((t) => before[t] !== after[t]) };
     },
     events(after = 0, limit = 1000) { return db.prepare('SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?').all(after, limit); },
 

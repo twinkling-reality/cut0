@@ -1,7 +1,10 @@
 // The door: everything an agent can do, the same over MCP, the HTTP API and the CLI. The lane comes
 // from the caller's token, never from the request body. Every result passes an output filter:
-// class N (file paths, proxies, posters, held words) never appears in anything an agent receives,
-// and class P (transcript lines) only when the owner has shared speech for that project.
+// class N (file paths, proxies, posters) never appears in anything an agent receives, a field that
+// would carry one is replaced with "[withheld: path]", class P (transcript lines) goes out only when
+// the owner has shared speech for that project, and nothing derived from held media goes out at all.
+// What agents write is refused by its shape when it looks like a path or a media file name; it is
+// never compared with the real names, so a refusal says nothing about what exists.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -9,18 +12,51 @@ import crypto from 'node:crypto';
 import { Refusal, checkLane, checkProjectId, isStr } from './refusal.mjs';
 import { validatePost } from './posts.mjs';
 import { agentActor, DAEMON } from './store.mjs';
-import { contentId, inspect, withHold, copyIntoStore, inside } from './media.mjs';
+import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
+import { mediaType, resolveAsset } from './ingest.mjs';
+import { underHold, recordUnderHold } from './holds.mjs';
 import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
-export const LANE_SCOPES = ['read', 'propose', 'post', 'ingest', 'export'];
-export const LEAD_SCOPES = [...LANE_SCOPES, 'relay', 'tokens'];
+export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
+// Ingest reads a folder on the Mac: the lead's, not a lane's.
+export const LEAD_SCOPES = [...LANE_SCOPES, 'ingest', 'relay', 'tokens'];
 // Anything shaped like an absolute path on this Mac, even cut short, counts as class N.
 const LOCAL_PATH = /(^|[^\w.])\/(Users|Volumes|private|var|tmp|home|Library|System)\//;
 const LOCAL_PATH_ALL = /(^|[^\w.])\/(?:Users|Volumes|private|var|tmp|home|Library|System)\/\S*/g;
 export const DEFAULT_BUDGET = { posts_per_hour: 120, claims_per_hour: 20000, calls_per_minute: 600 };
+// A budget as numbers: a count given as a whole number (or digits) is kept; anything else
+// ("none", "unlimited", null, a negative number) is 0.
+export function budgetOf(b = {}) {
+  const out = { ...DEFAULT_BUDGET };
+  for (const [k, v] of Object.entries(b && typeof b === 'object' ? b : {})) {
+    if (!Object.hasOwn(DEFAULT_BUDGET, k)) continue;
+    out[k] = typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : 0;
+  }
+  return out;
+}
+export const WITHHELD = '[withheld: path]';
+// What a file path or a media file name looks like: an extension of a media file anywhere, a path of
+// two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
+const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));
+const NAME_SHAPE = new RegExp(`\\.(?:${MEDIA_EXTS.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
+const PATH_SHAPE = /(?<![\p{L}\p{N}_:/.~\\])(?:~|\.{1,2})?\/[^\s/]+\//u;
+const HOME_SHAPE = /(?<![\p{L}\p{N}_:/.])~\/[^\s/]/u;
+const DRIVE_SHAPE = /(?<![\p{L}\p{N}_])[A-Za-z]:\\/u;
+const FILE_URL = /\bfile:\/\//i;
+export const looksLikeFile = (s) => NAME_SHAPE.test(s) || PATH_SHAPE.test(s) || HOME_SHAPE.test(s) || DRIVE_SHAPE.test(s) || FILE_URL.test(s) || LOCAL_PATH.test(s);
+const SHAPE_FIX = 'this looks like a file path or a media file name. Name media by asset id or a cut0:// address, and describe it in words, never by its path or file name.';
+// Refuses the first string (or key) in what an agent writes that looks like a file path or name.
+export function checkShape(value, field) {
+  const walk = (v, f) => {
+    if (typeof v === 'string') { if (looksLikeFile(v)) throw new Refusal({ field: f, fix: SHAPE_FIX }); return; }
+    if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${f}[${i}]`)); return; }
+    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (looksLikeFile(k)) throw new Refusal({ field: f, fix: SHAPE_FIX }); walk(x, `${f}.${k}`); }
+  };
+  walk(value, field);
+}
 // Which scope each tool needs.
 export const TOOL_SCOPES = {
   find: 'read', read: 'read', board_inbox: 'read', lane_resume: 'read',
@@ -34,8 +70,7 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, origin, footage = [], log = () => {} }) {
-  const storeDir = path.join(dataDir, 'store');
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], log = () => {} }) {
   const exportDir = path.join(dataDir, 'exports');
   const calls = new Map();
 
@@ -44,7 +79,7 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
   function need(ctx, scope) {
     if (!ctx?.lane) throw new Refusal({ field: 'token', fix: 'send your lane token: Authorization: Bearer <token>. The lead mints one per lane with `cut0 token mint --lane <name>`.' }, 401);
     if (!ctx.scopes.includes(scope)) throw new Refusal({ field: 'token', fix: `your token for ${ctx.lane} does not have the "${scope}" scope.` }, 403);
-    const b = { ...DEFAULT_BUDGET, ...(ctx.budget ?? {}) };
+    const b = budgetOf(ctx.budget);
     const now = Date.now();
     const recent = (calls.get(ctx.lane) ?? []).filter((t) => now - t < 60000);
     if (recent.length >= b.calls_per_minute) throw new Refusal({ field: 'budget', fix: `${ctx.lane} made ${recent.length} calls in the last minute; the budget is ${b.calls_per_minute}. Wait a minute.` }, 429);
@@ -58,7 +93,9 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       throw new Refusal({ field: 'lane', fix: `your token is for lane ${ctx.lane}; you act only as ${ctx.lane}. Leave lane out.` }, 403);
     }
   }
-  const env = (ctx) => agentActor(ctx.lane, { tool: ctx.model ?? ctx.client?.name ?? null, version: ctx.model ? null : ctx.client?.version ?? null });
+  // The model or client a lane names, as short text; anything that is not text or a number is left out.
+  const word = (v) => (typeof v === 'string' ? v.slice(0, 120) : typeof v === 'number' && Number.isFinite(v) ? String(v) : null);
+  const env = (ctx) => agentActor(ctx.lane, { tool: word(ctx.model) ?? word(ctx.client?.name), version: word(ctx.model) ? null : word(ctx.client?.version) });
   const hourAgo = () => new Date(Date.now() - 3600000).toISOString();
 
   // ---------- the output filter ----------
@@ -67,7 +104,7 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
   function nValues() {
     const h = store.head().id;
     if (nCache.head === h) return nCache.values;
-    const set = new Set([dataDir, ...footage]);
+    const set = new Set([dataDir, keyDir, ...footage].filter(Boolean));
     const folders = new Set(store.allFolders());
     // Every folder and media file path, and each file's name with its extension (names can carry people's names).
     for (const p of [...store.allPaths(), ...store.allMediaPaths()]) {
@@ -77,17 +114,21 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
     nCache = { head: h, values: [...set].filter((s) => typeof s === 'string' && s.length >= 5) };
     return nCache.values;
   }
-  // Throws when a result would carry class N data. Nothing is sent in that case.
+  // Each text field of a result that would carry class N data (a path, or a file's name) is replaced
+  // with "[withheld: path]"; the rest of the result still goes out.
   const carries = (text) => LOCAL_PATH.test(text) || nValues().some((v) => text.includes(v) || text.includes(JSON.stringify(v).slice(1, -1)));
+  function blank(v, count) {
+    if (typeof v === 'string') { if (carries(v)) { count.n++; return WITHHELD; } return v; }
+    if (Array.isArray(v)) return v.map((x) => blank(x, count));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blank(x, count)]));
+    return v;
+  }
   function guard(result) {
-    const text = JSON.stringify(result);
-    {
-      if (carries(text)) {
-        log('output filter withheld a result that carried a file path or name');
-        throw Object.assign(new Error('The door withheld this result: it would have carried private data (a file path or name). Report this to the lead.'), { withheld: true });
-      }
-    }
-    return result;
+    if (!carries(JSON.stringify(result) ?? '')) return result;
+    const count = { n: 0 };
+    const out = blank(result, count);
+    log(`output filter blanked ${count.n} field${count.n === 1 ? '' : 's'} that carried a file path or name`);
+    return out;
   }
   // The same for refusal text: file paths and names are blanked.
   function redact(e) {
@@ -98,7 +139,10 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
   }
   const classes = (project) => (store.settingsOf(project)['share.speech'] ? ['D', 'P'] : ['D']);
   const allowed = (cls, project) => cls === 'D' || (cls === 'P' && classes(project).includes('P'));
-  const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : 'class N' });
+  const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
+  // The owner's hold on an asset now, from the log.
+  const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
+  const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
 
   // ---------- views an agent sees ----------
 
@@ -114,6 +158,10 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
   }
   function observationView(o, { full = false } = {}) {
     if (!o || o.class === 'N') return null;
+    if (o.about?.asset) {
+      o = underHold(o, heldOf(o.about.asset));
+      if (!o) return null;
+    }
     const out = { id: o.id, name: o.name, about: o.about, run: o.run, extractor: o.extractor, class: o.class, uri: `cut0://observation/${o.id}` };
     if (!allowed(o.class, o.project)) return { ...out, ...withheld(o.class) };
     if (full || o.value !== undefined) out.value = full ? o.value : summarize(o);
@@ -129,14 +177,14 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
     if (o.name === 'vision.frames') return { frames: v.frames.length };
     return v;
   }
-  const claimView = (c) => (c && c.class !== 'N' && allowed(c.class, c.project) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
+  const claimView = (c) => (c && c.class !== 'N' && allowed(c.class, c.project) && visible(c.about) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
   const postView = (p) => p && {
     id: p.id, time: p.time, project: p.project, lane: p.lane, kind: p.kind, title: p.title, body: p.body, made: p.made, detail: p.detail,
     where: p.where, status: p.status, supersedes: p.supersedes, superseded_by: p.superseded_by, older: p.older, url: `${origin}/#/p/${p.id}`,
     media: p.media.map((m) => ({ n: m.n, label: m.label ?? null, asset: m.asset, type: m.type, duration: m.duration ?? null, status: m.status ?? null })),
     answers: p.answers, comments: p.comments,
   };
-  const wordsView = (w) => (w.class === 'N' ? null : allowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...withheld(w.class) });
+  const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : allowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...withheld(w.class) });
 
   function line(hit) {
     if (hit.type === 'claim') {
@@ -157,7 +205,9 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
     if (hit.type === 'owner_words') {
       const w = store.listOwnerWords({ project: hit.project }).find((x) => x.id === hit.ref);
       const v = w && wordsView(w);
-      return v && { id: w.id, type: 'owner_words', line: v.withheld ? 'owner words [withheld]' : `owner: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}` };
+      // Words a lane relayed from chat say so; only the owner's own words are labelled owner.
+      const who = w.author === 'owner' ? 'owner' : 'relayed';
+      return v && { id: w.id, type: 'owner_words', voice: who, line: v.withheld ? `${who} words [withheld]` : `${who}: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}` };
     }
     return null;
   }
@@ -208,9 +258,7 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       const n = Array.isArray(a.claims) ? a.claims.length : 0;
       const used = store.countSince(ctx.lane, ['claim'], hourAgo());
       if (used + n > b.claims_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
-      if (Array.isArray(a.claims) && carries(JSON.stringify(a.claims))) {
-        throw new Refusal({ field: 'claims', fix: 'a claim carries a file path or file name. Claims are shared with other agents: name media by asset id or a cut0:// address, never by path.' });
-      }
+      if (Array.isArray(a.claims)) checkShape(a.claims, 'claims');
       const ids = store.propose(env({ ...ctx, model: a.model ?? ctx.model }), a.project, a.claims);
       return { ids, line: `Proposed ${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''}) in ${a.project}. The owner's verdicts come back in board_inbox.` };
     },
@@ -220,6 +268,7 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       sameLane(ctx, input);
       if (store.countSince(ctx.lane, ['post'], hourAgo()) >= b.posts_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} posted ${b.posts_per_hour} times in the last hour, its budget.` }, 429);
       const p = validatePost({ ...input, lane: ctx.lane });
+      checkShape({ key: input.key, title: p.title, body: p.body, detail: p.detail, where: p.where, labels: p.media.map((m) => m.label ?? '') }, 'post');
       const seen = store.db.prepare('SELECT id FROM posts WHERE lane = ? AND key = ?').get(ctx.lane, p.key);
       if (seen) {
         const first = store.getPost(seen.id);
@@ -230,36 +279,37 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
         const missing = p.detail.evidence.filter((id) => !store.getPost(id));
         if (missing.length) throw new Refusal({ field: 'detail.evidence', fix: `post ${missing.join(', ')} does not exist: evidence lists ids of posts already on the board.` });
       }
-      const roots = [...store.allFolders(), ...footage, storeDir];
+      // Only files inside the served folders are read. A missing file, a folder, a file that is not
+      // media and a file outside them all get the same answer.
+      const roots = [...store.allFolders(), ...footage];
       const pub = [];
       const files = [];
       const notes = [];
-      let copied = 0;
       for (const [i, m] of p.media.entries()) {
         const field = `media[${i}].path`;
+        const nowhere = () => new Refusal({ field, fix: 'give the absolute path of a video, still or sound file inside a folder cut0 serves: an ingested folder, or a folder the owner named with --footage when starting cut0.' });
         let real;
-        try { real = await fsp.realpath(m.path); } catch { throw new Refusal({ field, fix: 'that file does not exist on this Mac: give the absolute path of the file itself.' }); }
-        const { id } = await contentId(real).catch(() => { throw new Refusal({ field, fix: 'that file cannot be read.' }); });
+        try {
+          real = await fsp.realpath(m.path);
+          if (!inside(real, roots) || !mediaType(real) || !(await fsp.stat(real)).isFile()) throw nowhere();
+        } catch { throw nowhere(); }
+        const sampled = await contentId(real).catch(() => { throw nowhere(); });
+        const { id } = await resolveAsset(store, real, sampled.id);
         const info = await inspect(real, field, { id });
         if (m.hold) store.hold(env(ctx), { asset: id, path: real, hold: checkHold(m.hold, `media[${i}].hold`), project: p.project });
-        let served = real;
-        if (!inside(real, roots)) {
-          served = await copyIntoStore(real, id, storeDir);
-          copied++;
-        }
+        const served = real;
         const hold = store.holdOf(id, real);
         if (Array.isArray(hold) && info.type === 'image') throw new Refusal({ field: `media[${i}].hold`, fix: 'hold ranges apply to video or sound; for a still use "hold": true.' });
         const item = withHold({ ...info, path: served, hold: hold ?? undefined });
         pub.push({ n: i, label: m.label ?? null, asset: id, type: info.type, duration: info.duration ?? null, width: info.width ?? null, height: info.height ?? null, fps: info.fps ?? null });
         const { hold: _h, ...file } = item;
-        files.push({ ...file, n: i, asset: id, ...(served !== real ? { source: real } : {}), status: hold === true ? 'held' : item.status, poster_status: hold === true ? 'held' : item.poster_status });
+        files.push({ ...file, n: i, asset: id, status: hold === true ? 'held' : item.status, poster_status: hold === true ? 'held' : item.poster_status });
       }
       const { post, duplicate } = store.addPost(env(ctx), { ...p, media: pub }, files);
       if (duplicate) return { id: post.id, duplicate: true, url: `${origin}/#/p/${post.id}`, line: `Already posted as ${post.id}; returned that post.` };
       ingest.queuePostMedia(post);
       const proxies = files.filter((f) => f.proxy);
       if (proxies.length) notes.push(`making ${proxies.length === 1 ? 'a proxy' : `${proxies.length} proxies`} (${[...new Set(proxies.flatMap((f) => f.reasons))].join(', ')})`);
-      if (copied) notes.push(`${copied === 1 ? 'one file was' : `${copied} files were`} outside the served folders and ${copied === 1 ? 'was' : 'were'} copied into cut0's store`);
       if (p.supersedes) notes.push(`folds ${p.supersedes} under it`);
       return { id: post.id, url: `${origin}/#/p/${post.id}`, line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${notes.length ? `; ${notes.join('; ')}` : ''}.` };
     },
@@ -275,6 +325,8 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
     lane_checkpoint(ctx, cp = {}) {
       need(ctx, 'post');
       sameLane(ctx, cp);
+      // The lane's own files may be listed in files; they are given back blanked.
+      checkShape({ done: cp.done, next: cp.next, open_questions: cp.open_questions }, 'checkpoint');
       const ev = store.checkpoint(env(ctx), cp);
       return { id: ev.id, line: `Checkpoint ${ev.id} stored for ${ctx.lane}${Number.isInteger(cp?.cursor) ? `; inbox cursor now ${cp.cursor}` : ''}.` };
     },
@@ -305,7 +357,10 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       let real;
       try { real = await fsp.realpath(a.folder); } catch { throw new Refusal({ field: 'folder', fix: 'that folder does not exist on this Mac.' }); }
       if (!fs.statSync(real).isDirectory()) throw new Refusal({ field: 'folder', fix: 'that is a file, not a folder: give the folder that holds the media.' });
-      if (real === dataDir || real.startsWith(dataDir + path.sep)) throw new Refusal({ field: 'folder', fix: 'that folder is inside cut0\'s own data folder.' });
+      if ([dataDir, keyDir].filter(Boolean).some((own) => inside(own, [real]) || inside(real, [own]))) {
+        throw new Refusal({ field: 'folder', fix: 'that folder holds cut0\'s own data folder or keys, or is inside them: give a folder of footage, stills or sound.' });
+      }
+      if (a.title !== undefined) checkShape(a.title, 'title');
       const { created } = store.createProject(env(ctx), { id: a.project, title: a.title });
       const { added } = store.addFolder(env(ctx), a.project, { path: real, reference: !!a.reference });
       const job = ingest.folder(a.project, real, { reference: !!a.reference });
@@ -320,6 +375,7 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       store.needProject(a.project);
       if (!isStr(a.name) || !/^[\w .-]{1,80}$/.test(a.name)) throw new Refusal({ field: 'name', fix: 'name is a short file name: letters, digits, spaces, dots and dashes, e.g. "rough cut 1".' });
       if (!Array.isArray(a.ranges) || !a.ranges.length) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
+      checkShape({ title: a.title, event: a.event, labels: a.labels }, 'export');
       const getAsset = (id) => (store.inProject(a.project, id) ? store.getAsset(id) : null);
       const clips = a.ranges.map((r, i) => {
         const field = `ranges[${i}]`;
@@ -361,6 +417,7 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
 
     relay(ctx, a = {}) {
       need(ctx, 'relay');
+      checkShape({ text: a.text, context: a.context }, 'relay');
       if (a.post !== undefined) {
         const ev = store.relay(ctx.lane, a);
         return { id: ev.id, line: `Relayed the owner's chat words on ${a.post} (event ${ev.id}, author relayed).` };
@@ -392,7 +449,8 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
       const project = store.assetPaths(a.id)[0]?.project;
-      const obs = store.listObservations({ asset: a.id, project, full: true });
+      const hold = heldOf(a.id);
+      const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold)).filter(Boolean);
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
@@ -409,7 +467,8 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       const s = parseSubject({ asset: a.id, in: m[2], out: m[3] }, { project, getAsset: () => a }, 'uri');
       const lo = seconds(s.about.in).toNumber();
       const hi = seconds(s.about.out).toNumber();
-      const obs = store.listObservations({ asset: a.id, project, full: true });
+      const hold = heldOf(a.id);
+      const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold)).filter(Boolean);
       const within = (t) => t >= lo && t < hi;
       const loud = obs.find((o) => o.name === 'loudness.momentary')?.value;
       const lv = loud ? loud.values.filter((v, k) => within(loud.t0 + k * loud.step - 0.2) && v > -120) : [];
@@ -429,18 +488,27 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
         speech: obs.filter((o) => o.name === 'speech.text' && overlap(o)).map((o) => observationView(o, { full: true })).filter(Boolean)
           .map((v) => (v.withheld ? { id: v.id, about: v.about, withheld: v.withheld } : { id: v.id, about: v.about, text: v.value.text })),
         claims: store.listClaims({ project, asset: a.id, overlap: [lo, hi] }).map(claimView).filter(Boolean),
-        owner_words: store.listOwnerWords({ project, overlap: [lo, hi] }).map(wordsView).filter(Boolean),
+        owner_words: store.listOwnerWords({ project, asset: a.id, overlap: [lo, hi] }).map(wordsView).filter(Boolean),
       };
     }
     if ((m = /^cut0:\/\/observation\/(o\d+)$/.exec(uri))) {
-      const v = observationView(store.getObservation(m[1]), { full: true });
+      const o = store.getObservation(m[1]);
+      const v = observationView(o, { full: true });
+      if (!v && o && o.class !== 'N' && heldOf(o.about?.asset)) throw new Refusal({ field: 'uri', fix: `${m[1]} is about media the owner holds; it is not shared.` }, 403);
       if (!v) throw new Refusal({ field: 'uri', fix: `no observation ${m[1]}.` }, 404);
       return { uri, observation: v };
     }
     if ((m = /^cut0:\/\/claim\/(c\d+)$/.exec(uri))) {
       const c = claimView(store.getClaim(m[1]));
       if (!c) throw new Refusal({ field: 'uri', fix: `no claim ${m[1]}.` }, 404);
-      return { uri, claim: c, verdicts: store.verdictsOn(c.id), current: store.currentValues(c.project, c.subject) };
+      // What counts on the subject, for each predicate, as far as this reader may see: class N never,
+      // class P only when shared, nothing about held media.
+      const current = {};
+      for (const [pred, v] of Object.entries(store.currentValues(c.project, c.subject, { classes: ['D', 'P'] }))) {
+        const other = store.getClaim(v.claim);
+        current[pred] = claimView(other) ? v : { claim: v.claim, ...withheld(other.class === 'P' && !allowed('P', other.project) ? 'P' : 'held') };
+      }
+      return { uri, claim: c, verdicts: store.verdictsOn(c.id), current };
     }
     if ((m = /^cut0:\/\/post\/(p\d+)$/.exec(uri))) {
       const p = store.getPost(m[1]);
@@ -485,7 +553,10 @@ export function createDoor({ store, ingest, dataDir, origin, footage = [], log =
       checkLane(lane);
       const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
       if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });
-      return store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget, note: note ?? `minted by ${ctx.lane}` });
+      if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {
+        throw new Refusal({ field: 'budget', fix: `budget is an object of counts: ${Object.keys(DEFAULT_BUDGET).join(', ')}. A count that is not a whole number counts as 0.` });
+      }
+      return store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: budgetOf(budget), note: note ?? `minted by ${ctx.lane}` });
     },
     revoke(ctx, { lane, token } = {}) {
       need(ctx, 'tokens');

@@ -21,7 +21,7 @@ before(async () => {
   media = await makeMedia(path.join(dir, 'footage'), ['clip30.mp4', 'held.mp4']);
   d = await startTestDaemon('posts', { dataDir: path.join(dir, 'data'), footage: [path.join(dir, 'footage')] });
   tok = await mint(d, 'lane-p');
-  await tool(d, tok, 'ingest', { project: 'demo', folder: path.join(dir, 'footage') });
+  await tool(d, d.leadToken, 'ingest', { project: 'demo', folder: path.join(dir, 'footage') });
 });
 after(async () => { await d?.stop(); });
 
@@ -71,7 +71,7 @@ test('one post per key; supersede folds the old version under the new one', asyn
   assert.deepEqual(d.store.getPost(v2.json.id).older, [a.json.id]);
   const state = (await boardGet(d, '/api/board/state?project=demo')).json;
   assert.ok(!state.posts.some((p) => p.id === a.json.id), 'the board lists the newest version');
-  for (const p of state.posts) for (const m of p.media) assert.match(m.url, /^\/media\/post\/p\d+\/\d+$/);
+  for (const p of state.posts) for (const m of p.media) assert.match(m.url, /^\/media\/post\/p\d+\/\d+\?sig=[\w-]+$/);
   assert.ok(!JSON.stringify(state).includes(media['clip30.mp4']), 'the board gets media by URL, not by path');
 });
 
@@ -85,7 +85,7 @@ test('the owner answers from the board; the queue empties; the lane reads it ver
   assert.ok(!d.store.queue('demo').some((p) => p.id === id));
   const box = (await tool(d, tok, 'board_inbox', { after: 0 })).json;
   const item = box.items.find((i) => i.post === id);
-  assert.deepEqual([item.author, item.option, item.text, item.proof], ['owner', 'B', 'B, it breathes', 'none']);
+  assert.deepEqual([item.author, item.option, item.text, item.proof], ['owner', 'B', 'B, it breathes', 'session']);
   assert.equal(item.unverified, undefined, 'sent with browser fetch metadata');
   const cp = await tool(d, tok, 'lane_checkpoint', { done: 'asked', next: 'cut', cursor: box.next });
   assert.equal(cp.status, 201);

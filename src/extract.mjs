@@ -121,10 +121,29 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     return out;
   }
 
+  // The path of an open file as the kernel has it now, for a descriptor this process holds: the
+  // Swift tool inherits it as its fd 3. Null when the tool cannot tell.
+  async function fdPath(fd) {
+    const bin = await tool();
+    return new Promise((resolve) => {
+      const child = spawn(bin, ['fdpath', '3'], { stdio: ['ignore', 'pipe', 'ignore', fd] });
+      let out = '';
+      const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
+      child.stdout.on('data', (c) => { out += c; });
+      child.on('error', () => { clearTimeout(timer); resolve(null); });
+      child.on('close', () => {
+        clearTimeout(timer);
+        const line = out.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((l) => l?.fd === 3);
+        resolve(typeof line?.path === 'string' ? line.path : null);
+      });
+    });
+  }
+
   return {
     tool,
     info,
     wav,
+    fdPath,
 
     // Loudness: momentary loudness (400 ms) every 50 ms from K-weighted block powers, plus
     // integrated loudness, loudness range and true peak from ffmpeg's ebur128 on the same pass.

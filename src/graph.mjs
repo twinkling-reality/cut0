@@ -696,7 +696,10 @@ export function graphStore(ctx) {
     const d = JSON.parse(row.data);
     const rulings = all("SELECT * FROM precedents WHERE decision = ? ORDER BY event", row.id).map(precedentOut);
     const live = rulings.filter((p) => p.status === 'standing' && RULINGS.has(p.kind)).at(-1) ?? null;
-    const status = live ? { pick: 'picked', rejection: 'rejected', delegation: 'delegated' }[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
+    // A ruling relayed from chat stays "relayed" until the owner confirms or corrects it on the board
+    // (an owner ruling on the same decision then supersedes it).
+    const status = live?.voice === 'relayed' ? 'relayed'
+      : live ? { pick: 'picked', rejection: 'rejected', delegation: 'delegated' }[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
     return {
       id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
       choice: d.choice, part: d.part, part_label: d.part_label ?? null, topics: d.topics, question: d.question, options: d.options,

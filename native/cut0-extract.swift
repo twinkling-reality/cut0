@@ -12,6 +12,9 @@
 //            Vision on frames taken every <every> seconds (a still is one frame): labels, an
 //            aesthetics score, counts of people and faces (never who), the change from the frame
 //            before (feature print distance), and how the picture moved over the next <pair> seconds.
+//        cut0-extract fdpath <fd>...
+//            The path the kernel has now for each open file descriptor given, inherited from the
+//            caller (fcntl F_GETPATH): which file was opened, however the path to it was resolved.
 //
 // Every run ends with one line {"done": true, ...}. Progress lines are {"progress": 0 to 1}.
 
@@ -285,6 +288,17 @@ case "speech":
     await speech(mainArgs)
 case "vision":
     await vision(mainArgs)
+case "fdpath":
+    for a in mainArgs.dropFirst(2) {
+        guard let fd = Int32(a) else { fail("usage: cut0-extract fdpath <fd>...") }
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        if fcntl(fd, F_GETPATH, &buf) == -1 {
+            emit(["fd": Int(fd), "error": String(cString: strerror(errno))])
+        } else {
+            emit(["fd": Int(fd), "path": String(cString: buf)])
+        }
+    }
+    emit(["done": true])
 default:
     fail("unknown command \(mainArgs[1])")
 }

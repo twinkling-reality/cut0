@@ -45,7 +45,7 @@ before(async () => {
   d = await startTestDaemon('mcp', { dataDir: path.join(dir, 'data') });
   tok = await mint(d, 'lane-a');
   readOnly = await mint(d, 'lane-r', ['read']);
-  const r = await tool(d, tok, 'ingest', { project: 'demo', folder });
+  const r = await tool(d, d.leadToken, 'ingest', { project: 'demo', folder });
   assert.equal(r.status, 200, r.text);
   await waitFor(() => { const j = d.store.jobSummary('demo'); return j.total > 1 && j.idle; }, { timeoutMs: 120000 });
 });
@@ -60,7 +60,7 @@ test('2026-07-28: server/discover, tools/list and results carry resultType and s
   assert.match(r.json.result.instructions, /propose/);
   const list = await mcp(tok, 'tools/list');
   const names = list.json.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['find', 'read', 'propose', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'ingest', 'export_fcpxml']);
+  assert.deepEqual(names, ['find', 'read', 'propose', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml']);
   assert.ok(!names.includes('relay'), 'relay needs the relay scope');
   const ro = await mcp(readOnly, 'tools/list');
   assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'board_inbox', 'lane_resume']);
@@ -102,7 +102,7 @@ test('2025-11-25 fallback: initialize, then tools and resources in that revision
   const note = await request(`${d.api}/mcp`, { method: 'POST', body: { jsonrpc: '2.0', method: 'notifications/initialized' }, headers: bearer(tok) });
   assert.equal(note.status, 202);
   const list = await mcp(tok, 'tools/list', {}, { meta: null, headers: { 'mcp-protocol-version': '2025-11-25' } });
-  assert.ok(list.json.result.tools.length >= 9);
+  assert.ok(list.json.result.tools.length >= 8);
   assert.equal(list.json.result.resultType, undefined);
   const res = await mcp(tok, 'resources/read', { uri: 'cut0://projects' }, { meta: null });
   assert.ok(JSON.parse(res.json.result.contents[0].text).projects.some((p) => p.id === 'demo'));
@@ -152,13 +152,15 @@ const assertClean = (label, out) => {
   for (const s of secrets()) assert.ok(!text.includes(s), `${label} carried ${s}`);
 };
 
-test('class N never appears in any tool result or resource, including after a post from outside the roots', async () => {
-  const outside = path.join(dir, 'outside-roots-secret.jpg');
-  const p = await call(tok, 'board_post', { project: 'demo', kind: 'preview', title: 'a still from outside', made: { how: 'script', basis: 'judged', rough: true, silent: true, unseen: 'none' }, media: [{ path: outside }] });
+test('class N never appears in any tool result or resource; a post from outside the roots is refused like a missing file', async () => {
+  const made = { how: 'script', basis: 'judged', rough: true, silent: true, unseen: 'none' };
+  const outside = await call(tok, 'board_post', { project: 'demo', kind: 'preview', title: 'a still from outside', made, media: [{ path: path.join(dir, 'outside-roots-secret.jpg') }] });
+  const missing = await call(tok, 'board_post', { project: 'demo', kind: 'preview', title: 'a still from outside', made, media: [{ path: path.join(dir, 'no-such-file.jpg') }] });
+  assert.equal(outside.isError, true);
+  assert.equal(outside.content[0].text, missing.content[0].text);
+  assertClean('board_post refusal', outside);
+  const p = await call(tok, 'board_post', { project: 'demo', kind: 'preview', title: 'a clip from the folder', made, media: [{ path: path.join(folder, 'zebra-crossing-secret.mp4') }] });
   assert.equal(p.isError, false, JSON.stringify(p));
-  assert.match(p.structuredContent.line, /copied into cut0's store/);
-  const stored = d.store.getPost(p.structuredContent.id).media[0];
-  assert.ok(stored.path.startsWith(path.join(d.dataDir, 'store')), 'served from the store, not the outside path');
   assertClean('board_post', p);
   const uris = ['cut0://projects', 'cut0://project/demo', `cut0://post/${p.structuredContent.id}`];
   for (const a of d.store.listAssets('demo')) {
@@ -184,7 +186,7 @@ test('class N never appears in any tool result or resource, including after a po
   assertClean('export_fcpxml', x);
   assertClean('tools/list', (await mcp(tok, 'tools/list')).json);
   // A refusal that would echo a path has it blanked.
-  const bad = await call(tok, 'ingest', { project: 'demo', folder: path.join(folder, 'zebra-crossing-secret.mp4') });
+  const bad = await call(d.leadToken, 'ingest', { project: 'demo', folder: path.join(folder, 'zebra-crossing-secret.mp4') });
   assert.equal(bad.isError, true);
   assertClean('refusal', bad);
 });
@@ -205,7 +207,7 @@ test('ingest progress while a scan runs names no folder', async () => {
   }
 });
 
-test('a claim that names a file is refused; if one gets in anyway, the last guard withholds the result whole', async () => {
+test('a claim that looks like a path or file name is refused by its shape; if one gets in anyway, that field is blanked', async () => {
   for (const value of [`see ${folder}/zebra-crossing-secret.mp4`, 'zebra-crossing-secret.mp4', '/Volumes/someone/Movies/x.mov']) {
     const p = await call(tok, 'propose', { project: 'demo', claims: [{ subject: 'project', predicate: 'note', value }] });
     assert.equal(p.isError, true, value);
@@ -215,8 +217,8 @@ test('a claim that names a file is refused; if one gets in anyway, the last guar
   // A bug that writes a long path past the door: the line view cuts it short, the guard still sees it.
   d.store.propose({ actor: 'lane-a', type: 'agent' }, 'demo', [{ subject: 'project', predicate: 'note', value: `see ${folder}/zebra-crossing-secret.mp4` }]);
   const r = await call(tok, 'find', { project: 'demo', type: 'claim', predicate: 'note' });
-  assert.equal(r.isError, true);
-  assert.match(r.content[0].text, /withheld/);
+  assert.equal(r.isError, false);
+  assert.ok(r.structuredContent.items.some((i) => i.line === '[withheld: path]'), JSON.stringify(r.structuredContent));
   assertClean('withheld', r);
   // Unexpected errors are scrubbed the same way before they are sent.
   const scrubbed = d.door.scrub(`ENOENT: no such file, open '${folder}/zebra-crossing-secret.mp4' and /Volumes/x/y.mov`);

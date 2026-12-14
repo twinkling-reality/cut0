@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { Refusal } from './refusal.mjs';
-import { rateOf, timecodeSeconds } from './time.mjs';
+import { Q, rateOf, timecodeSeconds } from './time.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
@@ -136,6 +136,13 @@ const ratio = (s) => {
   return a > 0 ? a / b : null;
 };
 const round3 = (x) => (x === null || x === undefined ? null : Math.round(x * 1000) / 1000);
+// A stream's length exactly, as a fraction of seconds: its duration in ticks times its time base.
+function exactDuration(s) {
+  const ticks = /^\d+$/.test(String(s?.duration_ts ?? '')) ? BigInt(s.duration_ts) : null;
+  const m = /^(\d+)\/(\d+)$/.exec(String(s?.time_base ?? ''));
+  if (!ticks || !m || m[2] === '0' || BigInt(m[2]) === 0n) return null;
+  return new Q(ticks * BigInt(m[1]), BigInt(m[2])).toString();
+}
 export const even = (x) => Math.max(2, 2 * Math.round(x / 2));
 
 // Is the MP4 index (moov) before the media data (mdat)? Reads only the top-level box headers.
@@ -159,6 +166,102 @@ export async function moovFirst(file) {
     return false;
   } finally {
     await fh.close();
+  }
+}
+
+// QuickTime and MP4 files can point at media in other files: a data reference that is not
+// self-contained (dref entries without flag 1) or a reference movie (rmra). FFmpeg ignores them;
+// AVFoundation may follow them. Returns false when the file points elsewhere.
+const BOX_CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'dinf', 'edts', 'udta', 'meta']);
+const MAX_INDEX = 256 * 1024 * 1024;
+function* boxes(buf, start, end) {
+  let pos = start;
+  while (pos + 8 <= end) {
+    let len = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    let head = 8;
+    if (len === 1) {
+      if (pos + 16 > end) { yield { type: null }; return; }
+      len = Number(buf.readBigUInt64BE(pos + 8));
+      head = 16;
+    } else if (len === 0) len = end - pos;
+    if (len < head || pos + len > end) { yield { type: null }; return; }
+    yield { type, start: pos + head, end: pos + len };
+    pos += len;
+  }
+}
+function pointsElsewhere(buf, start, end, depth = 0) {
+  for (const b of boxes(buf, start, end)) {
+    if (b.type === null) return 'a damaged index';
+    if (b.type === 'rmra') return 'a reference movie';
+    if (b.type === 'dref') {
+      if (b.start + 8 > b.end) return 'a damaged index';
+      let n = buf.readUInt32BE(b.start + 4);
+      for (const e of boxes(buf, b.start + 8, b.end)) {
+        if (n-- <= 0) break;
+        if (e.type === null || e.start + 4 > e.end) return 'a damaged index';
+        if (!(buf.readUIntBE(e.start + 1, 3) & 1)) return 'a data reference to another file';
+      }
+    } else if (BOX_CONTAINERS.has(b.type) && depth < 8) {
+      // A QuickTime meta box is a plain container; an ISO one starts with version and flags.
+      const from = b.type === 'meta' && b.start + 8 <= b.end && buf.readUInt32BE(b.start) === 0 ? b.start + 4 : b.start;
+      const r = pointsElsewhere(buf, from, b.end, depth + 1);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+async function quicktimeReference(file) {
+  const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const { size } = await fh.stat();
+    const head = Buffer.alloc(16);
+    let pos = 0;
+    let first = true;
+    while (pos + 8 <= size) {
+      const { bytesRead } = await fh.read(head, 0, 16, pos);
+      if (bytesRead < 8) return 'a damaged index';
+      let len = head.readUInt32BE(0);
+      const type = head.toString('latin1', 4, 8);
+      let hl = 8;
+      if (first && !['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot'].includes(type)) return null;
+      first = false;
+      if (len === 1) { len = Number(head.readBigUInt64BE(8)); hl = 16; } else if (len === 0) len = size - pos;
+      if (len < hl || pos + len > size) return 'a damaged index';
+      if (type === 'moov') {
+        if (len > MAX_INDEX) return 'an index too large to check';
+        const buf = Buffer.alloc(len - hl);
+        await fh.read(buf, 0, buf.length, pos + hl);
+        return pointsElsewhere(buf, 0, buf.length);
+      }
+      pos += len;
+    }
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+export async function selfContained(file) { return (await quicktimeReference(file)) === null; }
+
+// Before a reader outside FFmpeg (AVFoundation for Vision, sips) opens a file: FFmpeg, held to the
+// same format and protocol allowlist as every other read, must see it as the kind expected, and a
+// QuickTime or MP4 file must not point at other files.
+const IMAGE_FORMATS = /^(image2|jpeg_pipe|png_pipe|webp_pipe|tiff_pipe|gif|gif_pipe|mov)$/;
+const MOVIE_FORMATS = /^(mov|mp4|m4a|3gp|3g2|mj2)$/;
+export async function checkInput(file, kind) {
+  let fmt;
+  try {
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', file], { timeoutMs: 30000 });
+    fmt = JSON.parse(stdout).format?.format_name ?? '';
+  } catch {
+    throw new Error('refused: FFmpeg cannot read this file within its format allowlist');
+  }
+  const names = fmt.split(',');
+  const ok = kind === 'image' ? names.some((n) => IMAGE_FORMATS.test(n)) : names.some((n) => MOVIE_FORMATS.test(n));
+  if (!ok) throw new Error(`refused: its format (${fmt}) is not ${kind === 'image' ? 'an image' : 'a movie'} format this reader takes`);
+  if (names.some((n) => MOVIE_FORMATS.test(n))) {
+    const why = await quicktimeReference(file);
+    if (why) throw new Error(`refused: it points at other files or cannot be checked (${why})`);
   }
 }
 
@@ -233,7 +336,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
     const tc = v.tags?.timecode ?? tags.timecode ?? streams.find((s) => s.codec_type === 'data' && s.tags?.timecode)?.tags.timecode ?? null;
     const tcStart = tc && rate ? timecodeSeconds(tc, rate) : null;
     return {
-      ...base, type: 'video', width: w, height: h, duration: round3(Number(fmt.duration) || Number(v.duration) || null),
+      ...base, type: 'video', width: w, height: h, duration: round3(Number(fmt.duration) || Number(v.duration) || null), duration_exact: exactDuration(v),
       fps, rate: rate ? String(rate) : null, frames: Number(v.nb_frames) || null, codec: v.codec_name,
       audio: a ? a.codec_name : null, sound, transfer: transfer || null,
       color: { primaries: v.color_primaries ?? null, transfer: transfer || null, matrix: v.color_space ?? null },
@@ -245,7 +348,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
   if (a) {
     const proxy = !AUDIO_OK.has(a.codec_name);
     return {
-      ...base, type: 'audio', width: null, height: null, duration: round3(Number(fmt.duration) || null), fps: null,
+      ...base, type: 'audio', width: null, height: null, duration: round3(Number(fmt.duration) || null), duration_exact: exactDuration(a), fps: null,
       codec: a.codec_name, audio: a.codec_name, sound, taken, created, proxy, reasons: proxy ? [`${a.codec_name} sound`] : [],
       status: proxy ? 'pending' : 'ready', poster_status: 'none',
     };
@@ -325,6 +428,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
   const tmp = `${out}.part-${process.pid}${ext}`;
   let note = null;
   if (m.type === 'image') {
+    await checkInput(m.path, 'image');
     await run(NICE[0], [...NICE.slice(1), 'sips', '-s', 'format', 'jpeg', m.path, '--out', tmp]);
   } else if (m.type === 'audio') {
     await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
@@ -403,18 +507,43 @@ export function parseRange(header, size) {
   return { start, end };
 }
 
-// Serve one file with Range. The stored path must still be the file's real path (no link was
-// swapped in), it must sit inside one of the given roots, and it is opened with O_NOFOLLOW.
-export async function serveFile(req, res, file, type, { roots } = {}) {
-  let real;
-  try { real = await fsp.realpath(file); } catch { return sendJson(res, 404, { error: 'file is gone' }); }
-  if (real !== file || (roots && !inside(real, roots))) return sendJson(res, 403, { error: 'refused', line: 'This file is no longer where it was checked, or is outside the served folders.' });
+// Open a file to serve, then check what was opened. With pathOf (the kernel's path for the open
+// descriptor), the file actually opened must sit inside one of the roots, however its path was
+// resolved: a folder above it swapped for a link leads to a file outside them, which is refused.
+// Without pathOf, the open file must be the one its real path names (same device and inode), that
+// real path the stored path, inside a root; that check can still lose a race with a fast swap.
+// Returns { fh, st } or { status, body }.
+export async function openChecked(file, roots, { pathOf } = {}) {
   let fh;
-  try { fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch {
-    return sendJson(res, 403, { error: 'refused', line: 'This file cannot be opened safely.' });
+  try { fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch (e) {
+    return e.code === 'ENOENT' ? { status: 404, body: { error: 'file is gone' } } : { status: 403, body: { error: 'refused', line: 'This file cannot be opened safely.' } };
   }
+  const refuse = async (status, body) => { await fh.close().catch(() => {}); return { status, body }; };
   const st = await fh.stat();
-  if (!st.isFile()) { await fh.close(); return sendJson(res, 403, { error: 'refused', line: 'Not a file.' }); }
+  if (!st.isFile()) return refuse(403, { error: 'refused', line: 'Not a file.' });
+  const outside = { error: 'refused', line: 'This file is no longer where it was checked, or is outside the served folders.' };
+  if (pathOf) {
+    const opened = await pathOf(fh.fd, st);
+    if (!opened || (roots && !inside(opened, roots))) return refuse(403, outside);
+    return { fh, st };
+  }
+  let real;
+  let named;
+  try {
+    real = await fsp.realpath(file);
+    named = await fsp.stat(real);
+  } catch { return refuse(404, { error: 'file is gone' }); }
+  if (named.dev !== st.dev || named.ino !== st.ino || real !== file || (roots && !inside(real, roots))) {
+    return refuse(403, { error: 'refused', line: 'This file is no longer where it was checked, or is outside the served folders.' });
+  }
+  return { fh, st };
+}
+
+// Serve one file with Range, opened and checked by openChecked().
+export async function serveFile(req, res, file, type, { roots, pathOf } = {}) {
+  const opened = await openChecked(file, roots, { pathOf });
+  if (!opened.fh) return sendJson(res, opened.status, opened.body);
+  const { fh, st } = opened;
   const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
   const base = {
     'content-type': type, 'accept-ranges': 'bytes', etag, 'last-modified': st.mtime.toUTCString(),
@@ -447,7 +576,7 @@ export const holdTag = (hold) => crypto.createHash('sha1').update(JSON.stringify
 
 // Serve one media item by its status and the hold on its file now. A file held whole is never
 // served; one with held ranges is served only from a copy made with exactly those ranges blacked out.
-export function serveMedia(req, res, m, which, { hold = null, roots, onStale } = {}) {
+export function serveMedia(req, res, m, which, { hold = null, roots, onStale, pathOf } = {}) {
   if (!m) return sendJson(res, 404, { error: 'no such media' });
   if (hold === true) return sendJson(res, 403, { held: true, line: 'This media is held: it is never shown or served.' });
   if (Array.isArray(hold) && m.held_tag !== holdTag(hold)) {
@@ -457,11 +586,11 @@ export function serveMedia(req, res, m, which, { hold = null, roots, onStale } =
   if (which === 'poster') {
     if (m.poster_status === 'pending') return sendJson(res, 503, { status: 'pending' }, { 'retry-after': '2' });
     if (m.poster_status !== 'ready' || !m.poster) return sendJson(res, 404, { error: 'no poster for this media', status: m.poster_status });
-    return serveFile(req, res, m.poster, 'image/jpeg', { roots });
+    return serveFile(req, res, m.poster, 'image/jpeg', { roots, pathOf });
   }
   if (m.status === 'pending') return sendJson(res, 503, { status: 'pending', line: 'The proxy is being made; try again in a few seconds.' }, { 'retry-after': '2' });
   if (m.status === 'failed') return sendJson(res, 500, { status: 'failed', error: m.error });
   if (m.status !== 'ready') return sendJson(res, 404, { error: 'not ready', status: m.status });
   const file = m.serve || m.path;
-  return serveFile(req, res, file, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', { roots });
+  return serveFile(req, res, file, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', { roots, pathOf });
 }

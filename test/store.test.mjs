@@ -2,6 +2,8 @@
 // claims whose status only the owner's verdicts set; views that rebuild from the log.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { canonicalJSON } from '../src/owner/util.mjs';
 import path from 'node:path';
 import { tmpDir, rng } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor, VIEW_TABLES } from '../src/store.mjs';
@@ -114,16 +116,35 @@ test('claims are proposals; only owner verdicts set their status; pick sets the 
   s.close();
 });
 
-test('owner events leave room for a passkey proof over the event and the log head', () => {
+test('owner events: begin builds them with a challenge over the events, the head and a nonce; finish writes them once', () => {
   const s = fresh('owner-proof');
   const [c] = s.propose(lane, 'demo', [{ subject: 'project', predicate: 'pick', value: 1 }]);
+  const [c2] = s.propose(lane, 'demo', [{ subject: 'project', predicate: 'pace', value: 'slow' }]);
   const before = s.head();
-  const ev = s.ownerVerdict({ target: c, verdict: 'accept' }, { sec_fetch_site: 'same-origin', sec_fetch_mode: 'cors' });
-  const p = JSON.parse(s.db.prepare('SELECT payload FROM events WHERE id = ?').get(ev.id).payload);
-  assert.deepEqual(p.owner.head, before);
-  assert.match(p.owner.challenge, /^[0-9a-f]{64}$/);
-  assert.equal(p.owner.proof, null);
-  assert.equal(s.inbox('lane-a', 0).items[0].proof, 'none');
+  const meta = { sec_fetch_site: 'same-origin', sec_fetch_mode: 'cors' };
+  const b = s.ownerBegin([{ op: 'verdict', target: c, verdict: 'accept' }, { op: 'verdict', target: c2, verdict: 'reject' }], meta);
+  assert.equal(s.head().id, before.id, 'begin writes nothing');
+  assert.equal(b.head, before.hash);
+  assert.deepEqual(b.events.map((e) => [e.kind, e.actor, e.ref]), [['verdict', 'owner', c], ['verdict', 'owner', c2]]);
+  // The challenge is the passkey one: SHA-256 over the domain, the head, a nonce and the event hashes.
+  assert.deepEqual(b.hashes, b.events.map((e) => crypto.createHash('sha256').update(canonicalJSON(e)).digest('hex')));
+  const again = s.ownerBegin([{ op: 'verdict', target: c, verdict: 'accept' }], meta);
+  assert.notEqual(again.challenge, b.challenge, 'a fresh nonce each time');
+  const altered = structuredClone(b.events);
+  altered[0].payload.verdict = 'reject';
+  assert.throws(() => s.ownerFinish({ challenge: again.challenge, events: [altered[0]] }), /differ/);
+  const [e1, e2] = s.ownerFinish({ challenge: b.challenge, events: b.events });
+  assert.throws(() => s.ownerFinish({ challenge: b.challenge, events: b.events }), /begin again/, 'single use');
+  assert.equal(s.getClaim(c).status, 'accepted');
+  assert.equal(s.getClaim(c2).status, 'rejected');
+  const p = JSON.parse(s.db.prepare('SELECT payload FROM events WHERE id = ?').get(e2.id).payload);
+  assert.deepEqual(p.owner.proof, { type: 'session', v: 1, head: before.hash, nonce: p.owner.proof.nonce, batch: b.hashes, index: 1 });
+  assert.deepEqual(s.inbox('lane-a', 0).items.map((i) => i.proof), ['session', 'session']);
+  assert.ok(e1.id < e2.id);
+  // Written without a challenge (by the store directly), an owner event says so.
+  const [c3] = s.propose(lane, 'demo', [{ subject: 'project', predicate: 'cut', value: 'tight' }]);
+  s.ownerVerdict({ target: c3, verdict: 'accept' }, meta);
+  assert.equal(s.inbox('lane-a', 0).items.at(-1).proof, 'none');
   s.close();
 });
 
@@ -155,9 +176,11 @@ test('holds are keyed by the file: a hold set through one post covers the same f
   assert.equal(s.holdOf(ID, '/elsewhere/copy.mov'), true);
   // Agents cannot release; the owner can.
   assert.throws(() => raw(s, { kind: 'hold', payload: { asset: ID, release: true } }), /owner/);
+  s.hold(lane, { path: '/media/folder/other.mov', hold: true });
   s.ownerRelease({ asset: ID });
   assert.deepEqual(s.holdOf(ID, null), null);
-  assert.deepEqual(s.holdOf(null, '/media/folder/clip.mov'), [[1, 2]], 'the path hold stays until it is released too');
+  assert.deepEqual(s.holdOf(null, '/media/folder/clip.mov'), null, 'a release by asset clears the holds placed with it by path');
+  assert.equal(s.holdOf(null, '/media/folder/other.mov'), true, 'a hold on another file stays');
   s.close();
 });
 

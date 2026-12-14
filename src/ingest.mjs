@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, SAFE_INPUT, holdTag } from './media.mjs';
+import crypto from 'node:crypto';
+import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, SAFE_INPUT, holdTag, checkInput } from './media.mjs';
+import { underHold, overlaps, spansOutside } from './holds.mjs';
 import { extractorActor, VERSION } from './store.mjs';
 import { toRange, round6 } from './records.mjs';
 
@@ -26,8 +28,9 @@ export const mediaType = (file) => {
   return null;
 };
 
-// Media files under a folder: not hidden, not inside app or library bundles, never through a link.
-export async function listMedia(folder) {
+// Media files under a folder: not hidden, not inside app or library bundles or the folders in skip
+// (cut0's own data and keys), never through a link.
+export async function listMedia(folder, { skip = [] } = {}) {
   const out = [];
   const walk = async (dir) => {
     let entries;
@@ -36,14 +39,35 @@ export async function listMedia(folder) {
     for (const e of entries) {
       if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.test(e.name)) await walk(p); } else if (e.isFile() && mediaType(p)) out.push(p);
+      if (e.isDirectory()) { if (!SKIP_DIRS.test(e.name) && !skip.includes(p)) await walk(p); } else if (e.isFile() && mediaType(p)) out.push(p);
     }
   };
   await walk(folder);
   return out;
 }
 
-export function createIngest({ store, extractor, dataDir, log = () => {}, loadLimit = 20, pollMs = 5000 }) {
+// Two files can share a content id (it hashes the size and samples of the bytes). Before a file joins
+// an asset of another path, the full hashes are compared; on a mismatch it becomes its own asset,
+// with an id made from the sampled id and its full hash, so the same bytes find it again.
+export async function resolveAsset(store, real, id, { project = null } = {}) {
+  const asset = store.getAsset(id);
+  if (!asset) return { id, full: null };
+  const paths = store.assetPaths(id);
+  if (paths.some((p) => p.path === real && (!project || p.project === project))) return { id, full: asset.full_hash ?? null };
+  const full = await fullHash(real);
+  let known = asset.full_hash;
+  if (!known) {
+    for (const p of paths) {
+      try {
+        if ((await contentId(p.path)).id === id) { known = await fullHash(p.path); break; }
+      } catch { /* that copy is gone */ }
+    }
+  }
+  if (!known || known === full) return { id, full, known };
+  return { id: `a${crypto.createHash('sha256').update(`${id}\n${full}`).digest('hex').slice(0, 16)}`, full, known, split: true };
+}
+
+export function createIngest({ store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = 20, pollMs = 5000 }) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
   };
@@ -74,7 +98,7 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
 
   async function scan(job) {
     const { folder, reference } = job.data;
-    const files = await listMedia(folder);
+    const files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean) });
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');
     let added = 0;
@@ -83,11 +107,14 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
       report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`);
       try {
         const real = await fsp.realpath(file);
-        const { id } = await contentId(real);
-        const known = store.assetPaths(id, job.project).some((p) => p.path === real);
-        if (known) continue;
+        const sampled = (await contentId(real)).id;
+        if (store.assetPaths(sampled, job.project).some((p) => p.path === real)) continue;
+        const { id, full, known, split } = await resolveAsset(store, real, sampled, { project: job.project });
+        if (split && store.assetPaths(id, job.project).some((p) => p.path === real)) continue;
         const info = await inspect(real, 'path', { id });
         const { asset, added: isNew } = store.recordAsset(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
+        if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
+        if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
         if (isNew) { added++; queueAsset(job.project, asset, job.id); }
       } catch (e) {
         failed++;
@@ -150,40 +177,54 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
     return { note: m.proxy ? `proxy made (${m.reasons.join(', ')})` : 'plays as it is' };
   }
 
+  // Analysis never runs on a file held whole; under held ranges, what was measured inside them is
+  // dropped before it is stored, and summaries of the whole file are not stored.
+  const HELD = { status: 'skipped', note: 'held by the owner: not analysed' };
+  const clip = (name, value, hold) => underHold({ name, value }, hold)?.value;
+
   async function loudness(job) {
     const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
     const file = sourceOf(job.project, asset.id);
     const out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job) });
     const env = await actor('loudness', 'ffmpeg ebur128 and BS.1770 K-weighted 50 ms blocks');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { block_s: 0.05, window_s: 0.4, ebur128: 'peak=true' } });
     store.observe(run, [
-      { name: 'loudness.summary', value: { integrated: out.integrated, lra: out.lra, true_peak: out.true_peak, integrated_blocks: out.integrated_blocks, unit: 'LUFS' }, text: 'loudness integrated' },
-      { name: 'loudness.momentary', value: { ...out.momentary, unit: 'LUFS' } },
+      ...(hold ? [] : [{ name: 'loudness.summary', value: { integrated: out.integrated, lra: out.lra, true_peak: out.true_peak, integrated_blocks: out.integrated_blocks, unit: 'LUFS' }, text: 'loudness integrated' }]),
+      { name: 'loudness.momentary', value: clip('loudness.momentary', { ...out.momentary, unit: 'LUFS' }, hold) },
     ]);
     return { note: `integrated ${out.integrated ?? 'silent'} LUFS` };
   }
 
   async function motion(job) {
     const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
     const file = sourceOf(job.project, asset.id);
     const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job) });
     const env = await actor('motion', 'ffmpeg signalstats YDIF');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { scale: 320, deinterlace: asset.plan?.interlaced ? 'bwdif send_field' : null, held_rule: 'under 15% of the median of 4 frames each side, median 1.0 or more, alone within 2 frames' } });
-    const sorted = [...out.ydif].slice(1).sort((a, b) => a - b);
+    const ydif = clip('motion.ydif', { times: out.times, values: out.ydif, unit: 'mean luma change from the frame before, 8-bit' }, hold);
+    const stutter = clip('motion.held', { count: out.held.length, frames: out.held }, hold);
+    const sorted = [...ydif.values].slice(1).sort((a, b) => a - b);
     const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
     store.observe(run, [
-      { name: 'motion.ydif', value: { times: out.times, values: out.ydif, unit: 'mean luma change from the frame before, 8-bit' } },
-      { name: 'motion.held', value: { count: out.held.length, frames: out.held }, text: out.held.length ? `held frame stutter ${out.held.length}` : '' },
-      { name: 'motion.summary', value: { frames: out.ydif.length, median } },
+      { name: 'motion.ydif', value: ydif },
+      { name: 'motion.held', value: stutter, text: stutter.count ? `held frame stutter ${stutter.count}` : '' },
+      ...(hold ? [] : [{ name: 'motion.summary', value: { frames: ydif.values.length, median } }]),
     ]);
-    return { note: `${out.ydif.length} frames, ${out.held.length} held` };
+    return { note: `${ydif.values.length} frames, ${stutter.count} held` };
   }
 
   async function sound(job) {
     const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
     const file = sourceOf(job.project, asset.id);
     const wav = await extractor.wav(file, `${asset.id}-16k`);
     const out = await extractor.sound(wav);
+    out.windows = clip('sound.windows', { windows: out.windows }, hold).windows;
     const env = await actor('sound', 'SoundAnalysis');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { classifier: out.classifier, window_s: 1, overlap: 0.5, floor: 0.3 } });
     const spans = speechSpans(out.windows);
@@ -201,15 +242,18 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
     const [gate] = store.listObservations({ project: job.project, asset: asset.id, name: 'sound.speech', full: true });
     const spans = gate?.value?.spans ?? [];
     if (!gate) return { status: 'skipped', note: 'no sound analysis to gate on' };
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
     if (!spans.length) return { status: 'skipped', note: 'no speech heard by SoundAnalysis: not transcribed' };
     const v = await extractor.info();
     if (!v.speech_available) return { status: 'skipped', note: 'SpeechTranscriber is not available on this Mac' };
     const file = sourceOf(job.project, asset.id);
     const wav = await extractor.wav(file, `${asset.id}-16k`);
     const pieces = [];
-    for (const [i, [s, e]] of spans.entries()) {
-      const start = Math.max(0, s - SPEECH_PAD);
-      const end = Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD);
+    // Padded spans with the held ranges cut out: held speech is never transcribed.
+    const padded = spansOutside(spans.map(([s, e]) => [Math.max(0, s - SPEECH_PAD), Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD)]), hold);
+    if (!padded.length) return { status: 'skipped', note: 'all heard speech is inside held ranges: not transcribed' };
+    for (const [i, [start, end]] of padded.entries()) {
       const piece = path.join(dirs.work, `${asset.id}-speech-${i}.wav`);
       await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', wav, '-ss', String(start), '-t', String(end - start), '-c:a', 'pcm_s16le', piece]);
       pieces.push({ file: piece, offset: round6(start) });
@@ -225,7 +269,6 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
     }
     const env = await actor('speech', 'SpeechTranscriber');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, gate: SPEECH_GATE, pad_s: SPEECH_PAD, pieces: pieces.length } });
-    const hold = store.holdOf(asset.id, file);
     const items = [];
     for (const f of out.files) {
       for (const seg of f.segments ?? []) {
@@ -234,9 +277,9 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
           const r = toRange(asset, seg.t, Math.max(seg.t_end, seg.t + 0.05));
           about = { asset: asset.id, in: r.in.toString(), out: r.out.toString() };
         } catch { continue; }
-        // Words the owner held stay on the Mac (class N); other transcript lines are P: shared only if the owner says so.
-        const held = hold === true || (Array.isArray(hold) && hold.some(([a, b]) => seg.t < b && seg.t_end > a));
-        items.push({ name: 'speech.text', about, value: { text: seg.text, words: seg.words, locale: out.locale }, text: seg.text, class: held ? 'N' : 'P', derived: [gate.id] });
+        // Transcript lines are class P: shared only if the owner says so. None is made inside a held range.
+        if (Array.isArray(hold) && overlaps(seg.t, seg.t_end, hold)) continue;
+        items.push({ name: 'speech.text', about, value: { text: seg.text, words: seg.words, locale: out.locale }, text: seg.text, class: 'P', derived: [gate.id] });
       }
     }
     if (items.length) store.observe(run, items);
@@ -245,10 +288,15 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
 
   async function vision(job) {
     const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
     const src = sourceOf(job.project, asset.id);
     const served = asset.media?.serve;
     const file = asset.type === 'image' || AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
+    // Vision reads through AVFoundation or ImageIO, not FFmpeg: the file passes the same format check first.
+    if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
     const out = await extractor.vision(file, { every: 1, size: 512, onProgress: progress(job) });
+    out.frames = clip('vision.frames', { frames: out.frames }, hold).frames;
     const env = await actor('vision', 'Vision');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 512, label_floor: 0.3, read: file === src ? 'source' : 'proxy' } });
     const frames = out.frames;
@@ -265,6 +313,8 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
 
   async function segment(job) {
     const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
     const get = (name) => store.listObservations({ project: job.project, asset: asset.id, name, full: true })[0] ?? null;
     const used = { sound: get('sound.windows'), loud: get('loudness.momentary'), motion: get('motion.ydif') };
     const speechLines = store.listObservations({ project: job.project, asset: asset.id, name: 'speech.text' });
@@ -280,13 +330,14 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
     for (const p of pieces) {
       let r;
       try { r = toRange(asset, p.t, p.t_end); } catch { continue; }
+      if (Array.isArray(hold) && overlaps(p.t, p.t_end, hold)) continue;
       items.push({
         name: 'segment.moment', about: { asset: asset.id, in: r.in.toString(), out: r.out.toString() }, derived,
         value: { why: p.why, speech: p.speech, loudness: p.loudness, motion: p.motion, sound: p.sound },
         text: [...p.why, p.sound?.replace(/_/g, ' '), p.speech > 0.5 ? 'speech' : ''].filter(Boolean).join(' '),
       });
     }
-    store.observe(run, items);
+    if (items.length) store.observe(run, items);
     return { note: `${items.length} moments` };
   }
 
@@ -406,13 +457,20 @@ export function createIngest({ store, extractor, dataDir, log = () => {}, loadLi
       store.enqueueJob({ project, ref, kind, data });
       wake?.();
     },
+    // Measure an asset again, after the owner released or changed a hold on it.
+    reanalyse(project, id) {
+      const asset = store.getAsset(id);
+      if (!asset) return;
+      queueAsset(project, asset, null);
+      wake?.();
+    },
     servedRoots,
   };
 }
 
 // What of a probe is kept on the asset (class D): no path, no file name.
 export function probeOf(info) {
-  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'transfer', 'color',
+  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'transfer', 'color',
     'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
   return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
 }

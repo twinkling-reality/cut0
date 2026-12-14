@@ -1,10 +1,18 @@
 // The daemon: one local server for the board (http://localhost:<port>/), the owner's routes
 // (/api/owner/), the media server (/media/, board only), the agents' API (/api/tools/, /api/read)
-// and MCP (/mcp). Agents authenticate with a bearer token minted per lane; the board is the
-// owner's browser on the daemon's own origin.
+// and MCP (/mcp). Agents authenticate with a bearer token minted per lane. The board is the
+// owner's browser on the daemon's own origin, holding a session secret made at each launch: the
+// page gets it once, from a one-time link the daemon prints, keeps it in memory and sends it with
+// every board, media and owner request. Without it those requests get 401.
+//
+// The key folder (outside the data folder, mode 700) holds the session secret, the HMAC key of the
+// log's chain and the log's last head. At start the chain is checked under the key, the head is
+// compared with the one kept there, and every view is rebuilt from the log.
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { openStore, DAEMON } from './store.mjs';
 import { Refusal } from './refusal.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
@@ -14,6 +22,15 @@ import { handleMcp } from './mcp.mjs';
 import { sendJson, serveMedia, inside } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
+// Where the keys of a data folder live unless --keys says: one folder per data folder.
+export const defaultKeyDir = (dataDir) => path.join(os.homedir(), 'Library', 'Application Support', 'cut0', crypto.createHash('sha256').update(dataDir).digest('hex').slice(0, 16));
+const SESSION_HEADER = 'x-cut0-session';
+function writeSecret(file, text) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const BODY_LIMIT = 1024 * 1024;
 // Tools whose call adds a record: answered 201 Created.
 const WRITES = new Set(['propose', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay']);
@@ -73,11 +90,51 @@ export async function startDaemon(opts = {}) {
   const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a);
   const footage = [].concat(opts.footage ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
 
-  const store = openStore(path.join(realData, 'cut0.db'));
-  const chain = store.verifyChain();
-  if (!chain.ok) log(`the event log does not match its hash chain from event ${chain.bad}: it was changed outside the daemon`);
+  // ---------- the key folder, the chain and the head ----------
+  const keyDir = path.resolve(opts.keyDir ?? defaultKeyDir(realData));
+  fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(keyDir, 0o700);
+  const realKeys = fs.realpathSync(keyDir);
+  if (inside(realKeys, [realData]) || inside(realData, [realKeys])) throw new Error('cut0 will not start: the key folder must be outside the data folder, and the data folder outside it.');
+  const keyFile = path.join(realKeys, 'log.key');
+  const headFile = path.join(realKeys, 'head.json');
+  const fresh = !fs.existsSync(keyFile);
+  const key = fresh ? crypto.randomBytes(32) : Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
+  if (key.length !== 32) throw new Error(`cut0 will not start: ${keyFile} is not a 32-byte key.`);
+  const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
+  const store = openStore(path.join(realData, 'cut0.db'), { key, onHead: writeHead });
+  let chain;
+  let views;
+  try {
+    const stop = (why) => {
+      if (opts.acceptLog) { log(`ACCEPTED AS IT IS (--accept-log): ${why}`); return; }
+      throw new Error(`cut0 will not start: ${why} Start with --accept-log only if you know why, for example after restoring a backup.`);
+    };
+    const keyed = store.db.prepare('SELECT 1 FROM events WHERE schema >= 2 LIMIT 1').get();
+    if (fresh && keyed) stop(`the event log was chained with a key that is not in ${realKeys}.`);
+    chain = store.verifyChain();
+    if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: it was changed outside the daemon.`);
+    const now = store.head();
+    const kept = fs.existsSync(headFile) ? JSON.parse(fs.readFileSync(headFile, 'utf8')) : null;
+    if (kept) {
+      const at = kept.id > 0 ? store.db.prepare('SELECT hash FROM events WHERE id = ?').get(kept.id) : null;
+      if (kept.id > now.id) stop(`the event log ends at event ${now.id}, but the head kept in the key folder is event ${kept.id}: events were cut off the end.`);
+      else if (kept.id > 0 && at?.hash !== kept.hash) stop(`event ${kept.id} no longer matches the head kept in the key folder.`);
+    } else if (!fresh && now.id > 0) stop('the log head kept in the key folder is missing.');
+    if (fresh) {
+      writeSecret(keyFile, `${key.toString('hex')}\n`);
+      if (now.id > 0) log(`made a log key; the ${now.id} events before it are chained with SHA-256 and anchored by the head`);
+    }
+    writeHead(now);
+    // Views are rebuilt from the log at every start; a table that differs was changed outside the daemon.
+    views = store.rebuildViews();
+    if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
+  } catch (e) {
+    store.close();
+    throw e;
+  }
   const extractor = createExtractor({ binDir: opts.binDir ?? path.join(realData, 'bin'), workDir: path.join(realData, 'work'), log });
-  const ingest = createIngest({ store, extractor, dataDir: realData, log, loadLimit: opts.loadLimit ?? 20, pollMs: opts.pollMs ?? 2000 });
+  const ingest = createIngest({ store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit ?? 20, pollMs: opts.pollMs ?? 2000 });
 
   // The lead's token: minted once, kept in the data folder (mode 600), never in the log.
   const leadFile = path.join(realData, 'lead.token');
@@ -93,8 +150,38 @@ export async function startDaemon(opts = {}) {
   try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-  const door = createDoor({ store, ingest, dataDir: realData, origin: boardOrigin, footage, log });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, log });
+
+  // ---------- the owner's session ----------
+  // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
+  // for it (POST /api/session), keeps it in memory and sends it in X-Cut0-Session. Media elements
+  // cannot send a header, so the board's media URLs carry a signature made with it instead.
+  const session = crypto.randomBytes(32).toString('base64url');
+  writeSecret(path.join(realKeys, 'session'), `${session}\n`);
+  let code = null;
+  const newCode = () => {
+    code = crypto.randomBytes(16).toString('base64url');
+    writeSecret(path.join(realKeys, 'board-link'), `${boardOrigin}/#code=${code}\n`);
+    return `${boardOrigin}/#code=${code}`;
+  };
+  const firstLink = newCode();
+  const hasSession = (req) => same(req.headers[SESSION_HEADER], session);
+  const sign = (p) => crypto.createHmac('sha256', session).update(`media\n${p}`).digest('base64url');
+  const signed = (p) => `${p}?sig=${sign(p)}`;
+  const noSession = (res) => sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session. Open the board from the link cut0 printed when it started (cut0 board-link prints a fresh one).' });
   const boardDir = opts.boardDir ? fs.realpathSync(opts.boardDir) : null;
+  // The kernel's path of each file the media server opens, cached by device and inode for a minute,
+  // so repeated range requests for one file cost one lookup.
+  const opened = new Map();
+  const pathOf = async (fd, st) => {
+    const k = `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+    const hit = opened.get(k);
+    if (hit && Date.now() - hit.at < 60000) return hit.path;
+    const p = await extractor.fdPath(fd).catch(() => null);
+    if (p) opened.set(k, { path: p, at: Date.now() });
+    if (opened.size > 5000) opened.clear();
+    return p;
+  };
   const mediaRoots = () => [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.allFolders(), ...footage];
 
   const tokenCtx = (req) => {
@@ -108,7 +195,7 @@ export async function startDaemon(opts = {}) {
     return ctx;
   };
   // The owner's browser on the board's own origin. Scripts outside a browser can forge these
-  // headers; the owner's passkey (not built yet) is what will prove an owner event.
+  // headers, so owner and board routes also need the owner session (hasSession).
   const fromBoard = (req) => req.headers.host === `localhost:${port}` && req.headers['sec-fetch-site'] === 'same-origin';
   const notBoard = (res) => sendJson(res, 403, { error: 'board only', line: `Only the board page at ${boardOrigin} reads this. Agents use MCP or the API with a lane token.` });
   const meta = (req) => ({ sec_fetch_site: req.headers['sec-fetch-site'], sec_fetch_mode: req.headers['sec-fetch-mode'], user_agent: req.headers['user-agent'] });
@@ -117,7 +204,7 @@ export async function startDaemon(opts = {}) {
   const present = (post) => post && {
     id: post.id, time: post.time, project: post.project, kind: post.kind, lane: post.lane, title: post.title, body: post.body,
     media: post.media.map((m) => ({
-      n: m.n, label: m.label ?? null, asset: m.asset, url: `/media/post/${post.id}/${m.n}`, poster: m.type === 'audio' ? null : `/media/post/${post.id}/${m.n}/poster`,
+      n: m.n, label: m.label ?? null, asset: m.asset, url: signed(`/media/post/${post.id}/${m.n}`), poster: m.type === 'audio' ? null : signed(`/media/post/${post.id}/${m.n}/poster`),
       type: m.type, duration: m.duration ?? null, width: m.width ?? null, height: m.height ?? null, fps: m.fps ?? null,
       status: store.holdOf(m.asset, m.source ?? m.path) === true ? 'held' : m.status,
     })),
@@ -127,30 +214,26 @@ export async function startDaemon(opts = {}) {
   const assetCard = (a, project) => a && {
     id: a.id, type: a.type, duration: a.duration ?? null, width: a.width ?? null, height: a.height ?? null, rate: a.rate ?? null,
     status: store.holdOf(a.id, store.assetPaths(a.id, project)[0]?.path) === true ? 'held' : a.media?.status ?? 'pending',
-    url: `/media/asset/${a.id}/file`, poster: a.type === 'audio' ? null : `/media/asset/${a.id}/poster`,
+    url: signed(`/media/asset/${a.id}/file`), poster: a.type === 'audio' ? null : signed(`/media/asset/${a.id}/poster`),
   };
-  // After the owner releases a hold, remake what was made with it.
-  const remakeFor = (asset) => {
-    for (const p of store.assetPaths(asset)) ingest.remake('proxy', p.project, asset);
+  // After the owner adds or releases a hold, remake what was made with the old one; after a release,
+  // measure the file again, since nothing was measured inside what was held.
+  const remakeFor = (asset, { released = false } = {}) => {
+    for (const p of store.assetPaths(asset)) {
+      if (released) ingest.reanalyse(p.project, asset);
+      else ingest.remake('proxy', p.project, asset);
+    }
     for (const r of store.db.prepare('SELECT post, n FROM media WHERE json_extract(data, \'$.asset\') = ?').all(asset)) {
       ingest.remake('post-media', store.getPost(r.post)?.project ?? null, r.post, { n: r.n });
     }
   };
 
-  function page() {
-    const projects = store.listProjects();
-    const queue = store.queue();
-    const rows = projects.map((p) => {
-      const j = store.jobSummary(p.id);
-      const counts = Object.entries(p.assets).map(([k, v]) => `${v} ${k}`).join(', ') || 'no assets yet';
-      return `<li><b>${escapeHtml(p.title)}</b> (${escapeHtml(p.id)}): ${escapeHtml(counts)}; ingest ${j.finished} of ${j.total} jobs done</li>`;
-    }).join('');
-    const q = queue.map((d) => `<li>${escapeHtml(d.title)} <small>${escapeHtml(d.lane)}, ${escapeHtml(d.id)}</small></li>`).join('');
-    return '<!doctype html><html lang="en"><meta charset="utf-8"><title>cut0</title>'
-      + '<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:3rem auto;max-width:40rem;color:#222}small{color:#888}</style>'
-      + `<h1>cut0</h1><h2>Projects</h2><ul>${rows || '<li>No projects yet.</li>'}</ul><h2>Open decisions</h2><ul>${q || '<li>None.</li>'}</ul>`
-      + '<p><small>The board UI is not built yet. This page lists what the daemon holds.</small></p></html>';
-  }
+  // The page holds no data itself: board.js trades the link's one-time code for the session and
+  // then reads the board's state with it.
+  const page = () => '<!doctype html><html lang="en"><meta charset="utf-8"><title>cut0</title>'
+    + '<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:3rem auto;max-width:40rem;color:#222}small{color:#888}</style>'
+    + '<h1>cut0</h1><main id="board"><p>Opening the board.</p></main><script src="/board.js"></script></html>';
+  const boardScript = fs.readFileSync(new URL('./board.js', import.meta.url));
 
   const handler = async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
@@ -176,16 +259,26 @@ export async function startDaemon(opts = {}) {
         return sendJson(res, out.status, out.body);
       }
 
+      if (p === '/api/session') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        const body = await readJson(req);
+        if (!same(body.code, code)) return sendJson(res, 403, { error: 'bad code', line: 'That board link was used already or is wrong. Open the newest one: cut0 board-link prints it.' });
+        newCode();
+        return sendJson(res, 200, { session, line: 'Keep this in memory only; send it as X-Cut0-Session.' });
+      }
+
       if (p.startsWith('/media/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
+        if (!hasSession(req) && !same(url.searchParams.get('sig'), sign(p))) return noSession(res);
         let m = /^\/media\/post\/(p\d+)\/(\d+)(\/poster)?$/.exec(p);
         if (m) {
           const post = store.getPost(m[1]);
           const item = post?.media.find((x) => x.n === Number(m[2]));
           if (!item) return sendJson(res, 404, { error: 'no such media' });
           return await serveMedia(req, res, item, m[3] ? 'poster' : 'file', {
-            hold: store.holdOf(item.asset, item.source ?? item.path), roots: mediaRoots(),
+            hold: store.holdOf(item.asset, item.source ?? item.path), roots: mediaRoots(), pathOf,
             onStale: () => ingest.remake('post-media', post.project, post.id, { n: item.n }),
           });
         }
@@ -196,7 +289,7 @@ export async function startDaemon(opts = {}) {
           if (!where) return sendJson(res, 404, { error: 'no such asset' });
           const item = { ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' };
           return await serveMedia(req, res, item, m[2] === 'poster' ? 'poster' : 'file', {
-            hold: store.holdOf(a.id, where.path), roots: [ingest.dirs.proxies, ingest.dirs.posters, ...store.folders(where.project).map((f) => f.path)],
+            hold: store.holdOf(a.id, where.path), roots: [ingest.dirs.proxies, ingest.dirs.posters, ...store.folders(where.project).map((f) => f.path)], pathOf,
             onStale: () => ingest.remake('proxy', where.project, a.id),
           });
         }
@@ -205,27 +298,29 @@ export async function startDaemon(opts = {}) {
 
       if (p.startsWith('/api/owner/')) {
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        // The exact origin: a page on another localhost port is another origin.
         if (!fromBoard(req) || origin !== boardOrigin) {
           return sendJson(res, 403, { error: 'owner only', line: `The owner's answers, verdicts and words are accepted only from the board page at ${boardOrigin}. Agents read them with board_inbox; they cannot write them.` });
         }
+        if (!hasSession(req)) return noSession(res);
         const body = await readJson(req);
         const what = p.slice('/api/owner/'.length);
-        const ops = {
-          answer: () => store.ownerAnswer(body, meta(req)),
-          comment: () => store.ownerComment(body, meta(req)),
-          verdict: () => store.ownerVerdict(body, meta(req)),
-          words: () => store.ownerWords(body, meta(req)),
-          setting: () => store.ownerSetting(body, meta(req)),
-          release: () => { const ev = store.ownerRelease(body, meta(req)); if (body.asset) remakeFor(body.asset); return ev; },
-        };
-        if (!ops[what]) return sendJson(res, 404, { error: 'not found' });
-        const ev = ops[what]();
-        return sendJson(res, 201, { id: ev.id, ref: ev.ref, time: ev.time });
+        // Begin builds the owner's events and a challenge over them; finish writes them.
+        if (what === 'begin') return sendJson(res, 200, store.ownerBegin(body.ops ?? body, meta(req)));
+        if (what === 'finish') {
+          const written = store.ownerFinish(body, { type: 'session' });
+          for (const ev of body.events) {
+            if (ev.kind === 'hold' && ev.payload?.asset) remakeFor(ev.payload.asset, { released: !!ev.payload.release });
+          }
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time });
+        }
+        return sendJson(res, 404, { error: 'not found', line: 'Owner actions go through /api/owner/begin, then /api/owner/finish.' });
       }
 
       if (p.startsWith('/api/board/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
@@ -269,7 +364,7 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/status' && req.method === 'GET') {
           if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
           const { running, ...jobs } = store.jobSummary();
-          const { ok, events } = store.verifyChain();
+          const { ok, events } = store.verifyChain({ incremental: true });
           return sendJson(res, 200, door.guard({
             lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events }, jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress })) },
             paused: ingest.paused, projects: store.listProjects().map((x) => x.id),
@@ -291,6 +386,10 @@ export async function startDaemon(opts = {}) {
           return res.end(req.method === 'HEAD' ? undefined : data);
         }
         if (p !== '/') return sendJson(res, 404, { error: 'not found' });
+      }
+      if (p === '/board.js') {
+        res.writeHead(200, { 'content-type': STATIC_TYPES['.js'], 'content-length': boardScript.length, 'cache-control': 'no-cache' });
+        return res.end(req.method === 'HEAD' ? undefined : boardScript);
       }
       if (p === '/' || p === '/index.html') {
         const html = page();
@@ -315,8 +414,11 @@ export async function startDaemon(opts = {}) {
   for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
   ingest.start();
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
+  log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, extractor, dataDir: realData, leadToken, chain,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    ownerSession: session,
+    get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     async stop() {
       await ingest.stop();
       await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));

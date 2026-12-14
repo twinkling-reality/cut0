@@ -7,7 +7,9 @@
 import { Refusal, isStr, isNum } from './refusal.mjs';
 import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid } from './time.mjs';
 
+// Events of schema 1 are chained with SHA-256; schema 2 with HMAC-SHA256 under the daemon's log key.
 export const SCHEMA_VERSION = 1;
+export const SCHEMA_KEYED = 2;
 // Data classes. N never leaves the Mac through the door; P leaves only when the owner shares it;
 // D (derived: measurements, labels, structure, decisions) may go to any agent.
 export const CLASSES = ['N', 'P', 'D'];
@@ -33,7 +35,7 @@ export function readTime(x) {
   if (typeof x === 'number') return Number.isFinite(x) && x >= 0 ? seconds(x) : null;
   if (typeof x === 'string') {
     const m = TIME.exec(x.trim());
-    if (m && m[2] !== '0') return new Q(BigInt(m[1]), BigInt(m[2] ?? 1));
+    if (m && (m[2] === undefined || BigInt(m[2]) !== 0n)) return new Q(BigInt(m[1]), BigInt(m[2] ?? 1));
   }
   return null;
 }
@@ -60,7 +62,7 @@ export function toRange(asset, tIn, tOut, field = 'subject') {
   if (!a || !b) throw new Refusal({ field, fix: 'in and out are seconds from the start of the asset, as numbers (3.5) or exactly ("7007/2000"), with out after in.' });
   a = snap(a, grid);
   b = snap(b, grid);
-  const dur = seconds(asset.duration ?? 0);
+  const dur = seconds(asset.duration_exact ?? asset.duration ?? 0);
   const end = floorTo(dur, grid);
   if (b.cmp(end) > 0) {
     if (b.sub(dur).toNumber() > 2 / grid.toNumber() + 0.001) {

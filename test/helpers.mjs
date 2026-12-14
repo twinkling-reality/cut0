@@ -50,7 +50,8 @@ export async function makeMedia(dir, names = Object.keys(RECIPES)) {
 export async function startTestDaemon(name, opts = {}) {
   const { startDaemon } = await import('../src/daemon.mjs');
   const dataDir = opts.dataDir ?? tmpDir(name);
-  return startDaemon({ port: 0, dataDir, quiet: true, binDir: BIN_DIR, pollMs: 100, ...opts });
+  // Keys of a test daemon sit beside its data folder, never in the owner's Library.
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, ...opts });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).
@@ -77,10 +78,19 @@ export function request(url, { method = 'GET', headers = {}, body, raw } = {}) {
   });
 }
 
-// Requests as the board page in the owner's browser sends them, and as an agent with a token.
-export const board = (d) => ({ host: `localhost:${d.port}`, origin: d.origin, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'user-agent': 'test browser' });
+// Requests as the board page in the owner's browser sends them (forged: the same headers without the
+// owner's session), and as an agent with a token.
+export const forged = (d) => ({ host: `localhost:${d.port}`, origin: d.origin, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'user-agent': 'test browser' });
+export const board = (d) => ({ ...forged(d), 'x-cut0-session': d.ownerSession });
 export const boardGet = (d, p, extra = {}) => request(`http://127.0.0.1:${d.port}${p}`, { headers: { ...board(d), ...extra } });
-export const ownerPost = (d, what, body, extra = {}) => request(`http://127.0.0.1:${d.port}/api/owner/${what}`, { method: 'POST', body, headers: { ...board(d), ...extra } });
+// One owner action as the board sends it: begin, then finish with the events it returned. Answers
+// like a single route would: the begin refusal, or finish's reply.
+export async function ownerPost(d, what, body, extra = {}) {
+  const headers = { ...board(d), ...extra };
+  const begin = await request(`http://127.0.0.1:${d.port}/api/owner/begin`, { method: 'POST', body: { ops: [{ ...body, op: what }] }, headers });
+  if (begin.status !== 200) return begin;
+  return request(`http://127.0.0.1:${d.port}/api/owner/finish`, { method: 'POST', body: { challenge: begin.json.challenge, events: begin.json.events }, headers });
+}
 export const bearer = (token) => ({ authorization: `Bearer ${token}` });
 export async function tool(d, token, name, args = {}) {
   return request(`${d.api}/api/tools/${name}`, { method: 'POST', body: args, headers: bearer(token) });

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
-import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, tool, mint, bearer, waitFor } from './helpers.mjs';
+import { tmpDir, makeMedia, startTestDaemon, request, board, forged, boardGet, ownerPost, tool, mint, bearer, waitFor, ROOT } from './helpers.mjs';
 
 let d;
 let dir;
@@ -24,7 +24,7 @@ before(async () => {
   d = await startTestDaemon('security', { dataDir: path.join(dir, 'data'), footage: [folder] });
   tokA = await mint(d, 'lane-a');
   tokB = await mint(d, 'lane-b');
-  const r = await tool(d, tokA, 'ingest', { project: 'demo', folder });
+  const r = await tool(d, d.leadToken, 'ingest', { project: 'demo', folder });
   assert.equal(r.status, 200, r.text);
   await waitFor(() => { const j = d.store.jobSummary('demo'); return j.total > 1 && j.idle; }, { timeoutMs: 120000 });
 });
@@ -52,15 +52,19 @@ test('T1: every response sends CSP, frame-ancestors none, X-Frame-Options DENY, 
   }
 });
 
-test('T12: agent-written text is escaped on the page', async () => {
+test('T12: agent-written text never becomes markup: the page holds no data and the board script sets text only', async () => {
   const probeTitle = '<b data-probe>bold</b><img src=x onerror=alert(1)>';
-  await tool(d, tokA, 'ingest', { project: 'probe-project', folder, title: probeTitle });
+  await tool(d, d.leadToken, 'ingest', { project: 'probe-project', folder, title: probeTitle });
   await tool(d, tokA, 'board_post', { project: 'demo', kind: 'decision', title: probeTitle, made: { how: 'written', basis: 'judged' }, key: 't12',
     detail: { type: 'taste', question: 'which?', options: [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }], answer: 'pick' } });
   const page = (await boardGet(d, '/')).text;
-  assert.ok(!page.includes('<b data-probe>'), 'no live tag');
-  assert.ok(!page.includes('<img src=x'), 'no live image');
-  assert.ok(page.includes('&lt;b data-probe&gt;bold&lt;/b&gt;&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(!page.includes('data-probe'), 'the page carries no agent text');
+  const script = fs.readFileSync(path.join(ROOT, 'src', 'board.js'), 'utf8');
+  assert.match(script, /textContent/);
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(script), 'no HTML parsing in the board script');
+  const state = await boardGet(d, '/api/board/state');
+  assert.match(state.headers['content-type'], /^application\/json/);
+  assert.ok(state.json.queue.some((p) => p.title === probeTitle), 'kept verbatim as data');
 });
 
 test('T2, T13: no token, no access: 401 with a fix line', async () => {
@@ -126,7 +130,7 @@ test('T11: an HLS playlist is refused at post time, with a fix', async () => {
   fs.writeFileSync(list, `#EXTM3U\n#EXTINF:4,\n${media['clip30.mp4']}\n#EXT-X-ENDLIST\n`);
   const r = await post(tokA, { media: [{ path: list }], key: 't11' });
   assert.equal(r.status, 422);
-  assert.match(r.json.line, /playlist/i);
+  assert.match(r.json.line, /video, still or sound file/i);
   assert.ok(!r.text.includes(folder), 'the refusal does not echo the folder path');
 });
 
@@ -137,7 +141,7 @@ test('T9: a hold stays on the file: posting the same file again, or a copy, with
   const again = await post(tokB, { media: [{ path: media['still.jpg'] }], key: 't9-again' });
   assert.equal((await boardGet(d, `/media/post/${again.json.id}/0`)).status, 403);
   assert.equal((await boardGet(d, `/media/post/${again.json.id}/0/poster`)).status, 403);
-  const copy = path.join(dir, 'copy-of-still.jpg');
+  const copy = path.join(folder, 'copy-of-still.jpg');
   fs.copyFileSync(media['still.jpg'], copy);
   const viaCopy = await post(tokB, { media: [{ path: copy }], key: 't9-copy' });
   assert.equal(viaCopy.status, 201);
@@ -210,18 +214,22 @@ test('the media server and the board reads answer only the board page, never an 
   assert.equal(page.headers.location, `http://localhost:${d.port}/`);
 });
 
-test('owner routes: board page only; without browser fetch metadata, refused; T3 forged metadata is accepted and marked proof none', async () => {
+test('owner routes: board page only; without browser fetch metadata, refused; T3 forged metadata without the session gets 401', async () => {
   const [c] = (await tool(d, tokA, 'propose', { project: 'demo', claims: [{ subject: 'project', predicate: 'mood', value: 'calm' }] })).json.ids;
-  const noMeta = await request(`http://127.0.0.1:${d.port}/api/owner/verdict`, { method: 'POST', body: { target: c, verdict: 'accept' }, headers: { host: `localhost:${d.port}`, origin: d.origin } });
+  const begin = `http://127.0.0.1:${d.port}/api/owner/begin`;
+  const body = { ops: [{ op: 'verdict', target: c, verdict: 'accept' }] };
+  const noMeta = await request(begin, { method: 'POST', body, headers: { host: `localhost:${d.port}`, origin: d.origin, 'x-cut0-session': d.ownerSession } });
   assert.equal(noMeta.status, 403);
-  const agent = await request(`http://127.0.0.1:${d.port}/api/owner/verdict`, { method: 'POST', body: { target: c, verdict: 'accept' }, headers: bearer(tokA) });
+  const agent = await request(begin, { method: 'POST', body, headers: bearer(tokA) });
   assert.equal(agent.status, 403);
+  // A local script that forges the browser's headers, without the session the board page holds.
+  const fake = await request(begin, { method: 'POST', body, headers: forged(d) });
+  assert.equal(fake.status, 401);
   assert.equal(d.store.getClaim(c).status, 'proposed');
-  // A local script that forges the browser's headers still gets through: the passkey (not built) closes this.
-  const forged = await ownerPost(d, 'verdict', { target: c, verdict: 'accept' });
-  assert.equal(forged.status, 201);
+  const ok = await ownerPost(d, 'verdict', { target: c, verdict: 'accept' });
+  assert.equal(ok.status, 201, ok.text);
   const item = d.store.inbox('lane-a', 0).items.find((i) => i.type === 'verdict' && i.claim === c);
-  assert.equal(item.proof, 'none');
+  assert.equal(item.proof, 'session');
   const plain = await ownerPost(d, 'words', { project: 'demo', text: 'x' }, { 'content-type': 'text/plain' });
   assert.equal(plain.status, 415);
 });
