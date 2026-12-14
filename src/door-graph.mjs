@@ -27,6 +27,8 @@ const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents only when
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
+// How to work with cut0, for agents: the same file as skills/cut0/SKILL.md.
+export const SKILL_FILE = new URL('../skills/cut0/SKILL.md', import.meta.url);
 const RANGE_URI = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/;
 const ASSET_URI = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
 const short = (v, n = 120) => {
@@ -439,6 +441,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
       return { uri, ...precedentsOf(m[1], part) };
     }
     if (uri === 'cut0://md/glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };
+    if (uri === 'cut0://skill') return { uri, mimeType: 'text/markdown', markdown: fs.readFileSync(SKILL_FILE, 'utf8') };
     if ((m = /^cut0:\/\/md\/([^/]+)\/([a-z]+)$/.exec(uri))) {
       if (!MD_VIEWS.includes(m[2])) throw new Refusal({ field: 'uri', fix: `the Markdown views are ${MD_VIEWS.map((v) => `cut0://md/<project>/${v}`).join(', ')}.` }, 404);
       if (m[2] === 'glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };

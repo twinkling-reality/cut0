@@ -219,3 +219,13 @@ test('the daemon seeds the editing concepts once; agents find them by name, alia
   const md = ok(await readUri(lane, 'cut0://md/glossary')).markdown;
   assert.match(md, /## J-cut\n\nAlso: audio lead/);
 });
+
+test('the skill for agents is served as Markdown and names only tools the door has', async () => {
+  const res = await mcp(lane, 'resources/read', { uri: 'cut0://skill' });
+  const text = res.json.result.contents[0].text;
+  assert.match(text, /^---\nname: cut0\ndescription: /);
+  const { TOOLS } = await import('../src/mcp.mjs');
+  const names = new Set(TOOLS.map((t) => t.name));
+  for (const [, name] of text.matchAll(/`([a-z_]+)`/g)) if (/^(lane_|board_|find|read|brief|propose|relay|export_)/.test(name)) assert.ok(names.has(name), name);
+  assert.ok(!text.includes(String.fromCharCode(0x2014)), 'no em dash');
+});

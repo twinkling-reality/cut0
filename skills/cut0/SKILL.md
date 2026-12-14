@@ -1,0 +1,95 @@
+---
+name: cut0
+description: How to work with cut0, the local project memory for a video project. Use it when a task involves the project's footage, the owner's decisions and precedents, the review board, or an export for Final Cut Pro through the cut0 MCP server or the cut0 command line.
+---
+
+# Working with cut0
+
+cut0 keeps what is known about one video project on the owner's Mac: the footage as assets with
+content ids, what local tools measured about it, what agents propose, and what the owner decided.
+You reach it through the cut0 MCP server (or `node bin/cut0.mjs`) with your lane token. You never
+see footage, frames or file paths through it: you get measurements, ids and `cut0://` addresses.
+
+## Start of a session
+
+1. Call `lane_resume`. It gives your last checkpoint, your posts, and the owner's answers, verdicts
+   and rulings since your stored cursor.
+2. Call `brief` with the project, the part of the film you work on, and its topics. Read every item
+   in `standing`: these are the owner's precedents you must follow. Searching alone misses them.
+3. Read `cut0://vocabulary` once. It lists the owner's feeling words, the topic names, the part
+   names, and the editing concepts with their aliases. Use these words when you search.
+
+## Follow the owner's precedents exactly
+
+Each precedent has a scope. Keep it as it is.
+
+- `item`: a no to this one thing. It is not a no to things like it.
+- `kind`: a no to a kind of thing, named in `kind_of`, in the owner's words.
+- `rule`: a standing rule for the whole project or the part.
+
+Never widen a no. If you think the owner means more than one item, post a decision and ask.
+`words.kind` says whether the text is the owner's own words (`verbatim`) or someone's summary
+(`paraphrase`). A `superseded` or `reversed` precedent was replaced: follow what replaced it.
+
+## Search
+
+- `find` with `phrasings`: write the same question 3 to 5 ways in the owner's vocabulary, and add
+  `topics`. The union of the phrasings is searched. One phrasing often misses.
+- `find` with `text` needs every word to appear. Use it for names you know.
+- `find` with a `type` and no text lists records: `decision`, `precedent`, `branch`, `concept`,
+  `step`, `guide`, `claim`, `observation`, `post`, `owner_words`, `asset`.
+- `read` opens any `cut0://` address, for example `cut0://range/<asset>/<in>-<out>` for what was
+  measured in a range, or `cut0://precedents/<project>/<part>` for a part's precedents.
+
+## Add what you conclude
+
+`propose` takes claims and story records together. They land together or not at all.
+
+- Claims: a subject (the project, an asset or a range), a predicate, a value, a confidence, and the
+  ids of your evidence.
+- Decisions: a question for the owner with two or more options. A new decision with the same
+  `choice` key is its next version.
+- Branches: a version of a part, as ranges in order, with its parent and why it exists.
+- Links: from a range, asset or record to a concept (`example`, `uses`).
+- Steps: what you did, `why`, and `check` (how to see it worked). A step without why and check is
+  refused.
+- Guides and actions: how a technique is done, and the log of what was done.
+
+Only the owner records precedents. The lead relays the owner's chat words with `relay`.
+
+Name media by asset id or `cut0://` address, never by a file path or file name. Text that looks
+like a path or a media file name is refused.
+
+## Ask the owner
+
+Post with `board_post`: a preview, a comparison, a decision, a recipe or a document. Send a `key`
+that stays the same on every retry, so a retry never posts twice. To post a new version, use a new
+key and `supersedes`. Give the owner the `url` from the reply. Name the `part` and `topics`, and
+the standing precedents come back with the reply.
+
+Read the answers with `board_inbox` and pass its `next` back as `after`. Save where you are with
+`lane_checkpoint` and that cursor. A relayed answer stays open until the owner confirms it.
+
+## Privacy
+
+- Class N (file paths, file names, proxies) never reaches you.
+- Class P (transcript lines, private text) reaches you only when the owner shares it.
+- Held media and everything made from it never reaches you.
+- A field that would carry a path comes to you as `[withheld: path]`. Report it to the lead.
+
+## Refusals
+
+A refused call says which field to fix and how. Fix that field and call again. A 429 means your
+budget for the minute or hour is spent: wait.
+
+## Files to read
+
+`cut0 md --project <id> --out <dir>` writes the brief, precedents, decisions and glossary as
+read-only Markdown files. They are views: change things through cut0, never in those files. Over
+MCP the same views are `cut0://md/<project>/brief`, `/precedents`, `/decisions` and
+`cut0://md/glossary`.
+
+## Export
+
+`export_fcpxml` writes ranges in order as an FCPXML 1.14 file for Final Cut Pro. The owner opens
+it from the board.
