@@ -1,0 +1,232 @@
+// What each record an agent or the owner writes looks like, and the refusals that say what to fix.
+//
+// Four kinds are kept apart. Observations are what local extractors measured. Claims are what
+// agents and models propose, with a confidence and evidence; a claim only ever adds or supersedes
+// its author's own earlier claim. Verdicts (accept, reject, pick, edit) and owner words are the
+// owner's alone. A claim's status comes from the owner's verdicts and from nothing else.
+import { Refusal, isStr, isNum } from './refusal.mjs';
+import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid } from './time.mjs';
+
+export const SCHEMA_VERSION = 1;
+// Data classes. N never leaves the Mac through the door; P leaves only when the owner shares it;
+// D (derived: measurements, labels, structure, decisions) may go to any agent.
+export const CLASSES = ['N', 'P', 'D'];
+export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
+export const BASES = ['measured', 'judged'];
+export const SETTINGS = { 'share.speech': 'boolean' };
+// Record kinds named for later and not built yet; the store refuses them today.
+export const RESERVED_KINDS = ['branch', 'decision', 'concept', 'concept_link', 'step', 'action', 'guide', 'practice'];
+// The shapes those kinds will take, fixed now so what is written later fits. A decision asks one
+// question under a stable choice key; each option is a record of its own, not prose in a plan.
+// Only an owner verdict picks an option.
+export const RESERVED_SHAPES = Object.freeze({
+  decision: { choice: 'stable key for the question across versions, e.g. "opening.song"', question: 'text', options: 'option ids, in order', branch: 'branch version id or null' },
+  option: {
+    choice: 'the decision\'s choice key', id: 'option id, unique within the choice', label: 'short text', recommended: 'true on at most one option of a choice',
+    media: 'range URIs that show it', song: '{ asset: song asset id, song_in: seconds in the song, film_in: seconds in the film } for music',
+  },
+  branch: { id: 'branch version id', parent: 'branch it forks from, or null', label: 'short text' },
+  concept: { id: 'concept id', label: 'short text' },
+  concept_link: { from: 'concept or record id', to: 'concept or record id', relation: 'dotted lowercase name' },
+  // Logs keep what was done but not why: a step says why and how to check it when it is taken.
+  step: { do: 'what was done, in the tool\'s own words', why: 'required: what it is for, written when the step is taken', check: 'required: how to see it worked', decision: 'decision id or null' },
+  action: {
+    run: 'run id', seq: 'order within the run', time: 'when', source: 'where it was recorded', actor: 'who acted', app_version: 'editor and version',
+    tool: 'tool used', summary: 'one line', target: 'what it acted on', value: 'the value set', result: 'what happened', evidence: 'ids it rests on',
+  },
+  guide: {
+    goal: 'what the guide gets done', why: 'why it matters',
+    subgoals: '[{ label, predict: what you should see, why, steps: [{ panel, control, value, at, do, check, who }] }]',
+  },
+  practice: { step: 'guide step id', state: 'the owner\'s state on the step', fade: 'how much help is still shown, from full to none' },
+});
+// Fields every step must carry, refused with a fix line when missing.
+export const STEP_REQUIRED = Object.freeze({
+  why: 'add why: what this step is for, in one line, written when you take it (a log keeps what was done, never why).',
+  check: 'add check: how to see the step worked, e.g. "the clip now ends on the downbeat at 5:19".',
+});
+export const ASSET_ID = /^a[0-9a-f]{16}$/;
+const PREDICATE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,4}$/;
+const RECORD_ID = /^[cop]\d+$/;
+const MAX_VALUE = 64 * 1024;
+const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
+
+export const round6 = (x) => Math.round(x * 1e6) / 1e6;
+
+// A time given as seconds (a number), or exactly as "1001/30000" or "1001/30000s".
+export function readTime(x) {
+  if (typeof x === 'number') return Number.isFinite(x) && x >= 0 ? seconds(x) : null;
+  if (typeof x === 'string') {
+    const m = TIME.exec(x.trim());
+    if (m && m[2] !== '0') return new Q(BigInt(m[1]), BigInt(m[2] ?? 1));
+  }
+  return null;
+}
+
+// The grid an asset's times sit on: its frames for video, its samples for sound. Stills have none.
+export function gridOf(asset) {
+  if (!asset) return null;
+  if (asset.type === 'video' && asset.rate) return seconds(asset.rate);
+  if ((asset.type === 'video' || asset.type === 'audio') && asset.sound?.rate) return new Q(BigInt(asset.sound.rate));
+  return null;
+}
+export const snap = (t, grid) => (grid ? onGrid(nearestFrame(t, grid), grid) : t);
+const floorTo = (t, grid) => (grid ? onGrid(frameAtOrBefore(t, grid), grid) : t);
+
+export const rangeUri = (asset, tIn, tOut) => `cut0://range/${asset}/${tIn}-${tOut}`;
+
+// A range on one asset, in exact seconds on the asset's own timebase (from 0 at its first frame),
+// snapped to its frames (video) or samples (sound).
+export function toRange(asset, tIn, tOut, field = 'subject') {
+  const grid = gridOf(asset);
+  if (!grid) throw new Refusal({ field, fix: `${asset.id} is a ${asset.type}: ranges apply to video and sound only. Use "cut0://asset/${asset.id}" as the subject.` });
+  let a = readTime(tIn);
+  let b = readTime(tOut);
+  if (!a || !b) throw new Refusal({ field, fix: 'in and out are seconds from the start of the asset, as numbers (3.5) or exactly ("7007/2000"), with out after in.' });
+  a = snap(a, grid);
+  b = snap(b, grid);
+  const dur = seconds(asset.duration ?? 0);
+  const end = floorTo(dur, grid);
+  if (b.cmp(end) > 0) {
+    if (b.sub(dur).toNumber() > 2 / grid.toNumber() + 0.001) {
+      throw new Refusal({ field, fix: `out ${round6(b.toNumber())} s is past the end of ${asset.id} (${asset.duration} s).` });
+    }
+    b = end;
+  }
+  if (b.cmp(a) <= 0) throw new Refusal({ field, fix: `the range is empty on ${asset.id}'s frame grid: out must be at least one frame after in.` });
+  return { asset: asset.id, in: a, out: b };
+}
+
+// A subject: "project", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>",
+// or { "asset", "in", "out" }. Returns the canonical URI and the range it is about, if any.
+export function parseSubject(input, { project, getAsset }, field = 'subject') {
+  const fix = 'subject is "project", an asset ("cut0://asset/<id>"), or a range: "cut0://range/<asset>/<in>-<out>" or {"asset": "<id>", "in": 3.5, "out": 7.25}.';
+  const asset = (id) => {
+    const a = typeof id === 'string' && ASSET_ID.test(id) ? getAsset(id) : null;
+    if (!a) throw new Refusal({ field, fix: `asset ${JSON.stringify(id)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
+    return a;
+  };
+  if (input === 'project' || input === `cut0://project/${project}`) return { subject: `cut0://project/${project}`, about: null };
+  if (typeof input === 'string') {
+    let m = /^cut0:\/\/asset\/([^/]+)$/.exec(input);
+    if (m) {
+      const a = asset(m[1]);
+      return { subject: `cut0://asset/${a.id}`, about: { asset: a.id, in: null, out: null } };
+    }
+    m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(input);
+    if (m) input = { asset: m[1], in: m[2], out: m[3] };
+    else throw new Refusal({ field, fix });
+  }
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const a = asset(input.asset);
+    if (input.in === undefined && input.out === undefined) return { subject: `cut0://asset/${a.id}`, about: { asset: a.id, in: null, out: null } };
+    const r = toRange(a, input.in, input.out, field);
+    return { subject: rangeUri(a.id, r.in, r.out), about: { asset: a.id, in: r.in.toString(), out: r.out.toString() } };
+  }
+  throw new Refusal({ field, fix });
+}
+
+function checkValue(value, problems, field = 'value') {
+  if (value === undefined) {
+    problems.push({ field, fix: `add ${field}: a number, text, true or false, a list or an object.` });
+    return;
+  }
+  const size = Buffer.byteLength(JSON.stringify(value) ?? '');
+  if (size > MAX_VALUE) problems.push({ field, fix: `${field} is ${size} bytes; the most is ${MAX_VALUE}.` });
+}
+
+// One claim an agent proposes. `subject` is checked against the project's assets by the caller.
+export function validateClaim(input, i = 0) {
+  const f = (k) => `claims[${i}].${k}`;
+  const problems = [];
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Refusal({ field: `claims[${i}]`, fix: 'each claim is an object: {"subject", "predicate", "value", "confidence", "basis", "evidence"}.' });
+  }
+  for (const k of ['author', 'status', 'verdict']) {
+    if (k in input) problems.push({ field: f(k), fix: `remove ${k}: the daemon sets the author from your token, and only the owner's verdicts set a status.` });
+  }
+  if (input.subject === undefined) problems.push({ field: f('subject'), fix: 'add subject: "project", "cut0://asset/<id>" or a range {"asset", "in", "out"}.' });
+  if (!(typeof input.predicate === 'string' && PREDICATE.test(input.predicate))) {
+    problems.push({ field: f('predicate'), fix: 'predicate is a dotted lowercase name for what is claimed, e.g. "pick", "story.role" or "shot.type".' });
+  }
+  checkValue(input.value, problems, f('value'));
+  if (input.confidence !== undefined && !(isNum(input.confidence) && input.confidence >= 0 && input.confidence <= 1)) {
+    problems.push({ field: f('confidence'), fix: 'confidence is a number from 0 (a guess) to 1 (certain).' });
+  }
+  if (input.basis !== undefined && !BASES.includes(input.basis)) {
+    problems.push({ field: f('basis'), fix: 'basis is "measured" (computed from observations) or "judged" (your own judgment).' });
+  }
+  if (input.how !== undefined && typeof input.how !== 'string') problems.push({ field: f('how'), fix: 'how is a short text: how you got this, e.g. "read the loudness curve".' });
+  const evidence = input.evidence ?? [];
+  if (!(Array.isArray(evidence) && evidence.every((e) => typeof e === 'string' && (RECORD_ID.test(e) || e.startsWith('cut0://'))))) {
+    problems.push({ field: f('evidence'), fix: 'evidence lists the ids this rests on: observations ("o12"), claims ("c40"), posts ("p3") or cut0:// URIs.' });
+  }
+  if (input.supersedes !== undefined && !(typeof input.supersedes === 'string' && /^c\d+$/.test(input.supersedes))) {
+    problems.push({ field: f('supersedes'), fix: 'supersedes is the id of your own earlier claim, e.g. "c40".' });
+  }
+  if (input.class !== undefined && !['P', 'N', 'D'].includes(input.class)) {
+    problems.push({ field: f('class'), fix: 'class is "D" (the default), or "P" or "N" for something more private.' });
+  }
+  if (problems.length) throw new Refusal(problems);
+  return {
+    subject: input.subject, predicate: input.predicate, value: input.value,
+    confidence: input.confidence ?? null, basis: input.basis ?? 'judged', how: input.how ?? null,
+    evidence, supersedes: input.supersedes ?? null, class: input.class ?? 'D',
+  };
+}
+
+export function validateVerdict(input) {
+  const problems = [];
+  if (!(typeof input?.target === 'string' && /^c\d+$/.test(input.target))) problems.push({ field: 'target', fix: 'target is the id of a claim, e.g. "c12".' });
+  if (!VERDICTS.includes(input?.verdict)) problems.push({ field: 'verdict', fix: `verdict is one of ${VERDICTS.join(', ')}.` });
+  if (input?.verdict === 'edit') checkValue(input.value, problems);
+  else if (input?.value !== undefined) problems.push({ field: 'value', fix: 'value goes only with an "edit" verdict.' });
+  if (input?.note !== undefined && typeof input.note !== 'string') problems.push({ field: 'note', fix: 'note is text.' });
+  if (problems.length) throw new Refusal(problems);
+  const out = { target: input.target, verdict: input.verdict };
+  if (input.verdict === 'edit') out.value = input.value;
+  if (input.note) out.note = input.note;
+  return out;
+}
+
+// The owner's own words, verbatim: direction, a note on a range, the reason for a pick.
+export function validateOwnerWords(input) {
+  const problems = [];
+  if (!isStr(input?.text)) problems.push({ field: 'text', fix: 'text is the owner\'s words, verbatim.' });
+  if (input?.context !== undefined && typeof input.context !== 'string') problems.push({ field: 'context', fix: 'context is a short text: where these words were said.' });
+  if (input?.class !== undefined && !['D', 'P', 'N'].includes(input.class)) problems.push({ field: 'class', fix: 'class is "D", "P" or "N".' });
+  if (problems.length) throw new Refusal(problems);
+  const out = { text: input.text, class: input.class ?? 'D' };
+  if (input.context) out.context = input.context;
+  if (input.post) out.post = String(input.post);
+  return out;
+}
+
+export function validateSetting(input) {
+  const kind = SETTINGS[input?.name];
+  if (!kind) throw new Refusal({ field: 'name', fix: `name is one of ${Object.keys(SETTINGS).join(', ')}.` });
+  if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
+  return { name: input.name, value: input.value };
+}
+
+// A hold on a file: true (never shown or served) or ranges in seconds that are blacked out and silenced.
+export function checkHold(hold, field = 'hold') {
+  if (hold === true) return true;
+  const ok = Array.isArray(hold) && hold.length > 0
+    && hold.every((r) => Array.isArray(r) && r.length === 2 && isNum(r[0]) && isNum(r[1]) && r[0] >= 0 && r[1] > r[0]);
+  if (!ok) throw new Refusal({ field, fix: 'hold is true (keep the whole file from being shown or served) or a list of [t, t_end] ranges in seconds, e.g. [[12.0, 15.5]].' });
+  return hold.map(([a, b]) => [a, b]).sort((x, y) => x[0] - y[0]);
+}
+
+// Two holds on the same file make one: the whole file if either is whole, else every range.
+export function mergeHolds(a, b) {
+  if (a === true || b === true) return true;
+  const all = [...(a || []), ...(b || [])].sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const [s, e] of all) {
+    const last = out[out.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else out.push([s, e]);
+  }
+  return out.length ? out : null;
+}

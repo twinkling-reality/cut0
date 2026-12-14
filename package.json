@@ -1,0 +1,13 @@
+{
+  "name": "cut0",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "bin": { "cut0": "bin/cut0.mjs" },
+  "scripts": {
+    "start": "node bin/cut0.mjs serve",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  }
+}

@@ -1,0 +1,107 @@
+// Exact time, frame grids and the record shapes: claims, verdicts, owner words, holds, subjects.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Q, seconds, rateOf, RATES, nearestFrame, onGrid, timecodeSeconds, tv, readTv, conformName, formatRateName } from '../src/time.mjs';
+import { parseSubject, toRange, validateClaim, validateVerdict, validateOwnerWords, checkHold, mergeHolds, readTime, RESERVED_KINDS, RESERVED_SHAPES, STEP_REQUIRED } from '../src/records.mjs';
+
+const video = { id: 'a0123456789abcdef', type: 'video', rate: '30000/1001', duration: 10.01, sound: { rate: 48000 } };
+const audio = { id: 'afedcba9876543210', type: 'audio', duration: 5, sound: { rate: 48000 } };
+const still = { id: 'a00000000000000aa', type: 'image' };
+const ctx = { project: 'demo', getAsset: (id) => [video, audio, still].find((a) => a.id === id) ?? null };
+
+test('times are exact fractions; floats are read as the decimals they print as', () => {
+  assert.equal(seconds(0.1).toString(), '1/10');
+  assert.equal(seconds('1001/30000').toString(), '1001/30000');
+  assert.equal(seconds(0.1).add(seconds(0.2)).toString(), '3/10');
+  assert.equal(new Q(6n, 4n).toString(), '3/2');
+  assert.equal(tv(new Q(1001n, 30000n)), '1001/30000s');
+  assert.equal(readTv('36001s').toString(), '36001');
+  assert.throws(() => readTv('1/0s'));
+});
+
+test('measured rates snap to camera rates within 1.5 percent', () => {
+  assert.ok(rateOf('30000/1001').eq(RATES['29.97']));
+  assert.ok(rateOf(29.970029).eq(RATES['29.97']));
+  assert.ok(rateOf('25/1').eq(RATES[25]));
+  assert.ok(rateOf(59.94).eq(RATES['59.94']));
+  assert.equal(rateOf('0/0'), null);
+  assert.equal(rateOf(0.5), null);
+  assert.equal(conformName(RATES['23.976']), '23.98');
+  assert.equal(formatRateName(RATES['59.94']), '5994');
+});
+
+test('timecode to seconds, non drop and drop frame', () => {
+  assert.equal(timecodeSeconds('10:00:00:00', RATES[25]).toString(), '36000');
+  assert.equal(timecodeSeconds('01:00:00:00', RATES['29.97']).toString(), '18018/5'); // 108000 frames at 29.97
+  // Drop frame: one hour is 107892 frames at 29.97.
+  assert.equal(timecodeSeconds('01:00:00;00', RATES['29.97']).toString(), onGrid(107892, RATES['29.97']).toString());
+  assert.equal(timecodeSeconds('00:00:00:30', RATES[30]), null);
+});
+
+test('ranges snap to the asset\'s own frames, or samples for sound', () => {
+  const r = toRange(video, 1, 3.5);
+  assert.equal(r.in.toString(), '1001/1000'); // frame 30 at 29.97
+  assert.equal(r.out.toString(), '7007/2000'); // frame 105
+  assert.equal(nearestFrame(r.in, RATES['29.97']), 30n);
+  const s = toRange(audio, 0.5, 1.25);
+  assert.equal(s.in.toString(), '1/2');
+  assert.equal(s.out.toString(), '5/4');
+  // A little past the end is the end; far past is refused; an empty range is refused.
+  assert.ok(toRange(video, 9, 10.02).out.cmp(seconds(10.01)) <= 0);
+  assert.throws(() => toRange(video, 9, 12), /past the end/);
+  assert.throws(() => toRange(video, 2, 2.001), /empty/);
+  assert.throws(() => toRange(still, 0, 1), /ranges apply to video and sound/);
+  assert.equal(readTime('7007/2000s').toString(), '7007/2000');
+  assert.equal(readTime(-1), null);
+});
+
+test('subjects have one canonical URI', () => {
+  assert.equal(parseSubject('project', ctx).subject, 'cut0://project/demo');
+  assert.equal(parseSubject(`cut0://asset/${video.id}`, ctx).subject, `cut0://asset/${video.id}`);
+  const a = parseSubject({ asset: video.id, in: 1, out: 3.5 }, ctx);
+  const b = parseSubject(`cut0://range/${video.id}/1001/1000-7007/2000`, ctx);
+  assert.equal(a.subject, b.subject);
+  assert.equal(a.subject, `cut0://range/${video.id}/1001/1000-7007/2000`);
+  assert.deepEqual(a.about, { asset: video.id, in: '1001/1000', out: '7007/2000' });
+  assert.throws(() => parseSubject({ asset: 'a1111111111111111', in: 0, out: 1 }, ctx), (e) => e.status === 404);
+  assert.throws(() => parseSubject('the whole thing', ctx), /subject is/);
+});
+
+test('a claim cannot carry an author, a status or a verdict', () => {
+  for (const k of ['author', 'status', 'verdict']) {
+    assert.throws(() => validateClaim({ subject: 'project', predicate: 'pick', value: 1, [k]: 'owner' }), (e) => e.problems.some((p) => p.field.endsWith(k)));
+  }
+  assert.throws(() => validateClaim({ subject: 'project', predicate: 'Has Spaces', value: 1 }), /predicate/);
+  assert.throws(() => validateClaim({ subject: 'project', predicate: 'pick', value: 1, confidence: 2 }), /confidence/);
+  assert.throws(() => validateClaim({ subject: 'project', predicate: 'pick', value: 1, evidence: ['not an id'] }), /evidence/);
+  assert.throws(() => validateClaim({ subject: 'project', predicate: 'pick', value: 'x'.repeat(70000) }), /bytes/);
+  const ok = validateClaim({ subject: 'project', predicate: 'story.role', value: 'opening', evidence: ['o12', 'cut0://asset/a0123456789abcdef'] });
+  assert.equal(ok.basis, 'judged');
+  assert.equal(ok.class, 'D');
+});
+
+test('verdicts, owner words, holds', () => {
+  assert.deepEqual(validateVerdict({ target: 'c4', verdict: 'edit', value: 'the laugh' }), { target: 'c4', verdict: 'edit', value: 'the laugh' });
+  assert.throws(() => validateVerdict({ target: 'c4', verdict: 'accept', value: 1 }), /only with an "edit"/);
+  assert.throws(() => validateVerdict({ target: 'p4', verdict: 'accept' }), /target/);
+  assert.equal(validateOwnerWords({ text: 'keep the breath' }).text, 'keep the breath');
+  assert.equal(checkHold(true), true);
+  assert.deepEqual(checkHold([[4, 5], [1, 2]]), [[1, 2], [4, 5]]);
+  assert.throws(() => checkHold([[3, 1]]));
+  assert.deepEqual(mergeHolds([[1, 2]], [[1.5, 3], [5, 6]]), [[1, 3], [5, 6]]);
+  assert.equal(mergeHolds([[1, 2]], true), true);
+  assert.equal(mergeHolds(null, null), null);
+});
+
+test('reserved kinds have a fixed shape; decision options are records with a choice key', () => {
+  assert.deepEqual(RESERVED_KINDS, ['branch', 'decision', 'concept', 'concept_link', 'step', 'action', 'guide', 'practice']);
+  assert.deepEqual(Object.keys(STEP_REQUIRED), ['why', 'check']);
+  assert.match(RESERVED_SHAPES.step.why, /required/);
+  for (const k of ['run', 'seq', 'time', 'source', 'actor', 'app_version', 'tool', 'summary', 'target', 'value', 'result', 'evidence']) assert.ok(k in RESERVED_SHAPES.action, k);
+  for (const k of ['panel', 'control', 'value', 'at', 'do', 'check', 'who', 'predict']) assert.match(RESERVED_SHAPES.guide.subgoals, new RegExp(k), k);
+  assert.ok('fade' in RESERVED_SHAPES.practice && 'state' in RESERVED_SHAPES.practice);
+  for (const k of ['choice', 'id', 'label', 'recommended', 'song']) assert.ok(k in RESERVED_SHAPES.option, k);
+  assert.match(RESERVED_SHAPES.option.song, /song_in/);
+  assert.match(RESERVED_SHAPES.option.song, /film_in/);
+  assert.ok(Object.isFrozen(RESERVED_SHAPES));
+});
