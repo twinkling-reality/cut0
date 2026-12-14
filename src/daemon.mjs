@@ -19,6 +19,7 @@ import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
+import { seedConcepts } from './seed.mjs';
 import { sendJson, serveMedia, inside } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
@@ -131,6 +132,7 @@ export async function startDaemon(opts = {}) {
     // Views are rebuilt from the log at every start; a table that differs was changed outside the daemon.
     views = store.rebuildViews();
     if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
+    if (opts.seed !== false) seedConcepts(store, { log });
   } catch (e) {
     store.close();
     throw e;

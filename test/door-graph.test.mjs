@@ -201,3 +201,21 @@ test('a guide from a lane; the owner says how a step went through begin and fini
   // Only the owner or the lead's relay records practice.
   assert.equal((await tool(d, lane, 'propose', { project: 'demo', practice: [{ guide: g, step: 1, state: 'done' }] })).status, 422);
 });
+
+test('the daemon seeds the editing concepts once; agents find them by name, alias or meaning', async () => {
+  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'concepts.json'), 'utf8')).concepts;
+  assert.equal(seed.length, 45);
+  for (const c of seed) assert.ok(!c.feels_like, `${c.id} carries no feeling words`);
+  const j = ok(await readUri(lane, 'cut0://concept/j-cut')).concept;
+  assert.equal(j.author, 'cut0.daemon');
+  assert.ok(j.app_steps[0].app === 'Final Cut Pro' && j.app_steps[0].steps.length > 0);
+  assert.ok(j.sources.every((u) => u.startsWith('https://')));
+  const found = ok(await tool(d, lane, 'find', { phrasings: ['audio of the next shot comes in early', 'pre-lap'] }));
+  assert.equal(found.items.find((i) => i.type === 'concept')?.id, 'j-cut', JSON.stringify(found.items.slice(0, 3)));
+  // A restart writes nothing new.
+  const { seedConcepts } = await import('../src/seed.mjs');
+  const again = seedConcepts(d.store);
+  assert.deepEqual([again.added, again.changed], [0, 0]);
+  const md = ok(await readUri(lane, 'cut0://md/glossary')).markdown;
+  assert.match(md, /## J-cut\n\nAlso: audio lead/);
+});

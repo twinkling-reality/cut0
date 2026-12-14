@@ -1,0 +1,1390 @@
+{
+ "about": "Editing techniques cut0 seeds as concepts: names, aliases, definitions, what each is for, steps in Final Cut Pro, and sources.",
+ "concepts": [
+  {
+   "id": "hard-cut",
+   "prefLabel": "Hard cut",
+   "altLabel": [
+    "straight cut",
+    "cut"
+   ],
+   "definition": "One shot ends and the next begins on the very next frame, with no transition between them.",
+   "scopeNote": "The default join: it keeps time moving and stays invisible when the two shots belong together.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Edit > Append to Storyline (or press E).",
+      "Click the Tools pop-up menu in the top-left corner of the timeline and choose Blade (or press B), then move the skimmer to the frame where you want to cut and click.",
+      "Choose Trim > Blade All (or press Shift-Command-B) to cut all clips at the skimmer."
+     ]
+    }
+   ],
+   "sources": [
+    "https://studiobinder.com/blog/what-is-a-film-cut-definition/",
+    "https://en.wikipedia.org/wiki/Cut_(transition)",
+    "https://support.apple.com/guide/final-cut-pro/append-clips-to-your-project-ver7a77f584/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "j-cut",
+   "prefLabel": "J-cut",
+   "altLabel": [
+    "audio lead",
+    "split edit (sound first)",
+    "pre-lap"
+   ],
+   "definition": "The sound of the next shot starts before its picture appears, so you hear the new moment while still seeing the old one.",
+   "scopeNote": "Pulls the viewer forward into the next moment and makes a scene change feel motivated rather than abrupt.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clip in the timeline, then choose Clip > Expand Audio (or press Control-S).",
+      "Drag the start point (left edge) of the video portion of the clip to the right, effectively trimming it with a roll edit.",
+      "Show separate audio for the preceding clip, then drag the preceding clip's end point to the left so that the two audio clips no longer overlap.",
+      "Choose Clip > Collapse Audio (or press Control-S)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Split_edit",
+    "https://www.studiobinder.com/blog/what-is-a-j-cut/",
+    "https://support.apple.com/guide/final-cut-pro/create-split-edits-ver1632d82c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/ways-to-view-audio-clips-ver549f212d/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "l-cut",
+   "prefLabel": "L-cut",
+   "altLabel": [
+    "audio lag",
+    "split edit (picture first)",
+    "audio overlap"
+   ],
+   "definition": "The picture cuts to the next shot while the sound of the previous shot carries on underneath it for a moment.",
+   "scopeNote": "Lets a feeling, a laugh or a line linger after we have moved on, smoothing the change.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "In the timeline, select the clips whose audio you want to expand, then choose Clip > Expand Audio (or press Control-S).",
+      "Move the playhead to the edit point (Semicolon or Up Arrow for previous, Apostrophe or Down Arrow for next).",
+      "Select both sides of the video edit point: Press Backslash (\\).",
+      "Nudge the edit point left or right: Press Comma (,) or Period (.), respectively. Then choose Clip > Collapse Audio (or press Control-S)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Split_edit",
+    "https://www.studiobinder.com/blog/what-is-a-j-cut/",
+    "https://support.apple.com/guide/final-cut-pro/create-split-edits-ver1632d82c/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "sound-bridge",
+   "prefLabel": "Sound bridge",
+   "altLabel": [
+    "audio bridge",
+    "sound advance",
+    "sound lag"
+   ],
+   "definition": "A sound, music or a voice that runs across a change of scene, tying the two scenes together; the J-cut and L-cut are its short forms.",
+   "scopeNote": "Makes two places or times feel connected, so the viewer reads them as one thought.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clip in the timeline, then choose Clip > Expand Audio (or press Control-S).",
+      "Drag the start point (left edge) of the video portion of the clip to the right, effectively trimming it with a roll edit.",
+      "Select two or more adjacent audio clips or video clips with audio, then choose Modify > Adjust Audio Fades > Crossfade (or press Option-T)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/sound/#soundbridge",
+    "https://www.studiobinder.com/blog/what-is-a-sound-bridge-definition/",
+    "https://support.apple.com/guide/final-cut-pro/create-split-edits-ver1632d82c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/crossfade-audio-ver66d503b23/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "match-cut",
+   "prefLabel": "Match cut",
+   "altLabel": [
+    "graphic match",
+    "form cut",
+    "match dissolve (when done with a dissolve)"
+   ],
+   "definition": "A join where the shape, position, colour or movement in the first shot lines up with something similar in the next shot.",
+   "scopeNote": "Links two moments by their look, which can make a leap in time or place feel meaningful or witty.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the Tools pop-up menu in the top-left corner of the timeline and choose Trim (or press T).",
+      "In the timeline, click the center of the edit point you want to roll, so that both sides of the edit point are selected.",
+      "Click the View pop-up menu in the upper-right corner of the viewer, then, in the Display section, choose \"Show 2-Up When Trimming\" (or press Option-U).",
+      "Drag the edit point left or right."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#graphicmatch",
+    "https://www.davidbordwell.net/blog/2011/05/25/graphic-content-ahead/",
+    "https://support.apple.com/guide/final-cut-pro/make-roll-edits-ver1632d9ae/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/show-a-two-up-display-in-the-viewer-ver3363b235/13.0/mac/27"
+   ],
+   "measurable": "model"
+  },
+  {
+   "id": "match-on-action",
+   "prefLabel": "Cutting on action",
+   "altLabel": [
+    "match on action",
+    "action match"
+   ],
+   "definition": "The cut happens in the middle of a movement, which starts in one shot and finishes in the next.",
+   "scopeNote": "The movement carries the eye across the cut, so the join is felt as one continuous action and is barely noticed.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Trim from the Tools pop-up menu (or press T), then click the center of the edit point you want to roll.",
+      "Press Option-U to show the two-up display.",
+      "Move the edit point left or right by one frame: Comma (,) or Period (.). By 10 frames: Shift-Comma or Shift-Period.",
+      "Or move the playhead to the target frame, then choose Trim > Extend Edit (or press Shift-X)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#matchonaction",
+    "https://en.wikipedia.org/wiki/Cutting_on_action",
+    "https://support.apple.com/guide/final-cut-pro/make-roll-edits-ver1632d9ae/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/show-a-two-up-display-in-the-viewer-ver3363b235/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "jump-cut",
+   "prefLabel": "Jump cut",
+   "altLabel": [
+    "time jump inside one shot"
+   ],
+   "definition": "A cut between two moments of the same shot, taken from the same position, so the subject seems to jump in place.",
+   "scopeNote": "Compresses time and adds energy or restlessness; in personal films it often reads as playful.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
+      "To compress time, select the clip, add a marker at each frame where you want a jump cut to occur.",
+      "Click the Retime pop-up menu below the viewer and choose Jump Cut at Markers, then choose a number of frames from the submenu.",
+      "To smooth a jump cut, open the Transitions browser, select the Dissolves category, then drag the Flow transition to the edit point of a jump cut."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#jumpcut",
+    "https://www.davidbordwell.net/blog/2013/06/03/sometimes-a-jump-cut/",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/speed-up-a-clip-with-jump-cuts-ver9b215183d/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/merge-jump-cuts-with-the-flow-transition-ver46d0179ac/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "smash-cut",
+   "prefLabel": "Smash cut",
+   "altLabel": [
+    "shock cut"
+   ],
+   "definition": "An abrupt cut from one mood or level of energy straight into a very different one, usually with no warning.",
+   "scopeNote": "Creates surprise, a laugh or a jolt by the contrast itself.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the Tools pop-up menu in the top-left corner of the timeline and choose Blade (or press B), then move the skimmer to the frame where you want to cut and click.",
+      "In the timeline, select one or more clips, then drag the clips to a new location in the project."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Smash_cut",
+    "https://www.studiobinder.com/blog/what-is-a-smash-cut-definition/",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "hidden-cut",
+   "prefLabel": "Hidden cut",
+   "altLabel": [
+    "invisible cut",
+    "stitch",
+    "masked cut"
+   ],
+   "definition": "A cut placed where the viewer cannot see it, for example in darkness, in the blur of a fast pan, or as something passes close to the lens.",
+   "scopeNote": "Makes two shots feel like one continuous shot, or hides a join in the music or picture.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
+      "Click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser.",
+      "Click a transition thumbnail to select it, then drag the transition to the edit point (or select the edit point first, then double-click a transition)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Film_transition#Invisible_cut",
+    "https://www.adobe.com/creativecloud/video/hub/ideas/what-is-an-invisible-cut-in-film.html",
+    "https://filmanalysis.yale.edu/cinematography/#whippan",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/add-transitions-and-fades-ver761c7432/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "punch-in",
+   "prefLabel": "Punch-in",
+   "altLabel": [
+    "axial cut",
+    "cut-in",
+    "digital zoom cut"
+   ],
+   "definition": "A cut to a tighter framing of the same view along the same line, as if the camera jumped forward.",
+   "scopeNote": "Adds emphasis to a reaction, a word or a detail, often with comic timing.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
+      "Click the pop-up menu in the lower-left corner of the viewer and choose Transform (or press Shift-T).",
+      "Use the Scale and Position X and Y controls in the Video inspector, or drag the blue corner handles in the viewer.",
+      "Or choose Crop (or press Shift-C), click the Crop button at the bottom of the viewer, then click Done to have the cropped image fill the screen."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#cutin",
+    "https://howtofilmschool.com/dictionary/punch-in/",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/resize-move-and-rotate-clips-verfc8a4713/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/crop-clips-verb8e5db98/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "cutaway",
+   "prefLabel": "Cutaway",
+   "altLabel": [
+    "insert",
+    "B-roll"
+   ],
+   "definition": "A short shot of something other than the main action, after which the film returns to the main action.",
+   "scopeNote": "Gives context or a detail, hides a join in the main shot, or lets time pass.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Position the playhead over a frame of the clip in the primary storyline, or select a range in the primary storyline.",
+      "Choose Edit > Connect to Primary Storyline (or press Q).",
+      "Or drag the clips to the gray area above or below the primary storyline."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Cutaway_(filmmaking)",
+    "https://studiobinder.com/blog/what-is-a-film-cut-definition/",
+    "https://support.apple.com/guide/final-cut-pro/connect-clips-ver7a77ef9e/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "cross-cut",
+   "prefLabel": "Cross-cutting",
+   "altLabel": [
+    "parallel editing",
+    "intercutting"
+   ],
+   "definition": "Switching back and forth between two or more lines of action happening in different places.",
+   "scopeNote": "Builds tension or comparison, and suggests the actions are related or happening at the same time.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
+      "In the timeline, select one or more clips, then drag the clips to a new location in the project.",
+      "Or select clips in the browser, move the playhead, then choose Edit > Insert (or press W)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#crosscutting",
+    "https://en.wikipedia.org/wiki/Cross-cutting",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "reaction-shot",
+   "prefLabel": "Reaction shot",
+   "altLabel": [
+    "reaction"
+   ],
+   "definition": "A shot of someone responding to what just happened or was said.",
+   "scopeNote": "Tells the viewer how to feel about a moment by showing a person feeling it.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select one or more clips or a range in the browser.",
+      "Position the playhead over a frame of the clip in the primary storyline.",
+      "Choose Edit > Connect to Primary Storyline (or press Q), or choose Edit > Insert (or press W)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Reaction_shot",
+    "https://www.studiobinder.com/blog/what-is-a-reaction-shot-definition/",
+    "https://support.apple.com/guide/final-cut-pro/connect-clips-ver7a77ef9e/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27"
+   ],
+   "measurable": "model"
+  },
+  {
+   "id": "dissolve",
+   "prefLabel": "Dissolve",
+   "altLabel": [
+    "cross dissolve",
+    "mix",
+    "lap dissolve"
+   ],
+   "definition": "The first shot fades out while the next fades in, so for a moment both are seen on top of each other.",
+   "scopeNote": "Softens a change and often marks time passing or a shift into memory.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the edit point in the timeline.",
+      "Choose Edit > Add Cross Dissolve (or press Command-T) to add the default Cross Dissolve transition to the selection.",
+      "Or click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser, then drag the transition to the edit point."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#dissolve",
+    "https://en.wikipedia.org/wiki/Dissolve_(filmmaking)",
+    "https://support.apple.com/guide/final-cut-pro/add-transitions-and-fades-ver761c7432/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "fade",
+   "prefLabel": "Fade in and fade out",
+   "altLabel": [
+    "fade to black",
+    "fade from black"
+   ],
+   "definition": "The picture gradually darkens to black, or rises out of black, over several frames.",
+   "scopeNote": "Opens or closes a section with a sense of beginning, ending or rest.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the start point of the first clip in the timeline (fade-in), or the end point of the last clip (fade-out).",
+      "Choose Edit > Add Cross Dissolve (or press Command-T) to add the default Cross Dissolve transition to the selection.",
+      "For audio: choose Modify > Adjust Audio Fades > Apply Fades (or Fade In, or Fade Out).",
+      "To adjust the duration of a fade, drag the fade handle to the point where you want the fade to begin or end."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Fade_(filmmaking)",
+    "https://www.premiumbeat.com/blog/the-hidden-meaning-behind-popular-video-transitions/",
+    "https://support.apple.com/guide/final-cut-pro/add-transitions-and-fades-ver761c7432/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/fade-audio-in-and-out-ver39580fed/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/fade-ver15f88430/mac"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "dip-to-color",
+   "prefLabel": "Dip to colour",
+   "altLabel": [
+    "dip to white",
+    "dip to black",
+    "flash",
+    "Fade To Color"
+   ],
+   "definition": "The picture passes briefly through a flat colour, often white or black, on its way to the next shot.",
+   "scopeNote": "A white dip feels like a flash, a memory or a burst of light; a black dip is a short breath.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser.",
+      "Click a transition category (such as Blurs or Dissolves) in the list on the left to view transitions in that category.",
+      "Type text in the search field at the bottom of the Transitions browser to search for a transition by name.",
+      "Drag the transition to the edit point."
+     ]
+    }
+   ],
+   "sources": [
+    "https://zimmer.fresnostate.edu/~candace/basics/editing3.htm",
+    "https://creativecow.net/forums/thread/dip-dip-dip/",
+    "https://support.apple.com/guide/final-cut-pro/add-transitions-and-fades-ver761c7432/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "whip-pan",
+   "prefLabel": "Whip pan",
+   "altLabel": [
+    "swish pan",
+    "whip transition"
+   ],
+   "definition": "The camera turns so fast that the picture smears into a blur, often used to carry the viewer to a new shot.",
+   "scopeNote": "Adds speed and excitement, and can hide a cut inside the blur.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser.",
+      "Click a transition category (such as Blurs or Dissolves) in the list on the left, or type in the search field at the bottom of the Transitions browser.",
+      "Drag the transition to the edit point."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/cinematography/#whippan",
+    "https://en.wikipedia.org/wiki/Whip_pan",
+    "https://support.apple.com/guide/final-cut-pro/add-transitions-and-fades-ver761c7432/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/onscreen-control-examples-verbd553db8/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "cut-on-beat",
+   "prefLabel": "Cutting on the beat",
+   "altLabel": [
+    "cutting to music",
+    "beat sync"
+   ],
+   "definition": "Placing cuts so they fall on beats or strong accents in the music.",
+   "scopeNote": "Makes the picture feel driven by the music; too many beat cuts feel mechanical.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select one or more music clips in the timeline, then choose Clip > Enable Beat Detection (or press Option-B).",
+      "Choose View > Beat Detection Grid (or press 0) to show or hide the beat grid.",
+      "Choose View > Snapping, or click the Snapping button in the top-right corner of the timeline.",
+      "Make edits by aligning edit points with lines and markers in the grid."
+     ]
+    }
+   ],
+   "sources": [
+    "https://www.videomaker.com/article/c3/17048-rocking-out-with-a-music-video/",
+    "https://www.premiumbeat.com/blog/cut-to-the-beat-tip-for-editing-to-music-in-final-cut-pro-x/",
+    "https://support.apple.com/guide/final-cut-pro/edit-to-the-beat-ver65b55a2b7/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "hit-point",
+   "prefLabel": "Hit point",
+   "altLabel": [
+    "sync point",
+    "music hit"
+   ],
+   "definition": "A specific frame where a strong musical event and a strong picture event are meant to land together.",
+   "scopeNote": "Gives a moment its punch: the music and picture confirm each other.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Skim to the location, then choose Mark > Markers > Add Marker (or press M). To add markers on the fly, just press M while playing a clip.",
+      "Choose View > Snapping, or click the Snapping button in the top-right corner of the timeline.",
+      "Make edits by aligning edit points with lines and markers in the grid."
+     ]
+    }
+   ],
+   "sources": [
+    "https://www.izotope.com/en/learn/writing-music-to-picture-film-tv-beyond",
+    "https://www.studiobinder.com/blog/mickey-mousing/",
+    "https://en.wikipedia.org/wiki/Film_score",
+    "https://support.apple.com/guide/final-cut-pro/add-and-remove-markers-verf3fd3b5c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/edit-to-the-beat-ver65b55a2b7/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "hold",
+   "prefLabel": "Hold",
+   "altLabel": [
+    "lingering shot",
+    "letting a shot breathe",
+    "long take"
+   ],
+   "definition": "Staying on a shot noticeably longer than the shots around it, often with the camera still.",
+   "scopeNote": "Gives the viewer time to feel something, or lets a moment land before moving on.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Drag the start point or the end point in the direction you want to trim the clip.",
+      "Or select the clips, then choose Modify > Change Duration (or press Control-D) and type a new duration.",
+      "Or select the edit point, move the playhead, then choose Trim > Extend Edit (or press Shift-X)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#longtake",
+    "https://studiobinder.com/blog/how-does-an-editor-control-the-rhythm-of-a-film",
+    "https://support.apple.com/guide/final-cut-pro/extend-or-shorten-clips-ver9847ec25/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "pacing",
+   "prefLabel": "Pacing",
+   "altLabel": [
+    "cutting rate",
+    "average shot length",
+    "rhythm"
+   ],
+   "definition": "How fast shots change over a stretch of film, and how that speed rises and falls.",
+   "scopeNote": "Sets the energy: fast stretches excite, slow ones calm; the change between them shapes the arc.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Trim > Trim Start, or press Option-Left Bracket ([). Choose Trim > Trim End, or press Option-Right Bracket (]).",
+      "Choose Modify > Change Duration (or press Control-D).",
+      "Choose Trim (or press T) from the Tools pop-up menu, then click the center of an edit point to roll it."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#rhythm",
+    "https://www.davidbordwell.net/blog/2007/05/27/intensified-continuity-revisited/",
+    "https://support.apple.com/guide/final-cut-pro/extend-or-shorten-clips-ver9847ec25/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/make-roll-edits-ver1632d9ae/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "montage",
+   "prefLabel": "Montage",
+   "altLabel": [
+    "montage sequence"
+   ],
+   "definition": "A run of short shots, usually under music, that together sum up a stretch of time or an idea.",
+   "scopeNote": "Covers a lot of time or experience quickly, and carries a mood more than a plot.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select one or more clips in the browser, then choose Edit > Append to Storyline (or press E).",
+      "Select the music clip, then choose Clip > Enable Beat Detection (or press Option-B).",
+      "Make edits by aligning edit points with lines and markers in the grid."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#montage",
+    "https://en.wikipedia.org/wiki/Montage_(filmmaking)",
+    "https://support.apple.com/guide/final-cut-pro/append-clips-to-your-project-ver7a77f584/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/edit-to-the-beat-ver65b55a2b7/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "ellipsis",
+   "prefLabel": "Ellipsis",
+   "altLabel": [
+    "time compression",
+    "elliptical editing"
+   ],
+   "definition": "Leaving out part of an event or of time, trusting the viewer to fill the gap.",
+   "scopeNote": "Keeps the film moving and focuses on the moments that matter.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
+      "Select the part of a clip that you want to keep, then choose Trim > Trim Selection.",
+      "To compress time in one long clip, add markers, then click the Retime pop-up menu and choose Jump Cut at Markers."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#elliptical",
+    "https://en.wikipedia.org/wiki/Ellipsis_(narrative_device)",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/extend-or-shorten-clips-ver9847ec25/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/speed-up-a-clip-with-jump-cuts-ver9b215183d/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "speed-ramp",
+   "prefLabel": "Speed ramp",
+   "altLabel": [
+    "time ramp",
+    "variable speed"
+   ],
+   "definition": "The playback speed changes smoothly within a shot, for example from normal into slow motion.",
+   "scopeNote": "Draws attention to a peak moment and gives it weight or style.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select a range or a whole clip, click the Retime pop-up menu below the viewer and choose Speed Ramp > to 0% (or Speed Ramp > from 0%).",
+      "For a custom ramp, place the playhead, then click the Retime pop-up menu and choose Blade Speed (or press Shift-B).",
+      "Double-click the retime editor above a speed segment, or drag the right edge of a speed segment in the retime editor.",
+      "Click the Retime pop-up menu and choose Speed Transitions, so that there's a checkmark next to the menu item."
+     ]
+    }
+   ],
+   "sources": [
+    "https://www.studiobinder.com/blog/how-to-speed-ramp-in-premiere/",
+    "https://www.adobe.com/creativecloud/video/hub/guides/premiere-pro-speed-ramp.html",
+    "https://support.apple.com/guide/final-cut-pro/create-variable-speed-effects-ver95783cbbc/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/add-speed-transitions-ver41a2cd3ae/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "slow-motion",
+   "prefLabel": "Slow motion",
+   "altLabel": [
+    "slo-mo",
+    "overcranking"
+   ],
+   "definition": "Action plays slower than real time.",
+   "scopeNote": "Stretches a moment so it feels precious, dreamy or important.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select a range, a whole clip, or a group of clips, then click the Retime pop-up menu below the viewer and choose Slow.",
+      "Or choose Modify > Retime > Smooth Slo-Mo, or click the Retime pop-up menu and choose Smooth Slo-Mo, then choose a preset speed from the submenu.",
+      "Click the Retime pop-up menu below the viewer and choose Video Quality, then choose a setting from the submenu.",
+      "For a custom speed, choose Show Retime Editor (or press Command-R), or choose Custom."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/cinematography/#rate",
+    "https://en.wikipedia.org/wiki/Slow_motion",
+    "https://support.apple.com/guide/final-cut-pro/change-clip-speed-ver40b00150/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "freeze-frame",
+   "prefLabel": "Freeze frame",
+   "altLabel": [
+    "hold frame",
+    "Hold (Final Cut's name for a held segment)"
+   ],
+   "definition": "One frame is held still for a while, stopping the action.",
+   "scopeNote": "Stops time on a face or moment, for emphasis, a joke or an ending.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Move the skimmer or playhead to the frame you want to freeze (or begin playback of the clip).",
+      "Choose Edit > Add Freeze Frame (or press Option-F).",
+      "Or, inside a timeline clip: click the Retime pop-up menu below the viewer and choose Hold (or press Shift-H).",
+      "To change the default duration, choose Final Cut Pro > Settings (or press Command-Comma), click Editing, and adjust the Still Images value slider."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Freeze_frame_shot",
+    "https://support.apple.com/guide/final-cut-pro/create-freeze-frames-verc6b56b42/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/create-hold-segments-ver4c2173c9/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "time-lapse",
+   "prefLabel": "Time-lapse",
+   "altLabel": [
+    "fast motion",
+    "undercranking"
+   ],
+   "definition": "Time is sped up so that slow changes, like clouds or light, happen in seconds.",
+   "scopeNote": "Shows the passing of time or the scale of a place.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select a range, a whole clip, or a group of clips, then click the Retime pop-up menu below the viewer and choose Fast.",
+      "For a custom rate, click the Retime pop-up menu and choose Custom, then type a percentage in the Rate field and press Return.",
+      "Or choose Show Retime Editor (or press Command-R)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Time-lapse_photography",
+    "https://filmanalysis.yale.edu/cinematography/#rate",
+    "https://support.apple.com/guide/final-cut-pro/change-clip-speed-ver40b00150/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "shot-scale",
+   "prefLabel": "Shot scale",
+   "altLabel": [
+    "shot size",
+    "wide shot",
+    "medium shot",
+    "close-up"
+   ],
+   "definition": "How large the subject appears in the frame, from a wide view of the place to a close view of a face.",
+   "scopeNote": "Controls closeness: wide shots place us, close-ups make us feel with someone.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the pop-up menu in the lower-left corner of the viewer and choose Crop (or press Shift-C).",
+      "Click the Crop button at the bottom of the viewer, then drag a corner handle to adjust the crop of that corner.",
+      "To apply the crop and have the cropped image fill the screen, click Done.",
+      "Or choose Transform (or press Shift-T) and use the Scale control in the Video inspector."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/cinematography/#scale",
+    "https://www.studiobinder.com/blog/types-of-camera-shots-sizes-in-film/",
+    "https://support.apple.com/guide/final-cut-pro/crop-clips-verb8e5db98/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/resize-move-and-rotate-clips-verfc8a4713/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "establishing-shot",
+   "prefLabel": "Establishing shot",
+   "altLabel": [
+    "opening wide",
+    "location shot"
+   ],
+   "definition": "A wide shot near the start of a scene that shows where we are.",
+   "scopeNote": "Orients the viewer before the closer shots.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select one or more clips in the browser.",
+      "Move the playhead to the point in the primary storyline where you want the clip.",
+      "Choose Edit > Insert (or press W), or click the Insert button in the top-left corner of the timeline."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/editing/#establishing",
+    "https://en.wikipedia.org/wiki/Establishing_shot",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "push-in",
+   "prefLabel": "Push-in",
+   "altLabel": [
+    "dolly in",
+    "digital push",
+    "slow zoom in",
+    "Ken Burns move in"
+   ],
+   "definition": "The view moves steadily closer to the subject during a shot.",
+   "scopeNote": "Builds attention, intimacy or tension; a push through a screen or window carries us into another world.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the pop-up menu in the lower-left corner of the viewer and choose Crop (or press Shift-C), then click the Ken Burns button at the bottom of the viewer.",
+      "Drag the green handles to change the crop size of the image at the start, then drag the window to set its position.",
+      "Drag the red handles to change the crop size of the image at the end, then drag the window to set its position.",
+      "Click Done."
+     ]
+    }
+   ],
+   "sources": [
+    "https://www.studiobinder.com/camera-shots/camera-movements/push-in-shot/",
+    "https://filmanalysis.yale.edu/cinematography/#zoomshot",
+    "https://support.apple.com/guide/final-cut-pro/pan-and-zoom-clips-verb8e5de9c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/add-video-effect-keyframes-ver8e3f20ea/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "pull-back",
+   "prefLabel": "Pull-back",
+   "altLabel": [
+    "pull-out",
+    "dolly out",
+    "reveal"
+   ],
+   "definition": "The view moves away from the subject during a shot, showing more of the surroundings.",
+   "scopeNote": "Reveals context, often with a twist (what we were watching was on a screen) or a sense of ending and distance.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Crop (or press Shift-C) from the viewer pop-up menu, then click the Ken Burns button at the bottom of the viewer.",
+      "Drag the green handles to change the crop size of the image at the start, and the red handles for the end; drag each window to set its position.",
+      "To exchange the start and end positions, click the Swap button.",
+      "Click Done."
+     ]
+    }
+   ],
+   "sources": [
+    "https://howtofilmschool.com/dictionary/pull-back/",
+    "https://filmanalysis.yale.edu/cinematography/#trackingshot",
+    "https://support.apple.com/guide/final-cut-pro/pan-and-zoom-clips-verb8e5de9c/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "pan-tilt",
+   "prefLabel": "Pan and tilt",
+   "altLabel": [
+    "pan",
+    "tilt"
+   ],
+   "definition": "The camera turns sideways (pan) or up and down (tilt) from a fixed spot.",
+   "scopeNote": "Follows action or reveals space gradually.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Crop (or press Shift-C) from the viewer pop-up menu, then click the Ken Burns button at the bottom of the viewer.",
+      "Drag the green handles and the red handles to change the crop size, then drag each window to set its position.",
+      "Click Done.",
+      "Or keyframe Position: in the Video inspector, click the Keyframe button (or press Option-K) at each point."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/cinematography/#pan",
+    "https://support.apple.com/guide/final-cut-pro/pan-and-zoom-clips-verb8e5de9c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/add-video-effect-keyframes-ver8e3f20ea/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "handheld",
+   "prefLabel": "Handheld camera",
+   "altLabel": [
+    "handheld",
+    "shaky cam"
+   ],
+   "definition": "The camera is held by hand, so the frame moves with small, irregular shakes.",
+   "scopeNote": "Feels immediate, personal and real, like being there.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clip, then click the Video button at the top of the inspector (Command-4 shows the inspector).",
+      "Reduce the shake: Select the Stabilization checkbox.",
+      "To change the stabilization method, click the Method pop-up menu and choose an option (Automatic, InertiaCam, SmoothCam).",
+      "Reduce rolling shutter distortion: Select the Rolling Shutter checkbox."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/cinematography/#handheldcamera",
+    "https://en.wikipedia.org/wiki/Shaky_camera",
+    "https://support.apple.com/guide/final-cut-pro/correct-shaky-video-verbacf92b/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "frame-within-frame",
+   "prefLabel": "Frame within a frame",
+   "altLabel": [
+    "screen within the screen",
+    "framing device inside the shot"
+   ],
+   "definition": "A shape inside the picture, such as a TV, window or doorway, frames part of the image a second time.",
+   "scopeNote": "Draws the eye and can signal watching, memory or a world inside a world.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Edit > Connect to Primary Storyline (or press Q) to place the inner shot above the main shot.",
+      "Click the pop-up menu in the lower-left corner of the viewer and choose Transform (or press Shift-T).",
+      "Use Position X and Y and Scale in the Video inspector, then click Done.",
+      "To trim the edges, choose Crop (or press Shift-C) and click the Trim button at the bottom of the viewer."
+     ]
+    }
+   ],
+   "sources": [
+    "https://studiobinder.com/blog/what-is-a-frame-within-a-frame-definition",
+    "https://support.apple.com/guide/final-cut-pro/connect-clips-ver7a77ef9e/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/resize-move-and-rotate-clips-verfc8a4713/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/trim-the-edges-of-the-video-frame-verfc8a496f/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "windowbox",
+   "prefLabel": "Aspect ratio window",
+   "altLabel": [
+    "windowbox",
+    "pillarbox",
+    "letterbox",
+    "format change (4:3 inside 16:9)"
+   ],
+   "definition": "The picture sits inside black bars at a different shape from the frame, for example a 4:3 home video inside a 16:9 film.",
+   "scopeNote": "Marks footage as from another source or time, such as an old camcorder; opening the bars can feel like a release.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clip, then click the Video button at the top of the inspector (Command-4 shows the inspector).",
+      "Click the Type pop-up menu in the Spatial Conform section of the Video inspector, then choose Fit.",
+      "Or choose Crop (or press Shift-C), click the Trim button at the bottom of the viewer, adjust the handles, then click Done."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/cinematography/#aspectratio",
+    "https://en.wikipedia.org/wiki/Windowbox_(filmmaking)",
+    "https://support.apple.com/guide/final-cut-pro/conform-frame-sizes-and-rates-ver3363b44e/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/trim-the-edges-of-the-video-frame-verfc8a496f/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "diegetic-sound",
+   "prefLabel": "Diegetic sound",
+   "altLabel": [
+    "source sound",
+    "on-screen sound"
+   ],
+   "definition": "Sound that belongs to the world of the film, such as voices, waves or a TV speaker, as opposed to music added only for the audience.",
+   "scopeNote": "Grounds the film in a real place; moving between the two changes how close we feel.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select a clip containing audio, then click the Audio button at the top of the inspector.",
+      "Scroll down to the Audio Configuration section, click a component's Roles pop-up menu and choose a different subrole.",
+      "Or choose Modify > Assign Audio Roles, then choose a subrole from the submenu."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/sound/#diegetic",
+    "https://en.wikipedia.org/wiki/Diegesis",
+    "https://support.apple.com/guide/final-cut-pro/view-and-reassign-roles-verb71cbb80/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/adjust-volume-verc1fabb77/13.0/mac/27"
+   ],
+   "measurable": "model"
+  },
+  {
+   "id": "silence",
+   "prefLabel": "Silence",
+   "altLabel": [
+    "sound drop-out",
+    "the dead air before a hit"
+   ],
+   "definition": "Sound drops away, fully or almost, for a moment.",
+   "scopeNote": "Makes what follows land harder, or gives weight and stillness.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Click the Tools pop-up menu above the timeline and choose Range Selection (or press R).",
+      "Drag across the area where you want to adjust the volume.",
+      "Choose Modify > Adjust Volume > Silence (-∞) to silence the range.",
+      "Drag the fade handle to the point where you want the fade to begin or end, or choose Modify > Adjust Audio Fades > Apply Fades."
+     ]
+    }
+   ],
+   "sources": [
+    "https://blog.frame.io/2016/10/21/silence-over-sound/",
+    "https://support.apple.com/guide/final-cut-pro/adjust-volume-verc1fabb77/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/fade-audio-in-and-out-ver39580fed/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "nat-sound",
+   "prefLabel": "Natural sound break",
+   "altLabel": [
+    "nat sound",
+    "nat pop",
+    "ambient sound up full"
+   ],
+   "definition": "The music dips and the real sound of the moment, like a laugh or waves, comes up on its own for a beat.",
+   "scopeNote": "Lets real life break through the music and makes a moment feel present.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Range Selection from the Tools pop-up menu (or press R), then drag across the area where you want to adjust the volume.",
+      "Drag the horizontal control in the timeline up or down.",
+      "Or choose Modify > Adjust Volume, then choose Up or Down, or press Control-Plus Sign (+) or Control-Minus Sign (-)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://www.nyfa.edu/student-resources/the-ultimate-list-of-broadcast-journalism-terms",
+    "https://www.videomaker.com/article/c4/10785-the-natural-approach/",
+    "https://support.apple.com/guide/final-cut-pro/adjust-volume-verc1fabb77/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "voice-over",
+   "prefLabel": "Voice-over",
+   "altLabel": [
+    "narration",
+    "VO"
+   ],
+   "definition": "A voice heard over pictures in which the speaker is not seen talking.",
+   "scopeNote": "Gives a point of view, a memory or context.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Position the playhead where you want to start recording in the timeline.",
+      "Choose Window > Record Voiceover.",
+      "To start recording, click the Record button (or press Option-Shift-A).",
+      "To stop recording, click the Record button (or press the Space bar or Option-Shift-A)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://filmanalysis.yale.edu/sound/#voiceover",
+    "https://en.wikipedia.org/wiki/Voice-over",
+    "https://support.apple.com/guide/final-cut-pro/record-voiceovers-verc1faa9c5/13.0/mac/27"
+   ],
+   "measurable": "model"
+  },
+  {
+   "id": "music-edit",
+   "prefLabel": "Music edit",
+   "altLabel": [
+    "song edit",
+    "hidden music edit",
+    "cutting the song to length"
+   ],
+   "definition": "Cutting the music itself, usually on a bar line, to shorten it or move a section to where the picture needs it.",
+   "scopeNote": "Fits the song to the film without the listener noticing the join.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the music clip in the timeline, then choose Clip > Enable Beat Detection (or press Option-B).",
+      "Remove unwanted sections of the music clip by cutting on song parts, bars, or beats.",
+      "To close the gap left by the deleted segment, drag the end segment of the song so that it snaps to the first segment.",
+      "Fine-tune your edit by trimming clips so that they align with lines and markers in the grid."
+     ]
+    }
+   ],
+   "sources": [
+    "https://support.apple.com/guide/final-cut-pro/ver65b55a2b7/mac",
+    "https://www.videomaker.com/article/c4/15659-trimming-music-for-time",
+    "https://support.apple.com/guide/final-cut-pro/edit-to-the-beat-ver65b55a2b7/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/add-music-and-sound-ver549f1ed1/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/crossfade-audio-ver66d503b23/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "cold-open",
+   "prefLabel": "Cold open",
+   "altLabel": [
+    "teaser",
+    "start in the middle"
+   ],
+   "definition": "The film starts straight into a striking moment, often from later in the story, before any titles or setup.",
+   "scopeNote": "Hooks the viewer at once and sets a question the rest of the film answers.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
+      "In the timeline, select one or more clips, then drag the clips to a new location in the project.",
+      "Or select clips and press the Plus Sign (+) or Minus Sign (-) key, type a timecode duration for the move, then press Return."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Cold_open",
+    "https://www.studiobinder.com/blog/what-is-a-cold-open/",
+    "https://support.apple.com/guide/final-cut-pro/cut-clips-in-two-ver4e30479/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "bookend",
+   "prefLabel": "Bookend",
+   "altLabel": [
+    "framing device",
+    "circular structure",
+    "opening and ending that mirror"
+   ],
+   "definition": "The ending returns to the image, place or idea of the opening, so the film closes a circle.",
+   "scopeNote": "Gives a sense of completion and lets the viewer feel how much has changed since the start.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select one or more clips in the browser, then choose Edit > Append to Storyline (or press E).",
+      "Move the playhead to the point in the primary storyline, then choose Edit > Insert (or press W).",
+      "In the timeline, select one or more clips, then drag the clips to a new location in the project."
+     ]
+    }
+   ],
+   "sources": [
+    "https://industrialscripts.com/the-bookend-technique/",
+    "https://en.wikipedia.org/wiki/Frame_story",
+    "https://support.apple.com/guide/final-cut-pro/append-clips-to-your-project-ver7a77f584/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "callback",
+   "prefLabel": "Callback",
+   "altLabel": [
+    "visual callback",
+    "motif",
+    "return"
+   ],
+   "definition": "A later moment deliberately echoes an earlier one: a line, a gesture, a place or a song.",
+   "scopeNote": "Rewards attention and builds meaning or a laugh through recognition.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Mark > Markers > Add Marker and Modify (or press Option-M) to mark and name the first instance.",
+      "Later, select the clip in the browser, position the playhead, then choose Edit > Connect to Primary Storyline (or press Q) or Edit > Insert (or press W)."
+     ]
+    }
+   ],
+   "sources": [
+    "https://wolfcrow.com/how-shaun-of-the-dead-hooks-you-with-visual-callbacks/",
+    "https://en.wikipedia.org/wiki/Callback_(comedy)",
+    "https://support.apple.com/guide/final-cut-pro/add-and-remove-markers-verf3fd3b5c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/connect-clips-ver7a77ef9e/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "title-card",
+   "prefLabel": "Title card",
+   "altLabel": [
+    "on-screen text",
+    "lower third",
+    "caption",
+    "intertitle"
+   ],
+   "definition": "Text shown on screen, either over the picture or on its own.",
+   "scopeNote": "Names people, places or times, or sets a tone, without anyone speaking.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Window > Go To > Titles and Generators (or press Option-Command-1).",
+      "Add a basic title: Choose Edit > Connect Title > Basic Title (or press Control-T).",
+      "Add a lower-third title: Choose Edit > Connect Title > Basic Lower Third (or press Control-Shift-T).",
+      "For a full-screen card, drag the title from the browser to the edit point between the clips; to type, double-click the title text in the viewer."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Intertitle",
+    "https://en.wikipedia.org/wiki/Lower_third",
+    "https://support.apple.com/guide/final-cut-pro/add-titles-ver4e3251c/13.0/mac/27"
+   ],
+   "measurable": "now"
+  },
+  {
+   "id": "color-grade",
+   "prefLabel": "Colour grade",
+   "altLabel": [
+    "grade",
+    "look",
+    "LUT"
+   ],
+   "definition": "The overall treatment of colour and contrast across shots, which gives a film or section its look.",
+   "scopeNote": "Sets mood and era, and makes shots from different cameras belong together.",
+   "broader": [],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clip, open the Color inspector, click the pop-up menu at the top and choose Color Wheels from the Add Correction section.",
+      "Adjust the Global, Shadows, Midtones, and Highlights wheels, then Temperature, Tint, Hue, and Mix at the bottom.",
+      "For a LUT: open the Effects browser, select the Color category on the left, then double-click Custom LUT.",
+      "In the Custom LUT section of the Video inspector, click the LUT pop-up menu and choose \"Choose Custom LUT.\", then set Input and Output."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Color_grading",
+    "https://www.videomaker.com/how-to/editing/color-correction-vs-color-grading-know-the-difference/",
+    "https://support.apple.com/guide/final-cut-pro/use-the-color-wheels-effect-verd5e1fdffd/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/apply-luts-ver24f966423/13.0/mac/27"
+   ],
+   "measurable": "now"
+  }
+ ]
+}
