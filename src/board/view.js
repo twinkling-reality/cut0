@@ -29,18 +29,10 @@ function s(tag, attrs = {}, ...kids) {
   return e;
 }
 
-const SHAPES = [
-  () => s('circle', { cx: 5, cy: 5, r: 4.5 }),
-  () => s('rect', { x: 0.75, y: 0.75, width: 8.5, height: 8.5 }),
-  () => s('path', { d: 'M5 0.5 L9.5 9.25 H0.5 Z' }),
-  () => s('path', { d: 'M5 0.25 L9.75 5 L5 9.75 L0.25 5 Z' }),
-  () => s('circle', { cx: 5, cy: 5, r: 3.75, class: 'open' }),
-  () => s('rect', { x: 1.25, y: 1.25, width: 7.5, height: 7.5, class: 'open' }),
-  () => s('path', { d: 'M5 1.25 L9 8.75 H1 Z', class: 'open' }),
-  () => s('path', { d: 'M5 0.75 L9.25 5 L5 9.25 L0.75 5 Z', class: 'open' }),
-];
-function mark(shape, busy = false) {
-  return s('svg', { class: `mark${busy ? ' busy' : ''}`, viewBox: '0 0 10 10', width: 10, height: 10, 'aria-hidden': 'true' }, (SHAPES[shape] ?? SHAPES[0])());
+const letters = new Intl.Segmenter('en', { granularity: 'grapheme' });
+function mark(by, busy = false) {
+  const two = [...letters.segment(by.monogram)].length > 1;
+  return h('span', { class: `mark${busy ? ' busy' : ''}${two ? ' two' : ''}`, 'aria-hidden': 'true', text: by.monogram });
 }
 const maker = (by) => (by.owner ? 'You' : by.name);
 
@@ -98,7 +90,7 @@ function agents(st, on, working) {
     const now = st.live.running(w.lane)[0];
     const calls = st.live.calls(w.lane);
     return h('div', { class: 'agent' },
-      h('p', { class: 'who' }, mark(w.shape, !!now), h('span', { text: w.name }), now ? h('span', { class: 'quiet', text: now.line }) : null),
+      h('p', { class: 'who' }, mark(w, !!now), h('span', { text: w.name }), now ? h('span', { class: 'quiet', text: now.line }) : null),
       ...calls.map((c) => {
         const words = c.records.map((r) => recordWords(r, st.film));
         if (!words.length) return h('p', { class: 'call', text: c.line });
@@ -112,7 +104,7 @@ function agents(st, on, working) {
 
 function proposals(on, list) {
   return list.map((p) => h('div', { class: 'proposal' },
-    h('p', { class: 'who' }, p.by.owner ? null : mark(p.by.shape), h('span', { text: p.line })),
+    h('p', { class: 'who' }, p.by.owner ? null : mark(p.by), h('span', { text: p.line })),
     h('div', { class: 'buttons' }, button('Accept', `accept:${p.id}`, () => on.answer(p.id, 'accept')), button('Decline', `decline:${p.id}`, () => on.answer(p.id, 'decline')))));
 }
 
@@ -189,7 +181,7 @@ function sceneStage(st, on, size) {
       return h('figure', { class: `take${heard ? ' heard' : ''}`, role: 'option', 'aria-selected': String(heard), tabindex: heard ? 0 : -1, 'data-key': `take:${v.id}`, onclick: () => on.hear(v.id) },
         picture(st.media, `take:${v.id}`, v.url, v.held ? 'held' : v.previewStatus, size.pic, `${maker(v.by)}'s version`),
         h('figcaption', {},
-          h('p', { class: 'who' }, v.by.owner ? null : mark(v.by.shape), h('span', { text: maker(v.by) }), h('span', { class: 'small quiet', text: clock(v.duration) })),
+          h('p', { class: 'who' }, v.by.owner ? null : mark(v.by), h('span', { text: maker(v.by) }), h('span', { class: 'small quiet', text: clock(v.duration) })),
           v.status === 'picked' ? h('p', { class: 'quiet', text: 'Chosen' })
             : choice?.status === 'open' ? button('Choose', `choose:${v.id}`, (ev) => { ev.stopPropagation(); on.choose(v.id); }) : null));
     }));
@@ -226,7 +218,7 @@ function strip(st, on, inner) {
     level === 'scene' && selected && t.moments.length
       ? h('div', { class: 'moments' }, ...t.moments.map((m) => h('span', { class: 'moment', style: { left: `${m.x}px`, width: `${m.w}px` }, text: m.name })))
       : h('div', { class: 'label' },
-        ...n.working.map((w) => mark(w.shape, busy.has(w.lane))),
+        ...n.working.map((w) => mark(w, busy.has(w.lane))),
         h('span', { class: 'name', text: n.name }),
         level === 'film' && shown.length > 1 && t.w >= 96 ? h('span', { class: 'dots', 'aria-hidden': 'true' }, ...shown.map((v) => h('i', { class: v.id === n.playing ? 'on' : '' }))) : null),
     ...t.ticks.map((x) => h('div', { class: 'tick', style: { left: `${x}px` } })));
@@ -246,7 +238,7 @@ function strip(st, on, inner) {
           tabindex: selected || (st.sel.kind !== 'thread' && i === 0) ? 0 : -1, style: { height: `${LANE[level]}px` }, onclick: () => on.selectThread(l.id),
         },
         ...l.segments.map((g) => h('div', { class: 'line', style: { left: `${g.x0}px`, width: `${Math.max(1, g.x1 - g.x0)}px` } })),
-        h('div', { class: 'label' }, ...t.working.map((w) => mark(w.shape, busy.has(w.lane))), h('span', { text: l.name })));
+        h('div', { class: 'label' }, ...t.working.map((w) => mark(w, busy.has(w.lane))), h('span', { text: l.name })));
       }))));
 }
 

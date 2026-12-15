@@ -4,7 +4,6 @@ export const SHOWN = 8;
 const GAP = 2;
 const SECTION_GAP = 12;
 const EDGE = 0.1;
-const SHAPES = 8;
 const MAX_DEPTH = 5; // the film and four levels under it
 const GONE = 'That scene is gone. Read the story again.';
 const SAVING = 'cut0 is still saving the last change there. Try again in a moment.';
@@ -31,14 +30,23 @@ const local = (u) => {
   if (typeof u !== 'string' || !u.startsWith('/') || /[\\\p{Cc}]/u.test(u)) return null;
   try { return new URL(u, HERE).origin === HERE ? u : null; } catch { return null; }
 };
-const shapeOf = (mark) => (Number.isInteger(mark?.shape) && mark.shape >= 0 && mark.shape < SHAPES ? mark.shape : 0);
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+export function monogram(name) {
+  const words = (str(name) ?? '').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const first = (w) => {
+    const g = graphemes.segment(w.replace(/^[^\p{L}\p{N}]+/u, '')).containing(0).segment;
+    const up = g.toUpperCase();
+    return graphemes.segment(up)[Symbol.iterator]().next().value.segment === up ? up : g;
+  };
+  return (words.length > 1 ? [words[0], words.at(-1)] : words).map(first).join('');
+}
 const nameOf = (raw) => str(raw?.name) ?? 'Untitled';
 const names = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 function byOf(b) {
   const o = obj(b) ?? {};
   if (o.owner === true) return { owner: true };
-  return { lane: str(o.lane), role: str(o.role), name: str(o.name) ?? 'An agent', shape: shapeOf(o.mark) };
+  return { lane: str(o.lane), role: str(o.role), name: str(o.name) ?? 'An agent', monogram: monogram(o.name) };
 }
 
 function previewOf(p) {
@@ -163,7 +171,7 @@ export function normalize(read) {
     const target = byId.has(w.scene) ? { kind: 'scene', id: w.scene } : threadById.has(w.thread) ? { kind: 'thread', id: w.thread } : null;
     if (!target) continue;
     const by = byOf(w.by);
-    const entry = { lane, role: by.role ?? null, name: by.name ?? 'An agent', shape: by.shape ?? 0, target, since: str(w.since) };
+    const entry = { lane, role: by.role ?? null, name: by.name ?? 'An agent', monogram: by.monogram ?? '', target, since: str(w.since) };
     working.push(entry);
     workingByLane.set(lane, entry);
     (target.kind === 'scene' ? byId.get(target.id) : threadById.get(target.id)).working.push(entry);

@@ -75,8 +75,8 @@ details.call > .link, details.call > p { display: block; margin: 4px 0 0; }
 .field::placeholder { color: var(--ink-3); }
 
 
-.mark { flex: none; fill: var(--ink); }
-.mark .open { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--ink-2); color: #fff; font-size: 10px; font-weight: 600; line-height: 1; letter-spacing: 0; }
+.mark.two { font-size: 8px; }
 .mark.busy { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: 0.3; } }
 

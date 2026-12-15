@@ -15,8 +15,8 @@ is enrolled).
 | A scene opened in place | Its versions, 2 to 4 side by side on one clock; only the version heard has sound. Under each: who made it, its length, and Choose. A small graph shows the versions, each joined to the one it came from; a mark shows that version side by side. Past eight, the graph keeps the one playing and the newest, and Show All draws the rest. The notes and the agents working on the scene sit under the versions. In the film below, the opened scene takes 40% of the width and its scenes are named. |
 
 Selecting a thread shows its purpose, what it does in each scene it spans, the agents working on it
-and its notes. An agent's mark (a shape, in ink) sits on the scene or thread it works on, and breathes
-while one of its calls is in flight.
+and its notes. An agent's mark (its monogram: the first letters of its name, in a grey circle) sits
+on the scene or thread it works on, and breathes while one of its calls is in flight.
 
 ## What the owner can do
 
