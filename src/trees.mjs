@@ -9,8 +9,13 @@ export function treesOf(store) {
   if (hit && at !== null && hit.at === at && Date.now() < hit.until) return hit.trees;
   const tokens = store.tokens();
   const now = Date.now();
+  // A lane's minter is the one that minted its first token; its newest token holds its budget.
   const minter = new Map();
-  for (const t of tokens) if (!minter.has(t.lane)) minter.set(t.lane, t.by);
+  const newest = new Map();
+  for (const t of tokens) {
+    if (!minter.has(t.lane)) minter.set(t.lane, t.by);
+    newest.set(t.lane, t);
+  }
   // The lanes a lane was minted under, its minter first, up to its head.
   const aboves = new Map();
   function above(lane) {
@@ -26,6 +31,8 @@ export function treesOf(store) {
   const until = tokens.reduce((u, t) => (!t.revoked && t.expires && !expired(t) ? Math.min(u, Date.parse(t.expires)) : u), Infinity);
   const trees = {
     headOf,
+    // The budget a lane's newest token holds, or null for a lane with no token (a connector's).
+    budgetOf: (lane) => newest.get(lane)?.budget ?? null,
     // The lanes minted under a lane, and under those in turn, live or revoked.
     under: (lane) => [...minter.keys()].filter((l) => above(l).includes(lane)),
     // The live lanes of a tree, its head left out.

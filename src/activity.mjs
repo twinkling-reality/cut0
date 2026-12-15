@@ -119,6 +119,8 @@ export function createActivity(db, store) {
   // Whatever else is running now, by lane: each source a function that lists its calls in flight.
   const runningSources = new Set();
   const watchers = new Set();
+  // Calls refused for the budget, by lane, since cut0 started: counted, never kept as rows.
+  const over = new Map();
   const notify = () => { for (const fn of watchers) { try { fn(); } catch { /* a watcher that fails misses this one */ } } };
 
   // The other side of a linked call, in short: who made it and how it went there.
@@ -194,6 +196,14 @@ export function createActivity(db, store) {
         throw e;
       }
     },
+    // A call of a lane refused for its budget: counted, not kept.
+    overBudget(lane, now = Date.now()) {
+      const o = over.get(lane) ?? { calls: 0, last: null };
+      o.calls++;
+      o.last = new Date(now).toISOString();
+      over.set(lane, o);
+    },
+
     // Whether an external call with this key is kept.
     hasExternal(key) { return !!hasKey.get(key); },
 
@@ -264,7 +274,6 @@ export function createActivity(db, store) {
     },
 
     // Each lane: its name, scopes and budget (from its live token), the model it declared last
-    // (in a call, or when its token was minted), its client, and its counts.
     profiles() {
       const tokens = store.tokens();
       const lanes = new Set([...tokens.map((t) => t.lane), ...db.prepare('SELECT DISTINCT lane FROM calls WHERE lane IS NOT NULL').all().map((r) => r.lane)]);
@@ -284,6 +293,7 @@ export function createActivity(db, store) {
         tokens: { live: live.length, revoked: own.length - live.length, minted: own[0]?.time ?? null },
         model: declared?.model ?? null, model_declared: declared?.time ?? null, client: json(client?.client ?? null),
         calls: n.calls, refused: n.refused, records_created: made, first_call: n.first, last_call: n.last,
+        over_budget: { ...(over.get(lane) ?? { calls: 0, last: null }) },
       };
     },
 

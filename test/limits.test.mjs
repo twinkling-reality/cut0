@@ -163,6 +163,24 @@ test('a minted budget is at most the minter\'s own, a lane other than the lead h
   assert.throws(() => d.store.joinRole({ role: '\u0399ead', lane: 'claude-code:abcd1234', source: 'claude-code' }), (e) => e.status === 403);
 });
 
+test('a minting tree shares its head\'s calls a minute: lanes minted under it make no more calls than the head may', async () => {
+  const head = (await mintAs(d.leadToken, { lane: 'pacer', scopes: ['tokens', 'read'], budget: { calls_per_minute: 30 } })).json.token;
+  const subs = [];
+  for (let i = 0; i < 3; i++) subs.push((await mintAs(head, { lane: `pacer-${i}`, scopes: ['read'] })).json.token);
+  const statuses = {};
+  let refused = null;
+  for (let n = 0; n < 20; n++) {
+    for (const token of [head, ...subs]) {
+      const r = await tool(d, token, 'find', { text: 'x' });
+      statuses[r.status] = (statuses[r.status] ?? 0) + 1;
+      if (r.status === 429) refused ??= r;
+    }
+  }
+  assert.deepEqual(statuses, { 200: 27, 429: 53 }, 'the head and each lane under it count against the head\'s 30, with the mints');
+  assert.match(refused.json.problems[0].fix, /the lanes minted from pacer, and pacer, made 30 calls in the last minute; pacer's budget is 30/);
+  assert.equal((await tool(d, d.leadToken, 'find', { text: 'x' })).status, 200, 'another tree is not held to it');
+});
+
 test('a board_post refusal is one answer for every file it cannot use, and names none', async () => {
   // Inside the served folder: a file that is no media, reached by a link and through a linked folder.
   fs.writeFileSync(path.join(footage, 'private', 'Jane Doe medical.mp4'), crypto.randomBytes(4096));
@@ -191,4 +209,25 @@ test('text an agent sends is blanked and echoed in time linear in its length: a 
   const r = await tool(d, d.leadToken, 'preview', { id: long });
   assert.equal(r.status, 404, r.text.slice(0, 200));
   assert.ok(r.text.length < 2000, `the refusal echoes only the start of the id: ${r.text.length}`);
+});
+
+test('a call over the budget is refused before anything of it is kept: counted, never a row', async () => {
+  const rows = (lane) => d.store.db.prepare('SELECT count(*) AS n FROM calls WHERE lane = ?').get(lane).n;
+  const big = 'x'.repeat(60000);
+  const zero = (await mintAs(d.leadToken, { lane: 'zero', scopes: [], budget: { calls_per_minute: 0 } })).json.token;
+  const one = (await mintAs(d.leadToken, { lane: 'one', scopes: ['read'], budget: { calls_per_minute: 1 } })).json.token;
+  const statuses = {};
+  for (let i = 0; i < 40; i++) {
+    for (const [token, name] of [[zero, 'constructor'], [zero, 'find'], [one, 'find']]) {
+      const r = await tool(d, token, name, { text: big });
+      statuses[r.status] = (statuses[r.status] ?? 0) + 1;
+    }
+  }
+  assert.deepEqual(statuses, { 200: 1, 429: 119 });
+  assert.equal(rows('zero'), 0);
+  assert.equal(rows('one'), 1, 'only the call inside the budget is kept');
+  const p = d.store.activity.profile('one');
+  assert.equal(p.over_budget.calls, 39);
+  assert.ok(Date.parse(p.over_budget.last) > 0);
+  assert.deepEqual(d.store.activity.profile('zero').over_budget.calls, 80);
 });

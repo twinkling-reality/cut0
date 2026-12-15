@@ -102,13 +102,28 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   function need(ctx, scope) {
     if (!ctx?.lane) throw new Refusal({ field: 'token', fix: 'send your lane token: Authorization: Bearer <token>. The lead mints one per lane with `cut0 token mint --lane <name>`.' }, 401);
     if (!ctx.scopes.includes(scope)) throw new Refusal({ field: 'token', fix: `your token for ${ctx.lane} does not have the "${scope}" scope.` }, 403);
-    const b = budgetOf(ctx.budget);
+    return budgetOf(ctx.budget);
+  }
+  const treeCalls = new Map();
+  function admit(ctx) {
+    if (!ctx?.lane) return;
     const now = Date.now();
+    const trees = treesOf(store);
+    const head = trees.headOf(ctx.lane);
+    const own = budgetOf(ctx.budget).calls_per_minute;
+    const shared = head === ctx.lane ? own : budgetOf(trees.budgetOf(head) ?? {}).calls_per_minute;
     const recent = (calls.get(ctx.lane) ?? []).filter((t) => now - t < 60000);
-    if (recent.length >= b.calls_per_minute) throw new Refusal({ field: 'budget', fix: `${ctx.lane} made ${recent.length} calls in the last minute; the budget is ${b.calls_per_minute}. Wait a minute.` }, 429);
-    recent.push(now);
+    const tree = (treeCalls.get(head) ?? []).filter((t) => now - t < 60000);
     calls.set(ctx.lane, recent);
-    return b;
+    treeCalls.set(head, tree);
+    const fix = recent.length >= own ? `${ctx.lane} made ${recent.length} calls in the last minute; the budget is ${own}. Wait a minute.`
+      : tree.length >= shared ? `the lanes minted from ${head}, and ${head}, made ${tree.length} calls in the last minute; ${head}'s budget is ${shared}. Wait a minute.` : null;
+    if (fix) {
+      store.activity.overBudget(ctx.lane, now);
+      throw new Refusal({ field: 'budget', fix }, 429);
+    }
+    recent.push(now);
+    tree.push(now);
   }
   // A body that names a lane must name the token's own.
   function sameLane(ctx, body) {
@@ -173,6 +188,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   // Run one call and add it to the activity log (see activity.mjs): the events it writes, its
   // result or refusal, and how long it took. Works for calls that return a value or a promise.
   function track(ctx, tool, args, fn) {
+    admit(ctx);
     const t0 = performance.now();
     const time = new Date().toISOString();
     const events = [];

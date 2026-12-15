@@ -9,6 +9,11 @@ Every door and MCP call is one row: the lane, the tool, the arguments (paths, to
 records blanked), a summary of the result, any refusal, the records it wrote or changed, its
 duration and its time.
 
+A call counts against its lane's calls a minute, and against its minting tree's (see
+[Connect an agent](../how-to/connect-an-agent.md#set-a-budget)), before anything of it is kept,
+refused or not. A call over either budget is refused (429) and is not a row: the lane profile counts
+such calls (`over_budget`, since cut0 started, with the time of the last one).
+
 The owner reads it on the board by lane, time or record; a "now" view shows each lane's last call
 and checkpoint and the calls in flight; lane profiles show scopes, budget and the model a lane
 declared at `lane_resume` or when its token was minted.

@@ -43,7 +43,8 @@ The JSON API takes a budget with the mint (`POST /api/tokens` with the lead's to
 
 The defaults are 600 calls a minute, 120 posts an hour and 20,000 claims an hour. Each count is at
 most the minter's own: a larger one, or one not given, becomes the minter's. A count that is not a
-whole number, such as `"none"`, counts as 0. A lane past its budget gets 429.
+whole number, such as `"none"`, counts as 0. A lane past its budget gets 429. The lanes of a tree
+also share its head's calls a minute.
 
 ## Revoke a token
 
