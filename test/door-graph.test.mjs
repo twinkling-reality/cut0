@@ -93,6 +93,46 @@ test('the owner rules through begin and finish; the lane that asked reads the ru
   assert.equal(d.store.getConcept('slow-open').used_by[0].by, 'owner');
 });
 
+test('a ruling on versions reaches every lane that made one: of the versions compared, or of a decision\'s options', async () => {
+  const third = await mint(d, 'lane-third');
+  const branch = async (token, label, at) => ok(await tool(d, token, 'propose', { project: 'demo', branches: [{ part: 'Credits', label, rationale: `why ${label}`, ranges: [{ asset: tone, in: at, out: at + 1 }] }] })).records.branches[0];
+  const plain = await branch(lane, 'Credits, plain', 0);
+  const rolling = await branch(other, 'Credits, rolling', 1);
+  const after = (token) => async (since) => ok(await tool(d, token, 'board_inbox', { after: since })).items.filter((i) => i.type === 'precedent');
+  const [mine, theirs, none] = [after(lane), after(other), after(third)];
+  const since = Math.max(...(await mine(0)).map((i) => i.event), 0);
+  const r = await ownerPost(d, 'precedent', { project: 'demo', kind: 'pick', branches: [plain, rolling], pick: rolling, text: 'the rolling one' });
+  assert.equal(r.status, 201, r.text);
+  for (const box of [mine, theirs]) {
+    const [item] = await box(since);
+    assert.deepEqual([item.branches, item.pick, item.author], [[plain, rolling], rolling, 'owner']);
+  }
+  assert.deepEqual(await none(0), [], 'not a lane that made none of them');
+  // Its reversal reaches the same lanes.
+  const back = await ownerPost(d, 'precedent', { project: 'demo', kind: 'reversal', supersedes: [r.json.ref], text: 'let me look again' });
+  assert.equal(back.status, 201, back.text);
+  for (const box of [mine, theirs]) assert.deepEqual((await box(since)).map((i) => i.precedent), [r.json.ref, back.json.ref]);
+  assert.deepEqual(await none(0), []);
+  // The lane's versions are found by an index, once a read.
+  assert.ok(d.store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'branches'").all().some((i) => i.name === 'branches_author'));
+  // A decision one lane asks, with an option another lane's branch answers: both hear the ruling.
+  const dec = ok(await tool(d, third, 'propose', {
+    project: 'demo', decisions: [{ choice: 'credits.look', part: 'Credits', question: 'Which credits?', options: [{ id: 'A', label: 'plain', branch: plain }, { id: 'B', label: 'white on black' }] }],
+  })).records.decisions[0];
+  const before = Math.max(...(await theirs(0)).map((i) => i.event));
+  assert.equal((await ownerPost(d, 'precedent', { project: 'demo', kind: 'pick', decision: dec, pick: 'B' })).status, 201);
+  assert.deepEqual([(await none(0)).length, (await mine(since)).at(-1).decision], [1, dec]);
+  assert.deepEqual(await theirs(before), [], 'not the lane whose version was not among the options');
+  // A branch that answers an option by naming it: its lane hears the ruling too.
+  const asked = ok(await tool(d, third, 'propose', {
+    project: 'demo', decisions: [{ choice: 'credits.speed', part: 'Credits', question: 'How fast?', options: [{ id: 'A', label: 'slow' }, { id: 'B', label: 'fast' }] }],
+  })).records.decisions[0];
+  ok(await tool(d, other, 'propose', { project: 'demo', branches: [{ part: 'Credits', label: 'fast', rationale: 'why fast', ranges: [{ asset: tone, in: 2, out: 3 }], option: { decision: asked, option: 'B' } }] }));
+  const ready = Math.max(...(await theirs(0)).map((i) => i.event));
+  assert.equal((await ownerPost(d, 'precedent', { project: 'demo', kind: 'pick', decision: asked, pick: 'A' })).status, 201);
+  assert.deepEqual((await theirs(ready)).map((i) => [i.decision, i.pick]), [[asked, 'A']]);
+});
+
 test('a no keeps its scope: the lead relays a no to one item and a kind-wide no; neither is widened', async () => {
   const lead = d.leadToken;
   const one = ok(await tool(d, lead, 'relay', { project: 'demo', precedent: { kind: 'rejection', part: 'Ending', topics: ['song'], question: 'Ending song?', rejected: [{ option: 'the karaoke one' }], scope: 'item', text: 'not that one', words_kind: 'verbatim' } }));

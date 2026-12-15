@@ -25,7 +25,8 @@ verbatim or paraphrase, quoted by text and file (never by line number), and a st
 open, superseded or reversed. A no keeps its scope: one item, a kind of item, or a standing rule.
 It is never widened without the owner. A pick or a no is on a decision's options, or on versions
 of one part (`branches`) the owner compared without a decision; a newer ruling on the same decision,
-or on that part's versions, supersedes the older. Rulings reach the lane that asked in its inbox.
+or on that part's versions, supersedes the older. A ruling reaches, in their inboxes, the lane that
+asked the decision and every lane that made a version among those compared.
 
 When a precedent quotes a note in a folder named with `--notes`, cut0 finds the quote's current
 line there when it shows the precedent.

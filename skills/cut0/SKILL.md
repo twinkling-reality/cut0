@@ -72,7 +72,8 @@ that stays the same on every retry, so a retry never posts twice. To post a new 
 key and `supersedes`. Give the owner the `url` from the reply. Name the `part` and `topics`, and
 the standing precedents come back with the reply.
 
-Read the answers with `board_inbox` and pass its `next` back as `after`. Save where you are with
+Read the answers with `board_inbox` and pass its `next` back as `after`. The owner's pick among
+versions reaches every lane that made one of them. Save where you are with
 `lane_checkpoint` and that cursor. A relayed answer stays open until the owner confirms it.
 
 ## Privacy

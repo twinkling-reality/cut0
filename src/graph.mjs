@@ -59,6 +59,7 @@ CREATE INDEX IF NOT EXISTS precedents_part ON precedents (project, part, event);
 CREATE VIRTUAL TABLE IF NOT EXISTS precedent_search USING fts5(words, question, options, pick, rejected, context, part, topics, tokenize = 'porter unicode61');
 CREATE TABLE IF NOT EXISTS branches (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   part TEXT NOT NULL, label TEXT NOT NULL, parent TEXT, class TEXT NOT NULL, src TEXT, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS branches_author ON branches (author);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
   digest TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS concept_links (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT, author TEXT NOT NULL,

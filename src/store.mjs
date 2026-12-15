@@ -1145,17 +1145,22 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
     // The owner's answers and comments on a lane's posts, and the owner's verdicts on its claims, after a cursor.
     inbox(lane, after = 0, limit = 100) {
-      const rows = db.prepare(`SELECT e.* FROM events e WHERE e.id > ? AND (
+      const rows = db.prepare(`WITH mine AS (SELECT id, json_extract(data, '$.option.decision') AS answers FROM branches WHERE author = ?),
+        asked AS (SELECT id FROM decisions WHERE author = ? UNION SELECT answers FROM mine WHERE answers IS NOT NULL
+          UNION SELECT o.decision FROM options o WHERE json_extract(o.data, '$.branch') IN (SELECT id FROM mine)),
+        ruled AS (SELECT p.id FROM precedents p WHERE p.decision IN (SELECT id FROM asked)
+          OR EXISTS (SELECT 1 FROM json_each(p.data, '$.branches') j WHERE j.value IN (SELECT id FROM mine)))
+        SELECT e.* FROM events e WHERE e.id > ? AND (
           (e.kind IN ('answer', 'comment') AND e.actor IN (${OWNER_VOICES.map(() => '?').join(', ')}) AND e.ref IN (SELECT id FROM posts WHERE lane = ?))
           OR (e.kind = 'verdict' AND e.ref IN (SELECT id FROM claims WHERE author = ?))
-          OR (e.kind = 'precedent' AND json_extract(e.payload, '$.decision') IN (SELECT id FROM decisions WHERE author = ?))
+          OR (e.kind = 'precedent' AND (e.ref IN (SELECT id FROM ruled)
+            OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.supersedes') s WHERE s.value IN (SELECT id FROM ruled))))
           OR (e.kind = 'lift' AND json_extract(e.payload, '$.proposal') IN (SELECT id FROM level_records WHERE kind = 'lift_proposal' AND author = ?)))
-        ORDER BY e.id LIMIT ?`).all(after, ...OWNER_VOICES, lane, lane, lane, lane, limit + 1);
+        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, limit + 1);
       const more = rows.length > limit;
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
         if (r.kind === 'precedent') {
-          // The owner's ruling on a decision this lane asked: the precedent's id, kind, pick and words.
           return { event: id, type: 'precedent', project: r.project, precedent: r.ref, class: r.class, ...v };
         }
         if (r.kind === 'lift') {
