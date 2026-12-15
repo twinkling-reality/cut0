@@ -163,6 +163,9 @@ function compareItem(steps, a, b, ctx) {
     steps.push({ ...base, step: 'volume.changed', action: 'c2pa.edited', from: v(a.volume), to: v(b.volume), unit: 'dB from linear gain (Final Cut display not verified)' });
   }
   if (!same(a.audioFades ?? null, b.audioFades ?? null)) steps.push({ ...base, step: 'audio.fadeChanged', action: 'c2pa.edited', from: a.audioFades ?? null, to: b.audioFades ?? null, unit: 'seconds' });
+  // a split edit made, changed or undone: how far the sound starts before and runs on after the picture
+  const split = (x) => (x.audio ? { lead: x.audio.lead, trail: x.audio.trail } : null);
+  if (!same(split(a), split(b))) steps.push({ ...base, step: 'audio.splitChanged', action: 'c2pa.trimmed', from: split(a), to: split(b), unit: 'seconds the sound starts before (lead) and runs on after (trail) the picture' });
   // effects, matched by the effect object's id; on a replaced clip the effect objects are new, so
   // they are matched by effect and order instead
   const ekey = (list) => { const seen = new Map(); return (e) => { const k = `${e.id}#${seen.get(e.id) || 0}`; seen.set(e.id, (seen.get(e.id) || 0) + 1); return ctx.replacement || !e.key ? k : e.key; }; };

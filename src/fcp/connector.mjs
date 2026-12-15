@@ -211,6 +211,22 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
           }
         }
       }
+      // A split edit: the clip's sound plays over its own range of the film, from its own source range.
+      let audio = null;
+      const [aAt, aDur, aSrc] = [ratQ(it.audio?.startR), ratQ(it.audio?.durationR), ratQ(it.audio?.sourceStartR)];
+      if (it.kind === 'clip' && aAt && aDur && aSrc) {
+        const aSources = [];
+        const aFiles = [];
+        for (const uid of it.assetUIDs || []) {
+          const m = media.get(uid);
+          if (!m || m.type === 'image') continue;
+          const tin = aSrc.sub(m.start);
+          if (tin.cmp(seconds(0)) < 0) continue;
+          aSources.push(`cut0://range/${m.id}/${tin}-${tin.add(aDur)}`);
+          if (m.file) aFiles.push(`cut0://range/${m.file}/${tin}-${tin.add(aDur)}`);
+        }
+        audio = { in: aAt.toString(), out: aAt.add(aDur).toString(), lead_s: it.audio.lead ?? null, trail_s: it.audio.trail ?? null, parts: it.audio.parts ?? null, sources: aSources, ...(aFiles.length ? { files: aFiles } : {}) };
+      }
       const base = { item: it.id, tc: it.tc ?? null };
       // On the file: where this range of it sits in the film.
       for (const u of uses) {
@@ -220,7 +236,7 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
         name: 'fcp.placement', about,
         value: { ...base, kind: it.kind, lane: it.lane ?? 0, connected_to: parent, sources, ...(fileRefs.length ? { files: fileRefs } : {}), roles: it.roles ?? [], enabled: it.enabled ?? true,
           ...(it.ref ? { ref: it.ref, ref_kind: it.refKind ?? null } : {}), ...(it.retimed ? { retimed: true } : {}),
-          ...(it.rateConform ? { rate_conform: it.rateConform } : {}), ...(it.components ? { components: it.components } : {}) },
+          ...(it.rateConform ? { rate_conform: it.rateConform } : {}), ...(it.components ? { components: it.components } : {}), ...(audio ? { audio } : {}) },
       });
       if (it.kind === 'title' || it.kind === 'generator') {
         items.push({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });

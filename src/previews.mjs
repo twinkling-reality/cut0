@@ -1,0 +1,558 @@
+// Previews: short MP4 clips the owner watches on the board, made with ffmpeg on demand from the
+// files cut0 serves (the proxies, or a source a browser plays as it is), cached by what they show.
+//
+// Three recipes, each one or two windows of a version (see preview-plan.mjs):
+//   range    a range of an asset, of a Final Cut sequence as one read of the library places it,
+//            or of an export
+//   change   before, then a short black gap, then after: two windows of a sequence around one
+//            change (an observed step between two reads, or two windows given)
+//   pair     two windows side by side, the sound of one side (or none)
+//
+// A request is checked and pinned (the newest read of a sequence is named by its run) into a spec;
+// the preview's id is a hash of the spec. Each time the preview is asked for, the spec is planned
+// again with the owner's holds as they are now, and the plan's hash names the file in the cache,
+// so a hold added later is never served from an older file. Every preview says what it does not
+// show. Agents get the id, the parts and those lines, never a URL, a frame or a sound: the clip is
+// served only on the owner's origin, with the owner session or a URL signed with it that expires.
+// Each file is kept under a size cap; the least recently watched files are evicted past the cache cap.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { ASSET_ID, mergeHolds, round6 } from './records.mjs';
+import { seconds } from './time.mjs';
+import { ffmpeg, withQos, inside, sendJson, serveFile } from './media.mjs';
+import {
+  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, assetVersion, exportVersion, sequenceVersion, cutWindow, windowOf, changeWindows, secondsText,
+} from './preview-plan.mjs';
+import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
+
+export const RECIPES = ['range', 'change', 'pair'];
+export const PREVIEW_ID = /^v[0-9a-f]{16}$/;
+const MIB = 1024 * 1024;
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), or {"export", "in", "out"}.';
+
+// The tool as MCP lists it.
+const sideSchema = {
+  description: `What to show: ${SIDE_HELP} Times are seconds, as numbers or exactly ("1001/500").`,
+  anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, export: { type: 'string' }, run: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } } }],
+};
+export const PREVIEW_TOOL = {
+  name: 'preview', title: 'Make a short clip for the owner',
+  description: 'Make a short MP4 the owner watches on the board, from the proxies on this Mac. recipe "range": one range (of an asset, of a Final Cut sequence as a read of the library places it, or of an export) in of. '
+    + 'recipe "change": before, then after, of a timeline change: step (an observed step id from the Final Cut connector) or before and after. recipe "pair": two ranges side by side (left and right, or step), with the sound of one side. '
+    + `A range is at most ${MAX_RANGE_S} s, each side of a change or pair at most ${MAX_SIDE_S} s. Returns the preview's id, its parts, and not_shown: what it does not show (effects, titles, transitions, speed changes, held media and the like). `
+    + `For teaching, set loop: a short clip (${LOOP_MIN_S} to ${LOOP_MAX_S} s) that repeats cleanly; for a choice between two techniques, give labels. `
+    + 'You never get the clip, a frame, the sound or a URL: show it to the owner in a board_post with media [{"preview": "<id>", "label": "A"}]. The same request gives the same id. With id alone, returns that preview\'s status.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      project: { type: 'string' }, recipe: { type: 'string', enum: RECIPES }, of: sideSchema, step: { type: 'string', description: 'an observed step id, e.g. "s12"' },
+      before: sideSchema, after: sideSchema, left: sideSchema, right: sideSchema,
+      sound: { type: 'string', enum: ['left', 'right', 'none'], description: 'pair: whose sound plays (left by default)' },
+      loop: { type: 'boolean', description: `a teaching clip the board repeats: the whole clip plays in ${LOOP_MIN_S} to ${LOOP_MAX_S} s, and starts and ends on a cut (no fade) so it loops cleanly` },
+      fade: { type: 'boolean', description: 'fade in from and out to black and silence at the two ends (off by default)' },
+      labels: {
+        type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2,
+        description: 'change or pair: an A and B choice, the technique each side shows, e.g. ["J cut", "straight cut"]. With change, A plays and then B (both heard); with pair, side by side.',
+      },
+      id: { type: 'string', description: 'a preview id, to read its status' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+};
+
+const numRun = (r) => Number(String(r).slice(1));
+
+export function createPreviews({
+  store, dataDir, log = () => {}, secret, roots = () => [], capBytes = 32 * MIB, cacheBytes = 1024 * MIB, keepRecords = 2000,
+  loadLimit = Math.min(20, os.availableParallelism()), ttlSeconds = 3600, retryMs = 5 * 60 * 1000, pollMs = 2000,
+} = {}) {
+  const dir = path.join(dataDir, 'previews');
+  const filesDir = path.join(dir, 'files');
+  fs.mkdirSync(filesDir, { recursive: true, mode: 0o700 });
+  for (const f of fs.readdirSync(filesDir)) if (f.includes('.part-')) fs.rmSync(path.join(filesDir, f), { force: true });
+  const fileOf = (key) => path.join(filesDir, `${key}.mp4`);
+  const records = new Map();
+  const plans = new Map();
+  const failures = new Map();
+  const touched = new Map();
+  const queue = [];
+  const waiters = [];
+  let running = null;
+  let stopping = false;
+  let abort = null;
+  const state = { renders: 0, waiting: null, encoder: null };
+
+  // ---------- records: one small file per preview id ----------
+
+  const recFile = (id) => path.join(dir, `${id}.json`);
+  function load(id) {
+    if (records.has(id)) return records.get(id);
+    try {
+      const rec = JSON.parse(fs.readFileSync(recFile(id), 'utf8'));
+      records.set(id, rec);
+      return rec;
+    } catch { return null; }
+  }
+  function save(rec) {
+    const tmp = `${recFile(rec.id)}.part-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 });
+    fs.renameSync(tmp, recFile(rec.id));
+    records.set(rec.id, rec);
+  }
+
+  // ---------- the files cut0 serves for a content id ----------
+
+  const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+  // The served folders, resolved at most once a second.
+  let served = { at: 0, roots: [] };
+  const servedRoots = () => {
+    if (Date.now() - served.at > 1000) served = { at: Date.now(), roots: roots().map((r) => real(r) ?? r) };
+    return served.roots;
+  };
+  function fileFor(id) {
+    const a = ASSET_ID.test(String(id)) ? store.getAsset(id) : null;
+    if (!a || a.type === 'sequence') return null;
+    const within = servedRoots();
+    const ok = (p) => typeof p === 'string' && p.startsWith('/') && isFile(p) && inside(real(p) ?? '', within);
+    const m = a.media ?? {};
+    // A proxy holds one sound stream; a source played as it is, the one probed at ingest.
+    if (m.status === 'ready' && ok(m.serve)) return { path: m.serve, sound: m.proxy || m.remux ? 0 : (a.sound?.stream ?? 0) };
+    const src = store.assetPaths(id).map((p) => p.path).find(ok);
+    return src ? { path: src, sound: a.sound?.stream ?? 0 } : null;
+  }
+  const playable = (id) => fileFor(id) !== null;
+  // The owner's hold on a file now: on its content id and on every path recorded with it.
+  const holdOf = (id) => {
+    let h = store.holdOf(id, null);
+    for (const p of store.assetPaths(id)) h = mergeHolds(h, store.holdOf(id, p.path));
+    return h;
+  };
+
+  // ---------- versions and their windows ----------
+
+  const runsOf = (project, sequence) => store.db.prepare("SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence'")
+    .all(project, sequence).map((r) => r.run).sort((a, b) => numRun(a) - numRun(b));
+  function versionOf(project, side) {
+    if (side.kind === 'export') return exportVersion(store, store.getExport(side.export), { playable });
+    if (side.kind === 'sequence') return sequenceVersion(store, project, side.asset, side.run, { playable });
+    return assetVersion(store.getAsset(side.asset), { playable });
+  }
+
+  // One side of a request, checked and pinned: { kind, asset | export, run?, in, out }.
+  function sideOf(project, input, field, max) {
+    let o = input;
+    if (typeof o === 'string') {
+      const m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(o);
+      if (!m) throw new Refusal({ field, fix: `${field} is ${SIDE_HELP}` });
+      o = { asset: m[1], in: m[2].replace(/s$/, ''), out: m[3].replace(/s$/, '') };
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Refusal({ field, fix: `${field} is ${SIDE_HELP}` });
+    let side;
+    let version;
+    if (o.export !== undefined) {
+      const x = typeof o.export === 'string' && /^x\d+$/.test(o.export) ? store.getExport(o.export) : null;
+      if (!x || x.project !== project) throw new Refusal({ field: `${field}.export`, fix: `${JSON.stringify(o.export)} is not an export of project ${project}.` }, 404);
+      side = { kind: 'export', export: x.id };
+      version = versionOf(project, side);
+      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: Math.min(max, version.length.toNumber()) };
+    } else {
+      const a = typeof o.asset === 'string' && ASSET_ID.test(o.asset) && store.inProject(project, o.asset) ? store.getAsset(o.asset) : null;
+      if (!a) throw new Refusal({ field: `${field}.asset`, fix: `asset ${JSON.stringify(o.asset)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
+      if (a.type === 'image') throw new Refusal({ field: `${field}.asset`, fix: `${a.id} is a still: it has no range. Show it as part of a sequence or an export.` });
+      if (a.type === 'sequence') {
+        const runs = runsOf(project, a.id);
+        if (!runs.length) throw new Refusal({ field: `${field}.asset`, fix: `no read of a Final Cut library places sequence ${a.id} yet.` }, 404);
+        if (o.run !== undefined && !runs.includes(o.run)) throw new Refusal({ field: `${field}.run`, fix: `run ${JSON.stringify(o.run)} is not a read of sequence ${a.id}; its reads are ${runs.join(', ')}.` });
+        side = { kind: 'sequence', asset: a.id, run: o.run ?? runs[runs.length - 1] };
+      } else {
+        if (o.run !== undefined) throw new Refusal({ field: `${field}.run`, fix: 'run applies to a sequence only.' });
+        side = { kind: 'asset', asset: a.id };
+      }
+      version = versionOf(project, side);
+    }
+    if (!version) throw new Refusal({ field, fix: 'that version of the sequence has no placements to show.' }, 404);
+    const [t0, t1] = windowOf(version, o.in, o.out, { field, max });
+    return { ...side, in: t0.toString(), out: t1.toString() };
+  }
+
+  // The two sides of a change from an observed step: the read before the step's run, and its run.
+  function stepSides(project, stepId, around = {}) {
+    const s = typeof stepId === 'string' && /^s\d+$/.test(stepId) ? store.getStep(stepId) : null;
+    if (!s || s.project !== project) throw new Refusal({ field: 'step', fix: `${JSON.stringify(stepId)} is not a step of project ${project}.` }, 404);
+    const sequence = s.about?.asset;
+    const after = s.observed?.run;
+    const item = s.detail?.id;
+    if (!sequence || !after || typeof item !== 'string') throw new Refusal({ field: 'step', fix: `${s.id} is not a change to one item on a timeline seen between two reads of a library; give before and after ranges instead.` });
+    const runs = runsOf(project, sequence);
+    const before = runs.filter((r) => numRun(r) < numRun(after)).pop();
+    if (!before || !runs.includes(after)) throw new Refusal({ field: 'step', fix: `there is no read of sequence ${sequence} before ${after} to compare with.` }, 404);
+    const vb = sequenceVersion(store, project, sequence, before, { playable });
+    const va = sequenceVersion(store, project, sequence, after, { playable });
+    const w = changeWindows(vb, va, item, { at: s.about?.in ?? null, ...around });
+    const pin = (run, [t0, t1]) => ({ kind: 'sequence', asset: sequence, run, in: t0.toString(), out: t1.toString() });
+    return { sides: [pin(before, w.before), pin(after, w.after)], step: s.id, change: String(s.change ?? s.do ?? '').slice(0, 80) };
+  }
+
+  function specOf(a) {
+    checkProjectId(a.project, 'project');
+    store.needProject(a.project);
+    const project = a.project;
+    if (!RECIPES.includes(a.recipe)) throw new Refusal({ field: 'recipe', fix: `recipe is one of ${RECIPES.join(', ')}.` });
+    const extra = Object.keys(a).filter((k) => !['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'sound', 'loop', 'fade', 'labels', 'id'].includes(k));
+    if (extra.length) throw new Refusal({ field: extra[0], fix: `${extra[0]} is not an option of preview.` });
+    for (const k of ['loop', 'fade']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
+    const loop = a.loop === true;
+    // Options only when set, so a request without them keeps its id.
+    const opts = { ...(loop ? { loop: true } : {}), ...(a.fade === true ? { fade: true } : {}) };
+    // A teaching clip plays in LOOP_MIN_S to LOOP_MAX_S; a change in it is two sides and the gap.
+    const sideMax = loop ? (a.recipe === 'change' ? (LOOP_MAX_S - 0.5) / 2 : LOOP_MAX_S) : MAX_SIDE_S;
+    if (a.recipe === 'range') {
+      if (a.labels !== undefined) throw new Refusal({ field: 'labels', fix: 'labels name the two sides of a change or a pair.' });
+      if (a.of === undefined) throw new Refusal({ field: 'of', fix: `of is ${SIDE_HELP}` });
+      const spec = { v: PLAN_VERSION, project, recipe: 'range', sides: [sideOf(project, a.of, 'of', loop ? LOOP_MAX_S : MAX_RANGE_S)], ...opts };
+      return loopChecked(spec);
+    }
+    let labels = null;
+    if (a.labels !== undefined) {
+      const ok = Array.isArray(a.labels) && a.labels.length === 2 && a.labels.every((l) => typeof l === 'string' && /^[\p{L}\p{N} .,'&+/()-]{1,40}$/u.test(l.trim()) && l.trim());
+      if (!ok) throw new Refusal({ field: 'labels', fix: 'labels is two short technique names, 1 to 40 letters, digits, spaces or simple punctuation each, e.g. ["J cut", "straight cut"].' });
+      labels = a.labels.map((l) => l.trim());
+    }
+    const names = a.recipe === 'change' ? ['before', 'after'] : a.left !== undefined || a.right !== undefined ? ['left', 'right'] : ['before', 'after'];
+    let sides;
+    let step = null;
+    let change = null;
+    if (a.step !== undefined) {
+      if (names.some((n) => a[n] !== undefined)) throw new Refusal({ field: 'step', fix: `give step, or ${names.join(' and ')}, not both.` });
+      ({ sides, step, change } = stepSides(project, a.step, loop ? { pad: LOOP_PAD_S, max: sideMax } : {}));
+    } else {
+      for (const n of names) if (a[n] === undefined) throw new Refusal({ field: n, fix: `add ${n}: ${SIDE_HELP} Or give step, an observed step id.` });
+      sides = names.map((n) => sideOf(project, a[n], n, sideMax));
+    }
+    const more = { ...opts, ...(labels ? { labels } : {}) };
+    if (a.recipe === 'change') return loopChecked({ v: PLAN_VERSION, project, recipe: 'change', sides, step, change, ...more });
+    if (a.sound !== undefined && !['left', 'right', 'none'].includes(a.sound)) throw new Refusal({ field: 'sound', fix: 'sound is "left", "right" or "none".' });
+    return loopChecked({ v: PLAN_VERSION, project, recipe: 'pair', sides, sound: a.sound ?? 'left', step, change, ...more });
+  }
+  // A teaching clip plays for at least LOOP_MIN_S before it repeats.
+  function loopChecked(spec) {
+    if (!spec.loop) return spec;
+    const len = spec.sides.map((s) => seconds(s.out).sub(seconds(s.in)).toNumber());
+    const total = spec.recipe === 'pair' ? Math.max(...len) : len.reduce((x, y) => x + y, 0) + (spec.recipe === 'change' ? 0.5 : 0);
+    if (total < LOOP_MIN_S - 1e-6) {
+      throw new Refusal({ field: 'loop', fix: `a teaching clip plays for ${LOOP_MIN_S} to ${LOOP_MAX_S} s; this one is ${total.toFixed(3).replace(/\.?0+$/, '')} s. Pick a longer range.` });
+    }
+    return spec;
+  }
+
+  // ---------- plans ----------
+
+  const sideLabels = (spec) => (spec.recipe === 'range' ? ['range'] : spec.labels ? [`A: ${spec.labels[0]}`, `B: ${spec.labels[1]}`]
+    : spec.recipe === 'change' ? ['before', 'after'] : ['left', 'right']);
+  function describe(side) {
+    const span = { in_s: round6(seconds(side.in).toNumber()), out_s: round6(seconds(side.out).toNumber()) };
+    if (side.kind === 'export') return { export: side.export, ...span };
+    if (side.kind === 'sequence') return { sequence: side.asset, run: side.run, ...span };
+    return { asset: side.asset, uri: `cut0://range/${side.asset}/${side.in}-${side.out}`, ...span };
+  }
+
+  function planOf(rec) {
+    const head = store.head().id;
+    const memo = plans.get(rec.id);
+    if (memo && memo.head === head) return memo.plan;
+    const { spec } = rec;
+    const versions = spec.sides.map((s) => versionOf(spec.project, s));
+    if (versions.some((v) => !v)) throw new Refusal({ field: 'id', fix: 'what this preview showed is no longer there.' }, 410);
+    const wins = spec.sides.map((s, i) => cutWindow(versions[i], seconds(s.in), seconds(s.out), { holdOf }));
+    const lead = versions.find((v) => v.kind !== 'export' || v.size) ?? versions[0];
+    const rate = previewRate(versions.find((v) => v.rate)?.rate ?? null);
+    const box = frameBox(lead.size ?? versions.find((v) => v.size)?.size);
+    const parts = wins.map((w) => quantize(w, rate));
+    const ends = spec.fade ? { fade: true } : {};
+    const job = spec.recipe === 'pair'
+      ? { layout: 'pair', box, rate: rate.toString(), parts, sound: spec.sound, ...ends }
+      : { layout: 'line', box, rate: rate.toString(), parts: spec.recipe === 'change' ? [parts[0], gapPart(rate), parts[1]] : parts, ...ends };
+    const fps = rate.toNumber();
+    const bps = bitRate(box.w * (spec.recipe === 'pair' ? 2 : 1), box.h, fps);
+    const key = sha(JSON.stringify({ v: [PLAN_VERSION, RENDER_VERSION], job, bps })).slice(0, 32);
+    const timing = timingOf(job);
+    const labels = sideLabels(spec);
+    let k = 0;
+    const shown = timing.parts.map((p) => (p.gap ? { label: 'gap', from_s: p.from_s, to_s: p.to_s } : { label: labels[k], ...p, of: describe(spec.sides[k++]) }));
+    const fpsText = round6(fps).toFixed(3).replace(/\.?0+$/, '');
+    const notShown = [`full picture and sound: this is a small copy, ${box.w}x${box.h} at ${fpsText} frames a second, H.264 with stereo AAC`];
+    if (spec.recipe === 'pair') {
+      const other = spec.sound === 'left' ? 1 : 0;
+      notShown.push(spec.sound === 'none' ? 'sound (none is played)' : spec.labels ? `the sound of ${labels[other]} (only ${labels[1 - other]} is heard)` : `the ${other ? 'right' : 'left'} side's sound`);
+      if (parts[0].frames !== parts[1].frames) notShown.push('motion after the shorter side ends (it holds its last frame)');
+    }
+    wins.forEach((w, i) => { for (const l of w.lines) notShown.push(wins.length > 1 ? `${labels[i]}: ${l}` : l); });
+    const read = [];
+    if (wins.some((w) => w.split)) read.push('a split edit inside a clip (a J or an L cut) plays its sound over the range of the clip\'s audio components, as the library stores it');
+    if (wins.some((w) => w.detached)) read.push('sound detached from a clip plays from the detached part only (found as the same file at the same sync, connected below the clip)');
+    if (wins.some((w) => w.connected)) read.push('the clip on the highest lane is seen; sound from every lane is summed');
+    const plan = { key, job, bps, seconds: timing.seconds, parts: shown, not_shown: [...new Set(notShown)], read, box, fps: round6(fps) };
+    plans.set(rec.id, { head, plan });
+    return plan;
+  }
+
+  // ---------- the render queue: one at a time, niced, at utility QoS, waiting while the Mac is busy ----------
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
+  function enqueue(plan, rec) {
+    if (running?.key === plan.key || queue.some((q) => q.plan.key === plan.key)) return;
+    queue.push({ plan, rec });
+    pump();
+  }
+  function settle() { if (!running && !queue.length) for (const w of waiters.splice(0)) w(); }
+  async function pump() {
+    if (running || stopping) return settle();
+    const next = queue.shift();
+    if (!next) return settle();
+    running = next.plan;
+    try {
+      while (!stopping && os.loadavg()[0] > loadLimit) { state.waiting = 'load'; await sleep(pollMs); }
+      state.waiting = null;
+      if (!stopping) await render(next.plan, next.rec);
+    } catch (e) {
+      const line = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
+      failures.set(next.plan.key, { line, at: Date.now() });
+      if (!stopping) log(`preview ${next.rec.id} failed: ${line}`);
+    } finally {
+      running = null;
+      abort = null;
+      setImmediate(pump);
+    }
+  }
+
+  async function render(plan, rec) {
+    const out = fileOf(plan.key);
+    if (fs.existsSync(out)) return;
+    const tmp = `${out}.part-${process.pid}.mp4`;
+    const resolve = (id) => {
+      const f = fileFor(id);
+      if (!f) throw new Error(`no playable file for ${id}`);
+      if (holdOf(id) === true) throw new Error(`${id} is held`);
+      return f;
+    };
+    const named = rec.spec.labels ? ` ${plan.parts.filter((p) => p.label !== 'gap').map((p) => p.label).join(', ')}.` : '';
+    const comment = `cut0 preview ${rec.id}.${named} Not shown: ${plan.not_shown.join('; ')}`.slice(0, 2000);
+    let bps = plan.bps;
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        abort = new AbortController();
+        const run = async (encoder) => {
+          await withQos('utility', () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment }), { signal: abort.signal }));
+          state.encoder = encoder;
+        };
+        try { await run('videotoolbox'); } catch (e) {
+          if (stopping) throw e;
+          log(`preview ${rec.id}: the hardware encoder failed, using libx264: ${String(e.stderr || e.message).split('\n')[0]}`);
+          await run('x264');
+        }
+        state.renders++;
+        const size = fs.statSync(tmp).size;
+        if (size <= capBytes) {
+          fs.renameSync(tmp, out);
+          // A hold that changed while this was made gave the preview a new plan: this file is not kept.
+          if (load(rec.id)?.key !== plan.key) fs.rmSync(out, { force: true });
+          evict();
+          return;
+        }
+        // Over the cap: once more at the bit rate that fits, with room for the sound and the container.
+        bps = Math.floor((capBytes * 8 * 0.85) / Math.max(0.1, plan.seconds)) - 128000;
+        if (bps < 150000) break;
+      }
+      throw new Error(`the clip is over the size cap of ${capBytes} bytes even at a low bit rate; make it shorter`);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+
+  // ---------- the cache ----------
+
+  // Past the cache cap, the least recently watched files go first (a watched file's time is touched).
+  // Past keepRecords, the oldest records go too; a request for one makes it again.
+  function evict() {
+    const list = fs.readdirSync(filesDir).filter((f) => f.endsWith('.mp4') && !f.includes('.part-'))
+      .map((f) => { const p = path.join(filesDir, f); const st = fs.statSync(p); return { p, size: st.size, t: st.mtimeMs }; })
+      .sort((a, b) => a.t - b.t);
+    let total = list.reduce((s, f) => s + f.size, 0);
+    const gone = [];
+    while (total > cacheBytes && list.length > 1) {
+      const f = list.shift();
+      fs.rmSync(f.p, { force: true });
+      total -= f.size;
+      gone.push(path.basename(f.p, '.mp4'));
+    }
+    const recs = fs.readdirSync(dir).filter((f) => /^v[0-9a-f]{16}\.json$/.test(f))
+      .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+    for (const r of recs.slice(0, Math.max(0, recs.length - keepRecords))) {
+      fs.rmSync(path.join(dir, r.f), { force: true });
+      records.delete(r.f.slice(0, -5));
+      plans.delete(r.f.slice(0, -5));
+    }
+    return { evicted: gone, bytes: total };
+  }
+  function touch(file) {
+    const now = Date.now();
+    if (now - (touched.get(file) ?? 0) < 30000) return;
+    touched.set(file, now);
+    if (touched.size > 5000) touched.clear();
+    try { fs.utimesSync(file, now / 1000, now / 1000); } catch { /* evicted meanwhile */ }
+  }
+
+  // Where a preview is now. queue: false only reads (a listing); otherwise a missing file is queued.
+  function statusOf(rec, { queue: q = true } = {}) {
+    const plan = planOf(rec);
+    if (rec.key !== plan.key) {
+      // A new plan (a hold changed, a file became playable): the file made for the old one goes.
+      if (rec.key && ![...records.values()].some((r) => r !== rec && r.key === rec.key)) fs.rmSync(fileOf(rec.key), { force: true });
+      save({ ...rec, key: plan.key });
+      rec = records.get(rec.id);
+    }
+    const file = fileOf(plan.key);
+    if (fs.existsSync(file)) return { rec, plan, status: 'ready', file, bytes: fs.statSync(file).size };
+    const failed = failures.get(plan.key);
+    if (failed && Date.now() - failed.at < retryMs) return { rec, plan, status: 'failed', error: failed.line };
+    if (!q) return { rec, plan, status: 'not made', line: 'made when the owner opens it' };
+    enqueue(plan, rec);
+    return { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) };
+  }
+
+  // ---------- signed URLs on the owner's origin ----------
+
+  const sigOf = (p, exp) => crypto.createHmac('sha256', secret()).update(`preview\n${p}\n${exp}`).digest('base64url');
+  function signedUrl(id) {
+    const p = `/media/preview/${id}`;
+    const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+    return `${p}?exp=${exp}&sig=${sigOf(p, exp)}`;
+  }
+  function validSig(url) {
+    const exp = Number(url.searchParams.get('exp'));
+    const sig = url.searchParams.get('sig');
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(exp) || exp < now || exp > now + 2 * ttlSeconds || typeof sig !== 'string') return false;
+    const want = sigOf(url.pathname, exp);
+    return sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+  }
+
+  // ---------- what callers see ----------
+
+  function view(st, { owner = false } = {}) {
+    const { rec, plan } = st;
+    const parts = plan.parts.map((p) => `${p.label} ${p.from_s}-${p.to_s} s`).join(', ');
+    const more = plan.not_shown.length > 3 ? `; and ${plan.not_shown.length - 3} more` : '';
+    const { spec } = rec;
+    const how = spec.labels ? `an A and B choice${spec.recipe === 'pair' ? ' side by side' : ', A then B'}`
+      : spec.recipe === 'change' ? 'before and after' : 'side by side';
+    const what = `${spec.loop ? 'a teaching clip, ' : ''}${spec.recipe === 'range' ? 'a range' : `${how}${spec.step ? ` of step ${spec.step}` : ''}`}`;
+    return {
+      id: rec.id, uri: `cut0://preview/${rec.id}`, project: spec.project, recipe: spec.recipe, ...(spec.step ? { step: spec.step, change: spec.change } : {}),
+      ...(spec.recipe === 'pair' ? { sound: spec.sound } : {}), ...(spec.labels ? { labels: spec.labels } : {}),
+      loop: !!spec.loop, fade: !!spec.fade,
+      status: st.status, ...(st.waiting ? { waiting: st.waiting } : {}), ...(st.error ? { error: st.error } : {}),
+      duration_s: plan.seconds, size: `${plan.box.w}x${plan.box.h}`, fps: plan.fps, parts: plan.parts, not_shown: plan.not_shown, read: plan.read, made: rec.made,
+      ...(owner ? { url: signedUrl(rec.id), ...(st.bytes ? { bytes: st.bytes } : {}) } : {}),
+      line: `Preview ${rec.id}, ${what}: ${parts}; ${st.status}. It does not show: ${plan.not_shown.slice(0, 3).join('; ')}${more}.${owner ? '' : ` The owner watches it on the board: post it with board_post, media [{"preview": "${rec.id}"}]. You get no picture or sound.`}`,
+    };
+  }
+
+  function request(a = {}, { owner = false } = {}) {
+    if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'arguments', fix: 'preview takes an object.' });
+    if (a.id !== undefined) {
+      const rec = PREVIEW_ID.test(String(a.id)) ? load(a.id) : null;
+      if (!rec || (a.project !== undefined && rec.spec.project !== a.project)) throw new Refusal({ field: 'id', fix: `no preview ${JSON.stringify(a.id)}${a.project ? ` in project ${a.project}` : ''}.` }, 404);
+      return view(statusOf(rec), { owner });
+    }
+    const spec = specOf(a);
+    const id = `v${sha(JSON.stringify(spec)).slice(0, 16)}`;
+    let rec = load(id);
+    if (!rec) {
+      rec = { id, spec, made: new Date().toISOString(), key: null };
+      save(rec);
+    } else {
+      try { const now = Date.now() / 1000; fs.utimesSync(recFile(id), now, now); } catch { /* evicted meanwhile */ }
+    }
+    return view(statusOf(rec), { owner });
+  }
+
+  // GET /media/preview/<id>: the owner session or a signed URL that has not expired.
+  async function serve(req, res, url, { session = false, pathOf } = {}) {
+    const m = /^\/media\/preview\/(v[0-9a-f]{16})$/.exec(url.pathname);
+    if (!m) return sendJson(res, 404, { error: 'not found' });
+    if (!session && !validSig(url)) {
+      return sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session, or a preview URL from the board that has not expired.' });
+    }
+    return serveId(req, res, m[1], { pathOf });
+  }
+  // One preview, for a caller that has checked access (the route above, or a post that carries it).
+  async function serveId(req, res, id, { pathOf } = {}) {
+    const rec = PREVIEW_ID.test(String(id)) ? load(id) : null;
+    if (!rec) return sendJson(res, 404, { error: 'no such preview' });
+    let st;
+    try { st = statusOf(rec); } catch (e) {
+      if (e instanceof Refusal) return sendJson(res, e.status === 410 ? 410 : 404, { error: 'gone', line: e.problems.map((p) => p.fix).join(' ') });
+      throw e;
+    }
+    if (st.status === 'pending') return sendJson(res, 503, { status: 'pending', line: 'The preview is being made; try again in a few seconds.' }, { 'retry-after': '2' });
+    if (st.status === 'failed') return sendJson(res, 500, { status: 'failed', error: st.error });
+    touch(st.file);
+    return serveFile(req, res, st.file, 'video/mp4', { roots: [filesDir], pathOf });
+  }
+
+  // The owner's board: POST /api/board/preview makes one; GET /api/board/preview/<id> reads one with
+  // its signed URL; GET /api/board/previews?project= lists the newest, without making any.
+  function board(req, res, p, url, body) {
+    if (p === '/api/board/preview' && req.method === 'POST') return sendJson(res, 201, request(body ?? {}, { owner: true }));
+    if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
+    const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);
+    if (m) {
+      const rec = load(m[1]);
+      return rec ? sendJson(res, 200, view(statusOf(rec), { owner: true })) : sendJson(res, 404, { error: 'no such preview' });
+    }
+    if (p === '/api/board/previews') {
+      const project = url.searchParams.get('project');
+      if (!isStr(project)) throw new Refusal({ field: 'project', fix: 'name the project: ?project=<id>.' });
+      store.needProject(project);
+      const all = fs.readdirSync(dir).filter((f) => /^v[0-9a-f]{16}\.json$/.test(f)).map((f) => load(f.slice(0, -5))).filter((r) => r && r.spec.project === project)
+        .sort((a, b) => String(b.made).localeCompare(String(a.made))).slice(0, 100);
+      const items = [];
+      for (const r of all) { try { items.push(view(statusOf(r, { queue: false }), { owner: true })); } catch { /* gone */ } }
+      return sendJson(res, 200, { project, previews: items });
+    }
+    return sendJson(res, 404, { error: 'not found' });
+  }
+
+  // What the owner's board shows of a preview a post carries, without making it (null when gone).
+  function peek(id) {
+    const rec = PREVIEW_ID.test(String(id)) ? load(id) : null;
+    if (!rec) return null;
+    try {
+      const st = statusOf(rec, { queue: false });
+      return { status: st.status === 'not made' ? 'pending' : st.status, not_shown: st.plan.not_shown, ...(rec.spec.labels ? { labels: rec.spec.labels } : {}), loop: !!rec.spec.loop };
+    } catch { return null; }
+  }
+
+  return {
+    request, serve, serveId, peek, board, evict, signedUrl, dir, filesDir, state,
+    get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
+    status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
+    // Resolves when nothing is queued or being made.
+    idle: () => new Promise((r) => { waiters.push(r); settle(); }),
+    async stop() {
+      stopping = true;
+      queue.length = 0;
+      abort?.abort();
+      while (running) await sleep(20);
+      settle();
+    },
+    secondsText,
+  };
+}

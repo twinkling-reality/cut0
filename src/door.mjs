@@ -66,6 +66,7 @@ export const TOOL_SCOPES = {
   find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read',
   propose: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
+  preview: 'read',
 };
 
 const short = (v, n = 80) => {
@@ -74,7 +75,7 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {} }) {
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null }) {
   const exportDir = path.join(dataDir, 'exports');
   const calls = new Map();
   const graph = createGraphDoor({ store, notes, guard: (x) => guard(x) });
@@ -207,7 +208,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const postView = (p) => p && {
     id: p.id, time: p.time, project: p.project, lane: p.lane, kind: p.kind, title: p.title, body: p.body, made: p.made, detail: p.detail,
     where: p.where, status: p.status, supersedes: p.supersedes, superseded_by: p.superseded_by, older: p.older, url: `${origin}/#/p/${p.id}`,
-    media: p.media.map((m) => ({ n: m.n, label: m.label ?? null, asset: m.asset, type: m.type, duration: m.duration ?? null, status: m.status ?? null })),
+    media: p.media.map((m) => ({ n: m.n, label: m.label ?? null, asset: m.asset, ...(m.preview ? { preview: m.preview } : {}), type: m.type, duration: m.duration ?? null, status: m.status ?? null })),
     answers: p.answers, comments: p.comments,
   };
   const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : allowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...withheld(w.class) });
@@ -350,6 +351,16 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const files = [];
       const notes = [];
       for (const [i, m] of p.media.entries()) {
+        // A preview cut0 made: the post carries its id, and the board plays it through the post.
+        if (m.preview) {
+          const nope = new Refusal({ field: `media[${i}].preview`, fix: `${m.preview} is not a preview of project ${p.project}: make one with the preview tool and give the id it returned.` }, 404);
+          if (!previews) throw nope;
+          let v;
+          try { v = previews.request({ id: m.preview, project: p.project }); } catch (e) { if (e instanceof Refusal) throw nope; throw e; }
+          const [w, h] = v.size.split('x').map(Number);
+          pub.push({ n: i, label: m.label ?? null, preview: v.id, type: 'video', duration: v.duration_s, width: w, height: h, fps: v.fps });
+          continue;
+        }
         const field = `media[${i}].path`;
         const nowhere = () => new Refusal({ field, fix: 'give the absolute path of a video, still or sound file inside a folder cut0 serves: an ingested folder, or a folder the owner named with --footage when starting cut0.' });
         let real;
@@ -496,6 +507,13 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         ...(checked.checks ? { checks: checked } : {}),
         line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. The owner opens it from the board (${origin}/#/x/${ev.ref}).${checks.line(checked)}`,
       };
+    },
+
+    // A short clip for the owner (previews.mjs): the agent gets its id and what it does not show.
+    preview(ctx, a = {}) {
+      need(ctx, 'read');
+      if (!previews) throw new Refusal({ field: 'tool', fix: 'previews are not set up on this daemon.' }, 404);
+      return previews.request(a);
     },
 
     relay(ctx, a = {}) {

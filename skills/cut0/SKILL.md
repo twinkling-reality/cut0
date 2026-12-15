@@ -98,3 +98,19 @@ MCP the same views are `cut0://md/<project>/brief`, `/precedents`, `/decisions` 
 
 `export_fcpxml` writes ranges in order as an FCPXML 1.14 file for Final Cut Pro. The owner opens
 it from the board.
+
+## Show the owner a clip
+
+`preview` makes a short MP4 on the owner's Mac for the board: `range` (a range of an asset, of a
+Final Cut sequence as a read of the library places it, or of an export), `change` (before, then
+after, of an observed step) or `pair` (two ranges side by side). You get its id, its parts and
+`not_shown`: what it does not show, such as effects, titles, transitions or held media. You never
+get the clip, its frames, its sound or a URL. To show it, post it with `board_post`, giving the id
+in place of a path: `"media": [{"preview": "<id>", "label": "A"}]`. Put the `not_shown` lines in
+`made.unseen`. Two previews in a comparison post make an A and B choice.
+
+To teach a technique, keep it short: set `loop` for a clip of 3 to 10 s that starts and ends on a
+cut, so the board can repeat it while the owner works (add `fade` only if a fade at the ends is
+wanted). For a choice between two versions of the same moment, give `labels`, the technique each
+side shows (for example `["J cut", "straight cut"]`): with `change` A plays and then B, both heard;
+with `pair` they play side by side.

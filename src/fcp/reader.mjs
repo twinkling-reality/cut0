@@ -27,7 +27,7 @@ import {
 } from './py.mjs';
 
 export const VERSION = '0.1';
-export const PORT_VERSION = '0.1.0';
+export const PORT_VERSION = '0.2.0';
 export const MOVIES = (() => { const p = path.join(os.homedir(), 'Movies'); try { return fs.realpathSync(p); } catch { return p; } })();
 const STANDARD_ROLES = new Set(['video', 'titles', 'dialogue', 'music', 'effects']);
 const IGNORE_PARAMS = new Set(['Link Dimensions', 'Can Apply Speed', 'Ease In On First Keyframe']);
@@ -723,6 +723,39 @@ export class Library {
     }
   }
 
+  // A split edit: the audio components anchored to a clip's video component (its expanded audio)
+  // cover another part of the clip's own time than its picture does, as in a J or an L cut. Returns
+  // the span of those components (the earliest in point to the latest out point) in project time
+  // and in the clip's own time, or null when there are none or they match the picture.
+  splitAudio(st, pk, localStart, dur, projectStart) {
+    let a0 = null; let a1 = null; let parts = 0;
+    for (const c of st.rel(pk, 'containedItems')) {
+      if (st.type(c) !== 'FFAnchoredMediaComponent') continue;
+      for (const a of st.rel(c, 'anchoredItems')) {
+        if (st.type(a) !== 'FFAnchoredMediaComponent') continue;
+        const am = st.meta(a);
+        const acr = pair(get(am, 'clippedRange'));
+        if (!acr || !acr[1].cmp(0n)) continue;
+        const ap = pair(get(am, 'anchorPair')) || [new Fraction(0n), new Fraction(0n)];
+        const s = ap[1].add(acr[0].sub(ap[0]));
+        const e = s.add(acr[1]);
+        if (a0 === null || s.lt(a0)) a0 = s;
+        if (a1 === null || a1.lt(e)) a1 = e;
+        parts++;
+      }
+    }
+    if (a0 === null) return null;
+    const end = localStart.add(dur);
+    if (!a0.cmp(localStart) && !a1.cmp(end)) return null;
+    const at = projectStart.add(a0.sub(localStart));
+    const len = a1.sub(a0);
+    return {
+      start: secs(at), duration: secs(len), sourceStart: secs(a0), startR: rat(at), durationR: rat(len), sourceStartR: rat(a0),
+      // how far the sound starts before the picture (a J cut) and runs on after it (an L cut); negative when inside it
+      lead: secs(localStart.sub(a0)), trail: secs(a1.sub(end)), leadR: rat(localStart.sub(a0)), trailR: rat(a1.sub(end)), parts,
+    };
+  }
+
   // one item at a known project start time, with its connected items and markers
   place(st, pk, lane, projectStart, depth, parentIndex) {
     const m = st.meta(pk);
@@ -755,6 +788,10 @@ export class Library {
     this.lanes.add(lane);
     if (kind !== 'storyline') {
       this.clipDetails(st, pk, item);
+      if (!this.compat && kind === 'clip') {
+        const split = this.splitAudio(st, pk, localStart, dur, projectStart);
+        if (split) item.audio = split;
+      }
       // keyframe times are stored in the item's own time; add project times (approximate when retimed)
       const groups = [...(item.adjusted || []), ...(item.effects || [])];
       for (const group of groups) {

@@ -28,6 +28,7 @@ import { createOwnerViews } from './owner-views.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
+import { createPreviews } from './previews.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -195,7 +196,12 @@ export async function startDaemon(opts = {}) {
   try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log });
+  // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
+  const previews = createPreviews({
+    store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit,
+    ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
+  });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
 
@@ -251,9 +257,10 @@ export async function startDaemon(opts = {}) {
   const present = (post) => post && {
     id: post.id, time: post.time, project: post.project, kind: post.kind, lane: post.lane, title: post.title, body: post.body,
     media: post.media.map((m) => ({
-      n: m.n, label: m.label ?? null, asset: m.asset, url: signed(`/media/post/${post.id}/${m.n}`), poster: m.type === 'audio' ? null : signed(`/media/post/${post.id}/${m.n}/poster`),
+      n: m.n, label: m.label ?? null, asset: m.asset, url: signed(`/media/post/${post.id}/${m.n}`), poster: m.type === 'audio' || m.preview ? null : signed(`/media/post/${post.id}/${m.n}/poster`),
       type: m.type, duration: m.duration ?? null, width: m.width ?? null, height: m.height ?? null, fps: m.fps ?? null,
-      status: store.holdOf(m.asset, m.source ?? m.path) === true ? 'held' : m.status,
+      ...(m.preview ? { preview: m.preview, ...(previews.peek(m.preview) ?? { status: 'gone' }) }
+        : { status: store.holdOf(m.asset, m.source ?? m.path) === true ? 'held' : m.status }),
     })),
     made: post.made, detail: post.detail, where: post.where, supersedes: post.supersedes, superseded_by: post.superseded_by, older: post.older,
     status: post.status, answers: post.answers, comments: post.comments,
@@ -318,12 +325,14 @@ export async function startDaemon(opts = {}) {
       if (p.startsWith('/media/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
+        if (p.startsWith('/media/preview/')) return await previews.serve(req, res, url, { session: hasSession(req), pathOf });
         if (!hasSession(req) && !same(url.searchParams.get('sig'), sign(p))) return noSession(res);
         let m = /^\/media\/post\/(p\d+)\/(\d+)(\/poster)?$/.exec(p);
         if (m) {
           const post = store.getPost(m[1]);
           const item = post?.media.find((x) => x.n === Number(m[2]));
           if (!item) return sendJson(res, 404, { error: 'no such media' });
+          if (item.preview) return m[3] ? sendJson(res, 404, { error: 'a preview has no poster' }) : await previews.serveId(req, res, item.preview, { pathOf });
           return await serveMedia(req, res, item, m[3] ? 'poster' : 'file', {
             hold: store.holdOf(item.asset, item.source ?? item.path), roots: mediaRoots(), pathOf,
             onStale: () => ingest.remake('post-media', post.project, post.id, { n: item.n }),
@@ -365,6 +374,12 @@ export async function startDaemon(opts = {}) {
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
         if (enrol) return sendJson(res, enrol.status, enrol.body);
         return sendJson(res, 404, { error: 'not found', line: 'Owner actions go through /api/owner/begin, then /api/owner/finish; passkeys through /api/owner/passkey/begin, then /finish.' });
+      }
+
+      if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews') {
+        if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        return previews.board(req, res, p, url, req.method === 'POST' ? await readJson(req) : null);
       }
 
       if (p.startsWith('/api/board/')) {
@@ -510,7 +525,7 @@ export async function startDaemon(opts = {}) {
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, fcpWatch, claudeCode, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     ownerSession: session, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
@@ -519,6 +534,7 @@ export async function startDaemon(opts = {}) {
       fcpWatch.stop();
       claudeCode.stop();
       await ingest.stop();
+      await previews.stop();
       await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
       store.close();
     },

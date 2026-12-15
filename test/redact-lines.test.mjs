@@ -132,6 +132,8 @@ test('plain lines: a verb and its object from the tool and arguments', () => {
     [['mcp__cut0__find', { project: 'demo', phrasings: ['slow opening', 'quiet start'] }], 'Searched the project memory for "slow opening" and 1 more phrasing'],
     [['mcp__cut0__read', { uri: 'cut0://claim/c12' }], 'Read the claim c12'],
     [['mcp__cut0__export_fcpxml', { project: 'demo', name: 'rough cut 2', ranges: ['o1', 'o2'] }], 'Exported a timeline version named "rough cut 2" (2 ranges) in demo'],
+    [['preview', { project: 'demo', recipe: 'change', step: 's4', loop: true }], 'Made a preview of a change to loop in demo'],
+    [['mcp__cut0__preview', { id: 'v0123456789abcdef' }], 'Checked a preview'],
     [['lane_checkpoint', { done: 'x' }], 'Saved a checkpoint'],
     [['mcp__Spline__get_scene', {}], 'Used get_scene on Spline'],
     [['SomethingNew', {}], 'Used SomethingNew'],

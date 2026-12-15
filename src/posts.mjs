@@ -12,15 +12,24 @@ export const SEVERITY = ['high', 'medium', 'low'];
 export const ANSWER_TYPES = ['pick', 'yes-no', 'text'];
 export const DECISION_TYPES = ['taste', 'logistics'];
 export const STEP_STATES = ['done', 'stuck'];
-// Media may be given as paths or as { path, label }. Paths are checked on disk by media.mjs.
+// Media may be given as paths or as { path, label }, or as a preview cut0 made, { preview, label }.
+// Paths are checked on disk by media.mjs; preview ids by the door.
 function normMedia(media, problems) {
   if (media === undefined || media === null) return [];
   if (!Array.isArray(media)) {
-    problems.push({ field: 'media', fix: 'media must be a list, e.g. "media": [{"path": "/abs/path/file.mp4", "label": "A"}].' });
+    problems.push({ field: 'media', fix: 'media must be a list, e.g. "media": [{"path": "/abs/path/file.mp4", "label": "A"}] or [{"preview": "v0123456789abcdef", "label": "A"}].' });
     return [];
   }
   return media.map((m, i) => {
     const item = typeof m === 'string' ? { path: m } : (m && typeof m === 'object' ? { ...m } : {});
+    if (item.preview !== undefined) {
+      const out = { preview: item.preview };
+      if (typeof item.preview !== 'string' || !/^v[0-9a-f]{16}$/.test(item.preview)) problems.push({ field: `media[${i}].preview`, fix: 'preview is the id the preview tool returned, e.g. "v0123456789abcdef".' });
+      if (item.path !== undefined) problems.push({ field: `media[${i}].path`, fix: 'give path or preview, not both.' });
+      if (item.hold !== undefined && item.hold !== null && item.hold !== false) problems.push({ field: `media[${i}].hold`, fix: 'a preview follows the owner\'s holds on its files: hold the file itself instead.' });
+      if (item.label !== undefined && item.label !== null) out.label = String(item.label);
+      return out;
+    }
     if (!isStr(item.path)) {
       problems.push({ field: `media[${i}].path`, fix: 'add the absolute path of the file on this Mac, e.g. "/abs/path/renders/v2.mp4".' });
     } else if (!item.path.startsWith('/')) {
@@ -79,7 +88,7 @@ function checkDetail(kind, detail, media, body, problems) {
   };
   switch (kind) {
     case 'preview':
-      if (media.length < 1) problems.push({ field: 'media', fix: 'a preview needs media[0], the absolute path of the video or image, e.g. "media": [{"path": "/abs/path/file.mp4"}].' });
+      if (media.length < 1) problems.push({ field: 'media', fix: 'a preview needs media[0], the absolute path of the video or image, e.g. "media": [{"path": "/abs/path/file.mp4"}], or a preview cut0 made, e.g. "media": [{"preview": "v0123456789abcdef"}].' });
       break;
     case 'comparison': {
       if (d.items === undefined && media.length >= 2) {

@@ -1,0 +1,352 @@
+// What a preview plays, worked out from cut0's records alone: no media is read here.
+//
+// A version is a timeline of items, each with exact film times (Q, seconds):
+//   an asset's own range       one item, the file itself from 0
+//   a Final Cut sequence       as one read of the library places it: the fcp.placement observations
+//                              of that run, with its fcp.effect, fcp.title, fcp.generator,
+//                              fcp.transition, fcp.volume and fcp.audio_fades observations
+//   an export                  the ranges an export_fcpxml call laid in order
+//
+// A window of a version becomes pictures (what is seen, piece by piece, the item on the highest
+// lane on top) and sounds (every item with sound, summed), plus plain lines saying what the
+// preview does not show. Placements are approximated from their source ranges: cuts, order,
+// trims, lanes, gaps, J and L cuts made with detached or connected audio, constant volume and
+// audio fade handles. Effects, titles, generators, transitions, speed changes and the contents
+// of compound clips are listed, not drawn. Held media plays black and silent.
+import { Q, seconds, nearestFrame, onGrid, readTv } from './time.mjs';
+import { Refusal } from './refusal.mjs';
+import { ASSET_ID, readTime, round6 } from './records.mjs';
+
+export const PLAN_VERSION = 1;
+// The longest window of one side, in seconds: a plain range, and each side of a change or a pair.
+export const MAX_RANGE_S = 60;
+export const MAX_SIDE_S = 30;
+// Context kept around a changed item, in seconds on each side.
+export const PAD_S = 2;
+// A teaching clip (loop) plays in 3 to 10 s, then repeats; around a change it keeps 1 s of context.
+export const LOOP_MIN_S = 3;
+export const LOOP_MAX_S = 10;
+export const LOOP_PAD_S = 1;
+
+const ZERO = new Q(0n);
+const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
+const qmax = (a, b) => (a.cmp(b) >= 0 ? a : b);
+const MEDIA_KINDS = new Set(['clip', 'component']);
+const OPAQUE_KINDS = new Set(['compound', 'reference']);
+const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const s3 = (q) => round6(q.toNumber()).toFixed(3).replace(/\.?0+$/, '');
+
+// "cut0://range/<asset>/<in>-<out>" or "cut0://asset/<asset>".
+export function parseRef(ref) {
+  if (typeof ref !== 'string') return null;
+  let m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)-(\d+(?:\/\d+)?)$/.exec(ref);
+  if (m) return { asset: m[1], in: seconds(m[2]), out: seconds(m[3]) };
+  m = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(ref);
+  return m ? { asset: m[1], in: null, out: null } : null;
+}
+
+// What an asset holds: picture, a still, sound.
+export function kindsOf(asset) {
+  if (!asset) return { picture: false, still: false, sound: false };
+  const t = asset.type;
+  return { picture: t === 'video' || t === 'image', still: t === 'image', sound: t === 'audio' || (t === 'video' && !!(asset.sound || asset.audio)) };
+}
+const lengthOf = (asset) => {
+  const d = asset?.duration_exact ?? asset?.media?.duration_exact ?? asset?.duration;
+  try { return d === null || d === undefined ? null : seconds(d); } catch { return null; }
+};
+
+function blankItem(over) {
+  return {
+    id: null, kind: 'clip', lane: 0, at: ZERO, end: ZERO, tc: null, enabled: true, connected_to: null,
+    file: null, src: null, fileEnd: null, picture: false, still: false, sound: false, opaque: false, missing: false,
+    gain: null, keyframed: false, fades: null, effects: [], adjusted: [], retimed: false, conform: null, template: null, files: 0,
+    ...over,
+  };
+}
+
+// One item that plays a file: what it holds, and whether cut0 can play it (playable(id) says so).
+function withFile(it, asset, src, { playable, fallback = null }) {
+  const k = kindsOf(asset ?? fallback);
+  if (asset && playable(asset.id)) return { ...it, ...k, file: asset.id, src, fileEnd: asset.type === 'image' ? null : lengthOf(asset) };
+  return { ...it, ...k, missing: true };
+}
+
+// A range of one asset (video, sound or a still shown for its length).
+export function assetVersion(asset, { playable = () => true } = {}) {
+  const length = lengthOf(asset) ?? ZERO;
+  const item = withFile(blankItem({ id: asset.id, at: ZERO, end: length }), asset, ZERO, { playable });
+  return { kind: 'asset', rate: asset.rate ? seconds(asset.rate) : null, size: asset.width ? [asset.width, asset.height] : null, length, items: [item] };
+}
+
+// The ranges of an export, in order on one lane.
+export function exportVersion(store, x, { playable = () => true } = {}) {
+  const clips = Array.isArray(x.info?.clips) ? x.info.clips : [];
+  let size = null;
+  const items = clips.map((c, i) => {
+    const asset = ASSET_ID.test(String(c.asset)) ? store.getAsset(c.asset) : null;
+    if (!size && asset?.width) size = [asset.width, asset.height];
+    const at = readTv(c.offset);
+    return withFile(blankItem({ id: `${x.id}.${i + 1}`, at, end: at.add(readTv(c.duration)), tc: null }), asset, seconds(c.in), { playable });
+  });
+  const length = x.info?.duration ? readTv(x.info.duration) : items.reduce((m, it) => qmax(m, it.end), ZERO);
+  return { kind: 'export', rate: x.info?.rate ? seconds(x.info.rate) : null, size, length, items };
+}
+
+// A sequence as one read (run) of a Final Cut library places it. Null when the run has no such sequence.
+export function sequenceVersion(store, project, sequence, run, { playable = () => true } = {}) {
+  const list = (name) => store.listObservations({ project, asset: sequence, name, run, latest: false, full: true, limit: 200000 });
+  const info = list('fcp.sequence')[0]?.value;
+  if (!info) return null;
+  const items = [];
+  const byId = new Map();
+  for (const o of list('fcp.placement')) {
+    const v = o.value ?? {};
+    if (!o.about?.in || !o.about?.out) continue;
+    let it = blankItem({
+      id: typeof v.item === 'string' ? v.item : o.id, kind: String(v.kind ?? 'clip'), lane: Number.isInteger(v.lane) ? v.lane : 0,
+      at: seconds(o.about.in), end: seconds(o.about.out), tc: typeof v.tc === 'string' ? v.tc : null, enabled: v.enabled !== false,
+      connected_to: typeof v.connected_to === 'string' ? v.connected_to : null, retimed: !!v.retimed,
+      conform: Array.isArray(v.rate_conform) ? v.rate_conform.map(String) : null, files: Array.isArray(v.files) ? v.files.length : 0,
+    });
+    if (MEDIA_KINDS.has(it.kind)) {
+      const file = (v.files ?? []).map(parseRef).find(Boolean);
+      const lib = (v.sources ?? []).map(parseRef).find(Boolean);
+      const libAsset = lib ? store.getAsset(lib.asset) : null;
+      const asset = file ? store.getAsset(file.asset) : null;
+      if (file && asset) it = withFile(it, asset, file.in ?? ZERO, { playable, fallback: libAsset });
+      else it = { ...it, ...kindsOf(libAsset), missing: true };
+      if (!lib && !file) it = { ...it, picture: true, sound: false, missing: true };
+    } else if (OPAQUE_KINDS.has(it.kind)) it = { ...it, opaque: true };
+    else if (it.kind === 'generator' && it.lane === 0) it = { ...it, opaque: true };
+    // A split edit (a J or an L cut inside the clip): its sound plays over its own range, from its
+    // own source range, and the clip's picture plays without it.
+    const sp = v.audio;
+    if (it.sound && sp && typeof sp.in === 'string' && typeof sp.out === 'string') {
+      const af = (sp.files ?? []).map(parseRef).find(Boolean);
+      const asset = af ? store.getAsset(af.asset) : null;
+      let part = blankItem({ id: `${it.id}#sound`, kind: 'component', lane: it.lane, at: seconds(sp.in), end: seconds(sp.out), tc: it.tc, enabled: it.enabled, connected_to: it.connected_to });
+      part = af && asset ? withFile(part, asset, af.in ?? ZERO, { playable }) : { ...part, sound: true, missing: true };
+      part = { ...part, picture: false, still: false, splitOf: it.id };
+      it = { ...it, sound: false, split: true };
+      items.push(part);
+      byId.set(part.id, part);
+    }
+    items.push(it);
+    byId.set(it.id, it);
+  }
+  // A transition's effects come in fcp.transition (the connector writes them as fcp.effect too).
+  for (const o of list('fcp.effect')) {
+    const it = byId.get(o.value?.item);
+    if (it && it.kind !== 'transition') (o.value.intrinsic ? it.adjusted : it.effects).push(String(o.value.name ?? o.value.effect ?? 'an effect').slice(0, 80));
+  }
+  for (const name of ['fcp.title', 'fcp.generator']) {
+    for (const o of list(name)) { const it = byId.get(o.value?.item); if (it && typeof o.value.template === 'string') it.template = o.value.template.slice(0, 80); }
+  }
+  for (const o of list('fcp.transition')) {
+    const it = byId.get(o.value?.item);
+    if (it) it.effects.push(...(o.value.effects ?? []).map((e) => String(e?.name ?? e?.id ?? 'a transition').slice(0, 80)));
+  }
+  for (const o of list('fcp.volume')) {
+    const it = byId.get(o.value?.item);
+    if (!it) continue;
+    if (o.value.db === '-inf') it.gain = -Infinity;
+    else if (num(o.value.db) !== null) it.gain = o.value.db;
+    else if (o.value.keyframes !== undefined) it.keyframed = true;
+  }
+  for (const o of list('fcp.audio_fades')) {
+    const it = byId.get(o.value?.item);
+    const fin = num(o.value?.fadeInOffset);
+    const fout = num(o.value?.fadeOutOffset);
+    if (it && ((fin ?? 0) > 0 || (fout ?? 0) > 0)) it.fades = { in: Math.max(0, fin ?? 0), out: Math.max(0, fout ?? 0) };
+  }
+  for (const it of items) { it.effects = [...new Set(it.effects)]; it.adjusted = [...new Set(it.adjusted)]; }
+  // The clip's level and fade handles apply to its split sound.
+  for (const part of items.filter((x) => x.splitOf)) {
+    const of = byId.get(part.splitOf);
+    Object.assign(part, { gain: of.gain, keyframed: of.keyframed, fades: of.fades });
+  }
+  // Audio detached from a clip is connected to it, below it, from the same file at the same sync:
+  // the clip's own sound then plays from the detached part only, and the detached part shows no picture.
+  const frame = info.frame_duration ? seconds(info.frame_duration) : new Q(1n, 30n);
+  for (const y of items) {
+    const x = y.connected_to ? byId.get(y.connected_to) : null;
+    if (!x || !x.file || x.file !== y.file || y.lane >= 0 || !x.src || !y.src) continue;
+    const sync = y.src.sub(y.at).sub(x.src.sub(x.at));
+    if (sync.cmp(frame) <= 0 && sync.cmp(ZERO.sub(frame)) >= 0) {
+      x.sound = false;
+      x.detached = true;
+      y.picture = false;
+      y.detachedFrom = x.id;
+    }
+  }
+  const spine = items.filter((it) => it.lane === 0 && it.kind !== 'transition');
+  const length = spine.length ? spine.reduce((m, it) => qmax(m, it.end), ZERO) : seconds(num(info.duration) ?? 0);
+  const rate = info.frame_duration ? new Q(1n).div(seconds(info.frame_duration)) : null;
+  const size = Array.isArray(info.frame_size) && info.frame_size[0] > 0 ? [info.frame_size[0], info.frame_size[1]] : null;
+  return { kind: 'sequence', rate, size, length, items };
+}
+
+const where = (it) => it.tc ?? `${s3(it.at)} s`;
+// The lines a window says it does not show, one per kind of thing and item.
+function linesFor(it, { onTop }) {
+  const at = where(it);
+  const out = [];
+  if (it.kind === 'title') out.push(`title${it.template ? ` ${it.template}` : ''} at ${at} (not drawn)`);
+  else if (it.kind === 'generator') out.push(`generator${it.template ? ` ${it.template}` : ''} at ${at} (${it.opaque ? 'black' : 'not drawn'})`);
+  else if (it.kind === 'transition') out.push(`transition${it.effects.length ? ` ${it.effects.join(', ')}` : ''} at ${at} (played as a cut)`);
+  else if (it.kind === 'compound') out.push(`compound clip at ${at} (black and silent: its contents are not expanded)`);
+  else if (it.kind === 'reference') out.push(`clip reference at ${at} (black and silent: its contents are not expanded)`);
+  if (it.kind !== 'transition') for (const e of it.effects) out.push(`effect ${e} at ${at} (not applied)`);
+  if (it.adjusted.length) out.push(`${it.adjusted.join(', ')} adjustments at ${at} (not applied)`);
+  if (it.missing) out.push(`clip at ${at}: cut0 has no playable file for it (${it.picture ? 'black and silent' : 'silent'})`);
+  if (it.retimed) out.push(`speed change at ${at} (plays at normal speed)`);
+  if (it.conform) out.push(`frame rate conform at ${at} (not applied)`);
+  if (it.keyframed) out.push(`volume keyframes at ${at} (plays at a steady level)`);
+  if (it.fades) out.push(`audio fade shape at ${at} (played as linear fades)`);
+  if (it.files > 1) out.push(`clip at ${at} plays ${it.files} files (only the first is used)`);
+  if (onTop && it.lane !== 0 && it.picture && !it.still) out.push(`connected clip on lane ${it.lane} at ${at} (covers the whole frame: its size, position, crop, opacity and blend are not read)`);
+  if (onTop && it.lane !== 0 && it.still) out.push(`connected still on lane ${it.lane} at ${at} (covers the whole frame)`);
+  return out;
+}
+
+// The film time where an item's file reaches source time s.
+const filmOf = (it, s) => it.at.add(seconds(s).sub(it.src));
+
+// One window [t0, t1) of a version: pictures and sounds with times from 0 at t0, and the lines.
+// holdOf(file) gives the owner's hold on a file now: true, ranges [[s, e], ...] or null.
+export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
+  const live = version.items.filter((it) => it.enabled && it.at.cmp(t1) < 0 && it.end.cmp(t0) > 0);
+  const holds = new Map();
+  const holdFor = (f) => {
+    if (!f) return null;
+    if (!holds.has(f)) holds.set(f, holdOf(f) ?? null);
+    return holds.get(f);
+  };
+  const cuts = [t0, t1];
+  for (const it of live) {
+    cuts.push(it.at, it.end);
+    if (!it.file || !it.src) continue;
+    const h = holdFor(it.file);
+    if (Array.isArray(h)) for (const [a, b] of h) cuts.push(filmOf(it, a), filmOf(it, b));
+    if (it.fileEnd) cuts.push(filmOf(it, it.fileEnd));
+  }
+  const pts = [];
+  for (const t of cuts.filter((x) => x.cmp(t0) >= 0 && x.cmp(t1) <= 0).sort((a, b) => a.cmp(b))) if (!pts.length || !pts[pts.length - 1].eq(t)) pts.push(t);
+  const heldAt = (it, t) => {
+    const h = holdFor(it.file);
+    if (h === true) return true;
+    if (!Array.isArray(h)) return false;
+    const s = it.src.add(t.sub(it.at)).toNumber();
+    return h.some(([a, b]) => s >= a && s < b);
+  };
+  const pastEnd = (it, t) => !!it.fileEnd && it.src.add(t.sub(it.at)).cmp(it.fileEnd) >= 0;
+  const lines = new Set();
+  const tops = new Set();
+  const pictures = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const m = a.add(b).div(2n);
+    let top = null;
+    for (const it of live) {
+      if (!(it.picture || it.opaque) || it.at.cmp(m) > 0 || it.end.cmp(m) <= 0) continue;
+      if (!top || it.lane > top.lane || (it.lane === top.lane && it.at.cmp(top.at) > 0)) top = it;
+    }
+    let piece;
+    if (!top) piece = { from: a, to: b, black: 'nothing' };
+    else if (top.opaque || top.missing || !top.file) piece = { from: a, to: b, black: top.opaque ? 'not expanded' : 'no file' };
+    else if (heldAt(top, m)) { piece = { from: a, to: b, black: 'held' }; lines.add(`held media at ${where(top)} (black and silent)`); }
+    else if (pastEnd(top, m)) { piece = { from: a, to: b, black: 'past the end' }; lines.add(`clip at ${where(top)} runs past the end of its file (black after it)`); }
+    else piece = { from: a, to: b, file: top.file, src: top.still ? ZERO : top.src.add(a.sub(top.at)), still: top.still };
+    if (top) tops.add(top);
+    const prev = pictures[pictures.length - 1];
+    const joins = prev && prev.to.eq(a) && ((prev.black && piece.black && prev.black === piece.black)
+      || (!prev.black && !piece.black && prev.file === piece.file && prev.still === piece.still && (piece.still || prev.src.add(prev.to.sub(prev.from)).eq(piece.src))));
+    if (joins) prev.to = b;
+    else pictures.push(piece);
+  }
+  const sounds = [];
+  for (const it of live) {
+    if (!it.sound || !it.file || it.missing) continue;
+    const h = holdFor(it.file);
+    if (h === true) { lines.add(`held media at ${where(it)} (black and silent)`); continue; }
+    let parts = [[qmax(it.at, t0), qmin(it.end, t1)]];
+    if (it.fileEnd) parts = parts.map(([x, y]) => [x, qmin(y, filmOf(it, it.fileEnd))]);
+    if (Array.isArray(h)) {
+      for (const [ha, hb] of h) {
+        const fa = filmOf(it, ha);
+        const fb = filmOf(it, hb);
+        parts = parts.flatMap(([x, y]) => {
+          if (!(x.cmp(fb) < 0 && y.cmp(fa) > 0)) return [[x, y]];
+          lines.add(`held media at ${where(it)} (black and silent)`);
+          return [[x, qmin(y, fa)], [qmax(x, fb), y]];
+        });
+      }
+    }
+    for (const [x, y] of parts) {
+      if (y.cmp(x) <= 0) continue;
+      sounds.push({
+        from: x, to: y, file: it.file, src: it.src.add(x.sub(it.at)), gain: it.gain,
+        fade: it.fades ? { start: it.at, end: it.end, in: it.fades.in, out: it.fades.out } : null,
+      });
+    }
+  }
+  for (const it of live) for (const l of linesFor(it, { onTop: tops.has(it) })) lines.add(l);
+  const shift = (t) => t.sub(t0);
+  return {
+    length: t1.sub(t0),
+    pictures: pictures.map((p) => ({ ...p, from: shift(p.from), to: shift(p.to) })),
+    sounds: sounds.map((s) => ({ ...s, from: shift(s.from), to: shift(s.to), ...(s.fade ? { fade: { ...s.fade, start: shift(s.fade.start), end: shift(s.fade.end) } } : {}) })),
+    lines: [...lines],
+    detached: live.some((it) => it.detachedFrom),
+    split: live.some((it) => it.splitOf),
+    connected: live.some((it) => it.lane !== 0),
+  };
+}
+
+// ---------- windows of a version ----------
+
+// A time on a version's frame grid (its rate), or as it is when the version has none.
+export const onFrames = (t, rate) => (rate ? onGrid(nearestFrame(t, rate), rate) : t);
+
+// A window [in, out) of a version, checked: inside it, at least one frame, at most max seconds.
+export function windowOf(version, tIn, tOut, { field = 'range', max = MAX_RANGE_S } = {}) {
+  const a = readTime(tIn);
+  const b = readTime(tOut);
+  if (!a || !b) throw new Refusal({ field, fix: 'in and out are seconds from the start, as numbers (3.5) or exactly ("7007/2000"), with out after in.' });
+  const t0 = onFrames(a, version.rate);
+  let t1 = onFrames(b, version.rate);
+  if (t0.cmp(version.length) >= 0) throw new Refusal({ field, fix: `in ${s3(t0)} s is at or past the end (${s3(version.length)} s).` });
+  if (t1.cmp(version.length) > 0) t1 = version.length;
+  if (t1.cmp(t0) <= 0) throw new Refusal({ field, fix: 'the range is empty: out must be at least one frame after in.' });
+  if (t1.sub(t0).toNumber() > max + 1e-6) throw new Refusal({ field, fix: `the range is ${s3(t1.sub(t0))} s; a preview shows at most ${max} s here. Pick a shorter range.` });
+  return [t0, t1];
+}
+
+// The windows before and after a change to one item: the item with PAD_S around it in each
+// version (or, where it is in one version only, the same place in the other), each cut to MAX_SIDE_S.
+export function changeWindows(before, after, itemId, { pad = PAD_S, max = MAX_SIDE_S, at = null } = {}) {
+  // An item with a split edit spans its picture and its sound.
+  const span = (v) => {
+    const own = v.items.filter((it) => it.id === itemId || it.splitOf === itemId);
+    return own.length ? { at: own.reduce((m, x) => qmin(m, x.at), own[0].at), end: own.reduce((m, x) => qmax(m, x.end), own[0].end) } : null;
+  };
+  const ib = span(before);
+  const ia = span(after);
+  const ref = ib ?? ia;
+  const base = ref ? null : seconds(at ?? 0);
+  const win = (v, it) => {
+    const r = it ?? ref;
+    let a = r ? r.at.sub(seconds(pad)) : base.sub(seconds(pad));
+    let b = r ? r.end.add(seconds(pad)) : base.add(seconds(pad));
+    if (a.cmp(ZERO) < 0) a = ZERO;
+    if (b.sub(a).toNumber() > max) b = a.add(seconds(max));
+    if (b.cmp(v.length) > 0) b = v.length;
+    if (a.cmp(b) >= 0) a = qmax(ZERO, b.sub(seconds(Math.min(max, 2 * pad))));
+    return [onFrames(a, v.rate), onFrames(b, v.rate)];
+  };
+  return { before: win(before, ib), after: win(after, ia), found: { before: !!ib, after: !!ia } };
+}
+
+export const secondsText = s3;

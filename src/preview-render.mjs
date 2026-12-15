@@ -1,0 +1,189 @@
+// Previews as ffmpeg makes them. A job (from planned windows) is quantized to whole frames of the
+// preview's rate and whole samples at 48 kHz, so its parts add up exactly; it names files by content
+// id only, so it can be hashed into a cache key and shown to anyone. renderArgs turns it into one
+// ffmpeg command: each picture piece and each sound read with input seeking from the file cut0
+// serves for that content id, scaled into one frame size, laid end to end; sounds delayed to their
+// place, faded and summed over silence; parts of a change joined by a short black gap; the two
+// sides of a pair side by side. No metadata of the sources is copied into the output.
+import { Q, seconds, nearestFrame } from './time.mjs';
+import { SAFE_INPUT, even } from './media.mjs';
+
+export const RENDER_VERSION = 1;
+export const SAMPLE_RATE = 48000;
+export const MAX_EDGE = 640;
+export const MAX_FPS = 30;
+export const GAP_S = new Q(1n, 2n);
+// The fade at each end when one is asked for, in seconds (at most a tenth of the clip).
+export const END_FADE_S = 0.25;
+const SR = new Q(BigInt(SAMPLE_RATE));
+const r6 = (x) => Math.round(x * 1e6) / 1e6;
+
+// The frame size of a preview: the version's own shape inside MAX_EDGE x MAX_EDGE, never larger
+// than the version itself, with even sides. 16:9 when the shape is not known.
+export function frameBox(size, edge = MAX_EDGE) {
+  const [w, h] = Array.isArray(size) && size[0] > 0 && size[1] > 0 ? size : [1920, 1080];
+  const k = Math.min(edge / w, edge / h, 1);
+  return { w: even(w * k), h: even(h * k) };
+}
+// The preview's frame rate: the version's own, halved until it is at most MAX_FPS (59.94 to 29.97).
+export function previewRate(rate) {
+  let r = rate instanceof Q ? rate : null;
+  if (!r || r.cmp(1) < 0) return new Q(30n);
+  while (r.cmp(MAX_FPS + 0.5) > 0) r = r.div(2n);
+  return r;
+}
+// The video bit rate: 1.2 Mb/s for 640x360 at 30 frames a second, scaled by pixels a second.
+export const bitRate = (w, h, fps) => Math.max(300000, Math.round(1.2e6 * (w * h * fps) / (640 * 360 * 30)));
+
+const frames = (t, rate) => Number(nearestFrame(t, rate));
+const samples = (t) => Number(nearestFrame(t, SR));
+
+// One planned window as whole frames and samples. Pieces that round to nothing are dropped.
+export function quantize(win, rate) {
+  const total = frames(win.length, rate);
+  const pictures = [];
+  for (const p of win.pictures) {
+    const n = frames(p.to, rate) - frames(p.from, rate);
+    if (n <= 0) continue;
+    pictures.push(p.black ? { frames: n, black: p.black } : { frames: n, file: p.file, src: p.src.toString(), still: !!p.still });
+  }
+  const sounds = [];
+  for (const s of win.sounds) {
+    const at = samples(s.from);
+    const n = samples(s.to) - at;
+    if (n <= 0) continue;
+    const out = { file: s.file, src: s.src.toString(), samples: n, delay: at, gain: s.gain === null || s.gain === undefined ? null : Number.isFinite(s.gain) ? r6(s.gain) : '-inf' };
+    if (s.fade) {
+      const local = (t) => r6(t.sub(s.from).toNumber());
+      out.fade = { start: local(s.fade.start), end: local(s.fade.end), in: r6(s.fade.in), out: r6(s.fade.out) };
+    }
+    sounds.push(out);
+  }
+  return { frames: total, samples: samples(win.length), pictures, sounds };
+}
+
+export const gapPart = (rate) => ({ gap: true, frames: frames(GAP_S, rate), samples: samples(GAP_S) });
+
+// The gain over a sound's own time t (from 0 at its start) for its fade handles, as an ffmpeg expression.
+function fadeExpr(f) {
+  const terms = [];
+  if (f.in > 0) terms.push(`clip((t-(${f.start}))/${f.in},0,1)`);
+  if (f.out > 0) terms.push(`clip(((${f.end})-t)/${f.out},0,1)`);
+  return terms.join('*') || '1';
+}
+
+// The ffmpeg arguments for a job. resolve(contentId) gives { path, sound } (sound: the index of the
+// sound stream among the file's audio streams). out is the file to write.
+export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', comment = '' } = {}) {
+  const { w, h } = job.box;
+  const rate = seconds(job.rate);
+  const R = job.rate;
+  const inputs = [];
+  const graph = [];
+  let n = 0;
+  const input = (args) => { inputs.push(...args); return n++; };
+  const black = (count, label) => graph.push(`color=c=black:s=${w}x${h}:r=${R},format=yuv420p,setsar=1,trim=end_frame=${count},setpts=PTS-STARTPTS[${label}]`);
+  const silence = (count, label) => graph.push(`anullsrc=r=${SAMPLE_RATE}:cl=stereo,atrim=end_sample=${count},asetpts=PTS-STARTPTS[${label}]`);
+  const fit = `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p`;
+
+  const chain = (seg, tag, { sound = true } = {}) => {
+    if (seg.gap) {
+      black(seg.frames, `${tag}v`);
+      if (sound) silence(seg.samples, `${tag}a`);
+      return;
+    }
+    const v = [];
+    seg.pictures.forEach((p, i) => {
+      const label = `${tag}p${i}`;
+      v.push(label);
+      if (p.black) return black(p.frames, label);
+      const f = resolve(p.file);
+      const dur = (p.frames / rate.toNumber() + 1).toFixed(3);
+      if (p.still) {
+        const k = input(['-f', 'image2', '-loop', '1', '-framerate', R, '-t', dur, ...SAFE_INPUT, '-i', f.path]);
+        return graph.push(`[${k}:v:0]${fit},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
+      }
+      const k = input(['-ss', seconds(p.src).toNumber().toFixed(6), '-t', dur, ...SAFE_INPUT, '-i', f.path]);
+      return graph.push(`[${k}:v:0]setpts=PTS-STARTPTS,fps=${R},${fit},tpad=stop_mode=clone:stop_duration=${dur},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
+    });
+    if (!v.length) { black(seg.frames, `${tag}p0`); v.push(`${tag}p0`); }
+    graph.push(`${v.map((l) => `[${l}]`).join('')}concat=n=${v.length}:v=1:a=0[${tag}v]`);
+    if (!sound) return;
+    const a = [`${tag}s`];
+    silence(seg.samples, `${tag}s`);
+    seg.sounds.forEach((s, i) => {
+      const f = resolve(s.file);
+      const k = input(['-ss', seconds(s.src).toNumber().toFixed(6), '-t', (s.samples / SAMPLE_RATE + 1).toFixed(3), ...SAFE_INPUT, '-i', f.path]);
+      const steps = ['asetpts=PTS-STARTPTS', `aresample=${SAMPLE_RATE}`, `aformat=sample_fmts=fltp:sample_rates=${SAMPLE_RATE}:channel_layouts=stereo`,
+        `apad=whole_len=${s.samples}`, `atrim=end_sample=${s.samples}`];
+      if (s.gain === '-inf') steps.push('volume=0');
+      else if (typeof s.gain === 'number' && s.gain !== 0) steps.push(`volume=${s.gain}dB`);
+      if (s.fade) steps.push('asetnsamples=n=480', `volume='${fadeExpr(s.fade)}':eval=frame`);
+      if (s.delay > 0) steps.push(`adelay=delays=${s.delay}S:all=1`);
+      const label = `${tag}a${i}`;
+      graph.push(`[${k}:a:${f.sound}]${steps.join(',')}[${label}]`);
+      a.push(label);
+    });
+    graph.push(a.length === 1 ? `[${a[0]}]anull[${tag}a]` : `${a.map((l) => `[${l}]`).join('')}amix=inputs=${a.length}:duration=first:normalize=0:dropout_transition=0[${tag}a]`);
+  };
+
+  if (job.layout === 'pair') {
+    const [left, right] = job.parts;
+    const pick = job.sound === 'right' ? 1 : job.sound === 'none' ? -1 : 0;
+    chain(left, 'l', { sound: pick === 0 });
+    chain(right, 'r', { sound: pick === 1 });
+    // The shorter side holds its last frame until the longer one ends.
+    const most = Math.max(left.frames, right.frames);
+    const pad = (seg, tag) => {
+      if (seg.frames >= most) return `${tag}v`;
+      graph.push(`[${tag}v]tpad=stop_mode=clone:stop=${most - seg.frames}[${tag}w]`);
+      return `${tag}w`;
+    };
+    graph.push(`[${pad(left, 'l')}][${pad(right, 'r')}]hstack=inputs=2[vout]`);
+    const total = Math.round((most / rate.toNumber()) * SAMPLE_RATE);
+    if (pick < 0) silence(total, 'aout');
+    else graph.push(`[${pick === 0 ? 'l' : 'r'}a]apad=whole_len=${total},atrim=end_sample=${total}[aout]`);
+  } else {
+    job.parts.forEach((seg, i) => chain(seg, `q${i}`));
+    if (job.parts.length === 1) graph.push('[q0v]null[vout]', '[q0a]anull[aout]');
+    else graph.push(`${job.parts.map((_, i) => `[q${i}v][q${i}a]`).join('')}concat=n=${job.parts.length}:v=1:a=1[vout][aout]`);
+  }
+
+  const fps = rate.toNumber();
+  // Fades at the two ends only when asked: by default a clip starts and ends on a cut, so it loops.
+  let maps = ['[vout]', '[aout]'];
+  if (job.fade) {
+    const total = (job.layout === 'pair' ? Math.max(...job.parts.map((p) => p.frames)) : job.parts.reduce((s, p) => s + p.frames, 0)) / fps;
+    const d = Math.min(END_FADE_S, total / 10).toFixed(3);
+    const late = Math.max(0, total - Number(d)).toFixed(3);
+    graph.push(`[vout]fade=t=in:st=0:d=${d},fade=t=out:st=${late}:d=${d}[vend]`, `[aout]afade=t=in:st=0:d=${d},afade=t=out:st=${late}:d=${d}[aend]`);
+    maps = ['[vend]', '[aend]'];
+  }
+  const video = encoder === 'videotoolbox'
+    ? ['-c:v', 'h264_videotoolbox', '-allow_sw', '1', '-b:v', String(bps)]
+    : ['-c:v', 'libx264', '-preset', 'veryfast', '-b:v', String(bps), '-maxrate', String(Math.round(bps * 1.5)), '-bufsize', String(bps * 2)];
+  return [
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputs,
+    '-filter_complex', graph.join(';'), '-map', maps[0], '-map', maps[1],
+    ...video, '-g', String(Math.max(1, Math.round(fps * 2))), '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', String(SAMPLE_RATE), '-ac', '2',
+    '-map_metadata', '-1', '-map_chapters', '-1', '-metadata', 'title=cut0 preview', ...(comment ? ['-metadata', `comment=${comment}`] : []),
+    '-movflags', '+faststart', '-f', 'mp4', out,
+  ];
+}
+
+// How long a job plays, in seconds, and its parts on the preview's own clock.
+export function timingOf(job) {
+  const fps = seconds(job.rate).toNumber();
+  if (job.layout === 'pair') {
+    const most = Math.max(...job.parts.map((p) => p.frames));
+    return { seconds: r6(most / fps), parts: job.parts.map((p, i) => ({ side: i === 0 ? 'left' : 'right', from_s: 0, to_s: r6(p.frames / fps) })) };
+  }
+  let at = 0;
+  const parts = job.parts.map((p) => {
+    const from = at;
+    at += p.frames;
+    return { from_s: r6(from / fps), to_s: r6(at / fps), ...(p.gap ? { gap: true } : {}) };
+  });
+  return { seconds: r6(at / fps), parts };
+}

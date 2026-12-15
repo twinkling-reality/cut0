@@ -62,7 +62,7 @@ test('an import writes a run, the assets and the observations; a read of the sam
   assert.doesNotMatch(res.text, /\/(Users|private|var|tmp)\//, 'no paths in the answer');
   const run = d.store.getRun(out.run);
   assert.deepEqual([run.extractor, run.tool], ['cut0.fcp-library', 'fcp-connector']);
-  assert.match(run.version, /^fcp-connector 0\.1\.0; catalog 1220$/);
+  assert.match(run.version, /^fcp-connector 0\.2\.0; catalog 1220$/);
   assert.equal(run.params.library, IDS.library);
   assert.deepEqual(d.store.listAssets('film').map((a) => a.type).sort(), ['image', 'sequence', 'video', 'video']);
   const obs = d.store.listObservations({ project: 'film', asset: seq });

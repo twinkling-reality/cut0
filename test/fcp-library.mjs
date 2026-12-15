@@ -212,11 +212,27 @@ export function makeLibrary(dir, opts = {}) {
 
   const p = new ObjectDb();
   const ref = (uid) => p.obj('FFAssetRef', { mediaIdentifier: uid });
-  const component = (uid) => { const c = p.obj('FFAnchoredMediaComponent', {}); p.rel(c, 'media', [ref(uid)]); return c; };
+  // A clip's video component; with split ([lead, trail] in 1/24000 s), its expanded audio: an audio
+  // component anchored to it, starting lead before the picture and ending trail after it.
+  const component = (uid, { split = null, at = 0, dur = 0 } = {}) => {
+    const c = p.obj('FFAnchoredMediaComponent', {});
+    p.rel(c, 'media', [ref(uid)]);
+    if (split) {
+      const a = p.obj('FFAnchoredMediaComponent', { anchorPair: `{(${at}/24000s),(${at}/24000s)}`, clippedRange: `{(${at - split[0]}/24000s),(${dur + split[0] + split[1]}/24000s)}`, anchoredLane: -1 });
+      p.rel(a, 'media', [ref(uid)]);
+      p.rel(c, 'anchoredItems', [a]);
+    }
+    return c;
+  };
+  // opts.split: { c1: [lead, trail], c2: [lead, trail] }; clip 2 then starts 1.001 s into its media,
+  // so its sound can start before its picture.
+  const split = opts.split ?? {};
+  const c2in = opts.split ? 24024 : 0;
   // clip 1: in-point 2 s after the media's start timecode (3600 s on the 1001/24000 grid)
   const c1in = 86486400 + 48048;
-  const c1 = p.obj('FFAnchoredCollection', { displayName: NAMES.m1, clippedRange: `{(${c1in}/24000s),(${v2 ? 36036 : 48048}/24000s)}` }, IDS.c1);
-  p.rel(c1, 'containedItems', [component(IDS.m1)]);
+  const c1dur = v2 ? 36036 : 48048;
+  const c1 = p.obj('FFAnchoredCollection', { displayName: NAMES.m1, clippedRange: `{(${c1in}/24000s),(${c1dur}/24000s)}` }, IDS.c1);
+  p.rel(c1, 'containedItems', [component(IDS.m1, { split: split.c1, at: c1in, dur: c1dur })]);
   const blur = p.obj('FFEffect', { effectID: 'FxPlug:GAUSSIAN-BLUR-TEST', displayName: 'Gaussian Blur', effectType: 'effect.video.filter', channelData: ozml({ Amount: v2 ? 20 : 10 }) }, IDS.blur);
   const stack = p.obj('FFEffectStack', {});
   p.rel(stack, 'effects', [blur]);
@@ -229,8 +245,8 @@ export function makeLibrary(dir, opts = {}) {
   p.rel(title, 'effectStack', [tStack]);
   const marker = p.obj('FFAnchoredTimeMarker', { displayName: NAMES.marker, anchorPair: `{(0s),(${c1in + 12012}/24000s)}`, duration: '1001/24000s' }, IDS.marker);
   p.rel(c1, 'anchoredItems', [title, marker]);
-  const c2 = p.obj('FFAnchoredCollection', { displayName: NAMES.m2, clippedRange: '{(0s),(72072/24000s)}' }, IDS.c2);
-  p.rel(c2, 'containedItems', [component(IDS.m2)]);
+  const c2 = p.obj('FFAnchoredCollection', { displayName: NAMES.m2, clippedRange: `{(${c2in}/24000s),(72072/24000s)}` }, IDS.c2);
+  p.rel(c2, 'containedItems', [component(IDS.m2, { split: split.c2, at: c2in, dur: 72072 })]);
   const spine = p.obj('FFAnchoredCollection', { isSpine: 1, unclippedStart: '0s' });
   p.rel(spine, 'containedItems', [c1, c2]);
   const total = (v2 ? 36036 : 48048) + 72072;
