@@ -1,8 +1,78 @@
 # cut0
 
-Design a video with AI agents on your Mac, then edit it in Final Cut Pro.
+cut0 is a local daemon for macOS that keeps the memory of a video project: the footage as assets
+with content ids, what local analysis measured in it, what agents propose, and what the owner
+decided. Agents read and add to it over MCP. The owner answers on a review board. Edits leave as
+FCPXML for Final Cut Pro.
 
-cut0 is in early development. There is nothing to install yet.
+Everything runs on the owner's Mac. Agents get measurements, ids and `cut0://` addresses, never
+footage, frames or file paths.
+
+## Features
+
+- **MCP server.** Agents find, read and propose through one set of tools, over MCP or a JSON API.
+- **Event log.** One append-only SQLite log, chained with HMAC-SHA256 and checked at every start.
+- **Media ingest.** Proxies a browser can play, then loudness, motion, held frames, sound events,
+  speech to text, Vision labels and moments, in background jobs.
+- **Search.** The owner's search over moments in the footage, ranked and grouped per asset.
+- **Frame lookup.** A screenshot or one frame to the clip, the source time and where the film uses
+  it.
+- **Previews.** Short MP4 clips of a range, a before and after, or two ranges side by side.
+- **FCPXML export.** Ranges in order as FCPXML 1.14, on each media's own frame grid.
+- **Final Cut library connector.** Reads a copy of a library's newest backup and turns the changes
+  between reads into observed steps.
+- **Decision log and precedents.** Decisions put to the owner, and the owner's picks, noes and
+  rules, each with its scope, pushed to agents when they work on that part.
+- **Checks.** Rules a detector can measure, run on every proposal of ranges and every export.
+- **Levels.** Rules and precedents at the level of a person, a brand, an outlet or one work.
+- **Owner passkeys.** WebAuthn signatures on owner actions, with recovery codes.
+- **Activity log.** Every agent call, with what it changed, and Claude Code sessions as read-only
+  lanes.
+- **Ask and Agent runs.** The owner asks in plain words; the agent answers, or plans a change that
+  arrives as a new FCPXML version.
+- **Agent roles.** Each role an agent is given keeps a mark and a history of its work.
+- **Backups.** A nightly copy of the database, the newest seven kept.
+
+## Requirements
+
+- macOS 26 with Xcode or the Command Line Tools (`swiftc`), for the Apple frameworks.
+- Node.js 24 or later. cut0 uses only Node's built-in modules: there is nothing to install.
+- `ffmpeg` and `ffprobe` on your `PATH`.
+
+## Quick start
+
+```sh
+git clone https://github.com/twinkling-reality/cut0.git
+cd cut0
+zsh scripts/dev.zsh start            # http://localhost:4756, data in ../cut0-data
+node bin/cut0.mjs board-link         # the one-time link that opens the board
+CUT0_LANE_TOKEN="$(cat ../cut0-data/lead.token)" \
+  node bin/cut0.mjs ingest --project demo --folder /path/to/footage
+node bin/cut0.mjs token mint --lane editor   # a token for an agent
+```
+
+The [tutorial](docs/getting-started.md) walks through these steps and connects Claude Code.
+
+## Documentation
+
+- [Getting started](docs/getting-started.md): from a clone to an agent reading your footage.
+- [How-to guides](docs/README.md#how-to-guides): connect an agent, ingest footage, enrol a
+  passkey, back up and restore, read a Final Cut library, and more.
+- [Reference](docs/README.md#reference): the command line, MCP tools and addresses, the HTTP
+  API, the data and key folders.
+- [Explanation](docs/README.md#explanation): how the log, the owner and the agents fit together,
+  and why cut0 works the way it does.
+- [skills/cut0/SKILL.md](skills/cut0/SKILL.md): how agents work with cut0, also served as
+  `cut0://skill`.
+
+## Tests
+
+```sh
+npm test
+```
+
+The tests make their own media with ffmpeg (test patterns and tones) and run the daemon on a free
+port. See [Testing](docs/reference/testing.md) for the opt-in tests.
 
 ## License
 

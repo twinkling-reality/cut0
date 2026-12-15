@@ -1,0 +1,67 @@
+# Start Ask and Agent runs
+
+The owner asks in plain words, and cut0 runs an agent with cut0's tools only. All of these routes
+are owner routes: they need the owner's session and come from the board's own origin. See
+[Runs](../reference/runs.md) for how the agent is started and what it may call.
+
+## Ask
+
+```text
+POST /api/owner/run
+{ "mode": "ask", "project": "demo", "text": "Which clip has the sunset?" }
+```
+
+The answer comes in one line, with a short clip of the owner's own footage when one shows it.
+Nothing changes.
+
+## Agent
+
+```text
+POST /api/owner/run
+{ "mode": "agent", "project": "demo", "text": "Make the opening slower" }
+```
+
+Both modes also take, optionally, `range` (an asset or a range of one, as
+`"cut0://range/<asset>/<in>-<out>"` or `{"asset", "in", "out"}`), `model`, and `team`, which joins
+the team of an earlier run of the same request. The reply is 202 with the run's id, agent, team
+and title.
+
+An Agent run plans first. The agent may only look, and replies with at most two lines in Final
+Cut Pro's own words: what moves, and which clips. cut0 adds how long it usually takes. Nothing
+changes until the owner answers:
+
+- `POST /api/owner/run/go {"run", "plan"?}` agrees to the plan, or to the owner's own words in
+  `plan`, and starts the change.
+- `POST /api/owner/run/stop {"run"}` says no to a plan waiting, or stops a run that is going.
+- `POST /api/owner/run/pick {"run", "version"}` picks one of two versions and returns its reason.
+
+The change arrives as a new timeline version: an FCPXML file that opens as a new project in Final
+Cut Pro, never an edit to the open one. It ends in one done line naming the control and the
+value, with its reason kept behind it. When the change needs the owner's call, the agent exports
+two versions named by technique, and the reason of each comes only after the owner picks one.
+
+## With a passkey enrolled
+
+The yes and the pick are owner events (`run_decision`). Without a passkey, `run/go` and `run/pick`
+write them with the session. Once one is enrolled, those two routes are refused (401,
+`passkey-required`). The board sends `{"op": "run_go", "run", "plan"?}` or
+`{"op": "run_pick", "run", "version"}` through `POST /api/owner/begin`, signs the challenge with
+the passkey, and the reply of `POST /api/owner/finish` carries what the run did in `runs`.
+Starting and stopping a run stay session actions.
+
+## Follow a run
+
+- `GET /api/board/runs` lists runs (`?project`, `?team`, `?asset` or `?record` for the runs that
+  touched one), each with its agent, team, title, status, what it is doing and what it needs from
+  the owner (`plan` or `pick`).
+- `GET /api/board/runs/<run>?after=<id>` gives a run's plan, reply, new version and the steps after
+  a given one, for polling, and `work`: the whole record of what it read and searched, what it
+  changed, on which media and time ranges, and the reasons it gave.
+
+One phase runs at a time. Ask runs and plans stop after 5 minutes, making a change after 15.
+
+## Keep runs on one provider
+
+The owner setting `run.provider` is per project: `"anthropic"` or `"any"`, `"any"` by default.
+With `"anthropic"`, a run whose model calls would go elsewhere is refused before it starts (409),
+and one whose first event says so is ended.

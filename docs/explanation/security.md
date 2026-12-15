@@ -1,0 +1,84 @@
+# The owner, agents and privacy
+
+cut0 is built for one owner and many agents on one Mac. The owner's decisions must be the owner's,
+and the owner's footage, file names and private words must reach an agent only when the owner says
+so.
+
+## The owner's session
+
+At each start the daemon makes a new owner session secret (32 random bytes) and a one-time link to
+the board. Opening the link trades the code for the secret; the board page keeps it in memory and
+sends it with every board and owner request. Requests without it get 401, and media URLs on the
+board are signed with it.
+
+Owner actions take two requests. The first (`POST /api/owner/begin`) returns the events the action
+would write and a challenge: SHA-256 over those events, the log head and a random nonce, usable
+once, for five minutes. The second (`POST /api/owner/finish`) sends them back, and the daemon
+writes them only if they are the same events. Owner routes take requests only from the board's
+exact origin: a page on another localhost port is another origin.
+
+## The owner's passkey
+
+A passkey (WebAuthn, relying party ID `localhost`, the board's exact origin, user verification
+required, attestation `none`) signs the owner's challenge with Touch ID or the device's PIN. Once
+one is enrolled, every owner action needs its signature: begin returns `publicKey`, the options for
+`navigator.credentials.get`, and finish takes the result as `assertion`. Without it, or with one
+that does not verify, nothing is written (401), and the session alone is refused.
+
+Owner events then record proof `"passkey"` with the credential and the assertion, so each one can
+be checked against the enrolled key later, with `cut0 passkeys verify`. The passkeys are owner
+events of kind `passkey` in the log, read from it at every start; only the owner can write them.
+See [Enrol and manage passkeys](../how-to/passkeys.md).
+
+## What this does not cover
+
+- Until a passkey is enrolled, owner events record proof `"session"`, and any program that can
+  read the key folder can act as the owner.
+- Whoever reaches an empty install first enrols the first passkey. That is why its fingerprint is
+  shown to the owner, to keep and pin with `cut0 passkeys verify --pin`.
+- The browser's prompt names the site, not the action. The board page should show the exact events
+  being signed next to the button.
+
+## Lanes and scopes
+
+Every agent works as a lane, and the lane comes from its token. The daemon stores only the token's
+hash. A lane token can read, propose, post and export by default; it cannot ingest, relay the
+owner's words, mint tokens or write anything as the owner. Each lane has a budget of calls a
+minute, posts an hour and claims an hour.
+
+## Data classes
+
+Every event has a class:
+
+- **D**, derived: measurements, labels, structure and decisions. Any agent may read it.
+- **P**, private: it leaves through the door only when the owner shares it. Transcript lines reach
+  agents only when the owner turns on `share.speech` for a project, and the other class P records,
+  such as private story records, only when the owner turns on `share.private`.
+- **N**, never: file paths, file names and proxies never leave the Mac through the door.
+
+File paths, file names and held material never appear in anything an agent receives: a field that
+would carry one is replaced with `[withheld: path]`, and text an agent writes is refused if it looks
+like a path or a media file name. The place a file was taken (from its own metadata) is class N:
+only the owner's own views show it.
+
+## Holds
+
+A hold covers the file and everything made from it. A held file, or a held range, is not analysed,
+and no observation, moment, transcript line or claim about it reaches an agent, including
+transcript lines made before the hold. A hold follows the content id, so the same bytes under
+another name or in another folder stay held. The owner holds and releases from the board; a
+release by asset clears every hold on that file.
+
+## Served files
+
+Posts read only inside the folders cut0 serves: ingested folders and folders named with
+`--footage`. A path outside them, a missing file, a folder and a file that is not media all get the
+same answer. Media is served only after the opened file is checked to be inside those folders.
+
+## The network
+
+The daemon listens on loopback only and answers only to its own loopback names, which blocks DNS
+rebinding. A write from a page on another origin is refused. cut0's own code makes one kind of
+outbound request: the board import, which reads only from loopback addresses. An agent sends what
+the door gives it to its model's provider; an Ask or Agent run does the same, as any agent lane
+does. See [Runs](../reference/runs.md#what-leaves-the-mac).

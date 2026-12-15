@@ -1,0 +1,186 @@
+# Command line
+
+```sh
+node bin/cut0.mjs <command> [options]
+```
+
+`npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
+
+Every command but `serve`, `board-link` and `passkeys` talks to the daemon at `--api` (by default
+`http://127.0.0.1:4756`, or `CUT0_API`) with the token in `CUT0_LANE_TOKEN` or `--token`.
+`token`, `backup`, `import-board` and `import-fcp` use the lead's token from
+`<data>/lead.token` when no token is given. `--data` defaults to `cut0-data` next to the
+repository. `--json` prints the daemon's reply as JSON.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 2 | Refused: the message says what to fix. |
+| 1 | The daemon could not be reached, or failed. |
+
+## serve
+
+Starts the daemon.
+
+| Option | Meaning |
+| --- | --- |
+| `--port <n>` | Port, 4756 by default. |
+| `--data <dir>` | Data folder. |
+| `--keys <dir>` | Key folder; by default a folder under `~/Library/Application Support/cut0/`. |
+| `--footage <dir>` | A folder whose media the board may post and serve. Repeat for more. |
+| `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
+| `--board <dir>` | Serve the board page's files from this folder instead of the built-in page. |
+| `--load-limit <n>` | One-minute load average above which ingest jobs and preview renders wait. |
+| `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. |
+| `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
+| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the extractor. `tier`, the default, runs proxies at utility and analysis at background. |
+| `--remux-hevc` | Copy HEVC video into an MP4 instead of encoding an H.264 proxy, for files that need no other change. Off by default. |
+| `--claude-projects <dir>` | Where Claude Code keeps session transcripts, `~/.claude/projects` by default. |
+| `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |
+| `--agent <program>` | The program that runs Ask and Agent requests, `claude` by default. |
+| `--agent-model <name>` | The model it runs with. |
+
+`zsh scripts/dev.zsh start | stop | status` starts, stops or checks a daemon on port 4756 (or
+`CUT0_PORT`) with data in `../cut0-data` (or `CUT0_DATA`) and its log in `daemon.log` there.
+Extra arguments to `start` go to `cut0 serve`.
+
+## board-link
+
+```sh
+cut0 board-link [--data <dir>] [--keys <dir>]
+```
+
+Prints the current unused one-time link that opens the board.
+
+## passkeys verify
+
+```sh
+cut0 passkeys verify [--data <dir>] [--pin "<fingerprint>"]...
+```
+
+Checks every owner event against the passkeys in the log, and with pins, each passkey against a
+fingerprint kept at enrolment. Reads the database only. See
+[Enrol and manage passkeys](../how-to/passkeys.md#verify-the-log-later).
+
+## token
+
+```sh
+cut0 token mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
+cut0 token revoke --lane <name>
+```
+
+See [Connect an agent](../how-to/connect-an-agent.md).
+
+## backup
+
+```sh
+cut0 backup
+```
+
+A backup of the database now. Lead only.
+
+## import-board
+
+```sh
+cut0 import-board --project <id> [--from http://127.0.0.1:4747]
+```
+
+Decisions, answers and media of an earlier board, read with GET only. Lead only.
+
+## import-fcp
+
+```sh
+cut0 import-fcp --project <id> [--library <name>] [--backups-root <dir>] | --bundle <x.fcpbundle> | --copy <dir>
+cut0 import-fcp --project <id> [--library <name>] [--backups-root <dir>] --watch [--off]
+```
+
+A Final Cut library, from its newest finished backup by default. `--watch` reads it again after
+each new finished backup. Lead only.
+
+## ingest
+
+```sh
+cut0 ingest --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
+cut0 ingest --project <id> --retry-failed [all]
+```
+
+Lead only. See [Ingest footage](../how-to/ingest-footage.md).
+
+## status
+
+```sh
+cut0 status [--project <id>]
+```
+
+Reads `cut0://project/<id>`, or `cut0://projects` without a project.
+
+## find
+
+```sh
+cut0 find <words> [--project <id>] [--type <type>] [--phrasing <text>]... [--part <part>] [--topics song,pace]
+```
+
+The `find` tool. `--type` is one of `asset`, `claim`, `observation`, `post`, `owner_words`,
+`decision`, `precedent`, `branch`, `concept`, `step` and `guide`. Each `--phrasing` is one more way
+to ask the same question; their union is searched.
+
+## brief
+
+```sh
+cut0 brief --project <id> [--part <part>] [--topics song,pace]
+```
+
+The `brief` tool: the standing precedents and the rest of what a lane needs for a part.
+
+## read
+
+```sh
+cut0 read <cut0:// address>
+```
+
+## md
+
+```sh
+cut0 md --project <id> --out <dir>
+```
+
+Writes the brief, precedents, decisions, bible and glossary as read-only Markdown files (mode 444),
+each replaced whole on every run. They are views: edits to them change nothing in cut0.
+
+## propose, post, inbox, checkpoint, resume
+
+```sh
+cut0 propose --project <id> --file <claims.json>     # a JSON list of claims
+cut0 post --file <post.json>                         # board_post
+cut0 inbox [--after <n>]                             # board_inbox
+cut0 checkpoint [--done <text>] [--next <text>] [--cursor <n>]
+cut0 resume                                          # lane_resume
+```
+
+## export
+
+```sh
+cut0 export --project <id> --name <name> --ranges <id or address>,... [--rate 25]
+```
+
+The `export_fcpxml` tool.
+
+## relay
+
+```sh
+cut0 relay --post <id> --text "<the owner's words>" [--option <id>] [--chat-time <iso time>]
+```
+
+The lead relays the owner's words from a chat. They are labelled relayed, and a relayed answer
+stays open on the board until the owner confirms it.
+
+## scripts/learning-eval.mjs
+
+```sh
+node scripts/learning-eval.mjs --data <dir> | --db <cut0.db> [--project <id>] [--k 3] [--window 10] [--kinds pick,rule,note] [--json]
+```
+
+Replays the owner's decisions in time order and reports how often earlier precedents would have
+found and agreed with each one. Reads the database only.

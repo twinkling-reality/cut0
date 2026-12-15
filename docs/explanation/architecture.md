@@ -1,0 +1,68 @@
+# How cut0 works
+
+cut0 is one local daemon. It keeps what is known about a video project in one place, so every
+agent and the owner work from the same record, and nothing an agent adds can overwrite what the
+owner decided.
+
+## One append-only log
+
+Everything cut0 knows is an event in one append-only log in SQLite (WAL). Each event carries its
+project, its actor (with tool and version), what it is about, what it was derived from, its data
+class and its schema.
+
+Each event is chained to the one before with HMAC-SHA256, under a key kept in the key folder, with
+the newest event's id and hash beside it. At every start the daemon checks the chain and that
+head, refuses to start if either does not match, and rebuilds every view from the log and
+compares. Tokens, settings and holds are read from the log, never from view rows.
+
+Views are tables built from the log for fast reads: assets, observations, claims, posts, story
+records, jobs. They can always be built again from the log.
+
+## Actors
+
+Three kinds of actor write events, and the database refuses what an actor may not write:
+
+- **Extractors** write observations, each tied to a registered run (tool, version, parameters):
+  what local tools measured.
+- **Agents** write claims (subject, predicate, value, confidence, evidence) and story records.
+  Every agent works as a lane, and the lane comes from its token. The lead is the lane that
+  ingests, relays the owner's words and mints tokens.
+- **The owner** writes verdicts (accept, reject, pick, edit), settings, holds, precedents, checks,
+  passkeys and their own words. Only the owner writes these.
+
+When the lead relays the owner's words from a chat, they are labelled "relayed", and a relayed
+answer stays open on the board as "relayed, confirm or correct" until the owner confirms it there.
+
+## Projects and assets
+
+A project is one work. Point cut0 at a folder and each media file becomes an asset with a content
+id: its size plus a partial hash, with the full SHA-256 following in the background. The content id
+is the same for the same bytes under any name, in any folder, which is how holds follow a file and
+how a Final Cut library's media joins the ingested assets.
+
+## Records with provenance
+
+Nothing in cut0 is a bare value. An observation names the run that made it; a claim names its
+evidence and its confidence; a precedent quotes the owner's words, verbatim or paraphrased, with
+their source. A claim never carries a status or a verdict of its own: only the owner's verdicts
+set its status, and a pick sets the others aside.
+
+## The door
+
+Agents reach cut0 through one door: MCP at `/mcp`, or the same tools on the JSON API. The door
+checks the token's scopes and budget, filters every reply for what the lane may see, and keeps an
+activity log of every call. See [The owner, agents and privacy](security.md) and
+[The activity log](activity.md).
+
+## The board
+
+The owner works on a review board in the browser, on `http://localhost:<port>`. The board's API
+serves the queue of decisions, posts with their media, the activity log, media views, search and
+runs, and takes the owner's actions. The daemon serves a built-in page that opens the owner's
+session and lists projects and open decisions; `--board <dir>` serves another page's files from a
+folder.
+
+## Built-in modules only
+
+cut0 uses only Node's built-in modules, including `node:sqlite`, and Apple's frameworks through
+one Swift tool built from source. There are no packages to install.

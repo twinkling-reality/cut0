@@ -1,0 +1,49 @@
+# cut0 documentation
+
+The pages are sorted by what you need from them: a lesson, a task, a fact, or the reasons behind
+a design.
+
+## Tutorial
+
+- [Getting started](getting-started.md): start the daemon, open the board, ingest a folder and let
+  Claude Code read it.
+
+## How-to guides
+
+- [Connect an agent](how-to/connect-an-agent.md): lane tokens, scopes, budgets and the MCP
+  configuration for Claude Code.
+- [Ingest footage](how-to/ingest-footage.md): add a folder, skip folders, queue failed jobs again,
+  tune QoS.
+- [Enrol and manage passkeys](how-to/passkeys.md): enrol, add a second passkey, recover, verify.
+- [Back up and restore](how-to/back-up-and-restore.md): nightly backups, a backup on demand, a
+  restore.
+- [Read a Final Cut library](how-to/final-cut-library.md): one read, or a read after each backup.
+- [Import an earlier board](how-to/import-a-board.md): decisions, answers and media from another
+  board on the same Mac.
+- [Follow Claude Code sessions](how-to/claude-code-sessions.md): turn a folder on or off, keep one
+  session's text.
+- [Start Ask and Agent runs](how-to/runs.md): ask in plain words, agree to a plan, pick a version.
+
+## Reference
+
+- [Command line](reference/cli.md): every `cut0` command and option, and the exit codes.
+- [MCP server](reference/mcp.md): protocol revisions, tools, scopes and `cut0://` addresses.
+- [HTTP API](reference/http-api.md): the board, owner, lead and media routes.
+- [Owner actions and settings](reference/owner-actions.md): what the owner can write, and the
+  settings that change what agents see.
+- [Runs](reference/runs.md): how cut0 starts the agent for Ask and Agent requests.
+- [Data and key folders](reference/files.md): what cut0 keeps on disk, and with which modes.
+- [Testing](reference/testing.md): the test suite and its opt-in tests.
+
+## Explanation
+
+- [How cut0 works](explanation/architecture.md): the event log, the views, the actors and the
+  records.
+- [The owner, agents and privacy](explanation/security.md): owner proof, lane tokens, data classes,
+  holds and what is not covered.
+- [Story records and precedents](explanation/story-records.md): decisions, precedents, levels,
+  checks and roles.
+- [Media analysis](explanation/media.md): ingest, scheduling, moments, search, frame lookup and
+  previews.
+- [Final Cut Pro](explanation/final-cut-pro.md): FCPXML export and the library connector.
+- [The activity log](explanation/activity.md): door calls, Claude Code sessions and plain lines.

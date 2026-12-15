@@ -1,0 +1,90 @@
+# Story records and precedents
+
+Beside what was measured, cut0 keeps the story of a work: the questions put to the owner, what the
+owner decided and why, the versions of each part, and the craft behind them. Agents propose; only
+the owner rules.
+
+## Story records
+
+Agents propose:
+
+- **Decisions**: a question for the owner with two or more options, each with media and song
+  in-points. A new decision with the same `choice` key is its next version.
+- **Branches**: a version of a part as ordered ranges, with its parent and why it exists.
+- **Concepts** and **concept links**, with SKOS fields: an editing concept, and a link from a
+  range, asset or record to it (`example`, `uses`).
+- **Steps**, **actions** and **guides**: what was done, why, and how to check it worked; the log of
+  what was done; how a technique is done. A step without a why and a check is refused.
+
+`propose` takes claims and story records together, and they land together or not at all.
+
+## Precedents
+
+Only the owner records precedents: a pick, a no, a rule and the like, with the owner's words marked
+verbatim or paraphrase, quoted by text and file (never by line number), and a status of standing,
+open, superseded or reversed. A no keeps its scope: one item, a kind of item, or a standing rule.
+It is never widened without the owner. Rulings reach the lane that asked in its inbox.
+
+When a precedent quotes a note in a folder named with `--notes`, cut0 finds the quote's current
+line there when it shows the precedent.
+
+## Pushed, not only searched
+
+Searching alone misses precedents. So any call that names a part and topics (`brief`, `propose`,
+`board_post`, `find`) returns the standing precedents for them. `find` takes several phrasings of
+one question and searches their union, and `cut0://vocabulary` lists the owner's words, topics,
+parts and concept names to write them with.
+
+## Levels: person, identity, outlet and work
+
+A work (a project) sits in one identity, a brand such as a channel or a company, and one outlet,
+where it is published, such as a YouTube channel.
+
+- Precedents and checks are at the work level until the owner lifts them. Agents may propose a lift
+  that cites the works where the call came up, and they hear in their inbox when the owner lifts
+  or declines it.
+- Rules flow down from the person to every identity, and from an identity to its outlets and works.
+  Identities never share rules.
+- A work that does not follow a rule gets an override with the owner's reason, and the rule is
+  never edited.
+- Platform facts carry their source and date. They cannot be overridden, and an export that breaks
+  one is flagged.
+- Conflicts are listed for the agent and the owner, never settled by cut0.
+- An identity holds its arc (superseded, never overwritten) and its series. A setup on a range
+  stays open until a later work pays it off. `cut0://bible/<identity>` is a read-only view.
+- Skills per concept record what the owner met, was guided through, did unaided and explained.
+  Only unaided in a later work counts as learned, and there are no scores.
+- References sit in the owner's swipe file, an identity's look book or a work's lookbook, each use
+  with its own reason, and each says whether it was made by AI.
+
+## Checks, counters and suggestions
+
+A rule the owner states that a detector can measure (integrated loudness, the shortest and longest
+shot, held frames) can become a check. Checks run on every proposal of ranges and on every export,
+and the reply says what failed, where, and which precedent it came from. Only the owner makes,
+widens or retires a check.
+
+Each precedent counts, from events, how often it was pushed to a lane, followed, edited and
+overridden. When three or more precedents of one kind and topic agree, the board offers the owner
+a rule or a check that cites them. Nothing changes until the owner writes it.
+
+`node scripts/learning-eval.mjs --data <folder>` replays the owner's decisions in time order and
+reports how often earlier precedents would have found and agreed with each one.
+
+## Agent roles
+
+An agent joins with the role it is given: the role named when its lane is minted (the lane's name
+by default), the role a run starts with, or a Claude Code subagent's type. cut0 keeps no list of
+roles. Each new role gets a mark, a shape and a colour it keeps, and a history of its work: the
+records it changed and the precedents pushed to it. `brief` lists the known roles, so the same job
+keeps its role. The owner can merge two roles, and both histories stay.
+
+## Editing concepts
+
+45 editing concepts are seeded at start from `src/concepts.json`: definitions, what each is for,
+steps in Final Cut Pro, and source links.
+
+## Markdown views
+
+The brief, precedents, open decisions, bible and glossary are also read-only Markdown: over MCP as
+`cut0://md/...`, and as files with `cut0 md`. They are views; change things through cut0.

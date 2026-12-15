@@ -1,0 +1,95 @@
+# HTTP API
+
+The daemon answers on the loopback names of its port only: `127.0.0.1`, `localhost` and `[::1]`.
+Any other `Host` gets 403. A request that is not GET or HEAD and carries an `Origin` other than the
+board's (`http://localhost:<port>`) gets 403.
+
+There are three kinds of caller:
+
+- **Agents and the lead**, with a bearer token: `Authorization: Bearer <token>`.
+- **The board page**, on `http://localhost:<port>`, with the owner's session in the
+  `X-Cut0-Session` header. Requests without it get 401.
+- **Media requests** from the board, signed with the owner's session.
+
+Errors are JSON. A refusal says which field to fix and how, in `line` or in its fields.
+
+## Agent and lead routes (bearer token)
+
+| Route | What it does |
+| --- | --- |
+| `POST /mcp` | MCP. See [MCP server](mcp.md). |
+| `POST /api/tools/<name>` | The same tools as MCP, with the arguments as the JSON body. 201 for a write, 200 otherwise. |
+| `GET /api/read?uri=<cut0:// address>` | The `read` tool. |
+| `GET /api/status` | The lane, its scopes, the log chain check, job counts, running jobs, whether ingest is paused, and project ids. Needs `read`. |
+| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?}`. Needs `tokens`. |
+| `POST /api/tokens/revoke` | Revoke `{lane}` (every token of the lane) or `{token}`. Needs `tokens`. |
+| `POST /api/backup` | A backup now. Lead only. |
+| `POST /api/import/board` | `{project, from}`: import an earlier board. Lead only. |
+| `POST /api/import/fcp` | `{project, backups: {root?, library?}}`, `{project, bundle}` or `{project, copy}`: read a Final Cut library. Lead only. |
+| `GET /api/import/fcp/watch` | The library watches. Lead only. |
+| `POST /api/import/fcp/watch` | `{project, backups?, on?}`: read again after each new finished backup, or stop. Lead only. |
+
+## The owner's session
+
+At each start the daemon makes a new owner session secret (32 random bytes) and a one-time code,
+and prints a link to the board with the code. `cut0 board-link` prints the current unused link.
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/session` | `{code}` from the board page: trades the one-time code for the session secret. A used or wrong code gets 403. |
+
+The page keeps the secret in memory and sends it with every board and owner request.
+
+## Owner routes (`POST`, board origin, session)
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/owner/begin` | `{ops: [...]}` or one op: returns the events the action would write and a challenge. With a passkey enrolled, also `publicKey`, the options for `navigator.credentials.get`. |
+| `POST /api/owner/finish` | The events and the challenge back, with `assertion` once a passkey is enrolled. Writes the events; 201 with their ids. |
+| `POST /api/owner/passkey/begin` | Options for `navigator.credentials.create`: the first passkey, or one more with `ticket`, or a replacement with a recovery `code`. |
+| `POST /api/owner/passkey/finish` | The new credential. |
+| `POST /api/owner/frame-lookup` | A picture, as its own bytes or as JSON: the clip and time it shows. Nothing is written, and the picture is deleted after the lookup. |
+| `POST /api/owner/run` | Start an Ask or Agent run. See [Start Ask and Agent runs](../how-to/runs.md). |
+| `POST /api/owner/run/go`, `/run/stop`, `/run/pick` | Agree to a plan, stop a run, pick a version. |
+| `POST /api/board/preview` | Make a preview for the owner, with the same recipes as the `preview` tool. |
+
+The challenge is SHA-256 over the events, the log head and a random nonce. It is usable once, for
+five minutes. See [Owner actions and settings](owner-actions.md) for the ops.
+
+## Board routes (`GET`, board origin, session)
+
+| Route | What it holds |
+| --- | --- |
+| `/api/board/state?project=` | Projects, the queue of open decisions, posts, and for a project its assets, claims, jobs and exports. |
+| `/api/board/post/<id>`, `/api/board/asset/<id>` | One post; one asset with its observations and claims. |
+| `/api/board/export/<id>` | An export's FCPXML file, as a download. |
+| `/api/board/media?project=` | A project's media with facets by day, device, place, kind, held state, use in the film, sequence and observation type, each also a filter. |
+| `/api/board/search?project=` | The owner's search over moments. See [Media analysis](../explanation/media.md#search). |
+| `/api/board/activity`, `/api/board/activity/<id>`, `/api/board/activity/now` | The activity log by lane, time or record; one call; each lane's last call and checkpoint and the calls in flight. |
+| `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget and the model a lane declared; one profile with its recent calls. |
+| `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles; one role's history. |
+| `/api/board/claude-code`, `/api/board/claude-code/sessions?folder=` | Claude Code folders and their sessions. |
+| `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs, and one run's plan, reply, version, steps and work. |
+| `/api/board/passkeys` | The enrolled passkeys, never their fingerprints or codes. |
+| `/api/board/identities`, `/api/board/levels?project=`, `/api/board/skills` | Identities, a work's levels, the owner's skills. |
+| `/api/board/checks?project=`, `/api/board/suggestions?project=` | The owner's checks; rules or checks the board may offer the owner. |
+| `/api/board/preview/<id>`, `/api/board/previews?project=` | One preview with a URL on the board's origin, signed with the owner session, that expires in an hour; a project's newest previews. |
+
+## Media routes (board origin)
+
+| Route | What it serves |
+| --- | --- |
+| `/media/asset/<id>/file`, `/media/asset/<id>/poster` | An asset's playable file (its proxy, or the source when a browser plays it as it is) and its poster. |
+| `/media/post/<id>/<n>`, `/media/post/<id>/<n>/poster` | A post's media item. |
+| `/media/preview/...` | Preview files. |
+
+Media URLs carry a signature made with the owner's session (`?sig=`), or the request carries the
+session. Files are served with Range support, only from the folders cut0 serves, and only after the
+opened file is checked to be inside them. Held media is never served.
+
+## Board page
+
+`GET /` and `GET /index.html` serve the built-in board page, and `GET /board.js` its script. The
+page trades the link's code for the session and lists projects and open decisions.
+`cut0 serve --board <dir>` serves another page's files from a folder instead. A request for the
+board on `127.0.0.1` or `[::1]` is redirected to `localhost`, the origin a passkey is bound to.
