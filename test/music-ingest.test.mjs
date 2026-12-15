@@ -2,6 +2,11 @@
 // of one music run, the tempo, sections and marks each with a confidence and the downbeats a bar
 // guess with none; the owner's search finds where it stops, lifts and
 // drops; a range read gives the beats and marks inside it; a held range keeps its beats, sections
+// and marks (and the marks and sections told from the seconds around it) from every read and from
+// what is measured again, and is silent in what the analysis hears, so no drop is told from it; a
+// held file is not analysed; footage, and a sound file SoundAnalysis hears as speech more than
+// music or as music in under a quarter of it, are not analysed as songs, and a newer run that
+// finds none retires the older marks; a preview reads the project's own run. No real audio.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,6 +19,7 @@ import { extractorActor } from '../src/store.mjs';
 import { CASES, makeCase, writeWav } from '../src/music-eval.mjs';
 
 const P = 'songs';
+const P2 = 'songs-again';
 let d;
 let lane;
 const ids = {};
@@ -39,6 +45,12 @@ before(async () => {
   const r = await tool(d, d.leadToken, 'ingest', { project: P, folder, title: 'Songs' });
   assert.equal(r.status, 200, r.text);
   await idle();
+  const again = path.join(dir, 'again');
+  fs.mkdirSync(again);
+  fs.copyFileSync(path.join(folder, 'song.wav'), path.join(again, 'song.wav'));
+  const r2 = await tool(d, d.leadToken, 'ingest', { project: P2, folder: again, title: 'The same song' });
+  assert.equal(r2.status, 200, r2.text);
+  await idle(P2);
 });
 after(async () => { await d?.stop(); });
 
@@ -112,6 +124,17 @@ test('a range read gives the beats, downbeats, sections and marks inside it', as
   assert.ok(series.value.beats > 100 && !Array.isArray(series.value.beats), 'a long series is summarised');
   const none = await tool(d, lane, 'read', { uri: `cut0://range/${ids.clip}/0-2` });
   assert.equal(none.json.music, null);
+});
+
+test('the same song in another project: a preview there reads that project\'s run, each beat and mark once', async () => {
+  assert.equal(obs(ids.song, 'music.beats').length, 1);
+  assert.equal(d.store.listObservations({ project: P2, asset: ids.song, name: 'music.beats' }).length, 1);
+  const r = await tool(d, lane, 'preview', { project: P2, recipe: 'range', of: `cut0://range/${ids.song}/30-36` });
+  assert.equal(r.status, 200, r.text);
+  const { music } = r.json.parts[0];
+  assert.equal(music.beats.length, 12, JSON.stringify(music.beats));
+  assert.deepEqual(music.marks.map((m) => [m.kind, Math.round(m.t)]), [['drop', 2]]);
+  assert.ok(!('downbeat_confidence' in music), 'no number for the downbeats');
 });
 
 test('a held range: nothing measured inside it is read or found, nothing of a run that heard it is given out until the song is measured again with it silent, and that stores none of it', async () => {
@@ -314,4 +337,42 @@ test('songs ingested before music analysis existed are measured once at start', 
   await d.ingest.stop();
   d.ingest.start();
   assert.equal(d.store.listJobs({ project: P, status: 'queued' }).length, 0, 'and only once');
+});
+
+test('a preview of a song carries its beats, downbeats and marks on the preview\'s clock', async () => {
+  const r = await tool(d, lane, 'preview', { project: P, recipe: 'range', of: `cut0://range/${ids.song}/30-36` });
+  assert.equal(r.status, 200, r.text);
+  const { music } = r.json.parts[0];
+  assert.equal(music.beats.length, 12, JSON.stringify(music.beats));
+  assert.ok(near(music.beats[4], 2, 0.03), 'the beat at 32 s is 2 s into the preview');
+  assert.deepEqual(music.downbeats.map(Math.round), [0, 2, 4]);
+  assert.deepEqual(music.marks.map((m) => [m.kind, Math.round(m.t)]), [['drop', 2]]);
+  const held = await tool(d, lane, 'preview', { project: P, recipe: 'range', of: `cut0://range/${ids.song}/44-54` });
+  assert.ok(held.json.parts[0].music.beats.every((t) => t < 2 || t >= 8), 'nothing from the held range');
+  const quiet = await tool(d, lane, 'preview', { project: P, recipe: 'range', of: `cut0://range/${ids.noise}/0-4` });
+  assert.equal(quiet.status, 200, quiet.text);
+  assert.equal(quiet.json.parts[0].music, undefined);
+});
+
+test('a held range is silent in what the analysis hears: the bass of a held verse does not make the chorus after it a drop', async () => {
+  const P3 = 'songs-held';
+  const folder = path.join(tmpDir('music-held'), 'held');
+  fs.mkdirSync(folder, { recursive: true });
+  const c = makeCase(CASES.find((x) => x.name === 'song'), { rate: 44100 });
+  const file = path.join(folder, 'song.wav');
+  writeWav(file, c.channels, c.rate);
+  const { id } = await contentId(file);
+  const r = await tool(d, d.leadToken, 'ingest', { project: P3, folder, title: 'A held verse' });
+  assert.equal(r.status, 200, r.text);
+  await idle(P3);
+  const newest = () => {
+    const [beats] = d.store.listObservations({ project: P3, asset: id, name: 'music.beats', full: true });
+    return d.store.listObservations({ project: P3, asset: id, name: 'music.mark', full: true }).filter((o) => o.run === beats.run)
+      .map((o) => [o.value.kind, Math.round(o.about.in_s)]).sort((a, b) => a[1] - b[1]);
+  };
+  assert.deepEqual(newest(), [['lift', 8], ['drop', 32], ['silence', 48]], 'heard whole, the chorus is a drop: its bass was there in the verse');
+  assert.equal((await ownerPost(d, 'hold', { asset: id, hold: [[8, 24]] })).status, 201);
+  await idle(P3);
+  assert.equal(d.store.jobFor('music', id, P3).status, 'done');
+  assert.deepEqual(newest(), [['lift', 32], ['silence', 48]], 'with the verse held it is silent to the analysis: no drop, and no mark told from it; the chorus lifts over the bars before it');
 });

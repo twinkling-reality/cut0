@@ -17,8 +17,9 @@
 // the preview's id is a hash of the spec. Each time the preview is asked for, the spec is planned
 // again with the owner's holds as they are now, and the plan's hash names the file in the cache,
 // so a hold added later is never served from an older file. Every preview says what it does not
-// show. Agents get the id, the parts and those lines, never a URL, a frame or a sound: the clip is
-// served only on the owner's origin, with the owner session or a URL signed with it that expires.
+// show, and each part the beats and marks of the songs heard in it. Agents get the id, the parts and
+// those lines, never a URL, a frame or a sound: the clip is served only on the owner's origin, with
+// the owner session or a URL signed with it that expires.
 // Each file is kept under a size cap; the least recently watched files are evicted past the cache cap.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,6 +29,7 @@ import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { ASSET_ID, mergeHolds, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck } from './media.mjs';
+import { underHold, mutedBy } from './holds.mjs';
 import {
   PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
@@ -185,6 +187,27 @@ export function createPreviews({
     for (const p of store.assetPaths(id)) h = mergeHolds(h, store.holdOf(id, p.path));
     return h;
   };
+  const muted = mutedBy(store);
+
+  // The beats, downbeats and marks (music.beats, music.mark) of the songs heard in a window, as this
+  // project measured them, on the preview's clock from `from` seconds: where a cut can land (the
+  // downbeats a guess at the bar). Nothing from a held range.
+  function musicOf(project, win, from) {
+    const out = { beats: [], downbeats: [], marks: [] };
+    for (const s of win.sounds) {
+      const src = s.src.toNumber();
+      const end = src + s.to.sub(s.from).toNumber();
+      const at = (t) => (t >= src && t < end ? round6(from + s.from.toNumber() + t - src) : null);
+      const hold = holdOf(s.file);
+      const latest = (name) => store.listObservations({ project, asset: s.file, name, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
+      const beats = latest('music.beats')[0]?.value;
+      for (const k of ['beats', 'downbeats']) out[k].push(...(beats?.[k] ?? []).map(at).filter((t) => t !== null));
+      for (const o of latest('music.mark')) if (at(o.about.in_s) !== null) out.marks.push({ kind: o.value.kind, t: at(o.about.in_s) });
+    }
+    for (const k of ['beats', 'downbeats']) out[k].sort((a, b) => a - b);
+    out.marks.sort((a, b) => a.t - b.t);
+    return out.beats.length || out.marks.length ? { music: out } : {};
+  }
 
   // ---------- versions and their windows ----------
 
@@ -417,7 +440,7 @@ export function createPreviews({
     const timing = timingOf(job);
     const labels = sideLabels(spec);
     let k = 0;
-    const shown = timing.parts.map((p) => (p.gap ? { label: 'gap', from_s: p.from_s, to_s: p.to_s } : { label: labels[k], ...p, of: describe(spec.sides[k++]) }));
+    const shown = timing.parts.map((p) => (p.gap ? { label: 'gap', from_s: p.from_s, to_s: p.to_s } : { label: labels[k], ...p, ...musicOf(spec.project, wins[k], p.from_s), of: describe(spec.sides[k++]) }));
     const notShown = [`full picture and sound: this is a small copy, ${box.w}x${box.h} at ${fpsText(rate)} frames a second, H.264 with stereo AAC`];
     if (spec.recipe === 'pair') {
       const other = spec.sound === 'left' ? 1 : 0;
