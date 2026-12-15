@@ -376,3 +376,57 @@ test('a held range is silent in what the analysis hears: the bass of a held vers
   assert.equal(d.store.jobFor('music', id, P3).status, 'done');
   assert.deepEqual(newest(), [['lift', 32], ['silence', 48]], 'with the verse held it is silent to the analysis: no drop, and no mark told from it; the chorus lifts over the bars before it');
 });
+
+// An agent's post of the song of project songs-held, with its media.
+const heldSongPost = (key, media) => {
+  const [song] = d.store.listAssets('songs-held', { type: 'audio' });
+  const file = d.store.assetPaths(song.id, 'songs-held')[0].path;
+  const made = { how: 'script', basis: 'judged', rough: true, silent: false, unseen: 'a test pattern' };
+  return { song: song.id, file, post: () => tool(d, lane, 'board_post', { project: 'songs-held', kind: 'preview', title: `A held song ${key}`, key, made, media: media(file) }) };
+};
+const lastJob = () => d.store.db.prepare('SELECT max(id) AS n FROM jobs').get().n;
+const jobsSince = (id) => d.store.db.prepare('SELECT kind, ref FROM jobs WHERE id > ? ORDER BY id').all(id);
+
+test('an agent\'s post remakes what a hold changes only when it changes the hold: the same hold posted again remakes nothing', async () => {
+  const first = await heldSongPost('same-hold-1', (file) => [{ path: file, hold: [[30, 31]] }]).post();
+  assert.equal(first.status, 201, first.text);
+  await idle('songs-held');
+  const before = lastJob();
+  const again = [];
+  for (const key of ['same-hold-2', 'same-hold-3']) again.push((await heldSongPost(key, (file) => [{ path: file, hold: [[30, 31]] }]).post()).json.id);
+  assert.deepEqual(jobsSince(before).filter((j) => !again.includes(j.ref)), [], 'no music, proxy or older post media made again');
+  await idle('songs-held');
+});
+
+test('a refused post writes no hold and remakes nothing', async () => {
+  const { song, post } = heldSongPost('refused', (file) => [{ path: file, hold: [[34, 35]] }, { path: path.join(path.dirname(file), 'missing.wav') }]);
+  const was = d.store.heldOf(song);
+  const before = lastJob();
+  const refused = await post();
+  assert.equal(refused.status, 422, refused.text);
+  assert.deepEqual(d.store.heldOf(song), was, 'no hold');
+  assert.deepEqual(jobsSince(before), [], 'nothing queued');
+});
+
+test('a hold an agent\'s post puts on a song has it measured again with the held range silent, in every project, as the owner\'s does', async () => {
+  const file = d.store.assetPaths(ids.song, P)[0].path;
+  await d.ingest.stop();
+  const post = await tool(d, lane, 'board_post', {
+    project: P, kind: 'preview', title: 'A held song', key: 'held-song',
+    made: { how: 'script', basis: 'judged', rough: true, silent: false, unseen: 'a test pattern' }, media: [{ path: file, hold: [[20, 22]] }],
+  });
+  const jobs = [['music', P], ['music', P2], ['proxy', P]].map(([kind, p]) => d.store.jobFor(kind, ids.song, p).status);
+  const old = await tool(d, lane, 'read', { uri: `cut0://range/${ids.song}/30-40` });
+  d.ingest.start();
+  await idle();
+  await idle(P2);
+  assert.equal(post.status, 201, post.text);
+  assert.deepEqual(jobs, ['queued', 'queued', 'queued'], 'the song is measured again in both projects, and its proxy made again');
+  assert.equal(old.json.music, null, 'until then the run that heard the held range gives out nothing');
+  for (const p of [P, P2]) {
+    const [beats] = d.store.listObservations({ project: p, asset: ids.song, name: 'music.beats', full: true });
+    assert.ok(d.store.getRun(beats.run).params.held.some(([s, e]) => s === 20 && e === 22), p);
+    const b = beats.value.beats;
+    assert.ok(b.some((t) => t < 20) && b.some((t) => t >= 22) && b.every((t) => t < 20 || t >= 22), p);
+  }
+});

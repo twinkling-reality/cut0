@@ -16,7 +16,7 @@ import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT }
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy } from './holds.mjs';
-import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.mjs';
+import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
@@ -92,7 +92,7 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null }) {
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor }) {
   const exportDir = path.join(dataDir, 'exports');
   const calls = new Map();
   const graph = createGraphDoor({ store, notes, guard: (x) => guard(x), previews });
@@ -396,6 +396,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const pub = [];
       const files = [];
       const notes = [];
+      const holds = [];
       for (const [i, m] of p.media.entries()) {
         // A preview cut0 made: the post carries its id, and the board plays it through the post.
         if (m.preview) {
@@ -419,17 +420,24 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         } catch { throw nowhere(); }
         const { id } = await resolveAsset(store, real, sampled.id);
         const info = await inspect(real, field, { id }).catch(() => { throw nowhere(); });
-        if (m.hold) store.hold(env(ctx), { asset: id, path: real, hold: checkHold(m.hold, `media[${i}].hold`), project: p.project });
+        if (m.hold) holds.push({ asset: id, path: real, hold: checkHold(m.hold, `media[${i}].hold`) });
         const served = real;
-        const hold = store.holdOf(id, real);
+        const mine = holds.filter((h) => h.asset === id).reduce((h, x) => mergeHolds(h, x.hold), null);
+        const hold = mergeHolds(store.holdOf(id, real), checkRanges(store.holdOf(id, real), mine, `media[${i}].hold`));
         if (Array.isArray(hold) && info.type === 'image') throw new Refusal({ field: `media[${i}].hold`, fix: 'hold ranges apply to video or sound; for a still use "hold": true.' });
         const item = withHold({ ...info, path: served, hold: hold ?? undefined });
         pub.push({ n: i, label: m.label ?? null, asset: id, type: info.type, duration: info.duration ?? null, width: info.width ?? null, height: info.height ?? null, fps: info.fps ?? null });
         const { hold: _h, ...file } = item;
         files.push({ ...file, n: i, asset: id, status: hold === true ? 'held' : item.status, poster_status: hold === true ? 'held' : item.poster_status });
       }
-      const { post, duplicate } = store.addPost(env(ctx), { ...p, media: pub }, files);
+      const was = new Map(holds.map((h) => [h.asset, JSON.stringify(store.heldOf(h.asset))]));
+      const { post, duplicate } = store.atomic(() => {
+        const out = store.addPost(env(ctx), { ...p, media: pub }, files);
+        if (!out.duplicate) for (const h of holds) store.hold(env(ctx), { ...h, project: p.project });
+        return out;
+      });
       if (duplicate) return { id: post.id, duplicate: true, url: `${origin}/#/p/${post.id}`, line: `Already posted as ${post.id}; returned that post.` };
+      for (const [asset, before] of was) if (JSON.stringify(store.heldOf(asset)) !== before) remakeFor(asset);
       ingest.queuePostMedia(post);
       for (const m of pub.filter((x) => x.preview)) {
         try { previews.request({ id: m.preview }, { lane: ctx.lane }); } catch (e) { if (!(e instanceof Refusal)) throw e; notes.push(`preview ${m.preview} is made when the owner opens it`); }

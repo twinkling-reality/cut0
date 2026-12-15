@@ -108,8 +108,10 @@ for a lossy file at least a quarter second, as the copy cut0 serves pads it. Out
 decode is the one an unheld song gets, sample for sample. A run records what was silent, and
 nothing told from a silent second is kept, its ends included, so nothing it reports depends on what
 is held: a hold added, changed or
-released after a song was measured has it measured again with what is held then silent, and
-nothing of the earlier measurement is given out under a hold it did not have silent. Nothing
+released after a song was measured, by the owner or by an agent's post, has it measured again with
+what is held then silent, and nothing of the earlier measurement is given out under a hold it did
+not have silent. A post whose hold the song already has, or a post that is refused, changes no hold
+and has nothing measured again. Nothing
 inside a held range is kept, nor a mark whose 4.5 s
 on either side touch one, nor a section whose bounds' 6 s do. A
 range read (`cut0://range/...`) gives the beats, downbeats, sections and marks inside the range,

@@ -217,7 +217,7 @@ export async function startDaemon(opts = {}) {
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, remakeFor: (asset) => remakeFor(asset) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
@@ -298,8 +298,6 @@ export async function startDaemon(opts = {}) {
     status: store.holdOf(a.id, store.assetPaths(a.id, project)[0]?.path) === true ? 'held' : a.media?.status ?? 'pending',
     url: signed(`/media/asset/${a.id}/file`), poster: a.type === 'audio' ? null : signed(`/media/asset/${a.id}/poster`),
   };
-  // After the owner adds or releases a hold, remake what was made with the old one; after a release,
-  // measure the file again, since nothing was measured inside what was held.
   const remakeFor = (asset, { released = false } = {}) => {
     for (const p of store.assetPaths(asset)) {
       if (released) ingest.reanalyse(p.project, asset);
