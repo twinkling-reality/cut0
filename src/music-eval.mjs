@@ -450,6 +450,83 @@ export const CASES = [
   },
 ];
 
+// Harder cases, not used while the analysis was designed: they show where it breaks. They have been
+// used to check changes to it, so they are not held out.
+const bandUnder = (name, snr) => ({
+  name, about: `the band at 120 BPM under white noise ${-snr} dB louder than the band (${snr} dB SNR)`, seconds: 34,
+  make(mix, truth) { band(mix, 1, 16, 0.5, truth); mix.addNoise(mix.rms() * Math.sqrt(3) * 10 ** (-snr / 20)); truth.tempo = [[0, 120]]; },
+});
+export const STRESS = [
+  bandUnder('noisy-6', -6),
+  bandUnder('noisy-12', -12),
+  {
+    name: 'ramp', about: 'the band speeding up evenly from 90 to 130 BPM over 24 bars', seconds: 60,
+    make(mix, truth) {
+      let t = 1;
+      truth.tempo = [];
+      for (let b = 0; b < 24; b++) {
+        const bpm = 90 + (40 * b) / 23;
+        truth.tempo.push([t, bpm]);
+        t = band(mix, t, 1, 60 / bpm, truth, { bar0: b });
+      }
+      truth.tempo[0][0] = 0;
+    },
+  },
+  {
+    name: 'sixteenths-75', about: 'the band at 75 BPM with hats on every sixteenth note', seconds: 36,
+    make(mix, truth) {
+      const beat = 0.8;
+      band(mix, 1, 10, beat, truth, { hats: false });
+      for (let t = 1; t < 1 + 40 * beat - 1e-9; t += beat / 4) mix.hat(t, 0.15);
+      truth.tempo = [[0, 75]];
+    },
+  },
+  {
+    name: 'offbeat', about: 'chords only on the off-beats (a skank), the kick on one and three, 120 BPM', seconds: 34,
+    make(mix, truth) {
+      band(mix, 1, 16, 0.5, truth, { snare: false, hats: false, chords: false, bass: false });
+      for (let t = 1; t < 33 - 1e-9; t += 0.5) mix.tone(t + 0.25, 0.15, CHORDS[Math.floor((t - 1) / 2) % 4], 0.3);
+      truth.tempo = [[0, 120]];
+    },
+  },
+  {
+    name: 'half-time', about: 'a half-time feel at 140 BPM: the snare on three only, hats on eighths', seconds: 30,
+    make(mix, truth) {
+      const beat = 60 / 140;
+      band(mix, 1, 15, beat, truth, { snare: false, kick: false });
+      for (let i = 0; i < 60; i++) {
+        if (i % 4 === 0) mix.kick(1 + i * beat, 0.8);
+        if (i % 4 === 2) mix.snare(1 + i * beat, 0.6);
+      }
+      truth.tempo = [[0, 140]];
+    },
+  },
+  {
+    name: 'drums-only', about: 'kick, snare and hats at 120 BPM, with no bass or chords to mark the bar', seconds: 34,
+    make(mix, truth) { band(mix, 1, 16, 0.5, truth, { bass: false, chords: false }); truth.tempo = [[0, 120]]; },
+  },
+  {
+    name: 'six-eight', about: '6/8 at 60 dotted quarters a minute: kick on one, snare on four, eighths on the hats', seconds: 34,
+    make(mix, truth) {
+      const eighth = 1 / 3;
+      for (let bar = 0; bar < 16; bar++) {
+        const t = 1 + bar * 2;
+        mix.tone(t, 2, CHORDS[bar % 4], 0.12);
+        truth.downbeats.push(t);
+        for (let k = 0; k < 6; k++) {
+          const at = t + k * eighth;
+          if (k % 3 === 0) { truth.beats.push(at); mix.tone(at, 0.9, [ROOTS[bar % 4]], 0.35, { attack: 0.005, decay: 0.2 }); }
+          if (k === 0) mix.kick(at, 0.8);
+          if (k === 3) mix.snare(at, 0.45);
+          mix.hat(at, 0.15);
+        }
+      }
+      truth.tempo = [[0, 60]];
+      truth.meter = 2;
+    },
+  },
+];
+
 // One case as a signal: { name, rate, channels: [Float32Array, ...], truth }. Stereo carries the
 // same sound in both channels, the right one 3 dB down.
 export function makeCase(c, { rate = 44100, channels = 1 } = {}) {

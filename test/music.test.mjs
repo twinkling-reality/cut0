@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { tmpDir, BIN_DIR } from './helpers.mjs';
+import { tmpDir, BIN_DIR, ROOT } from './helpers.mjs';
 import { createExtractor, muteSpan } from '../src/extract.mjs';
 import fs from 'node:fs';
 import { CASES, makeCase, writeWav, scoreCase, matches, fMeasure, continuity, beatScores, tempoScores, tempoAt } from '../src/music-eval.mjs';
@@ -423,4 +423,17 @@ test('silence and files under 4 s: nothing is claimed and nothing fails; from 4 
   const e = await ex.music(empty, { key: 'empty' });
   assert.equal(e.silent, true);
   assert.equal(e.seconds, 0);
+});
+
+test('the evaluation script scores chosen cases as JSON, the stress set included, and refuses unknown ones', { timeout: 120000 }, async () => {
+  const run = (args) => promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts', 'music-eval.mjs'), ...args], { env: { ...process.env, TMPDIR: dir } });
+  const { stdout } = await run(['--cases', 'click-120,six-eight', '--json']);
+  const r = JSON.parse(stdout);
+  assert.deepEqual(r.cases.map((c) => [c.case, c.set]), [['click-120', 'core'], ['six-eight', 'stress']]);
+  assert.ok(r.cases[0].score.beats.f >= 0.98 && Math.abs(r.cases[0].score.beats.offset) <= 0.005, JSON.stringify(r.cases[0].score.beats));
+  assert.equal(r.cases[1].score.meter, false, 'compound meter is a known miss');
+  const table = await run(['--cases', 'noise']);
+  assert.match(table.stdout, /^case\tset\tbeat_f/);
+  assert.match(table.stdout, /none \(no steady beat\)/);
+  await assert.rejects(run(['--cases', 'no-such-case']), (e) => e.code === 2 && /usage/.test(e.stderr));
 });
