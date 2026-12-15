@@ -191,7 +191,11 @@ export function createChecks({ store }) {
     }
     for (const id of records.branches ?? []) {
       const b = store.getBranch(id);
-      for (const r of b?.ranges ?? []) out.push({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out), ref: id });
+      for (const r of b?.ranges ?? []) {
+        // A whole file (no in or out) is measured from its start to its end, when it has a length.
+        const end = r.out ?? store.getAsset(r.asset)?.duration ?? null;
+        if (end !== null) out.push({ asset: r.asset, in_s: secs(r.in ?? 0), out_s: secs(end), ref: id });
+      }
     }
     return out;
   }

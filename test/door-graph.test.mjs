@@ -269,3 +269,10 @@ test('the skill for agents is served as Markdown and names only tools the door h
   for (const [, name] of text.matchAll(/`([a-z_]+)`/g)) if (/^(lane_|board_|find|read|brief|propose|relay|export_)/.test(name)) assert.ok(names.has(name), name);
   assert.ok(!text.includes(String.fromCharCode(0x2014)), 'no em dash');
 });
+
+test('a version may hold a whole file: propose writes it once and answers', async () => {
+  const before = d.store.listBranches({ project: 'demo' }).length;
+  const res = await tool(d, lane, 'propose', { project: 'demo', branches: [{ part: 'Whole', label: 'all of it', rationale: 'the whole take', ranges: [`cut0://asset/${tone}`, { asset: tone }] }] });
+  assert.ok(res.status < 300, res.text);
+  assert.equal(d.store.listBranches({ project: 'demo' }).length, before + 1);
+});
