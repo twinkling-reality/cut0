@@ -7,6 +7,8 @@
 //   change   before, then a short black gap, then after: two windows of a sequence around one
 //            change (an observed step between two reads, or two windows given)
 //   pair     two windows side by side, the sound of one side (or none)
+// A window is of an asset, a sequence, an export, a branch (its ranges in order) or a decision's
+// option (its branch, or its media in order).
 //
 // A request is checked and pinned (the newest read of a sequence is named by its run) into a spec;
 // the preview's id is a hash of the spec. Each time the preview is asked for, the spec is planned
@@ -24,7 +26,7 @@ import { ASSET_ID, mergeHolds, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile } from './media.mjs';
 import {
-  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, assetVersion, exportVersion, sequenceVersion, cutWindow, windowOf, changeWindows, secondsText,
+  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
 import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
 
@@ -32,16 +34,22 @@ export const RECIPES = ['range', 'change', 'pair'];
 export const PREVIEW_ID = /^v[0-9a-f]{16}$/;
 const MIB = 1024 * 1024;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), or {"export", "in", "out"}.';
+const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), {"export", "in", "out"}, {"branch", "in", "out"} (a branch\'s ranges in order) or {"decision", "option", "in", "out"} (the option\'s branch, or its media in order).';
 
 // The tool as MCP lists it.
 const sideSchema = {
   description: `What to show: ${SIDE_HELP} Times are seconds, as numbers or exactly ("1001/500").`,
-  anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, export: { type: 'string' }, run: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } } }],
+  anyOf: [{ type: 'string' }, {
+    type: 'object',
+    properties: {
+      asset: { type: 'string' }, export: { type: 'string' }, run: { type: 'string' }, branch: { type: 'string' }, decision: { type: 'string' }, option: { type: 'string' },
+      in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
+    },
+  }],
 };
 export const PREVIEW_TOOL = {
   name: 'preview', title: 'Make a short clip for the owner',
-  description: 'Make a short MP4 the owner watches on the board, from the proxies on this Mac. recipe "range": one range (of an asset, of a Final Cut sequence as a read of the library places it, or of an export) in of. '
+  description: 'Make a short MP4 the owner watches on the board, from the proxies on this Mac. recipe "range": one range (of an asset, of a Final Cut sequence as a read of the library places it, of an export, or of a version of a part: a branch or a decision\'s option) in of. '
     + 'recipe "change": before, then after, of a timeline change: step (an observed step id from the Final Cut connector) or before and after. recipe "pair": two ranges side by side (left and right, or step), with the sound of one side. '
     + `A range is at most ${MAX_RANGE_S} s, each side of a change or pair at most ${MAX_SIDE_S} s. Returns the preview's id, its parts, and not_shown: what it does not show (effects, titles, transitions, speed changes, held media and the like). `
     + `For teaching, set loop: a short clip (${LOOP_MIN_S} to ${LOOP_MAX_S} s) that repeats cleanly; for a choice between two techniques, give labels. `
@@ -141,7 +149,31 @@ export function createPreviews({
   function versionOf(project, side) {
     if (side.kind === 'export') return exportVersion(store, store.getExport(side.export), { playable });
     if (side.kind === 'sequence') return sequenceVersion(store, project, side.asset, side.run, { playable });
+    if (side.kind === 'branch') {
+      const b = store.getBranch(side.branch);
+      return rangesVersion(store, b.ranges, { playable, song: b.song });
+    }
+    if (side.kind === 'option') {
+      const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
+      return rangesVersion(store, o.media, { playable, song: o.song });
+    }
     return assetVersion(store.getAsset(side.asset), { playable });
+  }
+
+  function recordSide(project, o, field) {
+    if (o.branch !== undefined) {
+      if (o.decision !== undefined || o.option !== undefined) throw new Refusal({ field, fix: `give ${field} a branch, or decision and option, not both.` });
+      const b = typeof o.branch === 'string' && /^b\d+$/.test(o.branch) ? store.getBranch(o.branch) : null;
+      if (!b || b.project !== project) throw new Refusal({ field: `${field}.branch`, fix: `${JSON.stringify(o.branch)} is not a branch of project ${project}: find them with find {"type": "branch"}.` }, 404);
+      return { kind: 'branch', branch: b.id };
+    }
+    const dec = typeof o.decision === 'string' && /^d\d+$/.test(o.decision) ? store.getDecision(o.decision) : null;
+    if (!dec || dec.project !== project) throw new Refusal({ field: `${field}.decision`, fix: `${JSON.stringify(o.decision)} is not a decision of project ${project}: find them with find {"type": "decision"}.` }, 404);
+    const opt = dec.options.find((x) => x.id === o.option);
+    if (!opt) throw new Refusal({ field: `${field}.option`, fix: `option is one of ${dec.options.map((x) => x.id).join(', ')}, the options of ${dec.id}.` });
+    if (opt.branch) return { kind: 'branch', branch: opt.branch };
+    if (!opt.media?.length) throw new Refusal({ field: `${field}.option`, fix: `option ${opt.id} of ${dec.id} has no branch or media to show.` });
+    return { kind: 'option', decision: dec.id, option: opt.id };
   }
 
   // One side of a request, checked and pinned: { kind, asset | export, run?, in, out }.
@@ -155,7 +187,11 @@ export function createPreviews({
     if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Refusal({ field, fix: `${field} is ${SIDE_HELP}` });
     let side;
     let version;
-    if (o.export !== undefined) {
+    if (o.branch !== undefined || o.decision !== undefined) {
+      side = recordSide(project, o, field);
+      version = versionOf(project, side);
+      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: Math.min(max, version.length.toNumber()) };
+    } else if (o.export !== undefined) {
       const x = typeof o.export === 'string' && /^x\d+$/.test(o.export) ? store.getExport(o.export) : null;
       if (!x || x.project !== project) throw new Refusal({ field: `${field}.export`, fix: `${JSON.stringify(o.export)} is not an export of project ${project}.` }, 404);
       side = { kind: 'export', export: x.id };
@@ -259,6 +295,8 @@ export function createPreviews({
     const span = { in_s: round6(seconds(side.in).toNumber()), out_s: round6(seconds(side.out).toNumber()) };
     if (side.kind === 'export') return { export: side.export, ...span };
     if (side.kind === 'sequence') return { sequence: side.asset, run: side.run, ...span };
+    if (side.kind === 'branch') return { branch: side.branch, ...span };
+    if (side.kind === 'option') return { decision: side.decision, option: side.option, ...span };
     return { asset: side.asset, uri: `cut0://range/${side.asset}/${side.in}-${side.out}`, ...span };
   }
 
@@ -292,7 +330,7 @@ export function createPreviews({
       notShown.push(spec.sound === 'none' ? 'sound (none is played)' : spec.labels ? `the sound of ${labels[other]} (only ${labels[1 - other]} is heard)` : `the ${other ? 'right' : 'left'} side's sound`);
       if (parts[0].frames !== parts[1].frames) notShown.push('motion after the shorter side ends (it holds its last frame)');
     }
-    wins.forEach((w, i) => { for (const l of w.lines) notShown.push(wins.length > 1 ? `${labels[i]}: ${l}` : l); });
+    wins.forEach((w, i) => { for (const l of [...(versions[i].notes ?? []), ...w.lines]) notShown.push(wins.length > 1 ? `${labels[i]}: ${l}` : l); });
     const read = [];
     if (wins.some((w) => w.split)) read.push('a split edit inside a clip (a J or an L cut) plays its sound over the range of the clip\'s audio components, as the library stores it');
     if (wins.some((w) => w.detached)) read.push('sound detached from a clip plays from the detached part only (found as the same file at the same sync, connected below the clip)');

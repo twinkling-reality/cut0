@@ -68,8 +68,9 @@ Previews are short MP4 clips for the owner, made with ffmpeg on demand from the 
 (the proxies, or a source a browser plays as it is), at most 640 px and 30 frames a second. There
 are three recipes:
 
-- **range**: a range of an asset, of a Final Cut sequence as one read of the library places it, or
-  of an export;
+- **range**: a range of an asset, of a Final Cut sequence as one read of the library places it, of
+  an export, or of a version of a part (a branch's ranges in order, or a decision option's branch
+  or media in order);
 - **change**: before and after of a change (an observed step between two reads, or two ranges),
   joined by half a second of black;
 - **pair**: two ranges side by side, with the sound of one.

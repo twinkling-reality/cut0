@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { tmpDir, startTestDaemon, request, bearer, board, forged, ownerPost, mint, tool, probe } from './helpers.mjs';
 import { inspect, makeProxy } from '../src/media.mjs';
 import { probeOf } from '../src/ingest.mjs';
-import { extractorActor, DAEMON } from '../src/store.mjs';
+import { extractorActor, agentActor, DAEMON } from '../src/store.mjs';
 import { recordsOf, mediaAssetId, sequenceAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
 import { sequenceVersion, cutWindow, changeWindows } from '../src/preview-plan.mjs';
 import { createPreviews } from '../src/previews.mjs';
@@ -328,6 +328,58 @@ test('a J or an L cut inside a clip plays as the library stores it, and a change
   // Each side spans clip 2's picture and sound with 2 s around them, inside the 5.005 s film.
   assert.deepEqual([b.of.in_s, b.of.out_s, a.of.in_s, a.of.out_s], [0, 5.005, 0, 5.005]);
   assert.deepEqual([toneAt(ch2, b.from_s + 2.25), toneAt(ch2, a.from_s + 1.75)], [440, 880]);
+});
+
+test('a version of a part plays its ranges in order: a branch, or the media of a decision\'s option', async () => {
+  const maker = agentActor('maker');
+  const red = ids['red.mov'];
+  const blue = ids['blue.mp4'];
+  const b = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'red then blue', rationale: 'two shots', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 2, out: '17/5' }] }).id;
+  const res = await agentPreview({ project: 'film', recipe: 'range', of: { branch: b } });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.json.duration_s, 2.4);
+  assert.deepEqual(res.json.parts[0].of, { branch: b, in_s: 0, out_s: 2.4 });
+  const window = await agentPreview({ project: 'film', recipe: 'range', of: { branch: b, in: 1, out: 2 } });
+  assert.deepEqual(window.json.parts[0].of, { branch: b, in_s: 1, out_s: 2 });
+  await d.previews.idle();
+  const file = fileOfPreview(res.json.id);
+  assert.deepEqual([await colourAt(file, 0.5), await colourAt(file, 1.5)], ['red', 'blue']);
+  const hear = await soundOf(file);
+  assert.deepEqual([toneAt(hear, 0.5), toneAt(hear, 1.5)], [440, 880]);
+  // A decision's option shows its branch, or its media laid end to end.
+  const dec = d.store.addDecision(maker, 'film', {
+    choice: 'opening.look', part: 'Opening', question: 'Which opening?',
+    options: [{ id: 'A', label: 'red, green', media: [{ asset: red, in: 0, out: 1 }, { asset: ids['green.mp4'], in: 0, out: 1 }] }, { id: 'B', label: 'the branch', branch: b }, { id: 'C', label: 'words only' }],
+  }).id;
+  const a = await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'A' } });
+  assert.equal(a.status, 200, a.text);
+  assert.deepEqual([a.json.duration_s, a.json.parts[0].of], [2, { decision: dec, option: 'A', in_s: 0, out_s: 2 }]);
+  assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'B' } })).json.id, res.json.id, 'the same as its branch');
+  const mixed = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with the cut', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: SEQ, in: 0, out: 1 }] }).id;
+  const m = await agentPreview({ project: 'film', recipe: 'range', of: { branch: mixed } });
+  assert.ok(m.json.not_shown.includes(`range of sequence ${SEQ} at 1 s (black and silent: preview the sequence range on its own)`), m.text);
+  // A song under a version plays from film times: it is not laid under the preview.
+  const sung = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with a song', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 1, film_in: 0 } }).id;
+  const withSong = await agentPreview({ project: 'film', recipe: 'range', of: { branch: sung } });
+  assert.ok(withSong.json.not_shown.includes(`the song under it, ${blue} from 1 s (preview the song on its own)`), withSong.text);
+  const songOption = d.store.addDecision(maker, 'film', {
+    choice: 'opening.tune', part: 'Opening', question: 'Which tune?',
+    options: [{ id: 'A', label: 'red', media: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 2 } }, { id: 'B', label: 'blue', media: [{ asset: blue, in: 0, out: 1 }] }],
+  }).id;
+  const tuned = await agentPreview({ project: 'film', recipe: 'range', of: { decision: songOption, option: 'A' } });
+  assert.ok(tuned.json.not_shown.includes(`the song under it, ${blue} from 2 s (preview the song on its own)`), tuned.text);
+  const long = d.store.addBranch(maker, 'film', { part: 'Middle', label: 'long', rationale: 'x', ranges: [{ asset: ids['long.mp4'], in: 0, out: 70 }] }).id;
+  assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { branch: long } })).json.duration_s, 60);
+  const bad = async (of, status, re) => {
+    const r = await agentPreview({ project: 'film', recipe: 'range', of });
+    assert.equal(r.status, status, r.text);
+    assert.match(r.text, re);
+  };
+  await bad({ branch: 'b999999' }, 404, /is not a branch of project film/);
+  await bad({ decision: 'd999999', option: 'A' }, 404, /is not a decision of project film/);
+  await bad({ decision: dec, option: 'Z' }, 422, /option is one of A, B, C/);
+  await bad({ decision: dec, option: 'C' }, 422, /has no branch or media to show/);
+  await bad({ branch: b, decision: dec, option: 'A' }, 422, /branch, or decision and option, not both/);
 });
 
 test('a pair side by side, with the sound of one side', async () => {

@@ -6,6 +6,7 @@
 //                              of that run, with its fcp.effect, fcp.title, fcp.generator,
 //                              fcp.transition, fcp.volume and fcp.audio_fades observations
 //   an export                  the ranges an export_fcpxml call laid in order
+//   a branch or an option      a branch's ranges, or a decision option's media, laid end to end
 //
 // A window of a version becomes pictures (what is seen, piece by piece, the item on the highest
 // lane on top) and sounds (every item with sound, summed), plus plain lines saying what the
@@ -91,6 +92,29 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
   });
   const length = x.info?.duration ? readTv(x.info.duration) : items.reduce((m, it) => qmax(m, it.end), ZERO);
   return { kind: 'export', rate: x.info?.rate ? seconds(x.info.rate) : null, size, length, items };
+}
+
+// Ranges laid end to end on one lane from 0: a branch's cut in order, or the media of a decision's
+// option. Each is an address or { asset, in, out } (null in and out: the whole file). A range of a
+export function rangesVersion(store, ranges, { playable = () => true, song = null } = {}) {
+  let at = ZERO;
+  let size = null;
+  let rate = null;
+  const items = [];
+  ranges.forEach((x, i) => {
+    const r = typeof x === 'string' ? parseRef(x) : x;
+    const asset = r && ASSET_ID.test(String(r.asset)) ? store.getAsset(r.asset) : null;
+    const from = r?.in === null || r?.in === undefined ? ZERO : seconds(r.in);
+    const to = r?.out === null || r?.out === undefined ? lengthOf(asset) ?? ZERO : seconds(r.out);
+    if (to.cmp(from) <= 0) return;
+    if (!size && asset?.width) size = [asset.width, asset.height];
+    if (!rate && asset?.rate) rate = seconds(asset.rate);
+    const span = blankItem({ id: String(i + 1), at, end: at.add(to.sub(from)) });
+    items.push(asset?.type === 'sequence' ? { ...span, kind: 'sequence', opaque: true, sequence: asset.id } : withFile(span, asset, from, { playable }));
+    at = at.add(to.sub(from));
+  });
+  const notes = song ? [`the song under it, ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`] : [];
+  return { kind: 'ranges', rate, size, length: at, items, notes };
 }
 
 // A sequence as one read (run) of a Final Cut library places it. Null when the run has no such sequence.
@@ -197,6 +221,7 @@ function linesFor(it, { onTop }) {
   else if (it.kind === 'transition') out.push(`transition${it.effects.length ? ` ${it.effects.join(', ')}` : ''} at ${at} (played as a cut)`);
   else if (it.kind === 'compound') out.push(`compound clip at ${at} (black and silent: its contents are not expanded)`);
   else if (it.kind === 'reference') out.push(`clip reference at ${at} (black and silent: its contents are not expanded)`);
+  else if (it.kind === 'sequence') out.push(`range of sequence ${it.sequence} at ${at} (black and silent: preview the sequence range on its own)`);
   if (it.kind !== 'transition') for (const e of it.effects) out.push(`effect ${e} at ${at} (not applied)`);
   if (it.adjusted.length) out.push(`${it.adjusted.join(', ')} adjustments at ${at} (not applied)`);
   if (it.missing) out.push(`clip at ${at}: cut0 has no playable file for it (${it.picture ? 'black and silent' : 'silent'})`);
