@@ -8,7 +8,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, probe } from './helpers.mjs';
-import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia } from '../src/media.mjs';
+import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia, serveFile } from '../src/media.mjs';
+import http from 'node:http';
 import crypto from 'node:crypto';
 import { createExtractor } from '../src/extract.mjs';
 import { underHold } from '../src/holds.mjs';
@@ -186,6 +187,36 @@ test('the edges of a held range tell nothing of it: the motion series after it, 
   const res = { statusCode: 0, headers: {}, writeHead(code) { this.statusCode = code; return this; }, setHeader() {}, end() {} };
   serveMedia({ method: 'GET', headers: {} }, res, { status: 'ready', serve: out, held_tag: older }, 'video', { hold: [[1.01, 3]], roots: [dir], onStale: () => stale++ });
   assert.deepEqual([res.statusCode, stale], [503, 1]);
+});
+
+test('a media response the client leaves early closes its file', { timeout: 60000 }, async (t) => {
+  const folder = path.join(dir, 'served');
+  fs.mkdirSync(folder, { recursive: true });
+  const file = path.join(folder, 'big.mp4');
+  fs.writeFileSync(file, Buffer.alloc(16 * 1024 * 1024, 7));
+  const closed = [];
+  const server = http.createServer((req, res) => {
+    res.on('pipe', (src) => closed.push(new Promise((r) => src.on('close', r))));
+    serveFile(req, res, file, 'video/mp4', { roots: [folder] });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    // A player that seeks away: it reads the first bytes of a range, then drops the connection.
+    for (let k = 0; k < 5; k++) {
+      await new Promise((resolve) => {
+        const req = http.get({ host: '127.0.0.1', port: server.address().port, path: '/', headers: { range: 'bytes=0-' } }, (res) => {
+          res.once('data', () => { req.destroy(); resolve(); });
+        });
+        req.on('error', resolve);
+      });
+    }
+    assert.equal(closed.length, 5);
+    // Each file is closed (or the test's timeout ends the wait).
+    await Promise.race([Promise.all(closed), new Promise((r, reject) => t.signal.addEventListener('abort', () => reject(new Error('a file stayed open'))))]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test('files from outside the roots are copied into the content-addressed store', async () => {

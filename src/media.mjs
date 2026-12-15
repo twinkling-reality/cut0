@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { pipeline } from 'node:stream';
 import { pipeline as pipelineP } from 'node:stream/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
@@ -837,9 +838,8 @@ export async function serveFile(req, res, file, type, { roots, pathOf } = {}) {
   if (range) headers['content-range'] = `bytes ${start}-${end}/${st.size}`;
   res.writeHead(range ? 206 : 200, headers);
   if (req.method === 'HEAD' || st.size === 0) { await fh.close(); return res.end(); }
-  const stream = fh.createReadStream({ start, end });
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+  // A response that ends early (the player seeks away) or fails destroys the read, which closes the file.
+  pipeline(fh.createReadStream({ start, end }), res, () => {});
 }
 
 // The tag of a held copy: its held ranges and how it is made (HELD_COPY), so a copy made before a
