@@ -4,13 +4,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { grid, doc, clipOf, el } from './fcpxml-fixtures.mjs';
-import { finalCutHow, GUIDE_PAGES } from '../src/fcp/steps.mjs';
+import { finalCutHow, GUIDE_PAGES, SKIMMING } from '../src/fcp/steps.mjs';
 import { timecodeOf } from '../src/time.mjs';
 
 const ALL = new Set(JSON.parse(fs.readFileSync(new URL('../src/concepts.json', import.meta.url), 'utf8')).concepts.map((c) => c.id));
 const GRIDS = [['23.976', false], ['25', false], ['29.97', true]];
 const how = (a, b, opts = {}) => finalCutHow(a, b, { concepts: ALL, evidence: ['x2', 'x1'], ...opts });
-const steps = (r) => r.subgoals.flatMap((sg) => sg.steps.map((s) => ({ ...s, pages: sg.why_source })));
+// the steps of a guide's edits, after the first that turns off skimming
+const edits = (r) => r.subgoals.filter((sg) => sg.label !== SKIMMING);
+const steps = (r) => edits(r).flatMap((sg) => sg.steps.map((s) => ({ ...s, pages: sg.why_source })));
 const tcOf = (g, drop) => (n) => timecodeOf(g.rate.mul(0).add(n).div(g.rate), g.rate, { drop });
 const page = (k) => GUIDE_PAGES[k];
 
@@ -25,7 +27,7 @@ test('a blade, at the frame, on 23.976, 25 and 29.97 drop frame', () => {
     const a = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 2, { at: 100, frames: 50 })], { drop });
     const b = doc(g, [clipOf(g, 1, { at: 0, frames: 37 }), clipOf(g, 1, { at: 37, from: 37, frames: 63 }), clipOf(g, 2, { at: 100, frames: 50 })], { drop });
     const r = how(a, b);
-    assert.equal(r.subgoals.length, 1, name);
+    assert.equal(edits(r).length, 1, name);
     const [s] = steps(r);
     assert.equal(s.control, 'Trim > Blade');
     assert.equal(s.at, tc(37));
@@ -37,6 +39,20 @@ test('a blade, at the frame, on 23.976, 25 and 29.97 drop frame', () => {
   }
   assert.equal(tcOf(grid('29.97'), true)(37), '00:00:01;07');
   assert.equal(tcOf(grid('23.976'), false)(37), '00:00:01:13');
+});
+
+test('steps that work at the playhead start by turning skimming off, since with it on an edit made by its shortcut goes to the skimmer', () => {
+  const g = grid('25');
+  const a = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 2, { at: 100, frames: 50 })]);
+  const r = how(a, doc(g, [clipOf(g, 1, { at: 0, frames: 37 }), clipOf(g, 1, { at: 37, from: 37, frames: 63 }), clipOf(g, 2, { at: 100, frames: 50 })]));
+  const [first] = r.subgoals;
+  assert.equal(first.label, 'Turn off skimming');
+  assert.deepEqual(first.why_source, [page('skimming'), page('insert')]);
+  assert.deepEqual(first.steps.map((x) => [x.control, x.do, x.at]), [['View > Skimming', 'If the Skimming button is highlighted, click it to turn skimming off (or choose View > Skimming, or press S).', '00:00:00:00']]);
+  assert.deepEqual(r.subgoals.slice(1).flatMap((sg) => sg.steps).map((x) => x.control), ['Trim > Blade']);
+  // Replace with Gap works on the clip selected, wherever the playhead is
+  const gap = how(a, doc(g, [el('gap', { offset: '0s', duration: g.f(100) }), clipOf(g, 2, { at: 100, frames: 50 })]));
+  assert.deepEqual(gap.subgoals.flatMap((sg) => sg.steps).map((x) => x.control), ['Edit > Replace with Gap']);
 });
 
 test('a section taken out of a clip: two blades and a ripple delete, linked to the jump cut', () => {
@@ -53,6 +69,27 @@ test('a section taken out of a clip: two blades and a ripple delete, linked to t
   }
 });
 
+test('a clip at 200% cut in two, and a jump cut out of it: lengths in the timeline come through its time map', () => {
+  for (const [name, drop] of GRIDS) {
+    const g = grid(name);
+    const tc = tcOf(g, drop);
+    // Final Cut keeps the clip's time map on each piece; the second starts later in the map's time.
+    const map = () => el('timeMap', {}, el('timept', { time: g.f(0), value: g.f(0), interp: 'linear' }), el('timept', { time: g.f(100), value: g.f(200), interp: 'linear' }));
+    const a = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [map()] })], { drop });
+    const cut = doc(g, [clipOf(g, 1, { at: 0, frames: 40, children: [map()] }), clipOf(g, 1, { at: 40, from: 40, frames: 60, children: [map()] })], { drop });
+    const r = how(a, cut);
+    assert.deepEqual(steps(r).map((x) => [x.control, x.at]), [['Trim > Blade', tc(40)]], name);
+    assert.deepEqual(r.unsupported, [], name);
+    // 20 frames of the timeline (40 of the source) taken out at 40
+    const jumped = doc(g, [clipOf(g, 1, { at: 0, frames: 40, children: [map()] }), clipOf(g, 1, { at: 40, from: 60, frames: 40, children: [map()] })], { drop });
+    const j = how(a, jumped);
+    const s = steps(j);
+    assert.deepEqual(s.map((x) => [x.control, x.at]), [['Trim > Blade', tc(40)], ['Trim > Blade', tc(60)], ['Edit > Delete', tc(40)]], name);
+    assert.match(s[2].do, /^Select the 20 frames? piece between/, name);
+    assert.deepEqual(j.unsupported, [], name);
+  }
+});
+
 test('trims: the start shortened to the playhead, the end lengthened by typing frames', () => {
   for (const [name, drop, typed] of [['23.976', false, '106'], ['25', false, '105'], ['29.97', true, '100']]) {
     const g = grid(name);
@@ -62,6 +99,7 @@ test('trims: the start shortened to the playhead, the end lengthened by typing f
     const s = steps(how(a, b));
     assert.deepEqual(s.map((x) => [x.control, x.at]), [['Trim > Trim Start', tc(12)], ['Clip edge, then + or - and a duration', tc(138)]], name);
     assert.match(s[1].do, new RegExp(`type \\+${typed} \\(30 frames\\), and press Return`));
+    assert.equal(s[1].do, `Click the end edge of the clip at ${tc(88)} (at ${tc(138)}) so it highlights, type +${typed} (30 frames), and press Return.`, name);
     assert.ok(s[0].pages.includes(page('trim')));
   }
 });
@@ -95,7 +133,7 @@ test('roll, slip and slide edits with the Trim tool', () => {
   assert.ok(slide[0].pages.includes(page('slide')));
 });
 
-test('insert, append and connect, with the source range marked in the browser', () => {
+test('insert, append and connect, with the source range marked in the browser: each storyline first, then what connects to it', () => {
   const g = grid('23.976');
   const tc = tcOf(g, false);
   const a = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, frames: 50 })]);
@@ -105,18 +143,18 @@ test('insert, append and connect, with the source range marked in the browser', 
   ]);
   const s = steps(how(a, b));
   assert.deepEqual(s.map((x) => [x.control, x.at]), [
-    ['Mark > Set Range Start, Mark > Set Range End', tc(10)], ['Edit > Connect to Primary Storyline', tc(10)],
     ['Mark > Set Range Start, Mark > Set Range End', tc(50)], ['Edit > Insert', tc(50)],
     ['Mark > Set Range Start, Mark > Set Range End', tc(125)], ['Edit > Append to Storyline', tc(125)],
+    ['Mark > Set Range Start, Mark > Set Range End', tc(10)], ['Edit > Connect to Primary Storyline', tc(10)],
   ]);
-  assert.match(s[2].do, new RegExp(`starts on frame ${tc(100)} and ends with frame ${tc(124)} of its source`));
-  assert.ok(s[3].pages.includes(page('insert')) && s[5].pages.includes(page('append')) && s[1].pages.includes(page('connect')));
+  assert.match(s[0].do, new RegExp(`starts on frame ${tc(100)} and ends with frame ${tc(124)} of its source`));
+  assert.ok(s[1].pages.includes(page('insert')) && s[3].pages.includes(page('append')) && s[5].pages.includes(page('connect')));
   // A first version from nothing: every clip appended in order.
   const first = steps(how(null, a));
   assert.deepEqual(first.filter((x) => x.control.startsWith('Edit')).map((x) => [x.control, x.at]), [['Edit > Append to Storyline', tc(0)], ['Edit > Append to Storyline', tc(50)]]);
 });
 
-test('a new clip comes with its settings: the source range it uses, then its sound, effects and speed', () => {
+test('a new clip comes with its settings: the source range it uses, its speed, then its sound and effects', () => {
   const g = grid('25');
   const tc = tcOf(g, false);
   const fx = [['e2', 'Gaussian Blur', 'FFGaussianBlur']];
@@ -126,8 +164,8 @@ test('a new clip comes with its settings: the source range it uses, then its sou
     el('adjust-volume', { amount: '-6dB' }), el('filter-video', { ref: 'e2' })] })], { effects: fx });
   const s = steps(how(a, b));
   assert.deepEqual(s.map((x) => [x.control, x.at, x.value ?? null]), [
-    ['Mark > Set Range Start, Mark > Set Range End', tc(50), null], ['Edit > Append to Storyline', tc(50), null],
-    ['Audio inspector > Volume', tc(50), '-6 dB'], ['Effects browser', tc(50), 'Gaussian Blur'], ['Retime > Custom', tc(50), '50%'],
+    ['Mark > Set Range Start, Mark > Set Range End', tc(50), null], ['Edit > Append to Storyline', tc(50), null], ['Retime > Custom', tc(50), '50%'],
+    ['Audio inspector > Volume', tc(50), '-6 dB'], ['Effects browser', tc(50), 'Gaussian Blur'],
   ]);
   assert.match(s[0].do, /starts on frame 00:00:00:10 and ends with frame 00:00:02:09 of its source, 00:00:02:00 \(50 frames\) long/);
 });
@@ -230,6 +268,12 @@ test('titles, roles, disabling, effects, transform, crop and markers', () => {
   assert.equal(by('Edit > Connect Title > Basic Title').length, 0, 'the first title changed text, not template');
   assert.deepEqual(by('Text inspector').map((x) => x.at), [tc(10)]);
   assert.deepEqual(by('Titles and Generators sidebar').map((x) => [x.at, x.technique]), [[tc(60), 'title-card']]);
+  // another template in a title's place: Replace from Start keeps its length, which Change Duration then sets
+  const c2 = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [title('Kumquat one', 10, 'e4')] }), clipOf(g, 2, { at: 100, frames: 100 })], { effects: fx });
+  const swapped = steps(how(a, c2));
+  assert.deepEqual(swapped.map((x) => x.control), ['Replace from Start', 'Modify > Change Duration']);
+  assert.match(swapped[0].do, /drag it onto the title at 00:00:00:10, and choose Replace from Start;/);
+  assert.ok(swapped[1].pages.includes(GUIDE_PAGES.trim) && swapped[0].pages.includes(GUIDE_PAGES.replace));
   assert.deepEqual(by('Modify > Assign Audio Roles').map((x) => x.value), ['Music']);
   assert.deepEqual(by('Clip > Disable').map((x) => x.at), [tc(100)]);
   assert.deepEqual(by('Effects browser').map((x) => [x.value, x.technique ?? null]), [['Color Board', 'color-grade'], ['Color Board', 'color-grade'], ['Gaussian Blur', null]], 'a colour effect across two shots is a grade');
@@ -241,12 +285,12 @@ test('titles, roles, disabling, effects, transform, crop and markers', () => {
   assert.ok(!JSON.stringify(s).includes('Kumquat') && !JSON.stringify(s).includes('Zebra') && !JSON.stringify(s).includes('Volumes'), 'no title or marker text, no path');
 });
 
-test('what goes away goes first: after a trim, the clip deleted at a time is the old one, not the one added there', () => {
+test('each step is timed on the timeline as the steps before it leave it: a clip deleted after an insert is where the insert moved it', () => {
   const g = grid('25');
   const a = doc(g, [clipOf(g, 1, { at: 0, frames: 250 }), clipOf(g, 2, { at: 250, frames: 250 }), clipOf(g, 3, { at: 500, frames: 250 })]);
   const b = doc(g, [clipOf(g, 1, { at: 0, frames: 225 }), clipOf(g, 4, { at: 225, frames: 150 }), clipOf(g, 3, { at: 375, frames: 250 })]);
   assert.deepEqual(steps(how(a, b)).map((x) => [x.control, x.at]), [
-    ['Trim > Trim End', '00:00:09:00'], ['Edit > Delete', '00:00:09:00'], ['Mark > Set Range Start, Mark > Set Range End', '00:00:09:00'], ['Edit > Insert', '00:00:09:00'],
+    ['Trim > Trim End', '00:00:09:00'], ['Mark > Set Range Start, Mark > Set Range End', '00:00:09:00'], ['Edit > Insert', '00:00:09:00'], ['Edit > Delete', '00:00:15:00'],
   ]);
 });
 
@@ -298,6 +342,12 @@ test('a connected clip: trimming its start moves its start, and a move to anothe
   const d = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 2, { at: 100, frames: 100, children: [clipOf(g, 5, { at: 50, frames: 20, lane: 2 })] })]);
   const [mv] = steps(how(c, d));
   assert.equal(mv.do, 'Drag the connected clip at 00:00:00:10 in lane 1 to 00:00:06:00 in lane 2, so it connects to the clip at 00:00:04:00.');
+  // two connected clips of one medium start together: the one that moves is named by its lane
+  const e = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [clipOf(g, 4, { at: 0, from: 100, frames: 60, lane: -1 })] })]);
+  const f = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [clipOf(g, 4, { at: 0, from: 300, frames: 50, lane: 1 }), clipOf(g, 4, { at: 31, from: 100, frames: 60, lane: -1 })] })]);
+  assert.equal(steps(how(e, f)).find((x) => x.control === 'Plus or Minus and a duration').do, 'Select the connected clip at 00:00:00:00 in lane -1, type +106 (31 frames), and press Return.');
+  const h = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [clipOf(g, 4, { at: 0, from: 300, frames: 50, lane: 1 }), clipOf(g, 4, { at: 31, from: 100, frames: 60, lane: 2 })] })]);
+  assert.equal(steps(how(e, h)).find((x) => x.control === 'Drag in the timeline').do, 'Drag the connected clip at 00:00:00:00 in lane -1 to 00:00:01:06 in lane 2, so it connects to the clip at 00:00:00:00.');
 });
 
 test('techniques only where their definition holds; names of the owner\'s own templates are never shown', () => {
@@ -378,7 +428,7 @@ test('concept links only to concepts cut0 has, and steps run from the start of t
   const b = doc(g, [clipOf(g, 1, { at: 0, frames: 30 }), clipOf(g, 1, { at: 30, from: 60, frames: 40 }), clipOf(g, 2, { at: 70, from: 10, frames: 90 })]);
   const r = how(a, b, { concepts: new Set(['hold']) });
   assert.ok(steps(r).every((x) => x.technique === undefined));
-  const ats = r.subgoals.map((sg) => sg.steps[0].at);
+  const ats = edits(r).map((sg) => sg.steps[0].at);
   assert.deepEqual(ats, [...ats].sort());
 });
 
@@ -437,21 +487,21 @@ test('a clip taken out of its storyline is lifted only when a gap is left in its
   const b = doc(g, [clipOf(g, 2, { at: 0, frames: 100, children: [clipOf(g, 1, { at: 10, frames: 100, lane: 1 })] }), clipOf(g, 3, { at: 100, frames: 100 })]);
   const s = steps(how(a, b));
   assert.deepEqual(s.map((x) => [x.control, x.at]), [['Drag in the timeline', '00:00:00:00'], ['Drag in the timeline', '00:00:00:10']]);
-  assert.match(s[0].do, /at 00:00:00:00 up out of its storyline, into lane 1\.$/);
+  assert.match(s[0].do, /at 00:00:00:00 \(the one that opens on 00:00:00:00 of its source\) up out of its storyline, into lane 1\.$/);
   assert.match(s[1].check, /starts at 00:00:00:10 in lane 1, connected to the clip at 00:00:00:00$/);
 });
 
-test('a clip deleted while a clip connected to it stays is deleted with the Grave Accent key; after a blade or Replace with Gap the connected clips stay put', () => {
+test('a clip deleted while a clip connected to it stays: the connected clip is dragged to the clip it stays on first, then the clip is deleted; after a blade or Replace with Gap the connected clips stay put', () => {
   const g = grid('25');
   const conn = (at) => clipOf(g, 4, { at, frames: 20, lane: 1 });
   const a = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 2, { at: 100, frames: 100, children: [conn(10)] }), clipOf(g, 3, { at: 200, frames: 100 })]);
   const kept = steps(how(a, doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 3, { at: 100, frames: 100, children: [conn(10)] })])));
-  assert.deepEqual(kept.map((x) => [x.control, x.at]), [['Grave Accent (`) and Delete', '00:00:04:00']]);
-  assert.equal(kept[0].do, 'While pressing and holding the Grave Accent (`) key, select the clip at 00:00:04:00 and press Delete (or press Option-Command-Delete).');
-  assert.ok(kept[0].pages.includes(page('connect')));
+  assert.deepEqual(kept.map((x) => [x.control, x.at]), [['Drag in the timeline', '00:00:08:10'], ['Edit > Delete', '00:00:04:00']]);
+  assert.equal(kept[0].do, 'Drag the connected clip at 00:00:04:10 to 00:00:08:10 in lane 1, so it connects to the clip at 00:00:08:00.');
+  assert.ok(kept.every((x) => !/Grave Accent|Option-Command-Delete/.test(x.do)));
   // kept on another clip: dragged there from where it is, then its clip goes
   const moved = steps(how(a, doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [conn(30)] }), clipOf(g, 3, { at: 100, frames: 100 })])));
-  assert.deepEqual(moved.map((x) => [x.control, x.at]), [['Drag in the timeline', '00:00:01:05'], ['Grave Accent (`) and Delete', '00:00:04:00']]);
+  assert.deepEqual(moved.map((x) => [x.control, x.at]), [['Drag in the timeline', '00:00:01:05'], ['Edit > Delete', '00:00:04:00']]);
   assert.match(moved[0].do, /^Drag the connected clip at 00:00:04:10 to 00:00:01:05 in lane 1, so it connects to the clip at 00:00:00:00\.$/);
   // nothing kept: a plain Delete takes the clips connected to it and its markers with it
   const marked = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 2, { at: 100, frames: 100, children: [conn(10), el('marker', { start: g.f(50), duration: g.f(1), value: 'x' })] }), clipOf(g, 3, { at: 200, frames: 100 })]);
@@ -493,7 +543,7 @@ test('techniques by their definitions: a punch-in against the shot before, a pus
   const a = doc(g, [clipOf(g, 1, { at: 0, frames: 200 })]);
   const tech = (b, control) => steps(how(a, b)).filter((x) => x.control === control).map((x) => x.technique ?? null);
   const both = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: scaled('1.2 1.2') }), clipOf(g, 1, { at: 100, from: 100, frames: 100, children: scaled('1.2 1.2') })]);
-  assert.deepEqual(tech(both, 'Video inspector > Transform > Scale (All)'), [null, null], 'as close as the shot before: no punch-in');
+  assert.deepEqual(tech(both, 'Video inspector > Transform > Scale (All)'), [null], 'set once, before the blade, and as close as the shot before: no punch-in');
   const closer = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 1, { at: 100, from: 100, frames: 100, children: scaled('1.2 1.2') })]);
   assert.deepEqual(tech(closer, 'Video inspector > Transform > Scale (All)'), ['punch-in']);
   const wide = doc(g, [clipOf(g, 1, { at: 0, frames: 200, children: [el('adjust-transform', {}, el('param', { name: 'scale' }, el('keyframeAnimation', {}, el('keyframe', { time: '0s', value: '1 1' }), el('keyframe', { time: g.f(50), value: '1.5 1' }))))] })]);
@@ -545,13 +595,13 @@ test('from two library reads: effect keyframes are project times, volume keyfram
   };
   const blur = { id: 'FFGaussianBlur', name: 'Gaussian Blur', type: 'effect.video.filter', key: 'e1', params: [{ param: 'Amount', keyframes: 2, times: [100, 101], projectTimes: [10, 11], values: [0, 50] }] };
   const r = read(model(clip()), model(clip({ effects: [blur], volume: { keyframes: 2, times: [100, 101], values: [1, 0.5] } })));
-  const s = r.subgoals.flatMap((sg) => sg.steps);
+  const s = edits(r).flatMap((sg) => sg.steps);
   assert.deepEqual(s.filter((x) => x.control === 'Video inspector > Gaussian Blur > Amount').map((x) => x.at), ['00:00:10:00', '00:00:11:00']);
   assert.deepEqual(s.filter((x) => x.control === 'Volume keyframe').map((x) => x.at), ['00:00:10:00', '00:00:11:00']);
   assert.match(r.notes.join(' '), /Times count from 00:00:00:00, non-drop frame: cut0 does not read the project's start timecode/);
   // A medium at 29.97 in a 25p project: its source timecodes are at its own rate.
   const other = { ...clip(), id: 'c2', start: 15, startR: '15s', durationR: '2s', duration: 2, sourceStart: 3600, sourceStartR: '3600s', assets: ['asset-2'], assetUIDs: ['u2'] };
-  const added = read(model(clip()), model(clip(), other)).subgoals.flatMap((sg) => sg.steps).filter((x) => x.panel === 'browser');
+  const added = edits(read(model(clip()), model(clip(), other))).flatMap((sg) => sg.steps).filter((x) => x.panel === 'browser');
   assert.deepEqual(added.map((x) => /starts on frame (\S+) and ends with frame (\S+) of its source/.exec(x.do).slice(1)), [['00:59:56:12', '00:59:58:11']]);
   // A retimed clip's speed from a library read is named, never turned into a sampling or keyframe step.
   const retime = (values) => clip({ retimed: true, adjusted: [{ effect: 'Retime', params: [{ param: 'Time Map', keyframes: 2, times: [100, 105], projectTimes: [10, 15], values }] }] });
@@ -562,4 +612,56 @@ test('from two library reads: effect keyframes are project times, volume keyfram
   const many = { ...blur, params: [{ param: 'Amount', keyframes: 15, times: Array.from({ length: 12 }, (_, i) => 100 + i / 4), projectTimes: Array.from({ length: 12 }, (_, i) => 10 + i / 4), values: Array.from({ length: 12 }, (_, i) => i) }] };
   const cut = read(model(clip()), model(clip({ effects: [many] })));
   assert.match(cut.unsupported.map((u) => u.text).join(' '), /cut0 reads the first 12 of the 15 keyframes of Gaussian Blur > Amount on the clip at 00:00:10:00: set the other 3/);
+});
+
+test('from two library reads: connected clips that share time in a lane below the primary storyline still give a guide', async () => {
+  const { diffProjects } = await import('../src/fcp/diff.mjs');
+  const { finalCutStepsOfRead } = await import('../src/fcp/steps.mjs');
+  // primary clips of 10 s; connected clips by [id, lane, start, length] in project time, on the clip under their start
+  const kid = ([id, lane, start, duration]) => ({ kind: 'clip', id, lane, start, duration, startR: `${start}s`, durationR: `${duration}s`, sourceStart: 0, sourceStartR: '0s', assets: [`asset-${id}`], assetUIDs: ['u0'] });
+  const model = (n, kids, trim = 0) => ({ id: 'p', frameDuration: '100/2500s', frameSize: [1920, 1080], markers: [], timeline: Array.from({ length: n }, (_, i) => {
+    const d = i === n - 1 ? 10 - trim : 10;
+    return { kind: 'clip', id: `c${i}`, lane: 0, start: 10 * i, duration: d, startR: `${10 * i}s`, durationR: `${d}s`, sourceStart: 0, sourceStartR: '0s', assets: [`asset-c${i}`], assetUIDs: ['u0'],
+      connected: kids.filter((k) => Math.floor(k[2] / 10) === i).map(kid) };
+  }) });
+  const read = (before, after) => {
+    const d = diffProjects(before, after);
+    return finalCutStepsOfRead(Object.defineProperty({ ...d }, 'models', { value: { old: before, new: after, media: new Map([['u0', 25]]) } }), { concepts: ALL });
+  };
+  const moved = [['k', 1, 2, 3]]; const there = [['k', 1, 5, 3]];
+  const pair = [['a', -1, 1, 5], ['b', -1, 3, 5]];
+  // an untouched pair changes nothing in the guide of the other changes
+  const plain = read(model(3, moved), model(3, there, 2));
+  assert.ok(edits(plain).length >= 2);
+  assert.deepEqual(read(model(3, [...moved, ...pair]), model(3, [...there, ...pair], 2)), plain);
+  // so does a pair less than a frame over each other (a touch), in either version
+  const touch = [['a', -1, 1, 2.02], ['b', -1, 3, 5]];
+  assert.deepEqual(read(model(3, [...moved, ...touch]), model(3, [...there, ...touch], 2)), plain);
+  // a pair only the new version has: the step that makes it says so
+  const made = read(model(3, [['a', -1, 1, 1], ['b', -1, 3, 5]]), model(3, [['a', -1, 1, 5], ['b', -1, 3, 5]]));
+  const checks = edits(made).flatMap((sg) => sg.steps).map((x) => x.check).join(' ');
+  assert.match(checks, /share time in lane -1: look at where Final Cut Pro puts them/);
+  assert.deepEqual(made.unsupported, []);
+  // a project of 500 items, its connected clips sharing time in lanes -1 to -5, with clips trimmed and moved
+  const many = (shift) => Array.from({ length: 100 }, (_, i) => Array.from({ length: 4 }, (_, j) => [`k${i}_${j}`, -1 - ((i + j) % 5), 10 * i + 1 + j + (shift && i % 7 === 0 && j === 0 ? 0.4 : 0), 4 + (i % 3 === 0 && j === 1 ? 6 : 0)])).flat();
+  const big = read(model(100, many(false)), model(100, many(true), 3));
+  assert.ok(edits(big).length > 0);
+  assert.deepEqual(big.unsupported, []);
+});
+
+test('a connected clip deleted with the clip it was on, while its new place was held, is named in the guide', () => {
+  const g = grid('25');
+  const a = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [clipOf(g, 3, { at: 10, frames: 20, lane: 1 }), clipOf(g, 4, { at: 80, frames: 60, lane: 1 })] }), clipOf(g, 2, { at: 100, frames: 100 })]);
+  // the clip the second connected clip goes to is one cut0 does not add, so it stays until its clip goes
+  const b = doc(g, [clipOf(g, 2, { at: 0, frames: 100, children: [clipOf(g, 3, { at: 10, frames: 20, lane: 1 })] }), clipOf(g, 5, { at: 100, frames: 100, children: [el('conform-rate', { scaleEnabled: '1', srcFrameRate: '30' }), clipOf(g, 4, { at: 0, frames: 60, lane: 1 })] })]);
+  assert.ok(how(a, b).unsupported.some((u) => /goes in lane 1 at 00:00:00:10, but the steps delete it with the item it was connected to before its place there is free\. Check: it starts at 00:00:00:10/.test(u.text)));
+});
+
+test('past the work one guide may take, there are no steps, and the guide says so', () => {
+  const g = grid('25');
+  const a = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [clipOf(g, 3, { at: 10, frames: 20, lane: 1 })] })]);
+  const b = doc(g, [clipOf(g, 1, { at: 0, frames: 100, children: [clipOf(g, 3, { at: 40, frames: 20, lane: 1 })] })]);
+  const r = how(a, b, { work: 0 });
+  assert.ok(how(a, b).subgoals.length);
+  assert.deepEqual([r.subgoals, r.unsupported.map((u) => u.text)], [[], ['cut0 cannot turn this change into Final Cut steps: there is more in it to work out than cut0 takes on for one guide.']]);
 });

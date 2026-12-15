@@ -120,7 +120,7 @@ export async function guideForVersion(store, { project, version, run, made = [],
     title: `Make ${x.name} in Final Cut Pro`,
     goal: base ? `Turn ${base.id} ("${base.name}") into ${x.id} ("${x.name}") by hand in Final Cut Pro, ${how.duration.from} long to ${how.duration.to}.`
       : `Build ${x.id} ("${x.name}") by hand in Final Cut Pro from an empty project, ${how.duration.to} long.`,
-    why: 'To make the change yourself, in Final Cut Pro\'s own commands, and see which techniques it uses.',
+    why: whyOf(how.notes),
     subgoals: subgoals.length ? subgoals : [NOTHING],
     app: APP,
     ...(pitfalls.length ? { pitfalls } : {}),

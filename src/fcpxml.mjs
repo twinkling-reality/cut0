@@ -190,6 +190,9 @@ export function buildFcpxml({ title, event, clips, rate }) {
 // timecode, so a project time is the offset less the sequence's tcStart. A clip's start is in its
 // media's own time, which counts from the media's timecode start (an asset's start), so a clip
 // keeps its media's frame rate and timecode format too (sourceRate, sourceDrop): its source times
+// read as the browser shows them. A retimed clip's source runs through its time map; its own time
+// at its start and the map are kept as `_retime` (not enumerable), so a piece cut from it is
+// followed frame by frame.
 //
 // What the model leaves out is still compared: a clip's multicam angles, audio channel and role
 // as keyed digests (`_unread`, not enumerable), so a change to them is named, if not turned into
@@ -409,6 +412,9 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
         if (attrOf(map, 'frameSampling') && attrOf(map, 'frameSampling') !== 'floor') params.push({ param: 'Frame Sampling', value: attrOf(map, 'frameSampling') });
         (it.adjusted ??= []).push({ effect: 'Retime', params });
         it.retimed = true;
+        // The clip's own time at its start and its time map, for this process only: a piece cut
+        // from it keeps the map and starts later in the map's time, as Final Cut writes it.
+        Object.defineProperty(it, '_retime', { value: { start, through: (t) => through(t).add(shift) }, enumerable: false });
       }
       // Rate conform: the frame sampling, and "scaled" when the clip's frames are scaled to the
       const cr = find(el, 'conform-rate');

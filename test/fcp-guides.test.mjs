@@ -46,10 +46,10 @@ test('a version\'s guide: the steps from the version before it, linked to both, 
   assert.deepEqual(guide.app, { name: 'Final Cut Pro', version: '13.0' });
   assert.deepEqual(guide.source_runs, [{ run: 'run-1', from: x1, to: x2 }]);
   const steps = guide.subgoals.flatMap((sg) => sg.steps);
-  assert.deepEqual(steps.map((x) => x.control), ['Trim > Blade', 'Trim > Blade', 'Edit > Delete', 'Mark > Set Range Start, Mark > Set Range End', 'Edit > Append to Storyline']);
-  assert.equal(steps[2].technique, 'jump-cut');
+  assert.deepEqual(steps.map((x) => x.control), ['View > Skimming', 'Trim > Blade', 'Trim > Blade', 'Edit > Delete', 'Mark > Set Range Start, Mark > Set Range End', 'Edit > Append to Storyline']);
+  assert.equal(steps[3].technique, 'jump-cut');
   assert.ok(steps.every((x) => x.who === 'owner' && x.fade === 'full' && JSON.stringify(x.evidence) === JSON.stringify([x2, x1])));
-  assert.match(steps[3].do, new RegExp(`the clip of ${ids[2]}`), 'media by cut0 asset id');
+  assert.match(steps[4].do, new RegExp(`the clip of ${ids[2]}`), 'media by cut0 asset id');
   assert.ok(guide.subgoals.every((sg) => sg.why_source.every((u) => u.startsWith('https://support.apple.com/guide/final-cut-pro/'))));
   assert.equal(guide.pitfalls.length, 1);
   assert.match(guide.pitfalls[0].text, /adjust-stabilization/);
@@ -61,13 +61,27 @@ test('a version\'s guide: the steps from the version before it, linked to both, 
 test('a guide of more edits than it has subgoals packs them, each label within what a guide holds', async () => {
   const s = fresh('guide-pack');
   const fx = { effects: [['e1', 'Glow '.repeat(60).trim(), 'FFGlow']] };
-  const clips = (n, first = []) => Array.from({ length: n }, (_, i) => clipOf(g, 1, { at: i * 10, from: i * 10, frames: 10, ...(i === 0 ? { children: first } : {}) }));
+  const clips = (n, first = []) => Array.from({ length: n }, (_, i) => clipOf(g, 1, { at: i * 10, from: i * 10, frames: 10, ...(i < 2 ? { children: first } : {}) }));
   s.version(doc(g, clips(1), fx), [1], agentActor('run-0'));
   const x2 = s.version(doc(g, clips(41, [el('filter-video', { ref: 'e1' })]), fx), [1]);
   const guide = s.getGuide(await guideForVersion(s, { project: 'demo', version: x2, run: 'run-1', made: [x2] }));
   assert.equal(guide.subgoals.length, 21);
-  assert.match(guide.subgoals[0].label, /^Add Glow Glow/);
+  assert.match(guide.subgoals.at(-1).label, /^Add Glow Glow/);
   assert.ok(guide.subgoals.every((sg) => sg.label.length <= 300));
+  s.close();
+});
+
+test('what holds for every lane in a guide is said with why it is worth following, and takes no place from the pitfalls', async () => {
+  const s = fresh('guide-notes');
+  const stab = [el('adjust-stabilization', { type: 'smoothCam' })];
+  const clips = (more) => Array.from({ length: 20 }, (_, i) => clipOf(g, 1, { at: i * 10, from: i * 10, frames: 10, children: [...more, ...(i === 0 ? [clipOf(g, 2, { at: 2, frames: 5, lane: 2 })] : [])] }));
+  s.version(doc(g, clips([])), [1, 2], agentActor('run-0'));
+  const x2 = s.version(doc(g, clips(stab).map((c, i) => (i === 0 ? c.replace('lane="2"', 'lane="3"') : c))), [1, 2]);
+  const guide = s.getGuide(await guideForVersion(s, { project: 'demo', version: x2, run: 'run-1', made: [x2] }));
+  assert.match(guide.subgoals.flatMap((sg) => sg.steps).map((st) => st.do).join(' '), /lane 3/);
+  assert.match(guide.why, /^To make the change yourself, in Final Cut Pro's own commands, and see which techniques it uses\. In these steps, a lane is the number Final Cut Pro keeps/);
+  assert.equal(guide.pitfalls.length, 20);
+  assert.ok(guide.pitfalls.every((p) => /adjust-stabilization/.test(p.text)), 'twenty changes, each its own pitfall');
   s.close();
 });
 
