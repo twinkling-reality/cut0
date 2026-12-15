@@ -80,9 +80,10 @@ export function assetVersion(asset, { playable = () => true } = {}) {
   return { kind: 'asset', rate: asset.rate ? seconds(asset.rate) : null, size: asset.width ? [asset.width, asset.height] : null, length, items: [item] };
 }
 
-// The ranges of an export, in order on one lane.
+// The ranges of an export, in order on one lane, from its record (store.getExport): its clips,
+// rate and duration.
 export function exportVersion(store, x, { playable = () => true } = {}) {
-  const clips = Array.isArray(x.info?.clips) ? x.info.clips : [];
+  const clips = Array.isArray(x.clips) ? x.clips : [];
   let size = null;
   const items = clips.map((c, i) => {
     const asset = ASSET_ID.test(String(c.asset)) ? store.getAsset(c.asset) : null;
@@ -90,8 +91,8 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
     const at = readTv(c.offset);
     return withFile(blankItem({ id: `${x.id}.${i + 1}`, at, end: at.add(readTv(c.duration)), tc: null }), asset, seconds(c.in), { playable });
   });
-  const length = x.info?.duration ? readTv(x.info.duration) : items.reduce((m, it) => qmax(m, it.end), ZERO);
-  return { kind: 'export', rate: x.info?.rate ? seconds(x.info.rate) : null, size, length, items };
+  const length = x.duration ? readTv(x.duration) : items.reduce((m, it) => qmax(m, it.end), ZERO);
+  return { kind: 'export', rate: x.rate ? seconds(x.rate) : null, size, length, items };
 }
 
 // Ranges laid end to end on one lane from 0: a branch's cut in order, or the media of a decision's

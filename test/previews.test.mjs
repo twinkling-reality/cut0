@@ -405,6 +405,17 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   await bad({ branch: b, decision: dec, option: 'A' }, 422, /branch, or decision and option, not both/);
 });
 
+test('an export plays its clips in order, as its file lays them', async () => {
+  const x = await tool(d, lead, 'export_fcpxml', { project: 'film', name: 'red then blue', ranges: [{ asset: ids['red.mov'], in: 0, out: 1 }, { asset: ids['blue.mp4'], in: 2, out: 3 }] });
+  assert.equal(x.status, 201, x.text);
+  const res = await agentPreview({ project: 'film', recipe: 'range', of: { export: x.json.id } });
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual([res.json.duration_s, res.json.parts[0].of], [2, { export: x.json.id, in_s: 0, out_s: 2 }]);
+  await d.previews.idle();
+  const file = fileOfPreview(res.json.id);
+  assert.deepEqual([await colourAt(file, 0.5), await colourAt(file, 1.5)], ['red', 'blue']);
+});
+
 test('a pair side by side, with the sound of one side', async () => {
   const res = await agentPreview({ project: 'film', recipe: 'pair', left: { asset: ids['red.mov'], in: 0, out: 2 }, right: { asset: ids['blue.mp4'], in: 0, out: 3 }, sound: 'right' });
   assert.equal(res.status, 200, res.text);
