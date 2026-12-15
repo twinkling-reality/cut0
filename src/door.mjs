@@ -76,9 +76,9 @@ export const looksLikeFile = (s) => NAME_SHAPE.test(s) || PATH_SHAPE.test(s) || 
 const SHAPE_FIX = 'this looks like a file path or a media file name. Name media by asset id or a cut0:// address, and describe it in words, never by its path or file name.';
 // What export_fcpxml takes, at the top and on a range given as an object; and a field name that
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
-const RANGE_FIELDS = ['asset', 'in', 'out'];
+const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
 const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
-export const SPLIT_EDIT_LINE = 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) cannot be exported: each range is one clip, its sound and picture together.';
+export const SPLIT_EDIT_LINE = 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) is given on a range as audioStart (where its sound starts, seconds on the asset) and audioDuration (how long the sound runs), and no other way.';
 // Refuses the first string (or key) in what an agent writes that looks like a file path or name.
 export function checkShape(value, field) {
   const walk = (v, f) => {
@@ -723,7 +723,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (unknown.length) {
         throw new Refusal(unknown.map((u) => ({
           field: u.field, code: 'unknown-field',
-          fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
+          fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, with "audioStart" and "audioDuration" where its sound is cut apart from its picture, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
         })));
       }
       checkShape({ title: a.title, event: a.event, labels: a.labels }, 'export');
@@ -752,13 +752,20 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         const asset = getAsset(about.asset);
         const src = store.assetPaths(about.asset, a.project)[0]?.path;
         if (!asset || !src) throw new Refusal({ field, fix: `asset ${about.asset} is not in project ${a.project}.` }, 404);
-        return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], held: store.holdOf(asset.id, src) };
+        const split = {};
+        for (const k of ['audioStart', 'audioDuration']) {
+          if (r?.[k] === undefined) continue;
+          split[k] = readTime(r[k]);
+          if (split[k] === null) throw new Refusal({ field: `${field}.${k}`, fix: `${k} is seconds on the asset, like in and out: a number or an exact time like "1001/30000".` });
+        }
+        return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], ...split, held: store.holdOf(asset.id, src) };
       });
       const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
       const most = ctx.budget?.exports;
       if (Number.isInteger(most)) {
         const mine = rulings.madeBy(ctx.lane);
-        const same = mine.find((x) => x.project === a.project && x.info && rulings.samePlayed(info, x.info));
+        const splits = (x) => ((x.clips ?? []).some((c) => c.audio) ? JSON.stringify(x.clips.map((c) => c.audio ?? null)) : '');
+        const same = mine.find((x) => x.project === a.project && x.info && splits(x.info) === splits(info) && rulings.samePlayed(info, x.info));
         if (same) {
           throw new Refusal({ field: 'ranges', code: 'same-version', fix: `these ranges make the same version as ${same.id}, which this run made already as "${same.name}". A version needs ranges of its own; if the change cannot be made with ranges alone, say so in your done line instead.` }, 409);
         }

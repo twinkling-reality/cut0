@@ -140,6 +140,43 @@ test('from a probed synthetic file: the 25p timecode becomes the asset start', a
   assert.equal(a.audioRate, '48000');
 });
 
+test('a split edit: a J cut and an L cut written as audioStart and audioDuration, read back as the sound leading and running on', async () => {
+  const { readFcpxml } = await import('../src/fcpxml.mjs');
+  const a = v('a0000000000000025', { tc_start: '36000', timecode: '10:00:00:00' });
+  const b = v('a0000000000000026');
+  // B's sound starts 12 frames (0.48 s) before its picture, over the end of A, whose sound stops there (an L cut, short): a J cut into B
+  const { text, info } = buildFcpxml({ title: 'split', event: 'e', clips: [{ ...clip(a, 1, 3), audioDuration: 1.52 }, { ...clip(b, 2, 4), audioStart: 1.52 }, { ...clip(a, 5, 6), audioDuration: 1.4 }] });
+  validate(text);
+  const c = attrsOf(text, 'asset-clip');
+  assert.deepEqual([c[0].audioStart, c[0].audioDuration], ['36001s', '38/25s']);
+  assert.deepEqual([c[1].start, c[1].audioStart, c[1].audioDuration], ['2s', '38/25s', '62/25s']);
+  assert.deepEqual([c[2].audioStart, c[2].audioDuration], ['36005s', '7/5s'], 'the sound may run on past the picture: an L cut');
+  assert.deepEqual(info.clips.map((x) => x.audio ?? null), [{ lead: 0, frames: 38 }, { lead: 12, frames: 62 }, { lead: 0, frames: 35 }]);
+  const p = readFcpxml(text);
+  const [x, y, z] = p.timeline;
+  assert.deepEqual([x.audio.trail, y.audio.lead, z.audio.trail], [-0.48, 0.48, 0.4]);
+  // a range with no split writes none
+  assert.ok(!/audioStart/.test(buildFcpxml({ title: 't', event: 'e', clips: [clip(a, 0, 1)] }).text));
+  // the Final Cut steps from the same cut without the split name the technique: a J cut into B
+  const { finalCutHow } = await import('../src/fcp/steps.mjs');
+  const plain = buildFcpxml({ title: 'split', event: 'e', clips: [clip(a, 1, 3), clip(b, 2, 4), clip(a, 5, 6)] }).text;
+  const how = finalCutHow(plain, buildFcpxml({ title: 'split', event: 'e', clips: [clip(a, 1, 3), { ...clip(b, 2, 4), audioStart: 1.52 }, clip(a, 5, 6)] }).text, { concepts: new Set(['j-cut', 'l-cut']) });
+  assert.ok(how.subgoals.flatMap((sg) => sg.steps).some((st) => st.technique === 'j-cut'), JSON.stringify(how.subgoals.map((sg) => sg.label)));
+});
+
+test('a split edit cut0 cannot write is refused with why', () => {
+  const a = v('a0000000000000025');
+  const mute = v('a0000000000000027', { sound: null });
+  const cases = [
+    [[{ ...clip(a, 1, 2), audioStart: 0.5 }], /before the timeline does/],
+    [[clip(a, 0, 1), { ...clip(mute, 1, 2), audioStart: 0.5 }], /no sound/],
+    [[clip(a, 0, 1), { ...clip(a, 0.2, 2), audioStart: -1 }], /inside the media/],
+    [[clip(a, 0, 1), { ...clip(a, 9, 9.9), audioDuration: 3 }], /inside the media/],
+    [[clip(a, 0, 1), { ...clip(a, 2, 3), audioDuration: 0.001 }], /at least one frame/],
+  ];
+  for (const [clips, why] of cases) assert.throws(() => buildFcpxml({ title: 't', event: 'e', clips }), (e) => e.name === 'Refusal' && why.test(e.message), String(why));
+});
+
 test('DTD validation of every export above', { skip: hasDtd ? false : 'set CUT0_FCPXML_DTD to a copy of Apple\'s FCPXML 1.14 DTD to validate' }, () => {
   const a = v('a0000000000000025');
   validate(buildFcpxml({ title: 't', event: 'e', clips: [clip(a, 0, 1)] }).text);

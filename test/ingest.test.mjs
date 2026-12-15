@@ -138,6 +138,22 @@ test('export: moments become an FCPXML file the board downloads; the agent never
   assert.equal(still.status, 422);
 });
 
+test('export: a range\'s audioStart and audioDuration always reach the file as a split edit, or are refused', async () => {
+  const v = d.store.listAssets('demo').find((a) => a.type === 'video' && a.sound && a.rate === '25');
+  const r = await tool(d, tok, 'export_fcpxml', { project: 'demo', name: 'j cut', ranges: [{ asset: v.id, in: 0, out: 1 }, { asset: v.id, in: 1.5, out: 2.5, audioStart: 1.1, audioDuration: 1.4 }], rate: '25' });
+  assert.equal(r.status, 201, r.text);
+  const text = fs.readFileSync(d.store.getExport(r.json.id).file, 'utf8');
+  const clip = [...text.matchAll(/<asset-clip [^>]*>/g)][1][0];
+  assert.match(clip, /audioStart="[^"]+"/);
+  assert.match(clip, /audioDuration="7\/5s"/);
+  const bad = await tool(d, tok, 'export_fcpxml', { project: 'demo', name: 'j cut', ranges: [{ asset: v.id, in: 1.5, out: 2.5, audioStart: 1.1 }], rate: '25' });
+  assert.equal(bad.status, 422);
+  assert.match(bad.text, /before the timeline/);
+  const nan = await tool(d, tok, 'export_fcpxml', { project: 'demo', name: 'j cut', ranges: [{ asset: v.id, in: 1.5, out: 2.5, audioStart: 'soon' }] });
+  assert.equal(nan.status, 422);
+  assert.match(nan.text, /audioStart/);
+});
+
 test('budgets: a lane over its calls per minute gets 429', async () => {
   const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'lane-tight', scopes: ['read'], budget: { calls_per_minute: 3 } }, headers: bearer(d.leadToken) });
   const tight = r.json.token;

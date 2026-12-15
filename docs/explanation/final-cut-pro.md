@@ -10,6 +10,14 @@ frame grid, counted from its timecode; offsets and durations sit on the sequence
 runs a fraction of a frame past the end of its media is trimmed to its last whole frame without a
 warning. The output validates against Apple's DTD.
 
+A range may carry a **split edit**, where its sound starts or ends at another time than its
+picture: `audioStart` (where the sound starts, in seconds on the asset) and `audioDuration` (how
+long it runs), the attributes FCPXML gives "to define J/L cuts (i.e., split edits) on composite A/V
+clips" (FCPXML 1.14 DTD). In a **J cut** the sound starts before the picture; in an **L cut** it
+runs on after it. Each edge of the sound lands on the nearest frame of the sequence. A split is
+refused, with why, when the media has no sound, when the sound would run outside its media, or
+when it would start before the timeline does. A field the export accepts always reaches the file.
+
 An Agent run delivers its change the same way: a new FCPXML version that opens as a new project in
 Final Cut Pro, never an edit to the open one. Checks run on every export, and an export that breaks
 a platform fact is flagged.

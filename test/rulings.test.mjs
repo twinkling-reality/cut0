@@ -387,7 +387,7 @@ test('an export refuses a field it does not know, at the top or on a range, nami
   assert.deepEqual([p.field, p.code], ['ranges[1].audio_in', 'unknown-field']);
   assert.match(p.fix, /audio_in is not a field of a range/);
   assert.match(p.fix, /\{"asset", "in", "out"\}/);
-  assert.match(p.fix, /A split edit \(sound and picture cut at different times, as in a J-cut or an L-cut\) cannot be exported: each range is one clip/);
+  assert.match(p.fix, /A split edit \(sound and picture cut at different times, as in a J-cut or an L-cut\) is given on a range as audioStart .* and audioDuration .*, and no other way/);
   const label = await exportOf('fields', [{ ...r('c30', 0, 4), label: 'open' }]);
   assert.deepEqual([label.status, label.json.problems[0].field], [422, 'ranges[0].label']);
   assert.doesNotMatch(label.json.problems[0].fix, /split edit/, 'a field that is not a split edit is not called one');

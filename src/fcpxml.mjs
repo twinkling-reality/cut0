@@ -7,6 +7,10 @@
 //   - a clip that would run past the end of its media is moved inside it;
 //   - what the owner holds of a clip is a gap, black and silent, as a preview plays it, widened to
 //     whole frames so no held frame is laid.
+//   - a clip whose sound starts or ends apart from its picture (a split edit: a J cut, where the
+//     sound leads, or an L cut, where it runs on) says so with audioStart and audioDuration, the
+//     attributes the DTD gives "to define J/L cuts (i.e., split edits) on composite A/V clips",
+//     in the clip's own time, its edges on the sequence grid.
 // The output passes Apple's FCPXML 1.14 DTD. Whether Final Cut keeps every value on import has
 // not been tested here.
 import crypto from 'node:crypto';
@@ -93,6 +97,8 @@ const ownGrid = mediaGrid;
 const floorTo = (t, grid) => onGrid(frameAtOrBefore(t, grid), grid);
 
 // clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note,
+// held (the owner's hold on the asset: true or ranges [[s, e], ...] in its seconds),
+// audioStart, audioDuration (a split edit: where its sound starts, exact seconds on the asset, and
 export function buildFcpxml({ title, event, clips, rate }) {
   if (!Array.isArray(clips) || clips.length === 0) throw new Refusal({ field: 'clips', fix: 'give at least one range to export.' });
   for (const [i, c] of clips.entries()) {
@@ -187,6 +193,7 @@ export function buildFcpxml({ title, event, clips, rate }) {
     }
     const own = c.asset.type === 'video' ? a.grid : null;
     const conform = own && !own.eq(seq) ? conformName(own) : null;
+    const split = splitOf(c, i, { a, tIn, at, seq, frames });
     const tc = /;|,/.test(c.asset.timecode ?? '') ? 'DF' : 'NDF';
     // One piece of the clip: n frames from the media at time from, laid at frame off.
     let pieces = 0;
@@ -199,10 +206,10 @@ export function buildFcpxml({ title, event, clips, rate }) {
       if (conform) body.push(`          <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`);
       const open = `        <asset-clip${attrs({
         ref: r.id, offset: tv(onGrid(off, seq)), name: c.name ?? path.parse(c.src).name, start: tv(start), duration: tv(onGrid(n, seq)),
-        format: r.fmt, tcFormat: tc,
+        ...(split ? { audioStart: tv(split.start), audioDuration: tv(split.duration) } : {}), format: r.fmt, tcFormat: tc,
       })}`;
       spine.push({ frames: n, text: body.length ? `${open}>\n${body.join('\n')}\n        </asset-clip>` : `${open}/>` });
-      laid.push({ asset: c.asset.id, in: from.toString(), offset: tv(onGrid(off, seq)), start: tv(start), duration: tv(onGrid(n, seq)), frames: Number(n), conform });
+      laid.push({ asset: c.asset.id, in: from.toString(), offset: tv(onGrid(off, seq)), start: tv(start), duration: tv(onGrid(n, seq)), frames: Number(n), conform, ...(split ? { audio: { lead: Number(split.lead), frames: Number(split.frames) } } : {}) });
     };
     // What is held of the clip, in sequence frames from its start, rounded outward. After a held
     // stretch the clip goes on from the media frame at or after its end, so no held frame is laid.
@@ -253,6 +260,29 @@ export function buildFcpxml({ title, event, clips, rate }) {
 export function layout(clips, rate) {
   const { info } = buildFcpxml({ title: 'layout', event: 'layout', clips: clips.map((c) => ({ ...c, src: c.src ?? '/layout', name: c.name ?? 'clip' })), rate });
   return { rate: info.rate, frames: Number(readTv(info.duration).mul(Q.of(info.rate)).floor()), clips: info.clips };
+}
+
+// A split edit of clip i: its sound from audioStart for audioDuration (seconds on the asset), as the
+// clip's own audioStart and audioDuration: how many sequence frames the sound starts before the
+function splitOf(c, i, { a, tIn, at, seq, frames }) {
+  if (c.audioStart === undefined && c.audioDuration === undefined) return null;
+  const field = `clips[${i}]`;
+  if (c.asset.type !== 'video' || !c.asset.sound) throw new Refusal({ field, fix: `${c.asset.id} has ${c.asset.type === 'video' ? 'no sound' : 'no picture'}, so its sound cannot start or end apart from its picture: drop audioStart and audioDuration from this range.` });
+  const fd = new Q(1n).div(seq);
+  const aIn = c.audioStart === undefined ? Q.of(c.in) : Q.of(c.audioStart);
+  const len = c.audioDuration === undefined ? Q.of(c.out).sub(aIn) : Q.of(c.audioDuration);
+  const lead = nearestFrame(tIn.sub(aIn), seq);
+  const n = nearestFrame(len, seq);
+  if (n < 1n) throw new Refusal({ field, fix: `its sound would run ${len.toNumber().toFixed(3)} s: give an audioDuration of at least one frame (${fd.toNumber().toFixed(4)} s).` });
+  const from = tIn.sub(fd.mul(lead));
+  if (from.n < 0n || from.add(fd.mul(n)).cmp(a.whole) > 0) throw new Refusal({ field, fix: `its sound would run ${from.toNumber().toFixed(3)} s to ${from.add(fd.mul(n)).toNumber().toFixed(3)} s of ${c.asset.id}, which is ${a.whole.toNumber().toFixed(3)} s long: keep audioStart and audioDuration inside the media.` });
+  if (at - lead < 0n) throw new Refusal({ field, fix: `its sound would start ${lead - at} frames before the timeline does (a J cut needs a clip before it): start the sound no earlier than ${tIn.sub(fd.mul(at)).toNumber().toFixed(3)} s, or put another range before this one.` });
+  // a split edit is one clip: none is written where the owner holds part of what it would play,
+  // picture or sound (what is held is left out as a gap, which a split edit cannot span)
+  const lo = from.cmp(tIn) < 0 ? from : tIn;
+  const hi = [from.add(fd.mul(n)), tIn.add(fd.mul(frames))].reduce((x, y) => (y.cmp(x) > 0 ? y : x));
+  if (c.held === true || (Array.isArray(c.held) && c.held.some(([s, e]) => seconds(s).cmp(hi) < 0 && seconds(e).cmp(lo) > 0))) throw new Refusal({ field, fix: 'the owner holds part of what this range would play, picture or sound, and what is held is left out as a gap, which a split edit cannot span: drop audioStart and audioDuration from this range.' }, 403);
+  return { start: a.start.add(from), duration: fd.mul(n), lead, frames: n };
 }
 
 // ---------- reading ----------

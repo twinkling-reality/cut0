@@ -209,13 +209,13 @@ export const TOOLS = [
       + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board. '
       + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out. '
       + 'A run exports as many versions as the plan the owner agreed to, no more, and each different from the others. '
-      + 'A field the tool does not know is refused, not ignored: a range is {"asset", "in", "out"} and nothing more. '
-      + 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) cannot be exported.',
+      + 'A field the tool does not know is refused, not ignored: a range is {"asset", "in", "out"}, with "audioStart" and "audioDuration" for a split edit, and nothing more. '
+      + 'A split edit (J cut or L cut): add "audioStart" (where the sound starts, seconds on the asset) and "audioDuration" (how long it runs) to a {"asset", "in", "out"} range.',
     inputSchema: {
       type: 'object',
       properties: {
         project: { type: 'string' }, name: { type: 'string' }, title: { type: 'string' }, event: { type: 'string' },
-        ranges: { type: 'array', minItems: 1, items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } }, required: ['asset'], additionalProperties: false }] } },
+        ranges: { type: 'array', minItems: 1, items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, audioStart: { type: ['number', 'string'] }, audioDuration: { type: ['number', 'string'] } }, required: ['asset'], additionalProperties: false }] } },
         labels: { type: 'array', items: { type: 'string' } }, rate: { type: 'string', description: 'e.g. "30000/1001" or "25"' },
         dry_run: { type: 'boolean', description: 'true: check everything and write nothing; a dry run is not an export and is not counted' },
       },
