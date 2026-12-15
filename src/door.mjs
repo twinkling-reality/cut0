@@ -403,9 +403,14 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         throw new Refusal({ field: 'folder', fix: 'that folder holds cut0\'s own data folder or keys, or is inside them: give a folder of footage, stills or sound.' });
       }
       if (a.title !== undefined) checkShape(a.title, 'title');
+      const skip = a.skip ?? [];
+      if (!Array.isArray(skip) || skip.length > 100 || !skip.every((s) => isStr(s) && s.length <= 300 && !path.isAbsolute(s) && !s.split('/').includes('..'))) {
+        throw new Refusal({ field: 'skip', fix: 'skip lists folders to leave out: folder names or paths inside the folder, e.g. ["exports", "old/renders"].' });
+      }
+      if (a.derived !== undefined && typeof a.derived !== 'boolean') throw new Refusal({ field: 'derived', fix: 'derived is true to ingest frames, thumbnails and editors\' caches too.' });
       const { created } = store.createProject(env(ctx), { id: a.project, title: a.title });
       const { added } = store.addFolder(env(ctx), a.project, { path: real, reference: !!a.reference });
-      const job = ingest.folder(a.project, real, { reference: !!a.reference });
+      const job = ingest.folder(a.project, real, { reference: !!a.reference, skip, derived: a.derived === true });
       return {
         project: a.project, job: job.id, created,
         line: `${created ? 'Created' : 'Using'} project ${a.project}; ${added ? 'added the folder and started' : 'started again'} ingest (job ${job.id}). Progress: read("cut0://project/${a.project}").`,

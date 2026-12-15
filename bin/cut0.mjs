@@ -10,13 +10,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
-             [--board <dir>] [--load-limit 20] [--accept-log] [--backups <dir>]
+             [--board <dir>] [--load-limit <cores>] [--accept-log] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
   backup                                    (a backup of the database now, with the lead token)
   import-board --project <id> [--from http://127.0.0.1:4747]
                                             (decisions, answers and media of an earlier board, read with GET only)
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
   token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
-  ingest     --project <id> --folder <dir> [--title <text>] [--reference]
+  ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
   status     [--project <id>]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
              [--phrasing <text>]... [--part <part>] [--topics song,pace]
@@ -122,7 +122,8 @@ async function main(argv) {
       const d = await startDaemon({
         port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
-        backupDir: typeof a.backups === 'string' ? a.backups : undefined,
+        backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
+        qos: a.qos === 'off' ? null : typeof a.qos === 'string' ? a.qos : undefined,
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
       });
       const quit = async () => { await d.stop(); process.exit(0); };
@@ -154,7 +155,10 @@ async function main(argv) {
       if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}) });
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       break;
-    case 'ingest': return tool('ingest', { project: a.project, folder: a.folder && path.resolve(a.folder), title: a.title, reference: !!a.reference });
+    case 'ingest': return tool('ingest', {
+      project: a.project, folder: a.folder && path.resolve(a.folder), title: a.title, reference: !!a.reference,
+      ...(typeof a.skip === 'string' ? { skip: a.skip.split(',').filter(Boolean) } : {}), ...(a.derived === true ? { derived: true } : {}),
+    });
     case 'status': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(a.project ? `cut0://project/${a.project}` : 'cut0://projects')}`);
     case 'find': return tool('find', {
       text: rest.join(' ') || undefined, project: a.project, type: a.type, ...(a.phrasing.length ? { phrasings: a.phrasing } : {}),

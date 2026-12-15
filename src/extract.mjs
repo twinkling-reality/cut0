@@ -8,7 +8,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ffmpeg, run, NICE, SAFE_INPUT, toolVersion } from './media.mjs';
+import { ffmpeg, run, nicedCmd, SAFE_INPUT, toolVersion } from './media.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -27,7 +27,7 @@ const lufs = (ms) => (ms > 0 ? -0.691 + 10 * log10(ms) : -Infinity);
 // Run the Swift tool: JSON lines on stdout, {"progress": x} lines reported, the {"done": true} line returned.
 function runLines(bin, args, { input, onProgress, onItem } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(NICE[0], [...NICE.slice(1), bin, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(...nicedCmd(bin, args), { stdio: ['pipe', 'pipe', 'pipe'] });
     let buf = '';
     let err = '';
     const items = [];
@@ -76,7 +76,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       if (fs.existsSync(bin)) return bin;
       const tmp = `${bin}.part-${process.pid}`;
       log(`building cut0-extract (${tag})`);
-      await run(NICE[0], [...NICE.slice(1), 'swiftc', '-O', SWIFT_SOURCE, '-o', tmp], { timeoutMs: 5 * 60 * 1000 });
+      await run(...nicedCmd('swiftc', ['-O', SWIFT_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 });
       await fsp.rename(tmp, bin);
       return bin;
     })();
@@ -121,6 +121,11 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     return out;
   }
 
+  // The WAV of a key is no longer needed once sound and speech are done with it.
+  async function dropWav(key) {
+    await fsp.rm(path.join(workDir, `${key}.wav`), { force: true });
+  }
+
   // The path of an open file as the kernel has it now, for a descriptor this process holds: the
   // Swift tool inherits it as its fd 3. Null when the tool cannot tell.
   async function fdPath(fd) {
@@ -143,6 +148,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     tool,
     info,
     wav,
+    dropWav,
     fdPath,
 
     // Loudness: momentary loudness (400 ms) every 50 ms from K-weighted block powers, plus
@@ -242,10 +248,11 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       return { locale: head?.locale ?? done.locale, installed: head?.installed ?? [], files: items, audio_s: done.audio_s, wall_s: done.wall_s };
     },
 
-    // Vision on one frame a second (a still is one frame).
-    async vision(file, { every = 1, size = 512, onProgress } = {}) {
+    // Vision on one frame a second (a still is one frame). With a tolerance, each sample is the
+    // nearest frame that decodes cheaply within that many seconds; its own time is reported.
+    async vision(file, { every = 1, size = 512, tolerance = 0, onProgress } = {}) {
       const bin = await tool();
-      const { done, items } = await runLines(bin, ['vision', '--every', String(every), '--size', String(size), file], { onProgress });
+      const { done, items } = await runLines(bin, ['vision', '--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
       return { frames: items, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
     },
   };

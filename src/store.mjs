@@ -132,12 +132,51 @@ CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, sc
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 ${GRAPH_VIEWS}`;
 
+// Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
+// or the CPU) and has a tier: board media and proxies before any analysis, analysis before the
+// background hashes. waiting counts the jobs it waits on that have not finished (job_deps lists
+// them), so the next job is one indexed query.
 const JOBS = `
 CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, project TEXT, ref TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, after TEXT NOT NULL,
   progress REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, note TEXT, data TEXT NOT NULL,
-  created TEXT NOT NULL, started TEXT, ended TEXT);
-CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
+  created TEXT NOT NULL, started TEXT, ended TEXT, resource TEXT NOT NULL DEFAULT 'cpu', tier INTEGER NOT NULL DEFAULT 2, waiting INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS job_deps (job INTEGER NOT NULL, dep INTEGER NOT NULL, PRIMARY KEY (job, dep));
 `;
+const JOB_INDEXES = `
+CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
+CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, resource, waiting, tier, id);
+CREATE INDEX IF NOT EXISTS jobs_tier ON jobs (status, tier);
+CREATE INDEX IF NOT EXISTS jobs_key ON jobs (kind, ref, project, status);
+CREATE INDEX IF NOT EXISTS job_deps_dep ON job_deps (dep);
+`;
+export const JOB_PLAN = {
+  scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
+  loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2],
+  segment: ['cpu', 3], hash: ['cpu', 3],
+};
+export const RESOURCES = ['encode', 'decode', 'cpu'];
+// Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
+export const FIRST_ANALYSIS_TIER = 2;
+const planOf = (kind) => JOB_PLAN[kind] ?? ['cpu', 2];
+
+// A jobs table from before resources and tiers: add the columns and count what each job waits on.
+function migrateJobs(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name));
+  if (cols.has('waiting')) return;
+  db.exec("ALTER TABLE jobs ADD COLUMN resource TEXT NOT NULL DEFAULT 'cpu'");
+  db.exec('ALTER TABLE jobs ADD COLUMN tier INTEGER NOT NULL DEFAULT 2');
+  db.exec('ALTER TABLE jobs ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0');
+  const set = db.prepare('UPDATE jobs SET resource = ?, tier = ? WHERE kind = ?');
+  for (const kind of db.prepare('SELECT DISTINCT kind FROM jobs').all().map((r) => r.kind)) set.run(...planOf(kind), kind);
+  const unfinished = db.prepare("SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued', 'running')");
+  const dep = db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)');
+  const wait = db.prepare('UPDATE jobs SET waiting = ? WHERE id = ?');
+  for (const row of db.prepare("SELECT id, after FROM jobs WHERE status IN ('queued', 'running')").all()) {
+    const deps = JSON.parse(row.after).filter((id) => unfinished.get(id));
+    for (const id of deps) dep.run(row.id, id);
+    wait.run(deps.length, row.id);
+  }
+}
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
   'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
@@ -195,6 +234,9 @@ export function openStore(file, { key = null, onHead = null } = {}) {
   syncTriggers(db);
   db.exec(VIEWS);
   db.exec(JOBS);
+  db.exec('BEGIN');
+  try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  db.exec(JOB_INDEXES);
 
   const q = {
     head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
@@ -528,7 +570,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     return {
       id: row.id, project: row.project, ref: row.ref, kind: row.kind, status: row.status, after: JSON.parse(row.after),
       progress: row.progress, attempts: row.attempts, error: row.error, note: row.note, data: JSON.parse(row.data),
-      created: row.created, started: row.started, ended: row.ended,
+      created: row.created, started: row.started, ended: row.ended, resource: row.resource, tier: row.tier, waiting: row.waiting,
     };
   }
 
@@ -1068,17 +1110,30 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     enqueueJob({ project = null, ref = null, kind, after = [], data = {} }) {
       const live = db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
       if (live) return jobOut(q.job.get(live.id));
-      const r = db.prepare('INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(project, ref, kind, 'queued', JSON.stringify(after.filter((x) => Number.isInteger(x))), JSON.stringify(data), new Date().toISOString());
-      return jobOut(q.job.get(Number(r.lastInsertRowid)));
+      return tx(() => {
+        const deps = [...new Set(after.filter((x) => Number.isInteger(x)))];
+        const open = deps.filter((id) => !FINISHED.has(q.job.get(id)?.status ?? 'done'));
+        const [resource, tier] = planOf(kind);
+        const r = db.prepare('INSERT INTO jobs (project, ref, kind, status, after, data, created, resource, tier, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(project, ref, kind, 'queued', JSON.stringify(deps), JSON.stringify(data), new Date().toISOString(), resource, tier, open.length);
+        const id = Number(r.lastInsertRowid);
+        const dep = db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)');
+        for (const d of open) dep.run(id, d);
+        return jobOut(q.job.get(id));
+      });
     },
-    // The oldest queued job whose jobs it waits on have all finished.
-    nextJob() {
-      for (const row of db.prepare("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id").all()) {
-        const after = JSON.parse(row.after);
-        if (after.every((id) => FINISHED.has(q.job.get(id)?.status ?? 'done'))) return jobOut(row);
+    // The next job for one of these resources: nothing it waits on unfinished; board media and
+    // proxies first (no analysis starts while one is queued or running); then by tier and age.
+    nextJob(resources = RESOURCES) {
+      const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
+      const top = media ? FIRST_ANALYSIS_TIER - 1 : 1e9;
+      const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? ORDER BY tier, id LIMIT 1");
+      let best = null;
+      for (const r of resources) {
+        const row = pick.get(r, top);
+        if (row && (!best || row.tier < best.tier || (row.tier === best.tier && row.id < best.id))) best = row;
       }
-      return null;
+      return jobOut(best);
     },
     startJob(id) {
       db.prepare("UPDATE jobs SET status = 'running', started = ?, attempts = attempts + 1, progress = 0 WHERE id = ?").run(new Date().toISOString(), id);
@@ -1090,9 +1145,16 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     finishJob(id, status, { error = null, note = null, data } = {}) {
       const row = q.job.get(id);
       const merged = data ? JSON.stringify({ ...JSON.parse(row.data), ...data }) : row.data;
-      db.prepare('UPDATE jobs SET status = ?, ended = ?, error = ?, note = coalesce(?, note), progress = ?, data = ? WHERE id = ?')
-        .run(status, new Date().toISOString(), error, note, status === 'done' ? 1 : row.progress, merged, id);
-      return jobOut(q.job.get(id));
+      return tx(() => {
+        db.prepare('UPDATE jobs SET status = ?, ended = ?, error = ?, note = coalesce(?, note), progress = ?, data = ? WHERE id = ?')
+          .run(status, new Date().toISOString(), error, note, status === 'done' ? 1 : row.progress, merged, id);
+        // The jobs that waited on this one wait on one fewer.
+        if (FINISHED.has(status)) {
+          db.prepare('UPDATE jobs SET waiting = waiting - 1 WHERE id IN (SELECT job FROM job_deps WHERE dep = ?)').run(id);
+          db.prepare('DELETE FROM job_deps WHERE dep = ?').run(id);
+        }
+        return jobOut(q.job.get(id));
+      });
     },
     requeueRunning() {
       return db.prepare("UPDATE jobs SET status = 'queued', note = 'restarted after the daemon stopped' WHERE status = 'running'").run().changes;

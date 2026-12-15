@@ -22,7 +22,7 @@ import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupNow, scheduleBackups } from './backup.mjs';
 import { importBoard } from './board-import.mjs';
-import { sendJson, serveMedia, inside } from './media.mjs';
+import { sendJson, serveMedia, inside, setQos } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -140,7 +140,13 @@ export async function startDaemon(opts = {}) {
     throw e;
   }
   const extractor = createExtractor({ binDir: opts.binDir ?? path.join(realData, 'bin'), workDir: path.join(realData, 'work'), log });
-  const ingest = createIngest({ store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit ?? 20, pollMs: opts.pollMs ?? 2000 });
+  // By default each job sets its own QoS (utility for proxies, background for analysis); qos
+  // "background", "utility" or null sets one level for all of them.
+  setQos(opts.qos === undefined ? 'tier' : opts.qos);
+  const ingest = createIngest({
+    store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
+    remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}),
+  });
 
   // The lead's token: minted once, kept in the data folder (mode 600), never in the log.
   const leadFile = path.join(realData, 'lead.token');

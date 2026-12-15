@@ -8,7 +8,7 @@
 //            stdin: one "<audio file> <tab> <offset seconds>" per line. SpeechTranscriber on each,
 //            with times moved by the offset. Stops with exit 3 if no model for the locale is
 //            installed: it never installs one.
-//        cut0-extract vision [--every <seconds>] [--size <pixels>] [--pair <seconds>] <movie or still>
+//        cut0-extract vision [--every <seconds>] [--size <pixels>] [--pair <seconds>] [--tolerance <seconds>] <movie or still>
 //            Vision on frames taken every <every> seconds (a still is one frame): labels, an
 //            aesthetics score, counts of people and faces (never who), the change from the frame
 //            before (feature print distance), and how the picture moved over the next <pair> seconds.
@@ -29,7 +29,7 @@ import UniformTypeIdentifiers
 import Vision
 import simd
 
-let TOOL_VERSION = "1"
+let TOOL_VERSION = "2"
 let SOUND_FLOOR = 0.3       // a sound class is reported from this confidence up
 let LABEL_FLOOR: Float = 0.3
 
@@ -220,6 +220,7 @@ func vision(_ args: [String]) async {
     let every = max(0.1, Double(option(args, "--every") ?? "1") ?? 1)
     let size = max(64, Int(option(args, "--size") ?? "512") ?? 512)
     let pair = max(0.0, Double(option(args, "--pair") ?? "0.1") ?? 0.1)
+    let tolerance = min(every / 2, max(0.0, Double(option(args, "--tolerance") ?? "0") ?? 0))
     let t0 = Date()
     if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
         guard let img = stillImage(path, size: size) else { fail("not a picture this Mac can read") }
@@ -234,11 +235,17 @@ func vision(_ args: [String]) async {
         fail("not a movie this Mac can read")
     }
     let seconds = duration.seconds
+    // Samples take the nearest frame within the tolerance; the pair frame is always exact.
     let gen = AVAssetImageGenerator(asset: asset)
     gen.appliesPreferredTrackTransform = true
-    gen.requestedTimeToleranceBefore = .zero
-    gen.requestedTimeToleranceAfter = .zero
+    gen.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
+    gen.requestedTimeToleranceAfter = CMTime(seconds: tolerance, preferredTimescale: 600)
     gen.maximumSize = CGSize(width: size, height: size)
+    let exact = AVAssetImageGenerator(asset: asset)
+    exact.appliesPreferredTrackTransform = true
+    exact.requestedTimeToleranceBefore = .zero
+    exact.requestedTimeToleranceAfter = .zero
+    exact.maximumSize = CGSize(width: size, height: size)
     var times: [Double] = []
     var t = min(every / 2, seconds / 2)
     while t < seconds { times.append(t); t += every }
@@ -253,8 +260,8 @@ func vision(_ args: [String]) async {
             if (try? p.computeDistance(&d, to: q)) != nil { f["change"] = round3(Double(d)) }
         }
         if print != nil { previous = print }
-        if pair > 0, at + pair < seconds,
-           let (next, nextAt) = try? await gen.image(at: CMTime(seconds: at + pair, preferredTimescale: 600)) {
+        if pair > 0, actual.seconds + pair < seconds,
+           let (next, nextAt) = try? await exact.image(at: CMTime(seconds: actual.seconds + pair, preferredTimescale: 600)) {
             let dt = nextAt.seconds - actual.seconds
             if dt > 0.01, let s = shift(from: img, to: next) {
                 // per second: share of the width, share of the height, and growth as a log rate

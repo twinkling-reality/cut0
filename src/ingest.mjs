@@ -1,9 +1,11 @@
-// Ingest: point at a folder, then background jobs, one at a time, niced, paused while the Mac is
-// busy: probe every media file (scan), make a proxy and poster (proxy), measure loudness and
-// motion (ffmpeg), hear sound events (SoundAnalysis), transcribe speech only where speech was
-// heard (SpeechTranscriber), look at one frame a second (Vision), cut each asset into moments where
-// its content changes (segment), and hash the whole file (hash). Each extractor run is registered;
-// what it measured goes in as observations of that run.
+// Ingest: point at a folder, then background jobs, niced under a background QoS clamp, paused
+// while the Mac is busy or short of memory: probe every media file (scan), make a proxy and poster
+// (proxy), measure loudness and motion (ffmpeg), hear sound events (SoundAnalysis), transcribe
+// speech only where speech was heard (SpeechTranscriber), look at one frame a second (Vision), cut
+// each asset into moments where its content changes (segment), and hash the whole file (hash).
+// One job at a time per resource: the video encoder, video decoding, and the CPU. Every proxy is
+// made before any analysis starts, so the board plays everything early. Each extractor run is
+// registered; what it measured goes in as observations of that run.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -11,10 +13,16 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, SAFE_INPUT, holdTag, checkInput } from './media.mjs';
 import { underHold, overlaps, spansOutside } from './holds.mjs';
-import { extractorActor, VERSION } from './store.mjs';
+import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
+import { remuxable, makeRemux, run, withQos, qosNow } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 
 const SKIP_DIRS = /\.(fcpbundle|photoslibrary|app|bundle|lrlibrary|cocatalog|imovielibrary|tvlibrary)$/i;
+// Folders of media made from other media: frames and thumbnails, and editors' render, proxy,
+// transcode and analysis caches. Skipped unless an ingest asks for them.
+export const DERIVED_DIRS = /^(frames|thumbs|thumbnails|proxies|proxy media|transcoded media|optimized media|render files|analysis files|thumbnail media|peaks data)$/i;
+const VISION_TOLERANCE = 0.5; // seconds: each sample is the nearest frame that decodes cheaply
+const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read from its proxy
 const SPEECH_GATE = 0.5; // SoundAnalysis speech confidence from which a window counts as speech
 const SPEECH_PAD = 0.3;
 const SEGMENT = { min: 1, loudness_jump: 8, moving: 2.0, still: 0.5 };
@@ -29,9 +37,11 @@ export const mediaType = (file) => {
 };
 
 // Media files under a folder: not hidden, not inside app or library bundles or the folders in skip
-// (cut0's own data and keys), never through a link.
-export async function listMedia(folder, { skip = [] } = {}) {
+// (cut0's own data and keys), never through a link. Derived folders are skipped unless derived is
+// true, and so are the folders named in names: a folder name, or a path relative to the folder.
+export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [] } = {}) {
   const out = [];
+  const named = new Set(names.map((n) => n.replace(/\/+$/, '').toLowerCase()));
   const walk = async (dir) => {
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
@@ -39,11 +49,25 @@ export async function listMedia(folder, { skip = [] } = {}) {
     for (const e of entries) {
       if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.test(e.name) && !skip.includes(p)) await walk(p); } else if (e.isFile() && mediaType(p)) out.push(p);
+      if (e.isDirectory()) {
+        if (SKIP_DIRS.test(e.name) || skip.includes(p)) continue;
+        const rel = path.relative(folder, p).toLowerCase();
+        if ((!derived && DERIVED_DIRS.test(e.name)) || named.has(e.name.toLowerCase()) || named.has(rel)) { skipped.push(rel); continue; }
+        await walk(p);
+      } else if (e.isFile() && mediaType(p)) out.push(p);
     }
   };
   await walk(folder);
   return out;
+}
+
+// The kernel's memory pressure: 1 normal, 2 warning, 4 critical. Null where it cannot be read.
+export async function memoryPressure() {
+  try {
+    const { stdout } = await run('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeoutMs: 5000 });
+    const n = Number(stdout.trim());
+    return Number.isInteger(n) ? n : null;
+  } catch { return null; }
 }
 
 // Two files can share a content id (it hashes the size and samples of the bytes). Before a file joins
@@ -67,16 +91,19 @@ export async function resolveAsset(store, real, id, { project = null } = {}) {
   return { id: `a${crypto.createHash('sha256').update(`${id}\n${full}`).digest('hex').slice(0, 16)}`, full, known, split: true };
 }
 
-export function createIngest({ store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = 20, pollMs = 5000 }) {
+export function createIngest({
+  store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
+  remuxHevc = false, pressure = memoryPressure, resources = RESOURCES,
+} = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
   };
-  let running = false;
+  let loops = 0;
   let stopping = false;
-  let wake = null;
-  let current = null;
+  const wakers = new Set();
+  const running = new Map();
   const waiters = [];
-  const paused = { now: false, load: 0 };
+  const paused = { now: false, load: 0, pressure: null, why: null };
 
   const actor = async (name, tool) => {
     const v = await extractor.info();
@@ -97,8 +124,9 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
   // ---------- jobs ----------
 
   async function scan(job) {
-    const { folder, reference } = job.data;
-    const files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean) });
+    const { folder, reference, skip: names = [], derived = false } = job.data;
+    const skipped = [];
+    const files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped });
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');
     let added = 0;
@@ -121,7 +149,7 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
         log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
       }
     }
-    return { note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}`, data: { files: files.length, added, failed } };
+    return { note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}`, data: { files: files.length, added, failed, skipped: skipped.length } };
   }
 
   function queueAsset(project, asset, after) {
@@ -158,13 +186,18 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
     let serve = file;
     let note = null;
     let tag = null;
-    if (m.proxy) {
+    const remux = m.proxy && remuxHevc && remuxable(m);
+    if (remux) {
+      const made = await makeRemux(m, { proxyDir: dirs.proxies, onProgress: progress(job) });
+      serve = made.out;
+      note = made.note;
+    } else if (m.proxy) {
       const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
       serve = made.out;
       note = made.note;
       tag = made.held_tag ?? null;
     }
-    const update = { status: 'ready', serve, proxy: !!m.proxy, reasons: m.reasons, note, held_tag: tag, poster_status: 'none' };
+    const update = { status: 'ready', serve, proxy: !!m.proxy, remux: !!remux, reasons: m.reasons, note, held_tag: tag, poster_status: 'none' };
     if (asset.type !== 'audio') {
       try {
         const p = await makePoster({ ...m, hold: hold ?? undefined }, serve, { posterDir: dirs.posters });
@@ -174,7 +207,7 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
       }
     }
     store.assetMedia(env, asset.id, update);
-    return { note: m.proxy ? `proxy made (${m.reasons.join(', ')})` : 'plays as it is' };
+    return { note: remux ? `remuxed (${m.reasons.join(', ')})` : m.proxy ? `proxy made (${m.reasons.join(', ')})` : 'plays as it is' };
   }
 
   // Analysis never runs on a file held whole; under held ranges, what was measured inside them is
@@ -237,7 +270,16 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
     return { note: `${out.windows.length} windows; speech in ${spans.length} spans` };
   }
 
+  // The 16 kHz WAV is made for sound and speech; once speech is done with it, it is deleted.
   async function speech(job) {
+    try {
+      return await transcribe(job);
+    } finally {
+      await extractor.dropWav(`${job.ref}-16k`);
+    }
+  }
+
+  async function transcribe(job) {
     const asset = store.getAsset(job.ref);
     const [gate] = store.listObservations({ project: job.project, asset: asset.id, name: 'sound.speech', full: true });
     const spans = gate?.value?.spans ?? [];
@@ -292,13 +334,17 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
     if (hold === true) return HELD;
     const src = sourceOf(job.project, asset.id);
     const served = asset.media?.serve;
-    const file = asset.type === 'image' || AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
+    // A transcoded proxy is read instead of a source over 2560 pixels: Vision looks at 512 anyway.
+    const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
+    const big = asset.type === 'video' && Math.max(asset.width ?? 0, asset.height ?? 0) > VISION_PROXY_ABOVE;
+    const file = asset.type === 'image' ? src : big && proxied ? served : AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
     // Vision reads through AVFoundation or ImageIO, not FFmpeg: the file passes the same format check first.
     if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
-    const out = await extractor.vision(file, { every: 1, size: 512, onProgress: progress(job) });
+    const tolerance = asset.type === 'video' ? VISION_TOLERANCE : 0;
+    const out = await extractor.vision(file, { every: 1, size: 512, tolerance, onProgress: progress(job) });
     out.frames = clip('vision.frames', { frames: out.frames }, hold).frames;
     const env = await actor('vision', 'Vision');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 512, label_floor: 0.3, read: file === src ? 'source' : 'proxy' } });
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 512, label_floor: 0.3, tolerance_s: tolerance, read: file === src ? 'source' : 'proxy' } });
     const frames = out.frames;
     const labels = topLabels(frames.map((f) => ({ top: f.labels ?? [], d: 1 })));
     const people = frames.map((f) => f.people ?? 0);
@@ -386,38 +432,57 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
 
   const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, 'post-media': postMedia };
 
-  // ---------- the worker loop ----------
+  // ---------- the worker: one loop per resource ----------
 
-  async function loop() {
-    running = true;
+  // The gate: the load average at or under the limit, and memory pressure normal. Read at most once
+  // per poll, so three loops share one reading.
+  let reading = null;
+  let readAt = 0;
+  async function gate() {
+    if (!reading || Date.now() - readAt >= pollMs) {
+      readAt = Date.now();
+      reading = (async () => ({ load: os.loadavg()[0], pressure: await pressure() }))();
+    }
+    const { load, pressure: level } = await reading;
+    const why = load > loadLimit ? 'load' : level !== null && level >= 2 ? 'memory' : null;
+    Object.assign(paused, { now: !!why, load, pressure: level, why });
+    return !why;
+  }
+  const nap = (ms) => new Promise((r) => {
+    const done = () => { clearTimeout(t); wakers.delete(done); r(); };
+    const t = setTimeout(done, ms);
+    wakers.add(done);
+  });
+  const wakeAll = () => { for (const w of [...wakers]) w(); };
+  const quiet = () => !running.size && !store.listJobs({ status: 'queued', limit: 1 }).length;
+  const settle = () => { if (quiet()) for (const w of waiters.splice(0)) w(); };
+
+  async function loop(resource) {
+    loops++;
     while (!stopping) {
-      const load = os.loadavg()[0];
-      if (load > loadLimit) {
-        paused.now = true;
-        paused.load = load;
-        await sleep(pollMs);
-        continue;
-      }
-      paused.now = false;
-      const job = store.nextJob();
-      if (!job) {
-        for (const w of waiters.splice(0)) w();
-        await new Promise((r) => { wake = r; setTimeout(r, pollMs); });
-        wake = null;
-        continue;
-      }
-      current = store.startJob(job.id);
+      if (!(await gate())) { await nap(pollMs); continue; }
+      if (stopping) break;
+      const job = store.nextJob([resource]);
+      if (!job) { settle(); await nap(pollMs); continue; }
+      const started = store.startJob(job.id);
+      running.set(job.id, started);
       const t0 = Date.now();
+      // The media the owner waits to see runs at utility QoS, the analysis at background.
+      const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
+      const qos = withQos(level, qosNow);
       try {
-        const out = (await KINDS[job.kind](current)) ?? {};
-        store.finishJob(job.id, out.status ?? 'done', { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000) } });
+        const out = (await withQos(level, () => KINDS[job.kind](started))) ?? {};
+        store.finishJob(job.id, out.status ?? 'done', { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } });
       } catch (e) {
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
-        store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000) } });
+        store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000), qos } });
       }
-      current = null;
+      running.delete(job.id);
+      // A finished job can free jobs on the other loops.
+      wakeAll();
+      settle();
     }
-    running = false;
+    loops--;
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -428,41 +493,43 @@ export function createIngest({ store, extractor, dataDir, keyDir = null, log = (
       fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
       const n = store.requeueRunning();
       if (n) log(`requeued ${n} jobs that were running when the daemon stopped`);
-      if (!running) loop();
+      if (!loops) for (const r of resources) loop(r);
     },
-    kick() { wake?.(); },
+    kick() { wakeAll(); },
+    running: () => [...running.values()],
     // Resolves when no job is queued or running.
     idle() {
-      if (!store.nextJob() && !current && !store.listJobs({ status: 'queued', limit: 1 }).length) return Promise.resolve();
-      return new Promise((r) => { waiters.push(r); wake?.(); });
+      if (quiet()) return Promise.resolve();
+      return new Promise((r) => { waiters.push(r); wakeAll(); });
     },
     async stop() {
       stopping = true;
-      wake?.();
-      while (running) await sleep(20);
+      wakeAll();
+      while (loops) await sleep(20);
     },
-    // Start (or restart) ingest of one folder of a project.
-    folder(project, folder, { reference = false } = {}) {
-      const job = store.enqueueJob({ project, ref: folder, kind: 'scan', data: { folder, reference } });
-      wake?.();
+    // Start (or restart) ingest of one folder of a project. skip: more folder names or relative
+    // paths to leave out; derived: true to ingest frames, thumbnails and editors' caches too.
+    folder(project, folder, { reference = false, skip = [], derived = false } = {}) {
+      const job = store.enqueueJob({ project, ref: folder, kind: 'scan', data: { folder, reference, skip, derived } });
+      wakeAll();
       return job;
     },
     queuePostMedia(post) {
       for (const m of post.media) {
         if (m.status === 'pending' || m.poster_status === 'pending') store.enqueueJob({ project: post.project, ref: post.id, kind: 'post-media', data: { n: m.n } });
       }
-      wake?.();
+      wakeAll();
     },
     remake(kind, project, ref, data = {}) {
       store.enqueueJob({ project, ref, kind, data });
-      wake?.();
+      wakeAll();
     },
     // Measure an asset again, after the owner released or changed a hold on it.
     reanalyse(project, id) {
       const asset = store.getAsset(id);
       if (!asset) return;
       queueAsset(project, asset, null);
-      wake?.();
+      wakeAll();
     },
     servedRoots,
   };

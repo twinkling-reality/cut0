@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 
@@ -20,7 +21,33 @@ export const MIME = {
   '.wav': 'audio/wav', '.flac': 'audio/flac', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif',
 };
-export const NICE = ['nice', '-n', '10'];
+// The media tools run niced and, on macOS, under a QoS clamp. Work the owner waits to see (proxies,
+// board media) runs at utility; analysis runs at background, which keeps it on the efficiency
+// cores and throttles its disk reads when the owner's apps need the Mac. Each job sets its level
+// with withQos; setQos sets one level for every job ("background", "utility" or null for none),
+// or "tier" (the default) to leave it to each job. niced() is the command prefix now.
+const TASKPOLICY = '/usr/sbin/taskpolicy';
+const HAS_TASKPOLICY = fs.existsSync(TASKPOLICY);
+const QOS = ['background', 'utility'];
+const jobQos = new AsyncLocalStorage();
+let qosAll;
+export function setQos(level = 'tier') {
+  if (level !== null && level !== 'tier' && !QOS.includes(level)) throw new Error(`QoS is "tier", "background", "utility" or null, not ${level}`);
+  qosAll = level === 'tier' ? undefined : level;
+  return niced();
+}
+export function withQos(level, fn) {
+  if (!QOS.includes(level)) throw new Error(`QoS is "background" or "utility", not ${level}`);
+  return jobQos.run(level, fn);
+}
+export const qosNow = () => (qosAll !== undefined ? qosAll : jobQos.getStore() ?? 'background');
+export function niced() {
+  const level = qosNow();
+  return [...(level && HAS_TASKPOLICY ? [TASKPOLICY, '-c', level] : []), 'nice', '-n', '10'];
+}
+// Spawn a media tool under niced(): [command, args].
+export const nicedCmd = (cmd, args) => { const [first, ...rest] = niced(); return [first, [...rest, cmd, ...args]]; };
+
 // ffprobe and ffmpeg read only local files in these containers: no playlists, no network, no
 // concat lists, so a file inside a root cannot make them read anything outside it.
 export const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,mxf,avi,wav,w64,aiff,caf,mp3,flac,aac,ogg,image2,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif,gif_pipe';
@@ -117,7 +144,7 @@ export function run(cmd, args, { timeoutMs = 10 * 60 * 1000 } = {}) {
 export function ffmpeg(args, { onProgress, duration, onLine, signal } = {}) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
-    const child = spawn(NICE[0], [...NICE.slice(1), 'ffmpeg', ...extra, ...args], { stdio: ['ignore', 'pipe', 'pipe'], signal });
+    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...args]), { stdio: ['ignore', 'pipe', 'pipe'], signal });
     let err = '';
     let buf = '';
     child.stdout.on('data', (d) => {
@@ -381,6 +408,14 @@ export async function inspect(file, field = 'path', { id } = {}) {
   throw new Refusal({ field, fix: `${path.basename(file)} has no picture or sound that ffprobe can read.` });
 }
 
+// The proxy's video bit rate: 8 Mb/s for 1080p30, scaled by pixels a second, between 1.5 and
+// 20 Mb/s, and never more than the source's own bit rate (a proxy is never larger than its source).
+export function proxyRate(m, outW, outH, fps) {
+  const rate = Math.min(20e6, Math.max(1.5e6, Math.round(8e6 * (outW * outH * fps) / (1920 * 1080 * 30))));
+  const source = m.bytes && m.duration ? (m.bytes * 8) / m.duration : null;
+  return source ? Math.min(rate, Math.max(5e5, Math.round(source))) : rate;
+}
+
 function videoArgs(src, out, m, { hardware }) {
   const p = m.plan;
   const long = Math.max(m.width, m.height);
@@ -389,7 +424,7 @@ function videoArgs(src, out, m, { hardware }) {
   const outH = even(m.height * scale);
   // Interlaced sources are deinterlaced one frame per field, so 60i stays 59.94p.
   const fps = (m.fps || 30) * (p.interlaced && !hardware ? 2 : 1);
-  const rate = Math.min(20e6, Math.max(1.5e6, Math.round(8e6 * (outW * outH * fps) / (1920 * 1080 * 30))));
+  const rate = proxyRate(m, outW, outH, fps);
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   let vf;
   if (hardware) {
@@ -427,7 +462,7 @@ async function makeHeld(m, base, proxyDir) {
   if (m.type === 'video') {
     const fps = m.fps || 30;
     args.push('-vf', `drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='${when}',format=yuv420p`,
-      '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(Math.max(1.5e6, Math.round(8e6 * (m.width * m.height * fps) / (1920 * 1080 * 30)))),
+      '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(proxyRate(m, m.width, m.height, fps)),
       '-g', String(Math.max(1, Math.round(fps / 2))));
   }
   if (m.audio || m.type === 'audio') args.push('-af', `volume=0:enable='${when}'`, '-c:a', 'aac', '-b:a', '160k');
@@ -438,6 +473,27 @@ async function makeHeld(m, base, proxyDir) {
 }
 
 const HELD_REASON = 'held ranges blacked out and silenced';
+
+// HEVC a browser may play as it is once it sits in an MP4 with its index first: progressive,
+// square pixels, and nothing else wrong but the container, the index, 10 bits, HLG or the sound.
+const REMUX_OK = [/^hevc video$/, /^pixel format yuv420p10le$/, /^HLG HDR$/, / container$/, /^MP4 index at the end$/, / sound$/];
+export function remuxable(m) {
+  return m.type === 'video' && m.codec === 'hevc' && !m.plan?.interlaced && (m.plan?.sar ?? 1) === 1 && !Array.isArray(m.hold)
+    && (m.reasons ?? []).every((r) => REMUX_OK.some((re) => re.test(r)));
+}
+
+// The HEVC stream copied as it is into an MP4 with its index first; sound other than AAC becomes AAC.
+export async function makeRemux(m, { proxyDir, onProgress } = {}) {
+  fs.mkdirSync(proxyDir, { recursive: true });
+  const out = path.join(proxyDir, `${m.hash}.hvc1.mp4`);
+  if (fs.existsSync(out)) return { out, note: 'HEVC as it is, in MP4' };
+  const tmp = `${out}.part-${process.pid}.mp4`;
+  const sound = m.audio === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2'];
+  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', '0:v:0', '-map', '0:a:0?',
+    '-c:v', 'copy', '-tag:v', 'hvc1', ...sound, '-movflags', '+faststart', '-f', 'mp4', tmp], { onProgress, duration: m.duration });
+  await fsp.rename(tmp, out);
+  return { out, note: 'HEVC as it is, in MP4' };
+}
 
 // Make the proxy a browser can play. Returns { out, note }. Reuses a finished proxy of the same file.
 export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}) {
@@ -454,7 +510,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
   let note = null;
   if (m.type === 'image') {
     await checkInput(m.path, 'image');
-    await run(NICE[0], [...NICE.slice(1), 'sips', '-s', 'format', 'jpeg', m.path, '--out', tmp]);
+    await run(...nicedCmd('sips', ['-s', 'format', 'jpeg', m.path, '--out', tmp]));
   } else if (m.type === 'audio') {
     await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
       { onProgress, duration: m.duration });

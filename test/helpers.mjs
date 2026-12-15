@@ -34,6 +34,7 @@ export const RECIPES = {
     '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc', '-tag:v', 'hvc1'],
   'interlaced.mpg': [...pattern('720x480', '60000/1001', 2), ...tone(2), '-vf', 'interlace=scan=tff,setfield=tff', '-c:v', 'mpeg2video', '-b:v', '4M', '-flags', '+ilme+ildct', '-top', '1', '-aspect', '16:9', '-c:a', 'mp2', '-shortest'],
   'still.jpg': [...pattern('640x360', 1, 1), '-frames:v', '1'],
+  'big4k.mov': [...pattern('3840x2160', 30, 1), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
 };
 
 export async function makeMedia(dir, names = Object.keys(RECIPES)) {
