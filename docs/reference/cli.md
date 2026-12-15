@@ -124,20 +124,22 @@ Reads `cut0://project/<id>`, or `cut0://projects` without a project.
 ## find
 
 ```sh
-cut0 find <words> [--project <id>] [--type <type>] [--phrasing <text>]... [--part <part>] [--topics song,pace]
+cut0 find <words> [--project <id>] [--type <type>] [--phrasing <text>]... [--scene <scene>] [--topics song,pace]
 ```
 
 The `find` tool. `--type` is one of `asset`, `claim`, `observation`, `post`, `owner_words`,
 `decision`, `precedent`, `branch`, `concept`, `step` and `guide`. Each `--phrasing` is one more way
-to ask the same question; their union is searched.
+to ask the same question; their union is searched. `--scene` is a scene's id or key from
+`cut0://story/<project>`; a `--part` from before scenes is refused with the fix to send `--scene`.
 
 ## brief
 
 ```sh
-cut0 brief --project <id> [--part <part>] [--topics song,pace]
+cut0 brief --project <id> [--scene <scene>] [--topics song,pace]
 ```
 
-The `brief` tool: the standing precedents and the rest of what a lane needs for a part.
+The `brief` tool: the standing precedents and the rest of what a lane needs for a scene, or for its
+work when it names none. A `--part` is refused, as for `find`.
 
 ## read
 

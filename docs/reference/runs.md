@@ -11,6 +11,10 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   change: `read`, `propose`, `export`), expiring a minute after the phase's time limit, and
   revoked when the phase ends.
 - One phase runs at a time. Ask runs and plans stop after 5 minutes, making a change after 15.
+- A run started with `scene` or `thread` (with its `project`) works there: the lane is given that
+  scene or thread, the request carries a `Scene:` or `Thread:` line, and the agent reads the whole
+  film but the door refuses its writes outside that work. See
+  [Story records](../explanation/story-records.md#the-film-as-scenes).
 
 ## Versions a run makes
 

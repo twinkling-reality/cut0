@@ -22,8 +22,9 @@ POST /api/owner/run
 ```
 
 Both modes also take, optionally, `range` (an asset or a range of one, as
-`"cut0://range/<asset>/<in>-<out>"` or `{"asset", "in", "out"}`), `model`, and `team`, which joins
-the team of an earlier run of the same request. The reply is 202 with the run's id, agent, team
+`"cut0://range/<asset>/<in>-<out>"` or `{"asset", "in", "out"}`), `model`, `team`, which joins
+the team of an earlier run of the same request, and `scene` or `thread`, the one scene or thread of
+the story the run works on. The reply is 202 with the run's id, agent, team
 and title.
 
 An Agent run plans first. The agent may only look, and replies with at most two lines in Final

@@ -31,6 +31,8 @@ a design.
 - [HTTP API](reference/http-api.md): the board, owner, lead and media routes.
 - [Owner actions and settings](reference/owner-actions.md): what the owner can write, and the
   settings that change what agents see.
+- [Story read](reference/story.md): the film as scenes, the threads, the choices and who works
+  where, as the board and agents read them; the first cut from Final Cut.
 - [Runs](reference/runs.md): how cut0 starts the agent for Ask and Agent requests.
 - [Data and key folders](reference/files.md): what cut0 keeps on disk, and with which modes.
 - [Testing](reference/testing.md): the test suite and its opt-in tests.
@@ -41,8 +43,8 @@ a design.
   records.
 - [The owner, agents and privacy](explanation/security.md): owner proof, lane tokens, data classes,
   holds and what is not covered.
-- [Story records and precedents](explanation/story-records.md): decisions, precedents, the story
-  as parts, levels, checks and roles.
+- [Story records and precedents](explanation/story-records.md): decisions, precedents, the film
+  as scenes and threads, levels, checks and roles.
 - [Media analysis](explanation/media.md): ingest, scheduling, moments, search, frame lookup and
   previews.
 - [Final Cut Pro](explanation/final-cut-pro.md): FCPXML export and the library connector.

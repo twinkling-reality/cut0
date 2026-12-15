@@ -19,17 +19,53 @@ The same tools are on the JSON API at `POST /api/tools/<name>`, with the same to
 | --- | --- | --- |
 | `find` | read | Searches the project memory: words, several phrasings of one question, topics, or a `type` to list records. |
 | `read` | read | Reads one `cut0://` address. |
-| `brief` | read | The standing precedents for a part and its topics, and what a lane needs to start on it. |
+| `brief` | read | The standing precedents for a scene and its topics, and what a lane needs to start on it: open decisions, versions, the film's scenes, and the lane's work when it was given a scene or a thread. |
 | `board_inbox` | read | The owner's answers, verdicts and rulings since a cursor. A ruling of class P says only that the owner ruled, until the owner shares class P. Event numbers and record ids are not secret: what is withheld is a private ruling's content. |
 | `lane_resume` | read | The lane's last checkpoint, its posts, and what the owner said since its cursor. |
 | `frame_lookup` | read | Finds the clip, source time and frame a picture shows, how sure, and where the film uses it. |
 | `preview` | read | Makes a short MP4 for the owner; the agent gets its id and what it does not show. |
-| `propose` | propose | Adds claims and story records. They land together or not at all. |
+| `propose` | propose | Adds claims and story records, scene changes for the owner to answer, and threads. They land together or not at all. |
 | `board_post` | post | Posts a preview, comparison, decision, recipe or document to the owner's board. |
 | `lane_checkpoint` | post | Saves where the lane is. |
 | `export_fcpxml` | export | Writes ranges in order as an FCPXML 1.14 file. `dry_run: true` checks everything and writes nothing. An export that breaks a standing no is refused, naming the no by id; a run's exports past its agreed versions are refused, and so is one that plays what a version the run made already plays. A field it does not know, at the top or on a range, is refused (422, code `unknown-field`), never ignored: a range is a claim id, an observation id, a range address or `{"asset", "in", "out"}`. A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) cannot be exported. |
 | `ingest` | ingest | Ingests a folder, or queues failed jobs again. The lead's. |
 | `relay` | relay | Relays the owner's words from a chat, labelled relayed. The lead's. |
+
+`find`, `brief`, `propose` and `board_post` take `scene` (a scene's id or key from
+`cut0://story/<project>`) and `topics`, and return the owner's standing precedents for them in
+`standing`. A `part` from before scenes is refused with the fix to send `scene`. A scene whose name
+is class P is found by that name only by a lane that may read class P; to any other, the name is no
+scene's.
+
+### Scenes and threads in `propose`
+
+- `scenes`: changes to the film's scenes, each `{"action", ..., "reason"}` with the fields the
+  owner's `scene` op takes (see [Owner actions](owner-actions.md#scene-changes)) and the reason in
+  up to 2000 characters. Each is kept as a proposal `sp<n>` and changes nothing until the owner
+  answers it. Its reason is hidden from other lanes until the owner answers or looks.
+- `threads`: threads across scenes, each `{"action", ...}` as the owner's `thread` op takes it
+  (see [Owner actions](owner-actions.md#threads)). A lane changes only the threads it made.
+
+A lane given a scene or a thread (when its token was minted, or its run started) reads the whole
+film, and writes only inside that work. Every tool and route is a read or a write, and cut0 works
+out where each write lands before it runs: from what the write does and from every record its
+arguments name, at any depth, by the record's own project and scene, never by what an argument
+says of itself. A write lands inside the work when it is in the work's project and every scene it
+reaches is a scene of the work: its versions, decisions and steps, a version's answer to a
+decision, its thread spans, its scene changes, the scene a post names, the scene a relayed
+precedent stands on (one is named), the version a preview shows, a preview a post carries, and any
+version, decision, step, thread, scene, preview, post or precedent it names. A write cut0 cannot
+place is refused, and so is one that is no project's: a relayed identity, outlet or arc, a concept,
+a backup. A lane with work mints only lanes whose work is inside its own (the same project, and a
+scene or a thread of it), revokes only those, and a lane it mints works inside it too. Its own
+checkpoint is its own, in no project. An export names ranges, never a version or a scene, so a lane
+may export any ranges of its project. One outside is refused with 403 and the fix. A lane never
+widens the thread it works on; the owner's own scene changes move a lane's work with the material:
+after a split the lane works both halves, and after a merge with another scene it works the merged
+scene, which the story shows as who works where. A version or a decision then names its `scene`. With no scene named,
+`find`, `brief`, `propose` and `board_post` give the standing precedents of the lane's work, and
+`brief` lists the versions and open decisions of its scenes and of the scenes a change ended whose
+material they now hold. A later mint without a scene or a thread ends the work.
 
 `tools/list` shows a token only the tools its scopes allow. The tools of the read scope carry
 `readOnlyHint`. A refused call says which field to fix and how; a 429 means the lane's budget for
@@ -51,13 +87,15 @@ the minute or hour is spent.
 | `cut0://run/<id>`, `cut0://export/<id>` | One extractor run, one export. |
 | `cut0://decision/<id>` | A decision put to the owner, its options and status. A ruling of class P reads as withheld, with its status, until the owner shares class P. |
 | `cut0://precedent/<id>` | One precedent, with its scope, words and sources. |
-| `cut0://precedents/<project>`, `cut0://precedents/<project>/<part>` | The owner's precedents, live ones first, with how often each was pushed, followed, edited and overridden. |
-| `cut0://story/<project>`, `cut0://story/<project>/<part>` | The parts in film order, each with its choices and their options, who made each and its preview. Reasons are withheld until the owner picks or looks first. |
+| `cut0://precedents/<project>`, `cut0://precedents/<project>/<scene>` | The owner's precedents, live ones first, with how often each was pushed, followed, edited and overridden. |
+| `cut0://story/<project>`, `cut0://story/<project>/<scene>` | The film as a tree of scenes, the threads across them, each scene's choices and versions, and who works where. Reasons are withheld until the owner picks or looks first. See [Story read](story.md). |
+| `cut0://scene/<project>/<scene>` | One scene's cut laid out as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to. See [Story read](story.md#the-first-cut). |
+| `cut0://film/<project>` | The projects of the newest Final Cut read, and which cut0 suggests as the film's sections, with the owner's `film` op that would choose them. |
 | `cut0://checks/<project>` | The owner's checks: measurable rules run on proposals of ranges and on exports. |
-| `cut0://branch/<id>` | A version of a part: its ranges in order, parent and rationale. |
+| `cut0://branch/<id>` | A version of a scene: its ranges in order, parent and rationale. |
 | `cut0://concept/<id>`, `cut0://concepts` | Editing concepts: definition, aliases, broader and related ones, Final Cut Pro steps, examples. |
 | `cut0://step/<id>`, `cut0://guide/<id>` | A step of the build log, a guide. |
-| `cut0://vocabulary` | The owner's feeling words, topic names, part names, and concept names and aliases, for `find` phrasings. |
+| `cut0://vocabulary` | The owner's feeling words, topic names, scene names, and concept names and aliases, for `find` phrasings. |
 | `cut0://levels/<project>` | Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts. |
 | `cut0://identities`, `cut0://identity/<id>`, `cut0://outlet/<id>` | Identities (brands) and their outlets. |
 | `cut0://bible/<identity>` | An identity's bible as read-only Markdown. |

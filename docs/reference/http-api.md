@@ -21,7 +21,7 @@ Errors are JSON. A refusal says which field to fix and how, in `line` or in its 
 | `POST /api/tools/<name>` | The same tools as MCP, with the arguments as the JSON body. 201 for a write, 200 otherwise. |
 | `GET /api/read?uri=<cut0:// address>` | The `read` tool. |
 | `GET /api/status` | The lane, its scopes, the log chain check, job counts, running jobs, whether ingest is paused, and project ids. Needs `read`. A run's token gets its own project's jobs and id alone. |
-| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?}`. Needs `tokens`; the scopes are a subset of the caller's, and each count of the budget at most the caller's. 409 while the lane has a live token. Refused for `lead`, `run-...` and a lane another lane minted first (the lead mints those), and for the role `lead` or `owner`. 429 when a caller other than the lead mints in a tree that holds 20 live lanes or minted 60 lanes in the last hour. |
+| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?, project?, scene?, thread?}`. With `project` and a `scene` or a `thread`, the lane works there (the reply's `work`): it reads the whole film, and its writes outside are refused. A mint without them ends the lane's work. Needs `tokens`; the scopes are a subset of the caller's, and each count of the budget at most the caller's. 409 while the lane has a live token. Refused for `lead`, `run-...` and a lane another lane minted first (the lead mints those), and for the role `lead` or `owner`. 429 when a caller other than the lead mints in a tree that holds 20 live lanes or minted 60 lanes in the last hour. |
 | `POST /api/tokens/revoke` | Revoke `{lane}` (every token of the lane) or `{token}`, and every live lane minted under that lane once it has no live token. Needs `tokens`; by lane, only the lead, the lane's first minter or the lane itself, and `lead` only the lead. Returns `{line, ended}`, `ended` the number of lanes left with no live token. |
 | `POST /api/backup` | A backup now. Lead only. |
 | `POST /api/import/board` | `{project, from}`: import an earlier board. Lead only. |
@@ -74,10 +74,10 @@ connections to one host, so a board shares one stream across its tabs. See
 | --- | --- | --- |
 | `hello` | yes | First: `line`, `resumed` (whether `Last-Event-ID` was taken), `heartbeat_s`. It also carries `retry: 2000`, which only clients that reconnect on their own read. |
 | `call` | yes | One row of the activity log, as `/api/board/activity` lists it, with `role`: the lane's `{role, name, mark}`, or null. A call seen from both sides arrives as two rows; the one kept second carries `link`, with the other's `id`, so a client shows the pair once. |
-| `event` | yes | One event of kind `role`, `role_join`, `role_merge`, `post`, `answer`, `comment` or `run_decision`: `{id, time, kind, project, ref, class, by, data}`, with a fixed set of the event's fields in `data`. |
+| `event` | yes | One event of kind `role`, `role_join`, `role_merge`, `post`, `answer`, `comment`, `run_decision`, `scene` (the owner's scene change, or answer to a proposal), `scene_proposal` (an agent's, without its reason), `thread` or `scene_work` (a lane given a scene or a thread): `{id, time, kind, project, ref, class, by, data}`, with a fixed set of the event's fields in `data`. |
 | `running` | no | `{running}`: each call in flight that the runner or the Claude Code connector reports, with its lane, tool, plain line, start, project and `role`. |
 | `agents` | no | `{agents}`: the roster, each role with `role`, `name`, `mark`, `state`, `doing`, `title`, `team`, `lane` and `last_seen`, as `/api/board/agents` gives them. |
-| `waiting` | no | `{decisions, runs}`: open decision posts, and runs whose plan waits for a yes (`needs: "plan"`) or whose versions wait for a pick (`needs: "pick"`). |
+| `waiting` | no | `{decisions, runs, scenes}`: open decision posts, runs whose plan waits for a yes (`needs: "plan"`) or whose versions wait for a pick (`needs: "pick"`), and agents' scene changes waiting for an answer (`{proposal, project, lane, action, time}`). |
 | `jobs` | no | Ingest progress: `{total, finished, idle, by_status, running}`. |
 | `resync` | yes | `{reason, skipped, line}`: the stream cannot go on from the client's id, `unknown` (an id of another log, or one ahead of this log) or `behind` (more than 1000 changes behind). Read the views again; the stream goes on from the head. |
 | `close` | no | cut0 is stopping; the response ends. |
@@ -99,12 +99,14 @@ is disconnected. Class N never goes out.
 | `/api/board/export/<id>` | An export's FCPXML file, as a download. |
 | `/api/board/media?project=` | A project's media with facets by day, device, place, kind, held state, use in the film, sequence and observation type, each also a filter. |
 | `/api/board/search?project=` | The owner's search over moments. See [Media analysis](../explanation/media.md#search). |
-| `/api/board/activity`, `/api/board/activity/<id>`, `/api/board/activity/now` | The activity log by lane, time or record; one call; each lane's last call and checkpoint and the calls in flight. Reasons for a choice the owner has not ruled on read "hidden until you pick" (see [Story records](../explanation/story-records.md#the-story-as-parts)). |
+| `/api/board/activity`, `/api/board/activity/<id>`, `/api/board/activity/now` | The activity log by lane, time or record; one call; each lane's last call and checkpoint and the calls in flight. Reasons for a choice the owner has not ruled on, and a scene proposal's reason until the owner answers it or looks, read "hidden until you pick", here and in the stream's call frames (see [Story records](../explanation/story-records.md#choices-and-options)). |
 | `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget and the model a lane declared; one profile with its recent calls. `<lane>` may be `cut0:revoked`, which holds what revoked heads read (see [Retention](../explanation/activity.md#retention)). |
 | `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles; one role's history. |
 | `/api/board/claude-code`, `/api/board/claude-code/sessions?folder=` | Claude Code folders and their sessions. |
 | `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs, and one run's plan, reply, version, steps and work. |
-| `/api/board/story?project=&part=&film=` | The story as parts in film order (`film`: the sequence whose times order them), each with its choices and their options, who made each, its preview and a grid to compare them. See [Story records](../explanation/story-records.md#the-story-as-parts). |
+| `/api/board/story?project=&scene=` | The film as a tree of scenes, the threads across them, each scene's choices and versions, and who works where. A `part` is refused with the fix to send `scene`. See [Story read](story.md). |
+| `/api/board/scene?project=&scene=` | One scene's cut laid out as ranges. See [Story read](story.md#the-first-cut). |
+| `/api/board/film?project=` | The projects of the newest Final Cut read, and which cut0 suggests as the film's sections, with the `film` op that would choose them. |
 | `/api/board/passkeys` | The enrolled passkeys, never their fingerprints or codes. |
 | `/api/board/identities`, `/api/board/levels?project=`, `/api/board/skills` | Identities, a work's levels, the owner's skills. |
 | `/api/board/guides?project=&version=` | A project's guides, or those of one version (`x<n>`), each step with its fade. A run's version whose guide was not made is made again first, at most once a minute. |

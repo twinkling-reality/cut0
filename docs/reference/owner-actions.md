@@ -18,9 +18,13 @@ A refused action says which field to fix.
 | `confirm` | Confirm an answer a lane relayed from chat, as the owner's own answer with the same words. |
 | `setting` | A project setting (below). |
 | `hold`, `release` | Hold a file or a range, or release it. A release by asset clears every hold on that file. |
-| `precedent` | A pick, a no, a rule and the rest, in the owner's words, with its scope and status: on a `decision`, or on 2 to 200 versions of one part compared without one (`branches`). |
-| `story_pick` | Pick one option of a choice in the story, for example `{"op": "story_pick", "project": "film", "choice": "versions:opening", "option": "b12"}`, with optional `text`, `rejected`, `level`, `lock` and `class`. It writes one precedent of kind `pick`, class P when asked for or when the decision, or a version compared, is class P. A choice picked already is refused until its pick is reversed, checked again as the pick is written, so a second pick of one choice in another begin is refused too. One batch picks a choice once, with `story_pick` or `precedent`. A pick among more than 200 versions is refused with the `precedent` op to use instead; a run's versions are picked with `run_pick`. |
-| `reveal` | See the reasons of a choice in the story before picking, for example `{"op": "reveal", "project": "film", "choice": "versions:opening"}`. It records the choice and the options it holds, and those options' reasons show on the board. It needs the session alone, even once a passkey is enrolled. |
+| `precedent` | A pick, a no, a rule, a note and the rest, in the owner's words, with its scope and status: on a `decision`, or on 2 to 200 versions of one scene compared without one (`branches`); on a `scene` (its id or key) or on a `thread`, or on neither for the whole film. |
+| `story_pick` | Pick one option of a choice in the story, for example `{"op": "story_pick", "project": "film", "choice": "versions:sc12", "option": "b12"}`, with optional `text`, `rejected`, `level`, `lock` and `class`. It writes one precedent of kind `pick`, class P when asked for or when the decision, or a version compared, is class P. A choice picked already is refused until its pick is reversed, checked again as the pick is written, so a second pick of one choice in another begin is refused too. One batch picks a choice once, with `story_pick` or `precedent`. A pick among more than 200 versions is refused with the `precedent` op to use instead; a pick inside a scene whose own pick plays is refused until that pick is reversed; a choice on a scene a change ended is refused with where its material went; an order is picked with `scene_answer`, and a run's versions with `run_pick`. |
+| `reveal` | See the reasons of a choice in the story before picking, for example `{"op": "reveal", "project": "film", "choice": "versions:sc12"}`, or of a scene proposal (`"choice": "sp40"`). It records the choice and the options it holds, and those reasons show on the board. It needs the session alone, even once a passkey is enrolled. |
+| `scene` | Change the film's scenes, by `action` (below). Scenes are named by id or key. One scene change goes in a batch; it is worked out when asked for and again as it is written, and refused (409) when the film changed in between. |
+| `scene_answer` | Answer an agent's scene change: `{"op": "scene_answer", "project", "proposal": "sp40", "answer": "accept" or "decline", "text"?}`. An accepted one is worked out again on the film as it is, and refused (409), with the changes since, when it no longer makes the change it made. |
+| `thread` | Make or change a thread across scenes, by `action` (below). The owner changes any thread. |
+| `film` | Choose the film's sections from the newest Final Cut read, in order: `{"op": "film", "project", "sequences": [<sequence asset id>, ...], "names"?}`, 1 to 50 projects, as `/api/board/film` suggests them. Each becomes a scene under the film whose cut is its project's timeline; scenes made before move after them. Without `names`, each section takes its project's name, class P, or else `Section <n>`. Refused once a film is chosen. |
 | `practice` | How a guide's step went for the owner. |
 | `link` | A link from a record or a range to a concept. |
 | `check` | A measurable rule made from a precedent, or a change to one. `asset` (optional) holds it for one clip's shots alone, for any measure but `export.duration`. A check made from a standing no refuses an export that breaks it. |
@@ -33,6 +37,51 @@ A refused action says which field to fix.
 | `role_merge` | Merge one agent role into another. Both histories stay. |
 | `passkey` | `authorise` a second passkey, make new recovery `codes`, or `remove` one. |
 | `run_go`, `run_pick` | Agree to a run's plan, or pick one of its two versions, once a passkey is enrolled. `run_go` takes `versions`, how many versions the run may export (1 to `run.versions_max`). |
+
+### Scene changes
+
+Each is `{"op": "scene", "project", "action", ...}`. A time `at_s` is seconds into what the scene
+plays (into both scenes, for `boundary`), a number or exact as `"1001/30000"`, moved to the nearest
+frame of the material there and strictly inside it. A name is up to 200 characters, in any script, its
+key unique among live scenes, never the film's and never one that reads as a scene's id (`"sc92"`).
+The key is the whole name, lowercase, its letters and digits joined by `-`: names that are the same
+text once normalised (a ligature, full width letters, Latin accents) share one, and no others do.
+The names a split, a divide, a merge or the first cut give when none are sent are the scene's name
+and a number, cut short to leave room for it; a change finds them or is refused, never failing. A name is
+class D, a label agents may read, and `class` `"P"` keeps it with the owner. A change of boundaries
+never changes what the film plays. A change is worked out when asked for (`/api/owner/begin`) and
+again as it is written when the log moved in between; one the film moved past is refused with 409,
+"the film changed since this change was asked for", and why it no longer fits. See
+[Story records](../explanation/story-records.md#the-film-as-scenes).
+
+| Action | Fields | What it does |
+| --- | --- | --- |
+| `add` | `name`, `parent`?, `after`?, `class`? | An empty scene inside `parent` (the film by default), after the scene named in `after`, or first with `"start"`, or last. Not inside a scene that plays its cut, nor deeper than 4 levels. |
+| `rename` | `scene`, `name`, `class`? | A new name. |
+| `split` | `scene`, `at_s`, `names`? | Two scenes side by side in place of one that plays its cut (`names` gives both). |
+| `divide` | `scene`, `at_s` (a list, in order), `names`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. |
+| `merge` | `scenes` (side by side, in one scene), `name`?, `class`? | One scene in place of several: scenes that each play a cut, or scenes that each have scenes inside them. |
+| `boundary` | `scenes` (two, in film order), `at_s` | Moves the boundary between two scenes side by side; a pick on either stops playing. |
+| `order` | `scene`, `children` | The scenes inside a scene (or the film) in a new order: every one of them, once. |
+| `nest` | `scenes` (side by side), `name`, `class`? | A new scene around them. |
+| `unnest` | `scene` | The scenes inside it take its place. Refused while its pick plays. |
+| `remove` | `scene` | Takes out a scene that plays nothing and holds nothing, and the scenes inside it. Refused while it or a scene inside it holds a decision, a version, a standing note or ruling (its own, or one on a scene a change ended whose material only the scenes taken out now hold), a thread span, a proposal waiting on it, or the work of a lane that can still work (a revoked or expired lane's work holds nothing). |
+
+### Threads
+
+Each is `{"op": "thread", "project", "action", ...}`. A span is `{"scene", "line"?}`: a scene by id
+or key, and up to 300 characters on what the thread does there. A thread spans up to 500 scenes. As
+with a scene change, one the film or the thread moved past between begin and finish (a span on a
+thread ended in between) is refused with 409.
+
+| Action | Fields |
+| --- | --- |
+| `add` | `name`, `purpose`?, `spans`?, `class`? |
+| `rename` | `thread`, `name` |
+| `purpose` | `thread`, `purpose` |
+| `span` | `thread`, `spans` (new ones, or new lines for scenes it spans) |
+| `unspan` | `thread`, `scenes` |
+| `end` | `thread` |
 
 ## Proof
 

@@ -48,6 +48,18 @@ a larger one, or one not given, becomes the minter's. A count that is not a whol
 `"none"`, counts as 0. A lane past its budget gets 429. The lanes of a tree also share its head's
 calls a minute and its share of the activity log.
 
+## Give a lane a scene or a thread
+
+The same mint takes `project` and a `scene` (its id or key) or a `thread` from the story, so one
+agent works one scene or one thread:
+
+```json
+{ "lane": "music", "role": "Music", "project": "demo", "thread": "th40" }
+```
+
+The lane reads the whole film, and the door refuses its writes outside that scene or thread, with
+the fix: propose outside it to the lead.
+
 ## Revoke a token
 
 ```sh

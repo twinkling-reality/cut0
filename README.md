@@ -25,7 +25,7 @@ footage, frames or file paths.
 - **Final Cut library connector.** Reads a copy of a library's newest backup and turns the changes
   between reads into observed steps.
 - **Decision log and precedents.** Decisions put to the owner, and the owner's picks, noes and
-  rules, each with its scope, pushed to agents when they work on that part.
+  rules, each with its scope, pushed to agents when they work on that scene.
 - **Checks.** Rules a detector can measure, run on every proposal of ranges and every export.
 - **Levels.** Rules and precedents at the level of a person, a brand, an outlet or one work.
 - **Owner passkeys.** WebAuthn signatures on owner actions, with recovery codes.

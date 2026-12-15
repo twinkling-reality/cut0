@@ -1,0 +1,169 @@
+# Story read
+
+The film as a tree of scenes, the threads that run across them, each scene's choices and versions,
+and who works where. See [Story records](../explanation/story-records.md#the-film-as-scenes) for
+the ideas behind it.
+
+| Caller | Read |
+| --- | --- |
+| The owner's board | `GET /api/board/story?project=<id>[&scene=<id or key>]` |
+| An agent | `read` of `cut0://story/<project>` or `cut0://story/<project>/<scene>` |
+
+With a scene, the tree starts at that scene; `threads`, `proposals` and `working` keep the ones
+that touch a scene in it, and `earlier` and `unplaced` are empty. Both callers get the same shape.
+An agent's read follows the door's rules: a class P record it may not see reads as
+`{"withheld": "class P: ..."}`, held media as `{"withheld": "about media the owner holds"}`, and
+reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the owner's only.
+
+## The answer
+
+| Field | What it holds |
+| --- | --- |
+| `project` | The project id. |
+| `scene` | The id of the scene asked for, when one was. |
+| `film` | The tree: the film itself (`id` `film`), or the scene asked for, as a scene (below). |
+| `threads` | The live threads (below). |
+| `proposals` | Agents' scene changes waiting for the owner (below). |
+| `earlier` | Scenes a change ended, with where their material went (below). |
+| `working` | Who works where (below). |
+| `unplaced` | Choices on no scene, decisions the reader may not see, and, for the owner, each run's two versions (`run:<run>`). |
+| `line` | One plain line: how many scenes and choices, how many wait for the owner's pick, and how many scene changes wait for an answer. |
+
+## A scene
+
+| Field | What it holds |
+| --- | --- |
+| `id` | `film`, or `sc<n>` (`sc<n>-<k>` for the second and later scene one change made). |
+| `key` | The name as a slug, for agents to name the scene by; the id when the name is class P or has no letters or digits. |
+| `name` | The name (empty for the film). Withheld from an agent when it is class P and not shared. |
+| `parent` | The scene it sits in; null for the film. |
+| `depth` | 0 for the film, 1 to 4 below it. |
+| `film_in_s`, `film_out_s`, `duration_s` | Where it sits in the film as it plays, in seconds. The film times are null for a scene inside one whose pick plays instead. |
+| `plays` | What it plays: `{"from": "pick", "version", "ruling"}` (`version` is `{"branch"}` or `{"decision", "option"}`), `{"from": "scenes"}` (the scenes inside it, in order), `{"from": "cut"}` or `{"from": "nothing"}`; with `covered_by`, the scene around it whose pick plays instead. |
+| `cut` | What it plays when nothing is picked: `{"pieces": [...], "duration_s", "made"}` (below). Null for a scene with scenes inside it, and for one with no cut. |
+| `preview` | A preview of what it plays (its first 60 seconds, to the last frame at or before 60 s at the frame rate of the first video or project in it): `{request, id, status, url, line}`, as an option's. The owner's read of one scene (`&scene=`) queues that scene's when it is not made yet and answers at once. A read of the whole film, and the scenes inside the one read, only look previews up. An agent's read queues nothing and gets no `url`. `status` is one of: `not made` (nothing has asked for it yet), `pending` (queued or being made), `waiting` (the owner's queue is full for now: it joins the queue by itself, with `line`), `ready` (with `url` for the owner), `failed`, or `none` (it cannot be shown, with `line`). Null when the scene plays nothing, and for an agent when it plays held media. |
+| `choices` | Its choices (below): decisions on it, `versions:<id>`, `order:<id>`. |
+| `notes` | Its standing notes (below), with those on the scenes a change ended whose material it now holds. The film's are the notes on neither a scene nor a thread. |
+| `threads` | The ids of the live threads that span it or a scene around it. |
+| `working` | The lanes whose work holds it (as in `working`). |
+| `suggested` | For a scene that plays its cut from a Final Cut project: the boundaries cut0 suggests (below). Empty for any other. |
+| `children` | The scenes inside it, in order. |
+
+### A piece of a cut
+
+| `kind` | Fields |
+| --- | --- |
+| `final-cut` | `sequence` (the project's asset id), `run` (the newest library read it is read from), `in_s`, `out_s` (on the project's timeline), `in` and `out` (each `{"item", "offset_s"}`, the clip on the primary storyline a boundary is anchored to and how far into it, or `"start"` or `"end"` of the project), and `moved`: lines saying why a boundary moved or why the piece plays nothing. A boundary keeps its frame of the material: when its clip starts later or earlier in its media (a head trim), it moves with it; when its clip was cut out, it moves to the start of the next clip still there; when its frame was trimmed away, to the clip's edge. Pieces of one project play in the order of the film's scenes and never overlap: a clip moved in Final Cut past another leaves a scene playing only what no scene before it plays, and `moved` says so. |
+| `ranges` | `ranges`: `cut0://range/<asset>/<in>-<out>` addresses in order. |
+
+A piece an agent may not see reads as held media. `made` says how the cut came to be: `final-cut`
+(the owner's project, chosen with the `film` op), or `split`, `divide`, `merge` or `boundary`
+(carried from what played before the change).
+
+### A suggested boundary
+
+`{"at_s", "film_s", "basis": [...], "op": {...}}`: a time into the scene, the same time in the
+film, what it rests on (`gap`, `chapter`, `marker`, `transition`, `song section`, `song stop`, and
+`edit` when it was moved to the nearest edit within half a second), and the owner op that accepts
+it: `divide` for a section as the `film` op made it, `split` for a scene cut from one. Song sections
+and stops come from observations `music.section` and `music.mark` on the media the scene plays.
+Gaps, chapter markers, transitions and song sections and stops suggest a boundary. An ordinary
+marker suggests none by itself (an edit may carry hundreds); one where something else suggests a
+boundary is listed in its `basis`. Nothing is applied until the owner sends the op.
+
+## A choice
+
+| Field | What it holds |
+| --- | --- |
+| `id` | A decision id, `versions:<scene>`, `order:<scene>`, or `run:<run>`. |
+| `kind` | `decision`, `versions`, `order` or `run`. |
+| `choice` | A decision's choice key. |
+| `run` | A run choice's run. |
+| `question`, `context` | A decision's words, and a run's title as its question; null for the others. |
+| `status` | `open`, `picked`, `rejected`, `delegated`, `relayed` or `withheld`. |
+| `ruling` | The precedent that settled it (withheld when the reader may not see it), or null. |
+| `options` | Its options (below). |
+| `compare` | For 2 to 4 options that can be shown: `{options, request, id, status, url}`, one grid preview of them played together on one clock. |
+| `withheld` | For versions: how many more versions there are that the reader may not see. |
+| `reasons` | For a run: where its reasons are. |
+
+A decision the reader may not see reads as `{id, kind, withheld}`. `versions:<scene>` holds the
+versions of the scene no decision's option shows, and is picked with `story_pick`. `order:<scene>`
+holds the scene's current order and each agent's proposed order for it, and is answered with
+`scene_answer` on the proposal.
+
+### An option
+
+`{id, label, by, branch, parent, side, duration_s, steps, preview, reasons, status}`. `by` is who
+wrote the record: `{"owner": true}` for the owner's, else the lane's or the run's `{lane, role,
+name, mark}`, whatever it plays (a version of one range of the owner's timeline is still the lane's
+that made it). `branch` and `parent` come with a version. `side` is what a preview shows, withheld when it
+holds media the owner holds. `steps` are the `{id, do}` of the steps made for it. `reasons` is
+`{recommended, note, rationale, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
+until the owner picks or looks; a lane reads its own. `status` is `open`, `picked`, `not picked`,
+`rejected` or `withheld`. An option of an order choice has `order` (the scene ids) in place of
+`side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export).
+
+## A note
+
+`{id, text, time, by}`: a standing precedent of kind `note` on the scene, the thread or the film,
+with `from` (the scene it was written on) when it was written on a scene a change ended.
+`by` is `{"owner": true}`, or `{"relayed": true, "lane"}` for the owner's words a lane relayed. A
+class P note reads as withheld for an agent until the owner shares class P. The owner adds one with
+`{"op": "precedent", "project", "kind": "note", "text", "scene": <id or key>}` (or `"thread":
+<id>`); a note on a scene reaches the scenes inside it, and a note on a thread every scene it spans.
+A note on a scene a split, merge, unnest or boundary change ended stays with it in `earlier`, shows
+on the live scenes its material went to, and still reaches the lanes that work there.
+
+## A thread
+
+`{id, name, purpose, by, status, spans: [{scene, line}], film: [[in_s, out_s], ...], notes,
+working}`. `spans` are the scenes it spans as they are: a span on a scene a change ended reads as
+the scenes its material went to. `film` is where those scenes play in the film, joined where they
+touch. `by` is `{"owner": true}` or the lane's `{lane, role, name, mark}`. A class P thread reads
+for an agent as `withheld` in place of its name and purpose, with its spans' scenes only.
+
+## A proposal
+
+`{id, action, by, time, status, reasons, ...}`, with the action's own fields as the `scene` op
+takes them (`scene`, `scenes`, `parent`, `after`, `at_s`, `name`, `names`, `children`, `class`).
+`reasons` is `{"reason"}`, or `{"withheld": "hidden until you pick"}` for another lane until the
+owner answers or looks (the `reveal` op with the proposal's id). The reason waits the same way
+wherever the owner's board shows the call that proposed it: the activity log, a lane's calls and
+the live stream. A class P proposal reads for an agent as `withheld` in place of its fields.
+
+## An earlier scene
+
+`{id, name, ended: {action, event, time, into}, choices, notes}`: `into` lists the scenes its
+material is in; its versions stay in `choices`, and one can be the parent of a new version of a live
+scene; its notes stay in `notes`. A lane given a scene a change made is briefed on the versions and
+open decisions of the scenes it came from.
+
+## Who works where
+
+`{lane, by, scene, thread, run, since}`: the newest work of each lane with a live token, given a
+scene or a thread when its token was minted or its run started; a later mint without either ends
+it. `by` is the lane's `{lane, role, name, mark}`. A scene's work holds the scene and the scenes
+inside it; a thread's, the scenes it spans and the scenes inside them.
+
+## The first cut
+
+`GET /api/board/film?project=` and `cut0://film/<project>` answer `{project, projects, chosen,
+suggested, line}`. `projects` are the projects of the newest read of each library, each
+`{sequence, duration_s, rate, saved}`, with `name` and `event` (its event folder) for the owner,
+and for agents when the owner shares class P. `suggested` is `{sequences, op}`: the likely
+sections (the newest project of each event folder, the folders in the order the library read gives
+them, never sorted by name; with no names, the longest project) and the `film` op that would choose
+them; null once the film is chosen. The owner sets the order in the `sequences` of that op.
+`chosen` lists the scenes that play a Final Cut project. Nothing is chosen until the owner sends
+the op.
+
+`GET /api/board/scene?project=&scene=` and `cut0://scene/<project>/<scene>` lay one scene's cut out
+as ranges: `{project, scene, name, plays, film_in_s, duration_s, ranges, line}`, with `plays` one of
+`pick`, `scenes`, `cut` or `nothing`. Each range of a Final Cut piece is one item of the newest
+read, on any lane: `{scene_in_s, scene_out_s, film_in_s, kind, item, lane, connected_to, sequence,
+sources, files}`, where `sequence` is its range on the project, and `sources` and `files` its
+ranges on the media and on the files (the library's start timecode taken off). A compound or
+reference clip has `ref_kind` and is one range of its length; a retimed item has `retimed` and its
+whole media range. A fixed range is `{scene_in_s, scene_out_s, film_in_s, range}`. A range of held
+media reads as withheld for an agent.

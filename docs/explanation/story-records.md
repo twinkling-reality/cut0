@@ -1,7 +1,7 @@
 # Story records and precedents
 
 Beside what was measured, cut0 keeps the story of a work: the questions put to the owner, what the
-owner decided and why, the versions of each part, and the craft behind them. Agents propose; only
+owner decided and why, the versions of each scene, and the craft behind them. Agents propose; only
 the owner rules.
 
 ## Story records
@@ -10,7 +10,9 @@ Agents propose:
 
 - **Decisions**: a question for the owner with two or more options, each with media and song
   in-points. A new decision with the same `choice` key is its next version.
-- **Branches**: a version of a part as ordered ranges, with its parent and why it exists.
+- **Branches**: a version of a scene as ordered ranges, with its parent and why it exists.
+- **Scene changes** and **threads**: a change to the film's scenes, kept as a proposal until the
+  owner answers it, and a thread across scenes (see [The film as scenes](#the-film-as-scenes)).
 - **Concepts** and **concept links**, with SKOS fields: an editing concept, and a link from a
   range, asset or record to it (`example`, `uses`).
 - **Steps**, **actions** and **guides**: what was done, why, and how to check it worked; the log of
@@ -24,8 +26,8 @@ Only the owner records precedents: a pick, a no, a rule and the like, with the o
 verbatim or paraphrase, quoted by text and file (never by line number), and a status of standing,
 open, superseded or reversed. A no keeps its scope: one item, a kind of item, or a standing rule.
 It is never widened without the owner. A pick or a no is on a decision's options, or on versions
-of one part (`branches`) the owner compared without a decision; a newer ruling on the same decision,
-or on that part's versions, supersedes the older. A ruling relayed from chat never replaces one of
+of one scene (`branches`) the owner compared without a decision; a newer ruling on the same decision,
+or on that scene's versions, supersedes the older. A ruling relayed from chat never replaces one of
 the owner's own, nor a standing no: only the owner rules again, on the board. A ruling reaches, in
 their inboxes, the lane that asked the decision and every lane that made a version among those
 compared.
@@ -45,7 +47,7 @@ cut0 can hold a no when its records name something an export can be tested again
 
 - a check made from the no (the owner made it measurable, for example the shortest shot of one
   clip): the export breaks the no when that check fails on the timeline as it would be written;
-- a version the no turned down (versions of a part compared, or a decision's option that is a
+- a version the no turned down (versions of a scene compared, or a decision's option that is a
   version): the export breaks the no when it plays what that version plays, at every frame of the
   sequence. Both are laid down as an export lays them down (each in-point on its media's frame, each
   length in whole frames of the sequence, inside the media), and compared frame by frame of the
@@ -73,7 +75,7 @@ export can be tested against. cut0 does not guess at a match from words. Such a 
 agent as text, in the brief and the plan's instructions, and the owner can make it hold by adding a
 check made from it. A check made from a no holds again when the owner gives that no again after
 lifting it: a standing no of the owner's own on the same decision or versions turning down the same
-options, of the same kind of item, or in the same words in the same part. A relay never gives again
+options, of the same kind of item, or in the same words in the same scene. A relay never gives again
 a no the owner lifted for good: only the owner can.
 
 A no belongs to its project. The same clip in another project is that project's own, and a no
@@ -127,17 +129,106 @@ the owner.
 A preview is not an export: a preview of a turned-down version can still be made, for the owner to
 watch.
 
-## The story as parts
+## The film as scenes
 
-The story reads as the film's parts in film order. A part's place is the earliest film time its
-records give: a board post they link to (as its newest version has it), or a range of the film.
-The film is one Final Cut sequence: the one named with `film`, or else the one most of the story's
-ranges are on; a range of another timeline gives no place. Parts without a place follow in the
-order they were made. Each part holds its choices:
+The story reads as the film: a tree of scenes in film order. The film is the root, and the scenes
+inside it are whatever the owner calls them (sections, scenes, moments), at most four levels down;
+cut0 names no level. The scenes inside a scene play one after another, in their order. See
+[Story read](../reference/story.md) for the shape of the read.
 
-- a decision, with its options;
-- the versions of the part that no decision's option shows, as one choice;
-- for the owner, a run's two versions.
+At each scene, in order: a standing pick of one of its versions plays that version, in place of the
+scenes inside it; else the scenes inside it play; else its cut; else nothing. A cut is what a scene
+plays when nothing is picked: a span of a Final Cut project's timeline between two anchors, or a
+list of ranges. A scene with a cut has no scenes inside it until the owner divides it.
+
+A record that names a scene no live scene has makes one: an empty scene under the film, inside the
+scene whose key its own key extends ("intro-the-opening" inside "intro"). A scene the owner placed
+keeps its place. One only records made sits at the earliest film time its records give: a board
+post they link to (as its newest version has it), or a range of the Final Cut sequence most of the
+story's ranges are on. Scenes without a place follow in the order they were made. Records written
+with a part before scenes existed read as scenes of the same name; a record that names a `part` is
+refused with the fix to name a `scene`.
+
+The owner changes the tree with the `scene` op: add, rename, split, divide, merge, boundary (move
+the boundary between two scenes side by side), order, nest, unnest and remove. A change of
+boundaries never changes what the film plays: what each scene played, its pick or its cut, is
+carried into the cuts of the scenes that take its place. Each change is one event, worked out when
+the owner asks for it and again as it is written, and refused when the film changed in between.
+Nothing is lost: a scene a change ends keeps its records, says which scenes its material went into,
+and a note on it still reaches them and shows on them. A scene that holds anything (a decision, a
+version, a standing note or ruling, a thread span, a proposal waiting on it, or a lane's work) is
+not removed. A scene's name is words, never one that reads as a scene's id.
+
+Names and notes are classed apart. A scene or thread name the owner types is a label, class D: like
+a number, it may reach agents. A note is class P, as footage, frames, sound and transcript text are,
+and reaches agents only when the owner shares class P. Names taken from Final Cut (its projects and
+event folders) are kept only when the library read keeps names, and shown only to readers of class
+P; the owner may also give a scene a class P name. An agent that may not read class P cannot find a
+scene by such a name: to it, the name is no scene's, and naming it gets the same answer as a name no
+scene has, also when it proposes a scene added or renamed to it. The owner's accept of such a
+proposal is worked out as the owner's, and refused there as a name taken.
+
+Agents propose the same changes in `propose`, each with its reason. A proposal changes nothing until
+the owner answers it with `scene_answer`. An accepted one is worked out again on the film as it is,
+and refused, with what changed since, when it no longer makes the same change (a rename asked for on
+a name the owner has changed since among them). Its reason waits as an option's does, in the story,
+the activity log and the live stream alike. An agent's other order for a scene's scenes shows as
+that scene's order choice.
+
+Threads run across scenes: the music, a look, one person's arc, the pacing, whatever the owner or
+an agent names; cut0 keeps no list of kinds. A thread has a name, a purpose and the scenes it spans,
+each with one line on what the thread does there, and a span on a scene covers the scenes inside
+it. Spans name scenes, not film times, so a thread moves with its scenes. The owner makes and
+changes any thread with the `thread` op; a lane makes threads in `propose` and changes only the
+ones its lane made.
+
+A note is a standing precedent of kind `note`: on a scene, it reaches the scenes inside it; on a
+thread, every scene the thread spans; on neither, the whole film.
+
+A lane may be given one scene or one thread to work on, when its token is minted or when a run
+starts on one; a later mint without either ends it. It reads the whole film, and the door refuses
+its writes anywhere else with the fix: propose outside it to the lead. Anywhere else is another
+project; a version, decision or step of a scene outside; a version answering a decision outside; a
+thread span, or a scene change, that reaches a scene outside (so a lane never widens the thread it
+works on); a post that names a scene outside, or carries a preview of one; a record of no project;
+and a mint of a lane whose work is not inside its own. What the door cannot place is refused too.
+An owner's merge of the lane's scene with another widens its work to the merged scene, and a split
+narrows it again. Several lanes may work on one scene, and none holds it. The story says who works
+where.
+
+### The first cut from Final Cut
+
+The first cut comes from a Final Cut library read already in the store. With the `film` op the
+owner chooses which projects are the film's sections, and sets their order. cut0 suggests the
+likely ones (the newest project of each event folder, the folders in the order the library read
+gives them, never sorted by name; when names are not kept, the longest project) and applies nothing
+by itself. Each section's cut is its project's timeline
+from start to end, as the newest read has it, connected clips, storylines and compound clips
+included, at any mix of frame rates and start timecodes.
+
+Inside a section, cut0 suggests boundaries: at gaps, chapter markers, transitions, and song
+sections and stops when song analysis is in the store, each moved to the nearest edit within half a
+second and saying what it rests on. An ordinary marker never suggests a boundary by itself, as an
+editor may leave hundreds; it adds to the basis of one something else suggests. The owner accepts
+one with the op it carries.
+
+Boundaries are anchored to clips, the clip on the primary storyline and how far into it, not to
+times. After an edit in Final Cut, a new read moves each boundary with its clip, keeping its frame
+of the material when the clip's head is trimmed, and picks, notes and boundaries stay. When a
+boundary's clip was cut out, the boundary moves to the start of the next clip still there, or the
+end of the project, and the scene says so. When a clip moved past another leaves boundaries out of
+order, the film still plays each frame of the project once: each scene plays only what no scene
+before it plays, and says so.
+
+### Choices and options
+
+Each scene holds its choices:
+
+- a decision on it, with its options;
+- the versions of the scene that no decision's option shows, as one choice;
+- while an agent proposes another order for the scenes inside it, its order.
+
+For the owner, each run's two versions are a choice too, listed apart from the scenes.
 
 Each option says who made it (a lane's role and mark, or the owner when it is one range of the
 owner's own timeline; an agent's re-edit of that timeline is the agent's), what it shows, how long it is, its status and its preview. A choice of 2 to
@@ -186,10 +277,12 @@ other options: the owner gives reasons for any of them in `rejected`.
 
 ## Pushed, not only searched
 
-Searching alone misses precedents. So any call that names a part and topics (`brief`, `propose`,
-`board_post`, `find`) returns the standing precedents for them. `find` takes several phrasings of
-one question and searches their union, and `cut0://vocabulary` lists the owner's words, topics,
-parts and concept names to write them with.
+Searching alone misses precedents. So any call that names a scene and topics (`brief`, `propose`,
+`board_post`, `find`) returns the standing precedents for them: on the scene, the scenes around it,
+the threads through it and the whole film. A lane given a scene or a thread gets those of its work
+when it names no scene. `find` takes several phrasings of one question and searches their union,
+and `cut0://vocabulary` lists the owner's words, topics, scene names and concept names to write
+them with.
 
 ## Levels: person, identity, outlet and work
 
