@@ -178,6 +178,7 @@ test('plain lines: a verb and its object from the tool and arguments', () => {
     [['mcp__cut0__find', { project: 'demo', phrasings: ['slow opening', 'quiet start'] }], 'Searched the project memory for "slow opening" and other phrasings'],
     [['mcp__cut0__read', { uri: 'cut0://claim/c12' }], 'Read a finding'],
     [['mcp__cut0__export_fcpxml', { project: 'demo', name: 'rough cut 2', ranges: ['o1', 'o2'] }], 'Exported a timeline version named "rough cut 2"'],
+    [['mcp__cut0__export_fcpxml', { project: 'demo', base: 'b3' }], 'Listed a timeline from Final Cut'],
     [['preview', { project: 'demo', recipe: 'change', step: 's4', loop: true }], 'Made a preview of a change to loop'],
     [['mcp__cut0__preview', { id: 'v0123456789abcdef' }], 'Checked a preview'],
     [['preview', { project: 'demo', recipe: 'grid', cells: [{ branch: 'b3' }, { decision: 'd2', option: 'B' }, { asset: 'a0123456789abcdef', in: 0, out: 2 }] }], 'Made a preview of options played together'],

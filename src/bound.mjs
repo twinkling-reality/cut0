@@ -35,6 +35,8 @@ export const BOUND = Object.freeze({
     'GET /api/import/fcp/watch': 'refused', 'POST /api/import/fcp/watch': 'refused', 'POST /api/backup': 'refused',
     'POST /api/session': 'session', 'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
     'GET /media/*': 'session',
+    // The owner's own timelines as bases for an export: dropped on the board, or the folder cut0 watches.
+    'GET /api/board/base': 'session', 'POST /api/board/base': 'session', 'GET /api/board/base/folder': 'session', 'POST /api/board/base/folder': 'session',
     // The board's own page and script: no records.
     'GET /': 'shared', 'GET /index.html': 'shared', 'GET /board.js': 'shared', 'GET /*': 'shared',
   },

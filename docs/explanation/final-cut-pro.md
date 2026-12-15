@@ -18,6 +18,110 @@ runs on after it. Each edge of the sound lands on the nearest frame of the seque
 refused, with why, when the media has no sound, when the sound would run outside its media, or
 when it would start before the timeline does. A field the export accepts always reaches the file.
 
+### Export over the owner's timeline
+
+Without more, an export holds the ranges alone, and its answer says in one line that titles and
+effects are not in it. To keep them, the owner gives cut0 the timeline itself as a **base**: an
+FCPXML file of the project, exported from Final Cut Pro, dropped on the board or saved in a folder
+named once on the board, which cut0 looks in and never writes to. FCPXML 1.10 to 1.15 in UTF-8 is
+carried; another version or encoding is refused with how to export again.
+
+What cut0 knows of these files comes from Apple's FCPXML DTDs and from files it wrote and read back.
+Its tests check every file against the DTD and read it back; they never import a file into Final
+Cut Pro, so nothing here states how Final Cut Pro takes one. The owner opening the file is the
+check of that.
+
+A folder is refused when it is, is inside or holds ~/Movies, cut0's data folder or its key folder.
+Folders are compared by what they are on the disk (device and inode, of the folder and of each folder
+above it), not by how a path spells them, so neither a change of letter case, a link nor another
+name the disk gives the same folder gets past it; this is checked when the folder is named and at
+every look. In the folder, cut0 follows no link: a file or bundle that is a link is skipped, a file
+with another name too (a hard link) is not taken, each file is opened without following links and
+checked to be the one listed, and a folder later replaced by a link or by another folder is no
+longer read. A file that cannot be read is counted and the others go on; one refused because cut0
+was busy is taken at a later look.
+
+cut0 matches the file to the timeline it read from the library, by the project's own id, else by
+the date it was saved, its length and its frame rate together, never by name alone. When more than
+one timeline matches by those, the answer says so and cut0 does not pick one. When a newer library
+read shows the timeline changed after the file was saved, every answer about that base says: "the
+timeline changed since this file was exported: export it again to keep titles and effects exact".
+
+`export_fcpxml` with `base` alone lists the base: its items by kind, lane, place and length, with
+cut0's asset ids, and the base's `base_version`. `export_fcpxml` with `base` and a change writes the
+owner's file again with only the change in it. Elements the change does not touch are copied byte
+for byte, comments among them, so effects with their parameters, titles, captions, roles, keywords,
+markers, metadata and anything cut0 does not model come out as they went in; an attribute the file
+leaves out, such as a start of 0s, stays left out; a comment before an element the change removes
+stays; and a base exported with no change is the same file. The change is either:
+
+- **a version** (`ranges`): cut0 works out the edits that make the primary storyline play those
+  ranges in order. Each clip is paired with the range it shares the most of its own footage with,
+  over all the clips of a file together, so a clip keeps its footage, effects and markers; a clip
+  paired with part of a range is trimmed to it; a clip two ranges are cut from is bladed; a clip out
+  of order is moved; a clip no range shares footage with is deleted; a range no clip shares footage
+  with comes in as a new clip. Gaps, titles, generators, compound, multicam and sync clips,
+  auditions and retimed clips stay where they are, and the answer lists them as carried. A time
+  within a microsecond of one of the media's frames is that frame, so the listing's times given
+  back, exact or as decimals of six places, are the timeline as it is: no edit. A range's split
+  edit is written on the project's frames, as an insert's is.
+- **edits** (`edits`) of the base's items, by the ids of the listing, with `base_version` from the
+  same listing: a trim (`start`, `duration`, `audioStart`, `audioDuration`), a delete, a blade, an
+  insert of a range, or a move within the primary storyline. When the project's newest base is no
+  longer the one listed, the edits are refused (409) with "list the timeline again".
+
+What each edit does: a delete closes up what comes after it, and what the item held (connected
+clips, markers, transitions on its edges) goes with it, which the answer says; a blade gives each
+piece the clip's effects, its own copies of anything with an id, and each connected clip and marker
+stays with the piece its frame is in. A trim keeps markers and connected clips on the frames they
+were on; when it makes a clip play footage it did not play before and the clip has effects or
+adjustments, the answer says so for that clip, since they now cover that footage too. A move to
+where a clip already is changes nothing. Anything that cannot be written exactly is refused with
+the reason and the plain export offered: a cut between two frames of the project or of the media, a
+trim that cuts off the frame a connected item hangs on or would hang a connected item before its
+parent's first frame, a trim that names no change, a trim that leaves a transition less media
+than it plays, a clip shorter than the transition on its edge, a speed change, a blade of an
+audition or of a connected clip, or a split edit the change would have to guess. Before any file is
+written, cut0 checks it: every id given once, every reference resolving, every time a whole or
+fractional count of seconds that is not negative, and the primary storyline on the project's frames
+when the base was. A file that fails is not written and the call is
+refused.
+
+### Held media
+
+In the plain export, what the owner holds of a range is a gap, black and silent, as a preview of it
+plays it; a split edit is refused where its picture or sound would take in held media. Over a base,
+a hold on parts of a file blocks no export. A file the owner holds wholly is never added or changed
+by an agent: not as a range, not as an insert, and not as an item of a base. A base that plays it
+is still taken, and each item that plays it is a **kept item**: carried as the owner's own text,
+with all it holds and all connected to it, only its place moving with the edits around it; listed
+by id, kind, lane, place and length only (never its file, name or source range); and left out of
+the version. An edit of a kept item, or of anything inside it or connected to it, is refused with
+the same text. A file cut0 cannot resolve to one of its own, such as a copy at a path it does not
+know, is treated the same way and with the same answers; a path in a folder that holds none of the
+project's files is never looked at on the disk. Holds are read through the same lookup every gate
+uses, at each call, and again once the work is done: when one changed in between, the work is done
+again once with the holds as they are, and a second change is refused (409).
+
+Over a base, the owner's checks see the timeline as written. Its length and its shots count all it
+plays: kept items, titles, gaps, compound, sync and multicam clips. Checks that need content read
+the clips of the primary storyline cut0 has the files of; what they cannot read (compound, sync and
+multicam clips, titles, connected items, kept items) is listed in the answer as not measured, with a
+count of each kind, and a preview of the export says what it plays black and silent.
+
+### What one call carries
+
+The work on a base runs on a thread of its own, so the daemon goes on answering: at most 30
+seconds of running and 512 MB of heap a call, two at a time, eight more waiting at most 60 seconds
+each; past any of these a call is refused with 503. One call over a base carries at most 2,000
+edits or 2,000 ranges; the edits cut0 works out for a version are not counted against it, and the
+plain export has no such cap. A base is at most 32 MB, 20,000 items and 150,000 elements. A job's
+memory grows with the file's elements more than with its bytes: at 150,000 elements the heaviest
+job, a version of 2,000 ranges, needed 416 to 448 MB of heap, and with two such jobs running the
+daemon reached 1.2 to 1.5 GB in all. A project
+keeps its 20 newest bases, and its two newest of each timeline. A look at a watched folder takes at
+most 8 new or changed files; the rest are taken at the next look.
+
 An Agent run delivers its change the same way: a new FCPXML version that opens as a new project in
 Final Cut Pro, never an edit to the open one. Checks run on every export, and an export that breaks
 a platform fact is flagged.

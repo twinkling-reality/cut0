@@ -192,7 +192,9 @@ export function createRulings({ store, checks }) {
 
   // The standing noes an export by this lane breaks, less those the owner allowed for it: [{ ruling,
   // field }], field naming the range that breaks it (or all the ranges, for a version). laid is the
-  function broken(project, laid, lane = null) {
+  // export as written ({ rate, clips }). over: for an export over the owner's timeline, what the checks
+  // count besides its clips (checks.run's length, shots and unread).
+  function broken(project, laid, lane = null, over = {}) {
     const rd = reader(project);
     const ok = new Set(allowedFor(lane));
     const held = noes(project, rd).filter((n) => n.enforced && !ok.has(n.id));
@@ -200,7 +202,7 @@ export function createRulings({ store, checks }) {
     const byCheck = new Map(held.flatMap((n) => n.checks.map((c) => [c.id, n.id])));
     const failed = new Map();
     if (byCheck.size) {
-      const r = checks.run(project, writtenOf(laid), { whole: true, only: held.flatMap((n) => n.checks) });
+      const r = checks.run(project, writtenOf(laid), { ...over, whole: true, only: held.flatMap((n) => n.checks) });
       for (const f of r.failed) {
         const id = byCheck.get(f.check);
         if (id && !failed.has(id)) failed.set(id, f.range?.ref ?? 'ranges');

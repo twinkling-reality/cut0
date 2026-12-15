@@ -208,7 +208,11 @@ export function createChecks({ store }) {
 
   // Run a project's standing checks over ranges ({ asset, in_s, out_s, ref }), or only the one
   // measured over all of them together. Ranges in held media are left out and not named. A check
-  function run(project, ranges, { whole = false, only = null } = {}) {
+  // about one asset measures that asset's ranges alone. For an export over the owner's timeline,
+  // which plays more than ranges: length (seconds, all it plays) and shots ({ where, length_s }, every
+  // item of its storyline) are what the length checks count, and unread ([{ what, count }], what
+  // plays that cut0 cannot read) is listed in unchecked for each check that needs content.
+  function run(project, ranges, { whole = false, only = null, length = null, shots = null, unread = null } = {}) {
     const checks = only ? [].concat(only) : [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))];
     const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
     if (!checks.length) return out;
@@ -225,7 +229,18 @@ export function createChecks({ store }) {
         : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from precedent ${c.precedent}`;
       const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from})` });
       const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
-      if (c.measure === 'shot.length') {
+      if (c.measure === 'shot.length' && shots && !c.asset) {
+        for (const s of shots) {
+          const d = r2(s.length_s);
+          if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(null, d, `the shot ${s.where} is ${d} s; the shortest allowed is ${c.condition.min} s`);
+          else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(null, d, `the shot ${s.where} is ${d} s; the longest allowed is ${c.condition.max} s`);
+          else out.passed++;
+        }
+      }
+      if (unread?.length && ['motion.held', 'loudness.integrated'].includes(c.measure)) {
+        (out.unchecked ??= []).push({ check: c.id, measure: c.measure, items: unread, words: `not measured, as cut0 cannot read them: ${unread.map((u) => `${u.count} ${u.what}`).join(', ')}` });
+      }
+      if (c.measure === 'shot.length' && (!shots || c.asset)) {
         for (const r of mine) {
           const d = r.out_s - r.in_s;
           if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the shortest allowed is ${c.condition.min} s`);
@@ -242,9 +257,9 @@ export function createChecks({ store }) {
           else out.passed++;
         }
       }
-      if (c.measure === 'export.duration' && whole && ranges.length) {
+      if (c.measure === 'export.duration' && whole && (ranges.length || length !== null)) {
         // Held ranges count toward the length; nothing of what they hold is read.
-        const d = r2(ranges.reduce((s, r) => s + (r.out_s - r.in_s), 0));
+        const d = r2(length ?? ranges.reduce((s, r) => s + (r.out_s - r.in_s), 0));
         if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(null, d, `the export is ${d} s; the shortest allowed is ${c.condition.min} s`);
         else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(null, d, `the export is ${d} s; the longest allowed is ${c.condition.max} s`);
         else out.passed++;

@@ -101,7 +101,9 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
     return withFile(blankItem({ id: `${x.id}.${i + 1}`, at, end: at.add(readTv(c.duration)), tc: null }), asset, seconds(c.in), { playable });
   });
   const length = x.duration ? readTv(x.duration) : items.reduce((m, it) => qmax(m, it.end), ZERO);
-  return { kind: 'export', rate: x.rate ? seconds(x.rate) : null, size, length, items };
+  // what an export over the owner's timeline plays that the preview does not, said (not_laid)
+  const notes = Array.isArray(x.not_laid) ? x.not_laid.filter((l) => typeof l === 'string') : [];
+  return { kind: 'export', rate: x.rate ? seconds(x.rate) : null, size, length, items, ...(notes.length ? { notes } : {}) };
 }
 
 // Ranges laid end to end on one lane from 0: a branch's cut in order, or the media of a decision's

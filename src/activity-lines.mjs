@@ -122,7 +122,8 @@ const CUT0 = {
   lane_checkpoint: () => 'Saved a checkpoint',
   lane_resume: () => 'Picked up where it left off',
   ingest: () => 'Ingested a folder',
-  export_fcpxml: (a) => `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}`,
+  export_fcpxml: (a) => (a.base !== undefined && a.base !== null && a.base !== false && a.ranges === undefined && a.edits === undefined ? 'Listed a timeline from Final Cut'
+    : `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}`),
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
     : `Made a preview${{ range: ' of a clip', change: ' of a change', pair: ' of two clips side by side', grid: ' of options played together' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}`),
   frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}`,

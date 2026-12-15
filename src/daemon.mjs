@@ -24,6 +24,7 @@ import { backupNow, scheduleBackups } from './backup.mjs';
 import { importBoard } from './board-import.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
+import { BASE_LIMIT, SUGGESTED_FOLDER } from './fcp/bases.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createGuideViews } from './fcp/guides.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
@@ -64,7 +65,7 @@ const STATIC_TYPES = {
 };
 export const escapeHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-function readBody(req, limit = BODY_LIMIT) {
+function readBody(req, limit = BODY_LIMIT, { raw = false } = {}) {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > limit) {
@@ -80,7 +81,7 @@ function readBody(req, limit = BODY_LIMIT) {
         reject(new Refusal({ field: 'body', fix: `the request is over ${limit} bytes. Send paths to media, not the media.` }, 413));
       } else chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => { const buf = Buffer.concat(chunks); resolve(raw ? buf : buf.toString('utf8')); });
     req.on('error', reject);
   });
 }
@@ -452,6 +453,23 @@ export async function startDaemon(opts = {}) {
         return await previews.board(req, res, p, url, req.method === 'POST' ? ownerText(await readJson(req)) : null);
       }
 
+      // The owner's own timeline as a base for exports: an FCPXML file dropped on the board (the
+      // body is the file), or the folder cut0 looks in for them (fcp/bases.mjs).
+      if (p === '/api/board/base' || p === '/api/board/base/folder') {
+        if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        if (req.method === 'GET') {
+          if (p === '/api/board/base/folder') return sendJson(res, 200, { folders: door.bases.folders(), suggested: SUGGESTED_FOLDER });
+          const project = checkProjectId(url.searchParams.get('project') ?? '', 'project');
+          store.needProject(project);
+          return sendJson(res, 200, { bases: door.bases.list(project) });
+        }
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (p === '/api/board/base') return sendJson(res, 201, await door.bases.take(checkProjectId(url.searchParams.get('project') ?? '', 'project'), await readBody(req, BASE_LIMIT, { raw: true }), { source: 'drop' }));
+        const a = await readJson(req);
+        return sendJson(res, 201, door.bases.setFolder(checkProjectId(a.project, 'project'), a.folder ?? null));
+      }
+
       if (p.startsWith('/api/board/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
@@ -500,7 +518,8 @@ export async function startDaemon(opts = {}) {
         let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
         if (m && req.method === 'POST') {
           const out = await door.call(m[1], ctx, await readJson(req));
-          return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run ? 201 : 200, out);
+          // an export that wrote nothing (a dry run, a base listed) has no id
+          return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out);
         }
         if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, door.read(ctx, url.searchParams.get('uri')));
         if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await bodyOf()));
@@ -592,6 +611,7 @@ export async function startDaemon(opts = {}) {
   for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
   ingest.start();
   if (opts.fcpWatch !== false) fcpWatch.start();
+  if (opts.fcpBases !== false) door.bases.start();
   if (opts.claudeCode !== false) claudeCode.start();
   // A backup every night, into the data folder's backups folder unless --backups names another.
   const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
@@ -608,6 +628,7 @@ export async function startDaemon(opts = {}) {
       backups?.stop();
       await runner.stopAll();
       fcpWatch.stop();
+      await door.bases.stop();
       claudeCode.stop();
       await ingest.stop();
       await previews.stop();

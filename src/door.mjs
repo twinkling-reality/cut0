@@ -18,7 +18,10 @@ import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
-import { seconds } from './time.mjs';
+import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
+import { onThread } from './fcp/export-job.mjs';
+import { createBases, NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
+import { seconds, readTv } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS, LEVEL_LISTS } from './door-graph.mjs';
 import { withEvents, LANE_BYTES } from './activity.mjs';
 import { workFor, giveWork, scopeOf, scenesOfWork, checkPlaces } from './scene-work.mjs';
@@ -77,6 +80,7 @@ const SHAPE_FIX = 'this looks like a file path or a media file name. Name media 
 // What export_fcpxml takes, at the top and on a range given as an object; and a field name that
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
+const BASE_FIELDS = ['base', 'base_version', 'edits'];
 const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
 export const SPLIT_EDIT_LINE = 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) is given on a range as audioStart (where its sound starts, seconds on the asset) and audioDuration (how long the sound runs), and no other way.';
 // Refuses the first string (or key) in what an agent writes that looks like a file path or name.
@@ -108,7 +112,7 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor, exportStep = () => {} }) {
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }) }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
   const partOf = (file) => path.join(path.dirname(file), `.${path.basename(file)}.part`);
@@ -271,6 +275,33 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     for (const later of own.filter((x) => typeof x === 'function')) {
       const more = later();
       if (more.length) checkPlaces(store, w, more);
+    }
+  }
+
+  // ---------- the owner's timeline as a base for an export ----------
+
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const baseShown = ({ file, newest, ...b }) => b;
+  const wholly = (asset) => !asset || store.heldOf(asset) === true;
+  let pathsQuery = null;
+  async function filesOf(project) {
+    pathsQuery ??= store.db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event');
+    const paths = []; const opaque = new Set(); const seen = new Set();
+    let since = performance.now();
+    for (const r of pathsQuery.all(project)) {
+      paths.push([r.path, r.asset]);
+      if (!seen.has(r.asset)) { seen.add(r.asset); if (wholly(r.asset)) opaque.add(r.asset); }
+      if (performance.now() - since > 10) { await new Promise((go) => setImmediate(go)); since = performance.now(); }
+    }
+    return { paths, opaque: [...opaque] };
+  }
+  async function withHolds(project, job) {
+    for (let k = 0; ; k++) {
+      const files = await filesOf(project);
+      const sent = new Set(files.opaque);
+      const r = await onThread({ ...job, ...files });
+      if ((r.plays ?? []).every((x) => wholly(x) === sent.has(x))) return r;
+      if (k) throw new Refusal({ field: 'base', fix: 'the owner changed a hold while this was being worked on: try again.' }, 409);
     }
   }
 
@@ -713,12 +744,12 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     async export_fcpxml(ctx, a = {}) {
       need(ctx, 'export');
       store.needProject(a.project);
-      if (!isStr(a.name) || !/^[\w .-]{1,80}$/.test(a.name)) throw new Refusal({ field: 'name', fix: 'name is a short file name: letters, digits, spaces, dots and dashes, e.g. "rough cut 1".' });
-      if (!Array.isArray(a.ranges) || !a.ranges.length) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
-      if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new Refusal({ field: 'dry_run', fix: 'dry_run is true to check the export and write nothing, or left out.' });
+      const withBase = a.base !== undefined && a.base !== null && a.base !== false;
+      if (a.edits !== undefined && !withBase) throw new Refusal({ field: 'edits', fix: 'edits are edits of a base, the owner\'s own timeline: give base too (its id and base_version, from the listing), or give ranges alone.' });
+      if (a.edits !== undefined && a.ranges !== undefined) throw new Refusal({ field: 'edits', fix: 'give ranges (a version: cut0 works out the edits) or edits (your own), not both.' });
       const unknown = [
-        ...Object.keys(a).filter((k) => !EXPORT_FIELDS.includes(k)).map((k) => ({ field: k, k, of: `a field of export_fcpxml. export_fcpxml takes ${EXPORT_FIELDS.slice(0, -1).join(', ')} and ${EXPORT_FIELDS.at(-1)}` })),
-        ...a.ranges.flatMap((r, i) => (r && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r).filter((k) => !RANGE_FIELDS.includes(k)).map((k) => ({ field: `ranges[${i}].${k}`, k, of: 'a field of a range' })) : [])),
+        ...Object.keys(a).filter((k) => !EXPORT_FIELDS.includes(k) && !BASE_FIELDS.includes(k)).map((k) => ({ field: k, k, of: `a field of export_fcpxml. export_fcpxml takes ${EXPORT_FIELDS.slice(0, -1).join(', ')} and ${EXPORT_FIELDS.at(-1)}; over the owner's timeline, ${BASE_FIELDS.join(', ')} too` })),
+        ...(Array.isArray(a.ranges) ? a.ranges : []).flatMap((r, i) => (r && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r).filter((k) => !RANGE_FIELDS.includes(k)).map((k) => ({ field: `ranges[${i}].${k}`, k, of: 'a field of a range' })) : [])),
       ];
       if (unknown.length) {
         throw new Refusal(unknown.map((u) => ({
@@ -726,9 +757,30 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
           fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, with "audioStart" and "audioDuration" where its sound is cut apart from its picture, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
         })));
       }
+      if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new Refusal({ field: 'dry_run', fix: 'dry_run is true to check the export and write nothing, or left out.' });
+      if (withBase && Array.isArray(a.ranges) && a.ranges.length > MOST_RANGES) throw new Refusal({ field: 'ranges', fix: `${a.ranges.length} ranges; one export over a base carries at most ${MOST_RANGES}.` }, 413);
+      if (Array.isArray(a.edits) && a.edits.length > MOST_EDITS) throw new Refusal({ field: 'edits', fix: `${a.edits.length} edits; one export carries at most ${MOST_EDITS}. Give a version (ranges) instead, or export in steps.` }, 413);
+      const base = withBase ? bases.pick(a.project, a.base) : null;
+      if (base && !base.newest) throw new Refusal({ field: 'base', fix: `base ${base.id} is no longer the newest of its timeline: list the timeline again (export_fcpxml with base: true, or the newest base's id).` }, 409);
+      if (base && a.edits !== undefined) {
+        if (typeof a.base !== 'string') throw new Refusal({ field: 'base', fix: 'edits name the base by the id the listing gave (base: "b3") and its base_version; base: true is for a listing.' });
+        if (typeof a.base_version !== 'string') throw new Refusal({ field: 'base_version', fix: 'edits name the base_version the listing gave, so they are never done on a timeline other than the one listed.' });
+        if (a.base_version !== base.base_version) throw new Refusal({ field: 'base_version', fix: `base ${base.id} is not the timeline those items were listed from: list the timeline again.` }, 409);
+      }
+      const job = base ? { base: base.id, file: base.file, sha256: base.sha256 } : null;
+      if (base && a.ranges === undefined && a.edits === undefined) {
+        if (a.name !== undefined) throw new Refusal({ field: 'name', fix: 'a name is for an export: give ranges (a version) or edits with it, or leave name out to list the base.' });
+        const other = Object.keys(a).find((k) => !['project', 'base', 'base_version'].includes(k));
+        if (other) throw new Refusal({ field: other, fix: `${other} is not a field of export_fcpxml with a base: give ranges (a version) or edits (with base_version), or base alone to list it.` });
+        const r = await withHolds(a.project, { op: 'list', ...job });
+        return { base: baseShown(base), base_version: base.base_version, items: r.items, version: r.version, line: `${base.line} Give ranges (a version) or edits of these items, with base "${base.id}" and base_version "${base.base_version}", to export over it.` };
+      }
+      if (!isStr(a.name) || !/^[\w .-]{1,80}$/.test(a.name)) throw new Refusal({ field: 'name', fix: 'name is a short file name: letters, digits, spaces, dots and dashes, e.g. "rough cut 1".' });
+      if (!base && (!Array.isArray(a.ranges) || !a.ranges.length)) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
+      if (a.ranges !== undefined && (!Array.isArray(a.ranges) || !a.ranges.length)) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
       checkShape({ title: a.title, event: a.event, labels: a.labels }, 'export');
       const getAsset = (id) => (store.inProject(a.project, id) ? store.getAsset(id) : null);
-      const clips = a.ranges.map((r, i) => {
+      const clips = (a.ranges ?? []).map((r, i) => {
         const field = `ranges[${i}]`;
         let about = null;
         let note = null;
@@ -760,22 +812,66 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         }
         return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], ...split, held: store.holdOf(asset.id, src) };
       });
-      const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
+      let text; let info; let format; let made = null; let sha;
+      if (base) {
+        const media = new Map();
+        const want = (id, field) => {
+          if (typeof id !== 'string' || media.has(id)) return;
+          const asset = getAsset(id);
+          const src = asset && store.assetPaths(id, a.project)[0]?.path;
+          if (!src) return;
+          if (wholly(asset.id)) throw new Refusal({ field, fix: `${asset.id} is held by the owner; it is not exported.` }, 403);
+          media.set(id, { asset, src });
+        };
+        (Array.isArray(a.edits) ? a.edits : []).forEach((e, i) => { if (e?.op === 'insert') want(e.asset, `edits[${i}].asset`); });
+        clips.forEach((c, i) => want(c.asset.id, `ranges[${i}]`));
+        try {
+          made = await withHolds(a.project, a.edits !== undefined
+            ? { op: 'edits', ...job, edits: a.edits, media: [...media] }
+            : { op: 'version', ...job, media: [...media], ranges: clips.map((c) => ({ asset: c.asset.id, in: String(c.in), out: String(c.out), ...(c.audioStart !== undefined ? { audioStart: String(c.audioStart) } : {}), ...(c.audioDuration !== undefined ? { audioDuration: String(c.audioDuration) } : {}) })) });
+        } catch (e) {
+          if (e instanceof Refusal && a.edits !== undefined && e.status !== 503) throw new Refusal([...e.problems, { field: 'base', fix: 'or export without a base: the plain export writes ranges as they are, without the timeline\'s titles and effects.' }], e.status);
+          throw e;
+        }
+        ({ text, sha256: sha } = made);
+        format = `FCPXML ${/<fcpxml\s[^>]*version="([^"]+)"/.exec(text)?.[1] ?? ''}`;
+        const m = made.info;
+        const unlaid = m.unread.map((u) => `${u.count} ${u.what}${u.count === 1 ? '' : 's'}`);
+        info = {
+          base: base.id, base_sha256: base.sha256, edits: m.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], clips: m.laid, duration: m.duration, rate: m.rate, stale: base.stale,
+          ...(unlaid.length ? { not_laid: [`what cut0 cannot play here, black and silent in this preview: ${unlaid.join(', ')}`] } : {}),
+        };
+      } else {
+        ({ text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate }));
+        format = 'FCPXML 1.14';
+        sha = crypto.createHash('sha256').update(text).digest('hex');
+      }
+      const ours = new Map();
+      const isOurs = (id) => { if (!ours.has(id)) ours.set(id, !!getAsset(id)); return ours.get(id); };
+      const ranges = base
+        ? made.info.played.filter((r) => isOurs(r.asset)).map((r) => ({ asset: r.asset, in_s: readTv(r.in).toNumber(), out_s: readTv(r.out).toNumber() }))
+        : clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() }));
+      const secs = (x) => readTv(x).toNumber();
+      const over = base ? {
+        length: secs(made.info.duration), unread: made.info.unread,
+        shots: made.info.shots.map((x) => ({ where: `${x.item} (${x.kind}) at ${round6(secs(x.at))} s`, length_s: secs(x.duration) })),
+      } : {};
+      const turn = () => (base ? new Promise((go) => setImmediate(go)) : null);
+      await turn();
       const most = ctx.budget?.exports;
       if (Number.isInteger(most)) {
         const mine = rulings.madeBy(ctx.lane);
         const splits = (x) => ((x.clips ?? []).some((c) => c.audio) ? JSON.stringify(x.clips.map((c) => c.audio ?? null)) : '');
         const same = mine.find((x) => x.project === a.project && x.info && splits(x.info) === splits(info) && rulings.samePlayed(info, x.info));
         if (same) {
-          throw new Refusal({ field: 'ranges', code: 'same-version', fix: `these ranges make the same version as ${same.id}, which this run made already as "${same.name}". A version needs ranges of its own; if the change cannot be made with ranges alone, say so in your done line instead.` }, 409);
+          throw new Refusal({ field: 'ranges', code: 'same-version', fix: `${base ? 'this export makes' : 'these ranges make'} the same version as ${same.id}, which this run made already as "${same.name}". A version needs ranges of its own; if the change cannot be made with ranges alone, say so in your done line instead.` }, 409);
         }
         if (mine.length >= most) {
           rulings.refused(ctx.lane, 'versions');
           throw new Refusal({ field: 'budget', code: 'versions-made', fix: `${ctx.lane} has made ${mine.length} of the ${most} version${most === 1 ? '' : 's'} the plan the owner agreed to allows. Do not export again: end with your done line. The owner starts a new run for more.` }, 409);
         }
       }
-      const ranges = clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() }));
-      const against = rulings.broken(a.project, info, ctx.lane);
+      const against = rulings.broken(a.project, info, ctx.lane, over);
       if (against.length) {
         const t = rulings.refused(ctx.lane, 'noes', against.map((x) => x.ruling));
         const run = Number.isInteger(ctx.budget?.exports);
@@ -787,34 +883,46 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         })), 409);
       }
       if (a.dry_run === true) {
-        const checked = checks.run(a.project, ranges, { whole: true });
+        await turn();
+        const checked = checks.run(a.project, ranges, { whole: true, ...over });
+        const what = base ? `the owner's timeline (base ${base.id}) with ${plural(made.info.edits, 'edit')}` : `${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps`;
         return {
-          dry_run: true, written: false, name: a.name, format: 'FCPXML 1.14', rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings,
+          dry_run: true, written: false, name: a.name, format, ...(base ? { base: base.id, base_version: base.base_version, edits: made.edits, notes: made.info.notes } : { rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings }),
           ...(checked.checks ? { checks: checked } : {}),
-          line: `Checked "${a.name}": ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. Nothing was written, and a dry run is not an export.${checks.line(checked)}`,
+          line: `Checked "${a.name}": ${what}. Nothing was written, and a dry run is not an export.${checks.line(checked)}`,
         };
       }
       const dir = path.join(exportDir, a.project);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const file = path.join(dir, `${a.name.replace(/\s+/g, '-')}-${Date.now()}.fcpxml`);
       const part = partOf(file);
-      const sha = crypto.createHash('sha256').update(text).digest('hex');
       let ev;
       try {
         await fsp.writeFile(part, text, { mode: 0o600 });
         exportStep('written');
-        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format: 'FCPXML 1.14' } });
+        await turn();
+        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format } });
       } catch (e) {
         await fsp.rm(part, { force: true });
         throw e;
       }
       exportStep('recorded');
       await fsp.rename(part, file);
-      const checked = checks.run(a.project, ranges, { whole: true });
+      await turn();
+      const checked = checks.run(a.project, ranges, { whole: true, ...over });
+      const opens = `The owner opens it from the board (${origin}/#/x/${ev.ref}).`;
+      if (base) {
+        const m = made.info;
+        return {
+          id: ev.ref, name: a.name, format, base: base.id, base_version: base.base_version, edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
+          ...(checked.checks ? { checks: checked } : {}),
+          line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}`,
+        };
+      }
       return {
-        id: ev.ref, name: a.name, format: 'FCPXML 1.14', rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
+        id: ev.ref, name: a.name, format, rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),
-        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. The owner opens it from the board (${origin}/#/x/${ev.ref}).${checks.line(checked)}`,
+        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${checks.line(checked)}`,
       };
     },
 
@@ -973,6 +1081,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
   return {
     tools,
+    bases,
     // Run one tool for a caller. Results pass the output filter; refusals have file paths blanked.
     call(name, ctx, args) {
       const bound = boundOf(ctx);

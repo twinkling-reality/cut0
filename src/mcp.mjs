@@ -8,6 +8,7 @@ import { Refusal } from './refusal.mjs';
 import { VERSION } from './store.mjs';
 import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
+import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 
 export const MODERN = '2026-07-28';
 export const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -210,16 +211,51 @@ export const TOOLS = [
       + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out. '
       + 'A run exports as many versions as the plan the owner agreed to, no more, and each different from the others. '
       + 'A field the tool does not know is refused, not ignored: a range is {"asset", "in", "out"}, with "audioStart" and "audioDuration" for a split edit, and nothing more. '
-      + 'A split edit (J cut or L cut): add "audioStart" (where the sound starts, seconds on the asset) and "audioDuration" (how long it runs) to a {"asset", "in", "out"} range.',
+      + 'A split edit (J cut or L cut): add "audioStart" (where the sound starts, seconds on the asset) and "audioDuration" (how long it runs) to a {"asset", "in", "out"} range. '
+      + 'Over the owner\'s own timeline: base is a timeline the owner gave (an FCPXML file from Final Cut Pro, dropped on the board or saved in the folder cut0 watches; "b3", or true for the project\'s newest). '
+      + 'With base alone, its items, its version and its base_version, and nothing written. With base and ranges, the ranges are a version and cut0 writes the edits that make the timeline play them, each clip keeping its own footage, titles, effects and markers; '
+      + 'with base (its id) and base_version (from the listing) and edits, your own edits of its items: '
+      + '{"item", "start", "duration", "audioStart", "audioDuration"} (a trim; start and audioStart in the item\'s own time, as the listing\'s start), {"op": "delete", "item"}, {"op": "blade", "item", "at"} (at in the item\'s own time), '
+      + '{"op": "insert", "after", "asset", "in", "out", "audioStart", "audioDuration"} (seconds on the asset), {"op": "move", "item", "after"}. Items listed kept: true, and all inside or connected to them, are carried as they are and never edited. '
+      + `Over a base, at most ${MOST_RANGES} ranges or ${MOST_EDITS} edits a call. What cannot be written without loss is refused with why.`,
     inputSchema: {
       type: 'object',
       properties: {
         project: { type: 'string' }, name: { type: 'string' }, title: { type: 'string' }, event: { type: 'string' },
-        ranges: { type: 'array', minItems: 1, items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, audioStart: { type: ['number', 'string'] }, audioDuration: { type: ['number', 'string'] } }, required: ['asset'], additionalProperties: false }] } },
+        ranges: {
+          type: 'array', minItems: 1, maxItems: MOST_RANGES,
+          items: {
+            anyOf: [
+              { type: 'string', description: 'a claim id, an observation id or a range address' },
+              {
+                type: 'object', required: ['asset'], additionalProperties: false,
+                properties: {
+                  asset: { type: 'string' }, in: { type: ['string', 'number'], description: 'seconds on the asset' }, out: { type: ['string', 'number'], description: 'seconds on the asset' },
+                  audioStart: { type: ['string', 'number'], description: 'where the sound starts, seconds on the asset (a split edit)' }, audioDuration: { type: ['string', 'number'], description: 'how long the sound runs, seconds' },
+                },
+              },
+            ],
+          },
+        },
         labels: { type: 'array', items: { type: 'string' } }, rate: { type: 'string', description: 'e.g. "30000/1001" or "25"' },
         dry_run: { type: 'boolean', description: 'true: check everything and write nothing; a dry run is not an export and is not counted' },
+        base: { type: ['string', 'boolean'], description: 'the owner\'s timeline to export over: a base id ("b3"), or true for the project\'s newest (for a listing or ranges)' },
+        base_version: { type: 'string', description: 'with edits: the base_version the listing gave' },
+        edits: {
+          type: 'array', maxItems: MOST_EDITS,
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['trim', 'delete', 'blade', 'insert', 'move'] }, item: { type: 'string' },
+              start: { type: 'string', description: 'a trim: the item\'s own time at its new first frame, as the listing\'s start' }, duration: { type: 'string' },
+              audioStart: { type: ['string', 'number'], description: 'a trim: in the item\'s own time; an insert: seconds on the asset' }, audioDuration: { type: ['string', 'number'] },
+              at: { type: 'string', description: 'a blade: in the item\'s own time' }, as: { type: 'string' }, after: { type: ['string', 'null'] },
+              asset: { type: 'string' }, in: { type: ['string', 'number'], description: 'seconds on the asset' }, out: { type: ['string', 'number'], description: 'seconds on the asset' },
+            },
+          },
+        },
       },
-      required: ['project', 'name', 'ranges'],
+      required: ['project'],
       additionalProperties: false,
     },
   },

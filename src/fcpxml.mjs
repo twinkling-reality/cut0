@@ -96,6 +96,49 @@ export const mediaGrid = (asset) => (asset.type === 'video' ? seconds(asset.rate
 const ownGrid = mediaGrid;
 const floorTo = (t, grid) => onGrid(frameAtOrBefore(t, grid), grid);
 
+// The format and asset resources of the media a timeline plays, each made once, as resource lines
+// in the order they must come (a format before the asset that names it). newId gives each its id.
+// assetFor(c) takes { asset (from the store), src, name } and gives the asset's id, format, own frame
+// grid, start (its timecode start) and whole length (floored to its own grid).
+export function resourceMaker(newId) {
+  const lines = [];
+  const formats = new Map();
+  const assets = new Map();
+  const formatFor = (w, h, r, cs, field) => {
+    const key = `${w}x${h}|${r ?? ''}|${cs ?? ''}|${field ?? ''}`;
+    if (formats.has(key)) return formats.get(key);
+    const id = newId();
+    // Final Cut's own name for a standard progressive format; other formats are described by their attributes alone.
+    const size = FORMAT_SIZE[`${w}x${h}`];
+    const name = size && !field && formatRateName(r) ? `FFVideoFormat${size}${formatRateName(r)}` : undefined;
+    lines.push(`    <format${attrs({ id, name, frameDuration: tv(new Q(1n).div(r)), fieldOrder: field, width: w, height: h, colorSpace: cs })}/>`);
+    formats.set(key, id);
+    return id;
+  };
+  const assetFor = (c) => {
+    if (assets.has(c.asset.id)) return assets.get(c.asset.id);
+    const a = c.asset;
+    const grid = ownGrid(a);
+    const start = a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n);
+    const whole = floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid);
+    const id = newId();
+    // FFmpeg names field order as coded then shown (tb: top coded first, bottom shown first). Final Cut's
+    // fieldOrder is the field shown first, so tt and bt are upper first, bb and tb lower first.
+    const field = ['tt', 'bt'].includes(a.field_order) ? 'upper first' : ['bb', 'tb'].includes(a.field_order) ? 'lower first' : undefined;
+    const fmt = a.type === 'video' ? formatFor(a.width, a.height, grid, colorSpace(a.color), field) : undefined;
+    const sound = a.sound;
+    lines.push(`    <asset${attrs({
+      id, name: c.name ?? path.parse(c.src).name, start: tv(start), duration: tv(whole),
+      hasVideo: a.type === 'video' ? '1' : undefined, format: fmt, videoSources: a.type === 'video' ? '1' : undefined,
+      hasAudio: sound ? '1' : undefined, audioSources: sound ? '1' : undefined, audioChannels: sound?.channels, audioRate: sound?.rate,
+    })}>\n      <media-rep${attrs({ kind: 'original-media', src: pathToFileURL(c.src).href })}/>\n    </asset>`);
+    const out = { id, fmt, grid, start, whole };
+    assets.set(a.id, out);
+    return out;
+  };
+  return { formatFor, assetFor, lines };
+}
+
 // clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note,
 // held (the owner's hold on the asset: true or ranges [[s, e], ...] in its seconds),
 // audioStart, audioDuration (a split edit: where its sound starts, exact seconds on the asset, and
@@ -109,23 +152,8 @@ export function buildFcpxml({ title, event, clips, rate }) {
   if (!seq || !isProjectRate(seq)) throw new Refusal({ field: 'rate', fix: `rate must be one a Final Cut project can have: ${PROJECT_RATES.map((r) => conformName(r)).join(', ')}.` });
   seq = PROJECT_RATES.find((r) => r.eq(seq));
   const warnings = [];
-  const res = [];
-  const formats = new Map();
-  const assets = new Map();
   let nextId = 1;
-  const newId = () => `r${nextId++}`;
-
-  const formatFor = (w, h, r, cs, field) => {
-    const key = `${w}x${h}|${r ?? ''}|${cs ?? ''}|${field ?? ''}`;
-    if (formats.has(key)) return formats.get(key);
-    const id = newId();
-    // Final Cut's own name for a standard progressive format; other formats are described by their attributes alone.
-    const size = FORMAT_SIZE[`${w}x${h}`];
-    const name = size && !field && formatRateName(r) ? `FFVideoFormat${size}${formatRateName(r)}` : undefined;
-    res.push(`    <format${attrs({ id, name, frameDuration: tv(new Q(1n).div(r)), fieldOrder: field, width: w, height: h, colorSpace: cs })}/>`);
-    formats.set(key, id);
-    return id;
-  };
+  const { formatFor, assetFor, lines: res } = resourceMaker(() => `r${nextId++}`);
   // The sequence format first, at the commonest video size.
   const sizes = new Map();
   for (const c of clips) if (c.asset.type === 'video') { const k = `${c.asset.width}x${c.asset.height}`; sizes.set(k, (sizes.get(k) ?? 0) + 1); }
@@ -137,28 +165,6 @@ export function buildFcpxml({ title, event, clips, rate }) {
     const grid = ownGrid(a);
     return { grid, start: a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n), whole: floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid) };
   };
-  const assetFor = (c) => {
-    if (assets.has(c.asset.id)) return assets.get(c.asset.id);
-    const a = c.asset;
-    const { grid, start, whole } = measure(a);
-    const id = newId();
-    // FFmpeg names field order as coded then shown (tb: top coded first, bottom shown first). Final Cut's
-    // fieldOrder is the field shown first, so tt and bt are upper first, bb and tb lower first.
-    const field = ['tt', 'bt'].includes(a.field_order) ? 'upper first' : ['bb', 'tb'].includes(a.field_order) ? 'lower first' : undefined;
-    const fmt = a.type === 'video' ? formatFor(a.width, a.height, grid, colorSpace(a.color), field) : undefined;
-    const sound = a.sound;
-    const line = `    <asset${attrs({
-      id, name: c.name ?? path.parse(c.src).name, start: tv(start), duration: tv(whole),
-      hasVideo: a.type === 'video' ? '1' : undefined, format: fmt, videoSources: a.type === 'video' ? '1' : undefined,
-      hasAudio: sound ? '1' : undefined, audioSources: sound ? '1' : undefined, audioChannels: sound?.channels, audioRate: sound?.rate,
-    })}>\n      <media-rep${attrs({ kind: 'original-media', src: pathToFileURL(c.src).href })}/>\n    </asset>`;
-    // Format lines must come before the asset that names them, which formatFor() above already did.
-    res.push(line);
-    const out = { id, fmt, grid, start, whole };
-    assets.set(a.id, out);
-    return out;
-  };
-
   const spine = [];
   const laid = [];
   let at = 0n;
