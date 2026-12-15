@@ -257,6 +257,36 @@ test('steps and guide steps say why and how to check; actions are evidence, once
   s.close();
 });
 
+test('a technique the owner did unaided in another guide starts at a hint, until they get stuck on it', () => {
+  const s = fresh('skills');
+  s.putConcept({ ...DAEMON }, { id: 'jump-cut', prefLabel: 'Jump cut', definition: 'Two moments of the same shot meet.' });
+  const sg = (label, technique) => ({ label, steps: [{ do: `Do ${label}`, why: 'w', check: 'c', ...(technique ? { technique } : {}) }] });
+  const first = s.addGuide(lane, 'demo', { title: 'One', goal: 'g', why: 'w', subgoals: [sg('cut', 'jump-cut')] }).id;
+  const fresh2 = { title: 'Two', goal: 'g', why: 'w', subgoals: [sg('trim'), sg('cut', 'jump-cut')] };
+  assert.deepEqual(s.getGuide(s.addGuide(lane, 'demo', fresh2).id).subgoals.map((x) => x.steps[0].fade), ['full', 'full'], 'nothing done unaided yet');
+  s.addPractice(OWNER, 'demo', { guide: first, step: 1, state: 'done' });
+  const g2 = s.addGuide(lane, 'demo', fresh2).id;
+  assert.deepEqual(s.getGuide(g2).subgoals.map((x) => x.steps[0].fade), ['full', 'full'], 'done with help is not unaided');
+  s.addPractice(OWNER, 'demo', { guide: first, step: 1, state: 'done-unaided' });
+  assert.deepEqual(s.getGuide(g2).subgoals.map((x) => x.steps[0].fade), ['full', 'hint'], 'done unaided elsewhere: a hint here');
+  assert.deepEqual(s.getGuide(first).subgoals.map((x) => x.steps[0].fade), ['hint'], 'in its own guide the practice counts once');
+  s.addPractice(OWNER, 'demo', { guide: g2, step: 2, state: 'stuck' });
+  assert.deepEqual(s.getGuide(g2).subgoals.map((x) => x.steps[0].fade), ['full', 'full'], 'stuck here puts the full help back');
+  s.close();
+});
+
+test('a read of guides works out the owner\'s skills once', () => {
+  const s = fresh('skills-once');
+  const sg = { label: 'cut', steps: [{ do: 'Cut', why: 'w', check: 'c' }] };
+  for (let i = 0; i < 5; i++) s.addGuide(lane, 'demo', { title: `G${i}`, goal: 'g', why: 'w', subgoals: [sg], source_runs: [{ run: 'r1', from: 'x0', to: `x${i + 1}` }] });
+  const skills = s.skills;
+  let calls = 0;
+  s.skills = () => { calls++; return skills(); };
+  assert.equal(s.listGuides({ project: 'demo' }).length, 5);
+  assert.equal(calls, 1);
+  s.close();
+});
+
 test('story views rebuild from the log; an older database gets this version\'s triggers', () => {
   const s = fresh('rebuild');
   const d = s.addDecision(lane, 'demo', decision()).id;

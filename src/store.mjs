@@ -1369,6 +1369,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
+    skills: () => store.skills(),
   }));
   return store;
 }

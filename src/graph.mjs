@@ -843,17 +843,18 @@ export function graphStore(ctx) {
     return { id: row.id, time: row.time, project: row.project, author: row.author, by: row.actor_type === 'owner' ? 'owner' : 'agent', from: row.from_uri, to: row.concept, relation: row.relation, class: row.class, ...JSON.parse(row.data) };
   }
   function stepOut(row) { return row && { id: row.id, uri: `cut0://step/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, ...JSON.parse(row.data) }; }
-  function guideOut(row) {
+  function guideOut(row, skills = ctx.skills?.() ?? []) {
     if (!row) return null;
     const g = JSON.parse(row.data);
     const practice = all('SELECT * FROM practice WHERE guide = ? ORDER BY event', row.id).map((r) => ({ event: r.event, time: r.time, voice: r.author, ...JSON.parse(r.data) }));
-    return { id: row.id, uri: `cut0://guide/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, superseded_by: row.superseded_by, ...g, subgoals: fadeOf(g, practice), practice };
+    return { id: row.id, uri: `cut0://guide/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, superseded_by: row.superseded_by, ...g, subgoals: fadeOf(g, practice, row.id, skills), practice };
   }
   // Backward fading: help on a step goes from full to hint to label to goal as the owner does that
   // technique unaided; a "stuck" puts it back to full. The last subgoal fades first, so no subgoal
   // shows less help than any of the owner's steps after it. Steps the agent does are not practised
-  // by the owner, so they hold back no earlier subgoal.
-  function fadeOf(g, practice) {
+  function fadeOf(g, practice, id, skills) {
+    const elsewhere = new Set(skills.filter((k) => k.unaided.some((u) => u.guide !== id)).map((k) => k.concept));
+    const stuck = new Set();
     const history = new Map();
     const keyOf = (s) => s.technique ?? `step:${s.n}`;
     const byN = new Map(g.subgoals.flatMap((sg) => sg.steps.map((s) => [s.n, s])));
@@ -863,8 +864,10 @@ export function graphStore(ctx) {
       const k = keyOf(s);
       const h = history.get(k) ?? 0;
       history.set(k, p.state === 'done-unaided' ? h + 1 : p.state === 'stuck' ? 0 : h);
+      if (p.state === 'stuck') stuck.add(k);
     }
-    const levels = g.subgoals.map((sg) => sg.steps.map((s) => Math.min(FADES.length - 1, history.get(keyOf(s)) ?? 0)));
+    const floor = (s) => (elsewhere.has(s.technique) && !stuck.has(keyOf(s)) ? 1 : 0);
+    const levels = g.subgoals.map((sg) => sg.steps.map((s) => Math.min(FADES.length - 1, Math.max(floor(s), history.get(keyOf(s)) ?? 0))));
     let cap = FADES.length - 1;
     for (let i = levels.length - 1; i >= 0; i--) {
       levels[i] = levels[i].map((l) => Math.min(l, cap));
@@ -1100,7 +1103,8 @@ export function graphStore(ctx) {
     },
     getGuide: (id) => guideOut(get('SELECT * FROM guides WHERE id = ?', id)),
     listGuides({ project, live = true } = {}) {
-      return all(`SELECT * FROM guides WHERE project = ? ${live ? 'AND superseded_by IS NULL' : ''} ORDER BY event`, project).map(guideOut);
+      const skills = ctx.skills?.() ?? [];
+      return all(`SELECT * FROM guides WHERE project = ? ${live ? 'AND superseded_by IS NULL' : ''} ORDER BY event`, project).map((r) => guideOut(r, skills));
     },
     // The words agents can borrow to phrase a search in the owner's terms: feeling words, topic
     // names, and the glossary's names and aliases. No record text.
