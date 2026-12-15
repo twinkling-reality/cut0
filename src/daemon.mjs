@@ -405,7 +405,7 @@ export async function startDaemon(opts = {}) {
           for (const ev of body.events) {
             if (ev.kind === 'hold' && ev.payload?.asset) remakeFor(ev.payload.asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...runner.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...(await runner.written(written)) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;

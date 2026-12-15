@@ -858,29 +858,33 @@ export function createRunner({
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
   }
 
-  // The owner's pick of two versions; its reason comes back only now.
-  function applyPick(p, ev) {
+  const picking = new Set();
+  async function applyPick(p, ev) {
     const id = p.run;
     const start = q.start.get(id);
     const s = stateOf(id);
-    if (s.end?.status !== 'choose' || s.pick) throw new Refusal({ field: 'run', fix: `${id} has no versions waiting for a pick.` }, 409);
+    if (s.end?.status !== 'choose' || s.pick || picking.has(id)) throw new Refusal({ field: 'run', fix: `${id} has no versions waiting for a pick.` }, 409);
     const o = s.end.options.find((x) => x.version === p.version);
     if (!o) throw new Refusal({ field: 'version', fix: `${p.version} is not one of ${id}'s versions.` });
     const why = argsOf(q.newest.get(id, 'run_answer')).reply?.options?.find((x) => x.key === o.key)?.why ?? null;
-    const line = note(runOf(start), 'run_pick', { run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, version: o.version, key: o.key, label: o.label, why }, { key: `${id}:pick`, cls: 'P' });
-    return { run: id, version: o.version, label: o.label, why, line };
+    picking.add(id);
+    try {
+      const guide = await guideOf(runOf(start), o.version, [...new Set([...(s.end.exports ?? []), ...s.end.options.map((x) => x.version)])]);
+      const line = note(runOf(start), 'run_pick', { run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, version: o.version, ...guide, key: o.key, label: o.label, why }, { key: `${id}:pick`, cls: 'P' });
+      return { run: id, version: o.version, ...guide, label: o.label, why, line };
+    } finally { picking.delete(id); }
   }
 
   // The run decisions among owner events just written, carried out in order. A decision that can
   // no longer be carried out (the run moved on) is answered with its refusal; the event stays.
-  function applied(written) {
+  async function applied(written) {
     const out = [];
     for (const w of written ?? []) {
       const row = q.event.get(w.id);
       if (row?.kind !== 'run_decision') continue;
       const p = json(row.payload);
       const ev = { id: row.id, signed: p.owner?.proof?.type ?? null };
-      try { out.push(p.action === 'go' ? applyGo(p, ev) : applyPick(p, ev)); } catch (e) {
+      try { out.push(p.action === 'go' ? applyGo(p, ev) : await applyPick(p, ev)); } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         out.push({ run: p.run, refused: e.problems, status: e.status, line: e.problems?.[0]?.fix ?? 'refused' });
       }
@@ -890,7 +894,7 @@ export function createRunner({
 
   // run/go and run/pick as single routes: the event is written with the session, which the store
   // refuses once a passkey is enrolled. Then begin and finish, signed with the passkey, are the way.
-  function decide(op, body, request) {
+  async function decide(op, body, request) {
     const begun = store.ownerBegin([{ ...(body && typeof body === 'object' ? body : {}), op }], request);
     let written;
     try { written = store.ownerFinish({ challenge: begun.challenge, events: begun.events }, { type: 'session' }); } catch (e) {
@@ -899,7 +903,7 @@ export function createRunner({
       }
       throw e;
     }
-    const [out] = applied(written);
+    const [out] = await applied(written);
     if (out?.refused) throw new Refusal(out.refused, out.status ?? 409);
     return out;
   }
@@ -1039,12 +1043,12 @@ export function createRunner({
     // limits: the time limit of each phase in seconds (ask, plan, agent), read when a phase starts.
     start, stop, go, pick, view, live, limits: limitsS,
     // After POST /api/owner/finish: the run decisions among the events written, carried out.
-    written(list) { const runs = applied(list); return runs.length ? { runs } : {}; },
+    async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
     // The owner's routes under /api/owner/: run, run/go, run/pick and run/stop. Undefined for any other.
     async owner(what, body, request) {
       if (what === 'run') return { status: 202, body: start(body) };
-      if (what === 'run/go') return { status: 202, body: go(body ?? {}, request) };
-      if (what === 'run/pick') return { status: 200, body: pick(body ?? {}, request) };
+      if (what === 'run/go') return { status: 202, body: await go(body ?? {}, request) };
+      if (what === 'run/pick') return { status: 200, body: await pick(body ?? {}, request) };
       if (what === 'run/stop') return { status: 200, body: await stop(body) };
       return undefined;
     },

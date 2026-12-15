@@ -283,7 +283,13 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
   assert.deepEqual([after.status, after.needs, after.version, after.reply.why], ['done', null, b.version, 'both keep the beat.']);
   assert.match(JSON.stringify((await boardGet(d, `/api/board/activity/${answered.id}`)).json.args), /leads the picture/, 'the log shows it all once picked');
   assert.deepEqual(after.reply.options.map((o) => [o.key, o.picked ?? false, o.why ?? null]), [['A', false, null], ['B', true, 'the cut lands on the change in tone.']]);
-  assert.equal(after.steps.at(-1).line, `The owner picked ${b.version} ("hard cut")`);
+  // The picked version gets its guide, from the same base as a done run's: not the other option.
+  assert.match(r.json.guide, /^g\d+$/);
+  assert.equal(after.steps.at(-1).line, `The owner picked ${b.version} ("hard cut"); how to make it in Final Cut Pro: guide ${r.json.guide}`);
+  const [made] = d.store.getGuide(r.json.guide).source_runs;
+  assert.deepEqual([made.run, made.to], [run, b.version]);
+  assert.notEqual(made.from, a.version);
+  assert.equal(d.store.listGuides({ project: 'demo' }).filter((x) => x.source_runs.some((y) => y.to === a.version)).length, 0, 'no guide for the version not picked');
   assert.ok(after.work.reasons.some((x) => x.kind === 'why' && x.version === b.version));
   assert.ok(!JSON.stringify(after.work.reasons).includes('leads the picture'), 'the reason not picked stays behind');
 });

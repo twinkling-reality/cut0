@@ -75,7 +75,11 @@ A run that ends with a new version also gets a guide: the steps to make that ver
 Final Cut Pro, from the newest version before the run (or from an empty project), in its commands
 and inspector controls with their guide pages. The end's line names it, as in "Finished with a new
 version x5 after 7 steps; how to make it in Final Cut Pro: guide g3", and its arguments carry it
-as `guide`. A version whose file changed since cut0 wrote it gets no guide. See
+as `guide`. A run that ends with versions to choose from gets the guide of the version the owner
+picks, from the same base, and the pick's line names it the same way. The steps are worked out on
+a thread of their own, so the daemon goes on answering meanwhile. A version whose file changed
+since cut0 wrote it, or whose steps take longer than 10 s to work out, gets no guide: the line says
+that cut0 could not make it, and its arguments carry `guides_not_made`. See
 [Final Cut Pro](../explanation/final-cut-pro.md#show-me-how).
 
 ## What leaves the Mac

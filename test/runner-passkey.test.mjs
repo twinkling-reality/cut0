@@ -116,5 +116,7 @@ test('the pick of two versions needs the passkey too, and gives the reason once 
   assert.deepEqual([r.json.runs[0].version, r.json.runs[0].why], [b, 'it lands on the change.']);
   const after = await view(run);
   assert.deepEqual([after.status, after.version, after.steps.at(-1).args.signed], ['done', b, 'passkey']);
+  assert.match(r.json.runs[0].guide, /^g\d+$/, 'a signed pick makes the guide too');
+  assert.equal(after.steps.at(-1).args.guide, r.json.runs[0].guide);
   assert.equal(decision(r.json.id).action, 'pick');
 });

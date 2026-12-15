@@ -177,7 +177,7 @@ const RUN = {
   },
   run_plan: (a) => `Planned the change in ${plural(count(a.plan), 'line')}, for the owner to agree to`,
   run_go: (a) => (a.changed === true ? 'The owner changed the plan and started the change' : 'The owner agreed to the plan'),
-  run_pick: (a) => `The owner picked ${word(a.version) || 'a version'}${a.label ? ` (${quote(a.label)})` : ''}`,
+  run_pick: (a) => `The owner picked ${word(a.version) || 'a version'}${a.label ? ` (${quote(a.label)})` : ''}${guideWords(a)}`,
   run_intent: (a) => `Stated its intent${wordsIn(a.intent) ? ` (${plural(wordsIn(a.intent), 'word')})` : ''}`,
   run_capped: (a) => `Kept the first ${plural(Number.isInteger(a.kept) ? a.kept : 0, 'step')} of this phase; the rest are only counted`,
   run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'} in ${plural(wordsIn(a.answer), 'word')}${rangeWords(a.clip) ? ` with a clip of ${rangeWords(a.clip)}` : ''}`,
