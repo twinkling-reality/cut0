@@ -11,7 +11,7 @@ is enrolled).
 
 | Level | What it shows |
 | --- | --- |
-| The film | The selected scene playing with sound, with its film time and a ruler of the scenes inside it. Beside it: the scene's name, the agents working on it (what each is doing, each call as one plain line, and what a call read and changed), changes agents propose, and the notes. Under it, the film: section names, a tile per scene (its first frame and its name, its width by its length), and one lane per thread, its name at the left and a line over where it plays. |
+| The film | The selected scene playing with sound, with its film time and a ruler of the scenes inside it. Beside it: the scene's name, the agents working on it (what each is doing, each call as one plain line, and what a call read and changed), changes agents propose, and the notes. Under it, the film: section names, a tile per scene (its first frame and its name, its width by its length), and one lane per thread: a line where it plays, its name over the start of each stretch. |
 | A scene opened in place | Its versions, 2 to 4 side by side on one clock; only the version heard has sound. Under each: who made it, its length, and Choose. A small graph shows the versions, each joined to the one it came from; a mark shows that version side by side. Past eight, the graph keeps the one playing and the newest, and Show All draws the rest. The notes and the agents working on the scene sit under the versions. In the film below, the opened scene takes 40% of the width and its scenes are named. |
 
 Selecting a thread shows its purpose, what it does in each scene it spans, the agents working on it

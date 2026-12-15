@@ -122,8 +122,10 @@ details.call > .link, details.call > p { display: block; margin: 4px 0 0; }
 .moment:first-child { border-left: 0; }
 .threads { margin-top: var(--space); }
 .lane { position: relative; }
-.lane .line { position: absolute; top: 50%; height: 1px; background: var(--ink-2); }
-.lane .label { position: sticky; left: 0; top: 0; height: 100%; display: inline-flex; align-items: center; gap: var(--label); padding: 0 6px 0 4px; border-radius: 4px; font-size: 11px; line-height: 14px; color: var(--ink-2); background: var(--page); }
+
+.lane .label { position: absolute; top: 0; height: 16px; display: flex; align-items: center; gap: var(--label); padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; }
+.lane .label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lane .line { position: absolute; top: 20px; height: 1px; background: var(--ink-2); }
 .lane.selected .label { background: var(--select); color: var(--ink); }
 
 @media (prefers-reduced-motion: reduce) {

@@ -4,7 +4,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 const MARGIN = 20;
 const BESIDE = 12;
 const TILE = { film: 80, scene: 28 };
-const LANE = { film: 28, scene: 20 };
+const LANE = { film: 28, scene: 24 };
 const LABELS = 16;
 const CLOCK = 36;
 const SAID = 24;
@@ -237,8 +237,11 @@ function strip(st, on, inner) {
           class: `lane${selected ? ' selected' : ''}`, role: 'option', 'aria-selected': String(selected), 'data-key': `lane:${l.id}`, 'data-id': l.id,
           tabindex: selected || (st.sel.kind !== 'thread' && i === 0) ? 0 : -1, style: { height: `${LANE[level]}px` }, onclick: () => on.selectThread(l.id),
         },
-        ...l.segments.map((g) => h('div', { class: 'line', style: { left: `${g.x0}px`, width: `${Math.max(1, g.x1 - g.x0)}px` } })),
-        h('div', { class: 'label' }, ...t.working.map((w) => mark(w, busy.has(w.lane))), h('span', { text: l.name })));
+        ...(l.segments.length ? l.segments : [{ x0: 0, x1: null }]).flatMap((g, k) => [
+          h('div', { class: 'label', style: { left: `${g.x0}px`, maxWidth: g.x1 == null ? null : `${Math.max(1, g.x1 - g.x0)}px` } },
+            ...(k === 0 ? t.working.map((w) => mark(w, busy.has(w.lane))) : []), h('span', { text: l.name })),
+          g.x1 == null ? null : h('div', { class: 'line', style: { left: `${g.x0}px`, width: `${Math.max(1, g.x1 - g.x0)}px` } }),
+        ]));
       }))));
 }
 
