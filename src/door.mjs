@@ -55,6 +55,13 @@ const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', li
 // two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
 const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));
 const NAME_SHAPE = new RegExp(`\\.(?:${MEDIA_EXTS.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
+// A word (a run of characters no file name is cut at), and the part of one up to its last media
+// extension. Both run in time linear in the text: a word is matched once, and the name in it is
+// looked for from the word's start only.
+const WORD_ALL = /[^\s"'<>()[\]{},;:/\\]+/g;
+const NAME_HEAD = new RegExp(`^[^]*\\.(?:${MEDIA_EXTS.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
+// Scrubbed text is cut to this many characters first: a refusal or an error never needs more.
+const SCRUB_MAX = 4096;
 const PATH_SHAPE = /(?<![\p{L}\p{N}_:/.~\\])(?:~|\.{1,2})?\/[^\s/]+\//u;
 const HOME_SHAPE = /(?<![\p{L}\p{N}_:/.])~\/[^\s/]/u;
 const DRIVE_SHAPE = /(?<![\p{L}\p{N}_])[A-Za-z]:\\/u;
@@ -146,11 +153,18 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     log(`output filter blanked ${count.n} field${count.n === 1 ? '' : 's'} that carried a file path or name`);
     return out;
   }
-  // The same for refusal text: file paths and names are blanked.
+  // Text with every file path and name blanked: those cut0 knows, any absolute local path, and any
+  // word that ends in a media file's extension.
+  const scrub = (text) => {
+    const t = String(text);
+    const cut = t.length > SCRUB_MAX ? `${t.slice(0, SCRUB_MAX)} (cut short)` : t;
+    return nValues().reduce((s, v) => s.split(v).join('<file>'), cut).replace(LOCAL_PATH_ALL, '$1<path>')
+      .replace(WORD_ALL, (w) => w.replace(NAME_HEAD, '<file>'));
+  };
+  // The same for refusal text.
   function redact(e) {
     if (!(e instanceof Refusal)) return e;
-    const vals = nValues();
-    e.problems = e.problems.map((p) => ({ ...p, fix: vals.reduce((s, v) => s.split(v).join('<file>'), p.fix) }));
+    e.problems = e.problems.map((p) => ({ ...p, fix: scrub(p.fix) }));
     return e;
   }
 
@@ -373,13 +387,14 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         const field = `media[${i}].path`;
         const nowhere = () => new Refusal({ field, fix: 'give the absolute path of a video, still or sound file inside a folder cut0 serves: an ingested folder, or a folder the owner named with --footage when starting cut0.' });
         let real;
+        let sampled;
         try {
           real = await fsp.realpath(m.path);
           if (!inside(real, roots) || !mediaType(real) || !(await fsp.stat(real)).isFile()) throw nowhere();
+          sampled = await contentId(real);
         } catch { throw nowhere(); }
-        const sampled = await contentId(real).catch(() => { throw nowhere(); });
         const { id } = await resolveAsset(store, real, sampled.id);
-        const info = await inspect(real, field, { id });
+        const info = await inspect(real, field, { id }).catch(() => { throw nowhere(); });
         if (m.hold) store.hold(env(ctx), { asset: id, path: real, hold: checkHold(m.hold, `media[${i}].hold`), project: p.project });
         const served = real;
         const hold = store.holdOf(id, real);
@@ -683,7 +698,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t])),
     guard,
     // Error text with every file path and name blanked, for replies to unexpected failures.
-    scrub: (text) => nValues().reduce((s, v) => s.split(v).join('<file>'), String(text)).replace(LOCAL_PATH_ALL, '$1<path>'),
+    scrub,
     nValues,
     // Lane tokens: only a caller with the tokens scope mints or revokes them.
     mint(ctx, a = {}) { return track(ctx, 'token_mint', a, () => mintToken(ctx, a)); },

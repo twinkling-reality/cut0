@@ -691,6 +691,25 @@ test('refusals say what to fix', async () => {
   assert.equal((await tool(d, await mint(d, 'nobody', ['post']), 'preview', { project: 'film', recipe: 'range', of: { asset: ids['red.mov'], in: 0, out: 1 } })).status, 403, 'needs read');
 });
 
+test('a refusal echoes only the start of what an agent sent: a long branch, decision, export, asset, run, step or option name', async () => {
+  const long = `b${'1'.repeat(64 * 1024)}`;
+  const asks = [
+    { recipe: 'range', of: { branch: long } },
+    { recipe: 'range', of: { decision: long, option: 'A' } },
+    { recipe: 'range', of: { export: long, in: 0, out: 1 } },
+    { recipe: 'range', of: { asset: long, in: 0, out: 1 } },
+    { recipe: 'range', of: { asset: SEQ, in: 0, out: 8, run: long } },
+    { recipe: 'change', step: long },
+    { recipe: 'grid', cells: [{ branch: long }, { branch: long }] },
+    { recipe: 'range', of: { asset: ids['red.mov'], in: 0, out: 1 }, [long]: 1 },
+  ];
+  for (const a of asks) {
+    const r = await agentPreview({ project: 'film', ...a });
+    assert.ok(r.status >= 400 && r.status < 500, r.text.slice(0, 200));
+    assert.ok(r.text.length < 1000, `${JSON.stringify(a).slice(0, 60)}: ${r.text.length} characters`);
+  }
+});
+
 test('each file stays under the size cap, and past the cache cap the least recently watched go first', async () => {
   const small = createPreviews({ store: d.store, dataDir: tmpDir('previews-cap'), secret: () => 'x', roots: () => [path.join(dir, 'footage'), d.ingest.dirs.proxies], capBytes: 20000, loadLimit: 1000 });
   const one = small.request({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: 0, out: 4 } });

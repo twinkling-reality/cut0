@@ -45,6 +45,8 @@ const MIB = 1024 * 1024;
 // Every preview that shows the same is one file, so the file names none of them.
 const COMMENT = 'cut0 preview: a small copy for the owner\'s board, which lists what it does not show';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+// What an agent sent, as a refusal says it back: quoted, and only its start.
+const said = (v, n = 40) => JSON.stringify(String(v).slice(0, n));
 const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), {"export", "in", "out"}, {"branch", "in", "out"} (a branch\'s ranges in order) or {"decision", "option", "in", "out"} (the option\'s branch, or its media in order).';
 
 // The tool as MCP lists it.
@@ -221,11 +223,11 @@ export function createPreviews({
     if (o.branch !== undefined) {
       if (o.decision !== undefined || o.option !== undefined) throw new Refusal({ field, fix: `give ${field} a branch, or decision and option, not both.` });
       const b = typeof o.branch === 'string' && /^b\d+$/.test(o.branch) ? store.getBranch(o.branch) : null;
-      if (!b || b.project !== project) throw new Refusal({ field: `${field}.branch`, fix: `${JSON.stringify(o.branch)} is not a branch of project ${project}: find them with find {"type": "branch"}.` }, 404);
+      if (!b || b.project !== project) throw new Refusal({ field: `${field}.branch`, fix: `${said(o.branch)} is not a branch of project ${project}: find them with find {"type": "branch"}.` }, 404);
       return { kind: 'branch', branch: b.id, ...readsOf(project, b.ranges) };
     }
     const dec = typeof o.decision === 'string' && /^d\d+$/.test(o.decision) ? store.getDecision(o.decision) : null;
-    if (!dec || dec.project !== project) throw new Refusal({ field: `${field}.decision`, fix: `${JSON.stringify(o.decision)} is not a decision of project ${project}: find them with find {"type": "decision"}.` }, 404);
+    if (!dec || dec.project !== project) throw new Refusal({ field: `${field}.decision`, fix: `${said(o.decision)} is not a decision of project ${project}: find them with find {"type": "decision"}.` }, 404);
     const opt = dec.options.find((x) => x.id === o.option);
     if (!opt) throw new Refusal({ field: `${field}.option`, fix: `option is one of ${dec.options.map((x) => x.id).join(', ')}, the options of ${dec.id}.` });
     if (opt.branch) return { kind: 'branch', branch: opt.branch, ...readsOf(project, store.getBranch(opt.branch)?.ranges) };
@@ -250,18 +252,18 @@ export function createPreviews({
       if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: Math.min(max, version.length.toNumber()) };
     } else if (o.export !== undefined) {
       const x = typeof o.export === 'string' && /^x\d+$/.test(o.export) ? store.getExport(o.export) : null;
-      if (!x || x.project !== project) throw new Refusal({ field: `${field}.export`, fix: `${JSON.stringify(o.export)} is not an export of project ${project}.` }, 404);
+      if (!x || x.project !== project) throw new Refusal({ field: `${field}.export`, fix: `${said(o.export)} is not an export of project ${project}.` }, 404);
       side = { kind: 'export', export: x.id };
       version = versionOf(project, side);
       if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: Math.min(max, version.length.toNumber()) };
     } else {
       const a = typeof o.asset === 'string' && ASSET_ID.test(o.asset) && store.inProject(project, o.asset) ? store.getAsset(o.asset) : null;
-      if (!a) throw new Refusal({ field: `${field}.asset`, fix: `asset ${JSON.stringify(o.asset)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
+      if (!a) throw new Refusal({ field: `${field}.asset`, fix: `asset ${said(o.asset)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
       if (a.type === 'image') throw new Refusal({ field: `${field}.asset`, fix: `${a.id} is a still: it has no range. Show it as part of a sequence or an export.` });
       if (a.type === 'sequence') {
         const runs = runsOf(project, a.id);
         if (!runs.length) throw new Refusal({ field: `${field}.asset`, fix: `no read of a Final Cut library places sequence ${a.id} yet.` }, 404);
-        if (o.run !== undefined && !runs.includes(o.run)) throw new Refusal({ field: `${field}.run`, fix: `run ${JSON.stringify(o.run)} is not a read of sequence ${a.id}; its reads are ${runs.join(', ')}.` });
+        if (o.run !== undefined && !runs.includes(o.run)) throw new Refusal({ field: `${field}.run`, fix: `run ${said(o.run)} is not a read of sequence ${a.id}; its reads are ${runs.join(', ')}.` });
         side = { kind: 'sequence', asset: a.id, run: o.run ?? runs[runs.length - 1] };
       } else {
         if (o.run !== undefined) throw new Refusal({ field: `${field}.run`, fix: 'run applies to a sequence only.' });
@@ -277,7 +279,7 @@ export function createPreviews({
   // The two sides of a change from an observed step: the read before the step's run, and its run.
   function stepSides(project, stepId, around = {}) {
     const s = typeof stepId === 'string' && /^s\d+$/.test(stepId) ? store.getStep(stepId) : null;
-    if (!s || s.project !== project) throw new Refusal({ field: 'step', fix: `${JSON.stringify(stepId)} is not a step of project ${project}.` }, 404);
+    if (!s || s.project !== project) throw new Refusal({ field: 'step', fix: `${said(stepId)} is not a step of project ${project}.` }, 404);
     const sequence = s.about?.asset;
     const after = s.observed?.run;
     const item = s.detail?.id;
@@ -298,7 +300,7 @@ export function createPreviews({
     const project = a.project;
     if (!RECIPES.includes(a.recipe)) throw new Refusal({ field: 'recipe', fix: `recipe is one of ${RECIPES.join(', ')}.` });
     const extra = Object.keys(a).filter((k) => !['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'cells', 'sound', 'loop', 'fade', 'labels', 'id'].includes(k));
-    if (extra.length) throw new Refusal({ field: extra[0], fix: `${extra[0]} is not an option of preview.` });
+    if (extra.length) throw new Refusal({ field: extra[0].slice(0, 40), fix: `${extra[0].slice(0, 40)} is not an option of preview.` });
     for (const k of ['loop', 'fade']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
     const loop = a.loop === true;
     // Options only when set, so a request without them keeps its id.
@@ -613,7 +615,7 @@ export function createPreviews({
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'arguments', fix: 'preview takes an object.' });
     if (a.id !== undefined) {
       const rec = PREVIEW_ID.test(String(a.id)) ? load(a.id) : null;
-      if (!rec || (a.project !== undefined && rec.spec.project !== a.project)) throw new Refusal({ field: 'id', fix: `no preview ${JSON.stringify(a.id)}${a.project ? ` in project ${a.project}` : ''}.` }, 404);
+      if (!rec || (a.project !== undefined && rec.spec.project !== a.project)) throw new Refusal({ field: 'id', fix: `no preview ${said(a.id)}${a.project ? ` in project ${said(a.project, 64)}` : ''}.` }, 404);
       return view(statusOf(rec), { owner });
     }
     const spec = specOf(a);

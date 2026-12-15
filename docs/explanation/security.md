@@ -85,8 +85,10 @@ release by asset clears every hold on that file.
 ## Served files
 
 Posts read only inside the folders cut0 serves: ingested folders and folders named with
-`--footage`. A path outside them, a missing file, a folder and a file that is not media all get the
-same answer. Media is served only after the opened file is checked to be inside those folders.
+`--footage`. A path outside them, a missing file, a folder, a file that is not media and a file
+ffprobe cannot read all get the same answer, which names no file. Media is served only after the
+opened file is checked to be inside those folders. Every refusal and error an agent gets has
+absolute local paths and media file names blanked.
 
 ## The network
 

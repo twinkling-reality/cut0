@@ -2,18 +2,24 @@
 // refusals that name no file, and calls that never grow the activity log without bound.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startTestDaemon, request, bearer, tool } from './helpers.mjs';
+import crypto from 'node:crypto';
+import { tmpDir, startTestDaemon, request, bearer, tool } from './helpers.mjs';
 import { handleMcp } from '../src/mcp.mjs';
 import { LANES_LIVE, MINTS_PER_HOUR } from '../src/door.mjs';
 import { DAEMON } from '../src/store.mjs';
 
 let d;
+let footage;
 const mintAs = (token, body) => request(`${d.api}/api/tokens`, { method: 'POST', body, headers: bearer(token) });
 
 before(async () => {
-  d = await startTestDaemon('limits');
+  const dir = tmpDir('limits');
+  footage = path.join(dir, 'footage');
+  fs.mkdirSync(path.join(footage, 'private'), { recursive: true });
+  d = await startTestDaemon('limits', { dataDir: path.join(dir, 'data'), footage: [footage] });
 });
 after(async () => { await d?.stop(); });
 
@@ -155,4 +161,34 @@ test('a minted budget is at most the minter\'s own, a lane other than the lead h
   assert.equal((await mintAs(d.leadToken, { lane: 'lead-sound', scopes: ['read'] })).status, 201, 'a name that starts with lead is a name');
   assert.throws(() => d.store.joinRole({ role: 'Lead', lane: 'claude-code:abcd1234', source: 'claude-code' }), (e) => e.status === 403);
   assert.throws(() => d.store.joinRole({ role: '\u0399ead', lane: 'claude-code:abcd1234', source: 'claude-code' }), (e) => e.status === 403);
+});
+
+test('a board_post refusal is one answer for every file it cannot use, and names none', async () => {
+  // Inside the served folder: a file that is no media, reached by a link and through a linked folder.
+  fs.writeFileSync(path.join(footage, 'private', 'Jane Doe medical.mp4'), crypto.randomBytes(4096));
+  fs.symlinkSync(path.join(footage, 'private', 'Jane Doe medical.mp4'), path.join(footage, 'clip.mp4'));
+  fs.symlinkSync(path.join(footage, 'private'), path.join(footage, 'shared'));
+  const lane = (await mintAs(d.leadToken, { lane: 'poster', scopes: ['post'] })).json.token;
+  const made = { how: 'script', basis: 'judged', rough: true, silent: true, unseen: 'no sound' };
+  const answers = [];
+  for (const p of ['clip.mp4', path.join('shared', 'Jane Doe medical.mp4'), 'nothing-here.mp4']) {
+    const r = await tool(d, lane, 'board_post', { project: 'demo', kind: 'preview', title: 'look', made, media: [{ path: path.join(footage, p) }] });
+    answers.push(`${r.status} ${r.text}`);
+  }
+  assert.equal(new Set(answers).size, 1, answers.join('\n'));
+  assert.ok(!/Jane|medical/.test(answers[0]), answers[0]);
+  // Any refusal or error text: no absolute path, no media file name.
+  const said = d.door.scrub(`cannot read ${path.join(os.homedir(), 'Movies', 'x.mov')} or Doe_medical.mp4, or cut0://projects`);
+  assert.equal(said, 'cannot read <path> or <file>, or cut0://projects');
+});
+
+test('text an agent sends is blanked and echoed in time linear in its length: a long id of dots', { timeout: 60000 }, async () => {
+  // Quadratic patterns took seconds on 64 thousand characters, so minutes here; linear ones take milliseconds.
+  const long = 'a.'.repeat(256 * 1024);
+  const out = d.door.scrub(`no preview ${long}clip.mov`);
+  assert.ok(out.length <= 4200, `scrubbed text is capped: ${out.length}`);
+  assert.equal(d.door.scrub('see Jane Doe medical.mp4 and a.b.c.d.mov.'), 'see Jane Doe <file> and <file>.');
+  const r = await tool(d, d.leadToken, 'preview', { id: long });
+  assert.equal(r.status, 404, r.text.slice(0, 200));
+  assert.ok(r.text.length < 2000, `the refusal echoes only the start of the id: ${r.text.length}`);
 });
