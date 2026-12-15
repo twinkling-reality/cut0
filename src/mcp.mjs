@@ -337,7 +337,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
         const { projects } = door.read(ctx, 'cut0://projects');
         return { result: { resources: [{ uri: 'cut0://projects', name: 'projects', mimeType: 'application/json' }, ...FIXED, ...projects.map((p) => ({ uri: p.uri, name: p.id, title: p.title, mimeType: 'application/json' }))] } };
       } catch (e) {
-        return { error: { code: -32603, message: e.message } };
+        return { error: { code: -32603, message: door.scrub(e.message) } };
       }
     case 'resources/templates/list':
       return { result: { resourceTemplates: TEMPLATES } };
@@ -348,7 +348,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
         return { result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(out) }] } };
       } catch (e) {
         if (e instanceof Refusal) return { error: { code: e.status === 404 ? notFound : -32602, message: e.problems.map((p) => p.fix).join(' '), data: { uri: params.uri } } };
-        return { error: { code: -32603, message: e.message } };
+        return { error: { code: -32603, message: door.scrub(e.message) } };
       }
     default:
       return { error: { code: -32601, message: `Method not found: ${method}. This server offers server/discover, tools/list, tools/call, resources/list, resources/templates/list and resources/read.` } };
