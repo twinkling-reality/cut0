@@ -17,6 +17,7 @@ import { tmpDir, makeMedia, startTestDaemon, boardGet, ownerPost, tool, mint, wa
 import { contentId } from '../src/media.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 import { CASES, makeCase, writeWav } from '../src/music-eval.mjs';
+import { Q, tv } from '../src/time.mjs';
 
 const P = 'songs';
 const P2 = 'songs-again';
@@ -567,4 +568,26 @@ test('a hold on a path a song was recorded at holds the song by its content id: 
     assert.ok(!d.store.getRun(beats.run).params.held.some(([s, e]) => s < 31 && e > 30), p);
     assert.ok(beats.value.beats.some((t) => t >= 30 && t < 31), p);
   }
+});
+
+test('an export of a range leaves out what the owner holds of it as a preview of the range does: a gap, black and silent, widened to whole frames', async () => {
+  const of = `cut0://range/${ids.song}/38-43`;
+  const seen = await tool(d, lane, 'preview', { project: P, recipe: 'range', of });
+  assert.equal(seen.status, 200, seen.text);
+  assert.ok(seen.json.not_shown.some((l) => /^held media at .* \(black and silent\)$/.test(l)), JSON.stringify(seen.json.not_shown));
+  const x = await tool(d, lane, 'export_fcpxml', { project: P, name: 'around a hold', rate: '25', ranges: [of, { asset: ids.band, in: 0, out: 2 }, { asset: ids.song, in: 2, out: 4 }] });
+  assert.equal(x.status, 201, x.text);
+  const text = fs.readFileSync(d.store.db.prepare('SELECT file FROM exports WHERE id = ?').get(x.json.id).file, 'utf8');
+  const spine = [...text.matchAll(/<(asset-clip|gap)\b([^>]*)>/g)].map(([, kind, a]) => [kind, ...['offset', 'start', 'duration'].map((k) => new RegExp(` ${k}="([^"]*)"`).exec(a)?.[1] ?? null)]);
+  const t = (n, dn = 25n) => tv(new Q(n, dn));
+  assert.deepEqual(spine, [
+    ['asset-clip', t(0n), t(38n, 1n), t(50n)],
+    ['gap', t(50n), null, t(13n)],
+    ['asset-clip', t(63n), t(1013n), t(62n)],
+    ['gap', t(125n), null, t(50n)],
+    ['asset-clip', t(175n), t(2n, 1n), t(50n)],
+  ], 'the held [40, 40.5] is a gap from frame 50 to 63; the file held whole is a gap; the rest is laid');
+  assert.ok(!text.includes('band'), 'the file held whole is not named in the export');
+  assert.deepEqual(x.json.warnings.filter((w) => /held media/.test(w)), [`clip 1 (${ids.song}): held media at 2 s (a gap, black and silent)`, `clip 2 (${ids.band}): held media at 5 s (a gap, black and silent)`]);
+  assert.equal(x.json.clips, 3);
 });

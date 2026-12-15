@@ -4,7 +4,9 @@
 //   - each clip's start sits on its media's own frame grid (a 25p clip in a 23.976 sequence
 //     starts on a 25p frame), counted from the media's timecode start;
 //   - each asset's start is its media's timecode start and its duration is floored to its own grid;
-//   - a clip that would run past the end of its media is moved inside it.
+//   - a clip that would run past the end of its media is moved inside it;
+//   - what the owner holds of a clip is a gap, black and silent, as a preview plays it, widened to
+//     whole frames so no held frame is laid.
 // The output passes Apple's FCPXML 1.14 DTD. Whether Final Cut keeps every value on import has
 // not been tested here.
 import crypto from 'node:crypto';
@@ -58,10 +60,37 @@ export function sequenceRate(clips) {
   return best ? best.r : DEFAULT_RATE;
 }
 
+// Frames of a rate at or after a time.
+const ceilFrames = (s, rate) => {
+  const k = frameAtOrBefore(s, rate);
+  return onGrid(k, rate).cmp(s) < 0 ? k + 1n : k;
+};
+
+// The held stretches of a clip of the given frames from media time tIn, as [from, to) frame pairs
+// of the sequence, each widened to whole frames and joined when they touch. held: true or ranges.
+function heldFrames(held, tIn, frames, seq) {
+  if (!held) return [];
+  if (held === true) return [[0n, frames]];
+  const end = tIn.add(onGrid(frames, seq));
+  const out = [];
+  for (const [a, b] of held) {
+    const from = seconds(a);
+    const to = seconds(b);
+    if (to.cmp(tIn) <= 0 || from.cmp(end) >= 0) continue;
+    const g0 = from.cmp(tIn) <= 0 ? 0n : frameAtOrBefore(from.sub(tIn), seq);
+    const g1 = ceilFrames(to.sub(tIn), seq);
+    const last = out[out.length - 1];
+    if (last && g0 <= last[1]) last[1] = g1 > last[1] ? g1 : last[1];
+    else out.push([g0, g1 < frames ? g1 : frames]);
+  }
+  for (const r of out) if (r[1] > frames) r[1] = frames;
+  return out;
+}
+
 const ownGrid = (asset) => (asset.type === 'video' ? seconds(asset.rate) : new Q(BigInt(asset.sound?.rate ?? 48000)));
 const floorTo = (t, grid) => onGrid(frameAtOrBefore(t, grid), grid);
 
-// clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note }]
+// clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note,
 export function buildFcpxml({ title, event, clips, rate }) {
   if (!Array.isArray(clips) || clips.length === 0) throw new Refusal({ field: 'clips', fix: 'give at least one range to export.' });
   for (const [i, c] of clips.entries()) {
@@ -95,12 +124,15 @@ export function buildFcpxml({ title, event, clips, rate }) {
   const [sw, sh] = ([...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '1920x1080').split('x').map(Number);
   const seqFormat = formatFor(sw, sh, seq, colorSpace({ primaries: 'bt709', transfer: 'bt709', matrix: 'bt709' }));
 
+  // An asset's own grid, its timecode start and its length on that grid.
+  const measure = (a) => {
+    const grid = ownGrid(a);
+    return { grid, start: a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n), whole: floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid) };
+  };
   const assetFor = (c) => {
     if (assets.has(c.asset.id)) return assets.get(c.asset.id);
     const a = c.asset;
-    const grid = ownGrid(a);
-    const start = a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n);
-    const whole = floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid);
+    const { grid, start, whole } = measure(a);
     const id = newId();
     // FFmpeg names field order as coded then shown (tb: top coded first, bottom shown first). Final Cut's
     // fieldOrder is the field shown first, so tt and bt are upper first, bb and tb lower first.
@@ -122,8 +154,19 @@ export function buildFcpxml({ title, event, clips, rate }) {
   const spine = [];
   const laid = [];
   let at = 0n;
+  // A held stretch is a gap, black and silent, joined to a gap just before it.
+  let gapEnd = null;
+  const gap = (from, frames) => {
+    if (gapEnd === from) {
+      const g = spine.pop();
+      from -= g.frames;
+      frames += g.frames;
+    }
+    spine.push({ frames, text: `        <gap${attrs({ name: 'held', offset: tv(onGrid(from, seq)), duration: tv(onGrid(frames, seq)) })}/>` });
+    gapEnd = from + frames;
+  };
   for (const [i, c] of clips.entries()) {
-    const a = assetFor(c);
+    const a = measure(c.asset);
     // The in-point moves to the media frame at or before it; the length stays the one asked for.
     let tIn = floorTo(Q.of(c.in), a.grid);
     let frames = nearestFrame(Q.of(c.out).sub(Q.of(c.in)), seq);
@@ -142,18 +185,40 @@ export function buildFcpxml({ title, event, clips, rate }) {
     }
     const own = c.asset.type === 'video' ? a.grid : null;
     const conform = own && !own.eq(seq) ? conformName(own) : null;
-    if (own && !own.eq(seq) && !conform) warnings.push(`clip ${i + 1} (${c.asset.id}) is ${own.toNumber().toFixed(3)} fps, a rate Final Cut cannot name in conform-rate`);
-    const start = a.start.add(tIn);
     const tc = /;|,/.test(c.asset.timecode ?? '') ? 'DF' : 'NDF';
-    const body = [];
-    if (c.note) body.push(`          <note>${esc(c.note)}</note>`);
-    if (conform) body.push(`          <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`);
-    const open = `        <asset-clip${attrs({
-      ref: a.id, offset: tv(onGrid(at, seq)), name: c.name ?? path.parse(c.src).name, start: tv(start), duration: tv(onGrid(frames, seq)),
-      format: a.fmt, tcFormat: tc,
-    })}`;
-    spine.push(body.length ? `${open}>\n${body.join('\n')}\n        </asset-clip>` : `${open}/>`);
-    laid.push({ asset: c.asset.id, in: tIn.toString(), offset: tv(onGrid(at, seq)), start: tv(start), duration: tv(onGrid(frames, seq)), frames: Number(frames), conform });
+    // One piece of the clip: n frames from the media at time from, laid at frame off.
+    let pieces = 0;
+    const piece = (off, from, n) => {
+      if (!pieces++ && own && !own.eq(seq) && !conform) warnings.push(`clip ${i + 1} (${c.asset.id}) is ${own.toNumber().toFixed(3)} fps, a rate Final Cut cannot name in conform-rate`);
+      const r = assetFor(c);
+      const start = r.start.add(from);
+      const body = [];
+      if (c.note) body.push(`          <note>${esc(c.note)}</note>`);
+      if (conform) body.push(`          <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`);
+      const open = `        <asset-clip${attrs({
+        ref: r.id, offset: tv(onGrid(off, seq)), name: c.name ?? path.parse(c.src).name, start: tv(start), duration: tv(onGrid(n, seq)),
+        format: r.fmt, tcFormat: tc,
+      })}`;
+      spine.push({ frames: n, text: body.length ? `${open}>\n${body.join('\n')}\n        </asset-clip>` : `${open}/>` });
+      laid.push({ asset: c.asset.id, in: from.toString(), offset: tv(onGrid(off, seq)), start: tv(start), duration: tv(onGrid(n, seq)), frames: Number(n), conform });
+    };
+    // What is held of the clip, in sequence frames from its start, rounded outward. After a held
+    // stretch the clip goes on from the media frame at or after its end, so no held frame is laid.
+    const held = heldFrames(c.held, tIn, frames, seq);
+    let k = 0n;
+    for (const [g0, g1] of [...held, [frames, frames]]) {
+      if (g0 > k) {
+        const from = k === 0n ? tIn : onGrid(ceilFrames(tIn.add(onGrid(k, seq)), a.grid), a.grid);
+        const n = k === 0n ? g0 : frameAtOrBefore(tIn.add(onGrid(g0, seq)).sub(from), seq);
+        if (n >= 1n) piece(at + k, from, n);
+        if (n < g0 - k) gap(at + k + (n > 0n ? n : 0n), g0 - k - (n > 0n ? n : 0n));
+      }
+      if (g1 > g0) {
+        gap(at + g0, g1 - g0);
+        warnings.push(`clip ${i + 1} (${c.asset.id}): held media at ${Number(onGrid(at + g0, seq).toNumber().toFixed(3))} s (a gap, black and silent)`);
+      }
+      k = g1;
+    }
     at += frames;
   }
   const total = onGrid(at, seq);
@@ -168,7 +233,7 @@ export function buildFcpxml({ title, event, clips, rate }) {
     `    <project${attrs({ name: title })}>`,
     `      <sequence${attrs({ format: seqFormat, duration: tv(total), tcStart: '0s', tcFormat: 'NDF', audioLayout: 'stereo', audioRate: '48k' })}>`,
     '      <spine>',
-    ...spine,
+    ...spine.map((x) => x.text),
     '      </spine>',
     '      </sequence>',
     '    </project>',

@@ -80,19 +80,20 @@ A hold covers the file and everything made from it. A held file, or a held range
 and no observation, moment, transcript line or claim about it reaches an agent, including
 transcript lines made before the hold, nor goes into an export by its id. A series over the whole
 file loses its samples inside a held range and any sample measured from one, such as the motion of
-the first frame after it. The
-copy cut0 serves of a file with held ranges is black over them, and silent sample by sample; sound
-from a lossy codec, which can come late by its encoder's priming and spreads over a decoded frame,
-is silent from 12,000 samples at its rate before each range to as many after it, and never less
-than a quarter second. A file holds at most 64 ranges: an agent's hold that would give it more is
-refused, and the owner's holds the whole file. An agent's post and its holds are written together
-or not at all. A hold follows the content id, so the same bytes under another name or in another
-folder stay held, and a hold on a path holds, by its content id, the file cut0 recorded there. The
-owner holds and releases from the board. A release by asset clears every hold on that file,
-including the holds on the paths only it is recorded at; a path where another file is recorded too
-keeps its hold, which still holds every file recorded there. A release by path clears the hold on
-that path. After either, the file, or each file recorded at that path, is analysed again under what
-is still held.
+the first frame after it. The copy cut0 serves of a file with held ranges is black over them, and
+silent sample by sample; sound from a lossy codec, which can come late by its encoder's priming and
+spreads over a decoded frame, is silent from 12,000 samples at its rate before each range to as many
+after it, and never less than a quarter second. A preview or an export of a range shows what is
+held of it as black and silent: an export lays it as a gap, widened to whole frames so no held frame
+is in the file, and does not name a file held whole. A file holds at most 64 ranges: an agent's hold
+that would give it more is refused, and the owner's holds the whole file. An agent's post and its
+holds are written together or not at all. A hold follows the content id, so the same bytes under
+another name or in another folder stay held, and a hold on a path holds, by its content id, the file
+cut0 recorded there. The owner holds and releases from the board. A release by asset clears every
+hold on that file, including the holds on the paths only it is recorded at; a path where another
+file is recorded too keeps its hold, which still holds every file recorded there. A release by path
+clears the hold on that path. After either, the file, or each file recorded at that path, is
+analysed again under what is still held.
 
 ## Served files
 

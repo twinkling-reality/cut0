@@ -565,8 +565,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         const asset = getAsset(about.asset);
         const src = store.assetPaths(about.asset, a.project)[0]?.path;
         if (!asset || !src) throw new Refusal({ field, fix: `asset ${about.asset} is not in project ${a.project}.` }, 404);
-        if (store.holdOf(asset.id, src) === true) throw new Refusal({ field, fix: `${asset.id} is held by the owner; it is not exported.` }, 403);
-        return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i] };
+        return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], held: store.holdOf(asset.id, src) };
       });
       const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
       const dir = path.join(exportDir, a.project);

@@ -366,3 +366,26 @@ test('reading what cut0 exports gives back its clips, frame exact', async () => 
   assert.deepEqual(p.timeline.map((x) => [x.assets[0], x.startR, x.durationR, x.sourceStartR]), info.clips.map((c) => [c.asset, c.offset, c.duration, c.start]));
   assert.equal(p.durationTC, '00:00:05:00');
 });
+
+test('a held stretch of a 25p clip with timecode in a 23.976 sequence is a gap widened to whole frames: no laid frame is held, gaps that touch join, and each range keeps its length', () => {
+  const a = v('a0000000000000025', { tc_start: '36000', timecode: '10:00:00:00' });
+  const b = v('a0000000000002398', { rate: '24000/1001', duration: 20 });
+  const held = [[2.01, 2.5], [2.55, 3], [8, 9]];
+  const { text, info } = buildFcpxml({ title: 'held', event: 'e', rate: '24000/1001', clips: [{ ...clip(a, 1, 5), held }, { ...clip(b, 0, 2), held: true }, clip(a, 6, 7)] });
+  validate(text);
+  const clips = attrsOf(text, 'asset-clip');
+  for (const c of clips) {
+    assert.ok(onGridOf(c.offset, '24000/1001') && onGridOf(c.duration, '24000/1001') && onGridOf(c.start, '25'), JSON.stringify(c));
+    const from = readTv(c.start).sub(36000);
+    const to = from.add(readTv(c.duration));
+    assert.ok(held.every(([s, e]) => to.cmp(s) <= 0 || from.cmp(e) >= 0), `${from} to ${to} lays no held frame`);
+  }
+  const frames = (t) => Number(readTv(t).mul(seconds('24000/1001')).floor());
+  const spine = [...text.matchAll(/<(asset-clip|gap) ([^>]*?)\/?>/g)].map(([, kind, x]) => [kind, frames(/offset="([^"]*)"/.exec(x)[1]), frames(/duration="([^"]*)"/.exec(x)[1])]);
+  assert.deepEqual(spine, [['asset-clip', 0, 24], ['gap', 24, 24], ['asset-clip', 48, 47], ['gap', 95, 49], ['asset-clip', 144, 24]],
+    'the two held stretches a frame apart are one gap; the frame left after a piece ends on a 25p frame and the clip held whole join the next gap');
+  assert.equal(frames(attrsOf(text, 'sequence')[0].duration), 96 + 48 + 24, 'each range keeps its length in frames');
+  assert.equal(attrsOf(text, 'asset').length, 1, 'the file held whole is not named');
+  assert.equal(info.warnings.filter((w) => /held media/.test(w)).length, 3);
+  assert.equal(info.clips.length, 3);
+});
