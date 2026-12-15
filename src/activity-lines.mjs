@@ -37,6 +37,8 @@ function host(u) {
 }
 // "cut0://claim/c12" as "the claim c12"; addresses with more parts as "a range" and the like.
 function address(uri) {
+  const range = rangeWords(uri);
+  if (range) return range;
   const m = typeof uri === 'string' ? /^cut0:\/\/([a-z_]+)(?:\/(.*))?$/.exec(uri) : null;
   if (!m) return 'a cut0 address';
   const [, type, rest = ''] = m;
@@ -117,6 +119,62 @@ const CUT0 = {
   backup: () => 'Backed up the database',
 };
 
+// The steps of a run cut0 starts (runner.mjs) that are not tool calls: its start, what the agent
+// was given, the agent's stated intent and answer (counted, never quoted), and its end.
+const MODE = { ask: 'Ask', agent: 'Agent' };
+const seconds = (t) => {
+  const [n, d] = String(t).replace(/s$/, '').split('/').map(Number);
+  const v = d ? n / d : n;
+  return Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : '?';
+};
+// "the range a0123456789abcdef 1-3 s" from a range address.
+export function rangeWords(uri) {
+  const m = typeof uri === 'string' ? /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(uri) : null;
+  if (m) return `the range ${m[1]} ${seconds(m[2])}-${seconds(m[3])} s`;
+  const a = typeof uri === 'string' ? /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(uri) : null;
+  return a ? `the asset ${a[1]}` : null;
+}
+const wordsIn = (t) => (typeof t === 'string' ? t.trim().split(/\s+/).filter(Boolean).length : 0);
+const FAILED = {
+  spawn: () => 'the agent program could not start',
+  tools: () => 'the agent offered tools other than cut0\'s',
+  mcp: () => 'the agent could not connect to cut0',
+  provider: () => 'the agent would not use Anthropic, and run.provider is anthropic',
+  exit: (a) => `the agent exited with code ${Number.isInteger(a.exit) ? a.exit : '?'}`,
+  signal: (a) => `the agent was ended by ${word(a.signal) || 'a signal'}`,
+  error_max_turns: () => 'it reached its turn limit',
+  error_max_budget_usd: () => 'it reached its budget',
+  error_during_execution: () => 'an error during the run',
+};
+const END = {
+  done: (a) => (a.mode === 'agent' ? `Finished with a new version${word(a.version) ? ` ${word(a.version)}` : ''}` : 'Finished with an answer'),
+  incomplete: (a) => (a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version'),
+  choose: (a) => {
+    const v = Array.isArray(a.options) ? a.options.map((o) => word(o?.version)).filter(Boolean) : [];
+    return `Finished with two versions to choose from${v.length === 2 ? `: ${v[0]} and ${v[1]}` : ''}`;
+  },
+  declined: () => 'Declined by the owner: the plan did not run',
+  stopped: () => 'Stopped by the owner',
+  timeout: (a) => `Stopped at the time limit${Number.isInteger(a.limit_s) ? ` of ${a.limit_s} s` : ''}`,
+  interrupted: () => 'Interrupted: the daemon stopped during the run',
+  failed: (a) => `Failed: ${Object.hasOwn(FAILED, a.reason) ? FAILED[a.reason](a) : 'the agent reported an error'}`,
+};
+const RUN = {
+  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${inProject(a)}${rangeWords(a.range) ? ` on ${rangeWords(a.range)}` : ''}`,
+  run_ready: (a) => {
+    if (a.connected === false) return 'Could not connect to cut0';
+    const to = a.phase === 'plan' ? ' to plan the change' : a.phase === 'make' ? ' to make the change' : '';
+    if (count(a.tools)) return `Connected to cut0 with ${plural(count(a.tools), 'tool')}${to}`;
+    return a.connected === true ? `Connected to cut0${to}` : 'Started the agent';
+  },
+  run_plan: (a) => `Planned the change in ${plural(count(a.plan), 'line')}, for the owner to agree to`,
+  run_go: (a) => (a.changed === true ? 'The owner changed the plan and started the change' : 'The owner agreed to the plan'),
+  run_pick: (a) => `The owner picked ${word(a.version) || 'a version'}${a.label ? ` (${quote(a.label)})` : ''}`,
+  run_intent: (a) => `Stated its intent${wordsIn(a.intent) ? ` (${plural(wordsIn(a.intent), 'word')})` : ''}`,
+  run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'} in ${plural(wordsIn(a.answer), 'word')}${rangeWords(a.clip) ? ` with a clip of ${rangeWords(a.clip)}` : ''}`,
+  run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${Number.isInteger(a.steps) ? ` after ${plural(a.steps, 'step')}` : ''}`,
+};
+
 // How the call ended, as a few words after the line. outcome: { status, kind, exit } as the
 // activity log keeps it; a status under 400 (or none) is a call that worked.
 function ending({ status, kind, exit } = {}) {
@@ -136,6 +194,7 @@ export function lineFor(tool, args = {}, outcome = {}) {
   let line;
   try {
     if (server === null && Object.hasOwn(BUILT_IN, name)) line = BUILT_IN[name](a);
+    else if (server === null && Object.hasOwn(RUN, name)) line = RUN[name](a);
     else if ((server === null || server === 'cut0') && Object.hasOwn(CUT0, name)) line = CUT0[name](a);
     else if (server !== null) line = `Used ${word(name) || 'a tool'} on ${word(server) || 'an MCP server'}`;
     else line = `Used ${word(name) || 'a tool'}`;

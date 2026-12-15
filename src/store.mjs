@@ -30,7 +30,8 @@ import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, le
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner];
+// run_decision: the owner's yes to a run's plan, or pick of one of its two versions (runner.mjs).
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision'];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -291,7 +292,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     if (ev.kind === 'passkey') { auth.passkey = true; return; }
     const p = JSON.parse(ev.payload);
     if (ev.kind === 'token') {
-      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: ev.actor, note: p.note ?? null, revoked: false });
+      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: ev.actor, note: p.note ?? null, revoked: false, expires: p.expires ?? null });
     } else if (ev.kind === 'revoke') {
       for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) t.revoked = true;
     } else if (ev.kind === 'setting') {
@@ -1035,27 +1036,29 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
     // ---------- tokens: only the hash is stored ----------
 
-    mintToken(env, { lane, scopes, budget = {}, note = null }) {
+    // expires: an ISO time after which the token is refused, for a short-lived lane.
+    mintToken(env, { lane, scopes, budget = {}, note = null, expires = null }) {
       checkLane(lane);
+      if (expires !== null && !Number.isFinite(Date.parse(expires))) throw new Error('expires is an ISO time');
       const raw = `cut0_${crypto.randomBytes(24).toString('base64url')}`;
       const hash = sha256(raw);
       // One live token per lane: a new one revokes the lane's old ones.
       tx(() => {
         if ([...auth.tokens.values()].some((t) => t.lane === lane && !t.revoked)) append({ ...env, class: 'N', ref: lane }, 'revoke', { lane, replaced: true });
-        append({ ...env, class: 'N', ref: lane }, 'token', { hash, lane, scopes, budget, note });
+        append({ ...env, class: 'N', ref: lane }, 'token', { hash, lane, scopes, budget, note, ...(expires ? { expires } : {}) });
       });
-      return { token: raw, lane, scopes, budget };
+      return { token: raw, lane, scopes, budget, ...(expires ? { expires } : {}) };
     },
     tokenFor(raw) {
       if (typeof raw !== 'string' || !raw.startsWith('cut0_')) return null;
       const t = auth.tokens.get(sha256(raw));
-      if (!t || t.revoked) return null;
+      if (!t || t.revoked || (t.expires && Date.now() >= Date.parse(t.expires))) return null;
       return { lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, event: t.event };
     },
     revokeTokens(env, { lane, token }) {
       return tx(() => append({ ...env, class: 'N', ref: lane ?? null }, 'revoke', token ? { hash: sha256(token) } : { lane: checkLane(lane) }));
     },
-    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, note: t.note })); },
+    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, note: t.note, expires: t.expires })); },
     // How many events of these kinds an actor wrote since a time (for budgets).
     countSince(actor, kinds, since) {
       return db.prepare(`SELECT count(*) AS n FROM events WHERE actor = ? AND kind IN (${kinds.map(() => '?').join(', ')}) AND time >= ?`).get(actor, ...kinds, since).n;

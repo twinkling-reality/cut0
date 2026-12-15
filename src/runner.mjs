@@ -1,0 +1,1007 @@
+// Runs: cut0 runs an agent for the owner. The owner asks in plain words in one of two modes:
+// Ask (an answer, with a short clip of their own footage when one shows it; nothing changes) or
+// Agent (the agent makes the change, which arrives as a new timeline version: an FCPXML export,
+// never an edit to the project the owner has open).
+//
+// An Agent run has two phases. In the plan phase the agent may only look; it replies with a plan
+// of at most two lines in Final Cut Pro's own words (what moves, which clips), and cut0 adds a
+// third with roughly how long it takes, from past runs. The run then waits: the owner agrees
+// (run/go), changes the plan in their own words (run/go with plan), or says no (run/stop). In the
+// make phase the agent makes the change and ends with one done line naming the control and the
+// value, with its reason kept behind it. When the change needs the owner's call, it exports two
+// versions named by technique, and the reason of each is given only after the owner picks one
+// (run/pick). The owner's yes and pick are owner events (run_decision) written through begin and
+// finish like any other owner write: once a passkey is enrolled, they need its signature.
+//
+// Each run records where its model calls go: the provider host and model, from the environment
+// and Claude Code's managed settings before it starts and from the stream's first event once it
+// does. The owner setting run.provider (per project: "anthropic" or "any", any by default) stops a
+// run before it starts, or as soon as its first event says otherwise, when it would use another.
+//
+// Each run is its own lane, run-<n>, and so a stable agent id, with a display name ("Agent 4")
+// and a title from the owner's words. Runs for one request share a team (team-<n>): a run joins
+// one with "team" when it starts. The lane has a token minted for each phase alone: short-lived,
+// scoped to the phase (Ask and plan: read; make: read, propose, export), revoked when the phase
+// ends. The agent is the installed Claude Code CLI in headless mode (claude -p, stream-json out),
+// with an MCP config that names only cut0's door and that token, no built-in tools and an
+// allowlist of cut0's tools. The request goes in on stdin, never on the command line. The child
+// gets a small environment (home, path, locale, the API key if one is set), not the daemon's.
+//
+// Every step goes into the activity log as it happens (external rows, via runner), each with a
+// plain line from the shared templates (src/activity-lines.mjs), never a model's words: run_start;
+// run_ready (what the agent was given); the agent's own text before a tool call, kept as its
+// stated intent (run_intent, class P); each tool call when its result comes back, linked to the
+// door's own row of that call, with the records it changed and the media and time ranges it
+// touched; run_plan, run_go, run_answer and run_pick; and run_end with the status, the new
+// version and the count of steps. Runs can be listed by the asset or record they touched.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn } from 'node:child_process';
+import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { DAEMON } from './store.mjs';
+import { parseSubject } from './records.mjs';
+import { lineFor, word } from './activity-lines.mjs';
+import { redactText } from './redact.mjs';
+
+export const MODES = { ask: 'Ask', agent: 'Agent' };
+// What each phase may do. Ask and plan only look; make proposes and exports.
+export const PHASES = {
+  ask: { scopes: ['read'], tools: ['find', 'read', 'brief'] },
+  plan: { scopes: ['read'], tools: ['find', 'read', 'brief'] },
+  make: { scopes: ['read', 'propose', 'export'], tools: ['find', 'read', 'brief', 'propose', 'export_fcpxml'] },
+};
+export const MODE_SCOPES = { ask: PHASES.ask.scopes, agent: PHASES.make.scopes };
+export const MODE_TOOLS = { ask: PHASES.ask.tools, agent: PHASES.make.tools };
+const PREFIX = 'mcp__cut0__';
+// Built-in tools that reach only the MCP servers in the config, or nothing: a run may list them.
+// Any other tool in the agent's list ends the run before it starts work.
+const QUIET_TOOLS = new Set(['ListMcpResourcesTool', 'ReadMcpResourceTool', 'ToolSearch', 'StructuredOutput']);
+export const RUN_BUDGET = { posts_per_hour: 0, claims_per_hour: 500, calls_per_minute: 120 };
+// Time limits in seconds: ask, plan, and agent (the make phase).
+export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900 };
+// What the child's environment keeps from the daemon's. Nothing else passes.
+export const ENV_KEEP = ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR'];
+const TEXT_MAX = 4000;
+const PLAN_MAX = 1000;
+const PLAN_LINES = 2;
+const LINE_MAX = 200;
+const PLAN_LINE_MAX = 300;
+const TITLE_MAX = 60;
+const STDERR_KEEP = 4000;
+const RUN_ID = /^run-[1-9]\d{0,8}$/;
+const TEAM_ID = /^team-[1-9]\d{0,8}$/;
+const VERSION_ID = /^x[1-9]\d{0,11}$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
+const RANGE_IN_TEXT = /cut0:\/\/range\/a[0-9a-f]{16}\/\d+(?:\/\d+)?s?-\d+(?:\/\d+)?s?/;
+const STEP_PAGE = 500;
+const TOUCHED_MAX = 200;
+
+const NO_EXTRAS = 'Do not suggest anything the owner did not ask for.';
+export const SYSTEM = {
+  ask: [
+    'You are cut0\'s Ask agent. The owner asked a question about their video project. Answer it from what cut0 holds, with cut0\'s tools only (find, read, brief).',
+    'You cannot change anything, and you never see footage, frames or file paths: only measurements, records and ids.',
+    'Before each tool call, say in one short sentence what you will look up and why.',
+    'Your last message: the answer in one line first.',
+    'Then, when a range of the owner\'s footage shows it, a line "Clip: cut0://range/<asset>/<in>-<out>" with a range of at most 10 seconds.',
+    'Then a line "Why: " with at most three short sentences of evidence, naming the ids you used. If cut0 does not hold the answer, say so in one line. Never guess.',
+    NO_EXTRAS,
+  ].join(' '),
+  plan: [
+    'You are cut0\'s Agent, planning a change the owner asked for in their video project. Nothing changes until the owner agrees to your plan.',
+    'You can only look, with cut0\'s tools (find, read, brief). You never see footage, frames or file paths: only measurements, records and ids.',
+    'First call brief for the project, with the part if the request names one, and follow the owner\'s standing precedents. Never widen a no.',
+    'Before each tool call, say in one short sentence what you will look up and why.',
+    `Your last message is the plan alone, in at most ${PLAN_LINES} lines of at most 25 words each, in Final Cut Pro's own words: what will move, which clips (by asset id and time), and by how much.`,
+    'If you need the owner\'s answer before you can plan, your last message is that one question instead.',
+    'If the change needs the owner\'s call between two techniques, say so, naming both (for example "J-cut or hard cut"). If cut0 does not hold what the change needs, say so in one line.',
+    NO_EXTRAS,
+  ].join(' '),
+  make: [
+    'You are cut0\'s Agent. The owner agreed to the plan below. Make that change as a new timeline version, with cut0\'s tools only (find, read, brief, propose, export_fcpxml).',
+    'The new version is an FCPXML file that opens as a new project in Final Cut Pro: never an edit to the project the owner has open.',
+    'You never see footage, frames or file paths: only measurements, records and ids. Follow the owner\'s standing precedents. Never widen a no.',
+    'Before each tool call, say in one short sentence what you will do and why.',
+    'Propose what you conclude as claims with evidence. Then call export_fcpxml once with the ranges of the new version in order, named for what changed.',
+    'If the plan leaves the owner a call between two techniques, export two versions instead, each named by its technique alone (for example "J-cut" and "hard cut").',
+    'Your last message: line 1 is what you did in Final Cut Pro\'s own words, naming the control and the value (for example "Slip on clip 3, 4 frames later"). Then a line "Why: " with the reason.',
+    'With two versions, instead of the "Why: " line: "A: <name of the first version>", "B: <name of the second>", "Why A: <reason>", "Why B: <reason>".',
+    'If you cannot make the change from what cut0 holds, say so in one line and do not export.',
+    NO_EXTRAS,
+  ].join(' '),
+};
+
+const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
+
+// The prompt on stdin: the mode and phase, the project, the range if one was given, the owner's
+// words and, in the make phase, the plan the owner agreed to.
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null }) {
+  const ph = phaseOf(mode, phase);
+  return [
+    `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), `Project: ${project}`, ...(range ? [`Range: ${range}`] : []), 'Request:', text,
+    ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
+  ].join('\n');
+}
+
+// The flags of `claude` for a run, as checked against `claude --help` (version 2.1.346):
+//   -p                          headless: print and exit; the prompt comes on stdin
+//   --output-format stream-json one JSON event per line, as it happens (with --verbose)
+//   --mcp-config <file>         the MCP servers: cut0's door alone, with the run's token
+//   --strict-mcp-config         no other MCP server, from any settings file
+//   --tools ""                  no built-in tools: no shell, no file tools, no web
+//   --allowedTools <list>       cut0's tools for the phase, approved without a prompt
+//   --permission-mode dontAsk   anything not approved is denied, never asked
+//   --permission-prompts none   nobody answers a permission prompt: it is denied
+//   --restricted                no user, project or local settings, so no hooks or plugins
+//   --no-session-persistence    no session transcript on disk
+//   --disable-slash-commands    no skills or commands
+//   --system-prompt <text>      cut0's own instructions for the phase
+//   --model, --max-budget-usd   when the owner or the daemon names them
+export function agentArgs({ mode, phase = null, config, model = null, maxBudgetUsd = null }) {
+  const ph = phaseOf(mode, phase);
+  return [
+    '-p', '--output-format', 'stream-json', '--verbose',
+    '--mcp-config', config, '--strict-mcp-config',
+    '--tools', '',
+    '--allowedTools', PHASES[ph].tools.map((t) => PREFIX + t).join(','),
+    '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+    '--restricted', '--no-session-persistence', '--disable-slash-commands',
+    '--system-prompt', SYSTEM[ph],
+    ...(model ? ['--model', model] : []),
+    ...(maxBudgetUsd ? ['--max-budget-usd', String(maxBudgetUsd)] : []),
+  ];
+}
+
+const str = (v) => (typeof v === 'string' ? v : null);
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n') : '');
+
+// One event of Claude Code's stream-json output as the steps the runner acts on. Anything it does
+// not know gives no step.
+export function stepsOf(ev) {
+  if (!ev || typeof ev !== 'object') return [];
+  if (ev.type === 'system' && ev.subtype === 'init') {
+    return [{
+      kind: 'init', model: str(ev.model), tools: Array.isArray(ev.tools) ? ev.tools.filter((t) => typeof t === 'string') : null,
+      mcp: Array.isArray(ev.mcp_servers) ? ev.mcp_servers.map((s) => ({ name: str(s?.name), status: str(s?.status) })) : null,
+      permission: str(ev.permissionMode), version: str(ev.claude_code_version),
+      served: typeof ev.served_by_anthropic === 'boolean' ? ev.served_by_anthropic : null, keySource: str(ev.apiKeySource),
+    }];
+  }
+  if (ev.type === 'assistant' || ev.type === 'user') {
+    const c = ev.message?.content;
+    const blocks = Array.isArray(c) ? c : typeof c === 'string' && ev.type === 'assistant' ? [{ type: 'text', text: c }] : [];
+    const out = [];
+    for (const b of blocks) {
+      if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text });
+      else if (ev.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
+        out.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {} });
+      } else if (ev.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
+        out.push({ kind: 'tool_result', id: b.tool_use_id, error: b.is_error === true, text: textOf(b.content) });
+      }
+    }
+    return out;
+  }
+  if (ev.type === 'result') {
+    return [{
+      kind: 'result', ok: ev.is_error !== true && (ev.subtype === undefined || ev.subtype === 'success'), subtype: str(ev.subtype),
+      text: str(ev.result), cost: num(ev.total_cost_usd), turns: Number.isInteger(ev.num_turns) ? ev.num_turns : null, ms: num(ev.duration_ms),
+      denials: Array.isArray(ev.permission_denials) ? ev.permission_denials.length : null,
+    }];
+  }
+  return [];
+}
+
+const clean = (l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '').trim();
+const cap = (s, n = LINE_MAX) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') || s.slice(0, n) : s);
+const unquote = (s) => s.replace(/^["'“‘]+|["'”’]+$/g, '').trim();
+
+// The agent's last message, read by fixed rules: the first plain line is the reply (the answer,
+// or the done line); "Why:" is the reason, kept behind it; "Clip:" names a range; "A:" and "B:"
+// name two versions, and "Why A:" and "Why B:" their reasons. Other lines are kept as the rest.
+export function parseReply(text) {
+  const out = { line: null, why: null, clip: null, options: [], rest: [] };
+  const opts = {};
+  for (const raw of String(text ?? '').split('\n')) {
+    const l = clean(raw);
+    if (!l) continue;
+    let m;
+    if ((m = /^why\s+([ab])\s*[:.)-]\s*(.+)$/i.exec(l))) (opts[m[1].toUpperCase()] ??= {}).why = cap(m[2], 1000);
+    else if ((m = /^why\s*:\s*(.+)$/i.exec(l))) out.why = cap(out.why ? `${out.why} ${m[1]}` : m[1], 1000);
+    else if ((m = /^(?:version\s+)?([AB])\s*[:.)]\s*(.+)$/.exec(l))) (opts[m[1]] ??= {}).label = cap(unquote(m[2]), 80);
+    else if ((m = /^clip\s*:\s*(\S+)/i.exec(l))) out.clip = m[1];
+    else if (out.line === null) out.line = cap(l);
+    else out.rest.push(l);
+  }
+  out.options = ['A', 'B'].filter((k) => opts[k]?.label).map((k) => ({ key: k, label: opts[k].label, why: opts[k].why ?? null }));
+  if (out.options.length < 2) out.options = [];
+  return out;
+}
+
+// The plan from the agent's last message: its first lines, at most PLAN_LINES, each cut at a word
+// past PLAN_LINE_MAX characters and marked so. The whole message is kept beside them.
+export function planOf(text) {
+  return String(text ?? '').split('\n').map(clean).filter(Boolean).slice(0, PLAN_LINES)
+    .map((l) => (l.length > PLAN_LINE_MAX ? `${cap(l, PLAN_LINE_MAX - 4)} ...` : l));
+}
+
+// A short plain title from the owner's words: the first sentence, cut at a word.
+export function titleOf(text) {
+  const first = String(text ?? '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0].replace(/[.!?]+$/, '');
+  return cap(first, TITLE_MAX) || null;
+}
+
+// Seconds from a number, "a/b", or a Final Cut time "a/bs".
+const secs = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : null;
+  if (typeof v !== 'string') return null;
+  const [n, d] = v.replace(/s$/, '').split('/').map(Number);
+  const x = d ? n / d : n;
+  return Number.isFinite(x) ? Math.round(x * 1e6) / 1e6 : null;
+};
+const mediaKey = (m) => `${m.asset}|${m.in}|${m.out}|${m.how}`;
+
+// Claude Code's managed settings on macOS: they apply even with --restricted, which ignores the
+// user's, project's and local settings files.
+export const MANAGED_SETTINGS = '/Library/Application Support/ClaudeCode/managed-settings.json';
+const ANTHROPIC_HOST = /(^|\.)anthropic\.com$/i;
+const THIRD_PARTY = [['CLAUDE_CODE_USE_BEDROCK', 'bedrock'], ['CLAUDE_CODE_USE_VERTEX', 'vertex'], ['CLAUDE_CODE_USE_FOUNDRY', 'foundry']];
+// Where an agent's model calls would go, from its environment and the managed settings (which win):
+// a third-party provider, a base URL's host (never the rest of it, which may carry a key), or
+// Anthropic's own API by default.
+export function providerOf(env = {}, managedFile = MANAGED_SETTINGS) {
+  const from = (vars, source) => {
+    if (!vars || typeof vars !== 'object') return null;
+    for (const [k, via] of THIRD_PARTY) if (vars[k] && !['0', 'false'].includes(String(vars[k]).toLowerCase())) return { host: null, via, source, anthropic: false };
+    if (typeof vars.ANTHROPIC_BASE_URL !== 'string' || !vars.ANTHROPIC_BASE_URL.trim()) return null;
+    let host = null;
+    try { host = new URL(vars.ANTHROPIC_BASE_URL.trim()).host.toLowerCase(); } catch { /* not a URL */ }
+    return { host, via: 'base_url', source, anthropic: !!host && ANTHROPIC_HOST.test(host.replace(/:\d+$/, '')) };
+  };
+  let managed = null;
+  try { managed = JSON.parse(fs.readFileSync(managedFile, 'utf8'))?.env ?? null; } catch { /* none */ }
+  return from(managed, 'managed settings') ?? from(env, 'environment') ?? { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true };
+}
+const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
+
+// JSON with sorted keys, to compare a tool call's input with the arguments the door kept.
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+
+export function createRunner({
+  store, door, api, dataDir, log = () => {}, command = ['claude'], maxRuns = 1, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
+  managedSettings = MANAGED_SETTINGS,
+}) {
+  const runsDir = path.join(dataDir, 'runs');
+  const limitsS = { ...DEFAULT_LIMITS, ...limits };
+  const live = new Map();
+  const db = store.db;
+  const R = "via = 'runner'";
+  const q = {
+    starts: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} ORDER BY id DESC LIMIT ?`),
+    startsIn: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? ORDER BY id DESC LIMIT ?`),
+    startsOfTeam: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id DESC LIMIT ?`),
+    teamFirst: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id LIMIT 1`),
+    lanesOfAsset: db.prepare(`SELECT DISTINCT c.lane FROM calls c, json_each(c.result, '$.media') m WHERE c.${R} AND json_extract(m.value, '$.asset') = ?`),
+    lanesOfRecord: db.prepare(`SELECT DISTINCT c.lane FROM calls c, json_each(c.result, '$.records') r WHERE c.${R} AND json_extract(r.value, '$.record') = ?`),
+    start: db.prepare(`SELECT * FROM calls WHERE lane = ? AND tool = 'run_start' AND ${R} LIMIT 1`),
+    newest: db.prepare(`SELECT * FROM calls WHERE lane = ? AND tool = ? AND ${R} ORDER BY id DESC LIMIT 1`),
+    title: db.prepare(`SELECT json_extract(args, '$.title') AS title FROM calls WHERE lane = ? AND ${R} AND tool IN ('run_start', 'run_go') AND json_extract(args, '$.title') IS NOT NULL ORDER BY id DESC LIMIT 1`),
+    lastRunnerRow: db.prepare(`SELECT id, tool FROM calls WHERE lane = ? AND ${R} ORDER BY id DESC LIMIT 1`),
+    last: db.prepare('SELECT * FROM calls WHERE lane = ? ORDER BY id DESC LIMIT 1'),
+    maxId: db.prepare('SELECT max(id) AS id FROM calls'),
+    lane: db.prepare('SELECT id FROM calls WHERE lane = ? ORDER BY id'),
+    after: db.prepare('SELECT id FROM calls WHERE lane = ? AND id > ? ORDER BY id LIMIT ?'),
+    doorRows: db.prepare(`SELECT id, args, status FROM calls WHERE lane = ? AND tool = ? AND via <> 'runner' AND id > ? ORDER BY id`),
+    records: db.prepare('SELECT record, kind, change FROM call_records WHERE call = ? ORDER BY record'),
+    exports: db.prepare("SELECT r.record FROM call_records r JOIN calls c ON c.id = r.call WHERE c.lane = ? AND r.kind = 'export' AND r.change = 'created' ORDER BY c.id"),
+    steps: db.prepare(`SELECT count(*) AS n FROM calls WHERE lane = ? AND ${R} AND tool NOT LIKE 'run\\_%' ESCAPE '\\'`),
+    makeTimes: db.prepare(`SELECT json_extract(args, '$.phase_ms') AS ms FROM calls WHERE tool = 'run_end' AND ${R}
+      AND json_extract(args, '$.phase') = 'make' AND json_extract(args, '$.status') IN ('done', 'choose') ORDER BY id DESC LIMIT 20`),
+    open: db.prepare(`SELECT s.lane FROM calls s WHERE s.tool = 'run_start' AND s.${R}
+      AND NOT EXISTS (SELECT 1 FROM calls e WHERE e.lane = s.lane AND e.tool = 'run_end' AND e.${R})`),
+    event: db.prepare('SELECT id, kind, payload FROM events WHERE id = ?'),
+    maxRun: db.prepare(`SELECT max(CAST(substr(lane, 5) AS INTEGER)) AS n FROM calls WHERE tool = 'run_start' AND ${R}`),
+  };
+  const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
+  const argsOf = (row) => json(row?.args) ?? {};
+  // The plain line of a row: the one the runner kept, or for a row of the door's, its template.
+  const lineOf = (c) => (c.via === 'runner' ? c.result?.line ?? null : lineFor(c.tool, c.args, { status: c.status }));
+  const limitOf = (phase) => (phase === 'make' ? limitsS.agent : limitsS[phase]);
+  const getAsset = (project) => (id) => (store.inProject(project, id) ? store.getAsset(id) : null);
+  // A run as note() needs it, from its start row, when no phase is going.
+  const runOf = (start) => { const a = argsOf(start); return { id: start.lane, project: start.project, seq: 0, team: a.team ?? null, name: a.agent?.name ?? null }; };
+
+  // The calls each run is making now, for the activity log's "now" view.
+  store.activity.addRunning?.(() => [...live.values()].flatMap((run) => [...run.uses.values()].map((u) => ({
+    lane: run.id, tool: u.name, line: lineFor(u.name, door.guard(u.input)), since: new Date(u.at).toISOString(), project: run.project,
+    ...(run.team ? { team: run.team.id, agent: run.name ?? null } : {}),
+  }))));
+
+  // One row in the activity log for this run (an external row, kept once by its key), with its
+  // plain line, team and agent. args pass the door's filter first, so no path or file name is kept.
+  function note(run, tool, args, { key = `${run.id}:${run.phase ?? 'run'}:${++run.seq}`, status = 200, refusal = null, ms = 0, cls = 'D', model: m = null, kind, extra = {} } = {}) {
+    const kept = door.guard(args);
+    const line = lineFor(tool, kept, { status, kind });
+    try {
+      run.lastId = store.activity.external({
+        key, time: new Date().toISOString(), lane: run.id, via: 'runner', tool, project: run.project, args: kept,
+        result: { line, run: run.id, ...(run.team ? { team: run.team.id, agent: run.name ?? null } : {}), ...(run.phase ? { phase: run.phase } : {}), ...extra },
+        status, refusal, ms, model: m, client: run.client ?? null, cls,
+      });
+    } catch (e) { log(`runner: activity log: ${e.message}`); }
+    return line;
+  }
+
+  function revoke(run) {
+    if (run.revoked || !run.token) return;
+    run.revoked = true;
+    try { store.revokeTokens(DAEMON, { token: run.token }); } catch (e) { log(`runner: revoke ${run.id}: ${e.message}`); }
+  }
+  function forget(run) {
+    try { fs.rmSync(run.config, { force: true }); } catch { /* gone */ }
+    try { fs.rmdirSync(run.dir); } catch { /* not empty, or gone */ }
+  }
+
+  function kill(run, why) {
+    if (run.ending || run.finished) return;
+    run.ending = why;
+    // The door refuses the run's token from now on, whatever the process still does.
+    revoke(run);
+    const pid = run.child?.pid;
+    if (!pid) return;
+    const signal = (sig) => { try { process.kill(-pid, sig); } catch { try { run.child.kill(sig); } catch { /* gone */ } } };
+    signal('SIGTERM');
+    run.killTimer = setTimeout(() => signal('SIGKILL'), 3000);
+    run.killTimer.unref?.();
+  }
+
+  // The agent's own words, kept as its stated intent (class P), never as the line.
+  function flushIntent(run) {
+    const text = run.pending.join('\n\n').trim();
+    run.pending = [];
+    if (text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(text) }, { cls: 'P' });
+  }
+
+  function onInit(run, s) {
+    const cut0 = s.mcp?.find((m) => m.name === 'cut0') ?? null;
+    const others = (s.tools ?? []).filter((t) => !t.startsWith(PREFIX) && !QUIET_TOOLS.has(t));
+    const connected = s.mcp && (!cut0 || ['failed', 'needs-auth'].includes(cut0.status)) ? false : cut0?.status === 'connected' ? true : null;
+    // The CLI lists every cut0 tool the token's scopes offer; the phase may call only its own.
+    const offered = s.tools ? s.tools.filter((t) => t.startsWith(PREFIX)).map((t) => t.slice(PREFIX.length)) : null;
+    const tools = offered ? offered.filter((t) => PHASES[run.phase].tools.includes(t)) : null;
+    if (s.version) run.client = { name: 'claude-code', version: s.version };
+    if (s.model) run.agentModel = s.model;
+    const provider = run.provider ? { ...run.provider, served_by_anthropic: s.served, api_key_source: word(s.keySource) || null } : null;
+    note(run, 'run_ready', {
+      run: run.id, project: run.project, phase: run.phase, model: s.model, agent_version: s.version, permission_mode: s.permission, mcp: cut0?.status ?? null, connected,
+      tools, offered, ...(others.length ? { other_tools: others } : {}), ...(provider ? { provider } : {}),
+    }, { model: s.model });
+    if (others.length) kill(run, 'tools');
+    else if (connected === false) kill(run, 'mcp');
+    else if (run.provider?.rule === 'anthropic' && s.served === false) kill(run, 'provider');
+  }
+
+  // The media and time ranges a call touched, in seconds: what it read, the claims it made and
+  // the versions it exported. how is read, proposed or exported.
+  function mediaOf(run, tool, args, records) {
+    const out = [];
+    const about = (a, how, record = null) => {
+      if (!a?.asset) return;
+      out.push({ asset: a.asset, in: a.in === null || a.in === undefined ? null : secs(a.in), out: a.out === null || a.out === undefined ? null : secs(a.out), how, ...(record ? { record } : {}) });
+    };
+    if (tool === 'read' && typeof args.uri === 'string') {
+      const rec = /^cut0:\/\/(claim|observation)\/([co]\d+)$/.exec(args.uri);
+      if (rec) {
+        const r = rec[1] === 'claim' ? store.getClaim(rec[2]) : store.getObservation(rec[2]);
+        if (r?.project === run.project) about(r.about, 'read', rec[2]);
+      } else if (/^cut0:\/\/(asset|range)\//.test(args.uri)) {
+        try { about(parseSubject(args.uri, { project: run.project, getAsset: getAsset(run.project) }, 'uri').about, 'read'); } catch { /* not one */ }
+      }
+    }
+    for (const r of records) {
+      if (r.change !== 'created') continue;
+      if (r.kind === 'claim') about(store.getClaim(r.record)?.about, 'proposed', r.record);
+      if (r.kind === 'export') {
+        for (const c of store.getExport(r.record)?.clips ?? []) {
+          const at = secs(c.in);
+          const d = secs(c.duration);
+          about({ asset: c.asset, in: at, out: at !== null && d !== null ? Math.round((at + d) * 1e6) / 1e6 : null }, 'exported', r.record);
+        }
+      }
+    }
+    const seen = new Set();
+    return out.filter((m) => !seen.has(mediaKey(m)) && seen.add(mediaKey(m)));
+  }
+
+  // A tool call came back: one step. Its row links the door's row of the same call, which holds
+  // what the door did, and keeps the records it changed and the media it touched. A call that
+  // never reached the door (the agent's own permissions refused it, or it is not a cut0 tool) is
+  // noted as declined.
+  function onResult(run, s) {
+    const use = run.uses.get(s.id);
+    run.uses.delete(s.id);
+    if (!use) return;
+    run.steps++;
+    const own = use.name.startsWith(PREFIX) ? use.name.slice(PREFIX.length) : null;
+    const input = door.guard(use.input);
+    let row = null;
+    if (own) {
+      const rows = q.doorRows.all(run.id, own, run.since).filter((r) => !run.matched.has(r.id));
+      const want = canon(input);
+      row = rows.find((r) => canon(json(r.args)) === want) ?? rows[0] ?? null;
+      if (row) run.matched.add(row.id);
+    }
+    const declined = !row && s.error;
+    const status = row ? row.status : declined ? 403 : 200;
+    const reason = declined ? (own && PHASES[run.phase].tools.includes(own) ? 'the call did not reach cut0' : `not allowed in ${run.phase === 'plan' ? 'the plan of an Agent run' : `an ${MODES[run.mode]} run`}`) : null;
+    const records = row ? q.records.all(row.id).map((r) => ({ record: r.record, kind: r.kind, change: r.change })) : [];
+    const media = own && status < 400 ? mediaOf(run, own, json(row?.args) ?? input, records) : [];
+    const line = note(run, use.name, input, {
+      key: `${run.id}:${run.phase}:use:${s.id}`, status, kind: declined ? 'declined' : undefined, ms: Date.now() - use.at,
+      refusal: status >= 400 ? { kind: declined ? 'declined' : 'refused', ...(reason ? { reason } : {}) } : null,
+      extra: { step: run.steps, call: row?.id ?? null, records, media, ...(reason ? { reason } : {}) },
+    });
+    // The door's row and this one are one call seen from both sides.
+    if (row && line) { try { store.activity.link?.(row.id, run.lastId); } catch (e) { log(`runner: link: ${e.message}`); } }
+  }
+
+  function onLine(run, text) {
+    if (run.finished) return;
+    let ev;
+    try { ev = JSON.parse(text); } catch { if (text.trim()) run.garbled++; return; }
+    for (const s of stepsOf(ev)) {
+      if (s.kind === 'init') onInit(run, s);
+      else if (s.kind === 'text') run.pending.push(s.text);
+      else if (s.kind === 'tool_use') { flushIntent(run); run.uses.set(s.id, { ...s, at: Date.now() }); }
+      else if (s.kind === 'tool_result') onResult(run, s);
+      else if (s.kind === 'result') run.result = s;
+    }
+  }
+
+  // The clip an answer names, if it is a range of an asset in the run's project.
+  function clipOf(run, uri) {
+    const m = RANGE_IN_TEXT.exec(uri ?? '');
+    if (!m) return null;
+    try {
+      const s = parseSubject(m[0], { project: run.project, getAsset: getAsset(run.project) }, 'clip');
+      return s.about?.in ? s.subject : null;
+    } catch { return null; }
+  }
+
+  // Roughly how long the make phase takes: the middle of recent runs, or the time limit.
+  function estimate() {
+    const ms = q.makeTimes.all().map((r) => r.ms).filter((x) => typeof x === 'number' && x > 0).sort((a, b) => a - b);
+    if (!ms.length) return `It takes at most ${Math.max(1, Math.ceil(limitsS.agent / 60))} min.`;
+    return `It usually takes about ${Math.max(1, Math.round(ms[Math.floor(ms.length / 2)] / 60000))} min.`;
+  }
+
+  // Every media range and record the run's steps touched, for run_end: the first TOUCHED_MAX of
+  // each, and how many there were. Each step's own row keeps its part in full.
+  function touched(lane) {
+    const media = new Map();
+    const records = new Map();
+    for (const { id } of q.lane.all(lane)) {
+      const c = store.activity.get(id);
+      if (c.via !== 'runner' || c.tool.startsWith('run_')) continue;
+      for (const m of c.result?.media ?? []) media.set(mediaKey(m), m);
+      for (const r of c.result?.records ?? []) records.set(`${r.record}|${r.change}`, r);
+    }
+    return {
+      media: [...media.values()].slice(0, TOUCHED_MAX), records: [...records.values()].slice(0, TOUCHED_MAX),
+      ...(media.size > TOUCHED_MAX || records.size > TOUCHED_MAX ? { touched: { media: media.size, records: records.size } } : {}),
+    };
+  }
+
+  function finish(run, { code = null, signal = null } = {}) {
+    if (run.finished) return;
+    run.finished = true;
+    clearTimeout(run.timer);
+    clearTimeout(run.killTimer);
+    const text = run.result?.text?.trim() ? door.scrub(run.result.text.trim()) : null;
+    const left = run.pending.join('\n\n').trim();
+    run.pending = [];
+    if (left && door.scrub(left) !== text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(left) }, { cls: 'P' });
+    revoke(run);
+    forget(run);
+    live.delete(run.id);
+    let status = null;
+    let reason = null;
+    if (['stopped', 'timeout', 'interrupted'].includes(run.ending)) status = run.ending;
+    else if (['tools', 'mcp', 'provider'].includes(run.ending)) { status = 'failed'; reason = run.ending; }
+    else if (run.spawnError) { status = 'failed'; reason = 'spawn'; }
+    else if (run.result && !run.result.ok) { status = 'failed'; reason = run.result.subtype ?? 'error'; }
+    else if (!run.result) { status = 'failed'; reason = signal ? 'signal' : 'exit'; }
+    const phaseMs = Date.now() - run.started;
+    // The plan phase went well: the plan waits for the owner, and the run has no end yet.
+    if (!status && run.phase === 'plan') {
+      const plan = planOf(text);
+      if (plan.length) {
+        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), text }, { cls: 'P', ms: phaseMs, model: run.agentModel });
+        log(`run ${run.id} planned: ${line}`);
+        run.resolve({ run: run.id, status: 'planned', line });
+        return;
+      }
+    }
+    // A plan that did not come to a plan is no answer: its words stay in the plan phase's intent.
+    if (text && run.phase === 'plan') note(run, 'run_intent', { run: run.id, project: run.project, intent: text }, { cls: 'P' });
+    const reply = text && run.phase !== 'plan' ? parseReply(text) : null;
+    if (reply) {
+      const clip = clipOf(run, reply.clip ?? text);
+      note(run, 'run_answer', {
+        run: run.id, project: run.project, mode: run.mode, phase: run.phase, answer: text,
+        reply: { line: reply.line, why: reply.why ?? (run.mode === 'ask' && reply.rest.length ? cap(reply.rest.join(' '), 1000) : null), options: reply.options }, clip,
+      }, { cls: 'P', model: run.agentModel });
+    }
+    const exports = run.phase === 'make' ? q.exports.all(run.id).map((r) => r.record) : [];
+    let options = [];
+    if (!status && run.phase === 'make' && reply?.options.length === 2 && exports.length >= 2) {
+      const named = exports.map((id) => ({ id, name: store.getExport(id)?.name ?? '' }));
+      const free = [...named];
+      options = reply.options.map((o) => {
+        const i = free.findIndex((x) => x.name.trim().toLowerCase() === o.label.trim().toLowerCase());
+        const x = i >= 0 ? free.splice(i, 1)[0] : null;
+        return { key: o.key, label: o.label, version: x?.id ?? null };
+      });
+      // Labels that name no version take the versions left, in the order they were made.
+      for (const o of options) if (!o.version) o.version = free.shift()?.id ?? null;
+      if (options.some((o) => !o.version)) options = [];
+    }
+    if (!status) {
+      if (run.mode === 'ask') status = reply?.line ? 'done' : 'incomplete';
+      else if (run.phase === 'plan') status = 'incomplete';
+      else status = options.length === 2 ? 'choose' : exports.length ? 'done' : 'incomplete';
+    }
+    const stderr = status === 'failed' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
+    const t = touched(run.id);
+    const line = note(run, 'run_end', {
+      run: run.id, project: run.project, mode: run.mode, phase: run.phase, status, ...(reason ? { reason } : {}),
+      version: status === 'choose' ? null : exports.at(-1) ?? null, exports, ...(options.length ? { options } : {}), steps: q.steps.get(run.id).n, phase_steps: run.steps,
+      ...t,
+      exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
+      denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, ...(stderr ? { stderr } : {}),
+    }, { key: `${run.id}:end`, ms: phaseMs });
+    log(`run ${run.id} ${status}: ${line}`);
+    run.resolve({ run: run.id, status, line });
+  }
+
+  // A run that has a start and no end was going when the daemon stopped: its token is revoked and
+  // its end noted. A run whose plan waits for the owner is kept as it is.
+  function recover() {
+    for (const { lane } of q.open.all()) {
+      if (q.lastRunnerRow.get(lane)?.tool === 'run_plan') continue;
+      const start = q.start.get(lane);
+      const a = argsOf(start);
+      try { store.revokeTokens(DAEMON, { lane }); } catch (e) { log(`runner: revoke ${lane}: ${e.message}`); }
+      const t = touched(lane);
+      note(runOf(start), 'run_end', {
+        run: lane, project: start.project, mode: a.mode, status: 'interrupted', version: q.exports.all(lane).at(-1)?.record ?? null, steps: q.steps.get(lane).n,
+        ...t,
+      }, { key: `${lane}:end` });
+    }
+    // Configs of runs that are over hold revoked tokens; none is kept.
+    if (fs.existsSync(runsDir)) {
+      for (const d of fs.readdirSync(runsDir)) {
+        if (!RUN_ID.test(d)) continue;
+        forget({ dir: path.join(runsDir, d), config: path.join(runsDir, d, 'mcp.json') });
+      }
+    }
+  }
+  recover();
+
+  function childEnv() {
+    const out = {};
+    for (const k of envKeep) if (process.env[k] !== undefined) out[k] = process.env[k];
+    // No telemetry, error reports or update checks from a run.
+    out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+    return out;
+  }
+
+  function check(body) {
+    const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    if (!Object.hasOwn(MODES, b.mode)) throw new Refusal({ field: 'mode', fix: 'mode is "ask" (an answer; nothing changes) or "agent" (the change, as a new timeline version).' });
+    checkProjectId(b.project);
+    store.needProject(b.project);
+    if (!isStr(b.text) || b.text.length > TEXT_MAX) throw new Refusal({ field: 'text', fix: `text is the request in your own words, up to ${TEXT_MAX} characters.` });
+    let range = null;
+    if (b.range !== undefined && b.range !== null) {
+      const s = parseSubject(b.range, { project: b.project, getAsset: getAsset(b.project) }, 'range');
+      if (!s.about) throw new Refusal({ field: 'range', fix: 'range is an asset or a range of one: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"}.' });
+      range = s.subject;
+    }
+    if (b.model !== undefined && !(typeof b.model === 'string' && MODEL.test(b.model))) throw new Refusal({ field: 'model', fix: 'model is a model name or alias, e.g. "sonnet".' });
+    let team = null;
+    if (b.team !== undefined && b.team !== null) {
+      if (typeof b.team !== 'string' || !TEAM_ID.test(b.team)) throw new Refusal({ field: 'team', fix: 'team is the id of the team a run of this request is in, e.g. "team-3".' });
+      const first = q.teamFirst.get(b.team);
+      if (!first) throw new Refusal({ field: 'team', fix: `no team ${b.team}.` }, 404);
+      if (first.project !== b.project) throw new Refusal({ field: 'team', fix: `${b.team} works in project ${first.project}.` });
+      team = argsOf(first).team;
+    }
+    // The agent never gets a file path or a media file's name, even from the owner's own words:
+    // each is replaced with <file> or <path>, in what the agent reads and in the log alike.
+    const text = door.scrub(b.text);
+    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team };
+  }
+
+  function busy() {
+    if (live.size >= maxRuns) {
+      throw new Refusal({ field: 'run', fix: `${[...live.keys()].join(', ')} is going: stop it or wait for it to end. cut0 runs ${maxRuns === 1 ? 'one agent' : `${maxRuns} agents`} at a time.` }, 409);
+    }
+  }
+
+  // Where this run's model calls would go, and the owner's rule for the project. A run that would
+  // leave Anthropic while run.provider is "anthropic" does not start.
+  function providerFor(project) {
+    const p = providerOf(childEnv(), managedSettings);
+    const rule = store.settingsOf(project)['run.provider'] ?? 'any';
+    if (rule === 'anthropic' && !p.anthropic) {
+      throw new Refusal({ field: 'provider', fix: `run.provider is "anthropic" for ${project}, and this run's agent would send its model calls to ${p.host ?? p.via} (from ${p.source}). Turn that routing off, or set run.provider to "any".` }, 409);
+    }
+    return { ...p, rule };
+  }
+
+  // One phase of a run: a token for it alone, its config, and the agent process.
+  function launch(r, phase) {
+    const limitS = limitOf(phase);
+    const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
+    const minted = store.mintToken(DAEMON, { lane: r.id, scopes: PHASES[phase].scopes, budget: RUN_BUDGET, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires });
+    const dir = path.join(runsDir, r.id);
+    const config = path.join(dir, 'mcp.json');
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(config, `${JSON.stringify({ mcpServers: { cut0: { type: 'http', url: `${api}/mcp`, headers: { Authorization: `Bearer ${minted.token}` } } } })}\n`, { mode: 0o600 });
+    } catch (e) {
+      store.revokeTokens(DAEMON, { token: minted.token });
+      forget({ dir, config });
+      throw e;
+    }
+    const args = agentArgs({ mode: r.mode, phase, config, model: r.model, maxBudgetUsd });
+    let resolve;
+    const done = new Promise((res) => { resolve = res; });
+    const run = {
+      id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
+      seq: 0, client: null, agentModel: null, since: q.maxId.get().id ?? 0,
+      pending: [], uses: new Map(), matched: new Set(), steps: 0, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
+    };
+    live.set(r.id, run);
+    return { run, args, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
+  }
+
+  function spawnAgent(run, args, prompt) {
+    try {
+      run.child = spawn(command[0], [...command.slice(1), ...args], { cwd: run.dir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    } catch (e) {
+      run.spawnError = e.code ?? 'error';
+      finish(run);
+      return;
+    }
+    const child = run.child;
+    child.on('error', (e) => { run.spawnError = e.code ?? 'error'; if (!child.pid) finish(run); });
+    if (child.pid) { try { os.setPriority(child.pid, 10); } catch { /* not allowed */ } }
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt);
+    readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (l) => onLine(run, l));
+    child.stderr.on('data', (c) => { run.stderr = (run.stderr + c.toString('utf8')).slice(-STDERR_KEEP * 2); });
+    child.on('close', (code, signal) => finish(run, { code, signal }));
+    run.timer = setTimeout(() => kill(run, 'timeout'), run.limitS * 1000);
+    run.timer.unref?.();
+  }
+
+  function start(body) {
+    const r = check(body);
+    busy();
+    r.provider = providerFor(r.project);
+    const n = (q.maxRun.get().n ?? 0) + 1;
+    const id = `run-${n}`;
+    const title = titleOf(r.text);
+    const team = r.team ?? { id: `team-${n}`, name: title };
+    const phase = r.mode === 'agent' ? 'plan' : 'ask';
+    const name = `${MODES[r.mode]} ${n}`;
+    const { run, args, shown } = launch({ ...r, id, team, name }, phase);
+    note(run, 'run_start', {
+      run: id, project: r.project, mode: r.mode, agent: { id, name, program: path.basename(command[0]), flags: shown },
+      team, title, range: r.range, request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+    }, { cls: 'P', model: r.model });
+    spawnAgent(run, args, promptFor({ ...r, phase }));
+    if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
+    return {
+      run: id, lane: id, agent: { id, name }, team, title, mode: r.mode, phase, project: r.project, status: 'running', expires: run.expires,
+      ...(r.withheld ? { withheld: true } : {}),
+      line: `Started ${id}: an ${MODES[r.mode]} run in ${r.project}${phase === 'plan' ? ', planning first' : ''}.${r.withheld ? ' File paths and names in the request were withheld from the agent.' : ''} Read its steps at /api/board/runs/${id}.`,
+    };
+  }
+
+  // Where a run stands: running (a phase is going), planned (its plan waits for the owner),
+  // choose (two versions wait for the owner's pick), or how it ended.
+  function stateOf(lane) {
+    if (live.has(lane)) return { status: 'running', phase: live.get(lane).phase };
+    const end = q.newest.get(lane, 'run_end');
+    if (end) {
+      const e = argsOf(end);
+      const pick = e.status === 'choose' ? q.newest.get(lane, 'run_pick') : null;
+      return { status: pick ? 'done' : e.status, end: e, pick: pick ? argsOf(pick) : null };
+    }
+    if (q.lastRunnerRow.get(lane)?.tool === 'run_plan') return { status: 'planned', plan: argsOf(q.newest.get(lane, 'run_plan')) };
+    return { status: 'running' };
+  }
+  const needRun = (id) => {
+    if (typeof id !== 'string' || !RUN_ID.test(id)) throw new Refusal({ field: 'run', fix: 'run is the id start gave, e.g. "run-3".' });
+    const start = q.start.get(id);
+    if (!start) throw new Refusal({ field: 'run', fix: `no run ${id}.` }, 404);
+    return start;
+  };
+
+  async function stop(body) {
+    const id = body?.run;
+    const start = needRun(id);
+    const run = live.get(id);
+    if (run) {
+      kill(run, 'stopped');
+      const out = await run.done;
+      return { ...out, line: `Stopped ${id}.` };
+    }
+    const s = stateOf(id);
+    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has ended already.` }, 409);
+    // No to the plan: the run ends here, and nothing changed.
+    const a = argsOf(start);
+    const t = touched(id);
+    const line = note(runOf(start), 'run_end', {
+      run: id, project: start.project, mode: a.mode, phase: 'plan', status: 'declined', version: null, exports: [], steps: q.steps.get(id).n, ...t,
+    }, { key: `${id}:end` });
+    return { run: id, status: 'declined', line };
+  }
+
+  // The owner's yes to a plan (run_go) and pick of a version (run_pick) are owner ops: each builds
+  // a run_decision event at begin, written at finish with the session or, once one is enrolled,
+  // a passkey's signature. Nothing happens to the run until the event is written.
+  function goDraft(input, request) {
+    const id = input?.run;
+    const start = needRun(id);
+    const s = stateOf(id);
+    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    let plan;
+    if (input.plan !== undefined && input.plan !== null) {
+      if (!isStr(input.plan) || input.plan.length > PLAN_MAX) throw new Refusal({ field: 'plan', fix: `plan is the plan in your own words, up to ${PLAN_MAX} characters, or leave it out to agree to the agent's.` });
+      plan = door.scrub(input.plan.trim());
+    }
+    busy();
+    providerFor(start.project);
+    return { kind: 'run_decision', project: start.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), request: requestMeta(request) } };
+  }
+  function pickDraft(input, request) {
+    const id = input?.run;
+    const start = needRun(id);
+    const s = stateOf(id);
+    if (s.end?.status !== 'choose') throw new Refusal({ field: 'run', fix: `${id} has no versions to choose from.` }, 409);
+    if (s.pick) throw new Refusal({ field: 'run', fix: `${id}: ${s.pick.version} was picked already.` }, 409);
+    const o = s.end.options.find((x) => x.version === input.version || x.key === input.version);
+    if (!o) throw new Refusal({ field: 'version', fix: `version is one of ${s.end.options.map((x) => `${x.version} (${x.label})`).join(' or ')}.` });
+    return { kind: 'run_decision', project: start.project, ref: id, about: null, class: 'D', payload: { action: 'pick', run: id, version: o.version, request: requestMeta(request) } };
+  }
+  store.ownerOp?.('run_go', goDraft);
+  store.ownerOp?.('run_pick', pickDraft);
+
+  // Yes to the plan, as it is or as the owner changed it: the make phase starts.
+  function applyGo(p, ev) {
+    const id = p.run;
+    const start = q.start.get(id);
+    const s = stateOf(id);
+    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    let plan = s.plan.plan.join('\n');
+    let changed = false;
+    if (typeof p.plan === 'string') { changed = p.plan !== plan; plan = p.plan; }
+    busy();
+    const a = argsOf(start);
+    const r = {
+      id, mode: 'agent', project: start.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
+      provider: providerFor(start.project),
+    };
+    const { run, args, shown } = launch(r, 'make');
+    note(run, 'run_go', {
+      run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), provider: r.provider, flags: shown, expires: run.expires,
+    }, { cls: 'P' });
+    spawnAgent(run, args, promptFor({ ...r, phase: 'make' }));
+    return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
+  }
+
+  // The owner's pick of two versions; its reason comes back only now.
+  function applyPick(p, ev) {
+    const id = p.run;
+    const start = q.start.get(id);
+    const s = stateOf(id);
+    if (s.end?.status !== 'choose' || s.pick) throw new Refusal({ field: 'run', fix: `${id} has no versions waiting for a pick.` }, 409);
+    const o = s.end.options.find((x) => x.version === p.version);
+    if (!o) throw new Refusal({ field: 'version', fix: `${p.version} is not one of ${id}'s versions.` });
+    const why = argsOf(q.newest.get(id, 'run_answer')).reply?.options?.find((x) => x.key === o.key)?.why ?? null;
+    const line = note(runOf(start), 'run_pick', { run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, version: o.version, key: o.key, label: o.label, why }, { key: `${id}:pick`, cls: 'P' });
+    return { run: id, version: o.version, label: o.label, why, line };
+  }
+
+  // The run decisions among owner events just written, carried out in order. A decision that can
+  // no longer be carried out (the run moved on) is answered with its refusal; the event stays.
+  function applied(written) {
+    const out = [];
+    for (const w of written ?? []) {
+      const row = q.event.get(w.id);
+      if (row?.kind !== 'run_decision') continue;
+      const p = json(row.payload);
+      const ev = { id: row.id, signed: p.owner?.proof?.type ?? null };
+      try { out.push(p.action === 'go' ? applyGo(p, ev) : applyPick(p, ev)); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        out.push({ run: p.run, refused: e.problems, status: e.status, line: e.problems?.[0]?.fix ?? 'refused' });
+      }
+    }
+    return out;
+  }
+
+  // run/go and run/pick as single routes: the event is written with the session, which the store
+  // refuses once a passkey is enrolled. Then begin and finish, signed with the passkey, are the way.
+  function decide(op, body, request) {
+    const begun = store.ownerBegin([{ ...(body && typeof body === 'object' ? body : {}), op }], request);
+    let written;
+    try { written = store.ownerFinish({ challenge: begun.challenge, events: begun.events }, { type: 'session' }); } catch (e) {
+      if (e instanceof Refusal && e.problems?.some((x) => x.code === 'passkey-required')) {
+        throw new Refusal({ field: 'assertion', code: 'passkey-required', fix: `a passkey is enrolled: send {"op": "${op}", ...} through POST /api/owner/begin, sign the challenge with the passkey, then POST /api/owner/finish.` }, 401);
+      }
+      throw e;
+    }
+    const [out] = applied(written);
+    if (out?.refused) throw new Refusal(out.refused, out.status ?? 409);
+    return out;
+  }
+  const go = (body, request) => decide('run_go', body, request);
+  const pick = (body, request) => decide('run_pick', body, request);
+
+  const DOING = {
+    ask: 'Looking for the answer', plan: 'Planning the change', make: 'Making the change',
+    planned: 'Waiting for the owner to agree to the plan', choose: 'Waiting for the owner to pick a version',
+  };
+
+  // A run as the owner sees it in a list: which agent and team, what it works on, where it stands.
+  function summary(row) {
+    const a = argsOf(row);
+    const s = stateOf(row.lane);
+    const last = q.last.get(row.lane);
+    const team = a.team ?? null;
+    const teamName = team ? argsOf(q.teamFirst.get(team.id)).title ?? team.name ?? null : null;
+    const e = s.end ?? {};
+    return {
+      run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane }, team: team ? { id: team.id, name: teamName } : null,
+      title: q.title.get(row.lane)?.title ?? a.title ?? null,
+      doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
+      time: row.time, mode: a.mode, project: row.project, range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
+      status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
+      needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
+      version: s.pick?.version ?? e.version ?? null, ...(e.options ? { options: e.options } : {}),
+      provider: argsOf(q.newest.get(row.lane, 'run_ready')).provider ?? a.provider ?? null,
+      steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: q.newest.get(row.lane, 'run_end')?.time ?? null,
+    };
+  }
+
+  // The whole record of a run's work: which agent and team, its task, what it read and searched
+  // (with the records the door says it read), what it changed, on which media and time ranges,
+  // and the reasons it gave. Reasons of two
+  // versions wait for the owner's pick.
+  function work(lane, sum) {
+    const out = {
+      agent: { ...sum.agent, model: null, client: null, provider: sum.provider }, team: sum.team, title: sum.title,
+      task: { mode: sum.mode, project: sum.project, request: sum.request, range: sum.range, plan: null, plan_changed: false },
+      reads: [], changes: [], media: [], reasons: [],
+    };
+    let intent = null;
+    for (const { id } of q.lane.all(lane)) {
+      const c = store.activity.get(id);
+      if (c.via !== 'runner') continue;
+      if (c.tool === 'run_ready') { out.agent.model = c.args?.model ?? out.agent.model; out.agent.client = c.client ?? out.agent.client; }
+      else if (c.tool === 'run_plan') out.task.plan = c.args?.plan?.join('\n') ?? null;
+      else if (c.tool === 'run_go') { out.task.plan = c.args?.plan ?? out.task.plan; out.task.plan_changed = c.args?.changed === true; }
+      else if (c.tool === 'run_intent') { intent = { kind: 'intent', id, text: c.args?.intent ?? null, before: null }; out.reasons.push(intent); }
+      else if (c.tool === 'run_answer' && c.args?.reply?.why) out.reasons.push({ kind: 'why', id, text: c.args.reply.why });
+      else if (c.tool === 'run_pick') { if (c.args?.why) out.reasons.push({ kind: 'why', id, version: c.args.version, label: c.args.label, text: c.args.why }); }
+      else if (!c.tool.startsWith('run_')) {
+        if (intent && intent.before === null) intent.before = id;
+        const tool = c.tool.startsWith(PREFIX) ? c.tool.slice(PREFIX.length) : c.tool;
+        const records = c.result?.records ?? [];
+        if (['find', 'read', 'brief'].includes(tool)) {
+          out.reads.push({ id, tool, line: c.result?.line ?? null, args: c.args, status: c.status, call: c.result?.call ?? null, records: records.filter((r) => r.change === 'read').map((r) => r.record) });
+        }
+        for (const r of records) if (r.change !== 'read') out.changes.push({ id, tool, ...r });
+        for (const m of c.result?.media ?? []) out.media.push({ id, tool, ...m });
+      }
+    }
+    return out;
+  }
+
+  function view(p, params) {
+    if (p === '/api/board/runs') {
+      const limit = Math.max(1, Math.min(200, Number(params.get('limit')) || 50));
+      const project = params.get('project');
+      if (project !== null) checkProjectId(project);
+      const team = params.get('team');
+      if (team !== null && !TEAM_ID.test(team)) throw new Refusal({ field: 'team', fix: 'team is a team id, e.g. "team-3".' });
+      const asset = params.get('asset');
+      if (asset !== null && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id, e.g. "a0123456789abcdef".' });
+      const record = params.get('record');
+      if (record !== null && !/^[a-z]{1,3}\d{1,12}$/.test(record)) throw new Refusal({ field: 'record', fix: 'record is a record id, e.g. "x4" or "c12".' });
+      let rows = team ? q.startsOfTeam.all(team, limit) : project ? q.startsIn.all(project, limit) : q.starts.all(limit);
+      if (asset || record) {
+        const lanes = new Set((asset ? q.lanesOfAsset.all(asset) : q.lanesOfRecord.all(record)).map((r) => r.lane));
+        rows = (project ? q.startsIn.all(project, 100000) : q.starts.all(100000)).filter((r) => lanes.has(r.lane)).slice(0, limit);
+      }
+      if (project) rows = rows.filter((r) => r.project === project);
+      return { runs: rows.map(summary) };
+    }
+    const m = /^\/api\/board\/runs\/(run-[1-9]\d{0,8})$/.exec(p);
+    if (!m) return undefined;
+    const lane = m[1];
+    const start = q.start.get(lane);
+    if (!start) throw new Refusal({ field: 'run', fix: `no run ${lane}.` }, 404);
+    const after = params.get('after');
+    if (after !== null && !/^\d{1,12}$/.test(after)) throw new Refusal({ field: 'after', fix: 'after is the next number from the last read of this run, or 0.' });
+    const sum = summary(start);
+    const hide = sum.status === 'choose';
+    // While a phase goes, the door's rows after the runner's newest wait for the next read, so a
+    // call is shown once, with its step.
+    const cutoff = live.has(lane) ? q.lastRunnerRow.get(lane)?.id ?? 0 : Infinity;
+    const ids = q.after.all(lane, Number(after ?? 0), STEP_PAGE).map((r) => r.id).filter((id) => id <= cutoff);
+    const linked = new Set();
+    for (const { id } of q.lane.all(lane)) {
+      const c = store.activity.get(id);
+      if (c.via === 'runner' && Number.isInteger(c.result?.call)) linked.add(c.result.call);
+    }
+    const steps = [];
+    for (const id of ids) {
+      const c = store.activity.get(id);
+      if (c.via !== 'runner') {
+        if (!linked.has(id)) steps.push({ kind: 'door', ...c, line: lineOf(c) });
+        continue;
+      }
+      const kind = c.tool.startsWith('run_') ? c.tool.slice(4) : 'tool';
+      if (kind === 'answer' && hide) c.args = { ...c.args, answer: null, reply: { ...c.args.reply, options: (c.args.reply?.options ?? []).map(({ why, ...o }) => o) }, withheld: 'until the owner picks a version' };
+      const call = Number.isInteger(c.result?.call) ? store.activity.get(c.result.call) : null;
+      steps.push({ kind, ...c, line: lineOf(c), ...(kind === 'tool' ? { door: call } : {}) });
+    }
+    const plan = q.newest.get(lane, 'run_plan');
+    const pa = plan ? argsOf(plan) : null;
+    const ans = q.newest.get(lane, 'run_answer');
+    const aa = ans ? argsOf(ans) : null;
+    const s = stateOf(lane);
+    const version = sum.version ? store.getExport(sum.version) : null;
+    return {
+      ...sum,
+      plan: pa ? { lines: pa.plan, estimate: pa.estimate } : null,
+      reply: aa ? {
+        line: aa.reply?.line ?? null, why: aa.reply?.why ?? null, clip: aa.clip ?? null,
+        ...(version ? { version: { id: version.id, name: version.name } } : {}),
+        ...(s.end?.options ? { options: s.end.options.map((o) => ({ ...o, ...(s.pick?.version === o.version ? { picked: true, why: s.pick.why ?? null } : {}) })) } : {}),
+      } : null,
+      answer: aa ? { text: hide ? null : aa.answer ?? null, clip: aa.clip ?? null } : null,
+      work: work(lane, sum),
+      steps, next: ids.at(-1) ?? Number(after ?? 0), more: ids.length === STEP_PAGE,
+    };
+  }
+
+  return {
+    // limits: the time limit of each phase in seconds (ask, plan, agent), read when a phase starts.
+    start, stop, go, pick, view, live, limits: limitsS,
+    // After POST /api/owner/finish: the run decisions among the events written, carried out.
+    written(list) { const runs = applied(list); return runs.length ? { runs } : {}; },
+    // The owner's routes under /api/owner/: run, run/go, run/pick and run/stop. Undefined for any other.
+    async owner(what, body, request) {
+      if (what === 'run') return { status: 202, body: start(body) };
+      if (what === 'run/go') return { status: 202, body: go(body ?? {}, request) };
+      if (what === 'run/pick') return { status: 200, body: pick(body ?? {}, request) };
+      if (what === 'run/stop') return { status: 200, body: await stop(body) };
+      return undefined;
+    },
+    // When the daemon stops: every phase going is stopped and its run noted as interrupted.
+    async stopAll() {
+      const going = [...live.values()];
+      for (const run of going) kill(run, 'interrupted');
+      await Promise.race([Promise.all(going.map((r) => r.done)), new Promise((r) => { setTimeout(r, 5000).unref?.(); })]);
+      for (const run of going) if (!run.finished) finish(run, { signal: 'SIGKILL' });
+    },
+  };
+}

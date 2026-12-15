@@ -13,6 +13,7 @@ const USAGE = `usage: cut0 <command> [options]
              [--board <dir>] [--load-limit <cores>] [--accept-log] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
+             [--agent <program>] [--agent-model <name>]   (the claude CLI that runs Ask and Agent requests)
   backup                                    (a backup of the database now, with the lead token)
   import-board --project <id> [--from http://127.0.0.1:4747]
                                             (decisions, answers and media of an earlier board, read with GET only)
@@ -160,6 +161,7 @@ async function main(argv) {
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
         claudeProjects: typeof a['claude-projects'] === 'string' ? a['claude-projects'] : undefined,
         claudeSkip: typeof a['claude-skip'] === 'string' ? a['claude-skip'] : undefined,
+        agent: { ...(typeof a.agent === 'string' ? { command: [a.agent] } : {}), ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}) },
       });
       const quit = async () => { await d.stop(); process.exit(0); };
       process.on('SIGINT', quit);

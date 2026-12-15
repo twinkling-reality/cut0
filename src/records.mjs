@@ -17,7 +17,9 @@ export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
 export const BASES = ['measured', 'judged'];
 // share.speech lets class P transcript lines reach agents; share.private lets the other class P
 // records (decisions, precedents and the rest of the story records marked P) reach them.
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean' };
+// A setting's type, or the list of its values. run.provider: whether a run may use a model provider
+// other than Anthropic (any), or must not start when it would (anthropic).
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'] };
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
 export const STEP_REQUIRED = Object.freeze({
@@ -185,7 +187,9 @@ export function validateOwnerWords(input) {
 export function validateSetting(input) {
   const kind = SETTINGS[input?.name];
   if (!kind) throw new Refusal({ field: 'name', fix: `name is one of ${Object.keys(SETTINGS).join(', ')}.` });
-  if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
+  if (Array.isArray(kind)) {
+    if (!kind.includes(input.value)) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind.map((v) => JSON.stringify(v)).join(' or ')}.` });
+  } else if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
   return { name: input.name, value: input.value };
 }
 

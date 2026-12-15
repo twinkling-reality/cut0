@@ -688,6 +688,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     need(ctx, 'tokens');
     if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
     checkLane(lane);
+    // run-<n> lanes are cut0's own runs (runner.mjs), each minted its token when it starts.
+    if (/^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named run-... are cut0\'s own Ask and Agent runs: pick another name.' });
     const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
     if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });
     if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {

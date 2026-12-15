@@ -257,7 +257,8 @@ export function createActivity(db, store) {
     },
     profile(lane, tokens = store.tokens()) {
       const own = tokens.filter((t) => t.lane === lane);
-      const live = own.filter((t) => !t.revoked);
+      // A token past its expiry time is refused like a revoked one.
+      const live = own.filter((t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now()));
       const declared = db.prepare(`SELECT declared_model AS model, time FROM calls WHERE declared_model IS NOT NULL
         AND ((lane = ? AND tool <> 'token_mint') OR (tool = 'token_mint' AND json_extract(args, '$.lane') = ?)) ORDER BY id DESC LIMIT 1`).get(lane, lane);
       const client = db.prepare('SELECT client FROM calls WHERE lane = ? AND client IS NOT NULL ORDER BY id DESC LIMIT 1').get(lane);

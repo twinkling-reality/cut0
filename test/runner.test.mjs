@@ -1,0 +1,511 @@
+// Runs: the owner's Ask and Agent requests, each run by an agent as a child process with its own
+// short-lived token, every step in the activity log with a plain line as it happens. An Agent run
+// plans first and waits for the owner. The agent here is a stub that replays recorded stream-json
+// and carries out its tool calls against the door for real, so nothing here costs anything.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { tmpDir, makeMedia, startTestDaemon, request, board, forged, boardGet, ownerPost, tool, mint, bearer, waitFor, ROOT } from './helpers.mjs';
+import { createRunner, ENV_KEEP } from '../src/runner.mjs';
+import { DAEMON } from '../src/store.mjs';
+
+const STUB = path.join(ROOT, 'test', 'fixtures', 'stub-agent.mjs');
+const RECORDED = path.join(ROOT, 'test', 'fixtures', 'runner');
+let d;
+let dir;
+let scripts;
+let asset;
+let lane;
+
+const owner = (what, body, headers) => request(`http://127.0.0.1:${d.port}/api/owner/${what}`, { method: 'POST', body, headers: headers ?? board(d) });
+const fill = (text) => text.replaceAll('{{project}}', 'demo').replaceAll('{{asset}}', asset);
+// A script for the stub: a recorded fixture, or lines given here.
+function script(name, lines) {
+  const text = lines ? lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') : fs.readFileSync(path.join(RECORDED, `${name}.jsonl`), 'utf8');
+  fs.writeFileSync(path.join(scripts, `${name}.jsonl`), fill(text));
+  return `[script:${name.replace(/\.plan$/, '')}]`;
+}
+const witness = (name) => JSON.parse(fs.readFileSync(path.join(scripts, `${name}.witness.json`), 'utf8'));
+const init = (over = {}) => ({ type: 'system', subtype: 'init', session_id: 's', tools: '$allowed', mcp_servers: '$mcp', model: 'claude-stub-1', permissionMode: 'dontAsk', ...over });
+const say = (text, uses = []) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }, ...uses.map(([id, name, input]) => ({ type: 'tool_use', id, name, input }))] }, session_id: 's' });
+const result = (text, over = {}) => ({ type: 'result', subtype: 'success', is_error: false, result: text, num_turns: 1, total_cost_usd: 0, permission_denials: '$denials', ...over });
+async function ended(run) {
+  await d.runner.live.get(run)?.done;
+  const v = await boardGet(d, `/api/board/runs/${run}`);
+  assert.equal(v.status, 200, v.text);
+  return v.json;
+}
+const tokenOf = (name) => witness(name).config.mcpServers.cut0.headers.Authorization.replace('Bearer ', '');
+// An Agent run's plan phase, then the owner's yes (with their own plan, if given).
+async function planned(body) {
+  const run = await started(body);
+  const v = await ended(run);
+  assert.equal(v.status, 'planned', JSON.stringify(v.steps.map((x) => x.line)));
+  return { run, v };
+}
+async function agreed(run, plan) {
+  const r = await owner('run/go', { run, ...(plan === undefined ? {} : { plan }) });
+  assert.equal(r.status, 202, r.text);
+  return ended(run);
+}
+async function started(body) {
+  const r = await owner('run', body);
+  assert.equal(r.status, 202, r.text);
+  return r.json.run;
+}
+
+before(async () => {
+  dir = tmpDir('runner');
+  scripts = path.join(dir, 'scripts');
+  fs.mkdirSync(scripts, { mode: 0o700 });
+  const footage = path.join(dir, 'footage');
+  await makeMedia(footage, ['tone.wav']);
+  // Nothing of the daemon's environment beyond a few names reaches the agent.
+  process.env.CUT0_TEST_SECRET = 'must-not-pass';
+  d = await startTestDaemon('runner', { dataDir: path.join(dir, 'data'), agent: { command: [process.execPath, STUB, scripts], limits: { ask: 20, plan: 20, agent: 20 } } });
+  const r = await tool(d, d.leadToken, 'ingest', { project: 'demo', folder: footage });
+  assert.equal(r.status, 200, r.text);
+  await waitFor(() => d.store.listAssets('demo').length === 1);
+  asset = d.store.listAssets('demo')[0].id;
+  lane = await mint(d, 'lane-other');
+});
+after(async () => { delete process.env.CUT0_TEST_SECRET; await d?.stop(); });
+
+test('an Ask run: the request on stdin, cut0\'s read tools only, every step in the activity log with its plain line', async () => {
+  const text = `Is there a quiet part? ${script('ask')}`;
+  const run = await started({ mode: 'ask', project: 'demo', text });
+  assert.match(run, /^run-\d+$/);
+  const v = await ended(run);
+  assert.equal(v.status, 'done', JSON.stringify(v.steps.map((s) => s.line)));
+  assert.deepEqual(v.steps.map((s) => [s.kind, s.via, s.tool]), [
+    ['start', 'runner', 'run_start'], ['ready', 'runner', 'run_ready'], ['intent', 'runner', 'run_intent'], ['tool', 'runner', 'mcp__cut0__find'],
+    ['intent', 'runner', 'run_intent'], ['tool', 'runner', 'mcp__cut0__read'], ['tool', 'runner', 'mcp__cut0__board_inbox'], ['answer', 'runner', 'run_answer'], ['end', 'runner', 'run_end'],
+  ]);
+  const lines = v.steps.map((s) => s.line);
+  assert.deepEqual(lines, [
+    'Started an Ask run in demo', 'Connected to cut0 with 3 tools', 'Stated its intent (12 words)', 'Listed asset records in demo',
+    'Stated its intent (11 words)', `Read the asset ${asset}`, 'Read its inbox (declined)',
+    `Answered in ${v.steps[7].args.answer.split(/\s+/).length} words with a clip of the range ${asset} 0-2 s`, 'Finished with an answer after 3 steps',
+  ]);
+  // The agent's own words are kept as its intent and its answer, class P; the lines never quote them.
+  assert.equal(v.steps[2].args.intent, 'I will list the project\'s assets to see what footage there is.');
+  assert.equal(v.steps[2].class, 'P');
+  assert.equal(v.reply.line, 'The project has one short clip with a steady tone.');
+  assert.match(v.reply.why, /one steady tone/);
+  assert.match(v.answer.text, /^The project has one short clip/);
+  assert.ok(v.answer.clip.startsWith(`cut0://range/${asset}/`), v.answer.clip);
+  assert.deepEqual([v.steps[6].status, v.steps[6].refusal.kind, v.steps[6].result.reason], [403, 'declined', 'not allowed in an Ask run']);
+  assert.deepEqual([v.mode, v.project, v.request, v.version, v.needs], ['ask', 'demo', text, null, null]);
+  // Each tool step links the door's own row of the call, which holds what it did.
+  assert.deepEqual([v.steps[3].door.via, v.steps[3].door.tool, v.steps[3].door.result.counts.items], ['mcp', 'find', 1]);
+  assert.equal(v.steps[6].door, null, 'the declined call never reached the door');
+  // The two rows are one call seen from both sides, linked as connectors' rows are.
+  assert.equal(v.steps[3].link.id, v.steps[3].door.id);
+  assert.equal(d.store.activity.get(v.steps[3].door.id).link.id, v.steps[3].id);
+  assert.equal(v.steps[6].link, undefined);
+  assert.equal(v.steps.at(-1).args.denials, 1);
+  // Which agent, which team, what it works on.
+  const n = run.slice(4);
+  assert.deepEqual(v.agent, { id: run, name: `Ask ${n}` });
+  assert.deepEqual(v.team, { id: `team-${n}`, name: 'Is there a quiet part' });
+  assert.equal(v.title, 'Is there a quiet part');
+  // The whole record of its work: what it read and searched, on which media.
+  assert.deepEqual(v.work.reads.map((r) => [r.tool, r.line]), [['find', 'Listed asset records in demo'], ['read', `Read the asset ${asset}`]]);
+  assert.deepEqual(v.work.media.map((m) => [m.tool, m.asset, m.in, m.out, m.how]), [['read', asset, null, null, 'read']]);
+  assert.deepEqual(v.work.changes, [], 'an Ask run changes nothing');
+  assert.deepEqual(v.work.reads[1].records, [asset], 'the door says which records a call read');
+  assert.equal(v.work.agent.model, 'claude-stub-1');
+  assert.deepEqual(v.work.reasons.map((r) => r.kind), ['intent', 'intent', 'why']);
+  assert.equal(v.work.reasons[0].before, v.steps[3].id);
+
+  // What the agent was given.
+  const w = witness('ask');
+  const at = (f) => w.flags[w.flags.indexOf(f) + 1];
+  assert.equal(at('--tools'), '');
+  assert.equal(at('--allowedTools'), 'mcp__cut0__find,mcp__cut0__read,mcp__cut0__brief');
+  assert.equal(at('--permission-mode'), 'dontAsk');
+  assert.ok(w.flags.includes('--strict-mcp-config') && w.flags.includes('--no-session-persistence'));
+  assert.ok(!w.flags.some((f) => f.includes(text) || f.includes('quiet part')), 'the request is not on the command line');
+  assert.equal(w.prompt, `Mode: Ask\nProject: demo\nRequest:\n${text}`);
+  assert.equal(w.configMode, '600');
+  assert.deepEqual(Object.keys(w.config.mcpServers), ['cut0']);
+  assert.equal(w.config.mcpServers.cut0.url, `${d.api}/mcp`);
+  const token = tokenOf('ask');
+  assert.ok(!w.flags.some((f) => f.includes(token)), 'the token is not on the command line');
+  assert.equal(w.cwd, fs.realpathSync(path.join(d.dataDir, 'runs')) + path.sep + run);
+  const extra = w.env.filter((k) => ![...ENV_KEEP, 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'].includes(k));
+  assert.deepEqual(extra.filter((k) => !k.startsWith('__CF')), [], 'the child got only the kept names');
+  assert.ok(!w.env.includes('CUT0_TEST_SECRET'));
+
+  // The token was for this run alone: read only, short-lived, and refused once the run ended.
+  const t = d.store.tokens().find((x) => x.lane === run);
+  assert.deepEqual(t.scopes, ['read']);
+  assert.equal(t.revoked, true);
+  assert.ok(Date.parse(t.expires) - Date.parse(v.time) <= (20 + 61) * 1000);
+  assert.equal((await tool(d, token, 'find', { project: 'demo', type: 'asset' })).status, 401);
+  // The config with the token is gone, and so is the run's folder.
+  assert.equal(fs.existsSync(path.join(d.dataDir, 'runs', run)), false);
+  // No token and no data folder path in the activity log.
+  const all = d.store.db.prepare('SELECT group_concat(args) || group_concat(coalesce(result, \'\')) AS t FROM calls').get().t;
+  assert.ok(!all.includes(token));
+  assert.ok(!all.includes(d.dataDir), 'no data folder path in the activity log');
+
+  // The owner's other views see the run: the list, the lane's "now", its profile with the model.
+  const list = await boardGet(d, '/api/board/runs?project=demo');
+  const mine = list.json.runs.find((r) => r.run === run);
+  assert.deepEqual([mine.status, mine.agent.name, mine.title, mine.doing], ['done', `Ask ${n}`, 'Is there a quiet part', null]);
+  const now = await boardGet(d, '/api/board/activity/now');
+  const here = now.json.lanes.find((l) => l.lane === run);
+  assert.deepEqual([here.last_call.line, here.team, here.agent], ['Finished with an answer after 3 steps', `team-${n}`, `Ask ${n}`]);
+  const profile = await boardGet(d, `/api/board/lanes/${run}`);
+  assert.equal(profile.json.model, 'claude-stub-1');
+  // Polling: only the steps after a given one.
+  const later = await boardGet(d, `/api/board/runs/${run}?after=${v.steps[6].id}`);
+  assert.deepEqual(later.json.steps.map((s) => s.kind), ['answer', 'end']);
+  assert.equal(later.json.next, v.steps[8].id);
+  // Runs are found by the media they touched.
+  assert.ok((await boardGet(d, `/api/board/runs?asset=${asset}`)).json.runs.some((r) => r.run === run));
+});
+
+test('an Agent run plans first, waits for the owner, and ends in a new timeline version with its done line', async () => {
+  const { run, v: p } = await planned({ mode: 'agent', project: 'demo', text: `Make the opening shorter. ${script('agent.plan')}${script('agent')}` });
+  // The plan: the agent's two lines in Final Cut's words, and cut0's own line on the time.
+  assert.deepEqual(p.plan.lines, [`Trim clip 1 (${asset}) to its first 2 seconds, from 0 s to 2 s.`, 'Nothing else moves.']);
+  assert.match(p.plan.estimate, /^It (takes at most|usually takes about) \d+ min\.$/);
+  assert.deepEqual([p.needs, p.phase, p.doing, p.version], ['plan', 'plan', 'Waiting for the owner to agree to the plan', null]);
+  assert.deepEqual(p.steps.map((s) => s.line), [
+    'Started an Agent run in demo', 'Connected to cut0 with 3 tools to plan the change', 'Stated its intent (11 words)', 'Read the brief in demo', `Read the asset ${asset}`,
+    'Planned the change in 2 lines, for the owner to agree to',
+  ]);
+  // The plan phase only looks: its token reads, and it is gone.
+  const pw = witness('agent.plan');
+  assert.equal(pw.flags[pw.flags.indexOf('--allowedTools') + 1], 'mcp__cut0__find,mcp__cut0__read,mcp__cut0__brief');
+  assert.match(pw.prompt, /^Mode: Agent\nPhase: plan\nProject: demo\n/);
+  assert.equal((await tool(d, tokenOf('agent.plan'), 'find', { project: 'demo', type: 'asset' })).status, 401);
+  assert.deepEqual(d.store.tokens().filter((t) => t.lane === run).map((t) => [t.scopes.join(','), t.revoked]), [['read', true]]);
+  assert.equal(d.store.listExports('demo').filter((x) => x.author === run).length, 0, 'nothing changes before the owner agrees');
+
+  const v = await agreed(run);
+  assert.equal(v.status, 'done', JSON.stringify(v.steps.map((s) => s.line)));
+  assert.match(v.version, /^x\d+$/);
+  const x = d.store.getExport(v.version);
+  assert.equal(x.author, run);
+  assert.ok(fs.existsSync(x.file) && x.file.startsWith(path.join(d.dataDir, 'exports', 'demo')));
+  assert.match(fs.readFileSync(x.file, 'utf8'), /<fcpxml version="1.14"/);
+  const tools = v.steps.filter((s) => s.kind === 'tool');
+  assert.deepEqual(tools.map((s) => [s.result.phase, s.door?.tool, s.status]), [
+    ['plan', 'brief', 200], ['plan', 'read', 200], ['make', 'brief', 200], ['make', 'find', 200], ['make', 'read', 200], ['make', 'propose', 200], ['make', 'export_fcpxml', 200],
+  ]);
+  assert.deepEqual(tools.slice(2).map((s) => s.line), [
+    'Read the brief in demo', 'Listed asset records in demo', `Read the range ${asset} 0-2 s`, 'Proposed 1 claim in demo', 'Exported a timeline version named "shorter opening" (1 range) in demo',
+  ]);
+  assert.ok(v.steps.some((s) => s.kind === 'go' && s.line === 'The owner agreed to the plan'));
+  assert.equal(v.steps.at(-1).line, `Finished with a new version ${v.version} after 7 steps`);
+  assert.deepEqual(v.steps.at(-1).args.exports, [v.version]);
+  // The done line, its reason behind it, and which version it is.
+  assert.equal(v.reply.line, 'Trimmed clip 1 to its first 2 seconds, so the opening is the steady tone alone.');
+  assert.match(v.reply.why, /steady from the start/);
+  assert.deepEqual(v.reply.version, { id: v.version, name: 'shorter opening' });
+  assert.equal(v.steps.find((s) => s.kind === 'answer').line, `Reported the change in ${v.steps.find((s) => s.kind === 'answer').args.answer.split(/\s+/).length} words`);
+  // What it changed, on which media and time range.
+  const claim = d.store.listClaims({ project: 'demo', author: run });
+  assert.equal(claim.length, 1);
+  assert.deepEqual(v.work.changes.map((c) => [c.tool, c.kind, c.change]), [['propose', 'claim', 'created'], ['export_fcpxml', 'export', 'created']]);
+  assert.ok(v.work.media.some((m) => m.how === 'exported' && m.asset === asset && m.in === 0 && Math.abs(m.out - 2) < 0.05 && m.record === v.version), JSON.stringify(v.work.media));
+  assert.ok(v.work.media.some((m) => m.how === 'proposed' && m.record === claim[0].id));
+  assert.ok(v.work.media.some((m) => m.how === 'read' && m.in === 0 && m.out === 2));
+  assert.equal(v.work.task.plan, p.plan.lines.join('\n'));
+  // The end keeps every record the run touched: what it read, and what it made.
+  const touched = v.steps.at(-1).args.records;
+  assert.deepEqual(touched.filter((r) => r.change === 'created').map((r) => r.kind).sort(), ['claim', 'export']);
+  assert.ok(touched.some((r) => r.change === 'read' && r.record === asset));
+  assert.ok((await boardGet(d, `/api/board/runs?record=${v.version}`)).json.runs.some((r) => r.run === run));
+  // The make phase had its own token, with the Agent's scopes, and the plan in its prompt.
+  const w = witness('agent');
+  assert.equal(w.flags[w.flags.indexOf('--allowedTools') + 1], 'mcp__cut0__find,mcp__cut0__read,mcp__cut0__brief,mcp__cut0__propose,mcp__cut0__export_fcpxml');
+  assert.match(w.prompt, /\nPhase: make\n/);
+  assert.ok(w.prompt.endsWith(`Plan the owner agreed to:\n${p.plan.lines.join('\n')}`), w.prompt);
+  assert.deepEqual(d.store.tokens().filter((t) => t.lane === run).map((t) => [t.scopes.join(','), t.revoked]), [['read', true], ['read,propose,export', true]]);
+  assert.equal((await owner('run/go', { run })).status, 409, 'a plan is agreed to once');
+});
+
+test('two versions labelled by technique wait for the owner\'s pick, and each reason comes only after it', async () => {
+  script('choose.plan', [init(), result('Cut into clip 1 at 1 s.\nThis needs your call: J-cut or hard cut.')]);
+  const marker = script('choose', [
+    init(),
+    say('I will export the J-cut version.', [['c1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'J-cut', ranges: [{ asset, in: 0, out: 1 }] }]]),
+    say('And the hard cut version.', [['c2', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'hard cut', ranges: [{ asset, in: 1, out: 2 }] }]]),
+    result('Made two versions of the cut at 1 s.\nA: J-cut\nB: hard cut\nWhy A: the sound leads the picture in.\nWhy B: the cut lands on the change in tone.'),
+  ]);
+  const { run } = await planned({ mode: 'agent', project: 'demo', text: `Cut into the second half sooner. ${marker}` });
+  // The owner changes the plan in their own words: the title follows.
+  const v = await agreed(run, 'Cut clip 1 at 1 s, both ways.');
+  assert.ok(witness('choose').prompt.endsWith('Plan the owner agreed to:\nCut clip 1 at 1 s, both ways.'));
+  assert.equal(v.title, 'Cut clip 1 at 1 s, both ways');
+  assert.equal(v.team.name, 'Cut into the second half sooner', 'the team keeps the name of its request');
+  assert.ok(v.steps.some((s) => s.line === 'The owner changed the plan and started the change'));
+  assert.deepEqual([v.status, v.needs, v.version, v.doing], ['choose', 'pick', null, 'Waiting for the owner to pick a version']);
+  const [a, b] = v.options;
+  assert.deepEqual([a.key, a.label, b.key, b.label], ['A', 'J-cut', 'B', 'hard cut']);
+  assert.equal(d.store.getExport(a.version).name, 'J-cut');
+  assert.equal(d.store.getExport(b.version).name, 'hard cut');
+  assert.equal(v.steps.at(-1).line, `Finished with two versions to choose from: ${a.version} and ${b.version} after 2 steps`);
+  // No reason before the pick: not in the reply, the answer, its step, or the work record.
+  assert.ok(v.reply.options.every((o) => o.why === undefined));
+  assert.equal(v.answer.text, null);
+  const shown = JSON.stringify({ reply: v.reply, steps: v.steps, work: v.work });
+  assert.ok(!shown.includes('leads the picture') && !shown.includes('change in tone'), shown);
+  assert.equal((await owner('run/pick', { run, version: 'x999999' })).status, 422);
+  const r = await owner('run/pick', { run, version: b.version });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([r.json.version, r.json.label, r.json.why], [b.version, 'hard cut', 'the cut lands on the change in tone.']);
+  assert.equal((await owner('run/pick', { run, version: a.version })).status, 409, 'picked once');
+  const after = await ended(run);
+  assert.deepEqual([after.status, after.needs, after.version], ['done', null, b.version]);
+  assert.deepEqual(after.reply.options.map((o) => [o.key, o.picked ?? false, o.why ?? null]), [['A', false, null], ['B', true, 'the cut lands on the change in tone.']]);
+  assert.equal(after.steps.at(-1).line, `The owner picked ${b.version} ("hard cut")`);
+  assert.ok(after.work.reasons.some((x) => x.kind === 'why' && x.version === b.version));
+  assert.ok(!JSON.stringify(after.work.reasons).includes('leads the picture'), 'the reason not picked stays behind');
+});
+
+test('the owner says no to a plan: the run ends, nothing changed, and a plan waiting survives a restart', async () => {
+  const { run } = await planned({ mode: 'agent', project: 'demo', text: script('nope', [init(), result('Move clip 1 to the end.')]) });
+  // A new runner (the daemon started again) keeps the plan waiting.
+  createRunner({ store: d.store, door: d.door, api: d.api, dataDir: d.dataDir, command: ['unused'] });
+  assert.equal((await ended(run)).status, 'planned');
+  const r = await owner('run/stop', { run });
+  assert.deepEqual([r.status, r.json.status], [200, 'declined']);
+  const v = await ended(run);
+  assert.equal(v.status, 'declined');
+  assert.equal(v.steps.at(-1).line, 'Declined by the owner: the plan did not run after 0 steps');
+  assert.equal((await owner('run/go', { run })).status, 409);
+  assert.equal(d.store.listExports('demo').filter((x) => x.author === run).length, 0);
+});
+
+test('runs for one request share a team; the list finds them by team', async () => {
+  const first = await started({ mode: 'ask', project: 'demo', text: `Where is the loudest part? ${script('team1', [init(), result('At 1 s.')])}` });
+  const a = await ended(first);
+  const second = await started({ mode: 'ask', project: 'demo', team: a.team.id, text: `And the quietest? ${script('team2', [init(), result('At 0 s.')])}` });
+  const b = await ended(second);
+  assert.deepEqual(b.team, { id: a.team.id, name: 'Where is the loudest part' });
+  assert.equal(b.title, 'And the quietest');
+  assert.notEqual(b.agent.id, a.agent.id);
+  const list = await boardGet(d, `/api/board/runs?team=${a.team.id}`);
+  assert.deepEqual(list.json.runs.map((r) => r.run), [second, first]);
+  assert.equal((await owner('run', { mode: 'ask', project: 'demo', team: 'team-999999', text: 'x' })).status, 404);
+  assert.equal((await owner('run', { mode: 'ask', project: 'demo', team: 'friends', text: 'x' })).status, 422);
+});
+
+test('the owner stops a run: the token is refused at once, the process ends, and the end says so', async () => {
+  const run = await started({ mode: 'ask', project: 'demo', text: script('hang', [init(), say('I will list assets.', [['t1', 'mcp__cut0__find', { project: 'demo', type: 'asset' }]]), { stub: 'hang' }]) });
+  await waitFor(() => fs.existsSync(path.join(scripts, 'hang.witness.json')) && d.runner.live.get(run)?.steps === 1);
+  const token = tokenOf('hang');
+  // While it runs, its token reads and nothing more: an Ask run cannot propose or post.
+  assert.equal((await tool(d, token, 'find', { project: 'demo', type: 'asset' })).status, 200);
+  assert.equal((await tool(d, token, 'propose', { project: 'demo', claims: [{ subject: 'project', predicate: 'x', value: 1 }] })).status, 403);
+  assert.equal((await tool(d, token, 'board_post', { project: 'demo', kind: 'document', title: 'x', made: { how: 'x', basis: 'judged' } })).status, 403);
+  // While it runs, it says what it is doing.
+  const going = (await boardGet(d, `/api/board/runs/${run}`)).json;
+  assert.deepEqual([going.status, going.doing], ['running', 'Looking for the answer']);
+  // One run at a time.
+  const second = await owner('run', { mode: 'ask', project: 'demo', text: 'another' });
+  assert.equal(second.status, 409, second.text);
+  assert.match(second.json.line, new RegExp(`${run} is going`));
+  const stop = await owner('run/stop', { run });
+  assert.equal(stop.status, 200, stop.text);
+  assert.equal(stop.json.status, 'stopped');
+  assert.equal((await tool(d, token, 'find', { project: 'demo', type: 'asset' })).status, 401);
+  const v = await ended(run);
+  assert.equal(v.status, 'stopped');
+  assert.equal(v.steps.at(-1).line, 'Stopped by the owner after 1 step');
+  // The door's rows no step links (the token used by hand above) show as steps of their own.
+  assert.equal(v.steps.filter((s) => s.kind === 'door').length, 3);
+  assert.equal((await owner('run/stop', { run })).status, 409);
+  assert.equal((await owner('run/stop', { run: 'run-999999' })).status, 404);
+  assert.equal((await owner('run/stop', { run: 'x' })).status, 422);
+});
+
+test('a call the agent is making shows in the "now" view with its agent and team while it runs', async () => {
+  const run = await started({ mode: 'ask', project: 'demo', text: script('inflight', [init(), { ...say('I will read the brief.', [['h1', 'mcp__cut0__brief', { project: 'demo' }]]), stub_hold: true }]) });
+  await waitFor(() => d.store.activity.running().some((r) => r.lane === run));
+  const lane = (await boardGet(d, '/api/board/activity/now')).json.lanes.find((l) => l.lane === run);
+  const n = run.slice(4);
+  assert.equal(lane.state, 'running');
+  assert.deepEqual(lane.running.map((r) => [r.tool, r.line, r.team, r.agent]), [['mcp__cut0__brief', 'Read the brief in demo', `team-${n}`, `Ask ${n}`]]);
+  await owner('run/stop', { run });
+  assert.ok(!d.store.activity.running().some((r) => r.lane === run), 'nothing in flight once it ends');
+  assert.equal((await ended(run)).steps.at(-1).args.unanswered, 1);
+});
+
+test('a run past its time limit is stopped, and one that ignores SIGTERM is killed', async () => {
+  d.runner.limits.ask = 1;
+  try {
+    const t0 = Date.now();
+    const run = await started({ mode: 'ask', project: 'demo', text: script('stubborn', [init(), { stub: 'hang', ignoreTerm: true }]) });
+    const v = await ended(run);
+    assert.equal(v.status, 'timeout');
+    assert.equal(v.steps.at(-1).line, 'Stopped at the time limit of 1 s after 0 steps');
+    assert.equal(v.steps.at(-1).args.signal, 'SIGKILL');
+    assert.ok(Date.now() - t0 >= 3500, 'SIGKILL followed SIGTERM after three seconds');
+  } finally { d.runner.limits.ask = 20; }
+});
+
+test('a run whose agent offers any tool beyond cut0\'s, or cannot reach cut0, ends before it works', async () => {
+  const bad = await started({ mode: 'ask', project: 'demo', text: script('tools', [init({ tools: ['mcp__cut0__find', 'Bash', 'Read', 'mcp__other__x'] }), { stub: 'sleep', ms: 200 }, say('I will run a command.', [['t1', 'Bash', { command: 'ls' }]]), { stub: 'hang' }]) });
+  const v = await ended(bad);
+  assert.equal(v.status, 'failed');
+  assert.equal(v.steps.find((s) => s.kind === 'ready').args.other_tools.join(','), 'Bash,Read,mcp__other__x');
+  assert.equal(v.steps.at(-1).line, 'Failed: the agent offered tools other than cut0\'s after 0 steps');
+  assert.ok(!v.steps.some((s) => s.kind === 'tool'));
+  // The CLI lists every cut0 tool the token offers; the line counts those the phase may call.
+  const offered = await started({ mode: 'ask', project: 'demo', text: script('offered', [init({ tools: ['mcp__cut0__find', 'mcp__cut0__read', 'mcp__cut0__brief', 'mcp__cut0__preview', 'ToolSearch'] }), result('Fine.')]) });
+  const o = await ended(offered);
+  assert.equal(o.status, 'done');
+  assert.equal(o.steps[1].line, 'Connected to cut0 with 3 tools');
+  assert.deepEqual([o.steps[1].args.tools, o.steps[1].args.offered], [['find', 'read', 'brief'], ['find', 'read', 'brief', 'preview']]);
+  const off = await started({ mode: 'ask', project: 'demo', text: script('nomcp', [init({ mcp_servers: [{ name: 'cut0', status: 'failed' }], tools: [] }), { stub: 'hang' }]) });
+  const w = await ended(off);
+  assert.deepEqual([w.status, w.steps[1].line, w.steps.at(-1).line], ['failed', 'Could not connect to cut0', 'Failed: the agent could not connect to cut0 after 0 steps']);
+});
+
+test('an agent that crashes, reports an error, or ends without a plan or a version is noted plainly; its stderr is kept without paths', async () => {
+  const crash = await started({ mode: 'ask', project: 'demo', text: script('crash', [init(), { stub: 'raw', text: 'this is not JSON' }, { stub: 'stderr', text: `could not open ${d.dataDir}/cut0.db` }, { stub: 'exit', code: 3 }]) });
+  const c = await ended(crash);
+  assert.equal(c.status, 'failed');
+  assert.equal(c.steps.at(-1).line, 'Failed: the agent exited with code 3 after 0 steps');
+  assert.equal(c.steps.at(-1).args.garbled, 1);
+  assert.match(c.steps.at(-1).args.stderr, /could not open/);
+  assert.ok(!c.steps.at(-1).args.stderr.includes(d.dataDir));
+  const turns = await started({ mode: 'agent', project: 'demo', text: script('turns', [init(), result(null, { subtype: 'error_max_turns', is_error: true })]) });
+  const t = await ended(turns);
+  assert.deepEqual([t.status, t.phase, t.steps.at(-1).line], ['failed', 'plan', 'Failed: it reached its turn limit after 0 steps']);
+  const noplan = await started({ mode: 'agent', project: 'demo', text: script('noplan', [init(), result('')]) });
+  assert.equal((await ended(noplan)).steps.at(-1).line, 'Finished without a plan after 0 steps');
+  script('noexport.plan', [init(), result('Trim clip 1 to 1 s.')]);
+  const { run } = await planned({ mode: 'agent', project: 'demo', text: script('noexport', [init(), say('I cannot make that change from what cut0 holds.'), result('I cannot make that change from what cut0 holds.')]) });
+  const n = await agreed(run);
+  assert.deepEqual([n.status, n.steps.at(-1).line], ['incomplete', 'Finished without a new version after 0 steps']);
+  assert.equal(n.steps.filter((s) => s.kind === 'intent').length, 0, 'the last words are the answer, not an intent');
+  assert.equal(n.reply.line, 'I cannot make that change from what cut0 holds.');
+  assert.equal(n.answer.clip, null);
+});
+
+test('an agent program that cannot start fails at once and leaves no token', async () => {
+  const r = createRunner({ store: d.store, door: d.door, api: d.api, dataDir: d.dataDir, command: [path.join(dir, 'no-such-agent')] });
+  const out = r.start({ mode: 'ask', project: 'demo', text: 'anything' });
+  await r.live.get(out.run)?.done;
+  const v = await boardGet(d, `/api/board/runs/${out.run}`);
+  assert.deepEqual([v.json.status, v.json.steps.at(-1).line], ['failed', 'Failed: the agent program could not start after 0 steps']);
+  assert.equal(d.store.tokens().find((t) => t.lane === out.run).revoked, true);
+});
+
+test('a run that was going when the daemon stopped is noted as interrupted, and its token revoked', async () => {
+  const run = await started({ mode: 'ask', project: 'demo', text: script('hang2', [init(), { stub: 'hang' }]) });
+  await waitFor(() => d.store.activity.list({ lane: run, tool: 'run_ready' }).items.length === 1);
+  await d.runner.stopAll();
+  assert.equal((await ended(run)).steps.at(-1).line, 'Interrupted: the daemon stopped during the run after 0 steps');
+  // A start with no end (the daemon was killed) is closed by the next runner, and its token revoked.
+  d.store.mintToken(DAEMON, { lane: 'run-777', scopes: ['read'], expires: new Date(Date.now() + 60000).toISOString() });
+  d.store.activity.external({ key: 'test:run-777', time: new Date().toISOString(), lane: 'run-777', via: 'runner', tool: 'run_start', project: 'demo', args: { run: 'run-777', project: 'demo', mode: 'agent' }, result: { line: 'x' } });
+  createRunner({ store: d.store, door: d.door, api: d.api, dataDir: d.dataDir, command: ['unused'] });
+  const v = await boardGet(d, '/api/board/runs/run-777');
+  assert.deepEqual([v.json.status, v.json.steps.at(-1).line], ['interrupted', 'Interrupted: the daemon stopped during the run after 0 steps']);
+  assert.ok(d.store.tokens().filter((t) => t.lane === 'run-777').every((t) => t.revoked));
+});
+
+test('only the owner starts, agrees to, picks, stops and reads runs; a bad request is refused and names its field', async () => {
+  const body = { mode: 'ask', project: 'demo', text: 'x' };
+  assert.equal((await owner('run', body, forged(d))).status, 401, 'no owner session');
+  assert.equal((await owner('run', body, { ...bearer(lane), host: `127.0.0.1:${d.port}` })).status, 403, 'a lane token is not the owner');
+  assert.equal((await owner('run', body, { ...board(d), origin: 'http://localhost:1' })).status, 403, 'another origin');
+  assert.equal((await owner('run/go', { run: 'run-1' }, forged(d))).status, 401);
+  assert.equal((await owner('run/pick', { run: 'run-1', version: 'x1' }, forged(d))).status, 401);
+  assert.equal((await request(`${d.api}/api/board/runs`, { headers: bearer(lane) })).status, 403);
+  assert.equal((await request(`${d.api}/api/tools/run`, { method: 'POST', body, headers: bearer(d.leadToken) })).status, 404, 'not a door tool, not even for the lead');
+  const refused = async (b, field, status = 422) => {
+    const r = await owner('run', b);
+    assert.equal(r.status, status, `${field}: ${r.text}`);
+    assert.equal(r.json.problems[0].field, field);
+  };
+  await refused({ ...body, mode: 'learn' }, 'mode');
+  await refused({ ...body, project: 'nope' }, 'project', 404);
+  await refused({ ...body, text: '  ' }, 'text');
+  await refused({ ...body, text: 'x'.repeat(4001) }, 'text');
+  await refused({ ...body, range: 'cut0://asset/a0000000000000000' }, 'range', 404);
+  await refused({ ...body, range: 'project' }, 'range');
+  await refused({ ...body, model: 'sonnet; rm' }, 'model');
+  assert.equal((await owner('run/go', { run: 'run-999999' })).status, 404);
+  assert.equal((await owner('run/go', { run: 'nope' })).status, 422);
+  assert.equal((await owner('run/pick', { run: 'run-1', version: 'x1' })).status, 409, 'an Ask run has nothing to pick');
+  assert.equal((await boardGet(d, '/api/board/runs/run-424242')).status, 404);
+  assert.equal((await boardGet(d, '/api/board/runs/run-1?after=x')).status, 422);
+  assert.equal((await boardGet(d, '/api/board/runs?asset=../x')).status, 422);
+});
+
+test('a range in the request reaches the agent and the start line', async () => {
+  const run = await started({ mode: 'ask', project: 'demo', text: script('ranged', [init(), result('Quiet.')]), range: { asset, in: 1, out: 3 } });
+  const v = await ended(run);
+  assert.equal(v.steps[0].line, `Started an Ask run in demo on the range ${asset} 1-3 s`);
+  assert.match(witness('ranged').prompt, new RegExp(`^Mode: Ask\\nProject: demo\\nRange: cut0://range/${asset}/`));
+});
+
+test('a file name or path in the owner\'s request is withheld from the agent', async () => {
+  const r = await owner('run', { mode: 'ask', project: 'demo', text: `How loud is tone.wav in ${path.join(dir, 'footage')}? ${script('named', [init(), result('Steady.')])}` });
+  assert.equal(r.status, 202, r.text);
+  assert.equal(r.json.withheld, true);
+  const v = await ended(r.json.run);
+  const p = witness('named').prompt;
+  assert.ok(!p.includes('tone.wav') && !p.includes(dir), p);
+  assert.match(p, /How loud is <file> in <file>\?/);
+  assert.equal(v.request, p.split('Request:\n')[1]);
+});
+
+test('run- lanes are cut0\'s own: a token for one is never minted by hand', async () => {
+  const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'run-424242' }, headers: bearer(d.leadToken) });
+  assert.equal(r.status, 422, r.text);
+  assert.equal(r.json.problems[0].field, 'lane');
+  assert.match(r.json.problems[0].fix, /cut0's own Ask and Agent runs/);
+  assert.ok(!d.store.tokens().some((x) => x.lane === 'run-424242'));
+  await mint(d, 'runway', ['read']);
+});
+
+test('each run records where its model calls go, and run.provider "anthropic" stops one that would go elsewhere', async () => {
+  const setProvider = async (value) => { const r = await ownerPost(d, 'setting', { project: 'demo', name: 'run.provider', value }); assert.equal(r.status, 201, r.text); };
+  // By default: Anthropic's API, as the stream's first event says too.
+  const plain = await started({ mode: 'ask', project: 'demo', text: script('prov1', [init({ served_by_anthropic: true, apiKeySource: 'none' }), result('Fine.')]) });
+  const p = await ended(plain);
+  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', served_by_anthropic: true, api_key_source: 'none' });
+  assert.deepEqual(p.work.agent.provider, p.provider);
+  assert.equal(p.steps[0].args.provider.host, 'api.anthropic.com');
+  await setProvider('anthropic');
+  try {
+    // The first event says the calls are not served by Anthropic: the run ends before it works.
+    const off = await started({ mode: 'ask', project: 'demo', text: script('prov2', [init({ served_by_anthropic: false }), { stub: 'hang' }]) });
+    const o = await ended(off);
+    assert.deepEqual([o.status, o.steps.at(-1).line], ['failed', 'Failed: the agent would not use Anthropic, and run.provider is anthropic after 0 steps']);
+    // An agent whose environment routes it elsewhere does not start at all; the reason names the host, never a key.
+    process.env.ANTHROPIC_BASE_URL = 'https://user:pw-0000@router.example.test:8443/v1?key=k-0000';
+    const routed = createRunner({ store: d.store, door: d.door, api: d.api, dataDir: d.dataDir, command: [process.execPath, STUB, scripts], envKeep: [...ENV_KEEP, 'ANTHROPIC_BASE_URL'] });
+    assert.throws(() => routed.start({ mode: 'ask', project: 'demo', text: 'x' }), (e) => e.status === 409 && /router\.example\.test:8443/.test(e.message) && !/pw-0000|k-0000/.test(e.message));
+    await setProvider('any');
+    const out = routed.start({ mode: 'ask', project: 'demo', text: script('prov3', [init(), result('Fine.')]) });
+    await routed.live.get(out.run)?.done;
+    const v = (await boardGet(d, `/api/board/runs/${out.run}`)).json;
+    assert.deepEqual([v.status, v.provider.host, v.provider.anthropic, v.provider.rule], ['done', 'router.example.test:8443', false, 'any']);
+    const all = d.store.db.prepare('SELECT group_concat(args) || group_concat(coalesce(result, \'\')) AS t FROM calls').get().t;
+    assert.ok(!all.includes('pw-0000') && !all.includes('k-0000'), 'no key in the activity log');
+  } finally {
+    delete process.env.ANTHROPIC_BASE_URL;
+    await setProvider('any');
+  }
+});
+
+test('a token minted to expire is refused after that time, and its lane shows no live token', () => {
+  const t = d.store.mintToken(DAEMON, { lane: 'short-lived', scopes: ['read'], expires: new Date(Date.now() - 1000).toISOString() });
+  assert.equal(d.store.tokenFor(t.token), null);
+  assert.equal(d.store.activity.profile('short-lived').tokens.live, 0);
+  const u = d.store.mintToken(DAEMON, { lane: 'short-lived-2', scopes: ['read'], expires: new Date(Date.now() + 60000).toISOString() });
+  assert.equal(d.store.tokenFor(u.token).lane, 'short-lived-2');
+  assert.throws(() => d.store.mintToken(DAEMON, { lane: 'x', scopes: ['read'], expires: 'soon' }), /ISO time/);
+});

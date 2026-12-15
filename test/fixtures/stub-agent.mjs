@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+// A stand-in for `claude -p --output-format stream-json` in the runner's tests, so they cost
+// nothing. It takes the same flags, reads the prompt on stdin, and replays a recorded stream:
+// a JSONL file in the scripts folder named by "[script:<name>]" in the prompt. Each assistant
+// event is written as recorded; each tool_use in it is then carried out for real against the MCP
+// server in --mcp-config (only if --allowedTools names it, as the CLI's dontAsk mode does), and its
+// tool_result written as a user event. It writes what it was given (flags, working folder,
+// environment names, prompt, the config file's mode) to <name>.witness.json beside the script.
+// When the prompt says "Phase: plan" and <name>.plan.jsonl is there, that script is replayed and
+// the witness is <name>.plan.witness.json.
+//
+// Usage: node stub-agent.mjs <scripts folder> <claude flags...>
+// Script lines besides stream-json events:
+//   {"stub": "sleep", "ms": 200}          wait
+//   {"stub": "hang", "ignoreTerm": true}  wait until killed (optionally ignoring SIGTERM)
+//   {"stub": "exit", "code": 3}           exit now
+//   {"stub": "stderr", "text": "..."}     write a line to stderr
+//   {"stub": "raw", "text": "..."}        write a line to stdout as it is (not JSON)
+// An assistant event with "stub_hold": true is written, and then the stub waits until killed
+// without carrying out its tool calls, so they stay in flight.
+// In an init event, "tools": "$allowed" and "mcp_servers": "$mcp" are filled in from the flags;
+// in a result event, "permission_denials": "$denials" lists the calls refused.
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+
+const [dir, ...flags] = process.argv.slice(2);
+const flag = (name) => { const i = flags.indexOf(name); return i >= 0 ? flags[i + 1] : undefined; };
+const allowed = (flag('--allowedTools') ?? '').split(/[,\s]+/).filter(Boolean);
+const configFile = flag('--mcp-config');
+
+const prompt = await new Promise((resolve) => {
+  const chunks = [];
+  process.stdin.on('data', (c) => chunks.push(c));
+  process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+});
+const base = /\[script:([a-z0-9-]+)\]/.exec(prompt)?.[1] ?? 'missing';
+const name = /^Phase: plan$/m.test(prompt) && fs.existsSync(path.join(dir, `${base}.plan.jsonl`)) ? `${base}.plan` : base;
+const config = configFile ? JSON.parse(fs.readFileSync(configFile, 'utf8')) : null;
+fs.writeFileSync(path.join(dir, `${name}.witness.json`), JSON.stringify({
+  flags, cwd: process.cwd(), env: Object.keys(process.env).sort(), prompt,
+  configMode: configFile ? (fs.statSync(configFile).mode & 0o777).toString(8) : null, config,
+}));
+
+// Each line is handed to the pipe before the next step, as the CLI writes an event before it runs the tool.
+const out = (ev) => new Promise((r) => { process.stdout.write(`${typeof ev === 'string' ? ev : JSON.stringify(ev)}\n`, r); });
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+function post(server, body, extra = {}) {
+  const u = new URL(server.url);
+  const data = Buffer.from(JSON.stringify(body));
+  const headers = { ...server.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'content-length': String(data.length), ...extra };
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => { let json = null; try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* none */ } resolve({ status: res.statusCode, json }); });
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+let rpc = 1;
+const ready = new Set();
+async function call(serverName, tool, args) {
+  const server = config?.mcpServers?.[serverName];
+  if (!server) return { is_error: true, content: [{ type: 'text', text: `No MCP server ${serverName}` }] };
+  if (!ready.has(serverName)) {
+    await post(server, { jsonrpc: '2.0', id: rpc++, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'stub-agent', version: '1' } } });
+    ready.add(serverName);
+  }
+  const r = await post(server, { jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: tool, arguments: args } }, { 'mcp-protocol-version': '2025-11-25' });
+  if (r.status !== 200 || !r.json) return { is_error: true, content: [{ type: 'text', text: `MCP error: HTTP ${r.status}` }] };
+  if (r.json.error) return { is_error: true, content: [{ type: 'text', text: `MCP error ${r.json.error.code}: ${r.json.error.message}` }] };
+  return { is_error: r.json.result?.isError === true, content: (r.json.result?.content ?? []).filter((c) => c.type === 'text') };
+}
+
+const denials = [];
+const lines = fs.readFileSync(path.join(dir, `${name}.jsonl`), 'utf8').split('\n').filter((l) => l.trim());
+for (const text of lines) {
+  const ev = JSON.parse(text);
+  if (ev.stub === 'sleep') { await sleep(ev.ms); continue; }
+  if (ev.stub === 'hang') {
+    if (ev.ignoreTerm) process.on('SIGTERM', () => {});
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (ev.stub === 'exit') process.exit(ev.code);
+  if (ev.stub === 'stderr') { await new Promise((r) => { process.stderr.write(`${ev.text}\n`, r); }); continue; }
+  if (ev.stub === 'raw') { await out(ev.text); continue; }
+  if (ev.type === 'system' && ev.subtype === 'init') {
+    if (ev.tools === '$allowed') ev.tools = allowed;
+    if (ev.mcp_servers === '$mcp') ev.mcp_servers = Object.keys(config?.mcpServers ?? {}).map((n) => ({ name: n, status: 'connected' }));
+  }
+  if (ev.type === 'result' && ev.permission_denials === '$denials') ev.permission_denials = denials;
+  if (ev.stub_hold) {
+    delete ev.stub_hold;
+    await out(ev);
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  await out(ev);
+  if (ev.type !== 'assistant') continue;
+  const results = [];
+  for (const b of ev.message?.content ?? []) {
+    if (b.type !== 'tool_use') continue;
+    const m = /^mcp__([A-Za-z0-9_-]+?)__(.+)$/.exec(b.name);
+    if (!allowed.includes(b.name) || !m) {
+      denials.push({ tool_name: b.name, tool_use_id: b.id, tool_input: b.input });
+      results.push({ type: 'tool_result', tool_use_id: b.id, is_error: true, content: `Claude requested permissions to use ${b.name}, but you haven't granted it yet.` });
+      continue;
+    }
+    const r = await call(m[1], m[2], b.input);
+    results.push({ type: 'tool_result', tool_use_id: b.id, ...r });
+  }
+  if (results.length) await out({ type: 'user', message: { role: 'user', content: results }, parent_tool_use_id: null, session_id: ev.session_id ?? 'stub-session' });
+}
