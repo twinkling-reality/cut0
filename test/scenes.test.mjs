@@ -12,6 +12,7 @@ import { createScenePlans, proposeScene } from '../src/scene-plan.mjs';
 import { HIDDEN } from '../src/reasons.mjs';
 import { createThreads, threadChange } from '../src/threads.mjs';
 import { filmOf } from '../src/scene-tree.mjs';
+import { giveWork } from '../src/scene-work.mjs';
 
 const lane = agentActor('lane-a', { tool: 'test-model' });
 const ID = 'a0123456789abcdef';
@@ -387,6 +388,29 @@ test('scenes of any name, of any length and script, split, divide, merge, nest a
   s.close();
 });
 
+test('remove counts the notes a scene holds from scenes a change ended, and only lanes that can still work there', () => {
+  const { s } = changing('scenes-remove-holds');
+  const e1 = `sc${change(s, { action: 'add', name: 'E1' }).id}`;
+  const e2 = `sc${change(s, { action: 'add', name: 'E2' }).id}`;
+  const note = (scene) => owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'keep', scene }).ref;
+  note(e1);
+  const held = (scene, re) => assert.throws(() => change(s, { action: 'remove', scene }), refusal(re, 409));
+  held(e1, /holds 1 standing precedent/);
+  const holder = `sc${change(s, { action: 'nest', scenes: [e1], name: 'Holder' }).id}`;
+  note(holder);
+  change(s, { action: 'unnest', scene: holder });
+  const merged = `sc${change(s, { action: 'merge', scenes: [e1, e2] }).id}`;
+  held(merged, /holds 2 standing precedents/);
+  // A lane revoked since it was given a scene works there no more.
+  const e3 = `sc${change(s, { action: 'add', name: 'E3' }).id}`;
+  s.mintToken(DAEMON, { lane: 'gone-lane', scopes: ['read'] });
+  giveWork(s, 'gone-lane', 'demo', { scene: e3 });
+  held(e3, /holds 1 lane working there/);
+  s.revokeTokens(DAEMON, { lane: 'gone-lane' });
+  change(s, { action: 'remove', scene: e3 });
+  s.close();
+});
+
 test('each scene change is refused, with the fix, when it would lose material, go too deep, or name what is not there', () => {
   const { s, alpha, detail, beta, gamma, quiet } = changing('scenes-refusals');
   const no = (input, re, status) => assert.throws(() => change(s, input), refusal(re, status), JSON.stringify(input));
@@ -419,6 +443,10 @@ test('each scene change is refused, with the fix, when it would lose material, g
   no({ action: 'unnest', scene: beta }, /has no scenes inside it: nothing to unnest/, 409);
   no({ action: 'unnest', scene: alpha }, /pick \(t\d+\) plays in place of the scenes inside it: reverse that pick first/, 409);
   no({ action: 'remove', scene: beta }, /plays 4 s: merge it with a scene beside it instead/, 409);
+  no({ action: 'remove', scene: quiet }, new RegExp(`${quiet} holds 1 decision: a scene removed would leave it without a scene`), 409);
+  no({ action: 'split', scene: beta, at_s: 1e22 }, /at_s is seconds into/);
+  no({ action: 'add', name: 'sc92' }, /"sc92" reads as a scene's id: give the scene a name with words/);
+  no({ action: 'add', name: 'SC92-1' }, /reads as a scene's id/);
   no({ action: 'add', name: 'Alpha' }, new RegExp(`${alpha} is named alpha already`), 409);
   no({ action: 'add', name: '???' }, /no letters or digits/);
   no({ action: 'add', name: 'Whole film' }, /names the film itself/);

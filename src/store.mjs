@@ -42,7 +42,7 @@ export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
-const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon];
+const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
@@ -1440,7 +1440,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
     skills: () => store.skills(),
-    sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread,
+    sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread, threadsOver: store.threadsOver,
   }));
   if (stale) store.rebuild();
   return store;

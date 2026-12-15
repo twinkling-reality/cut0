@@ -505,6 +505,18 @@ test('a range in the request reaches the agent and the start line', async () => 
   assert.match(witness('ranged').prompt, new RegExp(`^Mode: Ask\\nProject: demo\\nRange: cut0://range/${asset}/`));
 });
 
+test('a run on a scene or a thread works there: the prompt names it, and who works where says so', async () => {
+  const made = await tool(d, lane, 'propose', { project: 'demo', branches: [{ scene: 'Opening', label: 'v', rationale: 'x', ranges: [{ asset, in: 0, out: 1 }] }] });
+  assert.equal(made.status, 201, made.text);
+  const scene = d.store.sceneFor('demo', 'opening').id;
+  const run = await started({ mode: 'ask', project: 'demo', scene: 'opening', text: script('scened', [init(), result('Quiet.')]) });
+  assert.deepEqual([d.store.workOf(run).scene, d.store.workOf(run).run], [scene, run]);
+  await ended(run);
+  assert.match(witness('scened').prompt, new RegExp(`^Mode: Ask\\nProject: demo\\nScene: ${scene}\\nRequest:\\n`));
+  assert.equal((await owner('run', { mode: 'ask', project: 'demo', scene: 'Nowhere', text: 'x' })).status, 404);
+  assert.equal((await owner('run', { mode: 'ask', project: 'demo', scene: 'opening', thread: 'th1', text: 'x' })).status, 422);
+});
+
 test('a file name or path in the owner\'s request is withheld from the agent', async () => {
   const r = await owner('run', { mode: 'ask', project: 'demo', text: `How loud is tone.wav in ${path.join(dir, 'footage')}? ${script('named', [init(), result('Steady.')])}` });
   assert.equal(r.status, 202, r.text);

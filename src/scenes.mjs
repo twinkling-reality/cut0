@@ -18,6 +18,8 @@
 //                   owner accepts it
 //   thread          a thread across scenes, th<event>: a name, a purpose and the scenes it spans,
 //                   with one line for each (threads.mjs)
+//   scene_work      the scene or thread a lane was given, written by the daemon when its token is
+//                   minted or its run starts (scene-work.mjs)
 //
 // A decision, branch or precedent names its scene. One that names a scene no live scene has (by
 // id, or by its name's key) makes it: an empty scene under the film, after the others, read inside
@@ -37,7 +39,7 @@ export const SCENE_ACTIONS = ['add', 'rename', 'split', 'divide', 'merge', 'boun
 export const PROPOSAL_ID = /^sp\d{1,12}$/;
 export const THREAD_ID = /^th\d{1,12}$/;
 export const THREAD_ACTIONS = ['add', 'rename', 'purpose', 'span', 'unspan', 'end'];
-export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread'], agent: ['scene_proposal', 'thread'] });
+export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread'], agent: ['scene_proposal', 'thread'], daemon: ['scene_work'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
@@ -54,8 +56,11 @@ CREATE INDEX IF NOT EXISTS scene_proposals_project ON scene_proposals (project, 
 CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   name TEXT NOT NULL, purpose TEXT, status TEXT NOT NULL, class TEXT NOT NULL, spans TEXT NOT NULL, changed TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_project ON threads (project, event);
+CREATE TABLE IF NOT EXISTS scene_work (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, lane TEXT NOT NULL, scene TEXT, thread TEXT,
+  run TEXT, by TEXT);
+CREATE INDEX IF NOT EXISTS scene_work_lane ON scene_work (lane, event);
 `;
-export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'threads'];
+export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'threads', 'scene_work'];
 
 // whole name, in any script: letters, digits and the marks of a script are kept, the accents of the
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
@@ -172,6 +177,11 @@ function applyThread(db, ev, p) {
 }
 
 export function applyScenes(db, ev, p) {
+  if (ev.kind === 'scene_work') {
+    db.prepare('INSERT INTO scene_work (event, time, project, lane, scene, thread, run, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(ev.id, ev.time, ev.project, p.lane, p.scene ?? null, p.thread ?? null, p.run ?? null, p.by ?? null);
+    return true;
+  }
   if (ev.kind === 'thread') {
     applyThread(db, ev, p);
     return true;
@@ -234,7 +244,18 @@ export function sceneStore({ db, tx, append }) {
     }
     return out;
   }
-  return {
+  // The scenes a change ended whose material is now in these, and the ones before them.
+  function before(project, ids) {
+    const out = new Set();
+    const queue = [...ids];
+    for (let i = 0; i < queue.length && i < 2000; i++) {
+      const r = get('SELECT came_from FROM scenes WHERE project = ? AND id = ?', project, queue[i]);
+      for (const f of json(r?.came_from, [])) if (!out.has(f)) { out.add(f); queue.push(f); }
+    }
+    return out;
+  }
+  const self = {
+    scenesBefore: before,
     sceneRows: (project) => rowsOf(db, project, 'ORDER BY event, id').map(sceneOut),
     sceneRow: (project, id) => sceneOut(get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, id)),
     scenesUnder: under,
@@ -280,6 +301,36 @@ export function sceneStore({ db, tx, append }) {
     },
     getThread: (id) => threadOut(get('SELECT * FROM threads WHERE id = ?', id)),
     listThreads: (project) => all('SELECT * FROM threads WHERE project = ? ORDER BY event', project).map(threadOut),
+    // The scenes a thread spans now: each span's scene, or the live scenes its material went to.
+    liveSpans(project, spans) {
+      const out = [];
+      const seen = new Set();
+      const walk = (id, line, n) => {
+        const r = id === FILM ? { id, status: 'live' } : get('SELECT status, ended FROM scenes WHERE project = ? AND id = ?', project, id);
+        if (!r || n > 50) return;
+        if (r.status === 'live') {
+          if (!seen.has(id)) { seen.add(id); out.push({ scene: id, ...(line ? { line } : {}) }); }
+          return;
+        }
+        for (const x of json(r.ended)?.into ?? []) walk(x, line, n + 1);
+      };
+      for (const sp of spans) walk(sp.scene, sp.line, 0);
+      return out;
+    },
+    // The live threads that span a scene, or a scene around it.
+    threadsOver(project, scene) {
+      const up = new Set();
+      for (let r = get('SELECT id, parent FROM scenes WHERE project = ? AND id = ?', project, scene ?? FILM), n = 0; r && n < 8; r = r.parent ? get('SELECT id, parent FROM scenes WHERE project = ? AND id = ?', project, r.parent) : null, n++) up.add(r.id);
+      return all("SELECT id, spans FROM threads WHERE project = ? AND status = 'live' ORDER BY event", project)
+        .filter((t) => self.liveSpans(project, json(t.spans, [])).some((sp) => up.has(sp.scene))).map((t) => t.id);
+    },
+    // The daemon's note of the scene or thread a lane was given, and the newest one of a lane.
+    noteWork(env, { lane, project, scene = null, thread = null, run = null, by = null }) {
+      return tx(() => append({ ...env, project, ref: lane, class: 'D' }, 'scene_work', { lane, ...(scene ? { scene } : {}), ...(thread ? { thread } : {}), ...(run ? { run } : {}), ...(by ? { by } : {}) }));
+    },
+    workOf: (lane) => get('SELECT * FROM scene_work WHERE lane = ? ORDER BY event DESC LIMIT 1', lane) ?? null,
+    listWork: (project) => all('SELECT * FROM scene_work WHERE project = ? ORDER BY event', project),
     sceneChanges: (project) => all('SELECT * FROM scene_changes WHERE project = ? ORDER BY event', project).map((r) => ({ ...r, data: json(r.data) })),
   };
+  return self;
 }

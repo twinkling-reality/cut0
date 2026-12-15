@@ -80,23 +80,6 @@ export function threadChange(store, who, project, input) {
   return { ref: t.id, class: t.class === 'P' ? 'P' : cls, payload };
 }
 
-// The scenes a thread spans now: each span's scene, or the live scenes its material went to.
-export function liveSpans(store, project, spans) {
-  const out = [];
-  const seen = new Set();
-  const walk = (id, line, n) => {
-    const r = id === FILM ? { id, status: 'live' } : store.sceneRow(project, id);
-    if (!r || n > 50) return;
-    if (r.status === 'live') {
-      if (!seen.has(id)) { seen.add(id); out.push({ scene: id, ...(line ? { line } : {}) }); }
-      return;
-    }
-    for (const x of r.ended?.into ?? []) walk(x, line, n + 1);
-  };
-  for (const sp of spans) walk(sp.scene, sp.line, 0);
-  return out;
-}
-
 // Registers the owner op thread.
 export function createThreads({ store }) {
   store.ownerOp('thread', (input, request) => {

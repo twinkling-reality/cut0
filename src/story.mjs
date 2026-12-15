@@ -11,6 +11,7 @@
 //   proposal an agent's change to the scenes, waiting for the owner (scene-plan.mjs)
 //   thread   what runs across scenes (threads.mjs): its spans as the scenes are now, where they
 //            play in the film, and its notes; each scene lists the threads that span it
+//   working  the lanes with a live token that were given a scene or a thread (scene-work.mjs)
 //   option   who made it (a lane's role and mark, or the owner when it is one range of the owner's
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
@@ -42,7 +43,7 @@ import { round6, rangeUri } from './records.mjs';
 import { FILM, PROPOSAL_ID } from './scenes.mjs';
 import { filmOf, splitAt } from './scene-tree.mjs';
 import { fieldsOf } from './scene-plan.mjs';
-import { liveSpans } from './threads.mjs';
+import { scopeOf } from './scene-work.mjs';
 import { seconds } from './time.mjs';
 
 const VERSIONS = 'versions:';
@@ -306,7 +307,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const cutOut = (n) => (n.children.length || !n.row.cut ? null
     : { pieces: n.pieces.map((p) => (heldPiece(p) ? HELD : pieceOut(p))), duration_s: secs(n.cutLength), made: n.row.made });
   // The live threads, each spanning the scenes its spans are now; a span covers the scenes inside.
-  const threads = store.listThreads(project).filter((t) => t.status === 'live').map((t) => ({ t, spans: liveSpans(store, project, t.spans) }));
+  const threads = store.listThreads(project).filter((t) => t.status === 'live').map((t) => ({ t, spans: store.liveSpans(project, t.spans) }));
   const threadsOf = new Map();
   for (const { t, spans } of threads) {
     const mark = (n) => { if (!(threadsOf.get(n.id) ?? []).includes(t.id)) threadsOf.set(n.id, [...(threadsOf.get(n.id) ?? []), t.id]); n.children.forEach(mark); };
@@ -325,10 +326,19 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   }
   const threadOut = ({ t, spans }) => {
     const by = t.author === OWNER.actor ? { owner: true } : byOf(t.author);
-    const base = { id: t.id, by, status: t.status, film: filmOfThread(spans), notes: notesOf.get(t.id) ?? [] };
+    const base = { id: t.id, by, status: t.status, film: filmOfThread(spans), notes: notesOf.get(t.id) ?? [], working: working.filter((w) => w.thread === t.id).map(workOut) };
     if (!reader.seen(project, t.class)) return { ...base, ...PRIVATE, spans: spans.map((sp) => ({ scene: sp.scene })) };
     return { ...base, name: t.name, purpose: t.purpose ?? null, spans };
   };
+  // Who works where: the newest work of each lane whose token is live.
+  const now = Date.now();
+  const tokened = new Set(store.tokens().filter((t) => !t.revoked && (!t.expires || now < Date.parse(t.expires))).map((t) => t.lane));
+  const newestWork = new Map();
+  for (const w of store.listWork(project)) newestWork.set(w.lane, w);
+  const working = [...newestWork.values()].filter((w) => tokened.has(w.lane) && (w.scene || w.thread)).map((w) => ({
+    lane: w.lane, by: byOf(w.lane), scene: w.scene, thread: w.thread, run: w.run, since: w.time, scenes: scopeOf(store, w.lane).scenes,
+  }));
+  const workOut = ({ scenes: _s, ...w }) => w;
   let count = 0;
   function sceneOut(n) {
     count++;
@@ -346,6 +356,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       choices: choicesOf.get(n.id) ?? [],
       notes: [...notesOn(n.id), ...(carried.get(n.id) ?? [])],
       threads: threadsOf.get(n.id) ?? [],
+      working: working.filter((w) => w.scenes.has(n.id)).map(workOut),
       children: n.children.map(sceneOut),
     };
   }
@@ -361,7 +372,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const inTree = new Set(everyScene(tree).map((x) => x.id));
   const proposals = waitingProposals.filter((p) => whole || [p.scene, p.parent, ...(p.scenes ?? [])].some((x) => inTree.has(x))).map(proposalOut);
   return {
-    project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier, unplaced: rest,
+    project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
+    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), unplaced: rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };

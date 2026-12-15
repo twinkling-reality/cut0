@@ -43,6 +43,7 @@ test('each phase gets its own tools and prompt; the request and plan go on stdin
   assert.equal(promptFor({ mode: 'agent', phase: 'plan', project: 'demo', text: 'Shorter.', plan: 'ignored' }), 'Mode: Agent\nPhase: plan\nProject: demo\nRequest:\nShorter.');
   assert.equal(promptFor({ mode: 'agent', phase: 'make', project: 'demo', range: `cut0://asset/${A}`, text: 'Shorter.', plan: 'Trim clip 1.' }),
     `Mode: Agent\nPhase: make\nProject: demo\nRange: cut0://asset/${A}\nRequest:\nShorter.\n\nPlan the owner agreed to:\nTrim clip 1.`);
+  assert.equal(promptFor({ mode: 'ask', project: 'demo', work: { thread: 'th12' }, text: 'How?' }), 'Mode: Ask\nProject: demo\nThread: th12\nRequest:\nHow?');
 });
 
 test('the last message is read by fixed rules: the reply line, its reason, a clip, two versions', () => {

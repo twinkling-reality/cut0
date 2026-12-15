@@ -20,6 +20,7 @@ import { HELD, PRIVATE } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
 import { threadChange } from './threads.mjs';
+import { checkScope, scopeOf } from './scene-work.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -31,7 +32,7 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 // concept added in the same call), and the event kind of each.
 // Level records lanes write (levels.mjs): setups and payoffs on ranges, platform facts with their
 // source, lift proposals, reported conflicts and lookbook references.
-const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
+export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
 export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread' };
@@ -230,9 +231,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   }
 
   // The owner's precedents an agent must follow for a scene and topics, found without searching.
+  // A lane given a scene or a thread (scene-work.mjs) gets those of its work when it names no scene.
   function standing(project, { scene, topics } = {}) {
-    if (!project || (!scene && !topics?.length)) return undefined;
-    return store.standingFor({ project, scene: scene ?? null, topics: topics ?? [], projects: seen }).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
+    const work = scene ? null : scopeOf(store, calling.getStore());
+    const mine = work?.project === project ? work : null;
+    if (!project || (!scene && !mine && !topics?.length)) return undefined;
+    return store.standingFor({ project, scene: scene ?? mine?.scene ?? null, thread: mine?.thread ?? null, topics: topics ?? [], projects: seen })
+      .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
   }
   // Every live precedent of a project that reaches past one item, and those about the whole film,
   // then those lifted to a level that reaches it from other works.
@@ -364,6 +369,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       }
       out[k] = a[k].map((item, i) => {
         try {
+          checkScope(store, env.actor, project, k, item);
           if (k === 'concepts') return store.putConcept(env, item).id;
           if (k === 'decisions') return store.addDecision(env, project, item).id;
           if (k === 'branches') return store.addBranch(env, project, item).id;
@@ -429,14 +435,22 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     store.needProject(project);
     const d = declared(a);
     const p = store.getProject(project);
-    const scene = d.scene ?? null;
-    const rules = scene || d.topics?.length ? standing(project, d) : standingAll(project);
+    // A lane given work (scene-work.mjs) is briefed on it when it names no scene.
+    const w = d.scene || d.scene_name !== undefined ? null : scopeOf(store, calling.getStore());
+    const work = w?.project === project ? { ...(w.scene ? { scene: w.scene } : { thread: w.thread }), scenes: [...w.scenes] } : null;
+    const scene = d.scene ?? work?.scene ?? null;
+    const rules = scene || work || d.topics?.length ? standing(project, d) : standingAll(project);
     // A scene no record has made yet holds nothing.
     const none = d.scene_name !== undefined;
-    const open = none ? [] : store.listDecisions({ project, scene: scene ?? undefined }).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
-    const versions = none ? [] : store.listBranches({ project, scene: scene ?? undefined }).map(branchView).filter(Boolean);
+    // A scene's records, the scenes inside it, and those of the scenes a change ended whose material
+    // it now holds (a split, a merge, an unnest): a lane on it is briefed on what came before.
+    const under = scene ? store.scenesUnder(project, scene) : null;
+    const reach = under ? new Set([...under, ...store.scenesBefore(project, [...under])]) : null;
+    const on = (x) => !reach || reach.has(x.scene);
+    const open = none ? [] : store.listDecisions({ project }).filter(on).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
+    const versions = none ? [] : store.listBranches({ project }).filter(on).map(branchView).filter(Boolean);
     return {
-      project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), topics: d.topics ?? [],
+      project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),

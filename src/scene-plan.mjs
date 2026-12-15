@@ -290,6 +290,8 @@ export function planScene(store, project, input) {
     case 'remove': {
       const n = node('scene', input.scene);
       if (n.length.cmp(ZERO) > 0) fail('scene', `${n.id} plays ${secs(n.length)} s: merge it with a scene beside it instead, so nothing the film plays is lost.`, 409);
+      const held = holdings(store, project, under(n).map((x) => x.id));
+      if (held.length) fail('scene', `${n.id} holds ${held.join(', ')}: a scene removed would leave ${held.length === 1 && held[0].startsWith('1 ') ? 'it' : 'them'} without a scene. Keep it, or rename it.`, 409);
       const ids = n.parent.children.map((c) => c.id).filter((id) => id !== n.id);
       patch.move.push(...placed(n.parent.id, ids));
       patch.end.push(...under(n).map((x) => ({ id: x.id, into: [] })));
@@ -310,6 +312,38 @@ export function planScene(store, project, input) {
   }
   for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
   return { action, fields, patch, class: named.some((x) => x.cls === 'P') ? 'P' : 'D' };
+}
+
+// What scenes hold that a removal would leave without a scene: decisions and versions, the owner's
+// standing notes and rulings, thread spans, scene proposals waiting on them, and lanes working there.
+function holdings(store, project, ids) {
+  const set = new Set(ids);
+  const n = (k, one, many = `${one}s`) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
+  const count = (sql, ...a) => store.db.prepare(sql).all(project, ...a).filter((r) => set.has(r.scene)).length;
+  const threads = store.listThreads(project).filter((t) => t.status === 'live' && t.spans.some((sp) => set.has(sp.scene))).length;
+  // Notes on a scene a change ended show on the live scenes its material went to: removing all of
+  // those would leave them on none.
+  const liveFrom = (id, seen = new Set()) => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const r = store.sceneRow(project, id);
+    return !r ? [] : r.ended ? (r.ended.into ?? []).flatMap((x) => liveFrom(x, seen)) : [id];
+  };
+  const carried = new Set([...store.scenesBefore(project, ids)].filter((id) => { const at = liveFrom(id); return at.length && at.every((x) => set.has(x)); }));
+  const notes = store.db.prepare("SELECT scene FROM precedents WHERE project = ? AND status = 'standing'").all(project).filter((r) => set.has(r.scene) || carried.has(r.scene)).length;
+  // Only lanes that can still work: a revoked or expired lane works nowhere.
+  const now = Date.now();
+  const tokened = new Set(store.tokens().filter((t) => !t.revoked && (!t.expires || now < Date.parse(t.expires))).map((t) => t.lane));
+  const work = [...new Map(store.db.prepare('SELECT lane, project, scene FROM scene_work ORDER BY event').all().map((w) => [w.lane, w])).values()].filter((w) => w.project === project && set.has(w.scene) && tokened.has(w.lane)).length;
+  const waiting = store.listSceneProposals(project, { status: 'open' }).filter((p) => [p.scene, ...(p.scenes ?? []), ...(p.children ?? [])].some((x) => set.has(x))).length;
+  return [
+    ...n(count('SELECT scene FROM decisions WHERE project = ? AND superseded_by IS NULL'), 'decision'),
+    ...n(count('SELECT scene FROM branches WHERE project = ?'), 'version'),
+    ...n(notes, 'standing precedent'),
+    ...n(threads, 'thread span'),
+    ...n(waiting, 'scene proposal'),
+    ...n(work, 'lane working there', 'lanes working there'),
+  ];
 }
 
 // An agent's change: worked out as the owner's would be, and kept with its reason as a proposal.

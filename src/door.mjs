@@ -19,15 +19,16 @@ import { underHold, recordUnderHold, mutedBy, heardHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
-import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
+import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS, LEVEL_LISTS } from './door-graph.mjs';
 import { withEvents, LANE_BYTES } from './activity.mjs';
+import { workFor, giveWork, scopeOf, scenesOfWork, checkPlaces } from './scene-work.mjs';
 import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
 import { createRulings, ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
-import { boundGate } from './bound.mjs';
+import { BOUND, boundGate } from './bound.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -95,6 +96,12 @@ export const TOOL_SCOPES = {
   preview: 'read',
 };
 
+// Every tool, as a read or a write, and every route of the agents' API (daemon.mjs) the same way, a
+// tool route as the tool it carries: columns of the one table bound.mjs keeps (BOUND.writes).
+export const TOOL_KINDS = Object.fromEntries(Object.keys(BOUND.tools).map((t) => [t, BOUND.writes.tools.includes(t) ? 'write' : 'read']));
+export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filter(([r, how]) => /^\w+ \/(?:api\/(?!owner|board|session)|mcp$)/.test(r) && how !== 'session')
+  .map(([r, how]) => [r, BOUND.writes.routes.includes(r) ? 'write' : how === 'tool' || how === 'mcp' ? 'tool' : 'read']));
+
 const short = (v, n = 80) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
   return s.length > n ? `${s.slice(0, n - 1)}...` : s;
@@ -143,6 +150,127 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     try { return await fn(); } finally {
       release();
       if (turns.get(lane) === tail) turns.delete(lane);
+    }
+  }
+
+  // ---------- where a write lands ----------
+
+  const OWN = 'own';
+  const at = (path, k) => (path ? (typeof k === 'number' ? `${path}[${k}]` : `${path}.${k}`) : String(k));
+  const here = (a, what = 'this') => (isStr(a?.project) ? { project: a.project, field: 'project' } : { unknown: `${what} names no project`, field: 'project' });
+  const sceneOfRecord = (get, id) => (typeof id === 'string' ? get(id)?.scene ?? null : null);
+  const stepScene = (id) => {
+    const st = typeof id === 'string' ? store.getStep(id) : null;
+    return sceneOfRecord(store.getBranch, st?.branch) ?? sceneOfRecord(store.getDecision, st?.decision);
+  };
+  const eventAt = store.db.prepare('SELECT project, ref FROM events WHERE id = ?');
+  const sceneAt = store.db.prepare("SELECT project FROM scenes WHERE id = ? AND id <> 'film'");
+  const precedentAt = store.db.prepare('SELECT scene FROM precedents WHERE id = ?');
+  // The scenes a record of one of these kinds is on.
+  const SCENES_OF = {
+    b: (id) => [sceneOfRecord(store.getBranch, id)],
+    d: (id) => [sceneOfRecord(store.getDecision, id)],
+    s: (id) => [stepScene(id)],
+    t: (id) => [precedentAt.get(id)?.scene ?? null],
+    th: (id) => { const x = store.getThread(id); return x ? [...scenesOfWork(store, x.project, { thread: id })] : []; },
+  };
+  // The place of one string an argument holds, when it names a record: an event's record by its id
+  // ("b12"), a scene ("sc12"), a preview ("v..."), media ("a..."), or any of them in a cut0:// address.
+  function placeOfId(v, field) {
+    if (v.startsWith('cut0://')) return v.slice(7).split(/[/?#]/).flatMap((x) => (x && x.length <= 64 ? placeOfId(x, field) : []));
+    let m;
+    if ((m = /^sc(\d{1,12})(?:-\d{1,3})?$/.exec(v))) { const r = sceneAt.get(v); return r ? [{ project: r.project, scene: v, field }] : []; }
+    if (ASSET_ID.test(v)) return store.getAsset(v) ? [{ asset: v, field }] : [];
+    if (previews && /^v[0-9a-f]{16}$/.test(v)) {
+      let n;
+      try { n = previews.named({ id: v }); } catch (e) { if (e instanceof Refusal) return []; throw e; }
+      return [{ project: n.project, scenes: [...n.branches.map((b) => sceneOfRecord(store.getBranch, b)), ...n.decisions.map((x) => sceneOfRecord(store.getDecision, x)), ...n.steps.map(stepScene)], field }];
+    }
+    if ((m = /^([a-z]{1,2})(\d{1,15})$/.exec(v))) {
+      const r = eventAt.get(Number(m[2]));
+      if (!r || r.ref !== v) return [];
+      return [{ project: r.project, scenes: (SCENES_OF[m[1]]?.(v) ?? []).filter(Boolean), field, what: v }];
+    }
+    return [];
+  }
+  function namedIn(a) {
+    const out = [];
+    let seen = 0;
+    const walk = (v, path, depth) => {
+      if (++seen > 20000 || depth > 32) throw new Refusal({ field: path || 'arguments', fix: 'the arguments nest too deep, or hold too much, for cut0 to tell where they land.' }, 413);
+      if (typeof v === 'string') { if (v.length <= 600) out.push(...placeOfId(v, path || 'arguments')); return; }
+      if (Array.isArray(v)) { v.forEach((x, i) => walk(x, at(path, i), depth + 1)); return; }
+      if (!v || typeof v !== 'object') return;
+      for (const [k, x] of Object.entries(v)) {
+        if (k === 'project' && x !== undefined && x !== null) out.push(isStr(x) ? { project: x, field: at(path, k) } : { unknown: `${at(path, k)} is no project's id`, field: at(path, k) });
+        walk(x, at(path, k), depth + 1);
+      }
+    };
+    walk(a, '', 0);
+    return out;
+  }
+  const declaredScene = (a) => () => {
+    const d = graph.declared(a);
+    if (d.scene) return [{ project: a.project, scene: d.scene, field: 'scene' }];
+    return d.scene_name !== undefined ? [{ unknown: `no scene is named ${JSON.stringify(d.scene_name)} yet, and a new scene is not inside your work`, field: 'scene' }] : [];
+  };
+  const levelPlace = (env, kind, input, field) => () => [{ project: store.levelDraft(env, kind, input ?? {}).project ?? null, field, what: `a ${kind}` }];
+  const lists = (a, ctx) => Object.keys(RECORD_LISTS).filter((k) => Array.isArray(a[k])).flatMap((k) => {
+    if (k === 'concepts') return [{ project: null, field: 'concepts', what: 'a concept (vocabulary of every project)' }];
+    if (!LEVEL_LISTS[k]) return [];
+    return a[k].map((item, i) => levelPlace(agentActor(ctx.lane), LEVEL_LISTS[k], { ...(item && typeof item === 'object' ? item : {}), project: a.project }, `${k}[${i}]`));
+  });
+  function mintPlaces(b) {
+    const given = (v) => v !== undefined && v !== null;
+    if (!given(b?.scene) && !given(b?.thread)) return [here(b, 'the mint'), { unknown: 'the lane it mints would work anywhere: give it a scene or a thread of your work', field: 'scene' }];
+    return [here(b, 'the mint'), () => {
+      const work = workFor(store, b.project, b);
+      return [{ project: b.project, scenes: [...scenesOfWork(store, b.project, work)], field: work.scene ? 'scene' : 'thread' }];
+    }];
+  }
+  function revokePlaces(ctx, b) {
+    const of = b?.token ? store.tokenFor(b.token)?.lane : b?.lane;
+    if (of === ctx.lane) return OWN;
+    const w = isStr(of) ? scopeOf(store, of) : null;
+    return w ? [{ project: w.project, scenes: [...w.scenes], field: 'lane' }] : [{ unknown: `${isStr(of) ? of : 'that lane'} has no work inside yours`, field: 'lane' }];
+  }
+  const LANDS = {
+    propose: (a, ctx) => [here(a), declaredScene(a), ...lists(a, ctx)],
+    board_post: (a) => [here(a), declaredScene(a)],
+    lane_checkpoint: () => OWN,
+    ingest: (a) => [here(a)],
+    export_fcpxml: (a) => [here(a)],
+    relay: (a, ctx) => {
+      const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane };
+      if (a.precedent !== undefined) {
+        const s = isStr(a.project) && isStr(a.precedent?.scene) ? store.sceneFor(a.project, a.precedent.scene, 'precedent.scene') : null;
+        return [here(a), s?.id ? { project: a.project, scene: s.id, field: 'precedent.scene' } : { unknown: 'a precedent from a lane with work stands on a scene of it: give precedent.scene', field: 'precedent.scene' }];
+      }
+      if (a.practice !== undefined) return [here(a)];
+      const lv = graph.relayKey(a);
+      if (lv) return [levelPlace(voice, lv, a[lv], lv)];
+      if (a.post !== undefined) { const p = isStr(a.post) ? store.getPost(a.post) : null; return [p ? { project: p.project, field: 'post' } : { unknown: `no post ${short(a.post, 40)}`, field: 'post' }]; }
+      return [here(a)];
+    },
+    preview: (a) => (a.id !== undefined ? [] : [here(a)]),
+    'POST /api/tokens': (b) => mintPlaces(b),
+    'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
+    'POST /api/import/board': (b) => [here(b, 'the import')],
+    'POST /api/import/fcp': (b) => [here(b, 'the import')],
+    'POST /api/import/fcp/watch': (b) => [here(b, 'the watch')],
+    'POST /api/backup': () => [{ project: null, field: 'route', what: 'a backup (the whole database)' }],
+  };
+  for (const [t, k] of [...Object.entries(TOOL_KINDS), ...Object.entries(ROUTE_KINDS)]) if (k === 'write' && !LANDS[t]) throw new Error(`door.mjs: the write ${t} has no place in LANDS`);
+  function landsOf(ctx, key, a) {
+    const w = ctx?.lane ? scopeOf(store, ctx.lane) : null;
+    if (!w) return;
+    const own = LANDS[key](a ?? {}, ctx);
+    if (own === OWN) return;
+    const eager = [...own.filter((x) => typeof x !== 'function'), ...namedIn(a ?? {})];
+    checkPlaces(store, w, eager);
+    for (const later of own.filter((x) => typeof x === 'function')) {
+      const more = later();
+      if (more.length) checkPlaces(store, w, more);
     }
   }
 
@@ -439,7 +567,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (store.countSince(ctx.lane, ['post'], hourAgo()) >= b.posts_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} posted ${b.posts_per_hour} times in the last hour, its budget.` }, 429);
       const p = validatePost({ ...input, lane: ctx.lane });
       checkShape({ key: input.key, title: p.title, body: p.body, detail: p.detail, where: p.where, labels: p.media.map((m) => m.label ?? '') }, 'post');
-      const pushed = graph.standing(p.project, graph.declared(input));
+      const said = graph.declared(input);
+      const pushed = graph.standing(p.project, said);
       const seen = store.db.prepare('SELECT id FROM posts WHERE lane = ? AND key = ?').get(ctx.lane, p.key);
       if (seen) {
         const first = store.getPost(seen.id);
@@ -848,6 +977,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         if (store.activity.carries?.(JSON.stringify(args ?? {}))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
         if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
         try {
+          if (TOOL_KINDS[name] === 'write') landsOf(ctx, name, args ?? {});
           const run = () => tools[name](ctx, args ?? {});
           return guard(await (name === 'export_fcpxml' ? inTurn(ctx?.lane ?? '', run) : run()));
         } catch (e) {
@@ -860,6 +990,11 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     read: (ctx, uri) => track(ctx, 'read', { uri }, () => { need(ctx, 'read'); try { return guard(readUri(uri, boundOf(ctx))); } catch (e) { throw redact(e); } }),
     // A call that is not a door tool (an import, a backup), added to the activity log the same way.
     track,
+    route(ctx, method, p, body) {
+      const kind = ROUTE_KINDS[`${method} ${p}`];
+      if (!kind) throw new Refusal({ field: 'route', fix: `${method} ${p} is not a route of the agents' API.` }, 404);
+      if (kind === 'write') landsOf(ctx, `${method} ${p}`, body);
+    },
     toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t])),
     guard,
     rulings,
@@ -874,7 +1009,6 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   // Lane tokens: only a caller with the tokens scope mints or revokes them. A mint may declare the
   // model the lane runs on; it is kept in the activity log, for the lane's profile. The lane joins
   // as its role (the lane's name unless one is given), with the title of its work and the minter's
-  // team, whose goal a mint may give (roles.mjs).
   //
   function live(t) { return !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now()); }
   function mayManage(ctx, lane) {
@@ -883,7 +1017,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       throw new Refusal({ field: 'lane', fix: `${lane} was minted by another lane: only that lane or the lead mints or revokes its tokens.` }, 403);
     }
   }
-  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal } = {}) {
+  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal, project, scene, thread } = {}) {
     need(ctx, 'tokens');
     if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
     checkLane(lane);
@@ -915,10 +1049,13 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     const granted = Object.fromEntries(Object.entries(budgetOf(budget)).map(([k, v]) => [k, Math.min(v, own[k])]));
     const joining = { role: checkRole(role ?? lane), title: checkTitle(title), goal: checkTitle(goal, 'goal') };
     for (const [k, v] of Object.entries(joining)) checkShape(v, k);
+    const work = workFor(store, project, { scene, thread });
     return store.atomic(() => {
       const minted = store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: granted, note: note ?? `minted by ${ctx.lane}` });
       const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: ctx.lane, team: { id: ctx.lane, title: joining.goal }, title: joining.title });
-      return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}) };
+      if (work) giveWork(store, lane, project, work, { by: ctx.lane });
+      else if (store.workOf(lane)?.scene || store.workOf(lane)?.thread) giveWork(store, lane, store.workOf(lane).project, {}, { by: ctx.lane });
+      return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}), ...(work ? { work: { project, ...work } } : {}) };
     });
   }
   function revokeTokens(ctx, { lane, token } = {}) {

@@ -969,8 +969,10 @@ export function graphStore(ctx) {
   // every one on the whole film, and every standing rule or kind-wide no that shares a topic.
   // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
-  function standingFor({ project, scene, topics = [], projects }) {
+  function standingFor({ project, scene, thread = null, topics = [], projects }) {
     const near = scene ? ctx.scenesAround(project, scene) : null;
+    // The threads that span the scene, or the one thread worked on (threads.mjs).
+    const threads = new Set(thread ? [thread] : scene ? ctx.threadsOver(project, scene) : []);
     const rows = all(`SELECT p.*, l.level, l.identity AS l_identity, l.outlet AS l_outlet FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
       WHERE p.status IN ('standing', 'open') ORDER BY p.event DESC`);
     const want = new Set(topics);
@@ -983,9 +985,10 @@ export function graphStore(ctx) {
       const tp = JSON.parse(r.topics);
       const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
       const sameScene = here && near && near.has(r.scene);
-      const whole = here && (r.scene === FILM || (r.scene === null && !JSON.parse(r.data).thread));
+      const onThread = here && r.scene === null ? JSON.parse(r.data).thread ?? null : null;
+      const whole = here && (r.scene === FILM || (r.scene === null && !onThread));
       const shared = tp.some((t) => want.has(t));
-      if (sameScene || whole || shared || (above && !here)) hits.push({ row: r, wide });
+      if (sameScene || whole || shared || (onThread && threads.has(onThread)) || (above && !here)) hits.push({ row: r, wide });
     }
     hits.sort((a, b) => Number(b.wide) - Number(a.wide));
     return hits.slice(0, 40).map((h) => precedentOut(h.row));

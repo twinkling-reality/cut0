@@ -475,23 +475,26 @@ export async function startDaemon(opts = {}) {
         // A run's token: only the routes bound.mjs opens to it.
         const bound = door.boundOf(ctx);
         door.gate.route(req.method, p, bound);
+        // Each route of the agents' API is a read or a write (door.mjs ROUTE_KINDS): its body is read
+        // and checked there; a tool is checked as its tool, in door.call.
+        const bodyOf = async () => { const body = await readJson(req); door.route(ctx, req.method, p, body); return body; };
         let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
         if (m && req.method === 'POST') {
           const out = await door.call(m[1], ctx, await readJson(req));
           return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run ? 201 : 200, out);
         }
         if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, door.read(ctx, url.searchParams.get('uri')));
-        if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await readJson(req)));
-        if (p === '/api/tokens/revoke' && req.method === 'POST') return sendJson(res, 200, door.revoke(ctx, await readJson(req)));
+        if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await bodyOf()));
+        if (p === '/api/tokens/revoke' && req.method === 'POST') return sendJson(res, 200, door.revoke(ctx, await bodyOf()));
         if (p === '/api/import/board' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
-          const a = await readJson(req);
+          const a = await bodyOf();
           checkProjectId(a.project, 'project');
           return sendJson(res, 201, await door.track(ctx, 'import_board', a, () => importBoard({ store, project: a.project, from: a.from, lane: ctx.lane, log })));
         }
         if (p === '/api/import/fcp' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
-          const a = await readJson(req);
+          const a = await bodyOf();
           checkProjectId(a.project, 'project');
           // The lead waits for this one: utility QoS, like the media the owner waits for.
           return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => withQos('utility', () => importFcp({ store, project: a.project, source: fcpSource(a), dataDir: realData, log, wait: opts.fcpWait }))));
@@ -500,7 +503,7 @@ export async function startDaemon(opts = {}) {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a library watch is the lead\'s: send the lead token.' }, 403);
           if (req.method === 'GET') return sendJson(res, 200, { watches: fcpWatch.list() });
           if (req.method === 'POST') {
-            const a = await readJson(req);
+            const a = await bodyOf();
             checkProjectId(a.project, 'project');
             if (a.bundle !== undefined || a.copy !== undefined) throw new Refusal({ field: a.bundle !== undefined ? 'bundle' : 'copy', fix: 'a watch reads the automatic backups: give backups {"root", "library"}, both optional.' });
             if (a.on !== undefined && typeof a.on !== 'boolean') throw new Refusal({ field: 'on', fix: 'on is true or false.' });
@@ -514,6 +517,7 @@ export async function startDaemon(opts = {}) {
         }
         if (p === '/api/backup' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
+          await bodyOf();
           return sendJson(res, 201, door.track(ctx, 'backup', {}, () => {
             const b = backupNow(store.db, backupDir, { force: true });
             return { name: b.name, bytes: b.bytes, head: b.head, pruned: b.pruned.length, line: `Backed up ${b.head} events as ${b.name} (${b.bytes} bytes) in the backups folder.` };

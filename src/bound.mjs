@@ -36,6 +36,13 @@ export const BOUND = Object.freeze({
     // The board's own page and script: no records.
     'GET /': 'shared', 'GET /index.html': 'shared', 'GET /board.js': 'shared', 'GET /*': 'shared',
   },
+  // Every tool and route that writes, for any token: a write by a lane given a scene or a thread
+  // lands only inside its work (door.mjs LANDS, scene-work.mjs checkPlaces). Every other tool and
+  // route of the agents' API reads. A preview is a write: it queues work.
+  writes: {
+    tools: ['propose', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview'],
+    routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
+  },
   mcp: {
     initialize: 'shared', 'server/discover': 'shared', ping: 'shared', 'tools/list': 'shared', 'resources/templates/list': 'shared',
     'tools/call': 'tool', 'resources/read': 'uri', 'resources/list': 'own',

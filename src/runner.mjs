@@ -38,6 +38,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { workFor, giveWork } from './scene-work.mjs';
 import { DAEMON, OWNER, requestMeta } from './store.mjs';
 import { parseSubject, settingsClash } from './records.mjs';
 import { lineFor, word, servedWords } from './activity-lines.mjs';
@@ -103,7 +104,8 @@ export const SYSTEM = {
   plan: [
     'You are cut0\'s Agent, planning a change the owner asked for in their video project. Nothing changes until the owner agrees to your plan.',
     'You can only look, with cut0\'s tools (find, read, brief). You never see footage, frames or file paths: only measurements, records and ids.',
-    'First call brief for the project, with the scene if the request names one, and follow the owner\'s standing precedents. Never widen a no.',
+    'First call brief for the project, with the scene if the request names one, and follow the owner\'s standing precedents. Never widen a no. '
+      + 'A Scene or Thread line is the work you were given: read the whole film, and write only there.',
     'Before each tool call, say in one short sentence what you will look up and why.',
     `Your last message is the plan alone, in at most ${PLAN_LINES} lines of at most 25 words each, in Final Cut Pro's own words: what will move, which clips (by asset id and time), and by how much.`,
     'End the plan with a line "Versions: <n>": how many versions you will export, 1 unless the owner\'s call is between techniques. cut0 lets the run export that many and no more.',
@@ -130,11 +132,11 @@ export const SYSTEM = {
 
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
-// The prompt on stdin: the mode and phase, the project, the range if one was given, the owner's
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [] }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null }) {
   const ph = phaseOf(mode, phase);
   return [
-    `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`, ...(range ? [`Range: ${range}`] : []), 'Request:', text,
+    `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
+    ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(range ? [`Range: ${range}`] : []), 'Request:', text,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
     ...(ph === 'make' && Number.isInteger(exports) ? ['', `Versions this run may export: ${exports}.`] : []),
     ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
@@ -789,7 +791,8 @@ export function createRunner({
       role = checkRole(b.role);
       if (door.scrub(role) !== role) throw new Refusal({ field: 'role', fix: 'role is the job in plain words, never a file path or a media file\'s name.' });
     }
-    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role };
+    const work = workFor(store, b.project, { scene: b.scene, thread: b.thread });
+    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role, work };
   }
 
   function busy() {
@@ -916,9 +919,10 @@ export function createRunner({
     const { run, args, shown } = launch({ ...r, id, team, name }, phase);
     note(run, 'run_start', {
       run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), program: path.basename(command[0]), flags: shown },
-      team, title, range: r.range, request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
     }, { cls: 'P', model: r.model });
     const role = join(r, id, team, title);
+    if (r.work) giveWork(store, id, r.project, r.work, { run: id });
     spawnAgent(run, args, promptFor({ ...r, phase }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     return {
@@ -1046,7 +1050,7 @@ export function createRunner({
     const a = argsOf(start);
     const r = {
       id, mode: 'agent', project: start.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, provider: providerFor(start.project), exports,
+      role: a.agent?.role ?? null, work: a.work ?? null, provider: providerFor(start.project), exports,
     };
     madeWherePlanned(id, start, r.provider);
     const { run, args, shown } = launch(r, 'make');
