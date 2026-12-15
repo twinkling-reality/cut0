@@ -59,13 +59,16 @@ function frame(W, H, level, lanes, takes = 1) {
 
 function picture(cache, key, url, status, size, label) {
   if (!url) {
-    const why = { pending: 'Making the preview', 'not made': 'No preview yet', failed: 'The preview could not be made' }[status] ?? (status === 'held' ? 'Held back' : 'Plays nothing yet');
-    return h('div', { class: 'picture empty', style: { width: `${size.w}px`, height: `${size.h}px` } }, h('span', { text: why }));
+    const why = { pending: '', waiting: '', 'not made': 'No preview yet', failed: 'The preview could not be made', none: 'This cannot be shown' }[status] ?? (status === 'held' ? 'Held back' : 'Plays nothing yet');
+    return h('div', { class: 'picture empty', style: { width: `${size.w}px`, height: `${size.h}px` } }, why ? h('span', { text: why }) : null);
   }
+  const path = url.split('?')[0];
   let v = cache.get(key);
-  if (!v || v.dataset.url !== url) {
+  if (v && v.dataset.path === path && v.dataset.url !== url && v.error) { v.dataset.url = url; v.src = url; }
+  if (!v || v.dataset.path !== path) {
     v = h('video', { class: 'picture', preload: 'auto', playsinline: true, 'aria-label': label });
     v.dataset.url = url;
+    v.dataset.path = path;
     v.src = url;
     cache.set(key, v);
   }
@@ -192,7 +195,7 @@ function sceneStage(st, on, size) {
         h('figcaption', {},
           h('p', { class: 'who' }, v.by.owner ? null : mark(v.by), h('span', { text: maker(v.by) }), h('span', { class: 'small quiet', text: clock(v.duration) })),
           v.status === 'picked' ? h('p', { class: 'quiet', text: 'Chosen' })
-            : choice?.status === 'open' ? button('Choose', `choose:${v.id}`, (ev) => { ev.stopPropagation(); on.choose(v.id); }) : null));
+            : choice?.status === 'open' && !v.now ? button('Choose', `choose:${v.id}`, (ev) => { ev.stopPropagation(); on.choose(v.id); }) : null));
     }));
   takes.style.gridTemplateColumns = `repeat(${size.cols}, ${size.pic.w}px)`;
   const pictures = [takes, clockRow(st, on, length, n.children.slice(1).map((c) => c.in - n.in), [], []), h('p', { class: 'said', role: 'status', text: st.said })];

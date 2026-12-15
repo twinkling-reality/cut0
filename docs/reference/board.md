@@ -12,7 +12,7 @@ is enrolled).
 | Level | What it shows |
 | --- | --- |
 | The film | The selected scene playing with sound, as large as the window's height allows, with its film time and a ruler of the scenes inside it. Beside it: the scene's name, the agents working on it (what each is doing, each call as one plain line, and what a call read and changed), changes agents propose, and the notes. Under it, the film: section names, a tile per scene (its first frame inside a hairline edge, so a blank one stays in view, and its name; its width by its length), and one lane per thread: a line where it plays, its name over the start of each stretch. |
-| A scene opened in place | Its versions on one clock, in one row across the full width, as Final Cut Pro's audition window holds alternatives side by side; only the version heard has sound. Under each: who made it, its length, and Choose. A small graph shows the versions, each joined to the one it came from; a mark shows that version side by side. Past eight, the graph keeps the one playing and the newest, and Show All draws the rest. The notes and the agents working on the scene sit under the versions; a scene with one version has them beside it, or under it when that leaves its picture larger. In the film below, the opened scene takes 40% of the width and its scenes are named. |
+| A scene opened in place | Its versions on one clock (the scene as it plays, by You, beside the agents' versions until one is chosen; it is never chosen itself), in one row across the full width, as Final Cut Pro's audition window holds alternatives side by side; only the version heard has sound. Under each: who made it, its length, and Choose. A small graph shows the versions, each joined to the one it came from; a mark shows that version side by side. Past eight, the graph keeps the one playing and the newest, and Show All draws the rest. The notes and the agents working on the scene sit under the versions; a scene with one version has them beside it, or under it when that leaves its picture larger. In the film below, the opened scene takes 40% of the width and its scenes are named. |
 
 Selecting a thread shows its purpose, what it does in each scene it spans, the agents working on it
 and its notes. An agent's mark (its monogram: the first letters of its name, in a grey circle) sits
@@ -30,9 +30,20 @@ on the scene or thread it works on, and breathes while one of its calls is in fl
 | Accept or decline a proposed change | Accept, Decline | `scene_answer` |
 | Add a note to a scene or thread | Type in Add a note, then Return | `precedent` with `kind: "note"` |
 
-Each act shows at once and is put back, with cut0's own line, if the daemon refuses it; the story is then read again. An act on a
+Each act shows at once and is put back, with cut0's own line, if the daemon refuses it; the story is then read again, and
+the line names the scenes, threads and agents it gives by id as the board names them. An act on a
 scene cut0 is still saving waits; an act that cannot apply (a merge of a section's first scene, a split
 off the scene) is never sent.
+
+## Previews
+
+A preview is made when the owner looks, never for the whole film at once: the selected scene's
+(the board reads that one scene, which asks for it), and each version's shown in a scene opened in
+place (`POST /api/board/preview` with the request the read gives). One being made is asked about
+again every few seconds, as is one waiting while other previews are made first (a request cut0
+refuses for that counts as waiting): both show the still alone, with no words. One that cannot be
+shown says so, and is asked for again a little later. A preview's URL expires: a
+picture keeps playing what it loaded, and a fresh URL is asked for before it expires.
 
 ## Keys
 

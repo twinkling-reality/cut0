@@ -32,6 +32,7 @@ export function createApi() {
       session = (await answer(r)).session;
     },
     read: (path) => fetch(path, { headers: headers() }).then(answer),
+    post,
     async act(ops) {
       const begin = await post('/api/owner/begin', { ops });
       const body = { challenge: begin.challenge, events: begin.events };

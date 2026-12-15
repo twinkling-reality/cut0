@@ -49,23 +49,28 @@ function byOf(b) {
   return { lane: str(o.lane), role: str(o.role), name: str(o.name) ?? 'An agent', monogram: monogram(o.name) };
 }
 
-function previewOf(p) {
+function previewOf(p, made) {
   const o = obj(p);
   if (!o) return null;
-  const status = str(o.status) ?? 'not made';
-  return { status, url: status === 'ready' ? local(o.url) : null };
+  const id = str(o.id);
+  const m = id && made?.get(id);
+  const read = str(o.status) ?? 'not made';
+  const status = m && read !== 'ready' ? m.status : read;
+  const url = status !== 'ready' ? null : local(m && read !== 'ready' ? m.url : o.url);
+  const exp = Number(url ? new URL(url, HERE).searchParams.get('exp') : NaN);
+  return { id, status, url, exp: Number.isFinite(exp) ? exp : null, ask: obj(o.request) };
 }
 
-function versionOf(o) {
+function versionOf(o, made) {
   const held = o.status === 'withheld' || obj(o.side)?.withheld != null || obj(o.preview)?.withheld != null;
-  const preview = held ? null : previewOf(o.preview);
+  const preview = held ? null : previewOf(o.preview, made);
   return {
     id: o.id, label: str(o.label) ?? o.id, parent: str(o.parent), branch: str(o.branch) ?? o.id, by: byOf(o.by),
-    duration: num(o.duration_s), status: str(o.status) ?? 'open', held, url: preview?.url ?? null, previewStatus: preview?.status ?? null,
+    duration: num(o.duration_s), status: str(o.status) ?? 'open', held, url: preview?.url ?? null, previewStatus: preview?.status ?? null, preview,
   };
 }
 
-function choiceOf(c) {
+function choiceOf(c, made) {
   const o = obj(c);
   const id = str(o?.id);
   if (!id) return null;
@@ -77,7 +82,7 @@ function choiceOf(c) {
     const v = obj(x);
     if (!str(v?.id) || seen.has(v.id)) continue;
     seen.add(v.id);
-    versions.push(versionOf(v));
+    versions.push(versionOf(v, made));
   }
   return { id, kind, question: str(o.question), status: str(o.status) ?? 'open', versions };
 }
@@ -89,14 +94,20 @@ function sceneOf(raw, parent, depth, ctx) {
   if (!id || ctx.byId.has(id) || depth >= MAX_DEPTH) return null;
   const inS = num(raw.film_in_s);
   const plays = str(obj(raw.plays)?.from) ?? 'nothing';
-  const choices = list(raw.choices).map(choiceOf).filter(Boolean);
-  const versions = choices.find((c) => c.kind === 'versions')?.versions ?? [];
+  const choices = list(raw.choices).map((c) => choiceOf(c, ctx.made)).filter(Boolean);
+  const preview = plays === 'nothing' ? null : previewOf(raw.preview, ctx.made);
+  const versions = [...(choices.find((c) => c.kind === 'versions')?.versions ?? [])];
+  // What the scene plays now, its cut or the scenes inside it, is the owner's own version beside
+  // the agents' when no option is the owner's: it plays until one is chosen, and is never chosen.
+  if (versions.length && (plays === 'cut' || plays === 'scenes') && !versions.some((v) => v.by.owner)) {
+    versions.unshift({ id: `${id}:now`, label: 'As it plays', parent: null, branch: `${id}:now`, by: { owner: true }, duration: Math.max(0, num(raw.film_out_s) - inS), status: 'playing', held: false, url: preview?.url ?? null, previewStatus: preview?.status ?? null, preview, now: true });
+  }
   const picked = plays === 'pick' ? str(raw.plays.version) : null;
   const node = {
     id, key: str(raw.key), name: depth === 0 ? (str(raw.name) ?? 'Film') : nameOf(raw), parent, depth, index: 0,
     in: inS, out: Math.max(inS, num(raw.film_out_s)), plays,
     playing: picked ?? versions.find((v) => v.by.owner)?.id ?? null,
-    choices, versions, preview: plays === 'nothing' ? null : previewOf(raw.preview),
+    choices, versions, preview,
     notes: ctx.notesOf(raw.notes, { kind: 'scene', id }), working: [], proposals: [],
     suggested: list(raw.suggested).map(obj).filter(Boolean).map((s) => ({ at: num(s.at_s), film: num(s.film_s), op: obj(s.op) })),
     children: [], pending: raw.pending === true,
@@ -124,7 +135,17 @@ const LINES = {
   remove: (p, n) => `Remove ${n(p.scene)}`,
 };
 
-export function normalize(read) {
+export function ownWords(line, film) {
+  if (typeof line !== 'string') return '';
+  let out = line
+    .replace(/\bsc\d+(?:-\d+)*\b/g, (id) => (film.byId.has(id) ? `"${film.byId.get(id).name}"` : 'a scene'))
+    .replace(/\bth\d+\b/g, (id) => (film.threadById.has(id) ? `"${film.threadById.get(id).name}"` : 'a thread'))
+    .replace(/\bsp\d+\b/g, 'the change');
+  for (const [lane, name] of film.laneNames ?? []) out = out.split(lane).join(name);
+  return out;
+}
+
+export function normalize(read, made = null) {
   const r = obj(read) ?? {};
   const laneNames = new Map();
   for (const w of list(r.working)) if (str(w?.lane) && str(w?.by?.name)) laneNames.set(w.lane, w.by.name);
@@ -132,7 +153,7 @@ export function normalize(read) {
   const notes = [];
   const noteById = new Map();
   const ctx = {
-    byId: new Map(), versionAt: new Map(), laneNames,
+    byId: new Map(), versionAt: new Map(), laneNames, made,
     notesOf: (raw, on) => list(raw).map(obj).filter((n) => str(n?.id) && str(n?.text)).map((n) => {
       const note = { id: n.id, text: n.text, time: str(n.time), by: n.by, pending: n.pending === true };
       notes.push(note);
@@ -192,7 +213,7 @@ export function normalize(read) {
     byId.get(on).proposals.push(proposal);
   }
 
-  return { project: str(r.project), line: str(r.line), root, byId, threads, threadById, working, workingByLane, proposals, proposalById, versionAt: ctx.versionAt, noteById };
+  return { project: str(r.project), line: str(r.line), root, byId, threads, threadById, working, workingByLane, proposals, proposalById, versionAt: ctx.versionAt, noteById, laneNames };
 }
 
 export function tileOrder(film) {

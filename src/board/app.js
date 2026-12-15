@@ -1,5 +1,5 @@
 import { createApi, Refused } from './api.js';
-import { normalize, firstFocus, createLive, splitRead, mergeRead, moveRead, noteRead, pickRead, answerRead, clock, CanvasRefusal } from './model.js';
+import { normalize, firstFocus, createLive, splitRead, mergeRead, moveRead, noteRead, pickRead, answerRead, clock, ownWords, CanvasRefusal } from './model.js';
 import { render, only } from './view.js';
 
 const root = document.getElementById('board');
@@ -11,6 +11,7 @@ const MOST = 4;
 const st = {
   project: null, read: null, film: normalize(null), level: 'film', sel: { kind: 'scene', id: null }, scene: null, at: 0,
   shown: [], every: false, heard: null, t: 0, playing: false, said: '', draft: '', media: new Map(), live: createLive(), gone: false,
+  made: new Map(),
 };
 
 const videos = () => [...root.querySelectorAll('video.picture:not([aria-hidden])')];
@@ -35,7 +36,7 @@ function zoom(change, after) {
 
 function setRead(read) {
   st.read = read;
-  st.film = normalize(read);
+  st.film = normalize(read, st.made);
   const sel = st.sel.kind === 'thread' ? st.film.threadById.get(st.sel.id) : st.film.byId.get(st.sel.id);
   if (!sel) {
     const first = firstFocus(st.film);
@@ -54,6 +55,7 @@ async function reread() {
   try {
     setRead(await api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`));
     draw();
+    askPreviews();
   } catch (e) {
     if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
     say(`The story could not be read. ${e.line ?? ''}`.trim());
@@ -61,6 +63,51 @@ async function reread() {
 }
 let soon = null;
 const rereadSoon = () => { clearTimeout(soon); soon = setTimeout(reread, 250); };
+
+const SOON_S = 3;
+const LATER_S = 15;
+const later = new Map();
+let asking = null;
+function remember(id, answer) {
+  if (!id) return;
+  const status = typeof answer?.status === 'string' ? answer.status : 'waiting';
+  st.made.set(id, { status, url: typeof answer?.url === 'string' ? answer.url : null });
+  later.set(id, Date.now() + 1000 * (status === 'pending' || status === 'waiting' || status === 'not made' ? SOON_S : LATER_S));
+}
+async function askPreviews() {
+  clearTimeout(asking);
+  const n = st.film.byId.get(st.scene);
+  if (!n || st.gone || !st.project) return;
+  const now = Date.now();
+  const due = (p) => p && p.id && (later.get(p.id) ?? 0) <= now
+    && (p.status === 'not made' || p.status === 'pending' || p.status === 'waiting' || p.status === 'none' || (p.status === 'ready' && p.exp != null && p.exp * 1000 - now < 120000));
+  let changed = false;
+  try {
+    if (due(n.preview)) {
+      later.set(n.preview.id, now + 1000 * SOON_S);
+      const r = await api.read(`/api/board/story?project=${encodeURIComponent(st.project)}&scene=${encodeURIComponent(n.id)}`);
+      if (r?.film?.id === n.id && r.film.preview?.id === n.preview.id) remember(n.preview.id, r.film.preview);
+      changed = true;
+    }
+    const shown = st.level === 'scene' ? n.versions.filter((v) => st.shown.includes(v.id) && !v.now) : [];
+    for (const v of shown) {
+      if (!due(v.preview)) continue;
+      const p = v.preview;
+      later.set(p.id, now + 1000 * SOON_S);
+      if (!p.ask || (p.status !== 'not made' && p.status !== 'waiting' && p.status !== 'none')) remember(p.id, await api.read(`/api/board/preview/${encodeURIComponent(p.id)}`).catch(() => null));
+      else remember(p.id, await api.post('/api/board/preview', p.ask).catch(() => null));
+      changed = true;
+    }
+  } catch (e) {
+    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    later.set(n.preview?.id, now + 1000 * LATER_S);
+  }
+  if (changed) { setRead(st.read); draw(); }
+  const waits = [n.preview, ...n.versions.map((v) => v.preview)].filter((p) => p?.id && p.status !== 'failed' && p.status !== 'ready').map((p) => (later.get(p.id) ?? now) - now);
+  const exp = [n.preview, ...n.versions.map((v) => v.preview)].filter((p) => p?.exp).map((p) => p.exp * 1000 - now - 120000);
+  const next = Math.min(...waits, ...exp);
+  if (Number.isFinite(next)) asking = setTimeout(askPreviews, Math.max(1000, next));
+}
 
 // An act: shown at once on a copy of the read, sent, and put back with cut0's own words if refused;
 // the story is then read again, so nothing newer is lost and nothing of the act is left behind.
@@ -79,7 +126,8 @@ async function act(make) {
   } catch (e) {
     if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
     setRead(before);
-    say(e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was changed.');
+    if (e instanceof Refused) { await reread(); say(ownWords(e.line, st.film)); return; }
+    say('cut0 could not be reached. Nothing was changed.');
   }
   reread();
 }
@@ -135,6 +183,7 @@ function showScene(id, { keepLevel = false } = {}) {
   if (st.level === 'scene') openVersions(n);
   draw();
   root.querySelector(`[data-key="tile:${CSS.escape(id)}"]`)?.focus({ preventScroll: false });
+  askPreviews();
 }
 function openVersions(n) {
   const rest = n.versions.filter((v) => v.id !== n.playing && v.status !== 'rejected');
@@ -164,13 +213,13 @@ const on = {
   go(target) {
     if (target.kind === 'thread') return on.selectThread(target.id);
     showScene(target.id);
-    if (target.version) { const n = st.film.byId.get(target.id); if (n?.versions.length > 1) zoom(() => { st.level = 'scene'; openVersions(n); if (!st.shown.includes(target.version)) on.show(target.version); st.heard = target.version; }); }
+    if (target.version) { const n = st.film.byId.get(target.id); if (n?.versions.length > 1) zoom(() => { st.level = 'scene'; openVersions(n); if (!st.shown.includes(target.version)) on.show(target.version); st.heard = target.version; }, askPreviews); }
   },
   open() {
     const n = st.film.byId.get(st.scene);
     if (!n || n.versions.length < 2 || st.level === 'scene') return;
     st.playing = false;
-    zoom(() => { st.level = 'scene'; st.t = 0; openVersions(n); }, () => root.querySelector(`[data-key="take:${CSS.escape(st.heard)}"]`)?.focus());
+    zoom(() => { st.level = 'scene'; st.t = 0; openVersions(n); }, () => { root.querySelector(`[data-key="take:${CSS.escape(st.heard)}"]`)?.focus(); askPreviews(); });
   },
   close() {
     if (st.level !== 'scene') return;
@@ -184,6 +233,7 @@ const on = {
       st.shown = [...keep, id].sort((a, b) => n.versions.findIndex((v) => v.id === a) - n.versions.findIndex((v) => v.id === b));
     }
     draw();
+    askPreviews();
   },
   every() { st.every = true; draw(); root.querySelector('.graph .node')?.focus(); },
   hear(id) { st.heard = id; draw(); root.querySelector(`[data-key="take:${CSS.escape(id)}"]`)?.focus(); },
@@ -265,7 +315,7 @@ addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') {
     ev.preventDefault();
     if (st.level === 'film') on.open();
-    else if (st.film.byId.get(st.scene)?.choices.some((c) => c.kind === 'versions' && c.status === 'open')) on.choose(st.heard);
+    else if (st.film.byId.get(st.scene)?.choices.some((c) => c.kind === 'versions' && c.status === 'open') && !st.film.byId.get(st.scene).versions.find((v) => v.id === st.heard)?.now) on.choose(st.heard);
   }
 });
 addEventListener('resize', () => { if (st.read) draw(); });
