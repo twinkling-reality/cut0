@@ -239,8 +239,11 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
     result('Made two versions of the cut at 1 s.\nA: J-cut\nB: hard cut\nWhy A: the sound leads the picture in.\nWhy B: the cut lands on the change in tone.'),
   ]);
   const { run } = await planned({ mode: 'agent', project: 'demo', text: `Cut into the second half sooner. ${marker}` });
+  const waits = () => d.runner.waiting().filter((x) => x.run === run).map((x) => x.needs);
+  assert.deepEqual(waits(), ['plan']);
   // The owner changes the plan in their own words: the title follows.
   const v = await agreed(run, 'Cut clip 1 at 1 s, both ways.');
+  assert.deepEqual(waits(), ['pick']);
   assert.ok(witness('choose').prompt.endsWith('Plan the owner agreed to:\nCut clip 1 at 1 s, both ways.'));
   assert.equal(v.title, 'Cut clip 1 at 1 s, both ways');
   assert.equal(v.team.name, 'Cut into the second half sooner', 'the team keeps the name of its request');
@@ -261,6 +264,7 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
   assert.equal(r.status, 200, r.text);
   assert.deepEqual([r.json.version, r.json.label, r.json.why], [b.version, 'hard cut', 'the cut lands on the change in tone.']);
   assert.equal((await owner('run/pick', { run, version: a.version })).status, 409, 'picked once');
+  assert.deepEqual(waits(), []);
   const after = await ended(run);
   assert.deepEqual([after.status, after.needs, after.version], ['done', null, b.version]);
   assert.deepEqual(after.reply.options.map((o) => [o.key, o.picked ?? false, o.why ?? null]), [['A', false, null], ['B', true, 'the cut lands on the change in tone.']]);

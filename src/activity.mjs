@@ -11,6 +11,9 @@
 // A call seen from both sides (the door's row and a connector's) is linked (link()): both rows stay,
 // each shows the other, and the calls list shows the pair once. Connectors also tell the "now" view
 // what is running (addRunning()), so a lane shows the calls it is making while it makes them.
+//
+// Watchers (watch()) are told after each row or link is committed, and when a source of calls in
+// flight says its calls changed (changed()): the live stream (stream.mjs) reads what is new then.
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const CALLS = `
@@ -112,8 +115,11 @@ export function createActivity(db, store) {
   const insertKey = db.prepare('INSERT INTO call_keys (key, call) VALUES (?, ?)');
   const linkOf = db.prepare('SELECT l.other, l.side, c.* FROM call_links l JOIN calls c ON c.id = l.other WHERE l.call = ?');
   const insertLink = db.prepare('INSERT INTO call_links (call, other, side) VALUES (?, ?, ?)');
+  const afterQ = db.prepare('SELECT * FROM calls WHERE id > ? ORDER BY id LIMIT ?');
   // Whatever else is running now, by lane: each source a function that lists its calls in flight.
   const runningSources = new Set();
+  const watchers = new Set();
+  const notify = () => { for (const fn of watchers) { try { fn(); } catch { /* a watcher that fails misses this one */ } } };
 
   // The other side of a linked call, in short: who made it and how it went there.
   const linkOut = (l) => {
@@ -155,6 +161,7 @@ export function createActivity(db, store) {
         const id = Number(r.lastInsertRowid);
         for (const x of records) insertRecord.run(id, x.record, x.change, x.kind ?? null);
         db.exec('COMMIT');
+        notify();
         return id;
       } catch (e) {
         db.exec('ROLLBACK');
@@ -180,6 +187,7 @@ export function createActivity(db, store) {
         const id = Number(r.lastInsertRowid);
         insertKey.run(key, id);
         db.exec('COMMIT');
+        notify();
         return id;
       } catch (e) {
         db.exec('ROLLBACK');
@@ -199,6 +207,7 @@ export function createActivity(db, store) {
         insertLink.run(door, external, 'door');
         insertLink.run(external, door, 'external');
         db.exec('COMMIT');
+        notify();
         return true;
       } catch (e) {
         db.exec('ROLLBACK');
@@ -216,6 +225,10 @@ export function createActivity(db, store) {
     // A source of calls in flight: fn() returns [{ lane, tool, line, since, project, team, agent }].
     addRunning(fn) { runningSources.add(fn); },
     dropRunning(fn) { runningSources.delete(fn); },
+    // A source's calls in flight changed: its watchers read them again.
+    changed: notify,
+    watch(fn) { watchers.add(fn); },
+    unwatch(fn) { watchers.delete(fn); },
     running() {
       const out = [];
       for (const fn of runningSources) {
@@ -225,6 +238,8 @@ export function createActivity(db, store) {
     },
 
     get(id) { return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
+    // Calls after a call id, oldest first, as the calls list shows each one: where a reader of new rows goes on.
+    after(id, limit = 100) { return afterQ.all(id, limit).map((r) => callOut(r)); },
 
     // Calls newest first: by lane, tool, project, time (since and until, ISO times), a record they
     // touched, and before a call id (to page back). A call seen from both sides shows once: as the

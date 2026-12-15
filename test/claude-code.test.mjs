@@ -443,6 +443,16 @@ test('who made each call: the session is its team, a subagent its id with the ty
   let b = now.lanes.find((l) => l.lane === laneOf(s, B));
   assert.deepEqual([b.state, b.last_call, b.team, b.agent, b.running.map((x) => x.line)], ['running', null, s, { id: B }, ['Searched the web for "docs"']]);
   assert.deepEqual(now.lanes.find((l) => l.lane === laneOf(s)).running.map((x) => x.tool).sort(), ['Agent', 'Task']);
+  // The activity log's watchers (the live stream) are told when the calls in flight change, and only then.
+  let told = 0;
+  const heard = () => { told++; };
+  d.store.activity.watch(heard);
+  append(main, use(s, 'toolu_task_c', 'Grep', { pattern: 'tone' }));
+  d.claudeCode.tick();
+  assert.equal(told, 1);
+  d.claudeCode.tick();
+  assert.equal(told, 1);
+  d.store.activity.unwatch(heard);
   append(main, result(s, 'toolu_task_b', [{ type: 'text', text: 'private findings' }], { toolUseResult: { agentId: B, status: 'completed' } }));
   append(path.join(sub, `agent-${B}.jsonl`), result(s, 'toolu_b_1', 'y', { extra: side(B) }));
   d.claudeCode.tick();

@@ -34,7 +34,6 @@
 // stated intent (run_intent, class P); each tool call when its result comes back, linked to the
 // door's own row of that call, with the records it changed and the media and time ranges it
 // touched; run_plan, run_go, run_answer and run_pick; and run_end with the status, the new
-// version and the count of steps. Runs can be listed by the asset or record they touched.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -303,6 +302,8 @@ export function createRunner({
       AND json_extract(args, '$.phase') = 'make' AND json_extract(args, '$.status') IN ('done', 'choose') ORDER BY id DESC LIMIT 20`),
     open: db.prepare(`SELECT s.lane FROM calls s WHERE s.tool = 'run_start' AND s.${R}
       AND NOT EXISTS (SELECT 1 FROM calls e WHERE e.lane = s.lane AND e.tool = 'run_end' AND e.${R})`),
+    choosing: db.prepare(`SELECT e.lane FROM calls e WHERE e.tool = 'run_end' AND e.${R} AND json_extract(e.args, '$.status') = 'choose'
+      AND NOT EXISTS (SELECT 1 FROM calls p WHERE p.lane = e.lane AND p.tool = 'run_pick' AND p.${R}) ORDER BY e.id`),
     event: db.prepare('SELECT id, kind, payload FROM events WHERE id = ?'),
     maxRun: db.prepare(`SELECT max(CAST(substr(lane, 5) AS INTEGER)) AS n FROM calls WHERE tool = 'run_start' AND ${R}`),
   };
@@ -456,7 +457,7 @@ export function createRunner({
     for (const s of stepsOf(ev)) {
       if (s.kind === 'init') onInit(run, s);
       else if (s.kind === 'text') run.pending.push(s.text);
-      else if (s.kind === 'tool_use') { flushIntent(run); run.uses.set(s.id, { ...s, at: Date.now() }); }
+      else if (s.kind === 'tool_use') { flushIntent(run); run.uses.set(s.id, { ...s, at: Date.now() }); store.activity.changed?.(); }
       else if (s.kind === 'tool_result') onResult(run, s);
       else if (s.kind === 'result') run.result = s;
     }
@@ -1016,6 +1017,10 @@ export function createRunner({
       if (what === 'run/pick') return { status: 200, body: pick(body ?? {}, request) };
       if (what === 'run/stop') return { status: 200, body: await stop(body) };
       return undefined;
+    },
+    waiting() {
+      return [...q.open.all(), ...q.choosing.all()].map((r) => summary(q.start.get(r.lane))).filter((x) => x.needs)
+        .map((x) => ({ run: x.run, needs: x.needs, project: x.project, title: x.title, agent: x.agent, team: x.team, time: x.time }));
     },
     // When the daemon stops: every phase going is stopped and its run noted as interrupted.
     async stopAll() {

@@ -25,7 +25,7 @@
 // taken out. The prompts,
 // the agent's own text and its thinking are never read into the log. A call to cut0's own tools is
 // linked to the door's row of the same call. Calls still waiting for their result are shown as
-// running in the activity log's "now" view.
+// running in the activity log's "now" view, and its watchers are told when they change.
 //
 // What the connector has read (offsets, calls still waiting for a result, the subagents it knows)
 // is kept in the data folder, so a restart goes on where it stopped; each call is kept once, by its
@@ -90,6 +90,8 @@ export function createClaudeCode({
   let timer = null;
   let key = null;
   let lastTick = null;
+  // The calls in flight as the activity log's watchers last heard of them.
+  let lastShown = null;
 
   function load() {
     try {
@@ -421,6 +423,8 @@ export function createClaudeCode({
       }
       stale(new Set(on.map(([name]) => name)));
     }
+    const shown = JSON.stringify(running());
+    if (shown !== lastShown) { lastShown = shown; store.activity.changed?.(); }
     lastTick = iso(now());
     save();
     return { read, calls: state.stats.calls - before, on: on.length };

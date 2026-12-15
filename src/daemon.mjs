@@ -27,6 +27,7 @@ import { createFcpWatch } from './fcp/watch.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
 import { createRunner } from './runner.mjs';
+import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 import { createPreviews } from './previews.mjs';
@@ -131,7 +132,8 @@ export async function startDaemon(opts = {}) {
   const key = fresh ? crypto.randomBytes(32) : Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
   if (key.length !== 32) throw new Error(`cut0 will not start: ${keyFile} is not a 32-byte key.`);
   const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
-  const store = openStore(path.join(realData, 'cut0.db'), { key, onHead: writeHead });
+  let stream = null;
+  const store = openStore(path.join(realData, 'cut0.db'), { key, onHead: (h) => { writeHead(h); stream?.wake(); } });
   let chain;
   let views;
   try {
@@ -207,6 +209,8 @@ export async function startDaemon(opts = {}) {
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
   const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, ...(opts.agent ?? {}) });
+  // The live stream of what agents are doing, for the owner's board (stream.mjs).
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, log, ...(opts.stream ?? {}) });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
@@ -357,6 +361,14 @@ export async function startDaemon(opts = {}) {
           });
         }
         return sendJson(res, 404, { error: 'not found' });
+      }
+
+      if (p === '/api/owner/stream') {
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
+        // A same-origin GET carries no Origin (Fetch); any other origin is refused.
+        if (!fromBoard(req) || (origin !== undefined && origin !== boardOrigin)) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        return stream.serve(req, res);
       }
 
       if (p.startsWith('/api/owner/')) {
@@ -536,11 +548,12 @@ export async function startDaemon(opts = {}) {
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     ownerSession: session, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     async stop() {
+      stream.stop();
       backups?.stop();
       await runner.stopAll();
       fcpWatch.stop();
