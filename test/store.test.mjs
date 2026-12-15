@@ -81,6 +81,9 @@ test('events are append-only and the database refuses what only the owner may wr
   for (const kind of ['precedent', 'practice']) assert.throws(() => raw(s, { kind, payload: { scope: 'item' } }), /owner's, or relayed/, kind);
   assert.throws(() => raw(s, { kind: 'precedent', actor: 'relayed', payload: { scope: 'rule', words_kind: 'paraphrase' } }), /verbatim/);
   for (const kind of ['decision', 'branch', 'step', 'guide']) assert.throws(() => raw(s, { kind, type: 'extractor', actor: 'cut0.x' }), /may not write/, kind);
+  // The Final Cut library connector logs the steps it sees between two backups, and nothing else of the story.
+  assert.doesNotThrow(() => raw(s, { kind: 'step', type: 'extractor', actor: 'cut0.fcp-library', payload: { do: 'clip.trimmed', who: 'unknown', observed: { run: 'r1' } } }));
+  for (const kind of ['decision', 'branch', 'guide']) assert.throws(() => raw(s, { kind, type: 'extractor', actor: 'cut0.fcp-library' }), /may not write/, kind);
   assert.throws(() => raw(s, { kind: 'no-such-kind' }), /may not write/);
   assert.throws(() => agentActor('owner'), (e) => e.name === 'Refusal');
   assert.throws(() => agentActor('cut0.probe'), (e) => e.name === 'Refusal');

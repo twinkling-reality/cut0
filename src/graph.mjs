@@ -250,7 +250,7 @@ export function applyGraph(ctx, ev, p) {
     case 'step':
       run('INSERT INTO steps (id, event, time, project, author, decision, branch, technique, class, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, p.decision ?? null, p.branch ?? null, p.technique ?? null, ev.class, JSON.stringify(p));
-      index(`${p.do}\n${p.why}\n${p.check}`, ev.ref, 'step', ev.project, ev.class, null);
+      index([p.do, p.why, p.check].filter(Boolean).join('\n'), ev.ref, 'step', ev.project, ev.class, null);
       break;
     case 'action':
       run('INSERT OR IGNORE INTO actions (id, event, time, project, author, run, seq, step, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -927,6 +927,37 @@ export function graphStore(ctx) {
       const cls = c.cls(input.class);
       c.done();
       return tx(() => ({ id: append({ ...env, project, ref: (id) => `s${id}`, class: cls, derived: s.evidence ?? [] }, 'step', s).ref }));
+    },
+    // Steps an extractor saw between two versions of an edit, such as two backups of a Final Cut
+    // library. Nobody said why they were taken, so they carry no why or check: who is "unknown",
+    // and observed names the extractor's run and the two versions.
+    addObservedSteps(env, project, list) {
+      needProject(project);
+      if (env.type !== 'extractor') throw new Refusal({ field: 'token', fix: 'observed steps come from an extractor.' }, 403);
+      if (!Array.isArray(list)) throw new Refusal({ field: 'steps', fix: 'steps is a list.' });
+      if (list.length > 20000) throw new Refusal({ field: 'steps', fix: `send at most 20000 observed steps at once; this had ${list.length}.` });
+      const clean = list.map((s, i) => {
+        const c = check();
+        const f = `steps[${i}]`;
+        const out = { do: c.text(s?.do, `${f}.do`, { required: true, max: 2000, fix: 'add do: what changed, in the tool\'s own words.' }) };
+        for (const k of ['panel', 'control', 'value', 'at', 'action', 'change']) { const v = c.text(s?.[k], `${f}.${k}`, { max: 300 }); if (v) out[k] = v; }
+        if (!s?.observed || typeof s.observed !== 'object' || !isStr(s.observed.run)) c.fail(`${f}.observed`, 'observed is {"run", "from", "to"}: the run that saw the step and the two versions it lies between.');
+        else out.observed = { run: s.observed.run, from: s.observed.from ?? null, to: s.observed.to ?? null };
+        if (s.app !== undefined) out.app = { name: String(s.app?.name ?? '').slice(0, 80), ...(s.app?.version ? { version: String(s.app.version).slice(0, 80) } : {}) };
+        if (s.about !== undefined) {
+          if (!s.about || typeof s.about !== 'object' || !ASSET_ID.test(String(s.about.asset))) c.fail(`${f}.about`, 'about is {"asset", "in", "out"} on one asset.');
+          else out.about = { asset: s.about.asset, ...(s.about.in !== undefined ? { in: String(s.about.in), out: String(s.about.out) } : {}) };
+        }
+        if (s.detail !== undefined) {
+          const size = Buffer.byteLength(JSON.stringify(s.detail) ?? '');
+          if (size > 16 * 1024) c.fail(`${f}.detail`, `detail is ${size} bytes; the most is 16384.`);
+          else out.detail = s.detail;
+        }
+        out.who = 'unknown';
+        c.done();
+        return out;
+      });
+      return tx(() => clean.map((s) => append({ ...env, project, ref: (id) => `s${id}`, class: 'D' }, 'step', s).ref));
     },
     // Actions come in bulk from a transcript or a hook; one already recorded (same run and seq) is skipped.
     addActions(env, project, list) {

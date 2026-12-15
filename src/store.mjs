@@ -27,6 +27,8 @@ export const VERSION = '0.1.0';
 export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', ...GRAPH_KINDS.owner];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
+// Extractors that also log the steps they observe between two versions of an edit.
+const STEP_EXTRACTORS = ['cut0.fcp-library'];
 const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon];
 const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
@@ -69,6 +71,7 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
   WHEN NOT ((NEW.actor_type = 'owner' AND NEW.kind IN (${sqlList(OWNER_KINDS)}))
     OR (NEW.actor_type = 'agent' AND NEW.kind IN (${sqlList(AGENT_KINDS)}))
     OR (NEW.actor_type = 'extractor' AND NEW.kind IN (${sqlList(EXTRACTOR_KINDS)}))
+    OR (NEW.actor_type = 'extractor' AND NEW.kind = 'step' AND NEW.actor IN (${sqlList(STEP_EXTRACTORS)}))
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
@@ -152,9 +155,11 @@ CREATE INDEX IF NOT EXISTS job_deps_dep ON job_deps (dep);
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2],
-  segment: ['cpu', 3], hash: ['cpu', 3],
+  segment: ['cpu', 3], hash: ['cpu', 3], 'fcp-read': ['library', 2],
 };
-export const RESOURCES = ['encode', 'decode', 'cpu'];
+export const RESOURCES = ['encode', 'decode', 'cpu', 'library'];
+// Resources whose jobs read no footage, so they need not wait for the media first.
+const UNGATED = new Set(['library']);
 // Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
 export const FIRST_ANALYSIS_TIER = 2;
 const planOf = (kind) => JOB_PLAN[kind] ?? ['cpu', 2];
@@ -1123,14 +1128,15 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       });
     },
     // The next job for one of these resources: nothing it waits on unfinished; board media and
-    // proxies first (no analysis starts while one is queued or running); then by tier and age.
+    // proxies first (no analysis starts while one is queued or running, though a library read
+    // may); then by tier and age.
     nextJob(resources = RESOURCES) {
       const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
       const top = media ? FIRST_ANALYSIS_TIER - 1 : 1e9;
       const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? ORDER BY tier, id LIMIT 1");
       let best = null;
       for (const r of resources) {
-        const row = pick.get(r, top);
+        const row = pick.get(r, UNGATED.has(r) ? 1e9 : top);
         if (row && (!best || row.tier < best.tier || (row.tier === best.tier && row.id < best.id))) best = row;
       }
       return jobOut(best);

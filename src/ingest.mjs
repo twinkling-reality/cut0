@@ -14,6 +14,8 @@ import crypto from 'node:crypto';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, SAFE_INPUT, holdTag, checkInput } from './media.mjs';
 import { underHold, overlaps, spansOutside } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
+import { importFcp } from './fcp/connector.mjs';
+import { watchOf } from './fcp/watch.mjs';
 import { remuxable, makeRemux, run, withQos, qosNow } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 
@@ -93,7 +95,7 @@ export async function resolveAsset(store, real, id, { project = null } = {}) {
 
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
-  remuxHevc = false, pressure = memoryPressure, resources = RESOURCES,
+  remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, fcpWait,
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
@@ -430,7 +432,16 @@ export function createIngest({
     return { note: item.proxy ? 'proxy made' : 'plays as it is' };
   }
 
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, 'post-media': postMedia };
+  // A read of the newest finished backup of a watched library (see fcp/watch.mjs).
+  async function fcpRead(job) {
+    const w = watchOf(dataDir, job.data.watch);
+    if (!w) return { status: 'skipped', note: 'the watch was turned off' };
+    const source = { backups: { ...(w.root ? { root: w.root } : {}), ...(w.library ? { library: w.library } : {}) } };
+    const r = await importFcp({ store, project: job.project, source, dataDir, log, wait: fcpWait });
+    return { note: r.line, data: { run: r.run, unchanged: r.unchanged, observations: r.observations, steps: r.steps, files: r.files } };
+  }
+
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // ---------- the worker: one loop per resource ----------
 

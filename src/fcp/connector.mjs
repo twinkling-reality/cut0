@@ -1,0 +1,382 @@
+// The Final Cut library connector. It copies a library's databases (from the newest finished
+// automatic backup, a library bundle, or a folder of copies made before), reads the copy without
+// Final Cut, and writes what it holds into a project as cut0 records:
+//
+//   one read                  run, extractor "fcp-library"
+//   a media file (FFAsset)    asset, by the library's asset id (the library keeps no hash of the
+//                             media), at the address fcp://library/<library>/asset/<uid>
+//   a project                 asset of type "sequence", at fcp://library/<library>/project/<id>
+//   an item on a timeline     observations on the range it covers on the sequence: fcp.placement
+//                             (with the source ranges on the media assets), fcp.effect, fcp.title,
+//                             fcp.generator, fcp.volume, fcp.audio_fades, fcp.transition
+//   a marker                  fcp.marker on its point or range of the sequence
+//   a change since last read  an observed step, with its C2PA action, between the two backups
+//   the file behind a media   fcp.file on the media asset, naming the asset cut0 knows by the same
+//                             content id; and fcp.use on that asset, for each range of it a
+//                             timeline uses, with where on the sequence it sits
+//
+// Ranges are exact seconds from the start of the asset: on a media asset, a clip's in-point less
+// the asset's start timecode. Names of projects, events and media, and marker text, are class P:
+// they are read at all only when the owner has turned on share.private for the project, and then
+// written as their own fcp.name and fcp.marker_text observations. Media paths are class N: they are
+// read only to find each file and make its content id, and never leave the reading process. Title
+// text and frames are never read. A read that finds the library as it was at the last read writes
+// nothing. The copying and reading run in a child process at the caller's QoS. It never opens,
+// launches or scripts Final Cut Pro, and never writes under ~/Movies.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readLibrary, toJson, isUnder, MOVIES, PORT_VERSION } from './reader.mjs';
+import { copyLibrary, removeCopy } from './copy.mjs';
+import { pickNewestBackup, DEFAULT_ROOT } from './backups.mjs';
+import { diffCopies } from './diff.mjs';
+import { mediaIdsOf, liveLibraryOf } from './media-files.mjs';
+import { nicedCmd } from '../media.mjs';
+import { extractorActor, DAEMON } from '../store.mjs';
+import { Refusal } from '../refusal.mjs';
+import { seconds } from '../time.mjs';
+
+export const EXTRACTOR = 'fcp-library';
+export const TOOL = 'fcp-connector';
+export const KEEP_COPIES = 3;
+// Frame rates as exact frames a second, the way cut0 keeps an asset's rate.
+const NTSC = { 23.976: '24000/1001', 29.97: '30000/1001', 47.952: '48000/1001', 59.94: '60000/1001', 119.88: '120000/1001' };
+const IMAGE_TYPE = /image|jpeg|png|heic|heif|tiff|gif|bmp|raw|dng/i;
+
+const hex = (...parts) => crypto.createHash('sha256').update(parts.join('\u0000')).digest('hex');
+export const mediaAssetId = (uid) => `a${hex('fcp-asset', uid).slice(0, 16)}`;
+export const sequenceAssetId = (id) => `a${hex('fcp-project', id).slice(0, 16)}`;
+// "1001/24000s" to "1001/24000"; "5s" to "5".
+const ratStr = (r) => (typeof r === 'string' && /^-?\d+(\/\d+)?s$/.test(r) ? r.slice(0, -1) : null);
+const ratQ = (r) => { const s = ratStr(r); return s === null ? null : seconds(s); };
+const rateOfFps = (fps) => (NTSC[fps] ?? (Number.isInteger(fps) && fps > 0 ? String(fps) : null));
+// "1001/24000s" (a frame's length) to "24000/1001" (frames a second).
+const rateOfFrame = (r) => { const m = /^(\d+)\/(\d+)s$/.exec(String(r ?? '')); return m && m[1] !== '0' ? `${m[2]}/${m[1]}` : null; };
+
+// Where the copies live: one folder per library under the data folder.
+export const copiesRoot = (dataDir) => path.join(dataDir, 'fcp-copies');
+
+// The source to copy: { backups: { root?, library? } }, { bundle }, or { copy } (a folder of copies).
+async function copyOf(source, root, { log, wait }) {
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const allowedRoots = [root];
+  if (source.copy) {
+    const folder = path.resolve(source.copy);
+    if (isUnder(folder, MOVIES)) throw new Refusal({ field: 'copy', fix: 'copy is a folder of copies outside ~/Movies; to read a library there, name it as bundle or read its backups.' });
+    if (!fs.existsSync(path.join(folder, 'CurrentVersion.flexolibrary'))) throw new Refusal({ field: 'copy', fix: 'copy is a folder holding a copied CurrentVersion.flexolibrary.' });
+    return { folder, report: { source_kind: 'copies' }, picked: null, ours: false };
+  }
+  if (source.bundle) {
+    const { dest, report } = await copyLibrary(source.bundle, { scratch: root, allowedRoots, name: `bundle-${Date.now().toString(36)}` });
+    if (!report.clean) { removeCopy(dest, allowedRoots); throw new Refusal({ field: 'bundle', fix: 'the library changed while it was copied: try again in a minute, or read its newest backup.' }, 409); }
+    return { folder: dest, report, picked: null, ours: true };
+  }
+  const b = source.backups ?? {};
+  const r = await pickNewestBackup({
+    root: b.root ?? DEFAULT_ROOT, library: b.library ?? null, copy: true, scratch: root, allowedRoots, log,
+    quietSeconds: wait?.quiet, settleSeconds: wait?.settle, maxWaitSeconds: wait?.max,
+  });
+  return { folder: path.join(root, r.copyFolder), report: r.copy, picked: r.picked, ours: true };
+}
+
+// What a read found, without what changes from read to read (when, and where the copy is).
+function digestOf(doc) {
+  const { reader, ...rest } = doc;
+  const { read_at: _a, copy: _c, copyFolder: _f, ...r } = reader;
+  const { backupDate: _b, isAutomaticBackup: _i, ...lib } = rest.library;
+  return hex(toJson({ ...rest, library: lib, reader: r }, 0));
+}
+
+// The newest read of each library in a project: library id -> { id, digest, names, copy, ... }.
+export function lastRuns(store, project) {
+  const out = {};
+  const rows = store.db.prepare('SELECT id, params FROM runs WHERE project = ? AND extractor = ? ORDER BY event DESC').iterate(project, `cut0.${EXTRACTOR}`);
+  for (const row of rows) {
+    const p = JSON.parse(row.params);
+    if (typeof p.library === 'string' && !out[p.library]) out[p.library] = { id: row.id, ...p };
+  }
+  return out;
+}
+
+// Where a file is used in the timelines, from the newest read of each library: its fcp.use observations.
+export function usesOf(store, project, asset) {
+  return Object.values(lastRuns(store, project)).flatMap((r) => store.listObservations({ project, asset, name: 'fcp.use', run: r.id, latest: false, full: true }));
+}
+// How many timeline uses each file has: Map of asset id to count.
+export function useCounts(store, project) {
+  const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
+  const out = new Map();
+  if (!runs.length) return out;
+  const rows = store.db.prepare(`SELECT asset, count(*) AS n FROM observations WHERE project = ? AND name = 'fcp.use' AND run IN (${runs.map(() => '?').join(',')}) GROUP BY asset`).all(project, ...runs);
+  for (const r of rows) out.set(r.asset, r.n);
+  return out;
+}
+
+// Keep the newest copies of one library (at least two), so the next read has the one before to compare with.
+function prune(root, keep, libraryID) {
+  const mine = [];
+  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const dir = path.join(root, e.name);
+    try {
+      const owner = fs.readFileSync(path.join(dir, '.cut0-library'), 'utf8');
+      if (owner === libraryID) mine.push({ dir, t: fs.statSync(dir).mtimeMs });
+    } catch { /* not a copy of this library */ }
+  }
+  mine.sort((a, b) => b.t - a.t);
+  for (const m of mine.slice(Math.max(2, keep))) removeCopy(m.dir, [root]);
+}
+
+const typeOf = (a) => (IMAGE_TYPE.test(String(a.uttype ?? '')) ? 'image' : a.video ? 'video' : a.audio ? 'audio' : 'video');
+
+// The records for one read: assets first, then the observations, all from plain values. files:
+// library asset id -> { content_id, size } for the media files found.
+export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
+  const lib = doc.library;
+  const libKey = hex('fcp-library', lib.libraryID ?? lib.storeUUID ?? '').slice(0, 16);
+  const assets = [];
+  const items = [];
+  const media = new Map();
+  for (const a of doc.assets || []) {
+    const id = mediaAssetId(a.uid);
+    const start = ratQ(a.startR) ?? seconds(0);
+    const dur = ratQ(a.durationR);
+    const type = typeOf(a);
+    const fps = typeof a.fps === 'number' ? a.fps : null;
+    const probe = {
+      source: EXTRACTOR, fcp: { asset: a.uid }, uttype: a.uttype ?? null, type,
+      duration: a.duration ?? null, ...(dur ? { duration_exact: dur.toString() } : {}),
+      fps: type === 'video' ? fps : null, rate: type === 'video' ? rateOfFps(fps) : null, tc_start: start.toString(),
+      rotation: a.rotation ?? null, format: a.format ?? null,
+      sound: a.audio ? { rate: a.audioRate ?? null, channels: a.audioChannels ?? null } : null,
+    };
+    assets.push({ id, type, path: `fcp://library/${libKey}/asset/${a.uid}`, probe });
+    const file = typeof files[a.uid]?.content_id === 'string' ? files[a.uid].content_id : null;
+    media.set(a.uid, { id, start, type, file });
+    if (file) items.push({ name: 'fcp.file', about: { asset: id, in: null, out: null }, value: { asset: file, bytes: files[a.uid].size ?? null } });
+    if (keepNames && typeof a.ref === 'string') items.push({ name: 'fcp.name', about: { asset: id, in: null, out: null }, value: { name: a.ref, of: 'media' }, text: a.ref, class: 'P' });
+  }
+  const sequences = [];
+  for (const p of doc.projects || []) {
+    const id = sequenceAssetId(p.id);
+    const dur = ratQ(p.durationR);
+    const rate = rateOfFrame(p.frameDuration);
+    const probe = {
+      source: EXTRACTOR, fcp: { project: p.id, sequence: p.sequenceUID ?? null }, type: 'sequence',
+      duration: p.duration ?? null, ...(dur ? { duration_exact: dur.toString() } : {}), fps: p.fps ?? null, rate,
+      width: p.frameSize?.[0] ?? null, height: p.frameSize?.[1] ?? null, format: p.format ?? null, sound: p.audioRate ? { rate: p.audioRate } : null,
+    };
+    assets.push({ id, type: 'sequence', path: `fcp://library/${libKey}/project/${p.id}`, probe });
+    sequences.push({ id, project: p.id, duration: dur ? dur.toString() : null });
+    const whole = { asset: id, in: null, out: null };
+    items.push({
+      name: 'fcp.sequence', about: whole,
+      value: { project: p.id, format: p.format ?? null, frame_size: p.frameSize ?? null, fps: p.fps ?? null, frame_duration: ratStr(p.frameDuration), audio_rate: p.audioRate ?? null,
+        duration: p.duration ?? null, duration_tc: p.durationTC ?? null, saved: p.modDate ?? null, items: p.stats ?? {}, lanes: p.lanes ?? {}, media_used: p.assetsUsed ?? 0, timing: p.timingCheck ?? null },
+    });
+    if (keepNames && typeof p.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: p.name, of: 'project', event: p.event ?? null }, text: p.name, class: 'P' });
+    const on = (startR, durationR) => {
+      const a = ratQ(startR);
+      const d = ratQ(durationR);
+      return a && d ? { asset: id, in: a.toString(), out: a.add(d).toString() } : null;
+    };
+    const walk = (it, parent) => {
+      const about = on(it.startR ?? it.atR, it.durationR);
+      if (!about) {
+        // a connected storyline stores no length of its own; its items carry the ranges
+        for (const c of [...(it.connected || []), ...(it.items || [])]) walk(c, parent);
+        return;
+      }
+      const sources = [];
+      const fileRefs = [];
+      const uses = [];
+      for (const uid of it.assetUIDs || []) {
+        const m = media.get(uid);
+        const s = ratQ(it.sourceStartR);
+        const d = ratQ(it.durationR);
+        if (m && s && d && m.type !== 'image') {
+          const tin = s.sub(m.start);
+          sources.push(`cut0://range/${m.id}/${tin}-${tin.add(d)}`);
+          if (m.file) {
+            fileRefs.push(`cut0://range/${m.file}/${tin}-${tin.add(d)}`);
+            uses.push({ m, about: { asset: m.file, in: tin.toString(), out: tin.add(d).toString() } });
+          }
+        } else if (m) {
+          sources.push(`cut0://asset/${m.id}`);
+          if (m.file) {
+            fileRefs.push(`cut0://asset/${m.file}`);
+            uses.push({ m, about: { asset: m.file, in: null, out: null } });
+          }
+        }
+      }
+      const base = { item: it.id, tc: it.tc ?? null };
+      // On the file: where this range of it sits in the film.
+      for (const u of uses) {
+        items.push({ name: 'fcp.use', about: u.about, value: { ...base, sequence: id, project: p.id, kind: it.kind, lane: it.lane ?? 0, at: { in: about.in, out: about.out }, media: u.m.id, enabled: it.enabled ?? true } });
+      }
+      items.push({
+        name: 'fcp.placement', about,
+        value: { ...base, kind: it.kind, lane: it.lane ?? 0, connected_to: parent, sources, ...(fileRefs.length ? { files: fileRefs } : {}), roles: it.roles ?? [], enabled: it.enabled ?? true,
+          ...(it.ref ? { ref: it.ref, ref_kind: it.refKind ?? null } : {}), ...(it.retimed ? { retimed: true } : {}),
+          ...(it.rateConform ? { rate_conform: it.rateConform } : {}), ...(it.components ? { components: it.components } : {}) },
+      });
+      if (it.kind === 'title' || it.kind === 'generator') {
+        items.push({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
+      }
+      for (const e of it.effects || []) {
+        items.push({ name: 'fcp.effect', about, value: typeof e === 'string' ? { ...base, name: e } : { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+      }
+      for (const e of it.adjusted || []) items.push({ name: 'fcp.effect', about, value: { ...base, name: e.effect, intrinsic: true, params: e.params ?? [] } });
+      if (it.volume) items.push({ name: 'fcp.volume', about, value: { ...base, ...it.volume } });
+      if (it.audioFades && Object.keys(it.audioFades).some((k) => k.endsWith('Offset'))) items.push({ name: 'fcp.audio_fades', about, value: { ...base, ...it.audioFades } });
+      if (it.kind === 'transition') items.push({ name: 'fcp.transition', about, value: { ...base, effects: it.effects ?? [], head_shift: it.headShift ?? null } });
+      if (keepNames && typeof it.name === 'string') items.push({ name: 'fcp.name', about, value: { ...base, name: it.name, of: 'item' }, text: it.name, class: 'P' });
+      for (const c of it.connected || []) walk(c, it.id);
+      for (const c of it.items || []) walk(c, it.id);
+    };
+    for (const it of p.timeline || []) walk(it, null);
+    for (const m of Array.isArray(p.markers) ? p.markers : []) {
+      const a = ratQ(m.tR);
+      if (!a) continue;
+      const d = ratQ(m.durationR) ?? seconds(0);
+      const about = { asset: id, in: a.toString(), out: a.add(d).toString() };
+      items.push({ name: 'fcp.marker', about, value: { marker: m.id ?? null, kind: m.kind, tc: m.tc ?? null, on: m.on ?? null, local: m.local ?? null, text_chars: m.nameChars ?? (typeof m.name === 'string' ? m.name.length : null), ...(m.approx ? { approx: true } : {}) } });
+      if (keepNames && typeof m.name === 'string' && m.name) items.push({ name: 'fcp.marker_text', about, value: { marker: m.id ?? null, text: m.name }, text: m.name, class: 'P' });
+    }
+  }
+  return { assets, sequences, items, libKey };
+}
+
+// One step from the diff, as an observed step: what changed, where, and its C2PA action.
+function stepOf(s, { sequence, observed, app }) {
+  const where = s.tc ? ` at ${s.tc}${s.lane !== undefined ? ` lane ${s.lane}` : ''}` : '';
+  const short = (v) => (v === undefined ? '' : JSON.stringify(v));
+  let detail = '';
+  if (s.step === 'parameter.changed') detail = ` ${s.effect} ${s.param}: ${short(s.from)} -> ${short(s.to)}${s.display ? ` (inspector ${short(s.display.from)} -> ${short(s.display.to)})` : ''}`;
+  else if (s.from !== undefined || s.to !== undefined) detail = ` ${short(s.from)} -> ${short(s.to)}`;
+  if (s.effect && s.step !== 'parameter.changed') detail += ` ${s.effect}`;
+  if (s.template) detail += ` template ${s.template}`;
+  const at = typeof s.start === 'number' && sequence ? seconds(s.start) : null;
+  return {
+    do: `${s.step}${s.kind ? ` ${s.kind}` : ''}${where}${detail}`.slice(0, 2000),
+    change: s.step, action: s.action, panel: s.effect || s.param ? 'inspector' : 'timeline',
+    ...(s.param ? { control: `${s.effect ?? ''} ${s.param}`.trim() } : {}),
+    ...(s.from !== undefined || s.to !== undefined ? { value: `${short(s.from)} -> ${short(s.to)}`.slice(0, 300) } : {}),
+    ...(s.tc ? { at: s.tc } : {}),
+    ...(sequence ? { about: at ? { asset: sequence, in: at.toString(), out: at.toString() } : { asset: sequence } } : {}),
+    app, observed, detail: s,
+  };
+}
+
+// The reading half of an import, which touches only files: copy the library, read the copy, find
+// the content ids of its media files, and the steps since the copy read before. prevs: the newest
+// run of each library (from lastRuns). Returns plain values with no media paths in them.
+export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, log = () => {} }) {
+  const got = await copyOf(source, root, { log, wait });
+  let doc;
+  try {
+    doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report })));
+  } catch (e) {
+    if (got.ours) removeCopy(got.folder, [root]);
+    throw new Refusal({ field: 'source', fix: `the copy could not be read as a Final Cut library (${e.message}).` }, 422);
+  }
+  const libraryID = doc.library.libraryID ?? doc.library.storeUUID ?? 'unknown';
+  const library = { catalog: doc.library.catalogVersion ?? null, backup: doc.library.backupDate ?? null, automatic: !!doc.library.isAutomaticBackup };
+  if (got.ours) fs.writeFileSync(path.join(got.folder, '.cut0-library'), libraryID, { mode: 0o600 });
+  const libKey = hex('fcp-library', libraryID).slice(0, 16);
+  const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, source), { cacheFile: path.join(root, `.media-${libKey}.json`) });
+  const digest = hex(digestOf(doc), toJson(Object.keys(files.ids).sort().map((k) => [k, files.ids[k].content_id]), 0));
+  const prev = prevs[libraryID] ?? null;
+  const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };
+  const report = { files: got.report?.files ?? null, clean: got.report?.clean ?? null };
+  if (prev && prev.digest === digest && prev.names === keepNames) {
+    if (got.ours) removeCopy(got.folder, [root]);
+    return { unchanged: true, libraryID, library, report, counts };
+  }
+  // The steps between the copy read last time and this one.
+  let diff = null;
+  const prevFolder = prev?.copy ? path.join(root, prev.copy) : null;
+  if (prevFolder && got.ours && fs.existsSync(prevFolder)) {
+    const d = diffCopies(prevFolder, got.folder, { keepNames: false });
+    diff = { from: d.old.backupDate ?? null, to: d.new.backupDate ?? null, library: d.library || [], projects: d.projects.map((p) => ({ id: p.project.new.id, steps: p.steps })) };
+  }
+  if (got.ours) prune(root, keep, libraryID);
+  return { unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, copy: got.ours ? path.basename(got.folder) : null, diff };
+}
+
+const CHILD = fileURLToPath(new URL('./read-child.mjs', import.meta.url));
+// readSide in a child process under the QoS of the caller (see withQos), so a big library does not
+// hold up the daemon. Its log lines come back on stderr.
+function readInChild(input, log) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(...nicedCmd(process.execPath, [CHILD]), { stdio: ['pipe', 'pipe', 'pipe'] });
+    const out = [];
+    let err = '';
+    child.stdout.on('data', (d) => out.push(d));
+    child.stderr.on('data', (d) => {
+      err += d;
+      for (let i = err.indexOf('\n'); i >= 0; i = err.indexOf('\n')) { log(err.slice(0, i)); err = err.slice(i + 1); }
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      let msg;
+      try { msg = JSON.parse(Buffer.concat(out).toString('utf8')); } catch { reject(new Error(`the library reader stopped with code ${code}`)); return; }
+      if (msg.refusal) reject(new Refusal(msg.refusal.problems, msg.refusal.status));
+      else if (msg.error) reject(new Error(msg.error));
+      else resolve(msg.result);
+    });
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+// Read a library and write its records into a project. Returns counts, never names or paths.
+// child: false reads in this process (for tests and tools).
+export async function importFcp({ store, project, source = {}, dataDir, log = () => {}, wait, keep = KEEP_COPIES, child = true } = {}) {
+  if (!dataDir) throw new Error('importFcp needs the data folder');
+  const root = copiesRoot(dataDir);
+  const keepNames = !!store.settingsOf(project)['share.private'];
+  const prevs = lastRuns(store, project);
+  const input = { source, root, wait, keepNames, keep, prevs };
+  const r = child ? await readInChild(input, log) : await readSide({ ...input, log });
+  const prev = prevs[r.libraryID] ?? null;
+  const { catalog, backup } = r.library;
+  const out = { project, library: hex('fcp-library', r.libraryID).slice(0, 16), catalog, backup, names: keepNames, unchanged: false,
+    assets: { added: 0, known: 0 }, sequences: 0, observations: 0, steps: 0, copy: r.report,
+    files: { found: r.counts.found, missing: r.counts.missing, read: r.counts.hashed, ingested: 0 } };
+  if (r.unchanged) {
+    return { ...out, unchanged: true, run: prev.id, line: `The library is as it was at run ${prev.id}: nothing written.` };
+  }
+  store.createProject(DAEMON, { id: project });
+  const version = `${TOOL} ${PORT_VERSION}; catalog ${catalog ?? 'unknown'}`;
+  const env = extractorActor(EXTRACTOR, TOOL, version);
+  const { assets, sequences, items } = recordsOf(r.doc, { keepNames, files: r.ids });
+  const run = store.startRun(env, project, {
+    params: { library: r.libraryID, digest: r.digest, names: keepNames, catalog, backup, automatic_backup: r.library.automatic,
+      copy: r.copy, projects: sequences.length, media: assets.length - sequences.length, files: r.counts.found },
+  });
+  for (const a of assets) {
+    const rec = store.recordAsset(env, project, { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+    if (a.type === 'sequence') {
+      out.sequences++;
+      const now = store.getAsset(a.id);
+      if (a.probe.duration_exact && now.media?.duration_exact !== a.probe.duration_exact) {
+        store.assetMedia(env, a.id, { duration: a.probe.duration, duration_exact: a.probe.duration_exact });
+      }
+    } else out.assets[rec.created ? 'added' : 'known']++;
+  }
+  out.files.ingested = new Set(Object.values(r.ids).map((x) => x.content_id).filter((id) => store.inProject(project, id))).size;
+  for (let i = 0; i < items.length; i += 2000) out.observations += store.observe(run, items.slice(i, i + 2000)).length;
+  if (r.diff) {
+    const observed = { run, from: r.diff.from, to: r.diff.to };
+    const app = { name: 'Final Cut Pro', ...(catalog ? { version: String(catalog) } : {}) };
+    const steps = [
+      ...r.diff.library.map((s) => stepOf(s, { sequence: s.id ? sequenceAssetId(s.id) : null, observed, app })),
+      ...r.diff.projects.flatMap((p) => p.steps.map((s) => stepOf(s, { sequence: sequenceAssetId(p.id), observed, app }))),
+    ];
+    if (steps.length) out.steps = store.addObservedSteps(env, project, steps).length;
+  }
+  log(`fcp: run ${run}, ${out.sequences} projects, ${out.assets.added + out.assets.known} media (${out.files.found} files found, ${out.files.ingested} ingested), ${out.observations} observations, ${out.steps} steps`);
+  return { ...out, run, line: `Read the library into ${project} as run ${run}: ${out.sequences} projects, ${out.assets.added} new media, ${out.files.found} files found (${out.files.ingested} of them ingested), ${out.observations} observations, ${out.steps} steps since the last read.` };
+}

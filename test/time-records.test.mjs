@@ -50,7 +50,7 @@ test('ranges snap to the asset\'s own frames, or samples for sound', () => {
   assert.ok(toRange(video, 9, 10.02).out.cmp(seconds(10.01)) <= 0);
   assert.throws(() => toRange(video, 9, 12), /past the end/);
   assert.throws(() => toRange(video, 2, 2.001), /empty/);
-  assert.throws(() => toRange(still, 0, 1), /ranges apply to video and sound/);
+  assert.throws(() => toRange(still, 0, 1), /ranges apply to video, sound and sequences/);
   assert.equal(readTime('7007/2000s').toString(), '7007/2000');
   assert.equal(readTime(-1), null);
 });

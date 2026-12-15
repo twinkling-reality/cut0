@@ -22,7 +22,9 @@ import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupNow, scheduleBackups } from './backup.mjs';
 import { importBoard } from './board-import.mjs';
-import { sendJson, serveMedia, inside, setQos } from './media.mjs';
+import { importFcp } from './fcp/connector.mjs';
+import { createFcpWatch } from './fcp/watch.mjs';
+import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -83,6 +85,23 @@ const listenOn = (server, port, host) => new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(port, host, () => { server.off('error', reject); resolve(server); });
 });
+
+// Where a Final Cut import reads from: one of a library bundle, a folder of copies, or the
+// automatic backups (a backups folder and a library name, both optional).
+function fcpSource(a) {
+  const given = ['bundle', 'copy', 'backups'].filter((k) => a[k] !== undefined);
+  if (given.length > 1) throw new Refusal({ field: given[1], fix: 'name one source: bundle, copy or backups.' });
+  for (const k of ['bundle', 'copy']) {
+    if (a[k] !== undefined && !(typeof a[k] === 'string' && a[k].startsWith('/') && a[k].length < 4096)) throw new Refusal({ field: k, fix: `${k} is an absolute path.` });
+  }
+  if (a.bundle) return { bundle: a.bundle };
+  if (a.copy) return { copy: a.copy };
+  const b = a.backups ?? {};
+  if (typeof b !== 'object' || Array.isArray(b)) throw new Refusal({ field: 'backups', fix: 'backups is {"root", "library"}, both optional.' });
+  if (b.root !== undefined && !(typeof b.root === 'string' && b.root.startsWith('/'))) throw new Refusal({ field: 'backups.root', fix: 'backups.root is an absolute path.' });
+  if (b.library !== undefined && !(typeof b.library === 'string' && b.library && !b.library.includes('/') && b.library.length <= 255)) throw new Refusal({ field: 'backups.library', fix: 'backups.library is the library\'s folder name in the backups folder.' });
+  return { backups: { root: b.root, library: b.library } };
+}
 
 export async function startDaemon(opts = {}) {
   process.umask(0o077);
@@ -145,8 +164,10 @@ export async function startDaemon(opts = {}) {
   setQos(opts.qos === undefined ? 'tier' : opts.qos);
   const ingest = createIngest({
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
-    remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}),
+    remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
   });
+  // Final Cut libraries read again after each finished automatic backup.
+  const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
 
   // The lead's token: minted once, kept in the data folder (mode 600), never in the log.
   const leadFile = path.join(realData, 'lead.token');
@@ -379,6 +400,27 @@ export async function startDaemon(opts = {}) {
           checkProjectId(a.project, 'project');
           return sendJson(res, 201, await importBoard({ store, project: a.project, from: a.from, lane: ctx.lane, log }));
         }
+        if (p === '/api/import/fcp' && req.method === 'POST') {
+          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
+          const a = await readJson(req);
+          checkProjectId(a.project, 'project');
+          // The lead waits for this one: utility QoS, like the media the owner waits for.
+          return sendJson(res, 201, await withQos('utility', () => importFcp({ store, project: a.project, source: fcpSource(a), dataDir: realData, log, wait: opts.fcpWait })));
+        }
+        if (p === '/api/import/fcp/watch') {
+          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a library watch is the lead\'s: send the lead token.' }, 403);
+          if (req.method === 'GET') return sendJson(res, 200, { watches: fcpWatch.list() });
+          if (req.method === 'POST') {
+            const a = await readJson(req);
+            checkProjectId(a.project, 'project');
+            if (a.bundle !== undefined || a.copy !== undefined) throw new Refusal({ field: a.bundle !== undefined ? 'bundle' : 'copy', fix: 'a watch reads the automatic backups: give backups {"root", "library"}, both optional.' });
+            if (a.on !== undefined && typeof a.on !== 'boolean') throw new Refusal({ field: 'on', fix: 'on is true or false.' });
+            const { backups } = fcpSource(a);
+            const w = fcpWatch.set({ project: a.project, library: backups.library ?? null, root: backups.root ?? null, on: a.on !== false });
+            const queued = a.on === false ? [] : fcpWatch.tick();
+            return sendJson(res, 201, { ...w, queued: queued.length, line: a.on === false ? 'The watch is off.' : `Watching the backups for ${a.project}: each new finished backup is read at background QoS.` });
+          }
+        }
         if (p === '/api/backup' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
           const b = backupNow(store.db, backupDir, { force: true });
@@ -436,18 +478,20 @@ export async function startDaemon(opts = {}) {
 
   for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
   ingest.start();
+  if (opts.fcpWatch !== false) fcpWatch.start();
   // A backup every night, into the data folder's backups folder unless --backups names another.
   const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
   const backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, fcpWatch, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     ownerSession: session, backupDir,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     async stop() {
       backups?.stop();
+      fcpWatch.stop();
       await ingest.stop();
       await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
       store.close();

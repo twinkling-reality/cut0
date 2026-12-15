@@ -14,6 +14,9 @@ const USAGE = `usage: cut0 <command> [options]
   backup                                    (a backup of the database now, with the lead token)
   import-board --project <id> [--from http://127.0.0.1:4747]
                                             (decisions, answers and media of an earlier board, read with GET only)
+  import-fcp --project <id> [--library <name>] [--backups-root <dir>] | --bundle <x.fcpbundle> | --copy <dir>
+                                            (a Final Cut library, from its newest finished backup by default)
+             --watch [--off]                (read again after each new finished backup, at background QoS)
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
   token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
@@ -134,6 +137,17 @@ async function main(argv) {
     case 'import-board':
       a.lead = true;
       return call(a, 'POST', '/api/import/board', { project: a.project, from: a.from ?? 'http://127.0.0.1:4747' });
+    case 'import-fcp': {
+      a.lead = true;
+      const abs = (p) => (typeof p === 'string' ? path.resolve(p) : undefined);
+      const source = a.bundle ? { bundle: abs(a.bundle) } : a.copy ? { copy: abs(a.copy) }
+        : { backups: { ...(a['backups-root'] ? { root: abs(a['backups-root']) } : {}), ...(a.library ? { library: a.library } : {}) } };
+      if (a.watch) {
+        if (!source.backups) throw new Error('--watch reads the automatic backups: use --library and --backups-root, not --bundle or --copy');
+        return call(a, 'POST', '/api/import/fcp/watch', { project: a.project, ...source, on: !a.off });
+      }
+      return call(a, 'POST', '/api/import/fcp', { project: a.project, ...source });
+    }
     case 'backup':
       a.lead = true;
       return call(a, 'POST', '/api/backup', {});

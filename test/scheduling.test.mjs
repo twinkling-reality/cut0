@@ -37,6 +37,11 @@ test('the picker: one resource at a time, proxies before analysis, nothing befor
   assert.equal(s.getJob(p1.id).waiting, 0);
   assert.equal(s.nextJob(['encode']).id, p1.id);
   assert.equal(s.nextJob(['cpu']), null, 'no analysis while a proxy is queued');
+  // A library read touches no footage: it need not wait for the proxies, and holds up nothing.
+  const read = s.enqueueJob({ project: 'demo', ref: 'fcp-watch:w1', kind: 'fcp-read', data: { watch: 'w1' } });
+  assert.deepEqual([read.resource, read.tier], ['library', 2]);
+  assert.equal(s.nextJob(['library']).id, read.id);
+  s.startJob(read.id); s.finishJob(read.id, 'done');
   assert.equal(s.nextJob(['decode']), null);
   s.startJob(p1.id);
   s.finishJob(p1.id, 'failed');

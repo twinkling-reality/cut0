@@ -45,7 +45,7 @@ export function readTime(x) {
 // The grid an asset's times sit on: its frames for video, its samples for sound. Stills have none.
 export function gridOf(asset) {
   if (!asset) return null;
-  if (asset.type === 'video' && asset.rate) return seconds(asset.rate);
+  if ((asset.type === 'video' || asset.type === 'sequence') && asset.rate) return seconds(asset.rate);
   if ((asset.type === 'video' || asset.type === 'audio') && asset.sound?.rate) return new Q(BigInt(asset.sound.rate));
   return null;
 }
@@ -58,13 +58,14 @@ export const rangeUri = (asset, tIn, tOut) => `cut0://range/${asset}/${tIn}-${tO
 // snapped to its frames (video) or samples (sound).
 export function toRange(asset, tIn, tOut, field = 'subject') {
   const grid = gridOf(asset);
-  if (!grid) throw new Refusal({ field, fix: `${asset.id} is a ${asset.type}: ranges apply to video and sound only. Use "cut0://asset/${asset.id}" as the subject.` });
+  if (!grid) throw new Refusal({ field, fix: `${asset.id} is a ${asset.type}: ranges apply to video, sound and sequences only. Use "cut0://asset/${asset.id}" as the subject.` });
   let a = readTime(tIn);
   let b = readTime(tOut);
   if (!a || !b) throw new Refusal({ field, fix: 'in and out are seconds from the start of the asset, as numbers (3.5) or exactly ("7007/2000"), with out after in.' });
   a = snap(a, grid);
   b = snap(b, grid);
-  const dur = seconds(asset.duration_exact ?? asset.duration ?? 0);
+  // A sequence (an edit) grows: its connector keeps its current length in media.
+  const dur = seconds(asset.media?.duration_exact ?? asset.duration_exact ?? asset.duration ?? 0);
   const end = floorTo(dur, grid);
   if (b.cmp(end) > 0) {
     if (b.sub(dur).toNumber() > 2 / grid.toNumber() + 0.001) {
