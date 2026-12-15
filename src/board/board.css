@@ -91,12 +91,16 @@ details.call > .link, details.call > p { display: block; margin: 4px 0 0; }
 .graph .ring { fill: none; stroke: var(--ink-3); stroke-width: 1; }
 .graph .node { cursor: pointer; outline: none; }
 .graph .node:focus-visible .ring, .graph .node:focus-visible .dot { stroke: var(--ink); stroke-width: 2; }
-.takes { display: flex; gap: var(--beside); }
+
+.takes { display: grid; gap: var(--beside); align-content: start; }
 .take { display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
 .take figcaption { display: flex; align-items: center; justify-content: space-between; gap: var(--space); min-height: 36px; padding: 4px 6px 4px 8px; border-radius: 6px; }
 .take.heard figcaption { background: var(--select); }
 .take:focus-visible { outline-offset: 4px; border-radius: 6px; }
-.below { display: grid; grid-template-columns: 1fr 1fr; gap: var(--edge); min-height: 0; overflow-y: auto; padding: 2px; margin-top: var(--space); }
+.below { flex: 1; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: var(--edge); min-height: 0; overflow-y: auto; padding: 2px; }
+.one { flex: 1; min-height: 0; display: flex; gap: var(--edge); }
+.one .pictures { flex: none; display: flex; flex-direction: column; gap: var(--space); }
+.one .beside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space); overflow-y: auto; padding: 2px; }
 .col { display: flex; flex-direction: column; gap: var(--space); }
 
 
@@ -112,8 +116,7 @@ details.call > .link, details.call > p { display: block; margin: 4px 0 0; }
 .tile.selected .label, .tile.selected .moments { background: var(--select); }
 .tile.pending .name { color: var(--ink-3); }
 .tile.dragging { z-index: 1; opacity: 0.8; }
-.tile .tick { position: absolute; top: 56px; width: 1px; height: 4px; background: var(--ink-2); }
-.canvas.at-scene .tile .tick { top: 20px; }
+.tile .tick { position: absolute; width: 1px; height: 4px; background: var(--ink-2); }
 .dots { display: flex; gap: 2px; flex: none; }
 .dots i { width: 5px; height: 5px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ink-2); }
 .dots i.on { background: var(--ink); box-shadow: none; }

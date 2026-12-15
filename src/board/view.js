@@ -3,11 +3,15 @@ import { stripLayout, laneLayout, graphLayout, recordWords, clock, SHOWN } from 
 const SVG = 'http://www.w3.org/2000/svg';
 const MARGIN = 20;
 const BESIDE = 12;
+const SPACE = 8;
 const TILE = { film: 80, scene: 28 };
 const LANE = { film: 28, scene: 24 };
 const LABELS = 16;
-const CLOCK = 36;
-const SAID = 24;
+const ROWS = SPACE + 28 + SPACE + 16;
+const HEAD = 40;
+const CAPTION = 4 + 36;
+const ABOUT = 360;
+const NOTES = 160;
 
 function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -37,15 +41,20 @@ function mark(by, busy = false) {
 const maker = (by) => (by.owner ? 'You' : by.name);
 
 function frame(W, H, level, lanes, takes = 1) {
-  const bottom = LABELS + TILE[level] + MARGIN + LANE[level] * lanes;
   const inner = W - 2 * MARGIN;
+  const strip = (tile) => LABELS + tile + SPACE + LANE[level] * lanes + 2;
+  const at = (w) => ({ w, h: Math.round((w * 9) / 16) });
   if (level === 'film') {
-    const pic = Math.floor(Math.min(0.66 * W, ((H - 2 * MARGIN - CLOCK - SAID - MARGIN - bottom) * 16) / 9));
-    return { inner, pic: { w: pic, h: Math.round((pic * 9) / 16) }, about: inner - pic - MARGIN };
+    const fixed = 3 * MARGIN + ROWS + strip(0);
+    const pic = at(Math.max(0, Math.floor(Math.min(inner - MARGIN - ABOUT, ((H - fixed - TILE.film) * 16) / 9))));
+    return { inner, pic, about: inner - pic.w - MARGIN, tile: Math.max(TILE.film, H - fixed - pic.h) };
   }
-  const rest = H - 2 * MARGIN - 40 - 52 - CLOCK - SAID - 120 - MARGIN - bottom;
-  const w = Math.floor(Math.min((inner - (takes - 1) * BESIDE) / takes, (rest * 16) / 9));
-  return { inner, pic: { w, h: Math.round((w * 9) / 16) } };
+  const room = H - 3 * MARGIN - strip(TILE.scene) - HEAD - SPACE - ROWS;
+  const cols = takes;
+  const fit = (width, height) => Math.max(0, Math.floor(Math.min((width - (cols - 1) * BESIDE) / cols, ((height - CAPTION) * 16) / 9)));
+  const under = fit(inner, room - SPACE - NOTES);
+  const beside = takes > 1 ? 0 : fit(inner - MARGIN - ABOUT, room);
+  return { inner, pic: at(Math.max(beside, under)), cols, beside: beside > under, tile: TILE.scene };
 }
 
 function picture(cache, key, url, status, size, label) {
@@ -185,27 +194,28 @@ function sceneStage(st, on, size) {
           v.status === 'picked' ? h('p', { class: 'quiet', text: 'Chosen' })
             : choice?.status === 'open' ? button('Choose', `choose:${v.id}`, (ev) => { ev.stopPropagation(); on.choose(v.id); }) : null));
     }));
+  takes.style.gridTemplateColumns = `repeat(${size.cols}, ${size.pic.w}px)`;
+  const pictures = [takes, clockRow(st, on, length, n.children.slice(1).map((c) => c.in - n.in), [], []), h('p', { class: 'said', role: 'status', text: st.said })];
   return h('div', { class: 'stage' },
     h('div', { class: 'head' },
       h('div', {}, h('h2', { text: n.name }), h('p', { class: 'small quiet', text: `${clock(n.in)} to ${clock(n.out)}` })),
       graph(st, on, n),
       button('Done', 'done', on.close, { title: 'Back to the film (Escape)' })),
-    takes,
-    clockRow(st, on, length, n.children.slice(1).map((c) => c.in - n.in), [], []),
-    h('p', { class: 'said', role: 'status', text: st.said }),
-    h('div', { class: 'below' },
-      h('div', { class: 'col' }, ...notes(st, on, n.notes, { kind: 'scene', id: n.id })),
-      h('div', { class: 'col' }, ...agents(st, on, n.working), ...proposals(on, n.proposals))));
+    size.beside
+      ? h('div', { class: 'one' }, h('div', { class: 'pictures' }, ...pictures), h('div', { class: 'beside' }, ...notes(st, on, n.notes, { kind: 'scene', id: n.id }), ...agents(st, on, n.working), ...proposals(on, n.proposals)))
+      : [...pictures, h('div', { class: 'below' },
+        h('div', { class: 'col' }, ...notes(st, on, n.notes, { kind: 'scene', id: n.id })),
+        h('div', { class: 'col' }, ...agents(st, on, n.working), ...proposals(on, n.proposals)))]);
 }
 
-function strip(st, on, inner) {
+function strip(st, on, inner, tileH) {
   const level = st.level;
   const lay = stripLayout(st.film, inner, level === 'scene' ? { focus: st.scene, share: 0.4 } : {});
   const busy = new Set(st.film.working.filter((w) => st.live.running(w.lane).length).map((w) => w.lane));
   const tiles = lay.tiles.map((t) => {
     const n = t.node;
     const selected = st.sel.kind === 'scene' && st.scene === n.id;
-    const poster = level === 'film' && n.preview?.url ? picture(st.media, `tile:${n.id}`, `${n.preview.url}#t=0.5`, 'ready', { w: t.w, h: TILE.film - 24 }, '') : null;
+    const poster = level === 'film' && n.preview?.url ? picture(st.media, `tile:${n.id}`, `${n.preview.url}#t=0.5`, 'ready', { w: t.w, h: tileH - 24 }, '') : null;
     if (poster) { poster.preload = 'metadata'; poster.muted = true; poster.tabIndex = -1; poster.setAttribute('aria-hidden', 'true'); }
     const shown = n.versions.slice(0, SHOWN);
     return h('div', {
@@ -214,21 +224,21 @@ function strip(st, on, inner) {
       style: { left: `${t.x}px`, width: `${t.w}px`, ...(selected && level === 'film' ? { viewTransitionName: 'focus' } : {}) },
       onclick: () => on.select(n.id), ondblclick: () => on.open(), onpointerdown: (ev) => on.drag(ev, n.id),
     },
-    poster ?? (level === 'film' ? h('div', { class: 'poster empty', style: { height: `${TILE.film - 24}px` } }) : null),
+    poster ?? (level === 'film' ? h('div', { class: 'poster empty', style: { height: `${tileH - 24}px` } }) : null),
     level === 'scene' && selected && t.moments.length
       ? h('div', { class: 'moments' }, ...t.moments.map((m) => h('span', { class: 'moment', style: { left: `${m.x}px`, width: `${m.w}px` }, text: m.name })))
       : h('div', { class: 'label' },
         ...n.working.map((w) => mark(w, busy.has(w.lane))),
         h('span', { class: 'name', text: n.name }),
         level === 'film' && shown.length > 1 && t.w >= 96 ? h('span', { class: 'dots', 'aria-hidden': 'true' }, ...shown.map((v) => h('i', { class: v.id === n.playing ? 'on' : '' }))) : null),
-    ...t.ticks.map((x) => h('div', { class: 'tick', style: { left: `${x}px` } })));
+    ...t.ticks.map((x) => h('div', { class: 'tick', style: { left: `${x}px`, top: `${level === 'film' ? tileH - 24 : 20}px` } })));
   });
   const sections = lay.sections.map((x) => h('div', { class: 'section', style: { left: `${x.x}px`, width: `${x.w}px` }, text: x.name }));
   const lanes = laneLayout(st.film, lay);
   return h('div', { class: 'film' },
     h('div', { class: 'track', style: { width: `${lay.width}px` } },
       h('div', { class: 'sections', 'aria-hidden': 'true' }, ...sections),
-      h('div', { class: 'tiles', role: 'listbox', 'aria-label': 'Scenes', 'aria-orientation': 'horizontal', style: { height: `${TILE[level]}px` }, onkeydown: on.tileKeys }, ...tiles),
+      h('div', { class: 'tiles', role: 'listbox', 'aria-label': 'Scenes', 'aria-orientation': 'horizontal', style: { height: `${tileH}px` }, onkeydown: on.tileKeys }, ...tiles),
       h('div', { class: 'threads', role: 'listbox', 'aria-label': 'Threads', onkeydown: on.laneKeys },
       ...lanes.map((l, i) => {
         const t = st.film.threadById.get(l.id);
@@ -255,7 +265,7 @@ export function render(root, st, on) {
   const body = st.level === 'scene' && n ? sceneStage(st, on, size) : filmStage(st, on, size);
   if (st.level === 'scene') body.querySelector('.takes')?.style.setProperty('view-transition-name', 'focus');
   root.className = `canvas at-${st.level}`;
-  root.replaceChildren(body, strip(st, on, size.inner));
+  root.replaceChildren(body, strip(st, on, size.inner, size.tile));
   const film = root.querySelector('.film');
   film.scrollLeft = scroll;
   const sel = root.querySelector('.tile.selected');
