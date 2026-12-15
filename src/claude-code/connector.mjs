@@ -1,0 +1,497 @@
+// The Claude Code connector: the tool calls of Claude Code sessions, from their transcripts, in the
+// activity log as external lanes, so the owner sees what those agents did beside the calls made
+// through cut0's door.
+//
+// Read only, and off by default. Nothing is read until the owner turns a folder on (an owner event,
+// see settings.mjs): a folder of ~/.claude/projects, which holds one transcript per session
+// (<session>.jsonl) and its subagents' (<session>/subagents/agent-<id>.jsonl). Once a folder is on,
+// each session written to in the day before it was first turned on, or at any time after, is
+// followed from its start as it grows. Off means off: what a transcript says it wrote while its
+// folder was off is never read into the log, also once the folder is on again. Files are opened for
+// reading only; nothing under the projects folder is ever written. The folders Claude Code keeps for
+// cut0's own data folder (where cut0 runs agents itself, whose own stream is the record of their
+// runs), and any working folder named with skipWorkingFolder, are never read.
+//
+// Each tool call becomes one row when its result is seen: the session's lane
+// (claude-code:<first 8 of the session id>, and .<agent> for a subagent), the tool, its input with
+// secrets and paths taken out and file contents, prompts and long text as sizes and SHA-256 hashes,
+// the output's size and hash, how it ended (an exit code, declined, interrupted), its time and
+// duration, the model, its turn, who made it (the session as its team, and a subagent's id, type,
+// description, model, spawn depth and whether it finished as its agent, from the subagent's
+// meta.json when there is one, else from its parent's call), and the plain line from activity-lines.mjs. With full text on for
+// a session, text is kept instead of its hash, still with secrets and paths taken out. The prompts,
+// the agent's own text and its thinking are never read into the log. A call to cut0's own tools is
+// linked to the door's row of the same call. Calls still waiting for their result are shown as
+// running in the activity log's "now" view.
+//
+// What the connector has read (offsets, calls still waiting for a result, the subagents it knows)
+// is kept in the data folder, so a restart goes on where it stopped; each call is kept once, by its
+// tool call id.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Refusal } from '../refusal.mjs';
+import { lineFor, splitTool, word } from '../activity-lines.mjs';
+import { redactValue, redactText, textField, sha256 } from '../redact.mjs';
+import { parseLine, itemsOf, outputOf, endingOf } from './transcript.mjs';
+import { readNew, READ_MAX } from './tail.mjs';
+import { SOURCE, FOLDER, SESSION, readSwitches, whileOff } from './settings.mjs';
+import { agrees, SLACK_MS } from './link.mjs';
+
+export const defaultRoot = () => path.join(os.homedir(), '.claude', 'projects');
+export const EVERY_MS = 2000;
+// A folder turned on is read back this far: the sessions written to in the day before.
+export const LOOKBACK_MS = 24 * 3600 * 1000;
+// A call with no result after this long is kept as "no result seen".
+export const STALE_MS = 6 * 3600 * 1000;
+const TICK_BYTES = 8 * 1024 * 1024;
+const BUSY_BYTES = 512 * 1024;
+const PENDING_MAX = 2000;
+const TASKS_MAX = 200;
+const KNOWN_MAX = 5000;
+const META_MAX = 64 * 1024;
+const VIA = 'claude-code';
+const SESSION_FILE = /^([A-Za-z0-9][A-Za-z0-9_-]{7,127})\.jsonl$/;
+const AGENT_FILE = /^agent-([A-Za-z0-9_-]{1,128})\.jsonl$/;
+const TASK_TOOLS = new Set(['Agent', 'Task']);
+const short = (v) => String(v).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
+const iso = (ms) => new Date(ms).toISOString();
+
+// The lane of a session, or of one of its subagents.
+export const laneOf = (session, agent = null) => `claude-code:${short(session) || 'session'}${agent ? `.${short(agent) || 'agent'}` : ''}`;
+export const keyOf = (toolUseId) => `${VIA}:${toolUseId}`;
+// The name Claude Code gives the folder of a working folder: each character that is not a letter
+// or a digit becomes a dash.
+export const folderNameOf = (dir) => String(dir).replace(/[^a-zA-Z0-9]/g, '-');
+
+function writeFile(file, text) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+const fresh = () => ({
+  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {},
+  stats: { lines: 0, not_json: 0, calls: 0, orphans: 0, skipped_lines: 0, restarts: 0, no_result: 0, while_off: 0, linked: 0, errors: 0 },
+});
+
+export function createClaudeCode({
+  store, dataDir, root = defaultRoot(), log = () => {}, everyMs = EVERY_MS, lookbackMs = LOOKBACK_MS, staleMs = STALE_MS,
+  tickBytes = TICK_BYTES, loadLimit = 12, now = () => Date.now(), skipDirs = [],
+}) {
+  const dir = path.join(dataDir, 'claude-code');
+  const stateFile = path.join(dir, 'state.json');
+  const switches = { folders: new Map(), sessions: new Map(), last: 0 };
+  let state = load();
+  let dirty = false;
+  let timer = null;
+  let key = null;
+  let lastTick = null;
+
+  function load() {
+    try {
+      const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      if (s?.v === 1 && s.files && s.pending) return { ...fresh(), ...s, stats: { ...fresh().stats, ...s.stats } };
+    } catch { /* none yet, or unreadable: start over; calls kept before are not kept twice */ }
+    return fresh();
+  }
+  // What is known of subagents is kept for the newest ones only.
+  const newest = (o, n) => (Object.keys(o).length > n ? Object.fromEntries(Object.entries(o).slice(-n)) : o);
+  function save() {
+    if (!dirty) return;
+    state.agents = newest(state.agents, KNOWN_MAX);
+    state.prompts = newest(state.prompts, KNOWN_MAX);
+    state.metas = newest(state.metas, KNOWN_MAX);
+    state.tasks = newest(state.tasks, KNOWN_MAX / 10);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFile(stateFile, JSON.stringify(state));
+    dirty = false;
+  }
+  // The key of the path tags: made at first use, kept in the data folder (mode 600).
+  function tagKey() {
+    if (key) return key;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const f = path.join(dir, 'tag.key');
+    try {
+      key = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'hex');
+      if (key.length !== 32) throw new Error('short key');
+    } catch {
+      key = crypto.randomBytes(32);
+      writeFile(f, `${key.toString('hex')}\n`);
+    }
+    return key;
+  }
+
+  // ---------- folders never read ----------
+
+  const skipNames = new Set();
+  const skipUnder = new Set();
+  // A working folder whose Claude Code sessions are never read (and, with under, every folder in it).
+  function skipWorkingFolder(workDir, { under = false } = {}) {
+    const forms = new Set([path.resolve(String(workDir))]);
+    try { forms.add(fs.realpathSync(String(workDir))); } catch { /* not there yet */ }
+    for (const f of forms) {
+      skipNames.add(folderNameOf(f));
+      if (under) skipUnder.add(`${folderNameOf(f)}-`);
+    }
+  }
+  const skipped = (name) => skipNames.has(name) || [...skipUnder].some((p) => name.startsWith(p));
+  skipWorkingFolder(dataDir, { under: true });
+  for (const d of [].concat(skipDirs)) skipWorkingFolder(d);
+
+  const realRoot = () => { try { return fs.realpathSync(root); } catch { return null; } };
+  // A folder by name, only when it is a real folder right inside the projects folder.
+  function folderPath(real, name) {
+    if (!real || typeof name !== 'string' || !FOLDER.test(name) || name.startsWith('.')) return null;
+    const p = path.join(real, name);
+    try {
+      const st = fs.lstatSync(p);
+      return st.isDirectory() ? p : null;
+    } catch { return null; }
+  }
+  // The transcripts in a folder: each session's, then each subagent's.
+  function transcripts(folderDir) {
+    const out = [];
+    let entries;
+    try { entries = fs.readdirSync(folderDir, { withFileTypes: true }); } catch { return out; }
+    const sessions = [];
+    const subagents = [];
+    for (const e of entries) {
+      const m = e.isFile() ? SESSION_FILE.exec(e.name) : null;
+      if (m) sessions.push({ rel: e.name, session: m[1], agent: null });
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || !SESSION.test(e.name)) continue;
+      let subs = [];
+      try { subs = fs.readdirSync(path.join(folderDir, e.name, 'subagents'), { withFileTypes: true }); } catch { continue; }
+      for (const s of subs) {
+        const m = s.isFile() ? AGENT_FILE.exec(s.name) : null;
+        if (m) subagents.push({ rel: `${e.name}/subagents/${s.name}`, session: e.name, agent: m[1] });
+      }
+    }
+    const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
+    return [...sessions.sort(byRel), ...subagents.sort(byRel)];
+  }
+
+  // ---------- who made a call ----------
+
+  // A subagent: its id, and the type and description its parent's Agent or Task call gave it,
+  // found by the subagent's id in the call's result, or by its first prompt being that call's.
+  // What Claude Code writes beside a subagent's transcript says it best, when it is there.
+  function agentOf(session, agent) {
+    if (!agent) return null;
+    const k = `${session}:${agent}`;
+    let known = state.agents[k];
+    if (!known && state.prompts[k]) {
+      const t = (state.tasks[session] ?? []).find((x) => x.prompt === state.prompts[k]);
+      if (t) { known = { type: t.type, description: t.description, call: t.id }; state.agents[k] = known; dirty = true; }
+    }
+    const meta = state.metas[k];
+    const type = meta?.type ?? known?.type;
+    const description = meta?.description ?? known?.description;
+    return {
+      id: agent, ...(type ? { type } : {}), ...(description ? { description } : {}),
+      ...(meta?.model ? { model: meta.model } : {}), ...(Number.isInteger(meta?.spawn_depth) ? { spawn_depth: meta.spawn_depth } : {}),
+      ...(typeof meta?.finished === 'boolean' ? { finished: meta.finished } : {}),
+    };
+  }
+
+  // A subagent's agent-<id>.meta.json, beside its transcript: only its type, description, model,
+  // spawn depth and whether it finished are taken, read again when the file changes. A link is
+  // not followed; the .prefix.json beside it, and any prompt, are never read.
+  function readMeta(folderDir, t) {
+    if (!t.agent) return;
+    const k = `${t.session}:${t.agent}`;
+    let fd;
+    try { fd = fs.openSync(path.join(folderDir, path.dirname(t.rel), `agent-${t.agent}.meta.json`), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return; }
+    try {
+      const st = fs.fstatSync(fd);
+      const had = state.metas[k];
+      if (!st.isFile() || st.size > META_MAX || (had && had.mtimeMs === st.mtimeMs && had.size === st.size)) return;
+      const buf = Buffer.alloc(st.size);
+      const n = fs.readSync(fd, buf, 0, st.size, 0);
+      let o;
+      try { o = JSON.parse(buf.subarray(0, n).toString('utf8')); } catch { o = null; }
+      const finished = typeof o?.finished === 'boolean' ? o.finished : typeof o?.finished === 'string' && Number.isFinite(Date.parse(o.finished)) ? true : null;
+      state.metas[k] = {
+        mtimeMs: st.mtimeMs, size: st.size,
+        type: word(o?.agentType) || null,
+        description: typeof o?.description === 'string' ? redactText(o.description).slice(0, 120) || null : null,
+        model: typeof o?.model === 'string' ? o.model.replace(/[^\w.:[\]-]/g, '').slice(0, 120) || null : null,
+        spawn_depth: Number.isInteger(o?.spawnDepth) && o.spawnDepth >= 0 ? o.spawnDepth : null,
+        finished,
+      };
+      dirty = true;
+    } catch { /* unreadable: what the transcripts say stands */ } finally { fs.closeSync(fd); }
+  }
+
+  // ---------- turning lines into calls ----------
+
+  // The door's row of the same call, if this is a call to cut0's tools: linked to the new row.
+  function linkDoor(id, p, endTime) {
+    if (!isDoorTool(p.tool)) return;
+    const { tool } = splitTool(p.tool);
+    const t0 = Date.parse(p.time);
+    const t1 = Date.parse(endTime ?? '') || t0;
+    if (!Number.isFinite(t0)) return;
+    // Of the rows that agree, one whose client says it is Claude Code first, then the oldest.
+    const fits = store.activity.doorCandidates({ tool, from: iso(t0 - SLACK_MS), to: iso(t1 + SLACK_MS) }).filter((c) => agrees(c.args, p.args));
+    const hit = fits.find((c) => /claude/i.test(c.client?.name ?? '')) ?? fits[0];
+    if (hit && store.activity.link(hit.id, id)) state.stats.linked++;
+  }
+
+  // A tool of cut0's own MCP server, as Claude Code names it (mcp__<server>__<tool>).
+  const isDoorTool = (name) => { const { server } = splitTool(name); return server !== null && /cut0/i.test(server); };
+
+  function keep(p, ending, output) {
+    const t0 = Date.parse(p.time);
+    const t1 = Date.parse(ending.time ?? '');
+    const id = store.activity.external({
+      key: keyOf(p.id), time: p.time ?? ending.time ?? iso(now()), lane: p.lane, via: VIA, tool: p.tool, project: p.project,
+      args: p.args,
+      result: { line: lineFor(p.tool, p.args, ending), turn: p.turn, team: p.session, agent: agentOf(p.session, p.agent), output, ...(isDoorTool(p.tool) ? { door: true } : {}) },
+      status: ending.status, refusal: ending.status >= 400 ? { kind: ending.kind, ...(Number.isInteger(ending.exit) ? { exit: ending.exit } : {}) } : null,
+      ms: Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0 ? t1 - t0 : 0,
+      model: p.model, client: { name: 'claude-code', version: p.version ?? null }, cls: 'P',
+    });
+    if (id) {
+      state.stats.calls++;
+      if (state.files[p.file]) state.files[p.file].calls = (state.files[p.file].calls ?? 0) + 1;
+      linkDoor(id, p, ending.time);
+    }
+    dirty = true;
+    return id;
+  }
+
+  function handle(text, file, fileKey, folder) {
+    state.stats.lines++;
+    const o = parseLine(text);
+    if (!o) { state.stats.not_json++; return; }
+    for (const it of itemsOf(o)) {
+      const agent = file.agent ?? (it.sidechain ? it.agent ?? 'sidechain' : null);
+      const lane = laneOf(file.session, agent);
+      const off = whileOff(folder, it.time);
+      if (it.kind === 'prompt') {
+        file.turns = { ...file.turns, [lane]: (file.turns?.[lane] ?? 0) + 1 };
+        // A subagent's first prompt: the hash that ties it to its parent's call.
+        const k = `${file.session}:${agent}`;
+        if (agent && it.sha256 && !state.prompts[k]) state.prompts[k] = it.sha256;
+        dirty = true;
+      } else if (it.kind === 'use') {
+        if (off) { state.stats.while_off++; dirty = true; continue; }
+        if (store.activity.hasExternal(keyOf(it.id))) continue;
+        const full = switches.sessions.get(file.session)?.full_text === true;
+        const args = redactValue(it.input, { full, key: tagKey() });
+        if (TASK_TOOLS.has(it.name)) {
+          const list = state.tasks[file.session] ?? [];
+          list.push({
+            id: it.id, type: word(it.input?.subagent_type) || null, description: typeof it.input?.description === 'string' ? redactText(it.input.description).slice(0, 120) : null,
+            prompt: typeof it.input?.prompt === 'string' ? sha256(it.input.prompt) : null,
+          });
+          state.tasks[file.session] = list.slice(-TASKS_MAX);
+        }
+        state.pending[it.id] = {
+          id: it.id, lane, tool: it.name, args, line: lineFor(it.name, args), time: it.time ?? iso(now()), model: it.model, version: it.version,
+          turn: file.turns?.[lane] ?? 0, project: folder.project ?? null, session: file.session, agent, full, file: fileKey, folder: file.folder,
+        };
+        dirty = true;
+        const ids = Object.keys(state.pending);
+        if (ids.length > PENDING_MAX) for (const id of ids.slice(0, ids.length - PENDING_MAX)) delete state.pending[id];
+      } else if (it.kind === 'result') {
+        const p = state.pending[it.id];
+        if (!p) {
+          if (off) state.stats.while_off++;
+          else if (!store.activity.hasExternal(keyOf(it.id))) state.stats.orphans++;
+          dirty = true;
+          continue;
+        }
+        delete state.pending[it.id];
+        // The subagent an Agent or Task call started, as Claude Code reports it.
+        if (TASK_TOOLS.has(p.tool) && it.taskAgent) {
+          const t = (state.tasks[p.session] ?? []).find((x) => x.id === p.id);
+          if (t) state.agents[`${p.session}:${it.taskAgent}`] = { type: t.type, description: t.description, call: t.id };
+        }
+        if (off) {
+          // It ended while the folder was off: kept as a call, without anything from its result.
+          state.stats.while_off++;
+          keep(p, { status: 499, kind: 'off', time: null }, null);
+          continue;
+        }
+        const out = outputOf(it.content);
+        const ending = { ...endingOf(it, out.text), time: it.time };
+        const output = {
+          bytes: out.bytes, sha256: out.sha256, ...(out.images ? { images: out.images, image_bytes: out.image_bytes } : {}),
+          ...(p.full && out.text ? { text: textField(out.text, true) } : {}),
+        };
+        keep(p, ending, output);
+      }
+    }
+  }
+
+  // Read what is new in one transcript. Returns the bytes read.
+  function follow(folderName, folder, folderDir, t, budget) {
+    const fileKey = `${folderName}/${t.rel}`;
+    const abs = path.join(folderDir, t.rel);
+    let file = state.files[fileKey];
+    if (!file) {
+      let st;
+      try { st = fs.lstatSync(abs); } catch { return 0; }
+      if (!st.isFile() || st.mtimeMs < Date.parse(folder.since) - lookbackMs) return 0;
+      file = { folder: folderName, rel: t.rel, session: t.session, agent: t.agent, calls: 0 };
+      state.files[fileKey] = file;
+      dirty = true;
+    }
+    const r = readNew(abs, file, { maxBytes: Math.max(64 * 1024, Math.min(READ_MAX, budget)) });
+    if (r.gone) {
+      delete state.files[fileKey];
+      dirty = true;
+      return 0;
+    }
+    // Read again from the start: its turns are counted again from the start.
+    if (r.restarted) { state.stats.restarts++; file.turns = {}; }
+    if (r.skipped) state.stats.skipped_lines += r.skipped;
+    if (r.state.offset !== file.offset || r.state.ino !== file.ino || r.state.skipping !== file.skipping) dirty = true;
+    Object.assign(file, r.state);
+    readMeta(folderDir, t);
+    for (const line of r.lines) handle(line, file, fileKey, folder);
+    return r.bytes;
+  }
+
+  // Calls of a folder that is on whose result never came, kept as "no result seen".
+  function stale(onFolders) {
+    const cut = now() - staleMs;
+    for (const p of Object.values(state.pending)) {
+      if (!onFolders.has(p.folder)) continue;
+      const t = Date.parse(p.time ?? '');
+      if (!Number.isFinite(t) || t >= cut) continue;
+      delete state.pending[p.id];
+      state.stats.no_result++;
+      keep(p, { status: 499, kind: 'no_result', time: null }, null);
+    }
+  }
+
+  const onFolders = () => [...switches.folders].filter(([name, f]) => f.on && !skipped(name));
+
+  // One pass: read the switches from the log, then what is new in each folder that is on.
+  function tick() {
+    showRunning();
+    readSwitches(store.db, switches);
+    const on = onFolders();
+    let read = 0;
+    const before = state.stats.calls;
+    if (on.length) {
+      const real = realRoot();
+      let budget = os.loadavg()[0] > loadLimit ? BUSY_BYTES : tickBytes;
+      for (const [name, folder] of on) {
+        if (budget <= 0) break;
+        const fp = folderPath(real, name);
+        if (!fp) continue;
+        try {
+          for (const t of transcripts(fp)) {
+            if (budget <= 0) break;
+            const n = follow(name, folder, fp, t, budget);
+            read += n;
+            budget -= n;
+          }
+        } catch (e) {
+          state.stats.errors++;
+          dirty = true;
+          log(`claude-code connector: a folder could not be read (${e.code ?? 'error'})`);
+        }
+      }
+      stale(new Set(on.map(([name]) => name)));
+    }
+    lastTick = iso(now());
+    save();
+    return { read, calls: state.stats.calls - before, on: on.length };
+  }
+
+  // ---------- the owner's views ----------
+
+  // Calls seen but whose result is not yet, in the folders that are on, newest first.
+  function running() {
+    const on = new Set(onFolders().map(([name]) => name));
+    const cut = now() - staleMs;
+    return Object.values(state.pending)
+      .filter((p) => on.has(p.folder) && !(Date.parse(p.time) < cut))
+      .map((p) => ({ lane: p.lane, tool: p.tool, line: p.line, since: p.time, project: p.project, team: p.session, agent: agentOf(p.session, p.agent), turn: p.turn }))
+      .sort((a, b) => String(b.since ?? '').localeCompare(String(a.since ?? '')));
+  }
+  // Shown in the activity log's "now" view while the connector runs.
+  const showRunning = () => store.activity.addRunning?.(running);
+  showRunning();
+
+  function status() {
+    readSwitches(store.db, switches);
+    const real = realRoot();
+    const names = new Set();
+    if (real) {
+      try {
+        for (const e of fs.readdirSync(real, { withFileTypes: true })) if (e.isDirectory() && FOLDER.test(e.name) && !e.name.startsWith('.')) names.add(e.name);
+      } catch { /* unreadable: none listed */ }
+    }
+    for (const [name, f] of switches.folders) if (f.on) names.add(name);
+    const files = Object.values(state.files);
+    const folders = [...names].sort().map((name) => {
+      const sw = switches.folders.get(name);
+      const fp = folderPath(real, name);
+      const mine = files.filter((f) => f.folder === name);
+      let sessions = 0;
+      if (fp) { try { sessions = fs.readdirSync(fp).filter((n) => SESSION_FILE.test(n)).length; } catch { /* none */ } }
+      return {
+        name, on: !!sw?.on, project: sw?.on ? sw.project : null, since: sw?.on ? sw.since : null, found: !!fp, sessions,
+        followed: mine.length, calls: mine.reduce((s, f) => s + (f.calls ?? 0), 0), off_times: sw?.gaps?.length ?? 0,
+        ...(skipped(name) ? { skipped: 'cut0 runs agents here itself; their own stream is the record of those runs' } : {}),
+      };
+    });
+    return {
+      source: SOURCE, found: !!real, folders, running: running(), last_tick: lastTick, stats: { ...state.stats, pending: Object.keys(state.pending).length },
+      line: `${folders.filter((f) => f.on && !f.skipped).length} of ${folders.length} Claude Code folders are on. Every folder is off until the owner turns it on; full text is off for every session until the owner turns it on for that session.`,
+    };
+  }
+
+  function sessions(q) {
+    const name = q.get('folder');
+    if (typeof name !== 'string' || !FOLDER.test(name) || name.startsWith('.')) throw new Refusal({ field: 'folder', fix: 'folder is the name of one folder in the Claude Code projects folder.' });
+    const fp = folderPath(realRoot(), name);
+    if (!fp) throw new Refusal({ field: 'folder', fix: `no folder ${JSON.stringify(name)} in the Claude Code projects folder.` }, 404);
+    const sw = switches.folders.get(name);
+    const list = transcripts(fp).map((t) => {
+      let st = null;
+      try { st = fs.lstatSync(path.join(fp, t.rel)); } catch { /* gone */ }
+      const f = state.files[`${name}/${t.rel}`];
+      return {
+        session: t.session, ...(t.agent ? (({ id, ...about }) => ({ agent: id, ...about }))(agentOf(t.session, t.agent)) : {}), lane: laneOf(t.session, t.agent), bytes: st?.size ?? null,
+        modified: st ? iso(st.mtimeMs) : null, followed: !!f, read_to: f?.offset ?? 0, calls: f?.calls ?? 0,
+        full_text: switches.sessions.get(t.session)?.full_text === true,
+      };
+    }).sort((a, b) => String(b.modified ?? '').localeCompare(String(a.modified ?? '')));
+    return { folder: name, on: !!sw?.on, project: sw?.on ? sw.project : null, ...(skipped(name) ? { skipped: true } : {}), sessions: list.slice(0, 500), more: list.length > 500 };
+  }
+
+  return {
+    tick,
+    status,
+    running,
+    skipWorkingFolder,
+    // The answer for one board path, or undefined when the path is not one of these.
+    route(p, q) {
+      if (p === '/api/board/claude-code') return status();
+      if (p === '/api/board/claude-code/sessions') return sessions(q);
+      return undefined;
+    },
+    start() {
+      if (timer) return;
+      timer = setInterval(() => {
+        try { tick(); } catch (e) { log(`claude-code connector: ${e.message}`); }
+      }, everyMs);
+      timer.unref();
+    },
+    stop() {
+      clearInterval(timer);
+      timer = null;
+      store.activity.dropRunning?.(running);
+      try { save(); } catch { /* the data folder is gone */ }
+    },
+  };
+}

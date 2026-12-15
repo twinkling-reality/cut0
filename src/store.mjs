@@ -23,9 +23,11 @@ import { ownerChallenge, eventHash as signedHash, challengeStore } from './owner
 import { b64u } from './owner/util.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
 import { CALLS, eventList, createActivity } from './activity.mjs';
+import { validateConnector } from './claude-code/settings.mjs';
 
 export const VERSION = '0.1.0';
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', ...GRAPH_KINDS.owner];
+// connector: the owner turning a connector on or off (claude-code/settings.mjs).
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', ...GRAPH_KINDS.owner, 'connector'];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -686,6 +688,13 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       const { project = null, ...rest } = input ?? {};
       const d = store.linkDraft(OWNER, project, rest);
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    // A connector on or off for one folder, or full text for one session. A folder's name comes
+    // from a path on this Mac, so that event is class N.
+    connector(input, request) {
+      const c = validateConnector(input || {});
+      if (c.project) needProject(c.project);
+      return { kind: 'connector', project: c.project ?? null, ref: null, about: null, class: c.folder !== undefined ? 'N' : 'D', payload: { ...c, request: requestMeta(request) } };
     },
   };
   // The event as it is signed: what will be stored, without its id and chain hashes.

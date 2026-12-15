@@ -11,11 +11,15 @@
 //   /api/board/asset/<id>/record   one asset whole: its details, observations, claims, the owner's
 //                                  words, steps, links, posts, timeline uses and jobs
 //
+// The Claude Code connector answers /api/board/claude-code and /api/board/claude-code/sessions
+// (claude-code/connector.mjs).
+//
 // These are the owner's views, so they show class N and P too: a file's place and paths, and names.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { lastRuns, usesOf } from './fcp/connector.mjs';
 
-const LANE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
+const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
 const RECORD = /^([a-z]\d+|a[0-9a-f]{16}|e\d+)$/;
 
 function activityQuery(q) {
@@ -24,7 +28,7 @@ function activityQuery(q) {
   for (const k of ['lane', 'tool', 'project']) {
     const v = q.get(k);
     if (v === null) continue;
-    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/.test(v)) bad(k, `${k} is a name of up to 64 letters, digits, dots, dashes and slashes.`);
+    if (!/^[A-Za-z0-9][\w./:-]{0,119}$/.test(v)) bad(k, `${k} is a name of up to 120 letters, digits, dots, dashes, underscores, colons and slashes.`);
     out[k] = v;
   }
   for (const k of ['since', 'until']) {

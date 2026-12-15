@@ -11,6 +11,8 @@ const USAGE = `usage: cut0 <command> [options]
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
              [--board <dir>] [--load-limit <cores>] [--accept-log] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
+             [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
+             [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
   backup                                    (a backup of the database now, with the lead token)
   import-board --project <id> [--from http://127.0.0.1:4747]
                                             (decisions, answers and media of an earlier board, read with GET only)
@@ -129,6 +131,8 @@ async function main(argv) {
         backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
         qos: a.qos === 'off' ? null : typeof a.qos === 'string' ? a.qos : undefined,
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
+        claudeProjects: typeof a['claude-projects'] === 'string' ? a['claude-projects'] : undefined,
+        claudeSkip: typeof a['claude-skip'] === 'string' ? a['claude-skip'] : undefined,
       });
       const quit = async () => { await d.stop(); process.exit(0); };
       process.on('SIGINT', quit);

@@ -25,6 +25,7 @@ import { importBoard } from './board-import.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
 import { createOwnerViews } from './owner-views.mjs';
+import { createClaudeCode } from './claude-code/connector.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
@@ -170,6 +171,14 @@ export async function startDaemon(opts = {}) {
   const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project) });
   // Final Cut libraries read again after each finished automatic backup.
   const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
+  // Claude Code sessions' tool calls, read only, from the folders the owner turns on (none by default).
+  const claudeCode = createClaudeCode({
+    store, dataDir: realData, log, ...(opts.claudeProjects ? { root: path.resolve(opts.claudeProjects) } : {}),
+    ...(opts.claudeCodeMs ? { everyMs: opts.claudeCodeMs } : {}), ...(opts.loadLimit ? { loadLimit: opts.loadLimit } : {}),
+    ...(opts.claudeSkip ? { skipDirs: [].concat(opts.claudeSkip).map((d) => path.resolve(d)) } : {}),
+  });
+  // The data folder as it was named, too: Claude Code names a folder by the path it was started in.
+  claudeCode.skipWorkingFolder(path.resolve(dataDir), { under: true });
 
   // The lead's token: minted once, kept in the data folder (mode 600), never in the log.
   const leadFile = path.join(realData, 'lead.token');
@@ -356,7 +365,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams);
+        const view = ownerViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams);
         if (view !== undefined) return sendJson(res, 200, view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/state') {
@@ -487,19 +496,21 @@ export async function startDaemon(opts = {}) {
   for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
   ingest.start();
   if (opts.fcpWatch !== false) fcpWatch.start();
+  if (opts.claudeCode !== false) claudeCode.start();
   // A backup every night, into the data folder's backups folder unless --backups names another.
   const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
   const backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, fcpWatch, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, fcpWatch, claudeCode, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     ownerSession: session, backupDir,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     async stop() {
       backups?.stop();
       fcpWatch.stop();
+      claudeCode.stop();
       await ingest.stop();
       await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
       store.close();
