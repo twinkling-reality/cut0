@@ -309,13 +309,14 @@ async function scriptedRun(projectId, name, planText, make, ownPlan) {
 test('the measured loop: a run exports the versions its agreed plan says and no more; a dry run is not an export', async () => {
   await project('loop');
   const cut = [r('c30', 0, 4), r('c25', 0, 3), r('c2398', 0, 3)];
-  const probe = (i) => exporting(`p${i}`, 'loop', `probe audio fields ${i}`, cut);
+  // Each probe its own cut, so that none is the same version as another.
+  const probe = (i) => exporting(`p${i}`, 'loop', `probe audio fields ${i}`, [r('c30', 0, 3.5 - i / 30), r('c25', 0, 3), r('c2398', 0, 3)]);
   const { run, p, v, goArgs, exportCalls } = await scriptedRun('loop', 'loop',
     'Cut into clip 3 at its start, two ways.\nThis needs your call: J-cut or hard cut.\nVersions: 2',
     [
       say('I will try the export tool without writing.', [['d1', 'mcp__cut0__export_fcpxml', { project: 'loop', name: 'probe', ranges: cut, dry_run: true }]]),
       exporting('e1', 'loop', 'J-cut', cut),
-      say('Another dry run.', [['d2', 'mcp__cut0__export_fcpxml', { project: 'loop', name: 'probe', ranges: cut, dry_run: true }]]),
+      say('Another dry run.', [['d2', 'mcp__cut0__export_fcpxml', { project: 'loop', name: 'probe', ranges: [r('c30', 0, 3.5), r('c25', 0, 3), r('c2398', 0, 3)], dry_run: true }]]),
       exporting('e2', 'loop', 'hard cut', [r('c30', 0, 4), r('c25', 0, 2.9), r('c2398', 0, 3)]),
       // As measured: the agent goes on writing "probe" exports, 26 exports in all in the worst run.
       ...Array.from({ length: 24 }, (_, i) => probe(i)),
@@ -378,6 +379,58 @@ test('a plan\'s versions line is read by fixed rules: a digit or a word, else on
   assert.deepEqual(planOf('Line one.\nVersions: 2\nLine two.\nLine three.'), ['Line one.', 'Line two.']);
 });
 
+test('an export refuses a field it does not know, at the top or on a range, naming it and what a range takes', async () => {
+  await project('fields');
+  const jcut = await exportOf('fields', [r('c30', 0, 4), { ...r('c25', 0, 3), audio_in: 0.5 }]);
+  assert.equal(jcut.status, 422, jcut.text);
+  const [p] = jcut.json.problems;
+  assert.deepEqual([p.field, p.code], ['ranges[1].audio_in', 'unknown-field']);
+  assert.match(p.fix, /audio_in is not a field of a range/);
+  assert.match(p.fix, /\{"asset", "in", "out"\}/);
+  assert.match(p.fix, /A split edit \(sound and picture cut at different times, as in a J-cut or an L-cut\) cannot be exported: each range is one clip/);
+  const label = await exportOf('fields', [{ ...r('c30', 0, 4), label: 'open' }]);
+  assert.deepEqual([label.status, label.json.problems[0].field], [422, 'ranges[0].label']);
+  assert.doesNotMatch(label.json.problems[0].fix, /split edit/, 'a field that is not a split edit is not called one');
+  const top = await exportOf('fields', [r('c30', 0, 4)], 'cut', { audio_offset: 1, colour: 'warm' });
+  assert.equal(top.status, 422, top.text);
+  assert.deepEqual(top.json.problems.map((x) => x.field), ['audio_offset', 'colour']);
+  assert.match(top.json.problems[0].fix, /split edit/);
+  assert.match(top.json.problems[1].fix, /export_fcpxml takes project, name, ranges, title, event, labels, rate and dry_run/);
+  const dry = await exportOf('fields', [{ ...r('c30', 0, 4), video_out: 2 }], 'cut', { dry_run: true });
+  assert.deepEqual([dry.status, dry.json.problems[0].field], [422, 'ranges[0].video_out']);
+  assert.deepEqual([exportsIn('fields'), filesIn('fields')], [0, 0]);
+});
+
+test('the measured J-cut: a run cannot pass off one version as two; an export the run made already is refused and uses no version', async () => {
+  await project('twice');
+  const hard = [r('c30', 0, 4), r('c25', 0, 3)];
+  const { v, exportCalls } = await scriptedRun('twice', 'twice',
+    'Cut into clip 2 at its start, two ways.\nThis needs your call: J-cut or hard cut.\nVersions: 2',
+    [
+      // As measured: the model asks for a J-cut with a field the tool does not have.
+      exporting('e1', 'twice', 'J-cut', [r('c30', 0, 4), { ...r('c25', 0, 3), audio_in: -0.5 }]),
+      exporting('e2', 'twice', 'hard cut', hard),
+      // Then the same ranges under the other name, given another way (a range address).
+      exporting('e3', 'twice', 'J-cut', [r('c30', 0, 4), `cut0://range/${A.c25}/0-3`]),
+      exporting('e4', 'twice', 'trim', [r('c30', 0, 3.5), r('c25', 0, 3)]),
+      result('Made two versions.\nA: hard cut\nB: trim\nWhy A: clean.\nWhy B: shorter.'),
+    ]);
+  assert.deepEqual(exportCalls.map((x) => x.status), [422, 200, 409, 200]);
+  const dup = exportCalls[2].door.refusal?.problems?.[0] ?? {};
+  assert.equal(dup.field, 'ranges', JSON.stringify(exportCalls[2].door));
+  const first = d.store.listExports('twice')[0].id;
+  assert.match(dup.fix, new RegExp(`the same version as ${first}, which this run made already as "hard cut"`));
+  assert.equal(exportsIn('twice'), 2, 'the duplicate used no version: the run still made its second');
+  assert.equal(v.status, 'choose');
+});
+
+test('outside a run, the same ranges may be exported again', async () => {
+  await project('again');
+  const cut = [r('c30', 0, 4)];
+  assert.equal((await exportOf('again', cut, 'one')).status, 201);
+  assert.equal((await exportOf('again', cut, 'two')).status, 201);
+});
+
 // ---------- a run's token, as the runner mints it for the make phase ----------
 
 // A token like a run's make phase: read, propose and export, with the versions it may export, bound
@@ -395,6 +448,15 @@ test('exports sent at once take one slot each: the count, the checks, the write 
   const got = (await Promise.all(calls)).map((x) => x.status).sort();
   assert.deepEqual(got, [201, 409, 409, 409, 409, 409, 409, 409]);
   assert.equal(exportsIn('race'), 1);
+});
+
+test('two exports of the same ranges sent at once: one is the version, the other the same version again', async () => {
+  await project('race2');
+  const two = runToken('race2', 2);
+  const same = await Promise.all([0, 1].map((i) => tool(d, two, 'export_fcpxml', { project: 'race2', name: `same ${i}`, ranges: [r('c25', 0, 2)] })));
+  assert.deepEqual(same.map((x) => x.status).sort(), [201, 409]);
+  assert.equal(same.find((x) => x.status === 409).json.problems[0].code, 'same-version');
+  assert.equal(exportsIn('race2'), 1);
 });
 
 test('a turned-down version is matched on the timeline as written: a nudge under a frame, a split, a merge or another address still make it', async () => {
@@ -425,6 +487,17 @@ test('a turned-down version is matched on the timeline as written: a nudge under
   // One real frame on one edge is another version.
   assert.equal((await exportOf('frames', [r('c30', 0, 4), r('c25', 0.04, 3)])).status, 201, 'a 25p frame later');
   assert.equal((await exportOf('frames', [r('c30', 0, 4 - 1 / 30), r('c25', 0, 3)])).status, 201, 'a 30p frame shorter');
+});
+
+test('the same version is the same clips played, whatever the sequence rate given', async () => {
+  await project('rates');
+  const tok = runToken('rates', 3);
+  const first = await tool(d, tok, 'export_fcpxml', { project: 'rates', name: 'one', ranges: [r('c30', 0, 2), r('c25', 0, 2)] });
+  assert.equal(first.status, 201, first.text);
+  for (const [extra, why] of [[{ rate: '25' }, 'rate 25'], [{ rate: '30' }, 'rate 30'], [{}, 'the default rate']]) {
+    const again = await tool(d, tok, 'export_fcpxml', { project: 'rates', name: 'two', ranges: [r('c30', 0, 1), r('c30', 1, 2), r('c25', 0, 2)], ...extra });
+    assert.deepEqual([again.status, again.json.problems?.[0]?.code], [409, 'same-version'], why);
+  }
 });
 
 test('a run\'s token works in its run\'s project alone; a no belongs to its project', async () => {
@@ -614,6 +687,15 @@ test('a clip cut in two at a sequence rate that is not its own still plays the v
   assert.equal((await exportOf('mixed', [r('c30', 0, 2), r('late', 1 / 30, 1)], 'later', { rate: '29.97' })).status, 201);
 });
 
+test('a clip cut in two at a sequence rate that is not its own is the same version again for a run', async () => {
+  await project('mixed2');
+  const tok = runToken('mixed2', 3);
+  const first = await tool(d, tok, 'export_fcpxml', { project: 'mixed2', name: 'whole', ranges: [r('c25', 0, 2)], rate: '29.97' });
+  assert.equal(first.status, 201, first.text);
+  const again = await tool(d, tok, 'export_fcpxml', { project: 'mixed2', name: 'in two', ranges: [r('c25', 0, 1), r('c25', 1, 2)], rate: '29.97' });
+  assert.deepEqual([again.status, again.json.problems?.[0]?.code], [409, 'same-version'], again.text);
+});
+
 // A sound file of its own, in a work of its own: 10 s of tone at 48 kHz.
 async function soundWork(id) {
   const f = path.join(dir, 'footage-sound');
@@ -675,6 +757,17 @@ test('what the owner holds of a turned-down version is a gap in it as in the exp
   assert.equal((await ownerPost(d, 'hold', { asset: clip, hold: [[0.5, 1], [1.6, 2]] })).status, 201);
   const end = await tool(d, d.leadToken, 'export_fcpxml', { project: 'heldno', name: 'glow', ranges: [{ asset: clip, in: 0, out: 2 }], dry_run: true });
   assert.deepEqual([end.status, end.json.problems?.map((y) => y.ruling)], [409, [no]], end.text);
+});
+
+test('a run\'s export of the same sound a sample off, at another rate, is the same version again; a whole frame off is another', async () => {
+  const tone = await soundWork('heard2');
+  const tok = runToken('heard2', 3);
+  const first = await tool(d, tok, 'export_fcpxml', { project: 'heard2', name: 'bed', ranges: [{ asset: tone, in: 5, out: 7 }], rate: '25' });
+  assert.equal(first.status, 201, first.text);
+  const again = await tool(d, tok, 'export_fcpxml', { project: 'heard2', name: 'bed again', ranges: [{ asset: tone, in: s48(240001), out: s48(336001) }], rate: '29.97' });
+  assert.deepEqual([again.status, again.json.problems?.[0]?.code], [409, 'same-version'], again.text);
+  const later = await tool(d, tok, 'export_fcpxml', { project: 'heard2', name: 'bed later', ranges: [{ asset: tone, in: s48(240000 + 1920), out: s48(336000 + 1920) }], rate: '25' });
+  assert.equal(later.status, 201, later.text);
 });
 
 test('two versions play the same exactly when they show the same media frames and their sound is less than a sequence frame apart, at every rate cut0 knows (fuzz)', () => {

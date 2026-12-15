@@ -277,5 +277,19 @@ export function createRulings({ store, checks }) {
   // The exports a lane made, oldest first, each with its clips as laid down (indexed by author).
   const madeBy = (lane) => all('SELECT id, project, name, data FROM exports WHERE author = ? ORDER BY event', lane).map((r) => ({ id: r.id, project: r.project, name: r.name, info: json(r.data) }));
 
-  return { noes, broken, allowed, allowedFor, reaching, inPlan, tally, refused, madeBy };
+  // Whether two exports as laid down play the same (samePlay), the earlier laid again at the later
+  // one's sequence rate first, as a turned-down version is laid at the export's rate: the same clips at
+  // another rate are the same version. False for one that cannot be read so (recorded without its
+  // clips as laid).
+  function samePlayed(later, earlier) {
+    try {
+      const rd = reader(null);
+      const at = Q.of(later.rate).eq(Q.of(earlier.rate)) ? earlier : layout(earlier.clips.map((c) => ({
+        asset: rd.asset(c.asset), in: c.in, out: Q.of(c.in).add(new Q(BigInt(c.frames)).div(Q.of(earlier.rate))).toString(),
+      })), later.rate);
+      return samePlay(playOf(later, rd.asset), playOf(at, rd.asset));
+    } catch { return false; }
+  }
+
+  return { noes, broken, allowed, allowedFor, reaching, inPlan, tally, refused, madeBy, samePlayed };
 }

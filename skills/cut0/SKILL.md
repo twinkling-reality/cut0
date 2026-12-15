@@ -152,7 +152,13 @@ it from the board. `dry_run: true` checks an export and writes nothing.
 
 An export that breaks one of the owner's standing noes is refused, naming the no by its id. Leave
 the change out; do not look for another way to make it. Only the owner can allow a no, for one run
-or for good. A run exports as many versions as the plan the owner agreed to says, and no more.
+or for good. A run exports as many versions as the plan the owner agreed to says, and no more,
+each different from the others.
+
+A field `export_fcpxml` does not know is refused, never ignored. A range is `{"asset", "in", "out"}`
+and nothing more. A split edit (sound and picture cut at different times, as in a J-cut or an
+L-cut) cannot be exported: say so in your answer rather than export the same ranges twice. After
+three exports of a run refused for the owner's noes, the run ends and asks the owner.
 
 ## Show the owner a clip
 

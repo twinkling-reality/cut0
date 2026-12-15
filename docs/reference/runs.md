@@ -27,6 +27,22 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - The make phase's token carries that number (`budget.exports`). An export past it is refused (409,
   field `budget`, code `versions-made`), and so is a dry run then. A refused export and a dry run
   write nothing and are not counted.
+- A run that had an export refused by its count does not end done on the agent's word: it ends
+  `incomplete` (reason `versions`, with `written`, `allowed` and `refused`), and its line, shown as
+  the reply, says how many versions were written of the number the plan allowed and that a run
+  started again with more versions set at go makes more: cut0's sentence alone. The agent's own line
+  is kept as `reply.agent_line`. A run that ends `incomplete` with versions written gets a Final Cut
+  Pro guide for each (`guide` for the last, and `guides` with each version's when there are more).
+- An export that plays what one the run made already plays, that one laid again at this export's
+  sequence rate and compared frame by frame, its sound within a sequence frame (see
+  [Why a no holds](../explanation/story-records.md#why-a-no-holds)), is not another version: it is refused (409, field `ranges`, code `same-version`, naming the export
+  it repeats) and uses none. So the same clips at another sequence rate, or a clip cut in two, are
+  the same version. Outside a run, the same ranges may be exported again.
+- A run's exports are made one at a time: the count, the checks, the write and the record of one
+  export end before the next begins, so exports sent at once each take their own place in the count.
+- An export's file exists only with its record: it is written under a hidden name, recorded, then
+  put in place. After a crash between the two, the next start removes a hidden file that has no
+  record and puts in place one that has.
 
 ## Standing noes
 

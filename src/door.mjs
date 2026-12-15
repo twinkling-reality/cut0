@@ -72,6 +72,11 @@ const DRIVE_SHAPE = /(?<![\p{L}\p{N}_])[A-Za-z]:\\/u;
 const FILE_URL = /\bfile:\/\//i;
 export const looksLikeFile = (s) => NAME_SHAPE.test(s) || PATH_SHAPE.test(s) || HOME_SHAPE.test(s) || DRIVE_SHAPE.test(s) || FILE_URL.test(s) || LOCAL_PATH.test(s);
 const SHAPE_FIX = 'this looks like a file path or a media file name. Name media by asset id or a cut0:// address, and describe it in words, never by its path or file name.';
+// What export_fcpxml takes, at the top and on a range given as an object; and a field name that
+const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
+const RANGE_FIELDS = ['asset', 'in', 'out'];
+const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
+export const SPLIT_EDIT_LINE = 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) cannot be exported: each range is one clip, its sound and picture together.';
 // Refuses the first string (or key) in what an agent writes that looks like a file path or name.
 export function checkShape(value, field) {
   const walk = (v, f) => {
@@ -582,6 +587,16 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (!isStr(a.name) || !/^[\w .-]{1,80}$/.test(a.name)) throw new Refusal({ field: 'name', fix: 'name is a short file name: letters, digits, spaces, dots and dashes, e.g. "rough cut 1".' });
       if (!Array.isArray(a.ranges) || !a.ranges.length) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
       if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new Refusal({ field: 'dry_run', fix: 'dry_run is true to check the export and write nothing, or left out.' });
+      const unknown = [
+        ...Object.keys(a).filter((k) => !EXPORT_FIELDS.includes(k)).map((k) => ({ field: k, k, of: `a field of export_fcpxml. export_fcpxml takes ${EXPORT_FIELDS.slice(0, -1).join(', ')} and ${EXPORT_FIELDS.at(-1)}` })),
+        ...a.ranges.flatMap((r, i) => (r && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r).filter((k) => !RANGE_FIELDS.includes(k)).map((k) => ({ field: `ranges[${i}].${k}`, k, of: 'a field of a range' })) : [])),
+      ];
+      if (unknown.length) {
+        throw new Refusal(unknown.map((u) => ({
+          field: u.field, code: 'unknown-field',
+          fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
+        })));
+      }
       checkShape({ title: a.title, event: a.event, labels: a.labels }, 'export');
       const getAsset = (id) => (store.inProject(a.project, id) ? store.getAsset(id) : null);
       const clips = a.ranges.map((r, i) => {
@@ -610,15 +625,19 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         if (!asset || !src) throw new Refusal({ field, fix: `asset ${about.asset} is not in project ${a.project}.` }, 404);
         return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], held: store.holdOf(asset.id, src) };
       });
+      const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
       const most = ctx.budget?.exports;
       if (Number.isInteger(most)) {
         const mine = rulings.madeBy(ctx.lane);
+        const same = mine.find((x) => x.project === a.project && x.info && rulings.samePlayed(info, x.info));
+        if (same) {
+          throw new Refusal({ field: 'ranges', code: 'same-version', fix: `these ranges make the same version as ${same.id}, which this run made already as "${same.name}". A version needs ranges of its own; if the change cannot be made with ranges alone, say so in your done line instead.` }, 409);
+        }
         if (mine.length >= most) {
           rulings.refused(ctx.lane, 'versions');
           throw new Refusal({ field: 'budget', code: 'versions-made', fix: `${ctx.lane} has made ${mine.length} of the ${most} version${most === 1 ? '' : 's'} the plan the owner agreed to allows. Do not export again: end with your done line. The owner starts a new run for more.` }, 409);
         }
       }
-      const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
       const ranges = clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() }));
       const against = rulings.broken(a.project, info, ctx.lane);
       if (against.length) {
