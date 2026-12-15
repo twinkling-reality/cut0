@@ -5,6 +5,11 @@
 // practice: mismatched or unclosed tags, junk after the root, undefined entities, control
 // characters, "<" in attribute values, duplicate attributes. Declared entities are not supported,
 // nor elements nested deeper than DEPTH, so that what reads the tree never runs out of stack.
+//
+// With { at: true }, each element also says where it is in the text, line ends made "\n" (XML's own
+// rule): at.start (its "<"), at.close (where "/>" or ">" ends its start tag), at.end (just past its
+// last ">") and at.values (each attribute's value, from just inside its quotes to its closing
+// quote), so a writer can change one attribute or element and keep every other byte.
 
 export class XmlError extends Error {}
 const DEPTH = 256;
@@ -30,7 +35,7 @@ function decodeRefs(s, pos) {
   });
 }
 
-export function parseXml(input) {
+export function parseXml(input, { at: where = false } = {}) {
   const s = input.replace(/\r\n?/g, '\n');
   let i = 0;
   const n = s.length;
@@ -72,14 +77,23 @@ export function parseXml(input) {
   function element(depth = 1) {
     if (depth > DEPTH) throw Object.assign(new XmlError(`cut0 reads elements nested up to ${DEPTH} deep, and this file nests them deeper; Final Cut Pro keeps compound and multicam clips by reference, so its own exports nest far less`), { limit: true });
     if (s[i] !== '<') err('expected <');
+    const start = i;
     i++;
     const tag = readName();
     const attrs = new Map();
+    const values = where ? new Map() : null;
+    let close;
     for (;;) {
       const before = i;
       skipWs();
-      if (s[i] === '/' && s[i + 1] === '>') { i += 2; return { tag, attrs, children: [], text: null }; }
-      if (s[i] === '>') { i++; break; }
+      if (s[i] === '/' && s[i + 1] === '>') {
+        close = i;
+        i += 2;
+        const leaf = { tag, attrs, children: [], text: null };
+        if (where) leaf.at = { start, close, end: i, values };
+        return leaf;
+      }
+      if (s[i] === '>') { close = i; i++; break; }
       if (i === before) err('expected whitespace before attribute');
       const name = readName();
       skipWs();
@@ -94,9 +108,11 @@ export function parseXml(input) {
       if (BAD_CHAR.test(raw)) err('invalid character in attribute');
       if (attrs.has(name)) err('duplicate attribute');
       attrs.set(name, decodeRefs(raw.replace(/[\n\t]/g, ' '), i));
+      values?.set(name, [i + 1, e]);
       i = e + 1;
     }
     const el = { tag, attrs, children: [], text: null };
+    if (where) el.at = { start, close, end: null, values };
     let text = null;
     const push = (t) => {
       if (!t) return;
@@ -121,6 +137,7 @@ export function parseXml(input) {
         if (s[i] !== '>') err('expected >');
         i++;
         el.text = text;
+        if (where) el.at.end = i;
         return el;
       }
       if (s.startsWith('<!--', i)) { const e = s.indexOf('-->', i + 4); if (e < 0) err('unclosed comment'); i = e + 3; continue; }

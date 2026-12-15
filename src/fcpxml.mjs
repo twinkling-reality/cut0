@@ -283,6 +283,11 @@ export function layout(clips, rate) {
 // or `_ownTemplate` (not enumerable) so that name is never shown. A clip's name is kept as a
 // keyed digest in `_look` (not enumerable), to tell it from a clip like it. FCPXML items have no ids:
 // diffFcpxml gives the items of two versions shared ids.
+//
+// With { at: true }, for an export over the timeline (src/fcp/export.mjs): each item, transition and
+// marker keeps the element it was read from as `_el` (an audition item, the audition), each element
+// with where it is in the text (xml.mjs), and the model keeps the parsed file as `_doc` (none of
+// them enumerable).
 
 const CLIPS = new Set(['asset-clip', 'clip', 'ref-clip', 'sync-clip', 'mc-clip', 'video', 'audio']);
 const ITEMS = new Set([...CLIPS, 'gap', 'title', 'spine', 'audition', 'transition', 'caption', 'live-drawing']);
@@ -347,9 +352,9 @@ function paramOf(p, start, base = '') {
 }
 const paramsOf = (el, start, base = '') => findall(el, 'param').flatMap((p) => paramOf(p, start, base));
 
-export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Names(false), label = () => null } = {}) {
+export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Names(false), label = () => null, at = false } = {}) {
   let root;
-  try { root = parseXml(String(text ?? '')); } catch (e) { throw broken(e.limit ? `${e.message}.` : `the file is not XML (${e.message}).`); }
+  try { root = parseXml(String(text ?? ''), { at }); } catch (e) { throw broken(e.limit ? `${e.message}.` : `the file is not XML (${e.message}).`); }
   if (root.tag !== 'fcpxml') throw broken(`the file's root is <${root.tag}>, not <fcpxml>.`);
   const version = attrOf(root, 'version');
   if (!/^1\.\d+$/.test(version ?? '')) throw broken(`FCPXML version ${JSON.stringify(version)} is not one cut0 reads (1.x).`);
@@ -435,6 +440,7 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
   };
   const effectOf = (ref, fallback) => effects.get(ref) ?? { id: ref, name: fallback ?? ref, own: true };
   const owned = (o, own, field = '_own') => (own ? Object.defineProperty(o, field, { value: true, enumerable: false }) : o);
+  const keep = (o, el) => (at ? Object.defineProperty(o, '_el', { value: el, enumerable: false, configurable: true }) : o);
 
   // An element's place: offset in its parent's time, its own local start, and how its local time
   // maps to project time.
@@ -442,18 +448,18 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
     const kind0 = el.tag;
     if (kind0 === 'audition') {
       const active = el.children.find((c) => ITEMS.has(c.tag));
-      return active ? item(Object.assign({}, active, { attrs: new Map([...active.attrs, ...el.attrs]) }), toProject, lane) : null;
+      return active ? keep(item(Object.assign({}, active, { attrs: new Map([...active.attrs, ...el.attrs]) }), toProject, lane), el) : null;
     }
     const offset = timeAttr(el, 'offset', new Q(0n));
     const start = kind0 === 'spine' ? new Q(0n) : timeAttr(el, 'start', new Q(0n));
-    const at = toProject(offset);
-    const local = (t) => at.add(Q.of(t).sub(start));
+    const begin = toProject(offset);
+    const local = (t) => begin.add(Q.of(t).sub(start));
     const src = CLIPS.has(kind0) ? sourceOf(el) : null;
     const effect = ['title', 'video'].includes(kind0) ? effects.get(attrOf(el, 'ref')) : null;
     const kind = kind0 === 'spine' ? 'storyline' : kind0 === 'gap' ? 'gap' : kind0 === 'title' ? 'title' : effect ? 'generator' : src?.kind === 'compound' ? 'compound' : CLIPS.has(kind0) ? 'clip' : kind0;
     // An asset-clip without a duration runs for its asset's (the DTD).
     const duration = timeAttr(el, 'duration') ?? (kind0 === 'asset-clip' ? src?.duration : null) ?? new Q(0n);
-    const it = { kind, id: null, lane, start: r3(at), tc: tcOf(at), duration: r3(duration), startR: ratOf(at), durationR: ratOf(duration) };
+    const it = keep({ kind, id: null, lane, start: r3(begin), tc: tcOf(begin), duration: r3(duration), startR: ratOf(begin), durationR: ratOf(duration) }, el);
     const unread = {};
     if (src && !effect) {
       // The source in-point: the clip's start, through its time map when it is retimed.
@@ -572,7 +578,7 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
       if (!mk) continue;
       const t = timeAttr(m, 'start', new Q(0n));
       const words = attrOf(m, 'value') ?? '';
-      const entry = { kind: mk, t: r3(local(t)), tc: tcOf(local(t)), duration: r3(timeAttr(m, 'duration', new Q(0n))), nameChars: [...words].length, local: r3(t.sub(start)), tR: ratOf(local(t)) };
+      const entry = keep({ kind: mk, t: r3(local(t)), tc: tcOf(local(t)), duration: r3(timeAttr(m, 'duration', new Q(0n))), nameChars: [...words].length, local: r3(t.sub(start)), tR: ratOf(local(t)) }, m);
       Object.defineProperty(entry, 'owner', { value: it, enumerable: false });
       Object.defineProperty(entry, '_digest', { value: digest('marker', words), enumerable: false });
       markers.push(entry);
@@ -602,7 +608,7 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
         const e = effectOf(attrOf(f, 'ref'), attrOf(f, 'name'));
         return owned({ id: e.id, name: e.name, type: f.tag === 'filter-video' ? 'effect.video.transition' : 'effect.audio.transition' }, e.own);
       });
-      out.push({ kind: 'transition', id: null, lane, at: r3(edit), tc: tcOf(edit), duration: r3(duration), atR: ratOf(edit), durationR: ratOf(duration), effects: fx, ...(next ? {} : { edge: 'end' }), ...(prev ? {} : { edge: 'start' }) });
+      out.push(keep({ kind: 'transition', id: null, lane, at: r3(edit), tc: tcOf(edit), duration: r3(duration), atR: ratOf(edit), durationR: ratOf(duration), effects: fx, ...(next ? {} : { edge: 'end' }), ...(prev ? {} : { edge: 'start' }) }, c));
     });
     return out;
   }
@@ -612,10 +618,11 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
   const early = timeline.find((x) => ratSeconds(x.startR ?? x.atR).n < 0n);
   if (early) throw broken(`a <spine> item starts at ${early.tc}, before the sequence's tcStart (${tcOf(new Q(0n))}).`);
   const total = timeAttr(sequence, 'duration') ?? timeline.filter((x) => x.kind !== 'transition').reduce((m, x) => { const e = ratSeconds(x.startR).add(ratSeconds(x.durationR)); return e.cmp(m) > 0 ? e : m; }, new Q(0n));
-  return {
+  const model = {
     id: attrOf(project, 'uid'), name: null, rate: rate.toString(), drop, tcStart: ratOf(tcStart), fps: r3(rate), frameDuration: ratOf(fmt.frameDuration),
     frameSize: fmt.width && fmt.height ? [fmt.width, fmt.height] : null, end: ratOf(total), durationTC: timecodeOf(tcStart.add(total), rate, { drop }), timeline, markers,
   };
+  return at ? Object.defineProperty(model, '_doc', { value: { root, sequence, media, formats }, enumerable: false }) : model;
 }
 
 // Transform, crop, compositing and the other built-in adjustments, as named parameters. Position
