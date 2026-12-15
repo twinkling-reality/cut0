@@ -146,6 +146,8 @@ const FAILED = {
   tools: () => 'the agent offered tools other than cut0\'s',
   mcp: () => 'the agent could not connect to cut0',
   provider: () => 'the agent would not use Anthropic, and run.provider is anthropic',
+  // A login is named only for a status that says the turn needed one.
+  turn: (a) => `the Fireworks route could not serve a turn${Number.isInteger(a.api_status) ? ` (status ${a.api_status})` : ''}${[401, 403].includes(a.api_status) ? ': Auto likely picked a model that needs a Claude login' : ''}. Run it again, or use the default route.`,
   exit: (a) => `the agent exited with code ${Number.isInteger(a.exit) ? a.exit : '?'}`,
   signal: (a) => `the agent was ended by ${word(a.signal) || 'a signal'}`,
   error_max_turns: () => 'it reached its turn limit',
@@ -167,8 +169,26 @@ const END = {
   interrupted: () => 'Interrupted: the daemon stopped during the run',
   failed: (a) => `Failed: ${Object.hasOwn(FAILED, a.reason) ? FAILED[a.reason](a) : 'the agent reported an error'}`,
 };
+// Models Fireworks serves, by the last part of their id, in their own names.
+const MODEL_NAMES = {
+  'kimi-k3': 'Kimi K3', 'kimi-k3-fast': 'Kimi K3 Fast', 'glm-5p3': 'GLM 5.3', 'glm-5p3-fast': 'GLM 5.3 Fast', 'glm-5p3-flash': 'GLM 5.3 Flash',
+  'deepseek-v4p1-flash': 'DeepSeek V4.1 Flash',
+};
+// Where a run's model calls went and which models served its turns, each named once: "Fireworks,
+// DeepSeek V4.1 Flash and GLM 5.3". When no turn named one, the model the run started with:
+// "Fireworks, model auto".
+export function servedWords(provider, models = [], model = null) {
+  if (!provider || typeof provider !== 'object') return null;
+  const to = provider.route === 'fireworks' ? 'Fireworks' : provider.anthropic === true ? 'Anthropic' : word(provider.host) || word(provider.via) || 'another provider';
+  const names = [...new Set((Array.isArray(models) ? models : []).filter((m) => typeof m === 'string').map((m) => {
+    const id = m.split('/').at(-1);
+    return MODEL_NAMES[id] ?? (word(id) ? `model ${word(id)}` : null);
+  }).filter(Boolean))];
+  if (names.length) return `${to}, ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}`;
+  return `${to}${word(model) ? `, model ${word(model)}` : ''}`;
+}
 const RUN = {
-  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${inProject(a)}${rangeWords(a.range) ? ` on ${rangeWords(a.range)}` : ''}`,
+  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${inProject(a)}${rangeWords(a.range) ? ` on ${rangeWords(a.range)}` : ''}${a.provider?.route === 'fireworks' ? ' through Fireworks' : ''}`,
   run_ready: (a) => {
     if (a.connected === false) return 'Could not connect to cut0';
     const to = a.phase === 'plan' ? ' to plan the change' : a.phase === 'make' ? ' to make the change' : '';
@@ -181,7 +201,11 @@ const RUN = {
   run_intent: (a) => `Stated its intent${wordsIn(a.intent) ? ` (${plural(wordsIn(a.intent), 'word')})` : ''}`,
   run_capped: (a) => `Kept the first ${plural(Number.isInteger(a.kept) ? a.kept : 0, 'step')} of this phase; the rest are only counted`,
   run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'} in ${plural(wordsIn(a.answer), 'word')}${rangeWords(a.clip) ? ` with a clip of ${rangeWords(a.clip)}` : ''}`,
-  run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${Number.isInteger(a.steps) ? ` after ${plural(a.steps, 'step')}` : ''}${a.status === 'done' ? guideWords(a) : ''}`,
+  run_end: (a) => {
+    const head = (END[a.status] ?? (() => 'Ended'))(a);
+    const steps = !Number.isInteger(a.steps) ? '' : head.endsWith('.') ? ` Ended after ${plural(a.steps, 'step')}.` : ` after ${plural(a.steps, 'step')}`;
+    return `${head}${steps}${a.status === 'done' ? guideWords(a) : ''}`;
+  },
 };
 
 // How the call ended, as a few words after the line. outcome: { status, kind, exit } as the

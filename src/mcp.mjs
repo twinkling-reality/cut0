@@ -347,7 +347,8 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
         if (out?.mimeType === 'text/markdown') return { result: { contents: [{ uri: params.uri, mimeType: 'text/markdown', text: out.markdown }] } };
         return { result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(out) }] } };
       } catch (e) {
-        if (e instanceof Refusal) return { error: { code: e.status === 404 ? notFound : -32602, message: e.problems.map((p) => p.fix).join(' '), data: { uri: params.uri } } };
+        // A uri refused for carrying a secret key is not echoed back.
+        if (e instanceof Refusal) return { error: { code: e.status === 404 ? notFound : -32602, message: e.problems.map((p) => p.fix).join(' '), ...(e.problems.some((p) => p.field === 'arguments') ? {} : { data: { uri: params.uri } }) } };
         return { error: { code: -32603, message: door.scrub(e.message) } };
       }
     default:

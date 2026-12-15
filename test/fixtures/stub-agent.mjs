@@ -5,7 +5,9 @@
 // event is written as recorded; each tool_use in it is then carried out for real against the MCP
 // server in --mcp-config (only if --allowedTools names it, as the CLI's dontAsk mode does), and its
 // tool_result written as a user event. It writes what it was given (flags, working folder,
-// environment names, prompt, the config file's mode) to <name>.witness.json beside the script.
+// environment names, the values of those that route model calls, whether its Claude Code config
+// folder is empty, prompt, the config file's mode) to <name>.witness.json beside the script, and
+// adds the text of each tool result it got there as it goes.
 // When the prompt says "Phase: plan" and <name>.plan.jsonl is there, that script is replayed and
 // the witness is <name>.plan.witness.json.
 //
@@ -37,10 +39,15 @@ const prompt = await new Promise((resolve) => {
 const base = /\[script:([a-z0-9-]+)\]/.exec(prompt)?.[1] ?? 'missing';
 const name = /^Phase: plan$/m.test(prompt) && fs.existsSync(path.join(dir, `${base}.plan.jsonl`)) ? `${base}.plan` : base;
 const config = configFile ? JSON.parse(fs.readFileSync(configFile, 'utf8')) : null;
-fs.writeFileSync(path.join(dir, `${name}.witness.json`), JSON.stringify({
+const configDir = process.env.CLAUDE_CONFIG_DIR;
+const witnessed = {
   flags, cwd: process.cwd(), env: Object.keys(process.env).sort(), prompt,
+  route: Object.fromEntries(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS'].filter((k) => k in process.env).map((k) => [k, process.env[k]])),
+  configDir: configDir ?? null, configEmpty: configDir ? fs.existsSync(configDir) && fs.readdirSync(configDir).length === 0 : null, results: [],
   configMode: configFile ? (fs.statSync(configFile).mode & 0o777).toString(8) : null, config,
-}));
+};
+const witness = () => fs.writeFileSync(path.join(dir, `${name}.witness.json`), JSON.stringify(witnessed));
+witness();
 
 // Each line is handed to the pipe before the next step, as the CLI writes an event before it runs the tool.
 const out = (ev) => new Promise((r) => { process.stdout.write(`${typeof ev === 'string' ? ev : JSON.stringify(ev)}\n`, r); });
@@ -112,6 +119,8 @@ for (const text of lines) {
       continue;
     }
     const r = await call(m[1], m[2], b.input);
+    witnessed.results.push(r.content.map((c) => c.text).join('\n'));
+    witness();
     results.push({ type: 'tool_result', tool_use_id: b.id, ...r });
   }
   if (results.length) await out({ type: 'user', message: { role: 'user', content: results }, parent_tool_use_id: null, session_id: ev.session_id ?? 'stub-session' });

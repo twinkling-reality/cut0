@@ -198,14 +198,18 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         store.activity.record({ time, ctx: ctx ?? {}, tool, args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
       } catch (e) { log(`activity log: ${e.message}`); }
     };
+    const run = () => {
+      if (store.activity.carries?.(JSON.stringify(args ?? {}) + JSON.stringify(ctx?.client ?? null))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+      return fn();
+    };
     let out;
-    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, fn)); } catch (e) { done(undefined, e); throw e; }
+    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, run, ctx?.classes ?? null)); } catch (e) { done(undefined, e); throw e; }
     if (out && typeof out.then === 'function') return out.then((r) => { done(r, null); return r; }, (e) => { done(undefined, e); throw e; });
     done(out, null);
     return out;
   }
   const classes = (project) => (store.settingsOf(project)['share.speech'] ? ['D', 'P'] : ['D']);
-  const allowed = (cls, project) => cls === 'D' || (cls === 'P' && classes(project).includes('P'));
+  const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && classes(project).includes('P')));
   const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
   // The owner's hold on an asset now, from the log.
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
@@ -303,7 +307,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       let items = [];
       if (isStr(a.text)) {
         const shared = a.project ? store.settingsOf(a.project) : {};
-        const cls = ['D', ...(shared['share.speech'] || shared['share.private'] ? ['P'] : [])];
+        const cls = ['D', ...(shared['share.speech'] || shared['share.private'] ? ['P'] : [])].filter(graph.allows);
         const hits = graph.hits({ text: a.text, project: a.project, types: types?.filter((t) => t !== 'asset'), classes: cls, limit: limit * 4 });
         for (const h of hits) {
           if (a.asset && h.asset !== a.asset) continue;
@@ -702,10 +706,10 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     tools,
     // Run one tool for a caller. Results pass the output filter; refusals have file paths blanked.
     call(name, ctx, args) {
-      // A looked-up picture is kept in the activity log as its size and hash, never its bytes.
-      return track(ctx, typeof name === 'string' ? name.slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : args, async () => {
+      return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : args, async () => {
         if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
+        if (store.activity.carries?.(JSON.stringify(args ?? {}))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
         try {
           return guard(await tools[name](ctx, args ?? {}));
         } catch (e) {

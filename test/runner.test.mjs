@@ -512,7 +512,7 @@ test('each run records where its model calls go, and run.provider "anthropic" st
   // By default: Anthropic's API, as the stream's first event says too.
   const plain = await started({ mode: 'ask', project: 'demo', text: script('prov1', [init({ served_by_anthropic: true, apiKeySource: 'none' }), result('Fine.')]) });
   const p = await ended(plain);
-  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', served_by_anthropic: true, api_key_source: 'none' });
+  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', route: 'anthropic', served_by_anthropic: true, api_key_source: 'none' });
   assert.deepEqual(p.work.agent.provider, p.provider);
   assert.equal(p.steps[0].args.provider.host, 'api.anthropic.com');
   await setProvider('anthropic');

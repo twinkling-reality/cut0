@@ -26,7 +26,6 @@
 // make: read, propose, export), revoked when the phase ends. The agent is the installed Claude Code CLI in headless mode (claude -p, stream-json out),
 // with an MCP config that names only cut0's door and that token, no built-in tools and an
 // allowlist of cut0's tools. The request goes in on stdin, never on the command line. The child
-// gets a small environment (home, path, locale, the API key if one is set), not the daemon's.
 //
 // Every step goes into the activity log as it happens (external rows, via runner), each with a
 // plain line from the shared templates (src/activity-lines.mjs), never a model's words: run_start;
@@ -41,9 +40,9 @@ import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { DAEMON, requestMeta } from './store.mjs';
-import { parseSubject } from './records.mjs';
-import { lineFor, word } from './activity-lines.mjs';
-import { redactText } from './redact.mjs';
+import { parseSubject, settingsClash } from './records.mjs';
+import { lineFor, word, servedWords } from './activity-lines.mjs';
+import { redactText, SECRET } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { HIDDEN, answerHidden, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
@@ -78,6 +77,7 @@ const VERSION_ID = /^x[1-9]\d{0,11}$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
 const RANGE_IN_TEXT = /cut0:\/\/range\/a[0-9a-f]{16}\/\d+(?:\/\d+)?s?-\d+(?:\/\d+)?s?/;
 const STEP_PAGE = 500;
+const MODELS_MAX = 200;
 const TOUCHED_MAX = 200;
 export const USES_KEPT = 500;
 // The runner's own rows are named run_..., and some of them are a run's state (activity.mjs): an
@@ -164,9 +164,11 @@ const str = (v) => (typeof v === 'string' ? v : null);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n') : '');
 
+// The HTTP status of an API error the CLI reports ("API Error: 401 ..."), or null.
+const apiStatus = (t) => { const m = /\bAPI Error:?\s*(\d{3})\b/.exec(typeof t === 'string' ? t : ''); return m ? Number(m[1]) : null; };
+
 // One event of Claude Code's stream-json output as the steps the runner acts on. Anything it does
-// not know gives no step.
-export function stepsOf(ev) {
+export function stepsOf(ev, { routed = false } = {}) {
   if (!ev || typeof ev !== 'object') return [];
   if (ev.type === 'system' && ev.subtype === 'init') {
     return [{
@@ -176,12 +178,14 @@ export function stepsOf(ev) {
       served: typeof ev.served_by_anthropic === 'boolean' ? ev.served_by_anthropic : null, keySource: str(ev.apiKeySource),
     }];
   }
+  if (routed && ev.type === 'assistant' && (ev.isApiErrorMessage === true || typeof ev.error === 'string')) return [{ kind: 'api_error', status: apiStatus(textOf(ev.message?.content)) }];
   if (ev.type === 'assistant' || ev.type === 'user') {
     const c = ev.message?.content;
     const blocks = Array.isArray(c) ? c : typeof c === 'string' && ev.type === 'assistant' ? [{ type: 'text', text: c }] : [];
     const out = [];
     for (const b of blocks) {
-      if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text });
+      if (routed && ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && /^\s*API Error\b/.test(b.text)) out.push({ kind: 'api_error', status: apiStatus(b.text) });
+      else if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text });
       else if (ev.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
         out.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {} });
       } else if (ev.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
@@ -191,8 +195,11 @@ export function stepsOf(ev) {
     return out;
   }
   if (ev.type === 'result') {
+    const success = ev.subtype === undefined || ev.subtype === 'success';
+    const failedTurn = routed && (ev.terminal_reason === 'api_error' || (ev.is_error === true && success));
     return [{
-      kind: 'result', ok: ev.is_error !== true && (ev.subtype === undefined || ev.subtype === 'success'), subtype: str(ev.subtype),
+      kind: 'result', ok: ev.is_error !== true && !failedTurn && success, subtype: str(ev.subtype),
+      ...(failedTurn ? { apiError: { status: apiStatus(ev.result) } } : {}),
       text: str(ev.result), cost: num(ev.total_cost_usd), turns: Number.isInteger(ev.num_turns) ? ev.num_turns : null, ms: num(ev.duration_ms),
       denials: Array.isArray(ev.permission_denials) ? ev.permission_denials.length : null,
     }];
@@ -254,9 +261,14 @@ const mediaKey = (m) => `${m.asset}|${m.in}|${m.out}|${m.how}`;
 export const MANAGED_SETTINGS = '/Library/Application Support/ClaudeCode/managed-settings.json';
 const ANTHROPIC_HOST = /(^|\.)anthropic\.com$/i;
 const THIRD_PARTY = [['CLAUDE_CODE_USE_BEDROCK', 'bedrock'], ['CLAUDE_CODE_USE_VERTEX', 'vertex'], ['CLAUDE_CODE_USE_FOUNDRY', 'foundry']];
+// Claude Code's managed settings as an object, or null when there are none.
+export function managedOf(file = MANAGED_SETTINGS) {
+  try { const m = JSON.parse(fs.readFileSync(file, 'utf8')); return m && typeof m === 'object' && !Array.isArray(m) ? m : null; } catch { return null; }
+}
+const PROXY = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'];
 // Where an agent's model calls would go, from its environment and the managed settings (which win):
 // a third-party provider, a base URL's host (never the rest of it, which may carry a key), or
-// Anthropic's own API by default.
+// Anthropic's own API by default; and proxy: true when either sets a proxy the calls go through.
 export function providerOf(env = {}, managedFile = MANAGED_SETTINGS) {
   const from = (vars, source) => {
     if (!vars || typeof vars !== 'object') return null;
@@ -266,9 +278,60 @@ export function providerOf(env = {}, managedFile = MANAGED_SETTINGS) {
     try { host = new URL(vars.ANTHROPIC_BASE_URL.trim()).host.toLowerCase(); } catch { /* not a URL */ }
     return { host, via: 'base_url', source, anthropic: !!host && ANTHROPIC_HOST.test(host.replace(/:\d+$/, '')) };
   };
-  let managed = null;
-  try { managed = JSON.parse(fs.readFileSync(managedFile, 'utf8'))?.env ?? null; } catch { /* none */ }
-  return from(managed, 'managed settings') ?? from(env, 'environment') ?? { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true };
+  const managed = managedOf(managedFile)?.env ?? null;
+  const proxy = [managed, env].some((vars) => vars && typeof vars === 'object' && PROXY.some((k) => typeof vars[k] === 'string' && vars[k].trim()));
+  const p = from(managed, 'managed settings') ?? from(env, 'environment') ?? { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true };
+  return proxy ? { ...p, proxy: true } : p;
+}
+
+// Fireworks' Anthropic-compatible endpoint, where Nexus Auto serves Claude Code.
+export const FIREWORKS_URL = 'https://api.fireworks.ai/inference';
+const FIREWORKS_HOST = 'api.fireworks.ai';
+// A key goes into a header and is blanked as it is: letters, digits and _ . - alone.
+const KEY_SHAPE = /^[A-Za-z0-9_.-]{20,200}$/;
+export const FIREWORKS_KEY_FILE = 'fireworks.key';
+export const ROUTE_LOGIN = 'cut0-routed-run';
+const KEY_FILE_MAX = 1024;
+// What a route does to the agent's process: what it adds to the environment, the variables it takes
+// out (drop), the settings that must not supply anything (helpers), the variables that must not
+// move where the CLI looks for a login (login; its own config folder always wins), and the model it
+export function routeOf(route, { key = null, dir = null } = {}) {
+  if (route !== 'fireworks') return { env: {}, drop: [], helpers: [], login: [], model: null };
+  return {
+    env: { ANTHROPIC_BASE_URL: FIREWORKS_URL, ANTHROPIC_CUSTOM_HEADERS: `X-Fireworks-Api-Key: ${key}`, ANTHROPIC_AUTH_TOKEN: ROUTE_LOGIN, ...(dir ? { CLAUDE_CONFIG_DIR: path.join(dir, 'claude') } : {}) },
+    drop: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'AWS_BEARER_TOKEN_BEDROCK'],
+    helpers: ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport'],
+    login: ['CLAUDE_CONFIG_DIR', 'HOME', 'XDG_CONFIG_HOME'],
+    model: 'auto',
+  };
+}
+
+// The Fireworks key: CUT0_FIREWORKS_KEY in the environment, taken out of it so no other child of
+// the daemon inherits it, else the file fireworks.key in the key folder, readable by its owner
+export function fireworksKeyOf({ keyDir = null, env = process.env } = {}) {
+  const fromEnv = typeof env.CUT0_FIREWORKS_KEY === 'string' ? env.CUT0_FIREWORKS_KEY.trim() : '';
+  delete env.CUT0_FIREWORKS_KEY;
+  if (fromEnv) return { key: fromEnv, fix: null };
+  if (!keyDir) return { key: null, fix: null };
+  const name = `${FIREWORKS_KEY_FILE} in cut0's key folder`;
+  let fd;
+  try { fd = fs.openSync(path.join(keyDir, FIREWORKS_KEY_FILE), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK); } catch (e) {
+    return { key: null, fix: e.code === 'ENOENT' ? null : `${name} cannot be read: chmod 600 it, then start cut0 again.` };
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { key: null, fix: `${name} is not a file: put the key in a file of that name, mode 600, then start cut0 again.` };
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return { key: null, fix: `${name} belongs to another user: make it yours, mode 600, then start cut0 again.` };
+    if ((st.mode & 0o077) !== 0) return { key: null, fix: `${name} can be read by others: chmod 600 it, then start cut0 again.` };
+    const buf = Buffer.alloc(KEY_FILE_MAX + 1);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (n > KEY_FILE_MAX || st.size > KEY_FILE_MAX) return { key: null, fix: `${name} is too large for a key: put the key alone in it, mode 600, then start cut0 again.` };
+    return { key: buf.subarray(0, n).toString('utf8').trim(), fix: null };
+  } catch {
+    return { key: null, fix: `${name} cannot be read: chmod 600 it, then start cut0 again.` };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // JSON with sorted keys, to compare a tool call's input with the arguments the door kept.
@@ -276,8 +339,11 @@ const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && 
 
 export function createRunner({
   store, door, api, dataDir, log = () => {}, command = ['claude'], maxRuns = 1, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
-  managedSettings = MANAGED_SETTINGS,
+  managedSettings = MANAGED_SETTINGS, fireworksKey = fireworksKeyOf(),
 }) {
+  const fw = fireworksKey && typeof fireworksKey === 'object' ? fireworksKey : { key: fireworksKey ?? null, fix: null };
+  const key = typeof fw.key === 'string' && KEY_SHAPE.test(fw.key) ? fw.key : null;
+  if (key) store.activity.secret?.(key);
   const runsDir = path.join(dataDir, 'runs');
   const limitsS = { ...DEFAULT_LIMITS, ...limits };
   const live = new Map();
@@ -317,6 +383,8 @@ export function createRunner({
   const lineOf = (c) => (c.via === 'runner' ? c.result?.line ?? null : lineFor(c.tool, c.args, { status: c.status }));
   const limitOf = (phase) => (phase === 'make' ? limitsS.agent : limitsS[phase]);
   const getAsset = (project) => (id) => (store.inProject(project, id) ? store.getAsset(id) : null);
+  const unkey = (t) => (key ? t.split(key).join(SECRET) : t);
+  const unkeyAll = (v) => (typeof v === 'string' ? unkey(v) : Array.isArray(v) ? v.map(unkeyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [unkey(k), unkeyAll(x)])) : v);
   // A run as note() needs it, from its start row, when no phase is going.
   const runOf = (start) => { const a = argsOf(start); return { id: start.lane, project: start.project, seq: 0, team: a.team ?? null, name: a.agent?.name ?? null }; };
 
@@ -348,6 +416,7 @@ export function createRunner({
   }
   function forget(run) {
     try { fs.rmSync(run.config, { force: true }); } catch { /* gone */ }
+    try { fs.rmSync(path.join(run.dir, 'claude'), { recursive: true, force: true }); } catch { /* gone */ }
     try { fs.rmdirSync(run.dir); } catch { /* not empty, or gone */ }
   }
 
@@ -471,10 +540,12 @@ export function createRunner({
   function onLine(run, text) {
     if (run.finished) return;
     let ev;
-    try { ev = JSON.parse(text); } catch { if (text.trim()) run.garbled++; return; }
-    for (const s of stepsOf(ev)) {
+    try { ev = unkeyAll(JSON.parse(text)); } catch { if (text.trim()) run.garbled++; return; }
+    if (ev?.type === 'assistant' && typeof ev.message?.model === 'string' && run.models.length < MODELS_MAX) run.models.push(ev.message.model.slice(0, 120));
+    for (const s of stepsOf(ev, { routed: run.provider?.route === 'fireworks' })) {
       if (s.kind === 'init') onInit(run, s);
       else if (s.kind === 'text') run.pending.push(s.text);
+      else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
       else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
       else if (s.kind === 'tool_result') onResult(run, s);
       else if (s.kind === 'result') run.result = s;
@@ -528,8 +599,11 @@ export function createRunner({
     run.finished = true;
     clearTimeout(run.timer);
     clearTimeout(run.killTimer);
-    const text = run.result?.text?.trim() ? door.scrub(run.result.text.trim()) : null;
-    const left = run.pending.join('\n\n').trim();
+    const turn = run.provider?.route === 'fireworks' ? run.apiError ?? run.result?.apiError ?? null : null;
+    if (turn && run.result?.apiError?.status && !turn.status) turn.status = run.result.apiError.status;
+    const text = !turn && run.result?.text?.trim() ? door.scrub(run.result.text.trim()) : null;
+    const said = turn && run.result?.text?.trim() ? run.pending.filter((t) => t.trim() !== run.result.text.trim()) : run.pending;
+    const left = said.join('\n\n').trim();
     run.pending = [];
     if (left && door.scrub(left) !== text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(left) }, { cls: 'P' });
     revoke(run);
@@ -539,6 +613,7 @@ export function createRunner({
     if (['stopped', 'timeout', 'interrupted'].includes(run.ending)) status = run.ending;
     else if (['tools', 'mcp', 'provider'].includes(run.ending)) { status = 'failed'; reason = run.ending; }
     else if (run.spawnError) { status = 'failed'; reason = 'spawn'; }
+    else if (turn) { status = 'failed'; reason = 'turn'; }
     else if (run.result && !run.result.ok) { status = 'failed'; reason = run.result.subtype ?? 'error'; }
     else if (!run.result) { status = 'failed'; reason = signal ? 'signal' : 'exit'; }
     const phaseMs = Date.now() - run.started;
@@ -546,7 +621,7 @@ export function createRunner({
     if (!status && run.phase === 'plan') {
       const plan = planOf(text);
       if (plan.length) {
-        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), text }, { cls: 'P', ms: phaseMs, model: run.agentModel });
+        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), text, models: run.models }, { cls: 'P', ms: phaseMs, model: run.agentModel });
         log(`run ${run.id} planned: ${line}`);
         live.delete(run.id);
         run.resolve({ run: run.id, status: 'planned', line });
@@ -582,7 +657,7 @@ export function createRunner({
       else if (run.phase === 'plan') status = 'incomplete';
       else status = options.length === 2 ? 'choose' : exports.length ? 'done' : 'incomplete';
     }
-    const stderr = status === 'failed' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
+    const stderr = status === 'failed' && reason !== 'turn' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
     const t = touched(run.id);
     const version = status === 'choose' ? null : exports.at(-1) ?? null;
     const steps = q.steps.get(run.id).n;
@@ -592,7 +667,7 @@ export function createRunner({
       version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
       exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
-      denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, ...(stderr ? { stderr } : {}),
+      denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, models: run.models, ...(turn ? { api_status: turn.status ?? null } : {}), ...(stderr ? { stderr } : {}),
     }, { key: `${run.id}:end`, ms: phaseMs });
     log(`run ${run.id} ${status}: ${line}`);
     live.delete(run.id);
@@ -623,12 +698,13 @@ export function createRunner({
   }
   recover();
 
-  function childEnv() {
+  function childEnv(route = 'anthropic', dir = null) {
+    const r = routeOf(route, { key, dir });
     const out = {};
-    for (const k of envKeep) if (process.env[k] !== undefined) out[k] = process.env[k];
+    for (const k of envKeep) if (process.env[k] !== undefined && !r.drop.includes(k)) out[k] = process.env[k];
     // No telemetry, error reports or update checks from a run.
     out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
-    return out;
+    return { ...out, ...r.env };
   }
 
   function check(body) {
@@ -669,38 +745,66 @@ export function createRunner({
     }
   }
 
-  // Where this run's model calls would go, and the owner's rule for the project. A run that would
-  // leave Anthropic while run.provider is "anthropic" does not start.
   function providerFor(project) {
-    const p = providerOf(childEnv(), managedSettings);
-    const rule = store.settingsOf(project)['run.provider'] ?? 'any';
+    const settings = store.settingsOf(project);
+    const rule = settings['run.provider'] ?? 'any';
+    const route = settings['run.route'] ?? 'anthropic';
+    if (route === 'fireworks') {
+      const refuse = (fix) => { throw new Refusal({ field: 'route', fix }, 409); };
+      if (rule === 'anthropic') refuse(`run.route is "fireworks" for ${project}, and run.provider "anthropic" keeps its runs on Anthropic. Set run.route to "anthropic", or run.provider to "any".`);
+      if (settingsClash(settings, project, 'run.route')) refuse(`run.route is "fireworks" for ${project}, and it shares transcript lines or private records, which never go to Fireworks. Turn share.speech and share.private off, or set run.route to "anthropic".`);
+      if (fw.fix) refuse(`run.route is "fireworks" for ${project}, and ${fw.fix}`);
+      if (!key) refuse(`run.route is "fireworks" for ${project}, and cut0 has no Fireworks key: start it with CUT0_FIREWORKS_KEY in its environment or the file ${FIREWORKS_KEY_FILE} in its key folder, or set run.route to "anthropic".`);
+    }
+    const p = providerOf(childEnv(route), managedSettings);
+    // Managed settings win in Claude Code: a route they would send elsewhere does not start.
+    if (route === 'fireworks' && !(p.host === FIREWORKS_HOST && p.source === 'environment')) {
+      throw new Refusal({ field: 'route', fix: `run.route is "fireworks" for ${project}, and Claude Code's managed settings send its model calls to ${p.host ?? p.via}, not Fireworks. Take that routing out of them, or set run.route to "anthropic".` }, 409);
+    }
+    if (route === 'fireworks') {
+      const m = managedOf(managedSettings);
+      const r = routeOf(route);
+      const given = [...r.drop.filter((k) => m?.env && typeof m.env === 'object' && m.env[k] !== undefined), ...r.helpers.filter((k) => m?.[k] !== undefined)];
+      if (given.length) throw new Refusal({ field: 'route', fix: `run.route is "fireworks" for ${project}, and Claude Code's managed settings give the agent an Anthropic credential (${given.join(', ')}), which never goes to Fireworks. Take it out of them, or set run.route to "anthropic".` }, 409);
+      const moved = r.login.filter((k) => m?.env && typeof m.env === 'object' && m.env[k] !== undefined);
+      if (moved.length) throw new Refusal({ field: 'route', fix: `run.route is "fireworks" for ${project}, and Claude Code's managed settings move where the agent looks for a login (${moved.join(', ')}), away from the empty folder of its own a routed run has. Take that out of them, or set run.route to "anthropic".` }, 409);
+    }
     if (rule === 'anthropic' && !p.anthropic) {
       throw new Refusal({ field: 'provider', fix: `run.provider is "anthropic" for ${project}, and this run's agent would send its model calls to ${p.host ?? p.via} (from ${p.source}). Turn that routing off, or set run.provider to "any".` }, 409);
     }
-    return { ...p, rule };
+    return { ...p, rule, route };
   }
 
   // One phase of a run: a token for it alone, its config, and the agent process.
   function launch(r, phase) {
     const limitS = limitOf(phase);
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
-    const minted = store.mintToken(DAEMON, { lane: r.id, scopes: PHASES[phase].scopes, budget: RUN_BUDGET, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires });
+    const minted = store.mintToken(DAEMON, {
+      lane: r.id, scopes: PHASES[phase].scopes, budget: RUN_BUDGET, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
+      ...(r.provider?.route === 'fireworks' ? { classes: ['D'] } : {}),
+    });
     const dir = path.join(runsDir, r.id);
     const config = path.join(dir, 'mcp.json');
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (r.provider?.route === 'fireworks') {
+        try { fs.mkdirSync(path.join(dir, 'claude'), { mode: 0o700 }); } catch (e) {
+          if (e.code !== 'EEXIST') throw e;
+          throw new Refusal({ field: 'run', fix: `something was already where this run's Claude Code folder goes, in its run folder; cut0 took it away (a link, never what it points at): start the run again.` }, 409);
+        }
+      }
       fs.writeFileSync(config, `${JSON.stringify({ mcpServers: { cut0: { type: 'http', url: `${api}/mcp`, headers: { Authorization: `Bearer ${minted.token}` } } } })}\n`, { mode: 0o600 });
     } catch (e) {
       store.revokeTokens(DAEMON, { token: minted.token });
       forget({ dir, config });
       throw e;
     }
-    const args = agentArgs({ mode: r.mode, phase, config, model: r.model, maxBudgetUsd });
+    const args = agentArgs({ mode: r.mode, phase, config, model: r.model ?? routeOf(r.provider?.route).model, maxBudgetUsd });
     let resolve;
     const done = new Promise((res) => { resolve = res; });
     const run = {
       id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
-      seq: 0, client: null, agentModel: null, since: q.maxId.get().id ?? 0,
+      seq: 0, client: null, agentModel: null, models: [], since: q.maxId.get().id ?? 0,
       pending: [], uses: new Map(), matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
     live.set(r.id, run);
@@ -709,7 +813,7 @@ export function createRunner({
 
   function spawnAgent(run, args, prompt) {
     try {
-      run.child = spawn(command[0], [...command.slice(1), ...args], { cwd: run.dir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      run.child = spawn(command[0], [...command.slice(1), ...args], { cwd: run.dir, env: childEnv(run.provider?.route, run.dir), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) {
       run.spawnError = e.code ?? 'error';
       finish(run);
@@ -721,7 +825,7 @@ export function createRunner({
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
     readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (l) => onLine(run, l));
-    child.stderr.on('data', (c) => { run.stderr = (run.stderr + c.toString('utf8')).slice(-STDERR_KEEP * 2); });
+    child.stderr.on('data', (c) => { run.stderr = unkey(run.stderr + c.toString('utf8')).slice(-STDERR_KEEP * 2); });
     child.on('close', (code, signal) => finish(run, { code, signal }));
     run.timer = setTimeout(() => kill(run, 'timeout'), run.limitS * 1000);
     run.timer.unref?.();
@@ -806,6 +910,11 @@ export function createRunner({
   // The owner's yes to a plan (run_go) and pick of a version (run_pick) are owner ops: each builds
   // a run_decision event at begin, written at finish with the session or, once one is enrolled,
   // a passkey's signature. Nothing happens to the run until the event is written.
+  function madeWherePlanned(id, start, provider) {
+    if (provider.route === 'fireworks' && argsOf(start).provider?.route !== 'fireworks') {
+      throw new Refusal({ field: 'route', fix: `${id} was planned on the default route, where its plan could read transcript lines and private records, and they never go to Fireworks: start the run again to plan it on Fireworks, or set run.route to "anthropic" to make it as planned.` }, 409);
+    }
+  }
   function goDraft(input, request) {
     const id = input?.run;
     const start = needRun(id);
@@ -817,7 +926,7 @@ export function createRunner({
       plan = door.scrub(input.plan.trim());
     }
     busy();
-    providerFor(start.project);
+    madeWherePlanned(id, start, providerFor(start.project));
     return { kind: 'run_decision', project: start.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), request: requestMeta(request) } };
   }
   function pickDraft(input, request) {
@@ -848,6 +957,7 @@ export function createRunner({
       id, mode: 'agent', project: start.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
       role: a.agent?.role ?? null, provider: providerFor(start.project),
     };
+    madeWherePlanned(id, start, r.provider);
     const { run, args, shown } = launch(r, 'make');
     note(run, 'run_go', {
       run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), provider: r.provider, flags: shown, expires: run.expires,
@@ -923,6 +1033,7 @@ export function createRunner({
     const team = a.team ?? null;
     const teamName = team ? argsOf(q.teamFirst.get(team.id)).title ?? team.name ?? null : null;
     const e = s.end ?? {};
+    const ready = argsOf(q.newest.get(row.lane, 'run_ready'));
     return {
       run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane, ...(a.agent?.role ? { role: a.agent.role } : {}) }, team: team ? { id: team.id, name: teamName } : null,
       title: q.title.get(row.lane)?.title ?? a.title ?? null,
@@ -931,7 +1042,8 @@ export function createRunner({
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
       version: s.pick?.version ?? e.version ?? null, ...(e.options ? { options: e.options } : {}),
-      provider: argsOf(q.newest.get(row.lane, 'run_ready')).provider ?? a.provider ?? null,
+      provider: ready.provider ?? a.provider ?? null,
+      served: ready.provider ? servedWords(ready.provider, [...argsOf(q.newest.get(row.lane, 'run_plan')).models ?? [], ...e.models ?? []], ready.model ?? a.model) : null,
       steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: q.newest.get(row.lane, 'run_end')?.time ?? null,
     };
   }

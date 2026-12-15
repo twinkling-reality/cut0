@@ -79,12 +79,14 @@ export function lineOfQuote(text, quote) {
 }
 
 const calling = new AsyncLocalStorage();
+const capping = new AsyncLocalStorage();
+const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.includes(cls); };
 
 export function createGraphDoor({ store, notes = [], guard = (x) => x, previews = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
-  const seen = (project, cls) => cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']);
+  const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']));
   const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
   const noteCache = new Map();
 
@@ -609,5 +611,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn) => calling.run(lane, fn), hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, fn)), allows, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

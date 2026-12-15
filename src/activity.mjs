@@ -286,7 +286,23 @@ function levelOf(sizes, need) {
   return 0;
 }
 
-export function createActivity(db, store, { maxBytes = LANE_BYTES, totalBytes = TOTAL_BYTES, clock = () => performance.now() } = {}) {
+export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes = TOTAL_BYTES, clock = () => performance.now() } = {}) {
+  // Keys cut0 keeps secret (the Fireworks key of runs): blanked in every row kept. A key holds only
+  // letters, digits and _ . -, so it is the same in JSON text as in the value. Every statement of
+  const secrets = new Set();
+  const unsecret = (text) => { let s = text; for (const k of secrets) s = s.split(k).join('[secret]'); return s; };
+  const deep = (v) => (typeof v === 'string' ? unsecret(v) : Array.isArray(v) ? v.map(deep)
+    : v && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v)) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [unsecret(k), deep(x)])) : v);
+  const sealed = (v) => (typeof v === 'string' ? unsecret(v)
+    : v && typeof v === 'object' && !ArrayBuffer.isView(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sealed(x)])) : v);
+  const db = {
+    exec: (sql) => base.exec(sql),
+    prepare(sql) {
+      const st = base.prepare(sql);
+      const by = (fn) => (...a) => fn.apply(st, a.map(sealed));
+      return { run: by(st.run), get: by(st.get), all: by(st.all), iterate: by(st.iterate) };
+    },
+  };
   const insert = db.prepare(`INSERT INTO calls (time, lane, via, tool, project, args, result, status, refusal, records, ms, class, declared_model, client)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insertRecord = db.prepare('INSERT OR IGNORE INTO call_records (call, record, change, kind) VALUES (?, ?, ?, ?)');
@@ -654,10 +670,17 @@ export function createActivity(db, store, { maxBytes = LANE_BYTES, totalBytes = 
   };
 
   const activity = {
+    secret(key) { if (typeof key === 'string' && key) secrets.add(key); },
+    unsecret: (text) => (typeof text === 'string' ? unsecret(text) : text),
+    carries: (text) => [...secrets].some((k) => String(text).includes(k)),
     // One call. blank: the door's filter for file paths and names.
     record({ time, ctx = {}, tool, args, result, error, events = [], ms, blank = (v) => v }) {
+      if (secrets.size) {
+        ({ ctx, tool, args, result } = deep({ ctx: { lane: ctx.lane, via: ctx.via, client: ctx.client }, tool, args, result }));
+        if (error) error = { name: error.name, status: error.status, problems: deep(error.problems), message: unsecret(String(error.message ?? error)) };
+      }
       const [kept, hasP] = classed(args ?? {});
-      let argsText = JSON.stringify(noTokens(blank(kept))) ?? '{}';
+      let argsText = unsecret(JSON.stringify(noTokens(blank(kept))) ?? '{}');
       const size = Buffer.byteLength(argsText);
       if (size > ARGS_MAX) argsText = JSON.stringify({ truncated: true, bytes: size, sha256: sha256(argsText), head: argsText.slice(0, HEAD) });
       const summary = error ? null : blank(noTokens(summaryOf(result)));
@@ -668,8 +691,8 @@ export function createActivity(db, store, { maxBytes = LANE_BYTES, totalBytes = 
       const records = recordsOf(events, tool, error ? null : result);
       const cls = hasP ? 'P' : 'D';
       const client = ctx.client && typeof ctx.client === 'object' ? JSON.stringify({ name: short(ctx.client.name, 120), version: short(ctx.client.version, 60) }) : null;
-      const summaryText = summary === null ? null : JSON.stringify(summary);
-      const refusalText = refusal ? JSON.stringify(refusal) : null;
+      const summaryText = summary === null ? null : unsecret(JSON.stringify(summary));
+      const refusalText = refusal ? unsecret(JSON.stringify(refusal)) : null;
       let id;
       db.exec('BEGIN');
       try {
@@ -690,14 +713,16 @@ export function createActivity(db, store, { maxBytes = LANE_BYTES, totalBytes = 
     // A call seen outside the door, by a connector (an external lane): kept once per key, with its
     // arguments and result as the connector redacted them. Returns the call's id, or null when the
     // key was kept before.
-    external({ key, time, lane, via, tool, project = null, args = {}, result = null, status = 200, refusal = null, ms = 0, model = null, client = null, cls = 'P' }) {
+    external(call) {
+      let { key, time, lane, via, tool, project = null, args = {}, result = null, status = 200, refusal = null, ms = 0, model = null, client = null, cls = 'P' } = call;
+      if (secrets.size) ({ key, lane, via, tool, project, args, result, refusal, model, client } = deep({ key, lane, via, tool, project, args, result, refusal, model, client }));
       if (typeof key !== 'string' || !key || typeof lane !== 'string' || typeof via !== 'string' || typeof tool !== 'string') throw new Error('an external call needs key, lane, via and tool');
       if (hasKey.get(key)) return null;
-      let argsText = JSON.stringify(noTokens(args)) ?? '{}';
+      let argsText = unsecret(JSON.stringify(noTokens(args)) ?? '{}');
       if (argsText.length > EXTERNAL_MAX) argsText = JSON.stringify({ truncated: true, bytes: argsText.length });
-      const full = result === null ? null : JSON.stringify(noTokens(result));
+      const full = result === null ? null : unsecret(JSON.stringify(noTokens(result)));
       const resultText = full && full.length > EXTERNAL_MAX ? JSON.stringify({ truncated: true, bytes: full.length, line: result?.line ?? null }) : full;
-      const refusalText = refusal ? JSON.stringify(noTokens(refusal)) : null;
+      const refusalText = refusal ? unsecret(JSON.stringify(noTokens(refusal))) : null;
       const clientText = client ? JSON.stringify({ name: short(client.name, 120), version: short(client.version, 60) }) : null;
       const names = [lane.slice(0, 120), via.slice(0, 40), tool.slice(0, 120)];
       let id;

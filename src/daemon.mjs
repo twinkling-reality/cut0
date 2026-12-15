@@ -27,7 +27,7 @@ import { createFcpWatch } from './fcp/watch.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createGuideViews } from './fcp/guides.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
-import { createRunner } from './runner.mjs';
+import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
@@ -118,7 +118,9 @@ export async function startDaemon(opts = {}) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dataDir, 0o700);
   const realData = fs.realpathSync(dataDir);
-  const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a);
+  // A key cut0 keeps secret is blanked in every log line, an error's included (see activity.mjs).
+  let unsecret = (t) => t;
+  const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a.map((x) => (typeof x === 'string' ? unsecret(x) : x instanceof Error ? unsecret(x.stack ?? String(x)) : x)));
   const footage = [].concat(opts.footage ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
   // Folders of the owner's notes: where a precedent's quoted source is looked up to show its line.
   const notes = [].concat(opts.notes ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
@@ -137,6 +139,11 @@ export async function startDaemon(opts = {}) {
   const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
   let stream = null;
   const store = openStore(path.join(realData, 'cut0.db'), { key, onHead: (h) => { writeHead(h); stream?.wake(); } });
+  unsecret = (t) => store.activity.unsecret(t);
+  const ownerText = (body) => {
+    if (store.activity.carries(JSON.stringify(body ?? null))) throw new Refusal({ field: 'text', fix: 'a key cut0 keeps secret was in the text, so it was not saved: take the key out and send it again.' });
+    return body;
+  };
   let chain;
   let views;
   try {
@@ -214,7 +221,7 @@ export async function startDaemon(opts = {}) {
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
-  const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, ...(opts.agent ?? {}) });
+  const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), ...(opts.agent ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
   stream = createStream({ store, guard: door.guard, waiting: runner.waiting, log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
@@ -261,7 +268,7 @@ export async function startDaemon(opts = {}) {
   const tokenCtx = (req) => {
     const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
     const t = m ? store.tokenFor(m[1]) : null;
-    return t ? { lane: t.lane, scopes: t.scopes, budget: t.budget } : null;
+    return t ? { lane: t.lane, scopes: t.scopes, budget: t.budget, ...(t.classes ? { classes: t.classes } : {}) } : null;
   };
   const needToken = (req) => {
     const ctx = tokenCtx(req);
@@ -394,7 +401,7 @@ export async function startDaemon(opts = {}) {
         if (!hasSession(req)) return noSession(res);
         // A picture to look up (frame-lookup.mjs), sent as its own bytes or as JSON; nothing is written.
         if (p === '/api/owner/frame-lookup') return sendJson(res, 200, await ingest.frames.forOwner(req, url.searchParams, { card: assetCard, footage }));
-        const body = await readJson(req);
+        const body = ownerText(await readJson(req));
         const what = p.slice('/api/owner/'.length);
         const ran = await runner.owner(what, body, meta(req));
         if (ran) return sendJson(res, ran.status, ran.body);
@@ -416,7 +423,7 @@ export async function startDaemon(opts = {}) {
       if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews') {
         if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        return previews.board(req, res, p, url, req.method === 'POST' ? await readJson(req) : null);
+        return previews.board(req, res, p, url, req.method === 'POST' ? ownerText(await readJson(req)) : null);
       }
 
       if (p.startsWith('/api/board/')) {
@@ -548,7 +555,7 @@ export async function startDaemon(opts = {}) {
       }
       if (e?.withheld) return sendJson(res, 500, { error: 'withheld', line: e.message });
       log('error', req.method, p, e);
-      return sendJson(res, 500, { error: 'server error', line: door.scrub(e.message || e) });
+      return sendJson(res, 500, { error: 'server error', line: unsecret(door.scrub(e.message || e)) });
     }
   };
 
