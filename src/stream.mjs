@@ -13,6 +13,7 @@
 // holds; each goes out when a client connects and when it changes:
 //   running  every call in flight, with its lane's role and mark
 //   agents   the roster by role: mark, state, what it is doing, title, team
+//   waiting  the choices waiting on the owner: open decision posts, runs waiting for a yes or a
 //   jobs     ingest progress
 // role going from active to idle; jobs each second.
 //
@@ -33,7 +34,9 @@ import { boardCall } from './reasons.mjs';
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
-const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision'];
+const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work'];
+// A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
+const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'sequences'];
 const STATES = ['running', 'agents', 'waiting', 'jobs'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
 const ON_EVENT = ['agents', 'waiting'];
@@ -121,6 +124,10 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
     answer: (p) => pick(p, ['option', 'yes', 'text', 'confirms', 'relayed_by']),
     comment: (p) => pick(p, ['text']),
     run_decision: (p) => pick(p, ['action', 'run', 'plan', 'version']),
+    scene: (p) => pick(p, [...SCENE_FIELDS, 'accepts', 'declines', 'text']),
+    scene_proposal: (p) => pick(p, SCENE_FIELDS),
+    thread: (p) => pick(p, ['action', 'thread', 'name', 'purpose', 'spans', 'scenes']),
+    scene_work: (p) => pick(p, ['lane', 'scene', 'thread', 'run', 'by']),
   };
   const eventOut = (ev) => ({
     id: ev.id, time: ev.time, kind: ev.kind, project: ev.project, ref: ev.ref, class: ev.class, by: ev.actor, data: DATA[ev.kind](JSON.parse(ev.payload)),
@@ -141,6 +148,8 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
     waiting: () => ({
       decisions: store.queue().map((p) => ({ post: p.id, project: p.project, lane: p.lane, title: p.title, time: p.time })),
       runs: waiting(),
+      scenes: store.listProjects().flatMap((x) => store.listSceneProposals(x.id, { status: 'open' }))
+        .map((p) => ({ proposal: p.id, project: p.project, lane: p.author, action: p.action, time: p.time })),
     }),
     jobs: () => {
       const j = store.jobSummary();

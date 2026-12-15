@@ -14,6 +14,9 @@ import { Writable } from 'node:stream';
 import { tmpDir, startTestDaemon, request, board, forged, bearer, mint, tool, ownerPost, waitFor, ROOT } from './helpers.mjs';
 import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { createStream, parseCursor } from '../src/stream.mjs';
+import { createScenePlans, proposeScene } from '../src/scene-plan.mjs';
+import { createThreads } from '../src/threads.mjs';
+import { giveWork } from '../src/scene-work.mjs';
 
 // The messages of an event stream as the WHATWG parser reads them: each complete block's id, event,
 // retry and data (parsed as JSON), and whether it was a comment.
@@ -84,6 +87,40 @@ test('a cursor is "<log>-<event>-<call>"; anything else is refused with the fix'
   for (const bad of ['abc', '12-34', '3f9a0c21-1-2-3', '3F9A0C21-1-2', '3f9a0c2-1-2', '3f9a0c21--1-2', '3f9a0c21-1.5-2', ' 3f9a0c21-12-34', '3f9a0c21-12', '3f9a0c21-99999999999999999-1']) {
     assert.throws(() => parseCursor(bad), (e) => e.name === 'Refusal' && e.status === 400 && e.problems[0].field === 'last-event-id', bad);
   }
+});
+
+test('scene changes, proposals, threads and who works where go out as events with their fields; a proposal\'s reason waits', async () => {
+  const { store, s, close } = hub();
+  try {
+    createScenePlans({ store });
+    createThreads({ store });
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    const lane = agentActor('lane-a', { tool: 'test' });
+    const owner = (op) => { const b = store.ownerBegin([op]); return store.ownerFinish({ challenge: b.challenge, events: b.events })[0]; };
+    owner({ op: 'scene', project: 'demo', action: 'add', name: 'Opening' });
+    owner({ op: 'scene', project: 'demo', action: 'add', name: 'Ending' });
+    const out = sink();
+    s.attach(out);
+    const opening = store.sceneFor('demo', 'opening').id;
+    const sp = proposeScene(store, lane, 'demo', { action: 'rename', scene: opening, name: 'The opening', reason: 'a secret reason' }).id;
+    owner({ op: 'scene_answer', project: 'demo', proposal: sp, answer: 'accept', text: 'fine' });
+    const th = owner({ op: 'thread', project: 'demo', action: 'add', name: 'Tone', spans: [{ scene: opening, line: 'low' }] }).ref;
+    giveWork(store, 'lane-a', 'demo', { scene: opening }, { by: 'lead' });
+    await until(() => kept(out.messages()).length === 4);
+    await settle();
+    const ev = kept(out.messages()).map((m) => [m.json.kind, m.json.ref, m.json.data]);
+    assert.deepEqual(ev, [
+      ['scene_proposal', sp, { action: 'rename', scene: opening, name: 'The opening' }],
+      ['scene', null, { action: 'rename', scene: opening, name: 'The opening', accepts: sp, text: 'fine' }],
+      ['thread', th, { action: 'add', name: 'Tone', spans: [{ scene: opening, line: 'low' }] }],
+      ['scene_work', 'lane-a', { lane: 'lane-a', scene: opening, by: 'lead' }],
+    ]);
+    assert.ok(!out.messages().some((m) => m.data?.includes('a secret reason')));
+    proposeScene(store, lane, 'demo', { action: 'remove', scene: 'ending', reason: 'x' });
+    s.wake();
+    await until(() => (lastOf(out.messages(), 'waiting')?.json.scenes ?? []).length === 1);
+    assert.deepEqual(Object.keys(lastOf(out.messages(), 'waiting').json.scenes[0]).sort(), ['action', 'lane', 'project', 'proposal', 'time']);
+  } finally { close(); }
 });
 
 test('a fresh client starts at the head: hello first, then each new row and event once, with its lane\'s role and mark', async () => {
