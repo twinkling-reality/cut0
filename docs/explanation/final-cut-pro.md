@@ -90,6 +90,15 @@ timecode format. Whatever the steps leave unlike the new version is a pitfall th
 check, never left for the owner to find: a storyline left out of order lists its items in the new
 version's order from the first one out of place.
 
+cut0 checks each guide before it gives it: the steps, done on its working copy, must give the new
+version. Where they do not, the guide is still given, and each place they leave unlike the new
+version is a pitfall (the first 10 one by one, then how many more), so the owner compares those by
+eye. In Final Cut Pro, each step's check says what the timeline shows once it is done. When a check
+does not hold, the steps after it may name a time or a clip that is not there: undo that step
+(Edit > Undo) and do it again as written. A check that still does not hold means Final Cut Pro did
+something its guide does not say; the guide does not change with it, so from there the owner
+compares the timeline with the new version by eye.
+
 Only edits whose result Apple's guide gives are used. With skimming on, an edit made with its
 keyboard shortcut happens at the skimmer rather than the playhead, so steps that move the playhead
 open by turning skimming off. A marker is added to the clip the step selects first, since
