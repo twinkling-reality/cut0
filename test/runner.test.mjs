@@ -202,8 +202,16 @@ test('an Agent run plans first, waits for the owner, and ends in a new timeline 
     'Read the brief in demo', 'Listed asset records in demo', `Read the range ${asset} 0-2 s`, 'Proposed 1 claim in demo', 'Exported a timeline version named "shorter opening" (1 range) in demo',
   ]);
   assert.ok(v.steps.some((s) => s.kind === 'go' && s.line === 'The owner agreed to the plan'));
-  assert.equal(v.steps.at(-1).line, `Finished with a new version ${v.version} after 7 steps`);
+  const guide = v.steps.at(-1).args.guide;
+  assert.match(guide, /^g\d+$/);
+  assert.equal(v.steps.at(-1).line, `Finished with a new version ${v.version} after 7 steps; how to make it in Final Cut Pro: guide ${guide}`);
   assert.deepEqual(v.steps.at(-1).args.exports, [v.version]);
+  const guides = (await boardGet(d, `/api/board/guides?project=demo&version=${v.version}`)).json;
+  assert.deepEqual(guides.guides.map((x) => [x.id, x.author, x.source_runs]), [[guide, DAEMON.actor, [{ run, to: v.version }]]]);
+  assert.ok(guides.guides[0].subgoals.flatMap((sg) => sg.steps).some((x) => x.control === 'Edit > Append to Storyline'));
+  const read = await tool(d, lane, 'read', { uri: `cut0://guide/${guide}` });
+  assert.equal(read.status, 200, read.text);
+  assert.equal(read.json.guide.id, guide);
   // The done line, its reason behind it, and which version it is.
   assert.equal(v.reply.line, 'Trimmed clip 1 to its first 2 seconds, so the opening is the steady tone alone.');
   assert.match(v.reply.why, /steady from the start/);
@@ -278,6 +286,18 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
   assert.equal(after.steps.at(-1).line, `The owner picked ${b.version} ("hard cut")`);
   assert.ok(after.work.reasons.some((x) => x.kind === 'why' && x.version === b.version));
   assert.ok(!JSON.stringify(after.work.reasons).includes('leads the picture'), 'the reason not picked stays behind');
+});
+
+test('a version whose steps take longer than the guide\'s time limit ends its run without a guide, counted', async () => {
+  d.runner.limits.guide = 0.001;
+  try {
+    const { run } = await planned({ mode: 'agent', project: 'demo', text: `Make the opening shorter. ${script('agent.plan')}${script('agent')}` });
+    const v = await agreed(run);
+    assert.equal(v.status, 'done', JSON.stringify(v.steps.map((s) => s.line)));
+    const end = v.steps.at(-1);
+    assert.deepEqual([end.args.guide, end.args.guides_not_made], [undefined, 1]);
+    assert.equal(end.line, `Finished with a new version ${v.version} after 7 steps; cut0 could not make its Final Cut Pro guide`);
+  } finally { d.runner.limits.guide = 10; }
 });
 
 test('the owner says no to a plan: the run ends, nothing changed, and a plan waiting survives a restart', async () => {

@@ -78,6 +78,8 @@ test('run steps have plain lines from their arguments alone', () => {
     [['run_answer', { mode: 'agent', answer: 'Slip on clip 3.' }], 'Reported the change in 4 words'],
     [['run_pick', { version: 'x6', label: 'J-cut' }], 'The owner picked x6 ("J-cut")'],
     [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5 }], 'Finished with a new version x5 after 5 steps'],
+    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5, guide: 'g2' }], 'Finished with a new version x5 after 5 steps; how to make it in Final Cut Pro: guide g2'],
+    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5, guides_not_made: 1 }], 'Finished with a new version x5 after 5 steps; cut0 could not make its Final Cut Pro guide'],
     [['run_end', { mode: 'agent', status: 'choose', options: [{ version: 'x5' }, { version: 'x6' }], steps: 2 }], 'Finished with two versions to choose from: x5 and x6 after 2 steps'],
     [['run_end', { mode: 'agent', phase: 'plan', status: 'incomplete', steps: 0 }], 'Finished without a plan after 0 steps'],
     [['run_end', { mode: 'agent', status: 'declined', steps: 1 }], 'Declined by the owner: the plan did not run after 1 step'],

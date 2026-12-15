@@ -152,6 +152,8 @@ const FAILED = {
   error_max_budget_usd: () => 'it reached its budget',
   error_during_execution: () => 'an error during the run',
 };
+// A version's guide, or that cut0 could not make it.
+const guideWords = (a) => (word(a.guide) ? `; how to make it in Final Cut Pro: guide ${word(a.guide)}` : a.guides_not_made ? '; cut0 could not make its Final Cut Pro guide' : '');
 const END = {
   done: (a) => (a.mode === 'agent' ? `Finished with a new version${word(a.version) ? ` ${word(a.version)}` : ''}` : 'Finished with an answer'),
   incomplete: (a) => (a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version'),
@@ -179,7 +181,7 @@ const RUN = {
   run_intent: (a) => `Stated its intent${wordsIn(a.intent) ? ` (${plural(wordsIn(a.intent), 'word')})` : ''}`,
   run_capped: (a) => `Kept the first ${plural(Number.isInteger(a.kept) ? a.kept : 0, 'step')} of this phase; the rest are only counted`,
   run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'} in ${plural(wordsIn(a.answer), 'word')}${rangeWords(a.clip) ? ` with a clip of ${rangeWords(a.clip)}` : ''}`,
-  run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${Number.isInteger(a.steps) ? ` after ${plural(a.steps, 'step')}` : ''}`,
+  run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${Number.isInteger(a.steps) ? ` after ${plural(a.steps, 'step')}` : ''}${a.status === 'done' ? guideWords(a) : ''}`,
 };
 
 // How the call ended, as a few words after the line. outcome: { status, kind, exit } as the

@@ -46,6 +46,7 @@ import { lineFor, word } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { HIDDEN, answerHidden, runWaits } from './reasons.mjs';
+import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 
 export const MODES = { ask: 'Ask', agent: 'Agent' };
 // What each phase may do. Ask and plan only look; make proposes and exports.
@@ -61,8 +62,7 @@ const PREFIX = 'mcp__cut0__';
 // Any other tool in the agent's list ends the run before it starts work.
 const QUIET_TOOLS = new Set(['ListMcpResourcesTool', 'ReadMcpResourceTool', 'ToolSearch', 'StructuredOutput']);
 export const RUN_BUDGET = { posts_per_hour: 0, claims_per_hour: 500, calls_per_minute: 120 };
-// Time limits in seconds: ask, plan, and agent (the make phase).
-export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900 };
+export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900, guide: GUIDE_MS / 1000 };
 // What the child's environment keeps from the daemon's. Nothing else passes.
 export const ENV_KEEP = ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR'];
 const TEXT_MAX = 4000;
@@ -515,7 +515,15 @@ export function createRunner({
     };
   }
 
-  function finish(run, { code = null, signal = null } = {}) {
+  const guiding = new AbortController();
+  async function guideOf(run, version, made) {
+    try {
+      const guide = await guideForVersion(store, { project: run.project, version, run: run.id, made, ms: limitsS.guide * 1000, signal: guiding.signal });
+      return guide ? { guide } : {};
+    } catch (e) { log(`run ${run.id}: no guide for ${version}: ${e.message}`); return { guides_not_made: 1 }; }
+  }
+
+  async function finish(run, { code = null, signal = null } = {}) {
     if (run.finished) return;
     run.finished = true;
     clearTimeout(run.timer);
@@ -526,7 +534,6 @@ export function createRunner({
     if (left && door.scrub(left) !== text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(left) }, { cls: 'P' });
     revoke(run);
     forget(run);
-    live.delete(run.id);
     let status = null;
     let reason = null;
     if (['stopped', 'timeout', 'interrupted'].includes(run.ending)) status = run.ending;
@@ -541,6 +548,7 @@ export function createRunner({
       if (plan.length) {
         const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), text }, { cls: 'P', ms: phaseMs, model: run.agentModel });
         log(`run ${run.id} planned: ${line}`);
+        live.delete(run.id);
         run.resolve({ run: run.id, status: 'planned', line });
         return;
       }
@@ -576,14 +584,18 @@ export function createRunner({
     }
     const stderr = status === 'failed' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
     const t = touched(run.id);
+    const version = status === 'choose' ? null : exports.at(-1) ?? null;
+    const steps = q.steps.get(run.id).n;
+    const guide = status === 'done' && version ? await guideOf(run, version, exports) : {};
     const line = note(run, 'run_end', {
       run: run.id, project: run.project, mode: run.mode, phase: run.phase, status, ...(reason ? { reason } : {}),
-      version: status === 'choose' ? null : exports.at(-1) ?? null, exports, ...(options.length ? { options } : {}), steps: q.steps.get(run.id).n, phase_steps: run.steps,
+      version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
       exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
       denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, ...(stderr ? { stderr } : {}),
     }, { key: `${run.id}:end`, ms: phaseMs });
     log(`run ${run.id} ${status}: ${line}`);
+    live.delete(run.id);
     run.resolve({ run: run.id, status, line });
   }
 
@@ -778,7 +790,7 @@ export function createRunner({
     if (run) {
       kill(run, 'stopped');
       const out = await run.done;
-      return { ...out, line: `Stopped ${id}.` };
+      return run.ending === 'stopped' ? { ...out, line: `Stopped ${id}.` } : out;
     }
     const s = stateOf(id);
     if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has ended already.` }, 409);
@@ -1042,6 +1054,7 @@ export function createRunner({
     },
     // When the daemon stops: every phase going is stopped and its run noted as interrupted.
     async stopAll() {
+      guiding.abort();
       const going = [...live.values()];
       for (const run of going) kill(run, 'interrupted');
       await Promise.race([Promise.all(going.map((r) => r.done)), new Promise((r) => { setTimeout(r, 5000).unref?.(); })]);
