@@ -1,7 +1,7 @@
 // Exact time, frame grids and the record shapes: claims, verdicts, owner words, holds, subjects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Q, seconds, rateOf, RATES, nearestFrame, onGrid, timecodeSeconds, tv, readTv, conformName, formatRateName } from '../src/time.mjs';
+import { Q, seconds, rateOf, RATES, nearestFrame, onGrid, timecodeSeconds, timecodeOf, tv, readTv, conformName, formatRateName } from '../src/time.mjs';
 import { parseSubject, toRange, validateClaim, validateVerdict, validateOwnerWords, checkHold, mergeHolds, readTime } from '../src/records.mjs';
 
 const video = { id: 'a0123456789abcdef', type: 'video', rate: '30000/1001', duration: 10.01, sound: { rate: 48000 } };
@@ -36,6 +36,27 @@ test('timecode to seconds, non drop and drop frame', () => {
   // Drop frame: one hour is 107892 frames at 29.97.
   assert.equal(timecodeSeconds('01:00:00;00', RATES['29.97']).toString(), onGrid(107892, RATES['29.97']).toString());
   assert.equal(timecodeSeconds('00:00:00:30', RATES[30]), null);
+});
+
+test('seconds to timecode, the inverse of timecodeSeconds on every grid', () => {
+  assert.equal(timecodeOf(onGrid(107892, RATES['29.97']), RATES['29.97'], { drop: true }), '01:00:00;00');
+  assert.equal(timecodeOf(onGrid(1800, RATES['29.97']), RATES['29.97'], { drop: true }), '00:01:00;02', 'frames 00 and 01 are skipped at the minute');
+  assert.equal(timecodeOf(onGrid(17982, RATES['29.97']), RATES['29.97'], { drop: true }), '00:10:00;00', 'but not on the tenth minute');
+  assert.equal(timecodeOf(onGrid(108000, RATES['29.97']), RATES['29.97']), '01:00:00:00');
+  assert.equal(timecodeOf(onGrid(101, RATES['23.976']), RATES['23.976']), '00:00:04:05');
+  assert.equal(timecodeOf(seconds(36000), RATES[25]), '10:00:00:00');
+  // Between two frames: the frame it is in.
+  assert.equal(timecodeOf(seconds('1/50'), RATES[25]), '00:00:00:00');
+  assert.equal(timecodeOf(seconds(-1), RATES[25]), '-00:00:01:00');
+  // Drop frame applies to 29.97 and 59.94 only.
+  assert.equal(timecodeOf(onGrid(1440, RATES['23.976']), RATES['23.976'], { drop: true }), '00:01:00:00');
+  for (const [name, drop] of [['23.976', false], ['25', false], ['29.97', false], ['29.97', true], ['59.94', true]]) {
+    const rate = RATES[name];
+    for (const f of [0, 1, 23, 24, 1799, 1800, 1801, 17981, 17982, 17983, 107891, 107892, 215999, 863999]) {
+      const t = onGrid(f, rate);
+      assert.ok(timecodeSeconds(timecodeOf(t, rate, { drop }), rate).eq(t), `${name}${drop ? ' DF' : ''} frame ${f}: ${timecodeOf(t, rate, { drop })}`);
+    }
+  }
 });
 
 test('ranges snap to the asset\'s own frames, or samples for sound', () => {

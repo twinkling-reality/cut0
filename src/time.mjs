@@ -136,3 +136,26 @@ export function timecodeSeconds(tc, rate) {
   }
   return onGrid(frames, rate);
 }
+
+// Seconds as a timecode "HH:MM:SS:FF" at a rate, the inverse of timecodeSeconds: the frame the
+// time is in, counted from zero. drop: drop frame (";" before the frames), for 29.97 and 59.94 only.
+export function timecodeOf(t, rate, { drop = false } = {}) {
+  const T = Q.of(t);
+  const sign = T.n < 0n ? '-' : '';
+  let frames = (T.n < 0n ? T.mul(-1) : T).mul(rate).floor();
+  const nominal = BigInt(Math.round(rate.toNumber()));
+  const dropped = drop && (RATES['29.97'].eq(rate) || RATES['59.94'].eq(rate));
+  if (dropped) {
+    // Frame labels 0 and 1 (0 to 3 at 59.94) are skipped at each minute but every tenth.
+    const per = nominal === 30n ? 2n : 4n;
+    const tenMinutes = nominal * 600n - 9n * per;
+    const minute = nominal * 60n - per;
+    const d = frames / tenMinutes;
+    const m = frames % tenMinutes;
+    frames += 9n * per * d + (m > per ? per * ((m - per) / minute) : 0n);
+  }
+  const p = (x) => String(x).padStart(2, '0');
+  const f = frames % nominal;
+  const s = frames / nominal;
+  return `${sign}${p(s / 3600n)}:${p((s / 60n) % 60n)}:${p(s % 60n)}${dropped ? ';' : ':'}${p(f)}`;
+}
