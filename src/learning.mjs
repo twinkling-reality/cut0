@@ -1,0 +1,405 @@
+// How cut0 learns from the owner over time: a correction climbs from words to enforcement.
+//
+//   checks       a rule the owner stated that a detector can measure, kept as a condition over
+//                observations. Checks run on every proposal that touches a range and on every
+//                export, and the reply lists what failed in plain words with the range. Only the
+//                owner creates, widens or retires one (begin and finish).
+//   counters     how often each precedent was pushed to a lane, followed (the owner accepted what
+//                came back) and overridden (the owner chose against it), counted from the event log
+//                and the activity log, never from text.
+//   suggestions  three or more standing precedents of the same kind and topic: the owner is offered
+//                a rule, or a check when they name a measurable condition, citing them. Nothing
+//                changes until the owner writes it.
+//   replay       the owner's decisions in time order, each asked whether the precedents there
+//                before it would have found it (recall) and agreed with it.
+import { Refusal, isStr } from './refusal.mjs';
+import { seconds } from './time.mjs';
+import { overlaps } from './holds.mjs';
+import { terms, partKey } from './graph.mjs';
+
+export const CHECK_VIEWS = `
+CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
+  scope TEXT NOT NULL, precedent TEXT, status TEXT NOT NULL, superseded_by TEXT, proof TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS checks_project ON checks (project, status);
+`;
+export const CHECK_TABLES = ['checks'];
+export const CHECK_SCOPES = ['video'];
+const r2 = (x) => Math.round(x * 100) / 100;
+const secs = (x) => (typeof x === 'number' ? x : seconds(x).toNumber());
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+
+// The measures a check can hold, each with the detector that measures it.
+export const MEASURES = {
+  'loudness.integrated': {
+    params: { target: [-70, 0], tolerance: [0, 20] }, need: ['target'], dflt: { tolerance: 1 },
+    says: (c) => `integrated loudness ${c.target} LUFS, give or take ${c.tolerance} LU`,
+  },
+  'shot.length': {
+    params: { min: [0.01, 3600], max: [0.01, 3600] }, need: [], dflt: {},
+    says: (c) => [c.min !== undefined ? `shots ${c.min} s or longer` : null, c.max !== undefined ? `shots ${c.max} s or shorter` : null].filter(Boolean).join(' and '),
+  },
+  'motion.held': {
+    params: { max: [0, 1000] }, need: [], dflt: { max: 0 },
+    says: (c) => (c.max === 0 ? 'no held frames' : `at most ${c.max} held frames a shot`),
+  },
+};
+
+// ---------- the owner's check records ----------
+
+// The payload of a check event from the owner's input: { measure, condition, scope, precedent,
+// cites, supersedes, text }, or { retire }.
+export function checkDraft(db, project, input = {}) {
+  const fail = (field, fix) => { throw new Refusal({ field, fix }); };
+  const live = (id, field) => {
+    const row = typeof id === 'string' ? db.prepare('SELECT * FROM checks WHERE id = ?').get(id) : null;
+    if (!row || row.project !== project) fail(field, `check ${JSON.stringify(id)} does not exist in project ${project}.`);
+    if (row.status !== 'standing') fail(field, `check ${id} is ${row.status}${row.superseded_by ? ` (by ${row.superseded_by})` : ''}: give a standing one.`);
+    return row;
+  };
+  if (input.retire !== undefined) {
+    live(input.retire, 'retire');
+    return { retire: input.retire };
+  }
+  const m = MEASURES[input.measure];
+  if (!m) fail('measure', `measure is one of ${Object.keys(MEASURES).join(', ')}: a condition a detector here can measure. Other rules stay precedents for now.`);
+  const condition = { ...m.dflt };
+  for (const [k, [lo, hi]] of Object.entries(m.params)) {
+    if (input[k] === undefined) continue;
+    if (!num(input[k]) || input[k] < lo || input[k] > hi) fail(k, `${k} is a number from ${lo} to ${hi}.`);
+    condition[k] = input[k];
+  }
+  for (const k of m.need) if (condition[k] === undefined) fail(k, `a ${input.measure} check needs ${k}.`);
+  if (input.measure === 'shot.length') {
+    if (condition.min === undefined && condition.max === undefined) fail('min', 'a shot.length check gives min, max or both, in seconds.');
+    if (condition.min !== undefined && condition.max !== undefined && condition.min > condition.max) fail('max', 'max is not under min.');
+  }
+  if (input.measure === 'motion.held' && !Number.isInteger(condition.max)) fail('max', 'max is a whole number of held frames.');
+  const scope = input.scope ?? 'video';
+  if (!CHECK_SCOPES.includes(scope)) fail('scope', `scope is ${CHECK_SCOPES.join(' or ')}: this film.`);
+  const precedentIn = (id, field) => {
+    const row = typeof id === 'string' ? db.prepare('SELECT id, project FROM precedents WHERE id = ?').get(id) : null;
+    if (!row || row.project !== project) fail(field, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
+    return id;
+  };
+  if (input.precedent === undefined) fail('precedent', 'precedent is the precedent this check came from: the owner\'s words it enforces.');
+  const precedent = precedentIn(input.precedent, 'precedent');
+  if (input.cites !== undefined && (!Array.isArray(input.cites) || input.cites.length > 50)) fail('cites', 'cites lists up to 50 precedents the check also rests on.');
+  const cites = [...new Set((input.cites ?? []).map((id, i) => precedentIn(id, `cites[${i}]`)))];
+  let supersedes;
+  if (input.supersedes !== undefined) {
+    const old = live(input.supersedes, 'supersedes');
+    if (old.measure !== input.measure) fail('supersedes', `${old.id} measures ${old.measure}; a check widens one of its own measure.`);
+    supersedes = old.id;
+  }
+  if (input.text !== undefined && (!isStr(input.text) || input.text.length > 500)) fail('text', 'text is the owner\'s own wording of the check, up to 500 characters.');
+  return { measure: input.measure, condition, scope, precedent, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
+}
+
+export function applyCheck(db, ev, p) {
+  if (p.retire) {
+    db.prepare("UPDATE checks SET status = 'retired' WHERE id = ?").run(p.retire);
+    return;
+  }
+  db.prepare('INSERT INTO checks (id, event, time, project, measure, scope, precedent, status, superseded_by, proof, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)')
+    .run(ev.ref, ev.id, ev.time, ev.project, p.measure, p.scope, p.precedent, 'standing', p.owner?.proof?.type ?? 'none', JSON.stringify(p));
+  if (p.supersedes) db.prepare("UPDATE checks SET status = 'widened', superseded_by = ? WHERE id = ?").run(ev.ref, p.supersedes);
+}
+
+export function checkOut(row) {
+  if (!row) return null;
+  const p = JSON.parse(row.data);
+  return {
+    id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope,
+    precedent: row.precedent, cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
+    says: MEASURES[row.measure]?.says(p.condition) ?? row.measure, confirmed: { event: row.event, proof: row.proof },
+  };
+}
+
+// ---------- running checks ----------
+
+// Integrated loudness (BS.1770 gating, absolute -70 LUFS, relative -10 LU) from momentary
+// loudness values: 400 ms windows every `step` s, value k ending at t0 + k * step.
+function integrated(pieces) {
+  const kept = [];
+  for (const { m, a, b } of pieces) {
+    m.values.forEach((v, k) => {
+      const end = m.t0 + k * m.step;
+      if (end - 0.4 >= a - 1e-6 && end <= b + 1e-6 && v > -70) kept.push(10 ** (v / 10));
+    });
+  }
+  if (!kept.length) return null;
+  const rel = 10 * Math.log10(kept.reduce((x, y) => x + y, 0) / kept.length) - 10;
+  const loud = kept.filter((p) => 10 * Math.log10(p) > rel);
+  return loud.length ? r2(10 * Math.log10(loud.reduce((x, y) => x + y, 0) / loud.length)) : null;
+}
+
+export function createChecks({ store }) {
+  const db = store.db;
+  const standing = (project) => db.prepare("SELECT * FROM checks WHERE project = ? AND status = 'standing' ORDER BY event").all(project).map(checkOut);
+  const latest = (project, asset, name) => store.listObservations({ project, asset, name, full: true })[0] ?? null;
+
+  // The ranges of what a proposal wrote: claims about a range, versions of a part, and the media
+  // ranges of a decision's options.
+  function rangesOf(claimIds = [], records = {}) {
+    const out = [];
+    for (const id of claimIds) {
+      const c = store.getClaim(id);
+      if (c?.about?.in !== undefined && c.about.in !== null) out.push({ asset: c.about.asset, in_s: c.about.in_s, out_s: c.about.out_s, ref: id });
+    }
+    for (const id of records.decisions ?? []) {
+      const d = db.prepare('SELECT data FROM decisions WHERE id = ?').get(id);
+      for (const o of d ? JSON.parse(d.data).options ?? [] : []) {
+        for (const uri of o.media ?? []) {
+          const m = /^cut0:\/\/range\/([^/]+)\/([^-]+)-(.+)$/.exec(uri);
+          if (m) out.push({ asset: m[1], in_s: secs(m[2]), out_s: secs(m[3]), ref: `${id}/${o.id}` });
+        }
+      }
+    }
+    for (const id of records.branches ?? []) {
+      const b = store.getBranch(id);
+      for (const r of b?.ranges ?? []) out.push({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out), ref: id });
+    }
+    return out;
+  }
+
+  // Run a project's standing checks over ranges ({ asset, in_s, out_s, ref }). whole: the ranges
+  // are one programme (an export), so loudness is measured over all of them together. Ranges in
+  // held media are left out and not named.
+  function run(project, ranges, { whole = false } = {}) {
+    const checks = standing(project);
+    const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
+    if (!checks.length) return out;
+    const shown = ranges.filter((r) => {
+      const h = store.heldOf(r.asset);
+      return h !== true && !(Array.isArray(h) && overlaps(r.in_s, r.out_s, h));
+    });
+    out.ranges = shown.length;
+    const at = (r) => ({ asset: r.asset, in_s: r2(r.in_s), out_s: r2(r.out_s), ...(r.ref ? { ref: r.ref } : {}) });
+    const where = (r) => `${r.asset} ${r2(r.in_s)}-${r2(r.out_s)} s`;
+    for (const c of checks) {
+      const from = `check ${c.id}, from precedent ${c.precedent}`;
+      const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, value, words: `${words} (${from})` });
+      const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
+      if (c.measure === 'shot.length') {
+        for (const r of shown) {
+          const d = r.out_s - r.in_s;
+          if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the shortest allowed is ${c.condition.min} s`);
+          else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the longest allowed is ${c.condition.max} s`);
+          else out.passed++;
+        }
+      }
+      if (c.measure === 'motion.held') {
+        for (const r of shown) {
+          const o = latest(project, r.asset, 'motion.held');
+          if (!o) { unmeasured(r, `held frames are not measured yet for ${r.asset}`); continue; }
+          const inside = (o.value.frames ?? []).filter((f) => num(f.t) && f.t >= r.in_s && f.t < r.out_s);
+          if (inside.length > c.condition.max) failed(r, inside.length, `${inside.length} held frame${inside.length === 1 ? '' : 's'} in ${where(r)} (at ${inside.slice(0, 3).map((f) => `${r2(f.t)} s`).join(', ')}); ${c.condition.max === 0 ? 'none are' : `at most ${c.condition.max} are`} allowed`);
+          else out.passed++;
+        }
+      }
+      if (c.measure === 'loudness.integrated') {
+        const groups = whole ? [shown] : shown.map((r) => [r]);
+        for (const g of groups) {
+          if (!g.length) continue;
+          const pieces = g.map((r) => ({ r, m: latest(project, r.asset, 'loudness.momentary')?.value })).filter((x) => x.m?.values);
+          if (pieces.length < g.length) { unmeasured(whole ? null : g[0], `loudness is not measured yet for ${g.filter((r) => !pieces.some((x) => x.r === r)).map((r) => r.asset).join(', ')}`); continue; }
+          const value = integrated(pieces.map(({ r, m }) => ({ m, a: r.in_s, b: r.out_s })));
+          const what = whole ? 'the export' : where(g[0]);
+          if (value === null) { unmeasured(whole ? null : g[0], `${what} is silent: no loudness to measure`); continue; }
+          if (Math.abs(value - c.condition.target) > c.condition.tolerance + 1e-6) failed(whole ? null : g[0], value, `${what} measures ${value} LUFS integrated; the target is ${c.condition.target} LUFS, give or take ${c.condition.tolerance} LU`);
+          else out.passed++;
+        }
+      }
+    }
+    return out;
+  }
+
+  // A sentence for a door reply, or ''.
+  const line = (r) => (r.failed.length ? ` ${r.failed.length} check${r.failed.length === 1 ? '' : 's'} failed: ${r.failed.slice(0, 3).map((f) => f.words).join('; ')}${r.failed.length > 3 ? '; and more in checks.failed' : ''}.` : '');
+
+  // Every check of a project, with the status of the precedent it came from: a check stands until
+  // the owner retires it, even when its precedent was replaced.
+  const list = (project) => db.prepare('SELECT * FROM checks WHERE project = ? ORDER BY event').all(project).map(checkOut)
+    .map((c) => ({ ...c, precedent_status: db.prepare('SELECT status FROM precedents WHERE id = ?').get(c.precedent)?.status ?? null }));
+  return { standing, rangesOf, run, line, list };
+}
+
+// ---------- counters ----------
+
+// For each precedent of a project: { pushed, followed, edited, overridden }. Pushed: calls whose
+// answer carried it among the standing precedents (the activity log). Followed, edited and
+// overridden: the owner's verdicts and answers on what a lane made in a call that carried it: accept
+// or pick follows, edit is counted on its own (a small change is not a no), reject overrides; an
+// answer follows when it takes the option the lane recommended or says yes,
+// and a ruling on a decision when it picks the recommended option. The credit goes to the
+// precedents the record names (t12 in its text), or else to those carried that share a topic or
+// the part with the call or the record. The owner's precedents that replace one override it too.
+export function countersOf(db, project) {
+  const out = new Map();
+  const rows = db.prepare('SELECT id, topics, part FROM precedents WHERE project = ?').all(project);
+  const mine = new Map(rows.map((r) => [r.id, { topics: JSON.parse(r.topics ?? '[]'), part: r.part }]));
+  for (const id of mine.keys()) out.set(id, { pushed: 0, followed: 0, edited: 0, overridden: 0 });
+  for (const r of db.prepare("SELECT record, count(DISTINCT call) AS n FROM call_records WHERE change = 'pushed' GROUP BY record").all()) {
+    if (mine.has(r.record)) out.get(r.record).pushed = r.n;
+  }
+  const madeIn = db.prepare("SELECT c.id, c.args FROM call_records r JOIN calls c ON c.id = r.call WHERE r.record = ? AND r.change = 'created'");
+  const pushedIn = db.prepare("SELECT record FROM call_records WHERE call = ? AND change = 'pushed'");
+  const made = db.prepare('SELECT payload FROM events WHERE ref = ? ORDER BY id LIMIT 1');
+  const credit = (record, how) => {
+    const calls = madeIn.all(record);
+    if (!calls.length) return;
+    const body = made.get(record)?.payload ?? '{}';
+    const p = JSON.parse(body);
+    const named = new Set([...body.matchAll(/\bt\d+\b/g)].map((m) => m[0]).filter((id) => mine.has(id)));
+    const got = new Set();
+    for (const c of calls) {
+      let args = {};
+      try { args = JSON.parse(c.args) ?? {}; } catch { args = {}; }
+      const topics = new Set([...(Array.isArray(args.topics) ? args.topics : []), ...(Array.isArray(p.topics) ? p.topics : [])]);
+      const parts = new Set([p.part, typeof args.part === 'string' ? partKey(args.part) : null].filter(Boolean));
+      for (const { record: id } of pushedIn.all(c.id)) {
+        const t = mine.get(id);
+        if (!t) continue;
+        if (named.size ? named.has(id) : t.topics.some((x) => topics.has(x)) || (t.part && parts.has(t.part))) got.add(id);
+      }
+    }
+    for (const id of got) out.get(id)[how]++;
+  };
+  const owners = "actor_type = 'owner' OR actor = 'relayed'";
+  for (const e of db.prepare(`SELECT kind, ref, payload FROM events WHERE project = ? AND (${owners}) AND kind IN ('verdict', 'answer', 'precedent') ORDER BY id`).iterate(project)) {
+    const p = JSON.parse(e.payload);
+    if (e.kind === 'verdict') {
+      if (['accept', 'pick'].includes(p.verdict)) credit(p.target, 'followed');
+      else if (p.verdict === 'edit') credit(p.target, 'edited');
+      else if (p.verdict === 'reject') credit(p.target, 'overridden');
+    } else if (e.kind === 'answer') {
+      const post = db.prepare('SELECT data FROM posts WHERE id = ?').get(e.ref);
+      const detail = post ? JSON.parse(post.data).detail ?? {} : {};
+      const as = (ok) => (ok ? 'followed' : 'overridden');
+      if (typeof p.yes === 'boolean') credit(e.ref, as(p.yes));
+      else if (detail.recommend && p.option) credit(e.ref, as(p.option === detail.recommend));
+    } else {
+      for (const id of p.supersedes ?? []) if (mine.has(id)) out.get(id).overridden++;
+      if (p.decision && p.pick) {
+        const d = db.prepare('SELECT data FROM decisions WHERE id = ?').get(p.decision);
+        const rec = d ? JSON.parse(d.data).options?.find((o) => o.recommended)?.id : null;
+        if (rec) credit(p.decision, p.pick === rec ? 'followed' : 'overridden');
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- suggestions ----------
+
+const SUGGEST_KINDS = ['pick', 'rejection', 'correction', 'delegation', 'note'];
+// A measurable condition named in the owner's words, as the check it would be.
+export function measurableIn(texts) {
+  const all = texts.join('\n');
+  const lufs = [...all.matchAll(/(-\d{1,2}(?:\.\d)?)\s*LUFS/gi)].map((m) => Number(m[1]));
+  if (lufs.length) {
+    const target = lufs.sort((a, b) => lufs.filter((x) => x === b).length - lufs.filter((x) => x === a).length)[0];
+    return { measure: 'loudness.integrated', target, tolerance: 1 };
+  }
+  if (/held frames?|frame stutter|stutter/i.test(all)) return { measure: 'motion.held', max: 0 };
+  const short = /(?:no|never)\s+shots?\s+(?:shorter|under|less)\s+than\s+(\d+(?:\.\d+)?)\s*(?:s\b|sec)/i.exec(all);
+  const long = /(?:no|never)\s+shots?\s+(?:longer|over|more)\s+than\s+(\d+(?:\.\d+)?)\s*(?:s\b|sec)/i.exec(all);
+  if (short || long) return { measure: 'shot.length', ...(short ? { min: Number(short[1]) } : {}), ...(long ? { max: Number(long[1]) } : {}) };
+  return null;
+}
+
+// Groups of three or more standing precedents of one kind sharing a topic, not yet all cited by a
+// standing rule or check: each offered as a rule (and a check when measurable) for the owner to
+// write in their own words. The suggestion is not a record.
+export function suggestionsOf(db, project) {
+  const rows = db.prepare("SELECT * FROM precedents WHERE project = ? AND status IN ('standing', 'open') ORDER BY event").all(project);
+  const cited = new Set();
+  for (const r of rows) {
+    const p = JSON.parse(r.data);
+    if (p.kind === 'rule') for (const id of p.cites ?? []) cited.add(id);
+  }
+  for (const c of db.prepare("SELECT precedent, data FROM checks WHERE project = ? AND status = 'standing'").all(project)) {
+    cited.add(c.precedent);
+    for (const id of JSON.parse(c.data).cites ?? []) cited.add(id);
+  }
+  const groups = new Map();
+  for (const r of rows) {
+    const p = JSON.parse(r.data);
+    if (!SUGGEST_KINDS.includes(p.kind)) continue;
+    for (const topic of p.topics ?? []) {
+      const k = `${p.kind}\u0000${topic}`;
+      if (!groups.has(k)) groups.set(k, { kind: p.kind, topic, list: [] });
+      groups.get(k).list.push({ id: r.id, text: p.text ?? null, part: p.part ?? null, decision: p.decision ?? null, kind_of: p.kind_of ?? null, pick: p.pick ?? null });
+    }
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    if (g.list.length < 3 || g.list.every((x) => cited.has(x.id))) continue;
+    const ids = g.list.map((x) => x.id);
+    const check = measurableIn(g.list.map((x) => x.text ?? ''));
+    out.push({
+      key: `${g.kind}:${g.topic}`, kind: g.kind, topic: g.topic, count: ids.length, precedents: g.list,
+      parts: [...new Set(g.list.map((x) => x.part).filter(Boolean))],
+      rule: { op: 'precedent', project, kind: 'rule', scope: 'rule', topics: [g.topic], cites: ids, text: null },
+      ...(check ? { check: { op: 'check', project, ...check, precedent: ids[ids.length - 1], cites: ids } } : {}),
+      line: `${ids.length} ${g.kind} precedents on ${g.topic} agree (${ids.join(', ')}): make them a rule${check ? ' or a check' : ''} in your words?`,
+    });
+  }
+  return out.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+}
+
+// ---------- replay ----------
+
+const DECIDING = ['pick', 'rejection', 'rule', 'correction', 'reversal', 'delegation'];
+
+// The owner's decisions (their precedents) in time order. For each: the precedents there before it
+// that were relevant (a shared topic, the same decision, or one it replaces), whether the search
+// agents use (precedent_search, bm25) put a relevant one in the top k when asked what was known
+// before the owner answered (the question, kind, context, part and topics, not the owner's words)
+// (recall), and whether the decision kept to the best one found (agreement): it does not when it
+// replaces it, reverses, picks another option of the same decision, or picks what that one turned
+// down. Reads only. Returns { rows, summary, curve }.
+export function replay(db, { project, k = 3, window = 10 } = {}) {
+  const all = db.prepare(`SELECT * FROM precedents ${project ? 'WHERE project = ?' : ''} ORDER BY event`).all(...(project ? [project] : []));
+  const byEvent = new Map(all.map((r) => [r.event, r]));
+  const supersededAt = new Map();
+  for (const r of all) for (const id of JSON.parse(r.data).supersedes ?? []) if (!supersededAt.has(id)) supersededAt.set(id, r.event);
+  const decisionOfEvent = new Map();
+  const rows = [];
+  for (const d of all) {
+    const p = JSON.parse(d.data);
+    decisionOfEvent.set(d.id, p);
+    if (!['owner', 'relayed'].includes(d.author) || !DECIDING.includes(p.kind)) continue;
+    const before = all.filter((x) => x.event < d.event && x.project === d.project && !(supersededAt.get(x.id) < d.event));
+    const topics = new Set(p.topics ?? []);
+    const replaces = new Set(p.supersedes ?? []);
+    const relevant = new Set(before.filter((x) => {
+      const q = JSON.parse(x.data);
+      return replaces.has(x.id) || (p.decision && q.decision === p.decision) || (q.topics ?? []).some((t) => topics.has(t));
+    }).map((x) => x.id));
+    const words = [...new Set(terms([p.question, p.kind_of, p.context, p.part_label, ...(p.topics ?? [])].filter(Boolean).join(' ')))].slice(0, 32);
+    let found = [];
+    if (words.length && before.length) {
+      const ok = new Set(before.map((x) => x.id));
+      found = db.prepare('SELECT rowid, bm25(precedent_search) AS score FROM precedent_search WHERE precedent_search MATCH ? AND rowid < ? ORDER BY score LIMIT 200')
+        .all(words.map((t) => `"${t.replaceAll('"', '')}"`).join(' OR '), d.event).map((r) => byEvent.get(r.rowid)).filter((x) => x && ok.has(x.id)).slice(0, k).map((x) => x.id);
+    }
+    const best = found.find((id) => relevant.has(id)) ?? null;
+    const b = best ? decisionOfEvent.get(best) : null;
+    const against = b && (replaces.has(best) || p.kind === 'reversal'
+      || (p.pick && b.decision && b.decision === p.decision && b.pick && b.pick !== p.pick)
+      || (p.pick && (b.rejected ?? []).some((r) => r.option === p.pick)));
+    rows.push({
+      n: rows.length + 1, id: d.id, time: d.time, kind: p.kind, available: before.length, relevant: relevant.size, found,
+      hit: relevant.size ? !!best : null,
+      agree: best ? !against : null,
+    });
+  }
+  const rate = (xs, f) => { const ys = xs.filter((x) => x[f] !== null); return ys.length ? r2(ys.filter((x) => x[f]).length / ys.length) : null; };
+  const curve = rows.map((r, i) => {
+    const upto = rows.slice(0, i + 1);
+    const last = rows.slice(Math.max(0, i + 1 - window), i + 1);
+    return { n: r.n, time: r.time, recall: rate(upto, 'hit'), agreement: rate(upto, 'agree'), recall_window: rate(last, 'hit'), agreement_window: rate(last, 'agree') };
+  });
+  return { k, window, summary: { decisions: rows.length, with_relevant: rows.filter((r) => r.hit !== null).length, recall: rate(rows, 'hit'), agreement: rate(rows, 'agree') }, rows, curve };
+}

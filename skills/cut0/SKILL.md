@@ -31,6 +31,11 @@ Never widen a no. If you think the owner means more than one item, post a decisi
 `words.kind` says whether the text is the owner's own words (`verbatim`) or someone's summary
 (`paraphrase`). A `superseded` or `reversed` precedent was replaced: follow what replaced it.
 
+Some rules are also checks: a condition a detector measures, such as integrated loudness, the
+shortest and longest shot, or held frames. Checks run on every `propose` of ranges and on
+`export_fcpxml`. When one fails, `checks.failed` says what, where and which precedent it came
+from. Fix the range or ask the owner. Only the owner makes or changes a check.
+
 ## Search
 
 - `find` with `phrasings`: write the same question 3 to 5 ways in the owner's vocabulary, and add

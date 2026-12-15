@@ -10,6 +10,8 @@
 //                                  used in the film, sequence, observation types; each also a filter
 //   /api/board/asset/<id>/record   one asset whole: its details, observations, claims, the owner's
 //                                  words, steps, links, posts, timeline uses and jobs
+//   /api/board/checks?project      the project's checks, standing and past
+//   /api/board/suggestions?project precedents that agree, offered as a rule or a check to confirm
 //   /api/board/search?project&q    moments matching words: speech lines, sound events, Vision labels,
 //                                  moments, the owner's words, claims and notes, per asset, ranked
 //                                  (see moment-search.mjs)
@@ -21,6 +23,7 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { lastRuns, usesOf } from './fcp/connector.mjs';
 import { createMomentSearch } from './moment-search.mjs';
+import { createChecks, suggestionsOf } from './learning.mjs';
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -191,6 +194,13 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/lanes') return { lanes: store.activity.profiles() };
       if (p === '/api/board/media') return media(q);
       if (p === '/api/board/search') return search(q);
+      if (p === '/api/board/checks' || p === '/api/board/suggestions') {
+        const project = q.get('project');
+        checkProjectId(project, 'project');
+        store.needProject(project);
+        if (p === '/api/board/checks') return { project, checks: createChecks({ store }).list(project) };
+        return { project, suggestions: suggestionsOf(db, project) };
+      }
       m = /^\/api\/board\/asset\/(a[0-9a-f]{16})\/record$/.exec(p);
       if (m) return record(m[1], q);
       m = /^\/api\/board\/lanes\/([^/]+)$/.exec(p);

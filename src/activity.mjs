@@ -84,8 +84,9 @@ export function summaryOf(result) {
 }
 
 // The records of a call: each event's record, created when the event made it (its id is the
-// event's own) and changed otherwise; what a call supersedes, changed; what it read, read.
-function recordsOf(events, tool, args) {
+// event's own) and changed otherwise; what a call supersedes, changed; what it read, read; the
+// standing precedents its answer carried, pushed.
+function recordsOf(events, tool, args, result) {
   const out = new Map();
   const add = (record, change, kind) => { if (record && !out.has(`${record}\u0000${change}`)) out.set(`${record}\u0000${change}`, { record, change, kind }); };
   for (const e of events) {
@@ -98,6 +99,7 @@ function recordsOf(events, tool, args) {
     const m = RECORD_URI.exec(args.uri);
     if (m) add(m[1], 'read', null);
   }
+  for (const p of Array.isArray(result?.standing) ? result.standing : []) if (typeof p?.id === 'string') add(p.id, 'pushed', 'precedent');
   return [...out.values()].slice(0, RECORDS_MAX);
 }
 
@@ -142,7 +144,7 @@ export function createActivity(db, store) {
       const refusal = !error ? null : blank(error.name === 'Refusal'
         ? { status: error.status, problems: (error.problems ?? []).map((p) => ({ field: p.field, fix: short(p.fix, 1000) })) }
         : { status: 500, error: short(String(error.message ?? error).split('\n')[0], 500) });
-      const records = recordsOf(events, tool, args);
+      const records = recordsOf(events, tool, args, error ? null : result);
       const cls = hasP ? 'P' : 'D';
       const client = ctx.client && typeof ctx.client === 'object' ? JSON.stringify({ name: short(ctx.client.name, 120), version: short(ctx.client.version, 60) }) : null;
       db.exec('BEGIN');

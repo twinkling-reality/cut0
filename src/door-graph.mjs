@@ -16,6 +16,7 @@ import { readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
 import { partKey, WHOLE_FILM } from './graph.mjs';
+import { countersOf, createChecks } from './learning.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -342,9 +343,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     const live = all.filter((p) => p.status === 'standing' || p.status === 'open').sort((x, y) => wide(x) - wide(y) || byTime(x, y));
     const replaced = all.filter((p) => p.status === 'superseded' || p.status === 'reversed').sort(byTime);
     const open = store.listDecisions({ project, part: part ?? undefined }).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
+    const counts = countersOf(store.db, project);
     return {
       project, part,
-      precedents: [...live, ...replaced].map((p) => ({ ...p, source: located(p.source) })),
+      precedents: [...live, ...replaced].map((p) => ({ ...p, source: located(p.source), counts: counts.get(p.id) ?? { pushed: 0, followed: 0, edited: 0, overridden: 0 } })),
       open_decisions: open.map((x) => lineOf.decision(x)),
       search: `find {"project": "${project}"${part ? `, "part": "${part}"` : ''}, "phrasings": ["...", "..."], "topics": [...]}`,
     };
@@ -433,6 +435,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     if ((m = /^cut0:\/\/step\/(s\d+)$/.exec(uri))) return { uri, step: found(viewOf.step(m[1]), 'step', m[1]) };
     if ((m = /^cut0:\/\/guide\/(g\d+)$/.exec(uri))) return { uri, guide: found(viewOf.guide(m[1]), 'guide', m[1]) };
     if ((m = /^cut0:\/\/concept\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, concept: found(viewOf.concept(m[1]), 'concept', m[1]) };
+    if ((m = /^cut0:\/\/checks\/([^/]+)$/.exec(uri))) {
+      store.needProject(m[1]);
+      return { uri, checks: createChecks({ store }).list(m[1]), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
+    }
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {

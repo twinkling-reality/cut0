@@ -20,6 +20,7 @@ import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { withEvents } from './activity.mjs';
+import { createChecks } from './learning.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -77,6 +78,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const exportDir = path.join(dataDir, 'exports');
   const calls = new Map();
   const graph = createGraphDoor({ store, notes, guard: (x) => guard(x) });
+  const checks = createChecks({ store });
 
   // ---------- who is calling ----------
 
@@ -313,13 +315,14 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         records: lists.length ? graph.writeLists(who, a.project, a, lists) : {},
       }));
       const standing = graph.standing(a.project, said);
+      const checked = checks.run(a.project, checks.rangesOf(ids, records));
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this part and its topics.` : ''}`,
+        ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this part and its topics.` : ''}${checks.line(checked)}`,
       };
     },
 
@@ -487,9 +490,11 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       await fsp.writeFile(file, text, { mode: 0o600 });
       const sha = crypto.createHash('sha256').update(text).digest('hex');
       const ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format: 'FCPXML 1.14' } });
+      const checked = checks.run(a.project, clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() })), { whole: true });
       return {
         id: ev.ref, name: a.name, format: 'FCPXML 1.14', rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
-        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. The owner opens it from the board (${origin}/#/x/${ev.ref}).`,
+        ...(checked.checks ? { checks: checked } : {}),
+        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. The owner opens it from the board (${origin}/#/x/${ev.ref}).${checks.line(checked)}`,
       };
     },
 

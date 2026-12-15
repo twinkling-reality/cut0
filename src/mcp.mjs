@@ -76,7 +76,8 @@ export const TOOLS = [
       + 'cut0://range/<asset>/<in>-<out> (loudness, motion, held frames, sound, Vision, moments, speech, claims and owner words in that range), cut0://observation/<id> (the full series), '
       + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>, '
       + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
-      + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first), cut0://vocabulary (words for find phrasings, no records), '
+      + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
+      + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'and Markdown views cut0://md/<project>/brief, /precedents, /decisions and cut0://md/glossary.',
     inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
     annotations: { readOnlyHint: true },
@@ -207,6 +208,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://decision/{id}', name: 'decision', description: 'A decision put to the owner, its options and status', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedent/{id}', name: 'precedent', description: 'One of the owner\'s precedents, with its scope, words and sources', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{part}', name: 'precedents', description: 'The owner\'s precedents for a part (and the whole film), live ones first', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://checks/{project}', name: 'checks', description: 'The owner\'s checks for a project: measurable rules run on proposals of ranges and on exports', mimeType: 'application/json' },
   { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a part of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
   { uriTemplate: 'cut0://concept/{id}', name: 'concept', description: 'An editing concept: definition, aliases, broader and related ones, Final Cut steps, examples', mimeType: 'application/json' },
   { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions or glossary', mimeType: 'text/markdown' },

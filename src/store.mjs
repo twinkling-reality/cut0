@@ -25,10 +25,11 @@ import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, gra
 import { CALLS, eventList, createActivity } from './activity.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { MOMENT_SEARCH, momentRows, cleanText } from './moment-search.mjs';
+import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', ...GRAPH_KINDS.owner, 'connector'];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector'];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -138,6 +139,7 @@ CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, sc
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 ${MOMENT_SEARCH}
+${CHECK_VIEWS}
 ${GRAPH_VIEWS}`;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -189,7 +191,7 @@ function migrateJobs(db) {
   }
 }
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...GRAPH_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
@@ -435,6 +437,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         }
         break;
       }
+      case 'check':
+        applyCheck(db, ev, p);
+        break;
       case 'export':
         db.prepare('INSERT INTO exports (id, event, time, project, author, name, file, sha256, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.name, p.file, p.sha256, JSON.stringify(p.info ?? {}));
@@ -695,6 +700,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     },
     // Story records in the owner's voice: a pick, a no, a rule and the rest (graph.mjs), how a
     // guide's step went, and a link from a record or range to a concept.
+    // A check: a measurable rule from a precedent (see learning.mjs). Only the owner writes one.
+    check(input, request) {
+      const { project, ...rest } = input ?? {};
+      needProject(project);
+      return { kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: { ...checkDraft(db, project, rest), request: requestMeta(request) } };
+    },
     precedent(input, request) {
       const { project, ...rest } = input ?? {};
       const d = store.precedentDraft(OWNER, project, rest);

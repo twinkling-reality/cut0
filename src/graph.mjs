@@ -425,6 +425,12 @@ export function graphStore(ctx) {
       return null;
     });
     if (kind === 'reversal' && !supersedes.length) c.fail('supersedes', 'a reversal names the precedent it reverses: "supersedes": ["t12"].');
+    // The precedents a rule rests on, as the owner confirms a suggestion (see learning.mjs).
+    const cites = c.list(input.cites, 'cites', { max: 50 });
+    cites.forEach((id, i) => {
+      const row = typeof id === 'string' ? get('SELECT project FROM precedents WHERE id = ?', id) : null;
+      if (!row || row.project !== project) c.fail(`cites[${i}]`, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
+    });
     const feeling = c.list(input.feeling, 'feeling', { max: 12 }).map((w, i) => c.text(w, `feeling[${i}]`, { required: true, max: 60 })).filter(Boolean);
     const source = c.source(input.source);
     const origin = c.text(input.origin, 'origin', { max: 300 });
@@ -439,7 +445,7 @@ export function graphStore(ctx) {
         kind, ...(d ? { decision: d.id } : {}), part, ...(partLabel ? { part_label: partLabel } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
-        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}),
+        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
         ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}),
       },
     };
