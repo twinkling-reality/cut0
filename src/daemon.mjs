@@ -409,7 +409,10 @@ export async function startDaemon(opts = {}) {
         if (what === 'finish') {
           const written = store.ownerFinish(body, passkeys.proof(body));
           for (const ev of body.events) {
-            if (ev.kind === 'hold' && ev.payload?.asset) remakeFor(ev.payload.asset, { released: !!ev.payload.release });
+            if (ev.kind !== 'hold') continue;
+            const assets = ev.payload?.asset ? [ev.payload.asset]
+              : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
+            for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
           return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...(await runner.written(written)) });
         }

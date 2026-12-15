@@ -162,15 +162,7 @@ export function createMomentSearch({ store, card = (a) => a }) {
     };
     const holds = new Map();
     const holdOf = (id) => {
-      if (!holds.has(id)) {
-        let h = store.heldOf(id);
-        for (const p of store.assetPaths(id, project)) {
-          const more = store.holdOf(id, p.path);
-          if (more === true || h === true) h = true;
-          else if (Array.isArray(more)) h = [...(Array.isArray(h) ? h : []), ...more];
-        }
-        holds.set(id, h);
-      }
+      if (!holds.has(id)) holds.set(id, store.heldOf(id));
       return holds.get(id);
     };
     const assets = new Map();

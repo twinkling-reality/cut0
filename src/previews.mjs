@@ -26,7 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
-import { ASSET_ID, mergeHolds, round6 } from './records.mjs';
+import { ASSET_ID, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
@@ -182,11 +182,7 @@ export function createPreviews({
     return files.get(id);
   };
   // The owner's hold on a file now: on its content id and on every path recorded with it.
-  const holdOf = (id) => {
-    let h = store.holdOf(id, null);
-    for (const p of store.assetPaths(id)) h = mergeHolds(h, store.holdOf(id, p.path));
-    return h;
-  };
+  const holdOf = (id) => store.heldOf(id);
   const muted = mutedBy(store);
 
   // The beats, downbeats and marks (music.beats, music.mark) of the songs heard in a window, as this

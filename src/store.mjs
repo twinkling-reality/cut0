@@ -219,16 +219,40 @@ const plain = (v) => JSON.parse(JSON.stringify(v ?? {}));
 const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold', 'passkey'];
 const ROW_SUM = (1n << 120n) - 1n;
 
-// One hold event applied to a map of holds by key. A release by asset clears every hold on that
-// asset, including holds placed by path.
-function applyHold(map, p, ev) {
+function holdIndex() {
+  const all = new Map();
+  const paths = new Map();
+  const byAsset = new Map();
+  const drop = (k) => {
+    const h = all.get(k);
+    if (!h) return;
+    all.delete(k);
+    if (k.startsWith('path:')) paths.delete(k.slice('path:'.length));
+    const keys = h.asset ? byAsset.get(h.asset) : null;
+    keys?.delete(k);
+    if (keys && !keys.size) byAsset.delete(h.asset);
+  };
+  const put = (k, h) => {
+    drop(k);
+    all.set(k, h);
+    if (k.startsWith('path:')) paths.set(k.slice('path:'.length), h);
+    if (h.asset) byAsset.set(h.asset, (byAsset.get(h.asset) ?? new Set()).add(k));
+  };
+  return { all, paths, byAsset, drop, put, clear() { all.clear(); paths.clear(); byAsset.clear(); } };
+}
+
+// The keys a hold event names: a release by asset clears every hold placed with that asset and the
+const holdKeys = (p) => [p.asset ? `asset:${p.asset}` : null, p.path ? `path:${p.path}` : null, ...(p.paths ?? []).map((x) => `path:${x}`)].filter(Boolean);
+
+// One hold event applied to the holds now.
+function applyHold(ix, p, ev) {
   if (p.release) {
-    for (const [k, h] of map) if ((p.asset && (k === `asset:${p.asset}` || h.asset === p.asset)) || (p.path && k === `path:${p.path}`)) map.delete(k);
+    for (const k of [...holdKeys(p), ...(p.asset ? ix.byAsset.get(p.asset) ?? [] : [])]) ix.drop(k);
     return;
   }
-  for (const key of [p.asset ? `asset:${p.asset}` : null, p.path ? `path:${p.path}` : null].filter(Boolean)) {
-    const old = map.get(key);
-    map.set(key, { asset: p.asset ?? null, path: p.path ?? null, hold: mergeHolds(old ? old.hold : null, p.hold), event: ev.id, actor: ev.actor });
+  for (const key of holdKeys(p)) {
+    const old = ix.all.get(key);
+    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, hold: mergeHolds(old ? old.hold : null, p.hold), event: ev.id, actor: ev.actor });
   }
 }
 
@@ -271,6 +295,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     asset: db.prepare('SELECT * FROM assets WHERE id = ?'),
     assetPath: db.prepare('SELECT * FROM asset_paths WHERE project = ? AND path = ?'),
     inProject: db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND asset = ? LIMIT 1'),
+    pathsOf: db.prepare('SELECT path FROM asset_paths WHERE asset = ?'),
+    assetsAt: db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?'),
+    assetPaths: db.prepare('SELECT project, path, reference FROM asset_paths WHERE asset = ? ORDER BY event'),
+    assetPathsIn: db.prepare('SELECT project, path, reference FROM asset_paths WHERE asset = ? AND project = ? ORDER BY event'),
     claim: db.prepare('SELECT * FROM claims WHERE id = ?'),
     observation: db.prepare('SELECT * FROM observations WHERE id = ?'),
     run: db.prepare('SELECT * FROM runs WHERE id = ?'),
@@ -291,7 +319,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   // Tokens, settings and holds as the log says, built from the events at open and kept up to date by
   // append(). Rows written into their view tables from outside change nothing here. passkey: whether
   // the owner has enrolled one (src/passkeys.mjs keeps the rest). at: counts the changes to tokens.
-  const auth = { tokens: new Map(), settings: new Map(), holds: new Map(), passkey: false, at: 0 };
+  const auth = { tokens: new Map(), settings: new Map(), holds: holdIndex(), passkey: false, at: 0 };
+  // heldOf's answers since the last event (head is a new object after each).
+  const heldMemo = { at: null, of: new Map() };
   function authApply(ev) {
     if (!AUTH_KINDS.includes(ev.kind)) return;
     if (ev.kind === 'token' || ev.kind === 'revoke') auth.at++;
@@ -437,12 +467,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         break;
       case 'hold': {
         if (p.release) {
-          if (p.asset) db.prepare('DELETE FROM holds WHERE key = ? OR asset = ?').run(`asset:${p.asset}`, p.asset);
-          if (p.path) db.prepare('DELETE FROM holds WHERE key = ?').run(`path:${p.path}`);
+          if (p.asset) db.prepare('DELETE FROM holds WHERE asset = ?').run(p.asset);
+          for (const key of holdKeys(p)) db.prepare('DELETE FROM holds WHERE key = ?').run(key);
           break;
         }
-        const keys = [p.asset ? `asset:${p.asset}` : null, p.path ? `path:${p.path}` : null].filter(Boolean);
-        for (const key of keys) {
+        for (const key of holdKeys(p)) {
           const old = q.hold.get(key);
           const merged = mergeHolds(old ? JSON.parse(old.hold) : null, p.hold);
           db.prepare('INSERT OR REPLACE INTO holds (key, asset, path, hold, event, actor) VALUES (?, ?, ?, ?, ?, ?)')
@@ -718,7 +747,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     release(input, request) {
       const { asset = null, path = null, project = null } = input ?? {};
       if (!asset && !path) throw new Refusal({ field: 'asset', fix: 'give the asset id (or the file path) whose hold the owner releases.' });
-      return { kind: 'hold', project, ref: null, about: asset ? { asset } : null, class: 'N', payload: { asset, path, release: true, request: requestMeta(request) } };
+      const only = (x) => q.assetsAt.all(x).every((r) => r.asset === asset);
+      const paths = asset ? [...new Set(store.assetPaths(asset).map((x) => x.path))].filter((x) => auth.holds.paths.has(x) && only(x)) : [];
+      return { kind: 'hold', project, ref: null, about: asset ? { asset } : null, class: 'N', payload: { asset, path, ...(paths.length ? { paths } : {}), release: true, request: requestMeta(request) } };
     },
     // Story records in the owner's voice: a pick, a no, a rule and the rest (graph.mjs), how a
     // guide's step went, and a link from a record or range to a concept.
@@ -850,8 +881,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     getAsset(id) { return assetOut(q.asset.get(id)); },
     inProject(project, id) { return !!q.inProject.get(project, id); },
     assetPaths(id, project) {
-      return db.prepare(`SELECT project, path, reference FROM asset_paths WHERE asset = ? ${project ? 'AND project = ?' : ''} ORDER BY event`)
-        .all(...(project ? [id, project] : [id])).map((r) => ({ project: r.project, path: r.path, reference: !!r.reference }));
+      return (project ? q.assetPathsIn.all(id, project) : q.assetPaths.all(id)).map((r) => ({ project: r.project, path: r.path, reference: !!r.reference }));
     },
     listAssets(project, { type, reference } = {}) {
       const where = ['p.project = ?'];
@@ -871,26 +901,36 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     // ---------- holds, keyed by the file (content id and real path), never by post ----------
 
     hold(env, { asset = null, path = null, hold, project = null }) {
-      checkRanges(store.holdOf(asset, path), hold);
-      return tx(() => append({ ...env, project, class: 'N', about: asset ? { asset } : undefined }, 'hold', { asset, path, hold }));
+      return tx(() => {
+        const at = path ? q.assetsAt.all(path).map((r) => r.asset) : [];
+        for (const a of new Set([asset, ...at])) checkRanges(store.holdOf(a, path), hold);
+        return append({ ...env, project, class: 'N', about: asset ? { asset } : undefined }, 'hold', { asset, path, hold });
+      });
     },
     ownerRelease(input, request) { return writeOwner([draftOf('release', input, request)])[0]; },
     ownerHold(input, request) { return writeOwner([draftOf('hold', input, request)])[0]; },
     // The hold on a file now, as the log says: true, a list of ranges, or null. It merges the holds
-    // on the asset (by content id, wherever its bytes are), on any path recorded with it, and on this path.
     holdOf(asset, path) {
+      const { all, paths, byAsset } = auth.holds;
       let h = null;
-      for (const [k, v] of auth.holds) {
-        if ((asset && (k === `asset:${asset}` || v.asset === asset)) || (path && k === `path:${path}`)) h = mergeHolds(h, v.hold);
+      if (asset) for (const k of byAsset.get(asset) ?? []) h = mergeHolds(h, all.get(k).hold);
+      if (paths.size) {
+        const at = asset ? q.pathsOf.all(asset).map((r) => r.path) : [];
+        for (const p of path ? [path, ...at] : at) {
+          const v = paths.get(p);
+          if (v && !(asset && v.asset === asset)) h = mergeHolds(h, v.hold);
+        }
       }
       return h;
     },
-    heldOf(asset) { return store.holdOf(asset, null); },
-    // Every asset with a hold on it now: Map of asset id to its hold.
-    heldAssets() {
-      const out = new Map();
-      for (const v of auth.holds.values()) if (v.asset) out.set(v.asset, mergeHolds(out.get(v.asset) ?? null, v.hold));
-      return out;
+    heldOf(asset) {
+      if (heldMemo.at !== head) { heldMemo.at = head; heldMemo.of.clear(); }
+      if (!heldMemo.of.has(asset)) {
+        const h = store.holdOf(asset, null);
+        if (Array.isArray(h)) { h.forEach((r) => Object.freeze(r)); Object.freeze(h); }
+        heldMemo.of.set(asset, h);
+      }
+      return heldMemo.of.get(asset);
     },
 
     // The owner's events, in two steps. ops: [{ op, ...input }], 1 to 50 of them.

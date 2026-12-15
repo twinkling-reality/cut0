@@ -302,6 +302,17 @@ test('ranges to mute are silent in what the analysis reads: a muted stretch of t
   assert.ok(near(out.tempo.bpm, 120, 1) && out.beats.some((t) => t < 12) && out.beats.some((t) => t > 21), JSON.stringify(out.tempo));
 });
 
+test('a file\'s hold at its limit of 64 ranges is silent in what the analysis reads, range by range', { timeout: 120000 }, async () => {
+  const c = makeCase(CASES.find((x) => x.name === 'band-120'), { rate: 44100, channels: 2 });
+  const file = path.join(dir, 'muted-64.wav');
+  writeWav(file, c.channels, 44100);
+  const mute = [...Array.from({ length: 63 }, (_, i) => [2 + i * 0.125, 2 + i * 0.125 + 0.0625]), [20.25, 28.25]];
+  const out = await ex.music(file, { key: 'muted-64', mute });
+  const silence = out.marks.find((m) => m.kind === 'silence');
+  assert.ok(silence && near(silence.t, 20.25, 0.06) && near(silence.t_end, 28.25, 0.06), JSON.stringify(out.marks));
+  assert.ok(out.beats.some((t) => t > 12 && t < 20) && out.beats.some((t) => t > 29), 'the rest is read');
+});
+
 test('at most 30 minutes of a sound are analysed, whatever its header says', { timeout: 120000 }, async () => {
   const file = path.join(dir, 'long.flac');
   await promisify(execFile)('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '1801', '-c:a', 'flac', file]);

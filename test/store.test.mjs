@@ -170,6 +170,32 @@ test('every owner voice keeps its verbatim words in "text"', () => {
   s.close();
 });
 
+test('a hold by path is counted with the hold of each file recorded there: an agent\'s past the limit is refused and writes nothing, and the owner\'s holds the file whole', () => {
+  const s = fresh('hold-limit-paths');
+  const C = 'a0123456789abcd0c';
+  const ranges = (n, from = 0) => Array.from({ length: n }, (_, i) => [from + i, from + i + 0.5]);
+  s.createProject(DAEMON, { id: 'more', title: 'More' });
+  s.recordAsset(probeActor, 'more', { id: C, path: '/x/shared.wav', type: 'video', probe: probeOf });
+  s.hold(lane, { asset: C, hold: ranges(60) });
+  const before = s.db.prepare('SELECT count(*) AS n FROM events').get().n;
+  assert.throws(() => s.hold(other, { path: '/x/shared.wav', hold: ranges(5, 100) }), (e) => e.status === 422 && /at most 64 ranges/.test(e.problems[0].fix), 'C, recorded at the path, would have 65');
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM events').get().n, before);
+  s.hold(other, { path: '/x/shared.wav', hold: ranges(4, 100) });
+  assert.equal(s.heldOf(C).length, 64);
+  s.ownerHold({ asset: C, hold: [[500, 501]] });
+  assert.equal(s.heldOf(C), true, 'the owner\'s hold past the limit holds the file whole');
+  // A post gives the file and its path: the path's hold is counted for every file recorded there.
+  const D = 'a0123456789abcd0d';
+  s.recordAsset(probeActor, 'more', { id: D, path: '/x/other.wav', type: 'video', probe: probeOf });
+  s.recordAsset(probeActor, 'demo', { id: ID, path: '/x/other.wav', type: 'video', probe: probeOf });
+  s.hold(lane, { asset: D, hold: ranges(60) });
+  const was = s.db.prepare('SELECT count(*) AS n FROM events').get().n;
+  assert.throws(() => s.hold(other, { asset: ID, path: '/x/other.wav', hold: ranges(10, 200) }), (e) => e.status === 422 && /at most 64 ranges/.test(e.problems[0].fix), 'D, recorded at the path, would have 70');
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM events').get().n, was);
+  assert.equal(s.heldOf(D).length, 60);
+  s.close();
+});
+
 test('holds are keyed by the file: a hold set through one post covers the same file everywhere', () => {
   const s = fresh('holds');
   s.hold(lane, { asset: ID, path: '/media/folder/clip.mov', hold: [[1, 2]] });
@@ -184,6 +210,61 @@ test('holds are keyed by the file: a hold set through one post covers the same f
   assert.deepEqual(s.holdOf(ID, null), null);
   assert.deepEqual(s.holdOf(null, '/media/folder/clip.mov'), null, 'a release by asset clears the holds placed with it by path');
   assert.equal(s.holdOf(null, '/media/folder/other.mov'), true, 'a hold on another file stays');
+  s.close();
+});
+
+test('a hold on a path a file was recorded at holds the file by its content id, wherever it is asked about', () => {
+  const s = fresh('path-holds');
+  s.hold(lane, { path: '/media/folder/clip.mov', hold: [[3, 4]] });
+  s.hold(lane, { path: '/media/folder/other.mov', hold: true });
+  assert.deepEqual(s.heldOf(ID), [[3, 4]]);
+  assert.deepEqual(s.holdOf(ID, '/elsewhere/copy.mov'), [[3, 4]]);
+  s.ownerRelease({ path: '/media/folder/clip.mov' });
+  assert.equal(s.heldOf(ID), null);
+  s.close();
+});
+
+test('a release by asset clears the holds on every path the asset was recorded at, as the log says after a rebuild and a reopen', () => {
+  const dir = tmpDir('release-paths');
+  const s = openStore(path.join(dir, 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  s.createProject(DAEMON, { id: 'more', title: 'More' });
+  s.recordAsset(probeActor, 'demo', { id: ID, path: '/media/folder/clip.mov', type: 'video', probe: probeOf });
+  s.recordAsset(probeActor, 'more', { id: ID, path: '/elsewhere/copy.mov', type: 'video', probe: probeOf });
+  s.hold(lane, { path: '/media/folder/clip.mov', hold: [[3, 4]] });
+  s.hold(lane, { path: '/elsewhere/copy.mov', hold: [[40, 41]] });
+  s.hold(lane, { path: '/media/folder/other.mov', hold: true });
+  s.hold(lane, { path: '/later/clip.mov', hold: [[7, 8]] });
+  s.ownerRelease({ asset: ID });
+  const now = () => [s.heldOf(ID), s.holdOf(null, '/media/folder/clip.mov'), s.holdOf(null, '/elsewhere/copy.mov'), s.holdOf(null, '/media/folder/other.mov')];
+  const rows = () => s.db.prepare('SELECT key FROM holds ORDER BY key').all().map((r) => r.key);
+  assert.deepEqual(now(), [null, null, null, true], 'the path-only holds on both of its paths go; a hold on another file stays');
+  // A path the file is recorded at after the release keeps the hold placed on it before.
+  s.recordAsset(probeActor, 'more', { id: ID, path: '/later/clip.mov', type: 'video', probe: probeOf });
+  assert.deepEqual(s.heldOf(ID), [[7, 8]]);
+  const left = ['path:/later/clip.mov', 'path:/media/folder/other.mov'];
+  assert.deepEqual(rows(), left);
+  s.rebuild();
+  assert.deepEqual(rows(), left);
+  s.close();
+  const again = openStore(path.join(dir, 'cut0.db'));
+  assert.deepEqual([again.heldOf(ID), again.holdOf(null, '/media/folder/other.mov')], [[[7, 8]], true]);
+  assert.equal(again.heldAssets, undefined, 'one lookup for every hold: no other list of held assets');
+  again.close();
+});
+
+test('a release by asset leaves the hold on a path where another file is recorded too: it holds every file recorded there', () => {
+  const s = fresh('release-shared');
+  const C = 'a0123456789abcd0c';
+  s.createProject(DAEMON, { id: 'more', title: 'More' });
+  s.recordAsset(probeActor, 'demo', { id: ID, path: '/x/shared.wav', type: 'video', probe: probeOf });
+  s.recordAsset(probeActor, 'more', { id: C, path: '/x/shared.wav', type: 'video', probe: probeOf });
+  s.hold(lane, { path: '/x/shared.wav', hold: [[40, 41]] });
+  s.hold(lane, { path: '/media/folder/clip.mov', hold: [[3, 4]] });
+  s.ownerRelease({ asset: ID });
+  assert.deepEqual([s.heldOf(C), s.heldOf(ID)], [[[40, 41]], [[40, 41]]], 'the shared path stays held; the path only this file is at is released');
+  s.rebuild();
+  assert.deepEqual(s.db.prepare('SELECT key FROM holds').all().map((r) => r.key), ['path:/x/shared.wav']);
   s.close();
 });
 

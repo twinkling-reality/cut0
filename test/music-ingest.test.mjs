@@ -15,7 +15,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, startTestDaemon, boardGet, ownerPost, tool, mint, waitFor } from './helpers.mjs';
 import { contentId } from '../src/media.mjs';
-import { extractorActor } from '../src/store.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
 import { CASES, makeCase, writeWav } from '../src/music-eval.mjs';
 
 const P = 'songs';
@@ -408,6 +408,72 @@ test('a refused post writes no hold and remakes nothing', async () => {
   assert.deepEqual(jobsSince(before), [], 'nothing queued');
 });
 
+test('a post that would put more than 64 ranges in a file\'s hold is refused with the fix, and writes nothing', async () => {
+  const many = Array.from({ length: 65 }, (_, i) => [100 + i, 100.5 + i]);
+  const { song, post } = heldSongPost('too-many', (file) => [{ path: file, hold: many }]);
+  const was = d.store.heldOf(song);
+  const before = lastJob();
+  const refused = await post();
+  assert.equal(refused.status, 422, refused.text);
+  assert.match(refused.text, /at most 64 ranges.*join near ranges.*hold the whole file/);
+  assert.deepEqual([d.store.heldOf(song), jobsSince(before)], [was, []]);
+});
+
+test('an owner\'s hold that would give a song more than 64 ranges holds it whole: it is measured again as held, so not analysed, and none of its music is read', async () => {
+  const { song } = heldSongPost('-', () => []);
+  await ownerPost(d, 'release', { asset: song });
+  await idle('songs-held');
+  const r = await ownerPost(d, 'hold', { asset: song, hold: Array.from({ length: 65 }, (_, i) => [i, i + 0.5]) });
+  assert.equal(r.status, 201, r.text);
+  assert.equal(d.store.heldOf(song), true);
+  await idle('songs-held');
+  const job = d.store.jobFor('music', song, 'songs-held');
+  assert.deepEqual([job.status, job.note], ['skipped', 'held by the owner: not analysed']);
+  const read = await tool(d, lane, 'read', { uri: `cut0://range/${song}/30-40` });
+  assert.deepEqual([read.status, read.json.music], [200, null], read.text);
+  await ownerPost(d, 'release', { asset: song });
+  await idle('songs-held');
+});
+
+test('two posts racing on one file\'s hold: a post refused for the limit is not written, with nothing of its hold, and its key can be used again', { timeout: 300000 }, async () => {
+  const racer = await mint(d, 'lane-race');
+  const clip = d.store.assetPaths(ids.clip, P)[0].path;
+  const ranges = (n, from) => Array.from({ length: n }, (_, i) => [from + i * 0.5, from + i * 0.5 + 0.1]);
+  const posts = () => d.store.db.prepare('SELECT count(*) AS n FROM posts').get().n;
+  const written = (key) => d.store.db.prepare('SELECT id FROM posts WHERE key = ?').get(key);
+  let raced = 0;
+  await ownerPost(d, 'release', { asset: heldSongPost('-', () => []).song });
+  for (let t = 0; t < 8; t++) {
+    // The slow post checks its song first, then reads a dozen files while the fast one posts.
+    const slow = heldSongPost(`race-slow-${t}`, (file) => [{ path: file, hold: ranges(40, 0.2) }, ...Array.from({ length: 12 }, () => ({ path: clip }))]);
+    const fast = heldSongPost(`race-fast-${t}`, (file) => [{ path: file, hold: ranges(40, 30.2) }]);
+    const was = posts();
+    const [a, b] = await Promise.all([slow.post(), (async () => {
+      await new Promise((r) => setTimeout(r, 20 + 10 * (t % 4)));
+      return tool(d, racer, 'board_post', { project: 'songs-held', kind: 'preview', title: `Fast ${t}`, key: `race-fast-${t}`, made: { how: 'script', basis: 'judged', rough: true, silent: false, unseen: 'a test pattern' }, media: [{ path: fast.file, hold: ranges(40, 30.2) }] });
+    })()]);
+    const has = (from) => ranges(40, from).every(([x, y]) => (d.store.heldOf(slow.song) ?? []).some(([p, q]) => p <= x && q >= y));
+    for (const [r, key, from] of [[a, `race-slow-${t}`, 0.2], [b, `race-fast-${t}`, 30.2]]) {
+      assert.ok(r.status === 201 || r.status === 422, r.text);
+      assert.equal(!!written(key), r.status === 201, `${key}: written exactly when answered 201 (${r.status})`);
+      assert.equal(has(from), r.status === 201, `${key}: its ranges held exactly when written`);
+      if (r.status === 201) assert.ok(d.store.db.prepare('SELECT count(*) AS n FROM jobs WHERE ref = ?').get(r.json.id).n > 0, `${key}: its media are made`);
+    }
+    assert.equal(posts() - was, [a, b].filter((r) => r.status === 201).length);
+    if (a.status === 422) {
+      raced++;
+      assert.match(a.text, /at most 64 ranges, and this hold would give it more/);
+      await ownerPost(d, 'release', { asset: slow.song });
+      const retry = await slow.post();
+      assert.equal(retry.status, 201, retry.text);
+      assert.ok(!retry.json.duplicate && has(0.2), 'the same key posts anew, with its hold');
+    }
+    await ownerPost(d, 'release', { asset: slow.song });
+  }
+  assert.ok(raced > 0, 'the fast post filled the hold while the slow one was read at least once');
+  await idle('songs-held');
+});
+
 test('a hold an agent\'s post puts on a song has it measured again with the held range silent, in every project, as the owner\'s does', async () => {
   const file = d.store.assetPaths(ids.song, P)[0].path;
   await d.ingest.stop();
@@ -471,4 +537,34 @@ test('an export by a record\'s id answers as a read of it does: held for a mark 
   assert.deepEqual(await Promise.all(heard.map(async (id) => (await run(id)).status)), [403, 200, 403, 403],
     'the run that heard the held range and a speech run that says nothing of what it had silent are held; the run with it silent is read; a run of a file held whole is held');
   assert.ok((await run(beats.run)).json.run.params.heard_music > 0);
+});
+
+test('a hold on a path a song was recorded at holds the song by its content id: in what is read, previewed and found, and at start it is measured again with it silent', async () => {
+  await d.ingest.stop();
+  const copy = d.store.assetPaths(ids.song, P2)[0].path;
+  d.store.hold(DAEMON, { path: copy, hold: [[30, 31]] });
+  const range = await tool(d, lane, 'read', { uri: `cut0://range/${ids.song}/20-40` });
+  const asset = await tool(d, lane, 'read', { uri: `cut0://asset/${ids.song}` });
+  const seen = await tool(d, lane, 'preview', { project: P, recipe: 'range', of: `cut0://range/${ids.song}/33-36` });
+  const found = await search('q=drop&kind=music');
+  d.ingest.start();
+  await idle();
+  await idle(P2);
+  assert.equal(range.json.music, null, 'the run that heard the held range gives out nothing');
+  assert.deepEqual(asset.json.observations.filter((o) => o.name.startsWith('music.')), []);
+  assert.equal(seen.json.parts[0].music, undefined);
+  assert.deepEqual([found.json.moments, found.json.held >= 1], [0, true]);
+  for (const p of [P, P2]) {
+    const [beats] = d.store.listObservations({ project: p, asset: ids.song, name: 'music.beats', full: true });
+    assert.ok(d.store.getRun(beats.run).params.held.some(([s, e]) => s === 30 && e === 31), p);
+  }
+  // The owner releases that path: the song is measured again in both projects with it not silent.
+  assert.equal((await ownerPost(d, 'release', { path: copy })).status, 201);
+  await idle();
+  await idle(P2);
+  for (const p of [P, P2]) {
+    const [beats] = d.store.listObservations({ project: p, asset: ids.song, name: 'music.beats', full: true });
+    assert.ok(!d.store.getRun(beats.run).params.held.some(([s, e]) => s < 31 && e > 30), p);
+    assert.ok(beats.value.beats.some((t) => t >= 30 && t < 31), p);
+  }
 });
