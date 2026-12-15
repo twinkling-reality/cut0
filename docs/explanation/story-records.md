@@ -48,10 +48,11 @@ owner's own timeline; an agent's re-edit of that timeline is the agent's), what 
 4 options that can be shown carries one grid of them, played together on one clock. Nothing is
 kept for the story: it is made from the records on each read. The owner reads it on the board, and
 agents read `cut0://story/<project>` with the door's rules: a ruling of class P is withheld from
-them until the owner shares class P, and so are the statuses and reasons it would show. No record
-an agent reads names it. A ruling on a class P decision, or among versions one of which is class P,
-is class P itself, as it carries their words and labels, and so is one that supersedes or reverses
-a class P ruling, as it names it. The owner makes any pick private by asking for class P.
+them until the owner shares class P, and so are the statuses it would show and the reasons it
+would show of other lanes. No record an agent reads names it. A ruling on a class P decision, or
+among versions one of which is class P, is class P itself, as it carries their words and labels,
+and so is one that supersedes or reverses a class P ruling, as it names it. The owner makes any
+pick private by asking for class P.
 
 Until the owner picks, every option's reasons wait, marked "hidden until you pick": its note, its
 branch's rationale, the why of the steps made for it and the maker's recommendation, so the owner
@@ -68,6 +69,16 @@ calls, the live stream and a file's record withhold the same fields of a `propos
 step, and a run's view and its calls withhold its answer and its reasons while its two versions
 wait. A call that wrote no record, such as a refused one, has its reasons withheld while any choice
 in the project waits.
+
+Agents read by the same rule. A lane always reads its own reasons; another lane's rationale, note,
+recommendation and step whys read "hidden until you pick" in the story, in a record, in `find` and
+in `brief`, until the owner rules on the choice or looks. Each reason goes by the lane that wrote
+it: an option's note and recommendation by the decision's maker, a version's rationale by its
+maker, a step's why by its writer. While they wait every option reads the same, so none shows
+which one has a note or a recommendation, and `find` matches another lane's record by what it
+shows, never by its reasons. Options made apart stay apart: designers shown an example before they
+start copy its features, its flaws included (Jansson and Smith, "Design fixation", Design Studies
+12(1), 1991).
 
 The owner picks with the `story_pick` op, signed like any owner action. One pick compares at most
 200 versions: past that, the owner picks among 200 of them with the `precedent` op, and the choice

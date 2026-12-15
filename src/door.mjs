@@ -161,7 +161,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       } catch (e) { log(`activity log: ${e.message}`); }
     };
     let out;
-    try { out = withEvents(events, fn); } catch (e) { done(undefined, e); throw e; }
+    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, fn)); } catch (e) { done(undefined, e); throw e; }
     if (out && typeof out.then === 'function') return out.then((r) => { done(r, null); return r; }, (e) => { done(undefined, e); throw e; });
     done(out, null);
     return out;
@@ -266,7 +266,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (isStr(a.text)) {
         const shared = a.project ? store.settingsOf(a.project) : {};
         const cls = ['D', ...(shared['share.speech'] || shared['share.private'] ? ['P'] : [])];
-        const hits = store.search({ text: a.text, project: a.project, types: types?.filter((t) => t !== 'asset'), classes: cls, limit: limit * 4 });
+        const hits = graph.hits({ text: a.text, project: a.project, types: types?.filter((t) => t !== 'asset'), classes: cls, limit: limit * 4 });
         for (const h of hits) {
           if (a.asset && h.asset !== a.asset) continue;
           const l = line(h);

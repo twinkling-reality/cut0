@@ -39,7 +39,9 @@ export function storyOf(store, project, { previews = null, runner = null, part =
   const decisions = store.listDecisions({ project });
   const branches = store.listBranches({ project });
   const branchById = new Map(branches.map((b) => [b.id, b]));
-  const revealed = shownIn(store, project);
+  // An agent's reader counts only the rulings it may see (reasons.mjs).
+  const revealed = shownIn(store, project, reader.owner ? null : ['D', 'P'].filter((c) => reader.seen(project, c)));
+  const mine = (author) => !reader.owner && typeof reader.lane === 'string' && author === reader.lane;
   // Each record is read once a story: assets, roles, steps by branch, standing rulings on versions.
   const once = (fn) => { const m = new Map(); return (k) => { if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
   const sequence = once((asset) => typeof asset === 'string' && store.getAsset(asset)?.type === 'sequence');
@@ -76,7 +78,9 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       throw e;
     }
   }
-  function optionOut(o) {
+  // One option: { id, label, maker, list (its ranges or media), record (its preview side), branch, reasons },
+  // its reasons all shown when `told`.
+  function optionOut(o, told) {
     const shownSide = o.list.length ? sideOf(o.list, o.record, MAX_RANGE_S) : null;
     const held = !reader.owner && shownSide && heldIn(o.list);
     const steps = o.branch ? (stepsOf.get(o.branch.id) ?? []).filter((s) => reader.seen(s.project, s.class)) : [];
@@ -88,7 +92,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       duration_s: length === null ? null : round6(length),
       steps: steps.map((s) => ({ id: s.id, do: s.do })),
       preview: held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide }),
-      reasons: o.reasons(steps),
+      reasons: o.reasons(steps, told),
     };
   }
   // A choice's options with their status and reasons, and a grid of 2 to 4 of them. A ruling this
@@ -100,9 +104,9 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     // A pick among versions leaves the ones it did not compare open.
     const compared = (o) => !ruling?.branches || ruling.branches.includes(o.id);
     const options = raw.map((o) => {
-      const out = optionOut(o);
+      const out = optionOut(o, !hidden && o.shown);
       const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : ruling?.rejected.some((x) => x.id === o.id) ? 'rejected' : ruling?.kind === 'pick' && compared(o) ? 'not picked' : 'open';
-      return { ...out, status: st, reasons: !hidden && o.shown ? out.reasons : WAITING };
+      return { ...out, status: st };
     });
     const cells = options.filter((o) => o.side && !o.side.withheld);
     let compare = null;
@@ -112,9 +116,19 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     }
     return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, options, compare };
   }
-  const reasonsOf = (o, b) => (steps) => ({
-    recommended: o?.recommended === true, note: o?.note ?? null, rationale: b?.rationale ?? null, steps: steps.map((s) => ({ id: s.id, why: s.why ?? null })),
-  });
+  // An option's reasons: a decision's option `o` asked by `asker`, its version `b` and the steps made
+  // for it. Until the choice is shown an agent reads the ones its lane wrote, each by its writer, and
+  // the rest wait (reasons.mjs); with none of its own, all of them wait.
+  const reasonsOf = (o, b, asker = null) => (steps, told) => {
+    const may = (author) => told || mine(author);
+    if (!told && !(o && mine(asker)) && !(b && mine(b.author)) && !steps.some((s) => mine(s.author))) return WAITING;
+    return {
+      recommended: !o ? false : may(asker) ? o.recommended === true : HIDDEN,
+      note: !o ? null : may(asker) ? o.note ?? null : HIDDEN,
+      rationale: !b ? null : may(b.author) ? b.rationale ?? null : HIDDEN,
+      steps: steps.map((s) => ({ id: s.id, why: may(s.author) ? s.why ?? null : HIDDEN })),
+    };
+  };
 
   // ---------- choices ----------
 
@@ -133,7 +147,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       return {
         id: o.id, label: o.label, maker: shown?.author ?? x.author, branch: shown,
         list: shown ? shown.ranges : b ? [] : o.media ?? [], record: shown ? { branch: shown.id } : { decision: x.id, option: o.id },
-        reasons: reasonsOf(o, shown), shown: revealed.decision(x.id) && (!shown || revealed.branch(shown.id)),
+        reasons: reasonsOf(o, shown, x.author), shown: revealed.decision(x.id) && (!shown || revealed.branch(shown.id)),
       };
     });
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;

@@ -11,6 +11,7 @@
 // class P only when the owner turns on share.private for the project, nothing about held media.
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr } from './refusal.mjs';
 import { readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
@@ -20,6 +21,7 @@ import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
+import { HIDDEN, agentShown } from './reasons.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -76,6 +78,8 @@ export function lineOfQuote(text, quote) {
   return text.slice(0, i).split('\n').length;
 }
 
+const calling = new AsyncLocalStorage();
+
 export function createGraphDoor({ store, notes = [], guard = (x) => x, previews = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
@@ -86,6 +90,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // ---------- views ----------
 
+  // Another lane's reasons wait until the owner has ruled on their choice or looked (reasons.mjs),
+  // each field marked on every record alike, so none shows which has one.
+  const reasons = (project) => agentShown(store, project, calling.getStore() ?? null, ['D', 'P'].filter((c) => seen(project, c)));
+  const waiting = (keys) => Object.fromEntries(keys.map((k) => [k, HIDDEN]));
+
   // A decision as an agent sees it: a ruling this agent may not see is withheld, and so is the status
   // it gives (as in the story, story.mjs).
   function decisionView(d) {
@@ -93,11 +102,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const media = (list) => list.map((u) => (shown(aboutOf(u)) ? u : HELD));
     const known = d.precedents.filter((id) => { const p = store.getPrecedent(id); return p && seen(p.project, p.class); });
     const hidden = d.ruling && !known.includes(d.ruling);
+    const told = reasons(d.project).decision(d);
     return {
       ...d,
       precedents: known,
       ...(hidden ? { status: 'withheld', ruling: PRIVATE } : d.status === 'answered' && !known.length ? { status: 'open' } : {}),
-      options: d.options.map((o) => ({ ...o, ...(o.media ? { media: media(o.media) } : {}), ...(o.song && heldOf(o.song.asset) ? { song: HELD } : {}) })),
+      options: d.options.map((o) => ({
+        ...o, ...(told ? {} : waiting(['note', 'recommended'])), ...(o.media ? { media: media(o.media) } : {}), ...(o.song && heldOf(o.song.asset) ? { song: HELD } : {}),
+      })),
     };
   }
   // A precedent names no ruling this reader may not see: not one it superseded, nor the one that
@@ -112,6 +124,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if (!b || !seen(b.project, b.class)) return null;
     return {
       ...b,
+      ...(reasons(b.project).branch(b) ? {} : waiting(['rationale'])),
       ranges: b.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r : HELD)),
       ...(b.song && heldOf(b.song.asset) ? { song: HELD } : {}),
     };
@@ -121,7 +134,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if (!c) return null;
     return { ...c, examples: c.examples.filter(linkShown), used_by: c.used_by.filter(linkShown) };
   }
-  const stepView = (s) => (s && seen(s.project, s.class) ? s : null);
+  const stepView = (s) => (s && seen(s.project, s.class) ? { ...s, ...(reasons(s.project).step(s) ? {} : waiting(['why'])) } : null);
   const guideView = (g) => (g && seen(g.project, g.class) ? g : null);
 
   // One line that says what the owner said and how far it reaches.
@@ -254,6 +267,27 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // ---------- search and lists ----------
 
+  // Search hits by what records show, and by a version's or a step's reasons where this reader may
+  // read them: its own lane's, or once the owner has ruled or looked (reasons.mjs). Best first.
+  function hits(args) {
+    const mayRead = (h) => {
+      const r = h.type === 'branch' ? store.getBranch(h.ref) : h.type === 'step' ? store.getStep(h.ref) : null;
+      return !!r && reasons(r.project)[h.type](r);
+    };
+    // Reason hits this reader may not read are passed over: read on until `limit` it may, or none left.
+    let readable = [];
+    for (let n = args.limit; ; n *= 4) {
+      const got = store.search({ ...args, reasons: true, limit: n });
+      readable = got.filter(mayRead);
+      if (readable.length >= args.limit || got.length < n) break;
+    }
+    const out = new Map();
+    for (const h of [...store.search(args), ...readable]) {
+      const k = `${h.type}/${h.ref}`;
+      if (!out.has(k) || h.score < out.get(k).score) out.set(k, h);
+    }
+    return [...out.values()].sort((a, b) => a.score - b.score).slice(0, args.limit);
+  }
   // The union of one or more phrasings: precedents and decisions first, best first, then the other
   // types asked for. Up to `limit` of each group.
   function search({ text, phrasings = [], project, part, topics, types, limit = 20 }) {
@@ -266,8 +300,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     }
     const rest = want.filter((t) => t !== 'precedent' && t !== 'decision');
     if (rest.length) {
-      const hits = store.search({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], limit: limit * 3, any: true });
-      items.push(...hits.map(line).filter(Boolean).slice(0, limit));
+      const found = hits({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], limit: limit * 3, any: true });
+      items.push(...found.map(line).filter(Boolean).slice(0, limit));
     }
     return items;
   }
@@ -391,7 +425,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     return {
       project: { id: p.id, title: p.title }, part, topics: d.topics ?? [],
       standing: rules,
-      open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, part: x.part, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended ? { recommended: true } : {}) })) })),
+      open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, part: x.part, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, part: b.part, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       parts: partsOf(project),
       levels: levelsView(project),
@@ -436,7 +470,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         `# ${one(b.project.title)}`, '', HEAD, '', '## Standing precedents', '',
         ...(b.standing.length ? b.standing.map((p) => `- **${p.id}** ${one(p.line)}`) : ['None yet.']), '',
         '## Open decisions', '',
-        ...(b.open_decisions.length ? b.open_decisions.map((d) => `- **${d.id}** ${one(d.question)} (${d.options.map((o) => `${o.id}: ${one(o.label)}${o.recommended ? ', recommended' : ''}`).join('; ')})`) : ['None.']), '',
+        ...(b.open_decisions.length ? b.open_decisions.map((d) => `- **${d.id}** ${one(d.question)} (${d.options.map((o) => `${o.id}: ${one(o.label)}${o.recommended === true ? ', recommended' : ''}`).join('; ')})`) : ['None.']), '',
         '## Parts', '',
         ...(b.parts.length ? b.parts.map((p) => `- ${one(p.label)} (\`${p.key}\`)`) : ['None named yet.']), '',
         '## Versions', '',
@@ -471,7 +505,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       const out = [`# Decisions: ${project}`, '', HEAD, ''];
       for (const d of list) {
         out.push(`## ${d.id}: ${one(d.question)}`, '', `Status: ${d.status}${d.part ? `. Part: ${d.part}` : ''}${d.topics?.length ? `. Topics: ${d.topics.join(', ')}` : ''}.`, '');
-        for (const o of d.options) out.push(`- ${o.id}: ${one(o.label)}${o.recommended ? ' (recommended)' : ''}`);
+        for (const o of d.options) out.push(`- ${o.id}: ${one(o.label)}${o.recommended === true ? ' (recommended)' : ''}`);
         if (d.context) out.push('', one(d.context));
         out.push('');
       }
@@ -530,7 +564,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let part = null;
       try { part = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the part in cut0://story/<project>/<part> is a part key, e.g. "opening".' }); }
-      return { uri, ...storyOf(store, m[1], { previews, part, reader: { seen, shown } }) };
+      return { uri, ...storyOf(store, m[1], { previews, part, reader: { seen, shown, lane: calling.getStore() ?? null } }) };
     }
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let part = null;
@@ -574,5 +608,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn) => calling.run(lane, fn), hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

@@ -6,7 +6,12 @@
 // first with the owner op reveal. Deciding first is never forced: a reveal needs the session alone,
 // and it is an event of its own, so the record shows that the owner looked before picking.
 //
+// Agents read by the same rule (agentShown): a lane always reads its own reasons, and another
+// lane's once the owner has ruled on the choice or looked, so options made apart stay apart:
+// examples seen first are copied (design fixation, Jansson and Smith 1991).
+//
 // The rule is here once, for the story (story.mjs), the activity views (owner-views.mjs), the live
+// stream (stream.mjs), a run's view (runner.mjs) and what agents read (door-graph.mjs).
 import { RULING_STATUS } from './graph.mjs';
 
 export const HIDDEN = 'hidden until you pick';
@@ -17,23 +22,26 @@ const TOOL_PREFIX = /^mcp__cut0__/;
 // What the owner has ruled on or revealed in a project, read once for each state of the log (its
 // head's hash: a batch rolled back leaves its id to the next event): decision(id), branch(id),
 // step(step) and run(lane) say whether their reasons show, and waits() whether any choice waits.
+// classes: the classes of ruling the reader may see, every one by default (the owner's). A ruling
+// an agent may not see shows it nothing, as if it were not there.
 const cache = new WeakMap();
-export function shownIn(store, project) {
+export function shownIn(store, project, classes = null) {
   const head = store.head().hash;
   let m = cache.get(store);
   if (!m || m.head !== head) cache.set(store, (m = { head, projects: new Map() }));
-  if (!m.projects.has(project)) m.projects.set(project, shownNow(store, project));
-  return m.projects.get(project);
+  const key = `${project}\n${classes?.join(',') ?? ''}`;
+  if (!m.projects.has(key)) m.projects.set(key, shownNow(store, project, classes));
+  return m.projects.get(key);
 }
 
-function shownNow(store, project) {
+function shownNow(store, project, classes) {
   const all = (sql) => store.db.prepare(sql).all(project);
   const ruled = new Set();
   const looked = new Set();
   const branches = new Set();
   const runs = new Set();
   for (const p of store.listPrecedents({ project })) {
-    if (!RULING_STATUS[p.kind]) continue;
+    if (!RULING_STATUS[p.kind] || (classes && !classes.includes(p.class))) continue;
     if (p.decision) ruled.add(p.decision);
     for (const b of p.branches ?? []) branches.add(b);
   }
@@ -57,6 +65,18 @@ function shownNow(store, project) {
     decision, branch, run: (lane) => runs.has(lane),
     step: (s) => (typeof s?.branch === 'string' ? branch(s.branch) : typeof s?.decision === 'string' ? decision(s.decision) : true),
     waits: () => (waiting ??= decisions.some((x) => x.live && !decision(x.id)) || versions.some((b) => !branch(b.id))),
+  };
+}
+
+// What an agent of a lane reads of reasons: its own always; another lane's once shown to the owner
+// by a ruling of a class it may see (classes), or by a look.
+export function agentShown(store, project, lane, classes) {
+  const s = shownIn(store, project, classes);
+  const own = (author) => typeof lane === 'string' && author === lane;
+  return {
+    decision: (d) => own(d.author) || s.decision(d.id),
+    branch: (b) => own(b.author) || s.branch(b.id),
+    step: (st) => own(st.author) || s.step(st),
   };
 }
 

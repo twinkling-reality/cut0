@@ -1200,21 +1200,22 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     // Words in claims, observation labels and text, owner words, posts and story records. Each word
     // must appear, and the last may be a prefix; with any, a record needs only one of the words (or
     // the start of a longer one). Returns { ref, type, class, project, asset, score } best first.
-    search({ text, project, types, classes = ['D'], limit = 50, any = false } = {}) {
+    search({ text, project, types, classes = ['D'], limit = 50, any = false, reasons = false } = {}) {
+      const from = reasons ? 'reason_search' : 'search';
       const terms = String(text ?? '').match(/[\p{L}\p{N}_]+/gu) ?? [];
       if (!terms.length) return [];
       const stem = (t) => t.replace(/(?:ings?|ed|es|s|ly)$/, '');
       const match = any
         ? [...new Set(terms.slice(0, 64).map((t) => t.toLowerCase()))].flatMap((t) => (t.length >= 5 && stem(t).length >= 4 ? [`"${t}"`, `"${stem(t)}"*`] : [`"${t}"`])).join(' OR ')
         : terms.slice(0, 12).map((t, i, a) => `"${t}"${i === a.length - 1 && t.length >= 3 ? '*' : ''}`).join(' ');
-      const where = ['search MATCH ?'];
+      const where = [`${from} MATCH ?`];
       const args = [match];
       // Records of no project (concepts) are found from every project.
       if (project) { where.push("(project = ? OR project = '')"); args.push(project); }
       if (types?.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
       where.push(`class IN (${classes.map(() => '?').join(', ')})`);
       args.push(...classes);
-      return db.prepare(`SELECT ref, type, class, project, asset, bm25(search) AS score FROM search WHERE ${where.join(' AND ')} ORDER BY score LIMIT ?`)
+      return db.prepare(`SELECT ref, type, class, project, asset, bm25(${from}) AS score FROM ${from} WHERE ${where.join(' AND ')} ORDER BY score LIMIT ?`)
         .all(...args, limit);
     },
 

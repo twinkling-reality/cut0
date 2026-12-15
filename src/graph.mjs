@@ -82,8 +82,9 @@ CREATE TABLE IF NOT EXISTS guides (id TEXT PRIMARY KEY, event INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS practice (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL, guide TEXT NOT NULL,
   step INTEGER NOT NULL, state TEXT NOT NULL, fade TEXT, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reveals (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, choice TEXT NOT NULL, options TEXT NOT NULL, branches TEXT NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS reason_search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 `;
-export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_search', 'branches', 'concepts', 'concept_links', 'steps', 'actions', 'guides', 'practice', 'reveals'];
+export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_search', 'branches', 'concepts', 'concept_links', 'steps', 'actions', 'guides', 'practice', 'reveals', 'reason_search'];
 
 // ---------- small helpers ----------
 
@@ -198,6 +199,10 @@ function branchLabels(db, ids) {
 export function applyGraph(ctx, ev, p) {
   const { db, index } = ctx;
   const run = (sql, ...a) => db.prepare(sql).run(...a);
+  // A version or a step is found by what it shows in the main index, and with its reasons in its own
+  // one, searched only where the reader may read them (door-graph.mjs).
+  const indexReasons = (text, ref, type, asset) => run('INSERT INTO reason_search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)',
+    text.slice(0, 20000), ref, type, ev.project ?? '', ev.class, asset);
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const ftsPrecedent = (rowid, f) => run('INSERT INTO precedent_search (rowid, words, question, options, pick, rejected, context, part, topics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     rowid, f.words ?? '', f.question ?? '', f.options ?? '', f.pick ?? '', f.rejected ?? '', f.context ?? '', (f.part ?? '').replace(/-/g, ' '), (f.topics ?? []).join(' '));
@@ -252,7 +257,8 @@ export function applyGraph(ctx, ev, p) {
     case 'branch':
       run('INSERT INTO branches (id, event, time, project, author, part, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, p.part, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
-      index(`${p.label}\n${p.part_label ?? p.part}\n${p.rationale ?? ''}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
+      index(`${p.label}\n${p.part_label ?? p.part}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
+      indexReasons(`${p.label}\n${p.part_label ?? p.part}\n${p.rationale ?? ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
       break;
     case 'concept': {
       run('INSERT OR REPLACE INTO concepts (id, event, time, author, label, digest, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -272,7 +278,8 @@ export function applyGraph(ctx, ev, p) {
     case 'step':
       run('INSERT INTO steps (id, event, time, project, author, decision, branch, technique, class, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, p.decision ?? null, p.branch ?? null, p.technique ?? null, ev.class, JSON.stringify(p));
-      index([p.do, p.why, p.check].filter(Boolean).join('\n'), ev.ref, 'step', ev.project, ev.class, null);
+      index([p.do, p.check].filter(Boolean).join('\n'), ev.ref, 'step', ev.project, ev.class, null);
+      indexReasons([p.do, p.why, p.check].filter(Boolean).join('\n'), ev.ref, 'step', null);
       break;
     case 'action':
       run('INSERT OR IGNORE INTO actions (id, event, time, project, author, run, seq, step, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

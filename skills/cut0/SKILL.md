@@ -46,6 +46,9 @@ from. Fix the range or ask the owner. Only the owner makes or changes a check.
 - `read` opens any `cut0://` address, for example `cut0://range/<asset>/<in>-<out>` for what was
   measured in a range, `cut0://precedents/<project>/<part>` for a part's precedents, or
   `cut0://story/<project>` for the parts in film order with their choices and options.
+- Another lane's reasons (a version's rationale, an option's note and recommendation, a step's why)
+  read "hidden until you pick" until the owner rules on the choice or looks, and `find` does not
+  match words in them. Your own always show. Make your option from the brief, not from theirs.
 
 ## Add what you conclude
 
