@@ -1440,7 +1440,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
     skills: () => store.skills(),
-    sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder,
+    sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread,
   }));
   if (stale) store.rebuild();
   return store;

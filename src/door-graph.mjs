@@ -19,6 +19,7 @@ import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
+import { threadChange } from './threads.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -32,7 +33,8 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 // source, lift proposals, reported conflicts and lookbook references.
 const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal' };
+// threads: threads across scenes, a lane's own (threads.mjs).
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread' };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
@@ -236,7 +238,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   // then those lifted to a level that reaches it from other works.
   function standingAll(project) {
     const own = store.listPrecedents({ project, status: ['standing', 'open'] })
-      .filter((p) => p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || !p.scene || p.scene === FILM);
+      .filter((p) => p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || (!p.scene && !p.thread) || p.scene === FILM);
     const above = store.standingFor({ project, scene: null, topics: [], projects: seen }).filter((p) => p.project !== project);
     return [...own, ...above].map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
   }
@@ -366,6 +368,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
           if (k === 'decisions') return store.addDecision(env, project, item).id;
           if (k === 'branches') return store.addBranch(env, project, item).id;
           if (k === 'scenes') return proposeScene(store, env, project, item).id;
+          if (k === 'threads') return store.addThread(env, project, threadChange(store, env, project, item)).id;
           if (k === 'links') return store.addLink(env, project, item).id;
           if (k === 'steps') return store.addStep(env, project, item).id;
           return store.addGuide(env, project, item).id;

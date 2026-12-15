@@ -10,6 +10,7 @@ import { sceneKey, MAX_DEPTH } from '../src/scenes.mjs';
 import { storyOf, createStory } from '../src/story.mjs';
 import { createScenePlans, proposeScene } from '../src/scene-plan.mjs';
 import { HIDDEN } from '../src/reasons.mjs';
+import { createThreads, threadChange } from '../src/threads.mjs';
 import { filmOf } from '../src/scene-tree.mjs';
 
 const lane = agentActor('lane-a', { tool: 'test-model' });
@@ -291,11 +292,23 @@ test('split, boundary, divide, merge, nest and unnest change the scenes and neve
   s.close();
 });
 
-test('a note on a scene a change ended reaches the scenes its material went to', () => {
-  const { s, beta } = changing('scenes-notes-carried');
+test('a note on a scene a change ended reaches the scenes its material went to, and shows on them in the story', () => {
+  const { s, beta, gamma, quiet } = changing('scenes-notes-carried');
   const note = owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'let the room breathe', scene: beta }).ref;
   const e = change(s, { action: 'split', scene: beta, at_s: 2 }).id;
-  for (const id of [`sc${e}`, `sc${e}-2`]) assert.ok(s.standingFor({ project: 'demo', scene: id, projects: () => true }).some((p) => p.id === note), id);
+  const reaches = (id, n) => s.standingFor({ project: 'demo', scene: id, projects: () => true }).some((p) => p.id === n);
+  for (const id of [`sc${e}`, `sc${e}-2`]) assert.ok(reaches(id, note), id);
+  const shown = (id) => sceneOf(s, id).notes.map((x) => [x.id, x.from]);
+  assert.deepEqual([shown(`sc${e}`), shown(`sc${e}-2`)], [[[note, beta]], [[note, beta]]], 'on the scenes it went into, saying where from');
+  assert.deepEqual(storyOf(s, 'demo', { reader: OWNER_READER }).earlier.find((x) => x.id === beta).notes.map((x) => x.id), [note]);
+  // An unnest records where its scenes came from: a note on the scene it ends still reaches them.
+  const n = change(s, { action: 'nest', scenes: [gamma, quiet], name: 'Late' }).id;
+  const late = owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'slow down', scene: `sc${n}` }).ref;
+  change(s, { action: 'unnest', scene: `sc${n}` });
+  for (const id of [gamma, quiet]) {
+    assert.ok(reaches(id, late), id);
+    assert.deepEqual(shown(id), [[late, `sc${n}`]]);
+  }
   s.close();
 });
 
@@ -508,6 +521,67 @@ test('an agent proposes scene changes with a reason; nothing changes until the o
   const sp3 = proposeScene(s, lane, 'demo', { action: 'rename', scene: quiet, name: 'Grandma waits', class: 'P', reason: 'it is her scene' }).id;
   const theirs = read({ ...mine, seen: (_p, c) => c !== 'P' }).proposals.find((p) => p.id === sp3);
   assert.deepEqual([theirs.name, theirs.reasons, theirs.withheld], [undefined, undefined, 'class P: shared with agents only when the owner turns on share.private for this project']);
+  const snap = s.snapshot();
+  s.rebuild();
+  assert.deepEqual(s.snapshot(), snap);
+  s.close();
+});
+
+test('threads run across scenes, made by the owner or a lane: they span scenes and the scenes inside, follow them through changes, and carry notes', () => {
+  const { s, alpha, detail, beta, gamma, quiet } = changing('scenes-threads');
+  createThreads({ store: s });
+  const other = agentActor('lane-b', { tool: 'test-model' });
+  const t1 = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Room tone', purpose: 'the room under every cut', spans: [{ scene: 'alpha', line: 'enters low' }, { scene: beta, line: 'swells' }] }).ref;
+  const t2 = s.addThread(lane, 'demo', threadChange(s, lane, 'demo', { action: 'add', name: 'Pacing', spans: [{ scene: gamma }] })).id;
+  assert.deepEqual([t1, t2].map((id) => /^th\d+$/.test(id)), [true, true]);
+  const read = (reader = OWNER_READER) => storyOf(s, 'demo', { reader });
+  assert.deepEqual(read().threads.map((t) => [t.id, t.name, t.purpose, t.by.owner ?? t.by.lane, t.spans, t.film]), [
+    [t1, 'Room tone', 'the room under every cut', true, [{ scene: alpha, line: 'enters low' }, { scene: beta, line: 'swells' }], [[0, 8.5015]]],
+    [t2, 'Pacing', null, 'lane-a', [{ scene: gamma }], [[8.5015, 15.5015]]]]);
+  assert.deepEqual([alpha, detail, beta, gamma, quiet].map((id) => sceneOf(s, id).threads), [[t1], [t1], [t1], [t2], []], 'a span covers the scenes inside');
+  // A note on a thread is the thread's, not the film's.
+  const note = owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'never silent', thread: t1 }).ref;
+  assert.deepEqual([read().threads[0].notes.map((n) => [n.id, n.text]), read().film.notes], [[[note, 'never silent']], []]);
+  assert.equal(s.getPrecedent(note).thread, t1);
+  // The film changes under it: the spans read as the scenes the material went to.
+  const e = change(s, { action: 'split', scene: beta, at_s: 1 }).id;
+  assert.deepEqual(read().threads[0].spans, [{ scene: alpha, line: 'enters low' }, { scene: `sc${e}`, line: 'swells' }, { scene: `sc${e}-2`, line: 'swells' }]);
+  assert.deepEqual(read().threads[0].film, [[0, 8.5015]], 'the same stretch of film');
+  // Changed by its maker or the owner; another lane changes only its own.
+  owner(s, { op: 'thread', project: 'demo', action: 'span', thread: t2, spans: [{ scene: quiet, line: 'a breath' }] });
+  s.addThread(lane, 'demo', threadChange(s, lane, 'demo', { action: 'purpose', thread: t2, purpose: 'slow, then quick' }));
+  assert.throws(() => threadChange(s, other, 'demo', { action: 'rename', thread: t2, name: 'Mine' }), refusal(new RegExp(`${t2} is lane-a's: a lane changes only the threads it made`), 403));
+  assert.throws(() => threadChange(s, lane, 'demo', { action: 'end', thread: t1 }), refusal(new RegExp(`${t1} is the owner's`), 403));
+  owner(s, { op: 'thread', project: 'demo', action: 'unspan', thread: t2, scenes: [gamma] });
+  owner(s, { op: 'thread', project: 'demo', action: 'rename', thread: t1, name: 'The room' });
+  const t2now = read().threads.find((t) => t.id === t2);
+  assert.deepEqual([t2now.purpose, t2now.spans, read().threads[0].name], ['slow, then quick', [{ scene: quiet, line: 'a breath' }], 'The room']);
+  // A change asked for before the thread ended is refused when it is written.
+  const late = s.ownerBegin([{ op: 'thread', project: 'demo', action: 'span', thread: t2, spans: [{ scene: gamma }] }]);
+  owner(s, { op: 'thread', project: 'demo', action: 'end', thread: t2 });
+  assert.throws(() => s.ownerFinish({ challenge: late.challenge, events: late.events }), refusal(new RegExp(`the film changed since this change was asked for: ${t2} was ended`), 409));
+  assert.deepEqual(read().threads.map((t) => t.id), [t1]);
+  // Refusals, each with its fix.
+  for (const [input, re, status] of [
+    [{ action: 'weave' }, /action is one of add, rename, purpose, span, unspan, end/],
+    [{ action: 'add' }, /add name/],
+    [{ action: 'add', name: 'x', spans: [{ scene: 'Omega' }] }, /no scene named "Omega" in project demo/, 404],
+    [{ action: 'add', name: 'x', spans: [{ scene: alpha }, { scene: 'alpha' }] }, /a scene is spanned twice/],
+    [{ action: 'add', name: 'x', spans: [{ scene: alpha, line: 'y'.repeat(301) }] }, /line is text of up to 300 characters/],
+    [{ action: 'add', name: 'x', class: 'Q' }, /class is "D", or "P"/],
+    [{ action: 'rename', thread: 'th999999', name: 'y' }, /no thread th999999 in project demo/, 404],
+    [{ action: 'rename', thread: 'x1', name: 'y' }, /thread is a thread's id/],
+    [{ action: 'span', thread: t2, spans: [{ scene: alpha }] }, new RegExp(`${t2} was ended`), 409],
+    [{ action: 'unspan', thread: t1, scenes: [gamma] }, new RegExp(`${t1} does not span ${gamma}`)],
+  ]) assert.throws(() => owner(s, { op: 'thread', project: 'demo', ...input }), refusal(re, status), JSON.stringify(input));
+  assert.throws(() => owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'x', thread: t1, scene: alpha }), refusal(/a precedent is on a scene or on a thread: give one of them/));
+  assert.throws(() => owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'x', thread: t2 }), refusal(new RegExp(`${t2} was ended`)));
+  assert.throws(() => owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'x', thread: 'th1' }), refusal(/thread is a thread of project demo/));
+  // A class P thread is withheld from an agent that may not see it, but for where it plays.
+  const t3 = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Grandma', class: 'P', spans: [{ scene: alpha, line: 'her hands' }] }).ref;
+  const agent = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
+  const hidden = read(agent).threads.find((t) => t.id === t3);
+  assert.deepEqual([hidden.name, hidden.spans, hidden.film, hidden.withheld], [undefined, [{ scene: alpha }], [[0, 4.5015]], 'class P: shared with agents only when the owner turns on share.private for this project']);
   const snap = s.snapshot();
   s.rebuild();
   assert.deepEqual(s.snapshot(), snap);

@@ -336,6 +336,31 @@ test('a run\'s two versions are a choice for the owner, picked with the run', as
   assert.deepEqual([done.status, done.options.map((o) => o.status)], ['picked', ['not picked', 'picked']]);
 });
 
+test('who made a version is who wrote it, never what it plays: a lane\'s version of the owner\'s timeline, of the owner\'s exact cut, or of a range of another of the owner\'s timelines is the lane\'s; the owner\'s own record is the owner\'s; the owner and lanes read the same', async () => {
+  const c30 = ids['clip30.mp4'];
+  // A lane proposes footage first; then versions of the owner's timelines, one range each.
+  const [first] = (await propose(sound, { branches: [{ scene: 'Makers', label: 'the clip', rationale: 'x', ranges: [range(c30, 0, 2)] }] })).branches;
+  const [one, exact, other] = (await propose(cut, { branches: [
+    { scene: 'Makers', label: 'one range of your timeline', rationale: 'x', ranges: [range(SEQ, 1, 2)] },
+    { scene: 'Makers', label: 'your exact cut', rationale: 'x', ranges: [range(SEQ, 0, 4)] },
+    { scene: 'Makers', label: 'a range of your other timeline', rationale: 'x', ranges: [range(OTHER, 0, 1)] },
+  ] })).branches;
+  // A decision whose option is the owner's timeline, asked by a lane, is the lane's too.
+  const [asked] = (await propose(sound, { decisions: [{ choice: 'makers.cut', scene: 'Makers', question: 'Yours or the clip?', options: [{ id: 'A', label: 'yours', media: [range(SEQ, 0, 4)] }, { id: 'B', label: 'the clip', branch: first }] }] })).decisions;
+  // The owner's own thread over the footage the lane proposed first is the owner's.
+  const th = ok(await ownerPost(d, 'thread', { project: 'film', action: 'add', name: 'Owner line', spans: [{ scene: 'makers' }] })).ref;
+  const makers = (v) => {
+    const versions = choiceOf(v, vs('makers'));
+    const dec = choiceOf(v, asked);
+    const lanes = (os) => os.map((o) => [o.id, o.by.owner ? 'owner' : o.by.lane]);
+    return { versions: lanes(versions.options), decision: lanes(dec.options), thread: v.threads.find((x) => x.id === th).by.owner ? 'owner' : 'lane' };
+  };
+  // The lane's first version is the decision's option B now, still the lane's.
+  const want = { versions: [[one, 'lane-cut'], [exact, 'lane-cut'], [other, 'lane-cut']], decision: [['A', 'lane-sound'], ['B', 'lane-sound']], thread: 'owner' };
+  assert.deepEqual(makers(ok(await story())), want, 'the owner reads who made each');
+  assert.deepEqual(makers(ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://story/film')}`, { headers: bearer(cut) }))), want, 'and so do lanes');
+});
+
 test('agents read the story through the door: class P only when shared, nothing about held media, no runs and no URLs', async () => {
   const read = async () => ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://story/film')}`, { headers: bearer(sound) }));
   const [secret] = (await propose(cut, { decisions: [{ choice: 'middle.music', scene: 'Middle', question: 'Music under the middle?', class: 'P', options: [{ id: 'A', label: 'yes' }, { id: 'B', label: 'no' }] }] })).decisions;
@@ -680,10 +705,16 @@ test('an agent proposes a scene change with propose; the owner accepts it with s
   const bad = await tool(d, sound, 'propose', { project: 'film', scenes: [{ action: 'split', scene: second.id, at_s: 9, reason: 'x' }] });
   assert.equal(bad.status, 422);
   assert.deepEqual([bad.json.problems[0].field, bad.json.line], ['scenes[0].at_s', `Refused: at_s is inside ${second.id}: more than 0 and less than 1 s, on a frame.`]);
+  const made = ok(await tool(d, sound, 'propose', { project: 'film', threads: [{ action: 'add', name: 'Wind', purpose: 'the weather', spans: [{ scene: second.id, line: 'it rises' }] }] }));
+  assert.match(made.line, /Proposed 1 thread in film/);
+  const [th] = made.records.threads;
+  const refused = await tool(d, cut, 'propose', { project: 'film', threads: [{ action: 'end', thread: th }] });
+  assert.deepEqual([refused.status, refused.json.problems[0].field], [403, 'threads[0].thread']);
   const e = ok(await ownerPost(d, 'scene_answer', { project: 'film', proposal: sp, answer: 'accept' })).id;
   assert.ok((await log()).includes('the sound turns here'), 'shown once the owner answers');
   const parent = all(ok(await story()).film).find((x) => x.id === second.parent);
   assert.deepEqual(parent.children.slice(-2).map((x) => [x.id, x.name, x.duration_s]), [[`sc${e}`, 'Wind', 0.5], [`sc${e}-2`, 'Water', 0.5]]);
+  assert.deepEqual(ok(await story()).threads.find((t) => t.id === th).spans, [{ scene: `sc${e}`, line: 'it rises' }, { scene: `sc${e}-2`, line: 'it rises' }]);
 });
 
 test('once a passkey is enrolled, a pick is signed with it; the session alone is refused', async () => {

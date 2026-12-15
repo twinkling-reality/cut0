@@ -15,7 +15,7 @@ import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6 } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
-import { FILM, placeScene, sceneGiven } from './scenes.mjs';
+import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link', 'reveal'],
@@ -447,6 +447,15 @@ export function graphStore(ctx) {
     const named = sceneField(project, input, c);
     if (versions?.length && named.scene && named.scene !== versions[0].scene) c.fail('scene', `the branches are versions of ${versions[0].scene}: leave scene out.`);
     const scene = input.scene !== undefined && input.scene !== null ? named : d?.scene ? { scene: d.scene } : versions?.length ? { scene: versions[0].scene } : {};
+    // Or on a thread across scenes (threads.mjs), in place of a scene.
+    let thread = null;
+    if (input.thread !== undefined && input.thread !== null) {
+      const t = isStr(input.thread) && THREAD_ID.test(input.thread) ? ctx.getThread(input.thread) : null;
+      if (!t || t.project !== project) c.fail('thread', `thread is a thread of project ${project}, by its id ("th12"): read cut0://story/${project} for its threads.`);
+      else if (t.status !== 'live') c.fail('thread', `${t.id} was ended.`);
+      else thread = t.id;
+      if (scene.scene || scene.scene_name) c.fail('thread', 'a precedent is on a scene or on a thread: give one of them.');
+    }
     const topics = input.topics !== undefined ? c.topics(input.topics) : d?.data.topics ?? [];
     const question = d ? undefined : c.text(input.question, 'question', { max: 1000 });
     if (versions && input.options !== undefined) c.fail('options', 'the options are the branches compared: leave options out.');
@@ -542,7 +551,7 @@ export function graphStore(ctx) {
     return {
       class: cls, decision: d,
       payload: {
-        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, topics,
+        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, ...(thread ? { thread } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
         ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
@@ -839,7 +848,7 @@ export function graphStore(ctx) {
       id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
       ...precedentLevelOf(db, row.id),
       voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}), class: row.class,
-      decision: p.decision ?? null, scene: row.scene, topics: p.topics ?? [],
+      decision: p.decision ?? null, scene: row.scene, thread: p.thread ?? null, topics: p.topics ?? [],
       question: d?.question ?? p.question ?? null,
       options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : versions ? [...versions].map(([id, l]) => ({ id, label: l })) : (p.options ?? []).map((o) => ({ label: o })),
       ...(versions ? { branches: p.branches } : {}),
@@ -974,7 +983,7 @@ export function graphStore(ctx) {
       const tp = JSON.parse(r.topics);
       const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
       const sameScene = here && near && near.has(r.scene);
-      const whole = here && (r.scene === FILM || r.scene === null);
+      const whole = here && (r.scene === FILM || (r.scene === null && !JSON.parse(r.data).thread));
       const shared = tp.some((t) => want.has(t));
       if (sameScene || whole || shared || (above && !here)) hits.push({ row: r, wide });
     }

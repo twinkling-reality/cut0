@@ -9,6 +9,8 @@
 //            decision's option shows ("versions:<scene>"); the order of the scenes inside it while
 //            an agent proposes another ("order:<scene>", answered with scene_answer); a run's two
 //   proposal an agent's change to the scenes, waiting for the owner (scene-plan.mjs)
+//   thread   what runs across scenes (threads.mjs): its spans as the scenes are now, where they
+//            play in the film, and its notes; each scene lists the threads that span it
 //   option   who made it (a lane's role and mark, or the owner when it is one range of the owner's
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
@@ -40,6 +42,7 @@ import { round6, rangeUri } from './records.mjs';
 import { FILM, PROPOSAL_ID } from './scenes.mjs';
 import { filmOf, splitAt } from './scene-tree.mjs';
 import { fieldsOf } from './scene-plan.mjs';
+import { liveSpans } from './threads.mjs';
 import { seconds } from './time.mjs';
 
 const VERSIONS = 'versions:';
@@ -257,12 +260,28 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     });
   }
 
+  // Each scene's and thread's standing notes; the ones on neither are the film's.
   const notesOf = new Map();
   for (const p of standing.filter((x) => x.kind === 'note')) {
-    const at = p.scene ?? FILM;
+    const at = p.thread ?? p.scene ?? FILM;
     const by = p.voice === 'owner' ? { owner: true } : { relayed: true, lane: p.relayed_by ?? null };
     const note = reader.seen(p.project, p.class) ? { id: p.id, text: p.words?.text ?? null, time: p.time, by } : { id: p.id, ...PRIVATE, time: p.time, by };
     notesOf.set(at, [...(notesOf.get(at) ?? []), note]);
+  }
+  // A note on a scene a change ended shows on the live scenes its material went to, saying where from.
+  const notesOn = (id) => notesOf.get(id) ?? [];
+  const carried = new Map();
+  const endedById = new Map(film.ended.map((r) => [r.id, r]));
+  // The live scenes an ended scene's material is in now, through the changes after it.
+  const liveFrom = (id, seen = new Set()) => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const r = endedById.get(id);
+    return r ? (r.ended?.into ?? []).flatMap((x) => liveFrom(x, seen)) : film.nodes.has(id) ? [id] : [];
+  };
+  for (const r of film.ended) {
+    if (!notesOf.has(r.id)) continue;
+    for (const id of new Set(liveFrom(r.id))) carried.set(id, [...(carried.get(id) ?? []), ...notesOf.get(r.id).map((x) => ({ ...x, from: r.id }))]);
   }
 
   // ---------- scenes ----------
@@ -286,6 +305,30 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // What a scene with no scenes inside it plays when nothing is picked.
   const cutOut = (n) => (n.children.length || !n.row.cut ? null
     : { pieces: n.pieces.map((p) => (heldPiece(p) ? HELD : pieceOut(p))), duration_s: secs(n.cutLength), made: n.row.made });
+  // The live threads, each spanning the scenes its spans are now; a span covers the scenes inside.
+  const threads = store.listThreads(project).filter((t) => t.status === 'live').map((t) => ({ t, spans: liveSpans(store, project, t.spans) }));
+  const threadsOf = new Map();
+  for (const { t, spans } of threads) {
+    const mark = (n) => { if (!(threadsOf.get(n.id) ?? []).includes(t.id)) threadsOf.set(n.id, [...(threadsOf.get(n.id) ?? []), t.id]); n.children.forEach(mark); };
+    for (const sp of spans) if (film.nodes.has(sp.scene)) mark(film.nodes.get(sp.scene));
+  }
+  // Where a thread plays in the film: its scenes' film times, joined where they touch.
+  function filmOfThread(spans) {
+    const runs = spans.map((sp) => film.nodes.get(sp.scene)).filter((n) => n && n.film_in !== null && n.length.cmp(seconds(0)) > 0)
+      .map((n) => [n.film_in, n.film_in.add(n.length)]).sort((a, b) => a[0].cmp(b[0]));
+    const out = [];
+    for (const [a, b] of runs) {
+      const last = out.at(-1);
+      if (last && a.cmp(last[1]) <= 0) { if (b.cmp(last[1]) > 0) last[1] = b; } else out.push([a, b]);
+    }
+    return out.map(([a, b]) => [secs(a), secs(b)]);
+  }
+  const threadOut = ({ t, spans }) => {
+    const by = t.author === OWNER.actor ? { owner: true } : byOf(t.author);
+    const base = { id: t.id, by, status: t.status, film: filmOfThread(spans), notes: notesOf.get(t.id) ?? [] };
+    if (!reader.seen(project, t.class)) return { ...base, ...PRIVATE, spans: spans.map((sp) => ({ scene: sp.scene })) };
+    return { ...base, name: t.name, purpose: t.purpose ?? null, spans };
+  };
   let count = 0;
   function sceneOut(n) {
     count++;
@@ -301,22 +344,24 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       cut: cutOut(n),
       preview: scenePreview(n, scene !== null && n === top),
       choices: choicesOf.get(n.id) ?? [],
-      notes: notesOf.get(n.id) ?? [],
+      notes: [...notesOn(n.id), ...(carried.get(n.id) ?? [])],
+      threads: threadsOf.get(n.id) ?? [],
       children: n.children.map(sceneOut),
     };
   }
   const tree = sceneOut(top);
   const whole = scene === null;
   const earlier = whole ? film.ended.map((r) => ({
-    id: r.id, name: reader.seen(project, r.class) ? r.name : PRIVATE, ended: r.ended, choices: choicesOf.get(r.id) ?? [],
+    id: r.id, name: reader.seen(project, r.class) ? r.name : PRIVATE, ended: r.ended, choices: choicesOf.get(r.id) ?? [], notes: notesOn(r.id),
   })) : [];
   const rest = whole ? [...unplaced, ...runChoices()] : [];
   const all = [...walk(tree).map((x) => x.choice), ...rest];
   const waiting = all.filter((c) => c.status === 'open' && c.options?.length >= 2).length;
-  const inTree = new Set(walk(tree).map((x) => x.scene.id));
+  const everyScene = (x) => [x, ...x.children.flatMap(everyScene)];
+  const inTree = new Set(everyScene(tree).map((x) => x.id));
   const proposals = waitingProposals.filter((p) => whole || [p.scene, p.parent, ...(p.scenes ?? [])].some((x) => inTree.has(x))).map(proposalOut);
   return {
-    project, ...(whole ? {} : { scene: top.id }), film: tree, proposals, earlier, unplaced: rest,
+    project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier, unplaced: rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };

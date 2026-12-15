@@ -54,7 +54,7 @@ export function budgetOf(b = {}) {
   return out;
 }
 export const WITHHELD = '[withheld: path]';
-const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change' };
+const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change', threads: 'thread' };
 const MANY = { scenes: 'scene changes' };
 // What a file path or a media file name looks like: an extension of a media file anywhere, a path of
 // two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.

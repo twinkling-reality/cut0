@@ -34,6 +34,7 @@ import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
+import { createThreads } from './threads.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -228,6 +229,7 @@ export async function startDaemon(opts = {}) {
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner });
   createScenePlans({ store });
+  createThreads({ store });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code

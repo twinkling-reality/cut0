@@ -16,6 +16,8 @@
 //                   It names the proposal it accepts or declines, when it answers one.
 //   scene_proposal  an agent's change, sp<event>, with its reason; it changes nothing until the
 //                   owner accepts it
+//   thread          a thread across scenes, th<event>: a name, a purpose and the scenes it spans,
+//                   with one line for each (threads.mjs)
 //
 // A decision, branch or precedent names its scene. One that names a scene no live scene has (by
 // id, or by its name's key) makes it: an empty scene under the film, after the others, read inside
@@ -33,7 +35,9 @@ export const SCENE_ID = /^(?:film|sc\d{1,12}(?:-\d{1,3})?)$/;
 const nameReader = new AsyncLocalStorage();
 export const SCENE_ACTIONS = ['add', 'rename', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
 export const PROPOSAL_ID = /^sp\d{1,12}$/;
-export const SCENE_KINDS = Object.freeze({ owner: ['scene'], agent: ['scene_proposal'] });
+export const THREAD_ID = /^th\d{1,12}$/;
+export const THREAD_ACTIONS = ['add', 'rename', 'purpose', 'span', 'unspan', 'end'];
+export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread'], agent: ['scene_proposal', 'thread'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
@@ -47,8 +51,11 @@ CREATE TABLE IF NOT EXISTS scene_changes (event INTEGER PRIMARY KEY, time TEXT N
 CREATE TABLE IF NOT EXISTS scene_proposals (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   action TEXT NOT NULL, status TEXT NOT NULL, answer INTEGER, class TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS scene_proposals_project ON scene_proposals (project, status, event);
+CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
+  name TEXT NOT NULL, purpose TEXT, status TEXT NOT NULL, class TEXT NOT NULL, spans TEXT NOT NULL, changed TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS threads_project ON threads (project, event);
 `;
-export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals'];
+export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'threads'];
 
 // whole name, in any script: letters, digits and the marks of a script are kept, the accents of the
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
@@ -148,7 +155,27 @@ function applyChange(db, ev, p) {
     .run(ev.id, ev.time, project, ev.actor, p.action, ev.class, JSON.stringify(p));
 }
 
+function applyThread(db, ev, p) {
+  if (p.action === 'add') {
+    db.prepare("INSERT INTO threads (id, event, time, project, author, name, purpose, status, class, spans, changed) VALUES (?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?)")
+      .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.name, p.purpose ?? null, ev.class, JSON.stringify(p.spans ?? []), ev.time);
+    return;
+  }
+  const t = db.prepare('SELECT * FROM threads WHERE id = ?').get(p.thread);
+  if (!t) return;
+  let spans = json(t.spans, []);
+  if (p.action === 'span') for (const sp of p.spans) spans = [...spans.filter((x) => x.scene !== sp.scene), sp];
+  if (p.action === 'unspan') spans = spans.filter((x) => !p.scenes.includes(x.scene));
+  db.prepare('UPDATE threads SET name = ?, purpose = ?, status = ?, class = ?, spans = ?, changed = ? WHERE id = ?').run(
+    p.action === 'rename' ? p.name : t.name, p.action === 'purpose' ? p.purpose : t.purpose, p.action === 'end' ? 'ended' : t.status,
+    ev.class === 'P' ? 'P' : t.class, JSON.stringify(spans), ev.time, t.id);
+}
+
 export function applyScenes(db, ev, p) {
+  if (ev.kind === 'thread') {
+    applyThread(db, ev, p);
+    return true;
+  }
   if (ev.kind === 'scene_proposal') {
     db.prepare("INSERT INTO scene_proposals (id, event, time, project, author, action, status, answer, class, data) VALUES (?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)")
       .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.action, ev.class, JSON.stringify(p));
@@ -174,6 +201,10 @@ const sceneOut = (r) => r && {
   class: r.class, status: r.status, cut: json(r.cut), made: r.made, ended: json(r.ended), carried: json(r.carried, []), from: json(r.came_from, []),
 };
 
+const threadOut = (r) => r && {
+  id: r.id, project: r.project, event: r.event, time: r.time, author: r.author, name: r.name, purpose: r.purpose, status: r.status, class: r.class,
+  spans: json(r.spans, []), changed: r.changed,
+};
 const proposalOut = (r) => r && {
   ...json(r.data), id: r.id, project: r.project, event: r.event, time: r.time, author: r.author, action: r.action, status: r.status, answer: r.answer, class: r.class,
 };
@@ -242,6 +273,13 @@ export function sceneStore({ db, tx, append }) {
     },
     listSceneProposals: (project, { status } = {}) => all(`SELECT * FROM scene_proposals WHERE project = ? ${status ? 'AND status = ?' : ''} ORDER BY event`, ...(status ? [project, status] : [project])).map(proposalOut),
     getSceneProposal: (id) => proposalOut(get('SELECT * FROM scene_proposals WHERE id = ?', id)),
+    // A thread change, worked out by threads.mjs: { ref, class, payload }.
+    addThread(env, project, change) {
+      const { ref } = tx(() => append({ ...env, project, ref: change.ref, class: change.class }, 'thread', change.payload));
+      return threadOut(get('SELECT * FROM threads WHERE id = ?', ref));
+    },
+    getThread: (id) => threadOut(get('SELECT * FROM threads WHERE id = ?', id)),
+    listThreads: (project) => all('SELECT * FROM threads WHERE project = ? ORDER BY event', project).map(threadOut),
     sceneChanges: (project) => all('SELECT * FROM scene_changes WHERE project = ? ORDER BY event', project).map((r) => ({ ...r, data: json(r.data) })),
   };
 }
