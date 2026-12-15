@@ -38,7 +38,7 @@ export const VERSION = '0.1.0';
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
 export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner];
-export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
+export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
@@ -1429,7 +1429,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   };
   store.activity = createActivity(db, store, { maxBytes: activityBytes, totalBytes: activityTotal });
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
-  Object.assign(store, sceneStore({ db }));
+  Object.assign(store, sceneStore({ db, tx, append }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

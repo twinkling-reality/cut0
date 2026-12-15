@@ -53,6 +53,7 @@ export const RELAY_WRITES = Object.freeze({
   revoke: { reach: false, why: 'ends a token' },
   project: { reach: false, why: 'a new work' },
   folder: { reach: false, why: 'a footage folder of a work' },
+  scene_proposal: { reach: false, why: 'asks the owner to change the scenes; only the owner accepts, and scenes never change what the film plays' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
 export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene']);

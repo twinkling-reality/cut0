@@ -6,6 +6,9 @@
 // first with the owner op reveal. Deciding first is never forced: a reveal needs the session alone,
 // and it is an event of its own, so the record shows that the owner looked before picking.
 //
+// An agent's scene proposal (scene-plan.mjs) keeps its reason the same way, until the owner
+// answers it or looks first (a reveal of the proposal, or of the order choice it is an option of).
+//
 // Agents read by the same rule (agentShown): a lane always reads its own reasons, and another
 // lane's once the owner has ruled on the choice or looked, so options made apart stay apart:
 // examples seen first are copied (design fixation, Jansson and Smith 1991).
@@ -60,11 +63,13 @@ function shownNow(store, project, classes) {
   for (const b of versions) if (b.answers && ruled.has(b.answers)) branches.add(b.id);
   const decision = (id) => ruled.has(id) || looked.has(id);
   const branch = (id) => branches.has(id);
+  const proposal = (p) => p.status !== 'open' || looked.has(p.id) || (p.action === 'order' && looked.has(`order:${p.scene}`));
   let waiting = null;
   return {
-    decision, branch, run: (lane) => runs.has(lane),
+    decision, branch, proposal, run: (lane) => runs.has(lane),
     step: (s) => (typeof s?.branch === 'string' ? branch(s.branch) : typeof s?.decision === 'string' ? decision(s.decision) : true),
-    waits: () => (waiting ??= decisions.some((x) => x.live && !decision(x.id)) || versions.some((b) => !branch(b.id))),
+    waits: () => (waiting ??= decisions.some((x) => x.live && !decision(x.id)) || versions.some((b) => !branch(b.id))
+      || store.listSceneProposals(project, { status: 'open' }).some((p) => !proposal(p))),
   };
 }
 
@@ -77,6 +82,7 @@ export function agentShown(store, project, lane, classes) {
     decision: (d) => own(d.author) || s.decision(d.id),
     branch: (b) => own(b.author) || s.branch(b.id),
     step: (st) => own(st.author) || s.step(st),
+    proposal: (p) => own(p.author) || s.proposal(p),
   };
 }
 
@@ -127,6 +133,13 @@ export function boardCall(store, row) {
   if (Array.isArray(args.branches)) {
     const made = ids('branch', args.branches);
     out.branches = args.branches.map((b, i) => (!b || typeof b !== 'object' || (made[i] ? shown.branch(made[i]) : !shown.waits()) ? b : { ...b, rationale: HIDDEN }));
+  }
+  if (Array.isArray(args.scenes)) {
+    const made = ids('scene_proposal', args.scenes);
+    out.scenes = args.scenes.map((x, i) => {
+      const p = made[i] ? store.getSceneProposal(made[i]) : null;
+      return !x || typeof x !== 'object' || (p ? shown.proposal(p) : !shown.waits()) ? x : { ...x, reason: HIDDEN };
+    });
   }
   if (Array.isArray(args.steps)) {
     const made = ids('step', args.steps);

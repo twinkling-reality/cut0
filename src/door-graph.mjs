@@ -18,6 +18,7 @@ import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
 import { FILM } from './scenes.mjs';
+import { proposeScene } from './scene-plan.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -30,7 +31,8 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 // Level records lanes write (levels.mjs): setups and payoffs on ranges, platform facts with their
 // source, lift proposals, reported conflicts and lookbook references.
 const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS };
+// scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal' };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
@@ -363,6 +365,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
           if (k === 'concepts') return store.putConcept(env, item).id;
           if (k === 'decisions') return store.addDecision(env, project, item).id;
           if (k === 'branches') return store.addBranch(env, project, item).id;
+          if (k === 'scenes') return proposeScene(store, env, project, item).id;
           if (k === 'links') return store.addLink(env, project, item).id;
           if (k === 'steps') return store.addStep(env, project, item).id;
           return store.addGuide(env, project, item).id;

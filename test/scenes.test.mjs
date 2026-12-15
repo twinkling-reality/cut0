@@ -8,7 +8,8 @@ import { tmpDir } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { sceneKey, MAX_DEPTH } from '../src/scenes.mjs';
 import { storyOf, createStory } from '../src/story.mjs';
-import { createScenePlans } from '../src/scene-plan.mjs';
+import { createScenePlans, proposeScene } from '../src/scene-plan.mjs';
+import { HIDDEN } from '../src/reasons.mjs';
 import { filmOf } from '../src/scene-tree.mjs';
 
 const lane = agentActor('lane-a', { tool: 'test-model' });
@@ -426,8 +427,89 @@ test('each scene change is refused, with the fix, when it would lose material, g
   const late = s.ownerBegin([{ op: 'scene', project: 'demo', action: 'split', scene: gamma, at_s: 2 }]);
   change(s, { action: 'boundary', scenes: [`sc${e}-2`, gamma], at_s: 1 });
   assert.throws(() => s.ownerFinish({ challenge: late.challenge, events: late.events }), refusal(/the film changed since this change was asked for: ask for it again/, 409));
+  // One the film moved past so that it would now be refused says so, as a change of the film.
+  const length = sceneOf(s, gamma).duration_s;
+  const past = s.ownerBegin([{ op: 'scene', project: 'demo', action: 'split', scene: gamma, at_s: length - 0.5 }]);
+  change(s, { action: 'boundary', scenes: [`sc${e}-2`, gamma], at_s: sceneOf(s, `sc${e}-2`).duration_s + 1 });
+  assert.throws(() => s.ownerFinish({ challenge: past.challenge, events: past.events }), refusal(/the film changed since this change was asked for: at_s is inside .* Ask for it again\./, 409));
   // An agent cannot write one.
   assert.throws(() => s.db.prepare(`INSERT INTO events (time, schema, kind, project, actor, actor_type, derived_from, class, payload, prev, hash)
     VALUES ('t', 1, 'scene', 'demo', 'lane-a', 'agent', '[]', 'D', '{}', '', '')`).run(), /this actor may not write this kind of event/);
+  s.close();
+});
+
+test('an agent proposes scene changes with a reason; nothing changes until the owner accepts, and one the film moved past is refused with what changed', () => {
+  const { s, alpha, beta, gamma, quiet } = changing('scenes-proposals');
+  const other = agentActor('lane-b', { tool: 'test-model' });
+  const before = plays(s);
+  const sp1 = proposeScene(s, lane, 'demo', { action: 'split', scene: 'beta', at_s: 2, reason: 'two beats in the room' }).id;
+  const sp2 = proposeScene(s, other, 'demo', { action: 'order', scene: 'film', children: [gamma, alpha, beta, quiet], reason: 'start late' }).id;
+  assert.deepEqual([sp1, sp2].map((id) => /^sp\d+$/.test(id)), [true, true]);
+  assert.deepEqual(kids(s).map((n) => n.id), [alpha, beta, gamma, quiet], 'nothing changed');
+  // The owner reads them waiting, reasons hidden until answered or looked at; a lane reads its own.
+  const read = (reader) => storyOf(s, 'demo', { reader });
+  const mine = { owner: false, seen: () => true, shown: () => true, lane: 'lane-a' };
+  assert.deepEqual(read(OWNER_READER).proposals.map((p) => [p.id, p.action, p.scene, p.at_s, p.names, p.by.lane, p.status, p.reasons]), [
+    [sp1, 'split', beta, 2, ['Beta 1', 'Beta 2'], 'lane-a', 'open', { withheld: HIDDEN }], [sp2, 'order', 'film', undefined, undefined, 'lane-b', 'open', { withheld: HIDDEN }]]);
+  assert.deepEqual(read(mine).proposals.map((p) => p.reasons), [{ reason: 'two beats in the room' }, { withheld: HIDDEN }]);
+  assert.match(read(OWNER_READER).line, /, and 2 scene changes for an answer\.$/);
+  // Another order is an option of the scene's order choice, picked by answering it.
+  const order = read(OWNER_READER).film.choices.find((c) => c.id === 'order:film');
+  assert.deepEqual(order.options.map((o) => [o.id, o.label, o.order, o.by.owner ?? o.by.lane, o.status]), [
+    ['current', 'Current order', [alpha, beta, gamma, quiet], true, 'open'], [sp2, 'Proposed order', [gamma, alpha, beta, quiet], 'lane-b', 'open']]);
+  assert.throws(() => owner(s, { op: 'story_pick', project: 'demo', choice: 'order:film', option: sp2 }), refusal(/an order is picked by answering its proposal: \{"op": "scene_answer"/));
+  owner(s, { op: 'reveal', project: 'demo', choice: 'order:film' });
+  assert.deepEqual(read(OWNER_READER).proposals.map((p) => p.reasons), [{ withheld: HIDDEN }, { reason: 'start late' }], 'a look at the order choice shows its reasons');
+  // Accepted, the change is the owner's own, as worked out now.
+  const e = owner(s, { op: 'scene_answer', project: 'demo', proposal: sp1, answer: 'accept', text: 'yes, there' }).id;
+  assert.deepEqual(kids(s).map((n) => n.id), [alpha, `sc${e}`, `sc${e}-2`, gamma, quiet]);
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual([s.getSceneProposal(sp1).status, s.getSceneProposal(sp1).answer], ['accepted', e]);
+  assert.deepEqual(read({ ...mine, lane: 'lane-b' }).proposals.map((p) => p.id), [sp2], 'answered, it waits no more');
+  // The order proposal no longer fits the film: refused, with what changed.
+  assert.throws(() => owner(s, { op: 'scene_answer', project: 'demo', proposal: sp2, answer: 'accept' }),
+    refusal(new RegExp(`the film changed since ${sp2} was proposed: 1 scene change since \\(split\\); .*${beta} was ended by a split change.*Decline it, or ask lane-b for another`), 409));
+  // Said once, in whole sentences: no doubled full stop, no sentence twice, when refused now or as written.
+  const once = (fn, id) => {
+    let line = null;
+    try { fn(); } catch (err) { line = err.problems?.[0]?.fix ?? err.message; }
+    assert.ok(line, 'refused');
+    assert.ok(!/\.\./.test(line), line);
+    assert.equal(line.split(`since ${id} was proposed`).length, 2, line);
+    return line;
+  };
+  once(() => owner(s, { op: 'scene_answer', project: 'demo', proposal: sp2, answer: 'accept' }), sp2);
+  const sp9 = proposeScene(s, lane, 'demo', { action: 'rename', scene: quiet, name: 'Hush now', reason: 'softer' }).id;
+  const begun = s.ownerBegin([{ op: 'scene_answer', project: 'demo', proposal: sp9, answer: 'accept' }]);
+  change(s, { action: 'add', name: 'Hush now' });
+  assert.match(once(() => s.ownerFinish({ challenge: begun.challenge, events: begun.events }), sp9), /named hush-now already|is named .*already/);
+  owner(s, { op: 'scene_answer', project: 'demo', proposal: sp9, answer: 'decline' });
+  owner(s, { op: 'scene_answer', project: 'demo', proposal: sp2, answer: 'decline' });
+  assert.equal(s.getSceneProposal(sp2).status, 'declined');
+  assert.deepEqual(read(OWNER_READER).proposals, []);
+  assert.throws(() => owner(s, { op: 'scene_answer', project: 'demo', proposal: sp2, answer: 'accept' }), refusal(new RegExp(`${sp2} was declined already`), 409));
+  // A rename asked for on a name the owner has changed since is refused, not written over it.
+  const sp4 = proposeScene(s, lane, 'demo', { action: 'rename', scene: gamma, name: 'Late light', reason: 'warmer' }).id;
+  change(s, { action: 'rename', scene: gamma, name: 'Dusk' });
+  assert.throws(() => owner(s, { op: 'scene_answer', project: 'demo', proposal: sp4, answer: 'accept' }), refusal(new RegExp(`the film changed since ${sp4} was proposed`), 409));
+  assert.equal(s.sceneRow('demo', gamma).name, 'Dusk');
+  owner(s, { op: 'scene_answer', project: 'demo', proposal: sp4, answer: 'decline' });
+  // A proposal that would be refused as the owner's change is refused as it is proposed.
+  assert.throws(() => proposeScene(s, lane, 'demo', { action: 'remove', scene: gamma, reason: 'too long' }), refusal(/plays 7 s: merge it with a scene beside it instead/, 409));
+  assert.throws(() => proposeScene(s, lane, 'demo', { action: 'remove', scene: quiet }), refusal(/add reason: why this change/));
+  assert.throws(() => proposeScene(s, lane, 'demo', ['x']), refusal(/a scene change is an object/));
+  for (const [input, re, status] of [
+    [{ proposal: 'p1', answer: 'accept' }, /proposal is a scene proposal's id/],
+    [{ proposal: 'sp999999', answer: 'accept' }, /no scene proposal sp999999 in project demo/, 404],
+    [{ proposal: sp1, answer: 'maybe' }, /answer is "accept" or "decline"/],
+    [{ proposal: sp1, answer: 'accept', text: 7 }, /text is your words on the answer/],
+  ]) assert.throws(() => owner(s, { op: 'scene_answer', project: 'demo', ...input }), refusal(re, status), JSON.stringify(input));
+  // An agent's change it may not see the name of reads as withheld; the views rebuild alike.
+  const sp3 = proposeScene(s, lane, 'demo', { action: 'rename', scene: quiet, name: 'Grandma waits', class: 'P', reason: 'it is her scene' }).id;
+  const theirs = read({ ...mine, seen: (_p, c) => c !== 'P' }).proposals.find((p) => p.id === sp3);
+  assert.deepEqual([theirs.name, theirs.reasons, theirs.withheld], [undefined, undefined, 'class P: shared with agents only when the owner turns on share.private for this project']);
+  const snap = s.snapshot();
+  s.rebuild();
+  assert.deepEqual(s.snapshot(), snap);
   s.close();
 });

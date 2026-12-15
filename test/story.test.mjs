@@ -660,6 +660,32 @@ test('the owner changes the scenes through begin and finish: a split shows as tw
   assert.match(bad.json.line, new RegExp(`${first.id} was ended by a split change`));
 });
 
+test('an agent proposes a scene change with propose; the owner accepts it with scene_answer', async () => {
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const second = all(ok(await story()).film).find((x) => x.id === sid('preview, second'));
+  const live = await watch();
+  const res = ok(await tool(d, sound, 'propose', { project: 'film', scenes: [{ action: 'split', scene: second.id, at_s: 0.5, names: ['Wind', 'Water'], reason: 'the sound turns here' }] }));
+  const [sp] = res.records.scenes;
+  // Its reason waits on the board too: the activity log, a lane's calls and the stream.
+  const frame = await live.next((c) => c.tool === 'propose' && JSON.stringify(c.args).includes('Water'));
+  live.close();
+  assert.equal(frame.args.scenes[0].reason, HIDDEN);
+  assert.ok(!(await log()).includes('the sound turns here'), 'the activity log');
+  assert.ok(!JSON.stringify(ok(await boardGet(d, '/api/board/lanes/lane-sound'))).includes('the sound turns here'), 'the lane\'s calls');
+  assert.match(res.line, /Proposed 1 scene change in film/);
+  const theirs = ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://story/film')}`, { headers: bearer(sound) })).proposals.find((p) => p.id === sp);
+  assert.deepEqual([theirs.action, theirs.scene, theirs.names, theirs.reasons], ['split', second.id, ['Wind', 'Water'], { reason: 'the sound turns here' }]);
+  const others = ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://story/film')}`, { headers: bearer(cut) })).proposals.find((p) => p.id === sp);
+  assert.deepEqual(others.reasons, { withheld: HIDDEN });
+  const bad = await tool(d, sound, 'propose', { project: 'film', scenes: [{ action: 'split', scene: second.id, at_s: 9, reason: 'x' }] });
+  assert.equal(bad.status, 422);
+  assert.deepEqual([bad.json.problems[0].field, bad.json.line], ['scenes[0].at_s', `Refused: at_s is inside ${second.id}: more than 0 and less than 1 s, on a frame.`]);
+  const e = ok(await ownerPost(d, 'scene_answer', { project: 'film', proposal: sp, answer: 'accept' })).id;
+  assert.ok((await log()).includes('the sound turns here'), 'shown once the owner answers');
+  const parent = all(ok(await story()).film).find((x) => x.id === second.parent);
+  assert.deepEqual(parent.children.slice(-2).map((x) => [x.id, x.name, x.duration_s]), [[`sc${e}`, 'Wind', 0.5], [`sc${e}-2`, 'Water', 0.5]]);
+});
+
 test('once a passkey is enrolled, a pick is signed with it; the session alone is refused', async () => {
   const auth = softAuthenticator();
   const post = (p, body) => request(`http://127.0.0.1:${d.port}${p}`, { method: 'POST', body, headers: board(d) });

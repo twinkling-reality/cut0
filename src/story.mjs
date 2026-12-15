@@ -6,6 +6,9 @@
 //   scene    its id, key and name, its place in the tree and in the film, what it plays, its cut,
 //            its preview, its choices, its notes, and the scenes inside it
 //   choice   a live decision on the scene and its options; the versions of the scene that no
+//            decision's option shows ("versions:<scene>"); the order of the scenes inside it while
+//            an agent proposes another ("order:<scene>", answered with scene_answer); a run's two
+//   proposal an agent's change to the scenes, waiting for the owner (scene-plan.mjs)
 //   option   who made it (a lane's role and mark, or the owner when it is one range of the owner's
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
@@ -34,12 +37,14 @@ import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from '
 import { CELLS, LABEL, WAITING_LINE } from './previews.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { round6, rangeUri } from './records.mjs';
-import { FILM } from './scenes.mjs';
+import { FILM, PROPOSAL_ID } from './scenes.mjs';
 import { filmOf, splitAt } from './scene-tree.mjs';
+import { fieldsOf } from './scene-plan.mjs';
 import { seconds } from './time.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
+const ORDER = 'order:';
 // What an option's reasons are while they wait.
 const WAITING = Object.freeze({ withheld: HIDDEN });
 // The owner reads everything; an agent's reader says which records and media it may see.
@@ -231,6 +236,27 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   for (const b of branches) if (!claimed.has(b.id)) loose.set(b.scene, [...(loose.get(b.scene) ?? []), b]);
   for (const [id, list] of loose) add(id, versionsChoice(id, list));
 
+  // Agents' scene changes that wait for the owner; their reasons wait as an option's do. An agent's
+  // other order for a scene's scenes is also an option of the scene's order choice.
+  const waitingProposals = store.listSceneProposals(project, { status: 'open' });
+  const proposalShown = (p) => mine(p.author) || revealed.proposal(p);
+  const proposalOut = (p) => (!reader.seen(project, p.class) ? { id: p.id, action: p.action, by: byOf(p.author), time: p.time, status: p.status, ...PRIVATE } : {
+    id: p.id, action: p.action, by: byOf(p.author), time: p.time, status: p.status, ...fieldsOf(p), reasons: proposalShown(p) ? { reason: p.reason } : WAITING,
+  });
+  const orders = new Map();
+  for (const p of waitingProposals) if (p.action === 'order' && film.nodes.has(p.scene)) orders.set(p.scene, [...(orders.get(p.scene) ?? []), p]);
+  for (const [id, list] of orders) {
+    const n = film.nodes.get(id);
+    const length = secs(n.length);
+    add(id, {
+      id: `${ORDER}${id}`, kind: 'order', question: null, context: null, status: 'open', ruling: null, compare: null,
+      options: [
+        { id: 'current', label: 'Current order', by: { owner: true }, order: n.children.map((c) => c.id), duration_s: length, steps: [], preview: null, reasons: null, status: 'open' },
+        ...list.map((p) => ({ id: p.id, label: 'Proposed order', by: byOf(p.author), order: p.children, duration_s: length, steps: [], preview: null, reasons: proposalShown(p) ? { reason: p.reason } : WAITING, status: 'open' })),
+      ],
+    });
+  }
+
   const notesOf = new Map();
   for (const p of standing.filter((x) => x.kind === 'note')) {
     const at = p.scene ?? FILM;
@@ -287,9 +313,12 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const rest = whole ? [...unplaced, ...runChoices()] : [];
   const all = [...walk(tree).map((x) => x.choice), ...rest];
   const waiting = all.filter((c) => c.status === 'open' && c.options?.length >= 2).length;
+  const inTree = new Set(walk(tree).map((x) => x.scene.id));
+  const proposals = waitingProposals.filter((p) => whole || [p.scene, p.parent, ...(p.scenes ?? [])].some((x) => inTree.has(x))).map(proposalOut);
   return {
-    project, ...(whole ? {} : { scene: top.id }), film: tree, earlier, unplaced: rest,
-    line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick.`,
+    project, ...(whole ? {} : { scene: top.id }), film: tree, proposals, earlier, unplaced: rest,
+    line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
+      + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };
 }
 
@@ -312,6 +341,9 @@ export function createStory({ store, previews, runner = null }) {
     if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, or "versions:<scene>".' });
     if (choice.startsWith(RUN)) {
       throw new Refusal({ field: 'choice', fix: `a run's versions are picked with the run: {"op": "run_pick", "run": "${choice.slice(RUN.length)}", "version": "<export id>"}, which ends the run.` });
+    }
+    if (choice.startsWith(ORDER)) {
+      throw new Refusal({ field: 'choice', fix: `an order is picked by answering its proposal: {"op": "scene_answer", "project": "${project}", "proposal": "<sp id>", "answer": "accept"}.` });
     }
     const now = () => choiceIn(project, choice).choice;
     const { choice: c, scene } = choiceIn(project, choice);
@@ -348,7 +380,13 @@ export function createStory({ store, previews, runner = null }) {
   // The session alone writes it (SESSION_KINDS).
   function revealDraft(input, request) {
     const { project, choice } = input ?? {};
-    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, "versions:<scene>" or "run:<run>".' });
+    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, "versions:<scene>", "order:<scene>", "run:<run>", or a scene proposal ("sp12").' });
+    // A scene proposal waiting for an answer: its reason.
+    if (PROPOSAL_ID.test(choice)) {
+      const p = store.getSceneProposal(choice);
+      if (!p || p.project !== project) throw new Refusal({ field: 'choice', fix: `no scene proposal ${choice} in project ${project}.` }, 404);
+      return { kind: 'reveal', project, ref: null, about: null, class: 'D', payload: { choice, options: [], request: requestMeta(request) } };
+    }
     const { choice: c } = choiceIn(project, choice, { runner });
     const branches = c.kind === 'decision' ? c.options.map((o) => o.branch).filter(Boolean) : [];
     return { kind: 'reveal', project, ref: null, about: null, class: 'D', payload: { choice, options: c.options.map((o) => o.id), ...(branches.length ? { branches } : {}), request: requestMeta(request) } };

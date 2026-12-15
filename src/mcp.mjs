@@ -103,7 +103,10 @@ export const TOOLS = [
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
       + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
-      + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}. Only the owner records precedents, lifts them and overrides rules.',
+      + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}; '
+      + 'scenes {action, ..., reason} (a change to the film\'s scenes, as cut0://story shows them: split {scene, at_s, names}, divide {scene, at_s: [...], names}, merge {scenes, name}, boundary {scenes: [a, b], at_s}, '
+      + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after}, rename {scene, name}, remove {scene}; it changes nothing until the owner accepts it). '
+      + 'Only the owner records precedents, lifts them and overrides rules.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,6 +126,7 @@ export const TOOLS = [
         lifts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         conflicts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         references: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        scenes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         claims: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {

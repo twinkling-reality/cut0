@@ -13,6 +13,9 @@
 //                   order, nest, unnest, remove). Its payload carries the patch the change makes,
 //                   worked out when it was asked for (scene-plan.mjs), so the views rebuild from
 //                   the log alone. A scene a change ends stays, with where its material went.
+//                   It names the proposal it accepts or declines, when it answers one.
+//   scene_proposal  an agent's change, sp<event>, with its reason; it changes nothing until the
+//                   owner accepts it
 //
 // A decision, branch or precedent names its scene. One that names a scene no live scene has (by
 // id, or by its name's key) makes it: an empty scene under the film, after the others, read inside
@@ -29,7 +32,8 @@ export const SCENE_ID = /^(?:film|sc\d{1,12}(?:-\d{1,3})?)$/;
 // whether the caller may read class P names in it. Outside an agent's call, every name is found.
 const nameReader = new AsyncLocalStorage();
 export const SCENE_ACTIONS = ['add', 'rename', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
-export const SCENE_KINDS = Object.freeze({ owner: ['scene'] });
+export const PROPOSAL_ID = /^sp\d{1,12}$/;
+export const SCENE_KINDS = Object.freeze({ owner: ['scene'], agent: ['scene_proposal'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
@@ -40,8 +44,11 @@ CREATE INDEX IF NOT EXISTS scenes_parent ON scenes (project, parent, status);
 CREATE INDEX IF NOT EXISTS scenes_key ON scenes (project, name_key, status);
 CREATE TABLE IF NOT EXISTS scene_changes (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL, action TEXT NOT NULL,
   class TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scene_proposals (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
+  action TEXT NOT NULL, status TEXT NOT NULL, answer INTEGER, class TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS scene_proposals_project ON scene_proposals (project, status, event);
 `;
-export const SCENE_TABLES = ['scenes', 'scene_changes'];
+export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals'];
 
 // whole name, in any script: letters, digits and the marks of a script are kept, the accents of the
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
@@ -142,8 +149,15 @@ function applyChange(db, ev, p) {
 }
 
 export function applyScenes(db, ev, p) {
+  if (ev.kind === 'scene_proposal') {
+    db.prepare("INSERT INTO scene_proposals (id, event, time, project, author, action, status, answer, class, data) VALUES (?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)")
+      .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.action, ev.class, JSON.stringify(p));
+    return true;
+  }
   if (ev.kind !== 'scene') return false;
-  applyChange(db, ev, p);
+  if (!p.declines) applyChange(db, ev, p);
+  if (p.accepts) db.prepare("UPDATE scene_proposals SET status = 'accepted', answer = ? WHERE id = ?").run(ev.id, p.accepts);
+  if (p.declines) db.prepare("UPDATE scene_proposals SET status = 'declined', answer = ? WHERE id = ?").run(ev.id, p.declines);
   return true;
 }
 
@@ -160,7 +174,12 @@ const sceneOut = (r) => r && {
   class: r.class, status: r.status, cut: json(r.cut), made: r.made, ended: json(r.ended), carried: json(r.carried, []), from: json(r.came_from, []),
 };
 
-export function sceneStore({ db }) {
+const proposalOut = (r) => r && {
+  ...json(r.data), id: r.id, project: r.project, event: r.event, time: r.time, author: r.author, action: r.action, status: r.status, answer: r.answer, class: r.class,
+};
+
+// The store's side: the scenes read back, and an agent's proposals.
+export function sceneStore({ db, tx, append }) {
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   // The live scenes inside a scene, and it.
@@ -216,6 +235,13 @@ export function sceneStore({ db }) {
       if (hits.length > 1) throw new Refusal({ field, fix: `${hits.length} scenes are named ${key}: name one by its id (${hits.map((h) => h.id).join(', ')}).` }, 409);
       return hits.length ? { id: hits[0].id } : { name: cleanName(v) };
     },
+    // An agent's change, worked out by scene-plan.mjs: { action, fields, patch, class } and its reason.
+    addSceneProposal(env, project, plan, reason) {
+      const { ref } = tx(() => append({ ...env, project, ref: (id) => `sp${id}`, class: plan.class }, 'scene_proposal', { action: plan.action, ...plan.fields, patch: plan.patch, reason }));
+      return proposalOut(get('SELECT * FROM scene_proposals WHERE id = ?', ref));
+    },
+    listSceneProposals: (project, { status } = {}) => all(`SELECT * FROM scene_proposals WHERE project = ? ${status ? 'AND status = ?' : ''} ORDER BY event`, ...(status ? [project, status] : [project])).map(proposalOut),
+    getSceneProposal: (id) => proposalOut(get('SELECT * FROM scene_proposals WHERE id = ?', id)),
     sceneChanges: (project) => all('SELECT * FROM scene_changes WHERE project = ? ORDER BY event', project).map((r) => ({ ...r, data: json(r.data) })),
   };
 }

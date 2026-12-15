@@ -20,16 +20,26 @@
 //   {"op": "scene", "project", "action": "unnest", "scene"}
 //   {"op": "scene", "project", "action": "remove", "scene"}
 //
+// An agent proposes the same changes, each with its reason (the scenes list of propose): a
+// proposal changes nothing until the owner answers it (owner op scene_answer). An accepted one is
+// the owner's own scene event naming it, worked out again on the film as it is then, and refused
+// with what changed since when it no longer makes the same change.
+//
+//   {"op": "scene_answer", "project", "proposal": "sp12", "answer": "accept" | "decline", "text"?}
+//
 // A scene is named by its id or its key; at_s is seconds into what the scene plays (into both
 // scenes, for boundary), a number or exact ("1001/30000"), moved to the nearest frame of the
 // material there.
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
 import { readTime, round6 } from './records.mjs';
-import { FILM, MAX_DEPTH, NAME_MAX, SCENE_ACTIONS, sceneKey, cleanName } from './scenes.mjs';
+import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
 
 export const MAX_SCENES = 200;
+export const REASON_MAX = 2000;
+// The fields a change is asked for with, as a proposal keeps them.
+const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class'];
 const secs = (q) => round6(q.toNumber());
 const cutOf = (segs) => {
   const pieces = piecesOf(segs);
@@ -74,6 +84,7 @@ export function planScene(store, project, input) {
     const key = sceneKey(name);
     if (!key) return `${field} has no letters or digits to name a scene by.`;
     if (key === FILM || key === 'whole-film') return `"${name}" names the film itself: give the scene another name.`;
+    if (SCENE_ID.test(key)) return `"${name}" reads as a scene's id: give the scene a name with words, so it is found by its name.`;
     return null;
   }
   function nameOf(field, v, cls) {
@@ -146,10 +157,11 @@ export function planScene(store, project, input) {
       }
       const cls = classOf(input.class, 'D');
       const name = nameOf('name', input.name, cls);
+      const after = at === 0 ? 'start' : ids[at - 1];
       ids.splice(at, 0, 'new:1');
       patch.create.push({ n: 1, parent: parent.id, position: at, name, class: cls, cut: null, made: 'empty', from: [] });
       patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'));
-      Object.assign(fields, { parent: parent.id, name });
+      Object.assign(fields, { parent: parent.id, after, name, class: cls });
       break;
     }
     case 'rename': {
@@ -158,8 +170,9 @@ export function planScene(store, project, input) {
       const cls = classOf(input.class, sameClass(n));
       const name = nameOf('name', input.name, cls);
       if (name === n.row.name && cls === n.row.class) fail('name', `${n.id} is named that already.`, 409);
-      patch.set.push({ id: n.id, name, class: cls });
-      Object.assign(fields, { scene: n.id, name });
+      // The name it had is in the patch: a change asked for on an older name no longer fits.
+      patch.set.push({ id: n.id, name, class: cls, was: n.row.name });
+      Object.assign(fields, { scene: n.id, name, class: cls });
       break;
     }
     case 'split': {
@@ -218,7 +231,7 @@ export function planScene(store, project, input) {
       patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'));
       if (!leaves) patch.move.push(...placed('new:1', group.flatMap((n) => n.children.map((c) => c.id))));
       patch.end.push(...group.map((n) => ({ id: n.id, into: ['new:1'] })));
-      Object.assign(fields, { scenes: group.map((n) => n.id), name });
+      Object.assign(fields, { scenes: group.map((n) => n.id), name, class: cls });
       break;
     }
     case 'boundary': {
@@ -257,7 +270,7 @@ export function planScene(store, project, input) {
       ids.splice(i, group.length, 'new:1');
       patch.create.push({ n: 1, parent: parent.id, position: i, name, class: cls, cut: null, made: 'nest', from: [] });
       patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'), ...placed('new:1', group.map((n) => n.id)));
-      Object.assign(fields, { scenes: group.map((n) => n.id), name });
+      Object.assign(fields, { scenes: group.map((n) => n.id), name, class: cls });
       break;
     }
     case 'unnest': {
@@ -299,22 +312,93 @@ export function planScene(store, project, input) {
   return { action, fields, patch, class: named.some((x) => x.cls === 'P') ? 'P' : 'D' };
 }
 
+// An agent's change: worked out as the owner's would be, and kept with its reason as a proposal.
+export function proposeScene(store, env, project, item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) fail('scene', 'a scene change is an object: {"action", ..., "reason"}, as the owner op scene takes it.');
+  const { reason, project: _p, ...rest } = item;
+  if (!isStr(reason) || !reason.trim() || reason.length > REASON_MAX) fail('reason', `add reason: why this change, in up to ${REASON_MAX} characters.`);
+  return store.addSceneProposal(env, project, planScene(store, project, rest), reason.trim());
+}
+export const fieldsOf = (p) => Object.fromEntries(FIELDS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
+
+// A sentence without its closing full stop, to be said inside another.
+const unstop = (s) => s.replace(/\.+$/, '');
+
+// Registers the owner ops scene and scene_answer.
 export function createScenePlans({ store }) {
+  // A change is written alone in its batch, and as it was worked out when asked for. The work is
+  // done again, inside the write, only when the log moved since: nothing long runs there otherwise.
+  const checked = (project, signed, plan, changed) => {
+    const at = store.head().hash;
+    return (earlier) => {
+      if (earlier.some((e) => e.kind === 'scene' && e.project === project)) {
+        throw new Refusal({ field: 'ops', fix: 'send one scene change at a time: each is worked out on the film as the one before it left it.' }, 409);
+      }
+      if (store.head().hash === at) return;
+      // Worked out again: a change the film moved past is refused as changed, with why it no longer fits.
+      let again;
+      try { again = plan(); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        // A refusal that says already how the film changed goes as it is; another is said after it.
+        if (e.status === 409 && e.problems[0]?.field === 'proposal') throw e;
+        const [p] = changed().problems;
+        throw new Refusal({ field: p.field, fix: `${p.fix.replace(/: ask for it again\.$/, '')}: ${unstop(e.problems[0]?.fix ?? e.message)}. Ask for it again.` }, 409);
+      }
+      if (JSON.stringify(again.patch) !== signed) throw changed();
+    };
+  };
   function sceneDraft(input, request) {
     const { project, ...rest } = input ?? {};
     const plan = () => planScene(store, project, rest);
     const p = plan();
-    const signed = JSON.stringify(p.patch);
     return {
       kind: 'scene', project, ref: null, about: null, class: p.class,
       payload: { action: p.action, ...p.fields, patch: p.patch, request: requestMeta(request) },
-      check(earlier) {
-        if (earlier.some((e) => e.kind === 'scene' && e.project === project)) {
-          throw new Refusal({ field: 'ops', fix: 'send one scene change at a time: each is worked out on the film as the one before it left it.' }, 409);
-        }
-        if (JSON.stringify(plan().patch) !== signed) throw new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409);
-      },
+      check: checked(project, JSON.stringify(p.patch), plan, () => new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409)),
     };
   }
   store.ownerOp('scene', sceneDraft);
+
+  function answerDraft(input, request) {
+    const { project, proposal, answer, text } = input ?? {};
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    if (!isStr(proposal) || !PROPOSAL_ID.test(proposal)) fail('proposal', `proposal is a scene proposal's id ("sp12"): read the story (/api/board/story?project=${project}) for the ones that wait.`);
+    const p = store.getSceneProposal(proposal);
+    if (!p || p.project !== project) fail('proposal', `no scene proposal ${proposal} in project ${project}.`, 404);
+    if (answer !== 'accept' && answer !== 'decline') fail('answer', 'answer is "accept" or "decline".');
+    if (text !== undefined && text !== null && (!isStr(text) || text.length > REASON_MAX)) fail('text', `text is your words on the answer, up to ${REASON_MAX} characters.`);
+    const open = () => {
+      const now = store.getSceneProposal(proposal);
+      if (now.status !== 'open') throw new Refusal({ field: 'proposal', fix: `${proposal} was ${now.status} already.` }, 409);
+    };
+    open();
+    const words = isStr(text) && text.trim() ? { text: text.trim() } : {};
+    const meta = { request: requestMeta(request) };
+    if (answer === 'decline') {
+      return { kind: 'scene', project, ref: null, about: null, class: 'D', payload: { action: p.action, declines: proposal, ...words, ...meta }, check: () => open() };
+    }
+    // What changed since it was proposed, when it no longer makes the change it made then.
+    const changed = (why = null) => {
+      const since = store.sceneChanges(project).filter((c) => c.event > p.event).map((c) => c.action);
+      const what = since.length ? `${since.length} scene change${since.length === 1 ? '' : 's'} since (${since.join(', ')})` : 'what it changes moved since';
+      return new Refusal({ field: 'proposal', fix: `the film changed since ${proposal} was proposed: ${what}${why ? `; ${unstop(why)}` : ''}. Decline it, or ask ${p.author} for another.` }, 409);
+    };
+    const plan = () => {
+      try { return planScene(store, project, { action: p.action, ...fieldsOf(p) }); } catch (e) {
+        if (e instanceof Refusal) throw changed(e.problems.map((x) => x.fix).join(' '));
+        throw e;
+      }
+    };
+    const signed = JSON.stringify(p.patch);
+    const now = plan();
+    if (JSON.stringify(now.patch) !== signed) throw changed();
+    const again = checked(project, signed, plan, () => changed());
+    return {
+      kind: 'scene', project, ref: null, about: null, class: now.class,
+      payload: { action: p.action, ...fieldsOf(p), patch: p.patch, accepts: proposal, ...words, ...meta },
+      check: (earlier) => { open(); again(earlier); },
+    };
+  }
+  store.ownerOp('scene_answer', answerDraft);
 }
