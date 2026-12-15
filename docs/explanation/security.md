@@ -142,3 +142,40 @@ rebinding. A write from a page on another origin is refused. cut0's own code mak
 outbound request: the board import, which reads only from loopback addresses. An agent sends what
 the door gives it to its model's provider; an Ask or Agent run does the same, as any agent lane
 does. See [Runs](../reference/runs.md#what-leaves-the-mac).
+
+## Where a run's model calls go
+
+What leaves the Mac in a run is the same on both routes: the request with paths and file names
+withheld, cut0's instructions, and what the door returns (measurements, ids and class D records).
+The route only changes who receives it.
+
+- **Anthropic** (the default): the agent sends it to Anthropic's API with the account the CLI is
+  signed in to.
+- **Fireworks** (`run.route` `"fireworks"`): the agent sends it to Fireworks with the Fireworks key
+  as a header, and only Fireworks-hosted models serve it. What it carries of Anthropic's
+  credentials is in
+  [Credentials on the Fireworks route](../reference/runs.md#credentials-on-the-fireworks-route).
+
+The data rule does not change with the route: the door's filter is the same and class N never
+leaves. On the Fireworks route class P never leaves either: the run's token reads class D alone,
+whatever any project shares and whatever the owner changes while the run goes. The settings add a
+second guard: a project cannot have the Fireworks route and `share.speech` or `share.private` on
+together.
+
+A plan made on the default route may quote class P, so a run planned there is never made on
+Fireworks; it is planned again on the route instead.
+
+The Fireworks key is best kept in a file in the key folder that only its owner can read. It can
+also come from the daemon's environment, which the daemon removes it from once read, but the
+process listing of the same user shows the daemon's starting environment for as long as it runs.
+cut0 blanks the key in what the agent writes, in every column of the activity log (before any
+column cuts a text short) and in log lines, refuses any call that carries it, and refuses the
+owner's own text that carries it, since the event log cannot be edited. An encoded form of the key
+is not recognised, which is why the key goes only into the agent's environment, never to the
+model. Any program of the same user can read a running agent's
+environment.
+
+Claude Code's managed settings apply on both routes. On the Fireworks route a run is refused when
+they would send its calls elsewhere, supply a credential the route rules out, or move where the CLI
+looks for a login; a proxy they set
+is used as on the default route, and the run's record says a proxy is in use.

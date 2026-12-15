@@ -52,3 +52,12 @@ Settings are per project, written with the `setting` op.
 | `share.speech` | `true`, `false` | Transcript lines (class P) reach agents. Off by default. |
 | `share.private` | `true`, `false` | Private story records and other class P text reach agents. Off by default. |
 | `run.provider` | `"anthropic"`, `"any"` | Whether a run may send model calls to a provider other than Anthropic. `"any"` by default. |
+| `run.route` | `"anthropic"`, `"fireworks"` | Where a run sends its model calls: Anthropic, or Fireworks (Nexus Auto). `"anthropic"` by default. See [Runs](runs.md#route). |
+
+`run.route` `"fireworks"` and `share.speech` or `share.private` `true` are never on together for a
+project: the second one set is refused (409, field `value`) with a fix naming the setting to turn
+off, also when both are in one begin.
+
+While cut0 has a Fireworks key, any owner action whose text carries it is refused (422, field
+`text`) before anything is written, the same whatever part of the text held it: the event log
+cannot be edited, so the key never reaches it.

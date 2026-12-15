@@ -23,7 +23,9 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
 - the log key, for the HMAC-SHA256 chain of the event log;
 - the log head: the newest event's id and hash;
 - the owner's session secret, made new at each start;
-- the board link, with its one-time code.
+- the board link, with its one-time code;
+- the Fireworks key, `fireworks.key`, when the owner puts one there; cut0 only reads it, and
+  uses it only when it is a regular file of the daemon's user that no one else can read (mode 600).
 
 Any program that can read the key folder can act as the owner until a passkey is enrolled. See
 [The owner, agents and privacy](../explanation/security.md#what-this-does-not-cover).

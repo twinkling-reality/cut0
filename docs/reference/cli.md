@@ -42,6 +42,11 @@ Starts the daemon.
 | `--agent <program>` | The program that runs Ask and Agent requests, `claude` by default. |
 | `--agent-model <name>` | The model it runs with. |
 
+The key for runs of projects whose `run.route` is `"fireworks"` is best kept in the file
+`fireworks.key` in the key folder, mode 600. `CUT0_FIREWORKS_KEY` in the daemon's environment wins
+over the file; the daemon removes it from its environment once read, but the process listing shows
+it for as long as the daemon runs ([Runs](runs.md#route)).
+
 `zsh scripts/dev.zsh start | stop | status` starts, stops or checks a daemon on port 4756 (or
 `CUT0_PORT`) with data in `../cut0-data` (or `CUT0_DATA`) and its log in `daemon.log` there.
 Extra arguments to `start` go to `cut0 serve`.
