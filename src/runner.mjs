@@ -23,7 +23,6 @@
 // one with "team" when it starts. A run started with a role joins as that role (roles.mjs), with
 // its title as the title of its work and its team's first title as the team's goal. The lane has
 // a token minted for each phase alone: short-lived, scoped to the phase (Ask and plan: read;
-// make: read, propose, export), revoked when the phase ends. The agent is the installed Claude Code CLI in headless mode (claude -p, stream-json out),
 // with an MCP config that names only cut0's door and that token, no built-in tools and an
 // allowlist of cut0's tools. The request goes in on stdin, never on the command line. The child
 //
@@ -46,6 +45,7 @@ import { redactText, SECRET } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { HIDDEN, answerHidden, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
+import { ASK_AFTER } from './rulings.mjs';
 
 export const MODES = { ask: 'Ask', agent: 'Agent' };
 // What each phase may do. Ask and plan only look; make proposes and exports.
@@ -61,6 +61,9 @@ const PREFIX = 'mcp__cut0__';
 // Any other tool in the agent's list ends the run before it starts work.
 const QUIET_TOOLS = new Set(['ListMcpResourcesTool', 'ReadMcpResourceTool', 'ToolSearch', 'StructuredOutput']);
 export const RUN_BUDGET = { posts_per_hour: 0, claims_per_hour: 500, calls_per_minute: 120 };
+// The most versions one run makes unless the owner sets run.versions_max: the board shows up to
+// four versions of a scene side by side.
+export const DEFAULT_VERSIONS_MAX = 4;
 // Time limits in seconds: ask, plan, agent (the make phase), the guide of a run's version, and how
 // soon the owner's read makes again a guide that was not made.
 export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900, guide: GUIDE_MS / 1000, again: 60 };
@@ -103,6 +106,7 @@ export const SYSTEM = {
     'First call brief for the project, with the part if the request names one, and follow the owner\'s standing precedents. Never widen a no.',
     'Before each tool call, say in one short sentence what you will look up and why.',
     `Your last message is the plan alone, in at most ${PLAN_LINES} lines of at most 25 words each, in Final Cut Pro's own words: what will move, which clips (by asset id and time), and by how much.`,
+    'End the plan with a line "Versions: <n>": how many versions you will export, 1 unless the owner\'s call is between techniques. cut0 lets the run export that many and no more.',
     'If you need the owner\'s answer before you can plan, your last message is that one question instead.',
     'If the change needs the owner\'s call between two techniques, say so, naming both (for example "J-cut or hard cut"). If cut0 does not hold what the change needs, say so in one line.',
     'If the plan goes against one of the owner\'s standing noes, name it by id: cut0 refuses a version that breaks a standing no.',
@@ -114,6 +118,7 @@ export const SYSTEM = {
     'You never see footage, frames or file paths: only measurements, records and ids. Follow the owner\'s standing precedents. Never widen a no.',
     'Before each tool call, say in one short sentence what you will do and why.',
     'Propose what you conclude as claims with evidence. Then call export_fcpxml once with the ranges of the new version in order, named for what changed.',
+    'Export no more versions than the plan the owner agreed to says: cut0 refuses any more. To try an export without making it, call export_fcpxml with dry_run true.',
     'If the plan leaves the owner a call between two techniques, export two versions instead, each named by its technique alone (for example "J-cut" and "hard cut").',
     'Your last message: line 1 is what you did in Final Cut Pro\'s own words, naming the control and the value (for example "Slip on clip 3, 4 frames later"). Then a line "Why: " with the reason.',
     'With two versions, instead of the "Why: " line: "A: <name of the first version>", "B: <name of the second>", "Why A: <reason>", "Why B: <reason>".',
@@ -126,11 +131,12 @@ export const SYSTEM = {
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
 // The prompt on stdin: the mode and phase, the project, the range if one was given, the owner's
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, allowed = [] }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [] }) {
   const ph = phaseOf(mode, phase);
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`, ...(range ? [`Range: ${range}`] : []), 'Request:', text,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
+    ...(ph === 'make' && Number.isInteger(exports) ? ['', `Versions this run may export: ${exports}.`] : []),
     ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
   ].join('\n');
 }
@@ -237,10 +243,28 @@ export function parseReply(text) {
   return out;
 }
 
+const VERSIONS_LINE = /^versions?\s*:\s*([^\s.,;]+)[.,;]?$/i;
+const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+export function versionsOf(text) {
+  const found = [];
+  let fenced = false;
+  let lines = 0;
+  for (const raw of String(text ?? '').split('\n')) {
+    if (lines > PLAN_LINES) break;
+    if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; lines += 1; continue; }
+    const l = clean(raw);
+    if (!l) continue;
+    const m = !fenced && !/^\s/.test(raw) && !/^>/.test(raw) ? VERSIONS_LINE.exec(l) : null;
+    if (!m) { if (!VERSIONS_LINE.test(l)) lines += 1; continue; }
+    const w = m[1].toLowerCase();
+    found.push(/^\d{1,3}$/.test(w) ? Number(w) : NUMBER_WORDS.indexOf(w) + 1);
+  }
+  return found.length && found[0] >= 1 && found.every((n) => n === found[0]) ? found[0] : 1;
+}
+
 // The plan from the agent's last message: its first lines, at most PLAN_LINES, each cut at a word
-// past PLAN_LINE_MAX characters and marked so. The whole message is kept beside them.
 export function planOf(text) {
-  return String(text ?? '').split('\n').map(clean).filter(Boolean).slice(0, PLAN_LINES)
+  return String(text ?? '').split('\n').map(clean).filter((l) => l && !VERSIONS_LINE.test(l)).slice(0, PLAN_LINES)
     .map((l) => (l.length > PLAN_LINE_MAX ? `${cap(l, PLAN_LINE_MAX - 4)} ...` : l));
 }
 
@@ -527,6 +551,7 @@ export function createRunner({
     });
     // The door's row and this one are one call seen from both sides.
     if (row && line) { try { store.activity.link?.(row.id, run.lastId); } catch (e) { log(`runner: link: ${e.message}`); } }
+    if (own === 'export_fcpxml' && run.phase === 'make' && door.rulings.tally(run.id).noes >= ASK_AFTER) kill(run, 'asks');
   }
 
   function onUse(run, s) {
@@ -624,6 +649,7 @@ export function createRunner({
     let status = null;
     let reason = null;
     if (['stopped', 'timeout', 'interrupted'].includes(run.ending)) status = run.ending;
+    else if (run.ending === 'asks') { status = 'incomplete'; reason = 'standing-noes'; }
     else if (['tools', 'mcp', 'provider'].includes(run.ending)) { status = 'failed'; reason = run.ending; }
     else if (run.spawnError) { status = 'failed'; reason = 'spawn'; }
     else if (turn) { status = 'failed'; reason = 'turn'; }
@@ -635,7 +661,7 @@ export function createRunner({
       const plan = planOf(text);
       if (plan.length) {
         const rulings = door.rulings.inPlan(run.project, text);
-        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models }, { cls: 'P', ms: phaseMs, model: run.agentModel });
+        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, versions: versionsOf(text), estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models }, { cls: 'P', ms: phaseMs, model: run.agentModel });
         log(`run ${run.id} planned: ${line}`);
         live.delete(run.id);
         run.resolve({ run: run.id, status: 'planned', line });
@@ -671,14 +697,26 @@ export function createRunner({
       else if (run.phase === 'plan') status = 'incomplete';
       else status = options.length === 2 ? 'choose' : exports.length ? 'done' : 'incomplete';
     }
+    const tally = run.phase === 'make' ? door.rulings.tally(run.id) : null;
+    const counted = status === 'done' && tally?.versions > 0 ? { written: exports.length, allowed: run.exports ?? exports.length, refused: tally.versions } : null;
+    if (counted) { status = 'incomplete'; reason = 'versions'; }
+    const asked = reason === 'standing-noes' ? { rulings: tally?.rulings ?? [], refused: tally?.noes ?? 0 } : null;
     const stderr = status === 'failed' && reason !== 'turn' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
     const t = touched(run.id);
     const version = status === 'choose' ? null : exports.at(-1) ?? null;
     const steps = q.steps.get(run.id).n;
-    if (status === 'done' && version) run.guiding = Date.now();
-    const guide = status === 'done' && version ? await guideOf(run, version, exports) : {};
+    const guided = !!version && ['done', 'incomplete'].includes(status);
+    if (guided) run.guiding = Date.now();
+    let guide = {};
+    if (guided && status === 'done') guide = await guideOf(run, version, exports);
+    else if (guided) {
+      const each = [];
+      for (const x of exports) each.push({ version: x, ...(await guideOf(run, x, exports)) });
+      const last = each.at(-1);
+      guide = { ...(last.guide ? { guide: last.guide } : {}), ...(each.some((g) => g.guides_not_made) ? { guides_not_made: each.filter((g) => g.guides_not_made).length } : {}), ...(each.length > 1 ? { guides: each } : {}) };
+    }
     const line = note(run, 'run_end', {
-      run: run.id, project: run.project, mode: run.mode, phase: run.phase, status, ...(reason ? { reason } : {}),
+      run: run.id, project: run.project, mode: run.mode, phase: run.phase, status, ...(reason ? { reason } : {}), ...counted, ...asked,
       version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
       exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
@@ -800,8 +838,9 @@ export function createRunner({
   function launch(r, phase) {
     const limitS = limitOf(phase);
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
+    const budget = { ...RUN_BUDGET, project: r.project, ...(phase === 'make' && Number.isInteger(r.exports) ? { exports: r.exports } : {}) };
     const minted = store.mintToken(DAEMON, {
-      lane: r.id, scopes: PHASES[phase].scopes, budget: RUN_BUDGET, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
+      lane: r.id, scopes: PHASES[phase].scopes, budget, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
       ...(r.provider?.route === 'fireworks' ? { classes: ['D'] } : {}),
     });
     const dir = path.join(runsDir, r.id);
@@ -825,6 +864,7 @@ export function createRunner({
     const done = new Promise((res) => { resolve = res; });
     const run = {
       id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
+      exports: Number.isInteger(r.exports) ? r.exports : null,
       seq: 0, client: null, agentModel: null, models: [], since: q.maxId.get().id ?? 0,
       pending: [], uses: new Map(), matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
@@ -946,9 +986,14 @@ export function createRunner({
       if (!isStr(input.plan) || input.plan.length > PLAN_MAX) throw new Refusal({ field: 'plan', fix: `plan is the plan in your own words, up to ${PLAN_MAX} characters, or leave it out to agree to the agent's.` });
       plan = door.scrub(input.plan.trim());
     }
+    const ceiling = store.settingsOf(start.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
+    const versions = input.versions;
+    if (versions !== undefined && !(Number.isInteger(versions) && versions >= 1 && versions <= ceiling)) {
+      throw new Refusal({ field: 'versions', fix: `versions is how many versions this run may export: a whole number from 1 to ${ceiling} (the project's run.versions_max), or leave it out for the plan's ${s.plan.versions ?? 1}.` });
+    }
     busy();
     madeWherePlanned(id, start, providerFor(start.project));
-    return { kind: 'run_decision', project: start.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), request: requestMeta(request) } };
+    return { kind: 'run_decision', project: start.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), ...(versions !== undefined ? { versions } : {}), request: requestMeta(request) } };
   }
   function pickDraft(input, request) {
     const id = input?.run;
@@ -995,15 +1040,19 @@ export function createRunner({
     let changed = false;
     if (typeof p.plan === 'string') { changed = p.plan !== plan; plan = p.plan; }
     busy();
+    const versions = Number.isInteger(p.versions) ? p.versions : s.plan.versions ?? 1;
+    const ceiling = store.settingsOf(start.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
+    const exports = Math.min(versions, ceiling);
     const a = argsOf(start);
     const r = {
       id, mode: 'agent', project: start.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, provider: providerFor(start.project),
+      role: a.agent?.role ?? null, provider: providerFor(start.project), exports,
     };
     madeWherePlanned(id, start, r.provider);
     const { run, args, shown } = launch(r, 'make');
     note(run, 'run_go', {
-      run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), provider: r.provider, flags: shown, expires: run.expires,
+      run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), versions, versions_by: Number.isInteger(p.versions) ? 'owner' : 'plan', versions_max: ceiling, exports,
+      provider: r.provider, flags: shown, expires: run.expires,
     }, { cls: 'P' });
     // A plan the owner changed is the work's new title.
     if (changed) join(r, id, r.team, titleOf(plan));
@@ -1189,11 +1238,19 @@ export function createRunner({
     const aa = ans ? argsOf(ans) : null;
     const s = stateOf(lane);
     const version = sum.version ? store.getExport(sum.version) : null;
+    const go = q.newest.get(lane, 'run_go');
+    const goArgs = go ? argsOf(go) : null;
+    const endRow = ['versions', 'standing-noes'].includes(s.end?.reason) ? q.newest.get(lane, 'run_end') : null;
+    const said = endRow ? lineOf({ ...endRow, args: json(endRow.args), result: json(endRow.result) }) : null;
     return {
       ...sum,
-      plan: pa ? { lines: pa.plan, estimate: pa.estimate, rulings: planRulings(start.project, lane, pa.rulings ?? []), rulings_more: pa.rulings_more ?? 0 } : null,
+      plan: pa ? {
+        lines: pa.plan, versions: goArgs?.versions ?? pa.versions ?? 1, ...(goArgs ? { versions_by: goArgs.versions_by ?? 'plan' } : {}), estimate: pa.estimate,
+        rulings: planRulings(start.project, lane, pa.rulings ?? []), rulings_more: pa.rulings_more ?? 0,
+      } : null,
       reply: aa ? {
-        line: aa.reply?.line ?? null, why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
+        ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
+        why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
         ...(version ? { version: { id: version.id, name: version.name } } : {}),
         ...(s.end?.options ? { options: s.end.options.map((o) => ({ ...o, ...(s.pick?.version === o.version ? { picked: true, why: s.pick.why ?? null } : {}) })) } : {}),
       } : null,

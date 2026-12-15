@@ -356,29 +356,32 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
 // agent may see it, with its line, or null.
 export function roleViews({ store, seen, precedent }) {
   const shown = (x) => !!x && seen(x.project, x.class);
-  const knownOf = (roster) => roster.agents.filter(shown).map((r) => ({
+  // bound: a run's project. Its token sees what a role did in that work alone (bound.mjs): the
+  // roster's recent titles, and its own role's earlier works, pushed precedents and changed records.
+  const within = (bound) => (x) => !bound || x?.project === bound;
+  const knownOf = (roster, bound = null) => roster.agents.filter(shown).map((r) => ({
     role: r.role, name: r.name, mark: r.mark, ...(r.also.some(shown) ? { also: r.also.filter(shown).map((a) => a.name) } : {}),
-    works: r.works, recent: [...new Set(r.recent.filter(shown).map((w) => w.title))].slice(0, 3), last_seen: r.last_seen,
+    works: r.works, recent: [...new Set(r.recent.filter(shown).filter(within(bound)).map((w) => w.title))].slice(0, 3), last_seen: r.last_seen,
   }));
-  function history(key, { lane = null, limit = 50 } = {}) {
+  function history(key, { lane = null, limit = 50, bound = null } = {}) {
     const h = store.roleHistory(key, { limit });
     if (!h || !shown(h)) return null;
     return {
       role: h.role, name: h.name, mark: h.mark, ...(h.merged_into ? { merged_into: h.merged_into } : {}),
-      works: h.works.filter(shown).map((w) => ({
+      works: h.works.filter(shown).filter(within(bound)).map((w) => ({
         time: w.time, lane: w.lane, ...(lane && w.lane === lane ? { you: true } : {}), source: w.source, title: w.title, team: w.team, ...(w.project ? { project: w.project } : {}),
       })),
-      pushed: h.pushed.map((p) => ({ ...p, view: precedent(p.precedent) })).filter((p) => p.view).map((p) => ({ id: p.precedent, uri: `cut0://precedent/${p.precedent}`, line: p.view.line, times: p.times })),
-      touched: h.touched.map((x) => x.record),
+      pushed: h.pushed.filter(within(bound)).map((p) => ({ ...p, view: precedent(p.precedent) })).filter((p) => p.view).map((p) => ({ id: p.precedent, uri: `cut0://precedent/${p.precedent}`, line: p.view.line, times: p.times })),
+      touched: h.touched.filter(within(bound)).map((x) => x.record),
     };
   }
   return {
     // The brief's part: the known roles with their recent titles, and the caller's own role with
     // what it did before (its earlier works, the precedents pushed to it, the records it changed).
-    brief(lane) {
-      const known = knownOf(store.roleRoster()).slice(0, 30);
+    brief(lane, bound = null) {
+      const known = knownOf(store.roleRoster(), bound).slice(0, 30);
       const mine = store.roleOfLane(lane);
-      const h = mine ? history(mine.role, { lane, limit: 20 }) : null;
+      const h = mine ? history(mine.role, { lane, limit: 20, bound }) : null;
       const you = mine && h ? {
         role: mine.role, name: mine.name, mark: mine.mark,
         before: [...new Set(h.works.filter((w) => !w.you && w.title).map((w) => w.title))].slice(0, 5),
@@ -394,8 +397,8 @@ export function roleViews({ store, seen, precedent }) {
         },
       };
     },
-    read(uri) {
-      if (uri === 'cut0://roles') return { uri, roles: knownOf(store.roleRoster()) };
+    read(uri, bound = null) {
+      if (uri === 'cut0://roles') return { uri, roles: knownOf(store.roleRoster(), bound) };
       const m = /^cut0:\/\/role\/([^/?#]{1,400})$/.exec(uri ?? '');
       if (!m) return null;
       let name;

@@ -22,6 +22,9 @@ const RANGE_IN_TEXT = /cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?
 const secs = (t) => (t === null || t === undefined ? null : readTime(t)?.toNumber() ?? null);
 // The most noes a plan lists; the rest are counted.
 export const PLAN_RULINGS_MAX = 20;
+// After this many exports of a run refused for the owner's standing noes, dry runs included, the run
+// ends and asks the owner.
+export const ASK_AFTER = 3;
 
 // What an export plays, from its clips as laid down ({ rate, frames or duration, clips: [{ asset,
 // in, offset, frames }] }, as layout and buildFcpxml give them), frame by frame of the sequence: { rate, frames,
@@ -259,5 +262,20 @@ export function createRulings({ store, checks }) {
     return { list: found.slice(0, PLAN_RULINGS_MAX), more: Math.max(0, found.length - PLAN_RULINGS_MAX) };
   }
 
-  return { noes, broken, allowed, allowedFor, reaching, inPlan };
+  // Exports of a lane refused while the daemon runs (a run lives no longer than the daemon): for the
+  // version count, and for standing noes, with the noes, dry runs included.
+  const tallies = new Map();
+  const tally = (lane) => tallies.get(lane) ?? { versions: 0, noes: 0, rulings: [] };
+  function refused(lane, kind, rulings = []) {
+    const t = { ...tally(lane) };
+    t[kind] += 1;
+    t.rulings = [...new Set([...t.rulings, ...rulings])];
+    tallies.set(lane, t);
+    return t;
+  }
+
+  // The exports a lane made, oldest first, each with its clips as laid down (indexed by author).
+  const madeBy = (lane) => all('SELECT id, project, name, data FROM exports WHERE author = ? ORDER BY event', lane).map((r) => ({ id: r.id, project: r.project, name: r.name, info: json(r.data) }));
+
+  return { noes, broken, allowed, allowedFor, reaching, inPlan, tally, refused, madeBy };
 }

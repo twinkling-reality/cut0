@@ -45,8 +45,8 @@ async function planned(body) {
   assert.equal(v.status, 'planned', JSON.stringify(v.steps.map((x) => x.line)));
   return { run, v };
 }
-async function agreed(run, plan) {
-  const r = await owner('run/go', { run, ...(plan === undefined ? {} : { plan }) });
+async function agreed(run, plan, extra = {}) {
+  const r = await owner('run/go', { run, ...(plan === undefined ? {} : { plan }), ...extra });
   assert.equal(r.status, 202, r.text);
   return ended(run);
 }
@@ -234,7 +234,7 @@ test('an Agent run plans first, waits for the owner, and ends in a new timeline 
   const w = witness('agent');
   assert.equal(w.flags[w.flags.indexOf('--allowedTools') + 1], 'mcp__cut0__find,mcp__cut0__read,mcp__cut0__brief,mcp__cut0__propose,mcp__cut0__export_fcpxml');
   assert.match(w.prompt, /\nPhase: make\n/);
-  assert.ok(w.prompt.endsWith(`Plan the owner agreed to:\n${p.plan.lines.join('\n')}`), w.prompt);
+  assert.ok(w.prompt.endsWith(`Plan the owner agreed to:\n${p.plan.lines.join('\n')}\n\nVersions this run may export: 1.`), w.prompt);
   assert.deepEqual(d.store.tokens().filter((t) => t.lane === run).map((t) => [t.scopes.join(','), t.revoked]), [['read', true], ['read,propose,export', true]]);
   assert.equal((await owner('run/go', { run })).status, 409, 'a plan is agreed to once');
 });
@@ -250,10 +250,10 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
   const { run } = await planned({ mode: 'agent', project: 'demo', text: `Cut into the second half sooner. ${marker}` });
   const waits = () => d.runner.waiting().filter((x) => x.run === run).map((x) => x.needs);
   assert.deepEqual(waits(), ['plan']);
-  // The owner changes the plan in their own words: the title follows.
-  const v = await agreed(run, 'Cut clip 1 at 1 s, both ways.');
+  // The owner changes the plan in their own words, and sets two versions: the title follows.
+  const v = await agreed(run, 'Cut clip 1 at 1 s, both ways.', { versions: 2 });
   assert.deepEqual(waits(), ['pick']);
-  assert.ok(witness('choose').prompt.endsWith('Plan the owner agreed to:\nCut clip 1 at 1 s, both ways.'));
+  assert.ok(witness('choose').prompt.endsWith('Plan the owner agreed to:\nCut clip 1 at 1 s, both ways.\n\nVersions this run may export: 2.'));
   assert.equal(v.title, 'Cut clip 1 at 1 s, both ways');
   assert.equal(v.team.name, 'Cut into the second half sooner', 'the team keeps the name of its request');
   assert.ok(v.steps.some((s) => s.line === 'The owner changed the plan and started the change'));

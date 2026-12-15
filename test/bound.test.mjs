@@ -1,0 +1,106 @@
+// What a run's token, bound to one project, may get from each way in: one table (src/bound.mjs) of
+// every tool, HTTP route, MCP method and kind of cut0:// address, read in one place. These tests keep
+// the table whole against the code, and check the ways a role's history and the daemon's status
+// could carry another work.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { TOOL_SCOPES } from '../src/door.mjs';
+import { TEMPLATES, FIXED } from '../src/mcp.mjs';
+import { DAEMON } from '../src/store.mjs';
+import { tmpDir, makeMedia, startTestDaemon, ownerPost, tool, request, waitFor, ROOT } from './helpers.mjs';
+
+const src = (f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8');
+let d;
+let dir;
+let n = 0;
+
+before(async () => {
+  dir = tmpDir('bound');
+  await makeMedia(path.join(dir, 'footage'), ['clip30.mp4']);
+  d = await startTestDaemon('bound', { dataDir: path.join(dir, 'data') });
+});
+after(async () => { await d?.stop(); });
+
+test('every tool, HTTP route, MCP method and kind of address is in the table of what a run\'s token gets', async () => {
+  const { BOUND } = await import('../src/bound.mjs');
+  for (const t of new Set([...Object.keys(TOOL_SCOPES), ...Object.keys(d.door.tools)])) assert.ok(BOUND.tools[t], `tool ${t} is not in BOUND.tools`);
+  // Every kind of address the door, the story records and the roles read, and MCP lists.
+  const kinds = new Set();
+  for (const f of ['door.mjs', 'door-graph.mjs', 'roles.mjs', 'mcp.mjs']) {
+    for (const m of src(f).matchAll(/cut0:(?:\\\/\\\/|\/\/)([a-z]+)/g)) kinds.add(m[1]);
+  }
+  for (const r of [...TEMPLATES.map((x) => x.uriTemplate), ...FIXED.map((x) => x.uri)]) kinds.add(r === 'cut0://md/glossary' ? 'glossary' : /^cut0:\/\/([a-z]+)/.exec(r)[1]);
+  for (const k of kinds) assert.ok(BOUND.resources[k], `the address kind ${k} is not in BOUND.resources`);
+  // Every route the daemon answers: a path it names, or a path it takes the start of.
+  const paths = Object.keys(BOUND.routes).map((k) => k.split(' ')[1]);
+  const covered = (p) => paths.includes(p) || paths.some((x) => x.endsWith('*') && p.startsWith(x.slice(0, -1)) && x !== '/*');
+  const daemon = src('daemon.mjs');
+  for (const m of daemon.matchAll(/\bp (?:===|\.startsWith\() ?'(\/[^']*)'/g)) {
+    if (m[1] === '/api/') continue;
+    assert.ok(covered(m[1]), `the route ${m[1]} is not in BOUND.routes`);
+  }
+  assert.ok(/\/\^\\\/api\\\/tools\\\/\(\[a-z_\]\+\)\$\//.test(daemon) && BOUND.routes['POST /api/tools/<tool>'], 'the tool route');
+  // Every MCP method it serves.
+  for (const m of src('mcp.mjs').matchAll(/(?:case |method === )'([a-z/]+)'/g)) assert.ok(BOUND.mcp[m[1]], `the MCP method ${m[1]} is not in BOUND.mcp`);
+});
+
+function runToken(project, role) {
+  n += 1;
+  const lane = `run-${800000 + n}`;
+  const t = d.store.mintToken(DAEMON, { lane, scopes: ['read', 'propose', 'export'], budget: { calls_per_minute: 6000, exports: 3, project }, note: 'a test of a run token' }).token;
+  d.store.joinRole({ role, lane, source: 'run', title: `the ${project} cut`, project });
+  return t;
+}
+async function work(id) {
+  const t = await tool(d, d.leadToken, 'ingest', { project: id, folder: path.join(dir, 'footage') });
+  assert.equal(t.status, 200, t.text);
+  await waitFor(() => d.store.listAssets(id).length === 1);
+  return d.store.listAssets(id)[0].id;
+}
+
+test('a run\'s brief carries its role\'s history in its own work alone: no precedents, records or titles of another', async () => {
+  const clip = await work('other2');
+  await work('mine2');
+  const words = 'zebra pace stays slow';
+  const r = await ownerPost(d, 'precedent', { project: 'other2', kind: 'rejection', scope: 'rule', topics: ['pace'], text: `No, as a standing rule: ${words}.` });
+  assert.equal(r.status, 201, r.text);
+  const there = runToken('other2', 'sound editor');
+  assert.equal((await tool(d, there, 'find', { topics: ['pace'] })).status, 200);
+  const p = await tool(d, there, 'propose', { project: 'other2', claims: [{ subject: { asset: clip, in: 0, out: 1 }, predicate: 'mood', value: 'zebra calm' }] });
+  assert.equal(p.status, 201, p.text);
+  const x = await tool(d, there, 'export_fcpxml', { project: 'other2', name: 'zebra', ranges: [{ asset: clip, in: 0, out: 2 }] });
+  assert.equal(x.status, 201, x.text);
+  // The same role in its own work sees what it did there.
+  const again = await tool(d, runToken('other2', 'sound editor'), 'brief', {});
+  assert.ok(again.json.roles.you.pushed.length > 0 && again.json.roles.you.touched.length > 0, `in its own work: ${JSON.stringify(again.json.roles)}`);
+  // In another work, none of it.
+  const here = await tool(d, runToken('mine2', 'sound editor'), 'brief', {});
+  assert.equal(here.status, 200, here.text);
+  const you = here.json.roles.you;
+  assert.deepEqual([you.pushed, you.touched, you.before], [[], [], []], JSON.stringify(you));
+  for (const marker of ['zebra', r.json.ref, x.json.id, p.json.ids[0], 'the other2 cut']) assert.ok(!JSON.stringify(here.json.roles).includes(marker), `${marker} in ${JSON.stringify(here.json.roles)}`);
+  const roles = await tool(d, runToken('mine2', 'sound editor'), 'read', { uri: 'cut0://roles' });
+  assert.ok(!roles.text.includes('the other2 cut'), roles.text);
+  // The lead, bound to no project, sees the role whole.
+  const lead = await tool(d, d.leadToken, 'read', { uri: 'cut0://roles' });
+  assert.ok(lead.text.includes('the other2 cut'), lead.text);
+});
+
+test('the daemon\'s status lists a run\'s own project alone; the routes and tools that are not its are refused', async () => {
+  await work('st1');
+  await work('st2');
+  const tok = runToken('st1', 'colourist');
+  const auth = { authorization: `Bearer ${tok}` };
+  const s = await request(`${d.api}/api/status`, { headers: auth });
+  assert.equal(s.status, 200, s.text);
+  assert.deepEqual(s.json.projects, ['st1']);
+  const lead = await request(`${d.api}/api/status`, { headers: { authorization: `Bearer ${d.leadToken}` } });
+  assert.ok(lead.json.projects.includes('st2'));
+  for (const [method, p] of [['POST', '/api/backup'], ['POST', '/api/tokens'], ['GET', '/api/import/fcp/watch']]) {
+    const x = await request(`${d.api}${p}`, { method, headers: auth, ...(method === 'POST' ? { body: {} } : {}) });
+    assert.equal(x.status, 403, `${method} ${p}: ${x.text}`);
+  }
+  assert.equal((await tool(d, tok, 'relay', { text: 'the owner said so' })).status, 403);
+});

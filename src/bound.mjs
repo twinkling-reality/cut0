@@ -1,0 +1,105 @@
+//   own      records of its project alone; another project's record and an id that does not exist
+//            get the same answer (404, the same words, the same lookups)
+//   lane     its lane's own records (a run's lane works in its project alone)
+//   reach    the owner's defaults that reach its project: its identity, its outlet, and level records
+//            placed where they reach it; any other is answered as one that does not exist
+//   shared   a list or text that holds no work's records
+//   session  the owner's board alone (its session, or a signed link for one item): no token is taken
+//   tool, uri, mcp  as the tool, address or method it carries says
+import { Refusal } from './refusal.mjs';
+import { placementOf, reaches } from './levels.mjs';
+
+export const BOUND = Object.freeze({
+  tools: {
+    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', propose: 'own', export_fcpxml: 'own', ingest: 'own',
+    board_inbox: 'lane', lane_resume: 'lane', lane_checkpoint: 'lane', board_post: 'own',
+    read: 'uri', relay: 'refused',
+  },
+  resources: {
+    projects: 'own', project: 'own', asset: 'own', range: 'own', observation: 'own', claim: 'own', post: 'own', run: 'own',
+    export: 'own', decision: 'own', precedent: 'own', branch: 'own', step: 'own', guide: 'own', checks: 'own', levels: 'own',
+    story: 'own', precedents: 'own', md: 'own',
+    identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
+    fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
+    concept: 'shared', concepts: 'shared', vocabulary: 'shared', skills: 'shared', skill: 'shared', glossary: 'shared',
+    // The roster: names and counts, each role's recent titles of this work alone.
+    roles: 'shared',
+    // A role's history spans works.
+    role: 'refused',
+  },
+  routes: {
+    'POST /api/tools/<tool>': 'tool', 'GET /api/read': 'uri', 'POST /mcp': 'mcp', 'GET /api/status': 'own',
+    'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
+    'GET /api/import/fcp/watch': 'refused', 'POST /api/import/fcp/watch': 'refused', 'POST /api/backup': 'refused',
+    'POST /api/session': 'session', 'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
+    'GET /media/*': 'session',
+    // The board's own page and script: no records.
+    'GET /': 'shared', 'GET /index.html': 'shared', 'GET /board.js': 'shared', 'GET /*': 'shared',
+  },
+  mcp: {
+    initialize: 'shared', 'server/discover': 'shared', ping: 'shared', 'tools/list': 'shared', 'resources/templates/list': 'shared',
+    'tools/call': 'tool', 'resources/read': 'uri', 'resources/list': 'own',
+  },
+});
+
+// The kind of a cut0:// address: its first segment, "glossary" for the glossary.
+export function kindOf(uri) {
+  if (uri === 'cut0://md/glossary') return 'glossary';
+  return /^cut0:\/\/([a-z]+)(?:\/|$)/.exec(uri ?? '')?.[1] ?? null;
+}
+// An HTTP route as the table names it.
+export const routeOf = (method, p) => `${method} ${/^\/api\/tools\/[a-z_]+$/.test(p) ? '/api/tools/<tool>' : p}`;
+
+const RECORD_TABLES = { claim: 'claims', observation: 'observations', post: 'posts', run: 'runs', export: 'exports', decision: 'decisions', precedent: 'precedents', branch: 'branches', step: 'steps', guide: 'guides' };
+const LEVEL_RECORD = /^(fact|override|arc|series|setup|payoff|reference|lift|conflict)$/;
+
+export function boundGate(store) {
+  const db = store.db;
+  const get = (sql, ...a) => db.prepare(sql).get(...a);
+  const refused = (field, what) => new Refusal({ field, fix: `a run's token works in its project alone, and ${what} is not open to it.` }, 403);
+  // Whether an address of an own or reach kind is of the bound project, or reaches it. Another
+  // project's and one that does not exist are both false, by the same lookups.
+  function within(kind, uri, bound) {
+    let m;
+    if (['project', 'checks', 'levels', 'story', 'precedents'].includes(kind)) return /^cut0:\/\/[a-z]+\/([^/]+)/.exec(uri)?.[1] === bound;
+    if (kind === 'md') return /^cut0:\/\/md\/([^/]+)\/[a-z]+$/.exec(uri)?.[1] === bound;
+    if (kind === 'asset' || kind === 'range') return !!(m = /^cut0:\/\/(?:asset|range)\/(a[0-9a-f]{16})(?:\/|$)/.exec(uri)) && store.assetPaths(m[1], bound).length > 0;
+    if (RECORD_TABLES[kind]) return !!(m = /^cut0:\/\/[a-z]+\/([a-z]+\d+)$/.exec(uri)) && get(`SELECT project FROM ${RECORD_TABLES[kind]} WHERE id = ?`, m[1])?.project === bound;
+    const at = placementOf(db, bound) ?? {};
+    if (kind === 'identity' || kind === 'bible') return /^cut0:\/\/[a-z]+\/([a-z0-9-]{1,64})$/.exec(uri)?.[1] === at.identity && !!at.identity;
+    if (kind === 'outlet') return /^cut0:\/\/outlet\/([a-z0-9-]{1,64})$/.exec(uri)?.[1] === at.outlet && !!at.outlet;
+    if (LEVEL_RECORD.test(kind)) {
+      const row = (m = /^cut0:\/\/[a-z]+\/([a-z]\d+)$/.exec(uri)) ? get('SELECT project, identity, outlet, level FROM level_records WHERE id = ?', m[1]) : null;
+      return !!row && (row.project === bound || reaches(db, bound, { ...row, level: row.level ?? (row.project ? 'work' : row.outlet ? 'outlet' : row.identity ? 'identity' : 'person') }));
+    }
+    return false;
+  }
+  return {
+    tool(name, bound) {
+      if (!bound) return;
+      const how = BOUND.tools[name];
+      if (!how || how === 'refused') throw refused('tool', `the tool ${name}`);
+    },
+    // An address: refused (403) when the table says so; another project's record, or one that does
+    // not reach it, answered as one that does not exist (404). Lists (projects, identities, roles) are
+    // filtered where they are made.
+    uri(uri, bound) {
+      if (!bound) return;
+      const kind = kindOf(uri);
+      const how = kind ? BOUND.resources[kind] : null;
+      if (how === 'refused') throw refused('uri', uri);
+      const list = ['projects', 'identities'].includes(kind) && uri === `cut0://${kind}`;
+      if (!how || (!list && ['own', 'reach'].includes(how) && !within(kind, uri, bound))) {
+        throw new Refusal({ field: 'uri', fix: `no ${uri} in project ${bound}.` }, 404);
+      }
+    },
+    route(method, p, bound) {
+      if (!bound) return;
+      const how = BOUND.routes[routeOf(method, p)];
+      if (!how || !['tool', 'uri', 'mcp', 'own'].includes(how)) throw refused('token', `${method} ${p}`);
+    },
+    mcp(method, bound) {
+      return !bound || !!BOUND.mcp[method];
+    },
+  };
+}

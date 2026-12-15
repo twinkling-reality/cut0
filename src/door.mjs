@@ -25,7 +25,9 @@ import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
-import { createRulings } from './rulings.mjs';
+import { createRulings, ASK_AFTER } from './rulings.mjs';
+import { placementOf } from './levels.mjs';
+import { boundGate } from './bound.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -93,12 +95,50 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor }) {
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor, exportStep = () => {} }) {
   const exportDir = path.join(dataDir, 'exports');
+  // An export's file while it is written and recorded: hidden beside where it goes.
+  const partOf = (file) => path.join(path.dirname(file), `.${path.basename(file)}.part`);
+  // At start: a hidden file of an export whose record was made goes in place; one with no record is
+  // removed. exportStep is for tests: called at each step of an export's write.
+  function sweepExports() {
+    if (!fs.existsSync(exportDir)) return;
+    const recorded = store.db.prepare('SELECT 1 FROM exports WHERE file = ?');
+    for (const p of fs.readdirSync(exportDir)) {
+      const dir = path.join(exportDir, p);
+      if (!fs.statSync(dir).isDirectory()) continue;
+      for (const f of fs.readdirSync(dir)) {
+        const m = /^\.(.+)\.part$/.exec(f);
+        if (!m) continue;
+        const file = path.join(dir, m[1]);
+        if (recorded.get(file)) fs.renameSync(path.join(dir, f), file);
+        else fs.rmSync(path.join(dir, f), { force: true });
+      }
+    }
+  }
+  sweepExports();
   const calls = new Map();
   const graph = createGraphDoor({ store, notes, guard: (x) => guard(x), previews });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
+  // The project a run's token is bound to, or null for a token of no run.
+  const boundOf = (ctx) => (typeof ctx?.budget?.project === 'string' ? ctx.budget.project : null);
+  const gate = boundGate(store);
+  const BOUND_DEFAULT = ['find', 'brief', 'frame_lookup', 'preview'];
+  // One turn at a time per lane, in the order asked (export_fcpxml, from call).
+  const turns = new Map();
+  async function inTurn(lane, fn) {
+    const prev = turns.get(lane) ?? null;
+    let release;
+    const mine = new Promise((r) => { release = r; });
+    const tail = (prev ?? Promise.resolve()).then(() => mine);
+    turns.set(lane, tail);
+    if (prev) await prev;
+    try { return await fn(); } finally {
+      release();
+      if (turns.get(lane) === tail) turns.delete(lane);
+    }
+  }
 
   // ---------- who is calling ----------
 
@@ -351,12 +391,12 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
     brief(ctx, a = {}) {
       need(ctx, 'read');
-      return { ...graph.brief(a), ...graph.roles(ctx.lane) };
+      return { ...graph.brief(a), ...graph.roles(ctx.lane, boundOf(ctx)) };
     },
 
     read(ctx, a = {}) {
       need(ctx, 'read');
-      return readUri(a.uri);
+      return readUri(a.uri, boundOf(ctx));
     },
 
     propose(ctx, a = {}) {
@@ -541,6 +581,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       store.needProject(a.project);
       if (!isStr(a.name) || !/^[\w .-]{1,80}$/.test(a.name)) throw new Refusal({ field: 'name', fix: 'name is a short file name: letters, digits, spaces, dots and dashes, e.g. "rough cut 1".' });
       if (!Array.isArray(a.ranges) || !a.ranges.length) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
+      if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new Refusal({ field: 'dry_run', fix: 'dry_run is true to check the export and write nothing, or left out.' });
       checkShape({ title: a.title, event: a.event, labels: a.labels }, 'export');
       const getAsset = (id) => (store.inProject(a.project, id) ? store.getAsset(id) : null);
       const clips = a.ranges.map((r, i) => {
@@ -569,21 +610,51 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         if (!asset || !src) throw new Refusal({ field, fix: `asset ${about.asset} is not in project ${a.project}.` }, 404);
         return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], held: store.holdOf(asset.id, src) };
       });
+      const most = ctx.budget?.exports;
+      if (Number.isInteger(most)) {
+        const mine = rulings.madeBy(ctx.lane);
+        if (mine.length >= most) {
+          rulings.refused(ctx.lane, 'versions');
+          throw new Refusal({ field: 'budget', code: 'versions-made', fix: `${ctx.lane} has made ${mine.length} of the ${most} version${most === 1 ? '' : 's'} the plan the owner agreed to allows. Do not export again: end with your done line. The owner starts a new run for more.` }, 409);
+        }
+      }
       const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
       const ranges = clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() }));
       const against = rulings.broken(a.project, info, ctx.lane);
       if (against.length) {
+        const t = rulings.refused(ctx.lane, 'noes', against.map((x) => x.ruling));
+        const run = Number.isInteger(ctx.budget?.exports);
+        const then = !run ? '' : t.noes >= ASK_AFTER ? ` This run has had ${t.noes} exports refused for the owner's standing noes: it ends here and asks the owner.`
+          : ` After ${ASK_AFTER} exports refused for the owner's standing noes, dry runs included, the run ends and asks the owner.`;
         throw new Refusal(against.map((x) => ({
           field: x.field, code: 'standing-no', ruling: x.ruling,
-          fix: `${x.ruling}: the owner said no to this change, and that no stands. Leave the change out of this version, or end without exporting and say that the owner must allow ${x.ruling} for this run.`,
+          fix: `${x.ruling}: the owner said no to this change, and that no stands. Leave the change out of this version, or end without exporting and say that the owner must allow ${x.ruling} for this run.${then}`,
         })), 409);
+      }
+      if (a.dry_run === true) {
+        const checked = checks.run(a.project, ranges, { whole: true });
+        return {
+          dry_run: true, written: false, name: a.name, format: 'FCPXML 1.14', rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings,
+          ...(checked.checks ? { checks: checked } : {}),
+          line: `Checked "${a.name}": ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. Nothing was written, and a dry run is not an export.${checks.line(checked)}`,
+        };
       }
       const dir = path.join(exportDir, a.project);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const file = path.join(dir, `${a.name.replace(/\s+/g, '-')}-${Date.now()}.fcpxml`);
-      await fsp.writeFile(file, text, { mode: 0o600 });
+      const part = partOf(file);
       const sha = crypto.createHash('sha256').update(text).digest('hex');
-      const ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format: 'FCPXML 1.14' } });
+      let ev;
+      try {
+        await fsp.writeFile(part, text, { mode: 0o600 });
+        exportStep('written');
+        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format: 'FCPXML 1.14' } });
+      } catch (e) {
+        await fsp.rm(part, { force: true });
+        throw e;
+      }
+      exportStep('recorded');
+      await fsp.rename(part, file);
       const checked = checks.run(a.project, ranges, { whole: true });
       return {
         id: ev.ref, name: a.name, format: 'FCPXML 1.14', rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
@@ -634,10 +705,12 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
   // ---------- read ----------
 
-  function readUri(uri) {
+  function readUri(uri, bound = null) {
     if (typeof uri !== 'string' || !uri.startsWith('cut0://')) throw new Refusal({ field: 'uri', fix: 'uri is a cut0:// address, e.g. "cut0://projects", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", "cut0://claim/<id>".' });
+    gate.uri(uri, bound);
     let m;
-    if (uri === 'cut0://projects') return { uri, projects: store.listProjects().map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
+    if (uri === 'cut0://projects') return { uri, projects: store.listProjects().filter((p) => !bound || p.id === bound).map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
+    if (bound && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => x.id === placementOf(store.db, bound)?.identity) };
     if ((m = /^cut0:\/\/project\/([^/]+)$/.exec(uri))) {
       const p = store.needProject(m[1]) && store.getProject(m[1]);
       // A job's ref is an asset id, a post id or, for a scan, the folder: only ids go out.
@@ -653,7 +726,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if ((m = /^cut0:\/\/asset\/([^/]+)$/.exec(uri))) {
       const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
-      const project = store.assetPaths(a.id)[0]?.project;
+      const project = bound ?? store.assetPaths(a.id)[0]?.project;
       const hold = heldOf(a.id);
       const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
@@ -668,7 +741,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if ((m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(uri))) {
       const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
-      const project = store.assetPaths(a.id)[0]?.project;
+      const project = bound ?? store.assetPaths(a.id)[0]?.project;
       const s = parseSubject({ asset: a.id, in: m[2], out: m[3] }, { project, getAsset: () => a }, 'uri');
       const lo = seconds(s.about.in).toNumber();
       const hi = seconds(s.about.out).toNumber();
@@ -738,7 +811,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const { file, ...rest } = x;
       return { uri, export: rest };
     }
-    const story = graph.read(uri);
+    const story = graph.read(uri, bound);
     if (story) return story;
     throw new Refusal({ field: 'uri', fix: `${uri} is not a cut0 address this door knows. Try "cut0://projects".` }, 404);
   }
@@ -747,18 +820,25 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     tools,
     // Run one tool for a caller. Results pass the output filter; refusals have file paths blanked.
     call(name, ctx, args) {
+      const bound = boundOf(ctx);
+      if (bound && BOUND_DEFAULT.includes(name) && (args === undefined || (args && typeof args === 'object' && !Array.isArray(args) && args.project === undefined))) args = { ...(args ?? {}), project: bound };
       return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : args, async () => {
         if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
+        gate.tool(name, boundOf(ctx));
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
         if (store.activity.carries?.(JSON.stringify(args ?? {}))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+        if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
         try {
-          return guard(await tools[name](ctx, args ?? {}));
+          const run = () => tools[name](ctx, args ?? {});
+          return guard(await (name === 'export_fcpxml' ? inTurn(ctx?.lane ?? '', run) : run()));
         } catch (e) {
           throw redact(e);
         }
       });
     },
-    read: (ctx, uri) => track(ctx, 'read', { uri }, () => { need(ctx, 'read'); try { return guard(readUri(uri)); } catch (e) { throw redact(e); } }),
+    boundOf,
+    gate,
+    read: (ctx, uri) => track(ctx, 'read', { uri }, () => { need(ctx, 'read'); try { return guard(readUri(uri, boundOf(ctx))); } catch (e) { throw redact(e); } }),
     // A call that is not a door tool (an import, a backup), added to the activity log the same way.
     track,
     toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t])),

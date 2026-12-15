@@ -199,12 +199,14 @@ export const TOOLS = [
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
     description: 'Write ranges, in order, as one FCPXML 1.14 sequence. ranges: claim ids, observation ids (e.g. moments), range addresses or {"asset", "in", "out"}. '
       + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board. '
-      + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out.',
+      + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out. '
+      + 'A run exports as many versions as the plan the owner agreed to, no more.',
     inputSchema: {
       type: 'object',
       properties: {
         project: { type: 'string' }, name: { type: 'string' }, title: { type: 'string' }, ranges: { type: 'array', minItems: 1, items: {} },
         labels: { type: 'array', items: { type: 'string' } }, rate: { type: 'string', description: 'e.g. "30000/1001" or "25"' },
+        dry_run: { type: 'boolean', description: 'true: check everything and write nothing; a dry run is not an export and is not counted' },
       },
       required: ['project', 'name', 'ranges'],
     },
@@ -316,6 +318,8 @@ export async function handleMcp({ msg, headers, door, ctx }) {
 
 async function serve(method, params, { tools, door, ctx, legacy }) {
   const notFound = legacy ? -32002 : -32602;
+  // A run's token: only the methods bound.mjs opens to it.
+  if (door.gate && !door.gate.mcp(method, door.boundOf(ctx))) return { error: { code: -32601, message: `Method not found: ${method}.` } };
   switch (method) {
     case 'server/discover':
       return { result: { supportedVersions: SUPPORTED, capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS } };

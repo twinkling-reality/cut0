@@ -217,7 +217,7 @@ export async function startDaemon(opts = {}) {
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, remakeFor: (asset) => remakeFor(asset) });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
@@ -336,6 +336,7 @@ export async function startDaemon(opts = {}) {
       if (p === '/mcp') {
         if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); return res.end(); }
         const ctx = { ...needToken(req), via: 'mcp' };
+        door.gate.route(req.method, p, door.boundOf(ctx));
         const text = await readBody(req);
         let msg;
         try { msg = JSON.parse(text); } catch { return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not JSON.' } }); }
@@ -467,10 +468,13 @@ export async function startDaemon(opts = {}) {
 
       if (p.startsWith('/api/')) {
         const ctx = { ...needToken(req), via: 'http' };
+        // A run's token: only the routes bound.mjs opens to it.
+        const bound = door.boundOf(ctx);
+        door.gate.route(req.method, p, bound);
         let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
         if (m && req.method === 'POST') {
           const out = await door.call(m[1], ctx, await readJson(req));
-          return sendJson(res, WRITES.has(m[1]) && !out.duplicate ? 201 : 200, out);
+          return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run ? 201 : 200, out);
         }
         if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, door.read(ctx, url.searchParams.get('uri')));
         if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await readJson(req)));
@@ -513,11 +517,11 @@ export async function startDaemon(opts = {}) {
         }
         if (p === '/api/status' && req.method === 'GET') {
           if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
-          const { running, ...jobs } = store.jobSummary();
+          const { running, ...jobs } = store.jobSummary(bound ?? undefined);
           const { ok, events } = store.verifyChain({ incremental: true });
           return sendJson(res, 200, door.guard({
             lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events }, jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress })) },
-            paused: ingest.paused, projects: store.listProjects().map((x) => x.id),
+            paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !bound || id === bound),
           }));
         }
         m = null;

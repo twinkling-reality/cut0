@@ -6,6 +6,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { versionsOf, planOf } from '../src/runner.mjs';
+import { DAEMON } from '../src/store.mjs';
 import { layout } from '../src/fcpxml.mjs';
 import * as rulings from '../src/rulings.mjs';
 import { Q, RATES, PROJECT_RATES, frameAtOrBefore } from '../src/time.mjs';
@@ -291,6 +293,110 @@ test('allow names a standing no and one run or "for good"; anything else is refu
     VALUES ('t', 2, 'allow', 'refuse', 'lane-edit', 'agent', '[]', 'D', '{}', '', '')`).run(), /may not write this kind/);
 });
 
+// A run whose plan and make phase are scripted: the owner agrees with a plain go, or with a plan of
+// their own.
+async function scriptedRun(projectId, name, planText, make, ownPlan) {
+  script(`${name}.plan`, [init(), result(planText)]);
+  const marker = script(name, [init(), ...make]);
+  const { run, v: p } = await planned(projectId, `Into the third clip: J-cut or hard cut? Make both. ${marker}`);
+  const go = await owner('run/go', { run, ...(ownPlan ? { plan: ownPlan } : {}) });
+  assert.equal(go.status, 202, go.text);
+  const v = await ended(run);
+  const goArgs = v.steps.find((x) => x.kind === 'go').args;
+  return { run, p, v, goArgs, exportCalls: v.steps.filter((x) => x.kind === 'tool' && x.door?.tool === 'export_fcpxml') };
+}
+
+test('the measured loop: a run exports the versions its agreed plan says and no more; a dry run is not an export', async () => {
+  await project('loop');
+  const cut = [r('c30', 0, 4), r('c25', 0, 3), r('c2398', 0, 3)];
+  const probe = (i) => exporting(`p${i}`, 'loop', `probe audio fields ${i}`, cut);
+  const { run, p, v, goArgs, exportCalls } = await scriptedRun('loop', 'loop',
+    'Cut into clip 3 at its start, two ways.\nThis needs your call: J-cut or hard cut.\nVersions: 2',
+    [
+      say('I will try the export tool without writing.', [['d1', 'mcp__cut0__export_fcpxml', { project: 'loop', name: 'probe', ranges: cut, dry_run: true }]]),
+      exporting('e1', 'loop', 'J-cut', cut),
+      say('Another dry run.', [['d2', 'mcp__cut0__export_fcpxml', { project: 'loop', name: 'probe', ranges: cut, dry_run: true }]]),
+      exporting('e2', 'loop', 'hard cut', [r('c30', 0, 4), r('c25', 0, 2.9), r('c2398', 0, 3)]),
+      // As measured: the agent goes on writing "probe" exports, 26 exports in all in the worst run.
+      ...Array.from({ length: 24 }, (_, i) => probe(i)),
+      say('One more dry run.', [['d3', 'mcp__cut0__export_fcpxml', { project: 'loop', name: 'probe', ranges: cut, dry_run: true }]]),
+      result('Made two versions.\nA: J-cut\nB: hard cut\nWhy A: the sound leads.\nWhy B: the cut is clean.'),
+    ]);
+  assert.equal(p.plan.versions, 2);
+  assert.deepEqual(p.plan.lines, ['Cut into clip 3 at its start, two ways.', 'This needs your call: J-cut or hard cut.'], 'the versions line is kept apart');
+  assert.deepEqual([goArgs.versions, goArgs.versions_max, goArgs.exports], [2, 4, 2]);
+  assert.deepEqual(d.store.tokens().filter((t) => t.lane === run).map((t) => t.budget.exports), [undefined, 2]);
+  assert.equal(exportsIn('loop'), 2);
+  assert.equal(filesIn('loop'), 2, 'a dry run writes no file');
+  assert.deepEqual(exportCalls.slice(0, 4).map((x) => [x.status, x.door.args.dry_run === true]), [[200, true], [200, false], [200, true], [200, false]]);
+  assert.ok(exportCalls.slice(4).every((x) => x.status === 409), 'every export past the plan\'s number is refused, and so is a dry run then');
+  assert.equal(exportCalls.filter((x) => x.door.args.dry_run !== true).length, 26, 'the 26 exports of the measured run were tried');
+  assert.equal(exportCalls.length, 29);
+  assert.match(exportCalls[4].door.refusal?.problems?.[0]?.fix ?? JSON.stringify(exportCalls[4].door), /has made 2 of the 2 versions the plan the owner agreed to allows/);
+  assert.equal(exportCalls[0].line, 'Checked, without writing it, a timeline version named "probe" (3 ranges) in loop');
+  assert.equal(v.status, 'choose', JSON.stringify(v.steps.at(-1).args));
+  assert.deepEqual(v.reply.options.map((o) => o.label), ['J-cut', 'hard cut']);
+  assert.ok(witness('loop').prompt.endsWith('Versions this run may export: 2.'));
+});
+
+test('a plan that says no number makes one version; run.versions_max caps the number a plan says', async () => {
+  await project('count');
+  const cut = [r('c30', 0, 4), r('late', 0, 2)];
+  const one = await scriptedRun('count', 'count-1', 'Swap nothing; trim the end of clip 1 to 3.5 s.', [exporting('e1', 'count', 'trim', cut), exporting('e2', 'count', 'trim again', [r('c30', 0, 3.5), r('late', 0, 2)]), result('Trimmed clip 1.\nWhy: asked.')]);
+  assert.deepEqual([one.p.plan.versions, one.goArgs.exports, one.v.status, one.exportCalls.map((x) => x.status)], [1, 1, 'incomplete', [200, 409]]);
+  const set = await ownerPost(d, 'setting', { project: 'count', name: 'run.versions_max', value: 2 });
+  assert.equal(set.status, 201, set.text);
+  const capped = await scriptedRun('count', 'count-2', 'Make three takes of the trim.\nVersions: three', [result('Nothing to do.')]);
+  assert.deepEqual([capped.goArgs.changed, capped.goArgs.versions, capped.goArgs.versions_max, capped.goArgs.exports], [false, 3, 2, 2]);
+  for (const value of [0, 11, 2.5, '3', null]) {
+    const bad = await ownerPost(d, 'setting', { project: 'count', name: 'run.versions_max', value });
+    assert.deepEqual([bad.status, bad.json.problems[0].field], [422, 'value'], String(value));
+  }
+});
+
+test('a dry run checks everything an export does and writes nothing, the owner\'s noes included', async () => {
+  await project('dry');
+  const no = await ruling('dry', { kind: 'rejection', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('dry', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  const ok = await exportOf('dry', [r('c30', 0, 4), r('c25', 0, 3)], 'try', { dry_run: true });
+  assert.equal(ok.status, 200, ok.text);
+  assert.deepEqual([ok.json.dry_run, ok.json.written, ok.json.clips, ok.json.id], [true, false, 2, undefined]);
+  assert.match(ok.json.line, /Nothing was written, and a dry run is not an export\./);
+  assert.equal((await exportOf('dry', [r('c25', 0, 1)], 'try', { dry_run: true })).status, 409);
+  assert.equal((await exportOf('dry', [r('c25', 0, 3)], 'try', { dry_run: 'yes' })).status, 422);
+  assert.deepEqual([exportsIn('dry'), filesIn('dry')], [0, 0]);
+});
+
+test('a plan\'s versions line is read by fixed rules: a digit or a word, else one', () => {
+  assert.equal(versionsOf('Trim clip 1.\nVersions: 2'), 2);
+  assert.equal(versionsOf('Trim clip 1.\n- **Versions:** two.'), 2);
+  assert.equal(versionsOf('version: Four'), 4);
+  assert.equal(versionsOf('Make both versions: J-cut and hard cut.'), 1, 'words in a sentence are not the line');
+  assert.equal(versionsOf('Versions: 0'), 1);
+  assert.equal(versionsOf('Versions: many'), 1);
+  assert.equal(versionsOf(''), 1);
+  assert.deepEqual(planOf('Line one.\nVersions: 2\nLine two.\nLine three.'), ['Line one.', 'Line two.']);
+});
+
+// ---------- a run's token, as the runner mints it for the make phase ----------
+
+// A token like a run's make phase: read, propose and export, with the versions it may export, bound
+// to its project. The lane name is one no lane can mint.
+let runLike = 0;
+function runToken(project, exports) {
+  runLike += 1;
+  return d.store.mintToken(DAEMON, { lane: `run-${900000 + runLike}`, scopes: ['read', 'propose', 'export'], budget: { calls_per_minute: 6000, exports, project }, note: 'a test of a run token' }).token;
+}
+
+test('exports sent at once take one slot each: the count, the checks, the write and the record are one serial section per run', async () => {
+  await project('race');
+  const tok = runToken('race', 1);
+  const calls = Array.from({ length: 8 }, (_, i) => tool(d, tok, 'export_fcpxml', { project: 'race', name: `v${i}`, ranges: [r('c30', 0, 1 + i / 10)] }));
+  const got = (await Promise.all(calls)).map((x) => x.status).sort();
+  assert.deepEqual(got, [201, 409, 409, 409, 409, 409, 409, 409]);
+  assert.equal(exportsIn('race'), 1);
+});
+
 test('a turned-down version is matched on the timeline as written: a nudge under a frame, a split, a merge or another address still make it', async () => {
   await project('frames');
   const cut = (ranges, label) => ({ part: 'Walk', label, rationale: 'a version for the owner to compare', ranges });
@@ -319,6 +425,23 @@ test('a turned-down version is matched on the timeline as written: a nudge under
   // One real frame on one edge is another version.
   assert.equal((await exportOf('frames', [r('c30', 0, 4), r('c25', 0.04, 3)])).status, 201, 'a 25p frame later');
   assert.equal((await exportOf('frames', [r('c30', 0, 4 - 1 / 30), r('c25', 0, 3)])).status, 201, 'a 30p frame shorter');
+});
+
+test('a run\'s token works in its run\'s project alone; a no belongs to its project', async () => {
+  await project('home');
+  await project('away');
+  const no = await ruling('home', { kind: 'rejection', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('home', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  const tok = runToken('home', 2);
+  const there = await tool(d, tok, 'export_fcpxml', { project: 'away', name: 'trim', ranges: [r('c25', 0, 1)] });
+  assert.equal(there.status, 403, there.text);
+  assert.equal(there.json.problems[0].field, 'project');
+  const claim = await tool(d, tok, 'propose', { project: 'away', claims: [{ subject: 'project', predicate: 'mood', value: 'calm' }] });
+  assert.equal(claim.status, 403, claim.text);
+  assert.equal((await tool(d, tok, 'export_fcpxml', { project: 'home', name: 'trim', ranges: [r('c25', 0, 1)] })).status, 409);
+  assert.equal(exportsIn('away'), 0);
+  // The same clip in another work is that work's own: the no stays in its project.
+  assert.equal((await exportOf('away', [r('c25', 0, 1)])).status, 201);
 });
 
 test('a relayed record never changes a ruling of the owner\'s: no reversal, supersession, pick, no or override of it', async () => {
@@ -363,6 +486,64 @@ test('a relayed override never lifts a check made from an owner\'s no', async ()
   const overNo = await tool(d, d.leadToken, 'relay', { override: { project: 'lv2', rule: no, reason: 'quick cuts here' } });
   assert.equal(overNo.status, 422, overNo.text);
   assert.equal((await exportOf('lv2', [r('c30', 0, 0.5)])).status, 409, 'the no still holds');
+});
+
+test('the number of versions is a field of the plan: read by a strict rule, kept when the owner changes the words, set by the owner at go', () => {
+  assert.equal(versionsOf('Trim.\n```\nVersions: 3\n```'), 1, 'inside a code block');
+  assert.equal(versionsOf('Trim.\n> Versions: 3'), 1, 'in a quote');
+  assert.equal(versionsOf('Trim.\nVersions: 2\nVersions: 3'), 1, 'two that disagree');
+  assert.equal(versionsOf('Trim.\nVersions: 2\nVersions: two'), 2, 'two that agree');
+  assert.equal(versionsOf('Versions: 2 or 3'), 1, 'not a number alone');
+  assert.equal(versionsOf('Trim.\nVersions: 2.'), 2);
+});
+
+test('the owner\'s changed words keep the plan\'s number; the owner sets the number at go, up to run.versions_max', async () => {
+  await project('field');
+  const two = 'Cut into clip 3 at its start, two ways.\nThis needs your call: J-cut or hard cut.\nVersions: 2';
+  const kept = await scriptedRun('field', 'field-1', two, [result('Nothing made.')], 'Cut into clip 3 right at its start, two ways.\nThis needs your call: J-cut or hard cut.');
+  assert.deepEqual([kept.goArgs.changed, kept.goArgs.versions, kept.goArgs.exports], [true, 2, 2]);
+  script('field-2.plan', [init(), result(two)]);
+  const marker = script('field-2', [init(), result('Nothing made.')]);
+  const { run } = await planned('field', `Make it. ${marker}`);
+  for (const versions of [0, 5, 2.5, '3']) {
+    const bad = await owner('run/go', { run, versions });
+    assert.deepEqual([bad.status, bad.json.problems?.[0]?.field], [422, 'versions'], String(versions));
+  }
+  assert.equal((await owner('run/go', { run, versions: 3 })).status, 202);
+  const v = await ended(run);
+  assert.deepEqual([v.steps.find((x) => x.kind === 'go').args.versions, v.plan.versions], [3, 3]);
+});
+
+test('a run that had an export refused by its count ends incomplete, with cut0\'s own line, never done on the agent\'s word', async () => {
+  await project('count2');
+  const { v, exportCalls } = await scriptedRun('count2', 'count2', 'Cut into clip 3 at its start.\nThis needs your call: J-cut or hard cut.', [
+    exporting('e1', 'count2', 'J-cut', [r('c30', 0, 4), r('c25', 0, 3)]),
+    exporting('e2', 'count2', 'hard cut', [r('c30', 0, 4), r('c25', 0, 2)]),
+    result('Made two versions.\nA: J-cut\nB: hard cut\nWhy A: the sound leads.\nWhy B: clean.'),
+  ]);
+  assert.deepEqual(exportCalls.map((x) => x.status), [200, 409]);
+  assert.equal(v.status, 'incomplete');
+  const end = v.steps.find((x) => x.kind === 'end');
+  assert.deepEqual([end.args.reason, end.args.written, end.args.allowed, end.args.refused], ['versions', 1, 1, 1]);
+  assert.match(end.line, /1 version written of the 1 the plan allowed; 1 more refused\. To have more, start the run again and set more versions at go/);
+  assert.equal(v.reply.line, end.line, 'the reply shown is cut0\'s line, not the agent\'s');
+  assert.equal(v.reply.agent_line, 'Made two versions.');
+});
+
+test('a run that has three exports refused for a standing no, dry runs included, ends and asks the owner', async () => {
+  await project('probing');
+  const no = await ruling('probing', { kind: 'rejection', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('probing', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  const tries = [1, 1.5, 2, 2.2].map((len, i) => say(`Try ${len}.`, [[`t${i}`, 'mcp__cut0__export_fcpxml', { project: 'probing', name: `try ${i}`, ranges: [r('c25', 0, len)], ...(i % 2 ? {} : { dry_run: true }) }]]));
+  const { v, exportCalls } = await scriptedRun('probing', 'probing', 'Trim clip 2.\nVersions: 1', [...tries, result('Trimmed.')]);
+  assert.deepEqual(exportCalls.slice(0, 3).map((x) => x.status), [409, 409, 409]);
+  assert.match(exportCalls[2].door.refusal.problems[0].fix, /This run has had 3 exports refused for the owner's standing noes: it ends here and asks the owner\./);
+  assert.match(exportCalls[0].door.refusal.problems[0].fix, /After 3 exports refused for the owner's standing noes, dry runs included, the run ends and asks the owner\./);
+  assert.equal(exportCalls.length, 3, 'the fourth try never ran');
+  assert.equal(v.status, 'incomplete');
+  const end = v.steps.find((x) => x.kind === 'end');
+  assert.deepEqual([end.args.reason, end.args.rulings], ['standing-noes', [no]]);
+  assert.match(end.line, new RegExp(`3 exports refused for the owner's standing noes \\(${no}\\)`));
 });
 
 test('allow for a run is refused at finish when the run ended in between', async () => {
@@ -618,4 +799,96 @@ test('a relay does not give again a no the owner lifted for good; the owner\'s o
   assert.equal(again.status, 422, again.text);
   assert.match(again.json.problems[0].fix, /the owner lifted this for good; only the owner can give it again/);
   assert.equal((await exportOf('lifted', [r('c25', 0, 1.2)])).status, 201, 'the old check stays off');
+});
+
+test('a run\'s token is blind outside its project: find, read, /api/read and MCP resources/read see its project alone', async () => {
+  await project('seen');
+  // Another work with media of its own.
+  const otherDir = path.join(dir, 'footage-other');
+  await makeMedia(otherDir, ['held.mp4']);
+  assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'unseen', folder: otherDir })).status, 200);
+  await waitFor(() => d.store.listAssets('unseen').length === 1);
+  const away = d.store.listAssets('unseen')[0].id;
+  const t = await ruling('unseen', { kind: 'rejection', text: 'No zebra crossings in the opening.' });
+  await check('unseen', { measure: 'shot.length', min: 1, precedent: t });
+  const prop = await tool(d, d.leadToken, 'propose', { project: 'unseen', claims: [{ subject: { asset: away, in: 0, out: 1 }, predicate: 'mood', value: 'zebra calm' }],
+    branches: [{ part: 'Zebra', label: 'one', rationale: 'r', ranges: [{ asset: away, in: 0, out: 1 }] }],
+    decisions: [{ choice: 'zebra.how', question: 'Zebra how?', options: [{ id: 'A', label: 'slow' }, { id: 'B', label: 'fast' }] }] });
+  assert.equal(prop.status, 201, prop.text);
+  const claim = prop.json.ids[0];
+  const branch = prop.json.records.branches[0];
+  const decision = prop.json.records.decisions[0];
+  const x = await exportOf('unseen', [{ asset: away, in: 0, out: 1 }]);
+  assert.equal(x.status, 201, x.text);
+  const post = await tool(d, d.leadToken, 'board_post', { project: 'unseen', kind: 'note', title: 'zebra note', body: 'a note in the other work' });
+  await waitFor(() => d.store.listObservations({ project: 'unseen' }).length > 0);
+  const obs = d.store.listObservations({ project: 'unseen' })[0];
+  const uris = [
+    'cut0://project/unseen', `cut0://asset/${away}`, `cut0://range/${away}/0-1`, `cut0://claim/${claim}`, `cut0://export/${x.json.id}`,
+    `cut0://precedent/${t}`, `cut0://branch/${branch}`, `cut0://decision/${decision}`, 'cut0://checks/unseen', 'cut0://levels/unseen',
+    'cut0://story/unseen', 'cut0://precedents/unseen', 'cut0://md/unseen/precedents',
+    ...(post.status < 300 && post.json.id ? [`cut0://post/${post.json.id}`] : []),
+    ...(obs ? [`cut0://observation/${obs.id}`, `cut0://run/${obs.run}`] : []),
+  ];
+  const tok = runToken('seen', 1);
+  // The same address with an id that does not exist: the answer must not tell the two apart.
+  const nosuch = (uri) => uri.replace(/unseen/g, 'nosuch').replace(/a[0-9a-f]{16}/, 'a00000000000000aa').replace(/\/([a-z])\d+$/, '/$1999999');
+  const same = (text, uri) => text.split(uri).join('<uri>');
+  for (const uri of uris) {
+    assert.equal((await tool(d, d.leadToken, 'read', { uri })).status, 200, `the lead reads ${uri}`);
+    const viaTool = await tool(d, tok, 'read', { uri });
+    assert.equal(viaTool.status, 404, `read ${uri}: ${viaTool.text}`);
+    const none = await tool(d, tok, 'read', { uri: nosuch(uri) });
+    assert.deepEqual([none.status, same(none.text, nosuch(uri))], [404, same(viaTool.text, uri)], `${uri} and ${nosuch(uri)} answer alike`);
+    const viaHttp = await request(`${d.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: { authorization: `Bearer ${tok}` } });
+    assert.equal(viaHttp.status, 404, `/api/read ${uri}: ${viaHttp.text}`);
+    const viaMcp = await request(`${d.api}/mcp`, {
+      method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri, _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' } } } },
+      headers: { authorization: `Bearer ${tok}`, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'resources/read', 'mcp-name': uri },
+    });
+    assert.ok(viaMcp.json?.error && !viaMcp.text.includes('zebra'), `resources/read ${uri}: ${viaMcp.text}`);
+  }
+  // Its own work reads as before; the list of projects is its own.
+  assert.equal((await tool(d, tok, 'read', { uri: 'cut0://project/seen' })).status, 200);
+  assert.deepEqual((await tool(d, tok, 'read', { uri: 'cut0://projects' })).json.projects.map((p) => p.id), ['seen']);
+  // find with no project answers from the run's own work.
+  for (const args of [{ text: 'zebra' }, { phrasings: ['zebra crossings'] }]) {
+    const lead = await tool(d, d.leadToken, 'find', args);
+    assert.ok(lead.json.count > 0, `the lead finds ${JSON.stringify(args)}: ${lead.text}`);
+    const mine = await tool(d, tok, 'find', args);
+    assert.equal(mine.status, 200, mine.text);
+    assert.ok(!mine.text.includes('zebra') && !mine.text.includes(t), `find ${JSON.stringify(args)}: ${mine.text}`);
+  }
+  // Other tools naming the other work's media, by id alone.
+  const look = await tool(d, tok, 'frame_lookup', { image: { asset: away, t: 0 } });
+  assert.equal(look.status, 404, `frame_lookup of the other work's frame: ${look.text}`);
+  for (const of of [{ asset: away, in: 0, out: 1 }, { export: x.json.id, in: 0, out: 1 }, { branch, in: 0, out: 1 }, { decision, option: 'A', in: 0, out: 1 }]) {
+    const prev = await tool(d, tok, 'preview', { recipe: 'range', of });
+    assert.ok([403, 404].includes(prev.status), `preview of ${JSON.stringify(of)}: ${prev.text}`);
+  }
+  const brief = await tool(d, tok, 'brief', {});
+  assert.ok(!brief.text.includes('zebra'), `brief: ${brief.text}`);
+});
+
+test('a plan\'s versions line counts only among the plan\'s own lines, not indented, quoted, fenced or far below', () => {
+  assert.equal(versionsOf('Trim clip 1.\nKeep the rest.\nVersions: 2'), 2);
+  assert.equal(versionsOf('Trim clip 1.\nVersions: 2\nKeep the rest.'), 2);
+  assert.equal(versionsOf('Trim clip 1.\n    Versions: 3'), 1, 'an indented line is code');
+  assert.equal(versionsOf('Trim clip 1.\n\tVersions: 3'), 1, 'a tab-indented line is code');
+  const long = ['Trim clip 1.', 'Keep the rest.', ...Array.from({ length: 30 }, (_, i) => `Detail ${i}.`), 'Versions: 4'].join('\n');
+  assert.equal(versionsOf(long), 1, 'past the plan\'s own lines');
+  assert.equal(versionsOf('Trim clip 1.\n> Versions: 3\nVersions: 2'), 2);
+});
+
+test('a run ended incomplete by its count still gets a guide for the version it wrote, and its line is cut0\'s sentence alone', async () => {
+  await project('count3');
+  const { v } = await scriptedRun('count3', 'count3', 'Cut into clip 3 at its start.\nThis needs your call: J-cut or hard cut.', [
+    exporting('e1', 'count3', 'J-cut', [r('c30', 0, 4), r('c25', 0, 3)]),
+    exporting('e2', 'count3', 'hard cut', [r('c30', 0, 4), r('c25', 0, 2)]),
+    result('Made two versions.'),
+  ]);
+  assert.equal(v.status, 'incomplete');
+  const end = v.steps.find((x) => x.kind === 'end');
+  assert.match(String(end.args.guide ?? ''), /^g\d+$/, JSON.stringify(end.args));
+  assert.equal(end.line, 'Finished incomplete: 1 version written of the 1 the plan allowed; 1 more refused. To have more, start the run again and set more versions at go.');
 });

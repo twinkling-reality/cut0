@@ -112,7 +112,7 @@ const CUT0 = {
   lane_checkpoint: () => 'Saved a checkpoint',
   lane_resume: () => 'Picked up its lane',
   ingest: (a) => `Ingested a folder${inProject(a)}`,
-  export_fcpxml: (a) => `Exported a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}${count(a.ranges) ? ` (${plural(count(a.ranges), 'range')})` : ''}${inProject(a)}`,
+  export_fcpxml: (a) => `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}${count(a.ranges) ? ` (${plural(count(a.ranges), 'range')})` : ''}${inProject(a)}`,
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
     : `Made a preview${{ range: ' of a range', change: ' of a change', pair: ' of two ranges side by side', grid: gridWords(a) }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}${inProject(a)}`),
   frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}${inProject(a)}`,
@@ -158,7 +158,16 @@ const FAILED = {
 const guideWords = (a) => (word(a.guide) ? `; how to make it in Final Cut Pro: guide ${word(a.guide)}` : a.guides_not_made ? '; cut0 could not make its Final Cut Pro guide' : '');
 const END = {
   done: (a) => (a.mode === 'agent' ? `Finished with a new version${word(a.version) ? ` ${word(a.version)}` : ''}` : 'Finished with an answer'),
-  incomplete: (a) => (a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version'),
+  incomplete: (a) => {
+    if (a.reason === 'versions' && Number.isInteger(a.written) && Number.isInteger(a.allowed)) {
+      return `Finished incomplete: ${plural(a.written, 'version')} written of the ${a.allowed} the plan allowed; ${Number.isInteger(a.refused) ? a.refused : 'one'} more refused. To have more, start the run again and set more versions at go.`;
+    }
+    if (a.reason === 'standing-noes') {
+      const ids = Array.isArray(a.rulings) ? a.rulings.map((x) => word(x)).filter(Boolean) : [];
+      return `Finished incomplete: ${plural(Number.isInteger(a.refused) ? a.refused : 0, 'export')} refused for the owner's standing noes${ids.length ? ` (${ids.join(', ')})` : ''}. It asks the owner: allow a no for a run, or leave it.`;
+    }
+    return a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version';
+  },
   choose: (a) => {
     const v = Array.isArray(a.options) ? a.options.map((o) => word(o?.version)).filter(Boolean) : [];
     return `Finished with two versions to choose from${v.length === 2 ? `: ${v[0]} and ${v[1]}` : ''}`;
@@ -203,6 +212,7 @@ const RUN = {
   run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'} in ${plural(wordsIn(a.answer), 'word')}${rangeWords(a.clip) ? ` with a clip of ${rangeWords(a.clip)}` : ''}`,
   run_end: (a) => {
     const head = (END[a.status] ?? (() => 'Ended'))(a);
+    if (a.status === 'incomplete' && ['versions', 'standing-noes'].includes(a.reason) && head.endsWith('.')) return head;
     const steps = !Number.isInteger(a.steps) ? '' : head.endsWith('.') ? ` Ended after ${plural(a.steps, 'step')}.` : ` after ${plural(a.steps, 'step')}`;
     return `${head}${steps}${a.status === 'done' ? guideWords(a) : ''}`;
   },

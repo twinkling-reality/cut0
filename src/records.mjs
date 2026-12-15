@@ -17,8 +17,11 @@ export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
 export const BASES = ['measured', 'judged'];
 // share.speech lets class P transcript lines reach agents; share.private lets the other class P
 // records (decisions, precedents and the rest of the story records marked P) reach them.
-// A setting's type, or the list of its values. run.provider: whether a run may use a model provider
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'] };
+// A setting's type, the list of its values, or the whole numbers it may be. run.provider: whether a
+// run may use a model provider other than Anthropic (any), or must not start when it would
+// (anthropic). run.route: where a run's model calls go, Anthropic (anthropic) or Fireworks
+// (fireworks); see runner.mjs. run.versions_max: the most versions one run may make, whatever its
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 } };
 const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
@@ -189,6 +192,8 @@ export function validateSetting(input) {
   if (!kind) throw new Refusal({ field: 'name', fix: `name is one of ${Object.keys(SETTINGS).join(', ')}.` });
   if (Array.isArray(kind)) {
     if (!kind.includes(input.value)) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind.map((v) => JSON.stringify(v)).join(' or ')}.` });
+  } else if (typeof kind === 'object') {
+    if (!Number.isInteger(input.value) || input.value < kind.min || input.value > kind.max) throw new Refusal({ field: 'value', fix: `${input.name} is a whole number from ${kind.min} to ${kind.max}.` });
   } else if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
   return { name: input.name, value: input.value };
 }

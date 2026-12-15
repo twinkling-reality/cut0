@@ -99,7 +99,7 @@ test('once a passkey is enrolled, a run starts with the session, but its yes nee
 });
 
 test('the pick of two versions needs the passkey too, and gives the reason once signed', async () => {
-  script('pair.plan', [init, result('Cut clip 1 at 1 s.\nJ-cut or hard cut.')]);
+  script('pair.plan', [init, result('Cut clip 1 at 1 s.\nJ-cut or hard cut.\nVersions: 2')]);
   const run = await planned(script('pair', [
     init, exportUse('p1', 'J-cut', 0, 1), exportUse('p2', 'hard cut', 1, 2),
     result('Made two versions.\nA: J-cut\nB: hard cut\nWhy A: the sound leads in.\nWhy B: it lands on the change.'),

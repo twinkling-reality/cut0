@@ -534,8 +534,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   };
 
   // A story-record address as an object, or null when the address is not one of these.
-  function read(uri) {
-    const role = roleView.read(uri);
+  function read(uri, bound = null) {
+    const role = roleView.read(uri, bound);
     if (role) return role;
     let m;
     const found = (v, what, id) => {
