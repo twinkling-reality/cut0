@@ -27,7 +27,7 @@ The same tools are on the JSON API at `POST /api/tools/<name>`, with the same to
 | `propose` | propose | Adds claims and story records. They land together or not at all. |
 | `board_post` | post | Posts a preview, comparison, decision, recipe or document to the owner's board. |
 | `lane_checkpoint` | post | Saves where the lane is. |
-| `export_fcpxml` | export | Writes ranges in order as an FCPXML 1.14 file. |
+| `export_fcpxml` | export | Writes ranges in order as an FCPXML 1.14 file. `dry_run: true` checks everything and writes nothing. An export that breaks a standing no is refused, naming the no by id; a run's exports past its agreed versions are refused. |
 | `ingest` | ingest | Ingests a folder, or queues failed jobs again. The lead's. |
 | `relay` | relay | Relays the owner's words from a chat, labelled relayed. The lead's. |
 

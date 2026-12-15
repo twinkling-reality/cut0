@@ -148,7 +148,11 @@ its earlier work and the precedents pushed to it before. Read them before you st
 ## Export
 
 `export_fcpxml` writes ranges in order as an FCPXML 1.14 file for Final Cut Pro. The owner opens
-it from the board.
+it from the board. `dry_run: true` checks an export and writes nothing.
+
+An export that breaks one of the owner's standing noes is refused, naming the no by its id. Leave
+the change out; do not look for another way to make it. Only the owner can allow a no, for one run
+or for good. A run exports as many versions as the plan the owner agreed to says, and no more.
 
 ## Show the owner a clip
 

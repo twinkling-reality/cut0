@@ -25,11 +25,107 @@ verbatim or paraphrase, quoted by text and file (never by line number), and a st
 open, superseded or reversed. A no keeps its scope: one item, a kind of item, or a standing rule.
 It is never widened without the owner. A pick or a no is on a decision's options, or on versions
 of one part (`branches`) the owner compared without a decision; a newer ruling on the same decision,
-or on that part's versions, supersedes the older. A ruling reaches, in their inboxes, the lane that
-asked the decision and every lane that made a version among those compared.
+or on that part's versions, supersedes the older. A ruling relayed from chat never replaces one of
+the owner's own, nor a standing no: only the owner rules again, on the board. A ruling reaches, in
+their inboxes, the lane that asked the decision and every lane that made a version among those
+compared.
 
 When a precedent quotes a note in a folder named with `--notes`, cut0 finds the quote's current
 line there when it shows the precedent.
+
+## Why a no holds
+
+A no that an agent can walk past is advice, and advice depends on the agent reading it, weighing it
+and agreeing. Models differ in all three. So cut0 holds a standing no itself, at the moment a
+version is made: an export that breaks one is refused before anything is written, from cut0's own
+records, whatever the agent read and whichever model it runs on. The refusal names the no by its id
+and says the owner said no to this change, and nothing more of the no.
+
+cut0 can hold a no when its records name something an export can be tested against:
+
+- a check made from the no (the owner made it measurable, for example the shortest shot of one
+  clip): the export breaks the no when that check fails on the timeline as it would be written;
+- a version the no turned down (versions of a part compared, or a decision's option that is a
+  version): the export breaks the no when it plays what that version plays, at every frame of the
+  sequence. Both are laid down as an export lays them down (each in-point on its media's frame, each
+  length in whole frames of the sequence, inside the media), and compared frame by frame of the
+  sequence: picture on the media frame shown there, and sound on the sequence frame, as picture is.
+  Sound heard from a frame on is the sound from that point of the clip, and sound that starts less
+  than one sequence frame apart is heard as the same; a sample or a few milliseconds is no
+  difference. So a nudge that lands on the same frames, sound moved by less than a frame, a clip
+  cut in two or two pieces joined, at any sequence rate cut0 knows and its media's rate or another,
+  a range given as an address or as fields, or the sequence rate given another way, makes the same
+  version and is refused. What the owner holds of a range is a gap, black and silent, in the
+  turned-down version as in the export, as the export writes it: the same ranges under a hold are
+  still that version.
+
+What still passes: a version that differs by one real frame of picture on one edge, or whose sound
+is a whole sequence frame or more apart, is another version, and is not refused; nor is a part of a
+turned-down version, or the same media under another asset id. A no about a clip (keep it long,
+never cut it) is held by a check made from it, not by a version.
+
+The frame shown is cut0's model of how Final Cut Pro plays the timeline it writes: each frame of the
+sequence shows the media frame at or before that time, with no frame blending or conform scaling
+(the clips are written so). Final Cut Pro itself was not used to check this model.
+
+A no given only in words, a kind of item in words, or an option's media alone names nothing an
+export can be tested against. cut0 does not guess at a match from words. Such a no stays with the
+agent as text, in the brief and the plan's instructions, and the owner can make it hold by adding a
+check made from it. A check made from a no holds again when the owner gives that no again after
+lifting it: a standing no of the owner's own on the same decision or versions turning down the same
+options, of the same kind of item, or in the same words in the same part. A relay never gives again
+a no the owner lifted for good: only the owner can.
+
+A no belongs to its project. The same clip in another project is that project's own, and a no
+does not follow it there. A run works in its own project alone: its token can neither write nor read
+another project's records. One table says what such a token gets from every tool, HTTP route, MCP
+method and kind of address, and anything it does not list is refused. The tools that may name a
+project name the run's when a call names none. A read of another project, or of a record of one (an
+asset, a range, a claim, an observation, a post, an export, a decision, a precedent, a version, a
+step, a guide, its checks, levels, story or views), is answered exactly as a read of one that does
+not exist (404), so a run cannot learn what another work holds, not even whether the owner has a
+file there. The daemon's status lists the run's project alone. Its brief shows what its role did in
+this work alone: its earlier work here, the precedents pushed to it here, the records it changed
+here. A role's whole history spans works, and a run's token is refused it.
+What a run's token still reads beyond its project holds no other work's records: the concepts, the
+vocabulary, the roster of roles (names and counts, with recent titles of its own work alone),
+skills, the glossary and the skill, and the owner's defaults that reach its work (its identity and
+bible, its outlet, and level records placed where they reach it).
+
+Agents may see the id of a no they cannot read, and the condition and the clip of a check made from
+it, which they need in order to keep to it. They never see the no's words, its reason, or the
+owner's words on the check.
+
+Only the owner goes against a standing no, by allowing it for one run or lifting it for good.
+Agreeing to a plan never does, even when the plan asks for it: a plan that asks "override your
+no?" is still only a plan, and a plain yes to it leaves the no standing. A record relayed from chat
+only makes things stricter: it cannot reverse, supersede or override an owner's ruling or any
+standing no, whoever first recorded it and whether a check or only versions it turned down hold it;
+it cannot give another ruling on a decision or versions where the owner ruled or a standing no
+holds, override a check made from either, or give again a no the owner lifted for good. Only the
+owner's own action on the board loosens what cut0 enforces. A relayed override of an owner default
+with no ruling behind it (an unlocked rule) is still accepted in one work: it only silences that
+rule's warning there, since a rule alone never refuses an export.
+
+This is held for every record a lane or a relay can write, whatever tool it comes by, as it is
+written. One table names each kind and whether it can change what a standing no or a check applies
+to: a precedent (a reversal, a supersede, a newer ruling), a placement (which identity and outlet a
+work is in, and so which of their checks reach it) and an override. After such a write cut0 reads
+the work again, and if a check or a no that held there no longer holds, the write is refused and
+nothing is written. So a relay cannot move a work out from under an identity or outlet check, onto
+another identity or outlet or out of one. And a relay never replaces or retires what the owner set:
+an identity, an outlet, a placement, a precedent or a level record of the owner's. The owner changes
+those on the board.
+
+The plan the owner reads lists the noes it goes against, worked out by cut0 from the plan's words,
+not only from what the agent chose to mention: a no named by id, a no whose subject a range named
+overlaps (the clip of a check made from it, or a range of a version it turned down), and a no whose
+check is about a clip named by its asset id. It lists at most 20, those named first, and says how
+many more. A run that has three exports refused for standing noes, dry runs included, ends and asks
+the owner.
+
+A preview is not an export: a preview of a turned-down version can still be made, for the owner to
+watch.
 
 ## The story as parts
 
@@ -120,9 +216,10 @@ where it is published, such as a YouTube channel.
 ## Checks, counters and suggestions
 
 A rule the owner states that a detector can measure (integrated loudness, the shortest and longest
-shot, held frames) can become a check. Checks run on every proposal of ranges and on every export,
-and the reply says what failed, where, and which precedent it came from. Only the owner makes,
-widens or retires a check.
+shot, held frames) can become a check, for the whole film or for one clip (`asset`). Checks run on
+every proposal of ranges and on every export, and the reply says what failed, where, and which
+precedent it came from. A check made from a standing no refuses the export instead (see
+[Why a no holds](#why-a-no-holds)). Only the owner makes, widens or retires a check.
 
 Each precedent counts, from events, how often it was pushed to a lane, followed, edited and
 overridden. When three or more precedents of one kind and topic agree, the board offers the owner

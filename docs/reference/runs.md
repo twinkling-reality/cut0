@@ -12,6 +12,46 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   revoked when the phase ends.
 - One phase runs at a time. Ask runs and plans stop after 5 minutes, making a change after 15.
 
+## Versions a run makes
+
+- The number of versions is a field of the plan, `plan.versions`. cut0 reads it from the agent's
+  line `Versions: <n>`: a line of its own among the plan's own lines (no more than the plan's two
+  lines before it), one number as a digit or a word, not indented, quoted or in a code block. With no
+  such line, a number it cannot read, or two lines that disagree, it is 1. The line is kept apart
+  from the plan's two lines.
+- The owner sets the number at go, `versions` (a whole number from 1 to `run.versions_max`, 4 by
+  default); without it the plan's number holds, also when the owner changed the plan's words.
+  `run_go` records `versions`, `versions_by` (`owner` or `plan`), `versions_max` and `exports`, the
+  number the run may export (the number, under `run.versions_max`). The run view shows it in
+  `plan.versions` once the owner agreed.
+- The make phase's token carries that number (`budget.exports`). An export past it is refused (409,
+  field `budget`, code `versions-made`), and so is a dry run then. A refused export and a dry run
+  write nothing and are not counted.
+
+## Standing noes
+
+- Every token of a run works in the run's project alone (`budget.project`): a call naming another
+  project is refused (403, field `project`); `find`, `brief`, `frame_lookup` and `preview` with no
+  project use the run's; a read (`read`, `/api/read`, MCP `resources/read`) of another project or of
+  a record of one is answered as a read of one that does not exist (404, field `uri`, the same
+  words), and `cut0://projects` and `/api/status` list the run's project alone. A tool, route, MCP
+  method or kind of address that cut0's table of what a run's token gets does not open is refused.
+  See [Why a no holds](../explanation/story-records.md#why-a-no-holds) for what it still reads.
+- An export that breaks a standing no is refused before anything is written (409, code
+  `standing-no`, with `ruling`, the no's id, and `field`, the range that breaks it, or `ranges` for
+  a whole version), unless the owner allowed that no for this run. The refusal names the no by id
+  and nothing more.
+- After three exports of a run refused for standing noes, dry runs included, the run ends
+  `incomplete` (reason `standing-noes`, with `rulings`, the noes, and `refused`) and asks the owner.
+  The refusals say so.
+- The plan keeps `rulings`, the standing noes it goes against as cut0 works them out from its words,
+  at most 20 (those named first), and `rulings_more`, how many more: each with `ruling`, `how`
+  (`named`: the plan names its id; `range`: a range the plan names overlaps the no's subject;
+  `asset`: the plan names the clip of a check made from the no), `enforced` (whether cut0 can hold it
+  at export), `standing`, `allowed` (for this run) and, for one cut0 holds that stands and is not
+  allowed, `allow`: the owner action that would allow it for this run.
+- The make phase's prompt names, by id, the noes the owner allowed for the run.
+
 ## The command
 
 The agent is `claude`, or the program `cut0 serve --agent <program>` names; `--agent-model

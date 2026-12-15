@@ -30,8 +30,8 @@ An Agent run plans first. The agent may only look, and replies with at most two 
 Cut Pro's own words: what moves, and which clips. cut0 adds how long it usually takes. Nothing
 changes until the owner answers:
 
-- `POST /api/owner/run/go {"run", "plan"?}` agrees to the plan, or to the owner's own words in
-  `plan`, and starts the change.
+- `POST /api/owner/run/go {"run", "plan"?, "versions"?}` agrees to the plan, or to the owner's own
+  words in `plan`, and starts the change; `versions` sets how many versions it may export.
 - `POST /api/owner/run/stop {"run"}` says no to a plan waiting, or stops a run that is going.
 - `POST /api/owner/run/pick {"run", "version"}` picks one of two versions and returns its reason.
 
@@ -41,6 +41,37 @@ value, with its reason kept behind it. When the change needs the owner's call, t
 two versions named by technique, and its answer and the reason of each are marked "hidden until
 you pick" until the owner picks one, or sees them first with `{"op": "reveal", "project":
 "<project>", "choice": "run:<run>"}` (an owner op, with the session alone).
+
+## Go against a no for one run
+
+When a plan goes against one of your standing noes, its view lists it in `plan.rulings`, and a no
+cut0 holds comes with the action that would allow it. Agreeing to the plan does not: the version
+that breaks the no is refused. To let this run make it:
+
+```text
+POST /api/owner/begin  {"ops": [{"op": "allow", "ruling": "t12", "run": "run-4"}]}
+POST /api/owner/finish {"challenge", "events"}
+```
+
+then agree to the plan with `run/go`. The no still stands for every other run. To lift it for good,
+send `{"op": "allow", "ruling": "t12", "for": "good"}` instead: it is recorded as a reversal of the
+no.
+
+## How many versions a run makes
+
+A plan says how many versions it will make, shown as `plan.versions`; one when it says none.
+Changing the plan's words keeps that number. To change the number, give it when you agree:
+
+```text
+POST /api/owner/run/go {"run": "run-4", "versions": 2}
+```
+
+It is a whole number up to the setting `run.versions_max`, which caps every run of the project (4
+by default):
+
+```text
+{"op": "setting", "project": "demo", "name": "run.versions_max", "value": 2}
+```
 
 ## With a passkey enrolled
 

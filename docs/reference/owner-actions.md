@@ -23,15 +23,16 @@ A refused action says which field to fix.
 | `reveal` | See the reasons of a choice in the story before picking, for example `{"op": "reveal", "project": "film", "choice": "versions:opening"}`. It records the choice and the options it holds, and those options' reasons show on the board. It needs the session alone, even once a passkey is enrolled. |
 | `practice` | How a guide's step went for the owner. |
 | `link` | A link from a record or a range to a concept. |
-| `check` | A measurable rule made from a precedent, or a change to one. |
+| `check` | A measurable rule made from a precedent, or a change to one. `asset` (optional) holds it for one clip's shots alone, for any measure but `export.duration`. A check made from a standing no refuses an export that breaks it. |
+| `allow` | Go against a standing no: `{"op": "allow", "ruling": "t12", "run": "run-4"}` allows it for that run alone, while the run is planned or going, checked again as it is written (an `allow` event naming the run); `{"op": "allow", "ruling": "t12", "for": "good"}` lifts it for good, written as a `reversal` of the no (with optional `text`, the owner's words) marked `"allow": "good"`. A ruling that is not a standing no, both `run` and `for`, or neither, is refused. Agreeing to a plan never allows a no, and a relay never lifts one or gives again one lifted for good: only this action does. |
 | `connector` | Turn a Claude Code folder on or off, or keep one session's full text. |
-| `identity`, `outlet`, `place` | An identity (a brand), an outlet where it publishes, and where a work sits. |
-| `lift`, `override` | Lift a precedent to a higher level, or set a rule aside in one work, with the owner's reason. |
+| `identity`, `outlet`, `place` | An identity (a brand), an outlet where it publishes, and where a work sits. A relay never replaces one the owner set, and never moves a work out from under an identity or outlet check: only this action does. |
+| `lift`, `override` | Lift a precedent to a higher level, or set a rule aside in one work, with the owner's reason. A relayed override never sets aside an owner's pick, no or delegation, any standing no, or a check made from an owner's no or a standing no; a relayed override of an unlocked owner rule with no ruling behind it is accepted and only silences its warning in that work. |
 | `arc`, `series`, `setup`, `payoff` | Story structure across works. |
 | `reference`, `fact` | A reference with its reason and whether AI made it; a platform fact with its source and date. |
 | `role_merge` | Merge one agent role into another. Both histories stay. |
 | `passkey` | `authorise` a second passkey, make new recovery `codes`, or `remove` one. |
-| `run_go`, `run_pick` | Agree to a run's plan, or pick one of its two versions, once a passkey is enrolled. |
+| `run_go`, `run_pick` | Agree to a run's plan, or pick one of its two versions, once a passkey is enrolled. `run_go` takes `versions`, how many versions the run may export (1 to `run.versions_max`). |
 
 ## Proof
 
@@ -53,6 +54,7 @@ Settings are per project, written with the `setting` op.
 | `share.private` | `true`, `false` | Private story records and other class P text reach agents. Off by default. |
 | `run.provider` | `"anthropic"`, `"any"` | Whether a run may send model calls to a provider other than Anthropic. `"any"` by default. |
 | `run.route` | `"anthropic"`, `"fireworks"` | Where a run sends its model calls: Anthropic, or Fireworks (Nexus Auto). `"anthropic"` by default. See [Runs](runs.md#route). |
+| `run.versions_max` | a whole number, 1 to 10 | The most versions one run may export, whatever its plan says. 4 by default: the board shows up to four versions of a scene side by side. |
 
 `run.route` `"fireworks"` and `share.speech` or `share.private` `true` are never on together for a
 project: the second one set is refused (409, field `value`) with a fix naming the setting to turn
