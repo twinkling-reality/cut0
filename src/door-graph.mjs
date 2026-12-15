@@ -455,7 +455,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // ---------- Markdown ----------
 
-  const one = (s) => String(s ?? '').replace(/\s*\n\s*/g, ' ');
+  // One line: each run of white space with a line break in it becomes one space (one pass, linear).
+  const one = (s) => String(s ?? '').replace(/\s+/g, (w) => (w.includes('\n') ? ' ' : w));
   const HEAD = 'Read-only: made from cut0\'s records. Changes go through cut0 (propose, the board), never into this file.';
   function mdPrecedent(p) {
     const out = [`- **${p.id}** ${one(p.line)}`];
