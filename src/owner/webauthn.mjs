@@ -19,7 +19,7 @@ const fail = (code, step, message) => { throw new WebAuthnError(code, step, mess
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
 
-export function relyingParty({ rpId = 'localhost', rpName = 'cut0', origins = ['http://localhost:4762'], requireUV = true, algs = SUPPORTED, timeout = 120000 } = {}) {
+export function relyingParty({ rpId = 'localhost', rpName = 'cut0', origins = ['http://localhost:4762'], requireUV = true, algs = SUPPORTED, timeout = 300000 } = {}) {
   const originSet = new Set(origins);
   const rpIdHash = sha256(Buffer.from(rpId, 'utf8'));
 

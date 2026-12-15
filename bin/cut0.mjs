@@ -20,6 +20,9 @@ const USAGE = `usage: cut0 <command> [options]
                                             (a Final Cut library, from its newest finished backup by default)
              --watch [--off]                (read again after each new finished backup, at background QoS)
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
+  passkeys   verify [--data <dir>] [--pin "<fingerprint>"]...
+                                            (checks every owner event against the passkeys in the log, and
+                                             with pins, each passkey against the fingerprint kept at enrolment)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
              --project <id> --retry-failed [all]   (queue failed jobs again: those whose cause is now handled, or all)
@@ -45,14 +48,14 @@ const USAGE = `usage: cut0 <command> [options]
   its chain or head, and says so in the log.`;
 
 function parse(argv) {
-  const out = { _: [], footage: [], notes: [], phrasing: [] };
+  const out = { _: [], footage: [], notes: [], phrasing: [], pin: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { out._.push(a); continue; }
     const key = a.slice(2);
     const next = argv[i + 1];
     const v = next !== undefined && !next.startsWith('--') ? argv[++i] : true;
-    if (key === 'footage' || key === 'notes' || key === 'phrasing') out[key].push(v);
+    if (key === 'footage' || key === 'notes' || key === 'phrasing' || key === 'pin') out[key].push(v);
     else out[key] = v;
   }
   return out;
@@ -118,6 +121,30 @@ async function markdownFiles(a) {
   return 0;
 }
 
+// Verify later, from the database alone (read only): the daemon need not run. Fingerprints are
+// never printed, only whether each passkey matches one the owner kept.
+async function passkeys(a, rest) {
+  if (rest[0] !== 'verify') { console.error('usage: cut0 passkeys verify [--data <dir>] [--pin "<fingerprint>"]...'); return 2; }
+  const file = path.join(path.resolve(a.data ?? defaultData()), 'cut0.db');
+  if (!fs.existsSync(file)) { console.error(`no database at ${file}: give --data <dir>`); return 2; }
+  const { DatabaseSync } = await import('node:sqlite');
+  const { auditPasskeys } = await import('../src/passkey-audit.mjs');
+  const db = new DatabaseSync(file, { readOnly: true });
+  let r;
+  try { r = auditPasskeys(db, { pins: a.pin.length ? a.pin.map(String) : null }); } finally { db.close(); }
+  if (a.json) { console.log(JSON.stringify(r)); return r.ok ? 0 : 2; }
+  const now = r.credentials.filter((c) => c.active).length;
+  console.log(`Passkeys in the log: ${r.credentials.length}, ${now} enrolled now.`);
+  for (const c of r.credentials) {
+    const pin = c.pinned === null ? 'no pin given' : c.pinned ? 'matches a pin' : 'NOT PINNED: its fingerprint matches none you gave';
+    console.log(`  ${c.id}  ${c.how} ${c.added}, ${c.active ? 'enrolled' : 'removed'}, ${pin}`);
+  }
+  console.log(`Owner events: ${r.owner_events}; ${r.signed} signed with a passkey and verified; ${r.before_enrolment} before the first passkey.`);
+  if (r.problems.length) for (const p of r.problems) console.log(`  event ${p.event} (${p.kind}): ${p.why}`);
+  else console.log('No problems found.');
+  return r.ok ? 0 : 2;
+}
+
 async function main(argv) {
   const a = parse(argv);
   const [cmd, ...rest] = a._;
@@ -169,6 +196,7 @@ async function main(argv) {
       console.log(fs.readFileSync(f, 'utf8').trim());
       return 0;
     }
+    case 'passkeys': return passkeys(a, rest);
     case 'token':
       a.lead = true;
       if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}) });

@@ -19,7 +19,7 @@ import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
   mergeHolds, checkHold, round6,
 } from './records.mjs';
-import { ownerChallenge, eventHash as signedHash, challengeStore } from './owner/owner.mjs';
+import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
 import { CALLS, eventList, createActivity } from './activity.mjs';
@@ -27,7 +27,7 @@ import { validateConnector } from './claude-code/settings.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', ...GRAPH_KINDS.owner, 'connector'];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', ...GRAPH_KINDS.owner, 'connector'];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -78,8 +78,8 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
-  WHEN NEW.kind IN ('verdict', 'setting', 'comment') AND NEW.actor_type <> 'owner'
-  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings and comments'); END;
+  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey') AND NEW.actor_type <> 'owner'
+  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings and comments, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
   BEGIN SELECT RAISE(ABORT, 'answers and owner words are the owner''s, or relayed'); END;
@@ -201,7 +201,7 @@ function eventHash(prev, row, key) {
   return sha256(text);
 }
 const plain = (v) => JSON.parse(JSON.stringify(v ?? {}));
-const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold'];
+const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold', 'passkey'];
 const ROW_SUM = (1n << 120n) - 1n;
 
 // One hold event applied to a map of holds by key. A release by asset clears every hold on that
@@ -233,8 +233,9 @@ export function autoKey(p) {
 }
 
 // key: the HMAC key for the chain (new events are schema 2); without one, events are chained with
-// SHA-256 (schema 1). onHead(head) is called after each commit that moved the log head.
-export function openStore(file, { key = null, onHead = null } = {}) {
+// SHA-256 (schema 1). onHead(head) is called after each commit that moved the log head. now: the
+// clock owner challenges expire by (tests move it).
+export function openStore(file, { key = null, onHead = null, now = () => Date.now() } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = FULL');
@@ -272,10 +273,12 @@ export function openStore(file, { key = null, onHead = null } = {}) {
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
   // Tokens, settings and holds as the log says, built from the events at open and kept up to date by
-  // append(). Rows written into their view tables from outside change nothing here.
-  const auth = { tokens: new Map(), settings: new Map(), holds: new Map() };
+  // append(). Rows written into their view tables from outside change nothing here. passkey: whether
+  // the owner has enrolled one (src/passkeys.mjs keeps the rest).
+  const auth = { tokens: new Map(), settings: new Map(), holds: new Map(), passkey: false };
   function authApply(ev) {
     if (!AUTH_KINDS.includes(ev.kind)) return;
+    if (ev.kind === 'passkey') { auth.passkey = true; return; }
     const p = JSON.parse(ev.payload);
     if (ev.kind === 'token') {
       if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: ev.actor, note: p.note ?? null, revoked: false });
@@ -290,6 +293,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     auth.tokens.clear();
     auth.settings.clear();
     auth.holds.clear();
+    auth.passkey = false;
     const kinds = AUTH_KINDS.map((k) => `'${k}'`).join(', ');
     for (const ev of db.prepare(`SELECT id, time, kind, project, actor, payload FROM events WHERE kind IN (${kinds}) ORDER BY id`).iterate()) authApply(ev);
   }
@@ -610,11 +614,11 @@ export function openStore(file, { key = null, onHead = null } = {}) {
   // Each owner action is built first, without writing: the events exactly as they will be stored
   // (actor, time, project, ref, about, class, payload). Begin returns them with a challenge:
   //   challenge = SHA-256("cut0.owner.v1" \n head \n nonce \n canonicalJSON([SHA-256(canonicalJSON(event)), ...]))
-  // over the log head and a random nonce, single use, valid for 2 minutes. Finish takes the challenge
+  // over the log head and a random nonce, single use, valid for 5 minutes. Finish takes the challenge
   // and the events back, checks they are the ones it was issued for, and only then appends them,
   // each with its proof: "session" (the board's per-launch session). A passkey assertion over the
   // same challenge fits the same place.
-  const pending = challengeStore({ ttlMs: 120000 });
+  const pending = challengeStore({ ttlMs: CHALLENGE_TTL_MS, now });
   const hold404 = (asset) => { if (typeof asset !== 'string' || !q.asset.get(asset)) throw new Refusal({ field: 'asset', fix: `no asset ${JSON.stringify(asset)}.` }, 404); };
   function wordsDraft(env, input, request) {
     const project = input?.project;
@@ -697,16 +701,24 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       return { kind: 'connector', project: c.project ?? null, ref: null, about: null, class: c.folder !== undefined ? 'N' : 'D', payload: { ...c, request: requestMeta(request) } };
     },
   };
+  const external = new Set();
   // The event as it is signed: what will be stored, without its id and chain hashes.
   const signedForm = (d) => ({
     kind: d.kind, actor: 'owner', time: d.time, project: d.project ?? null, ref: d.ref ?? null,
     ...(d.ref_prefix ? { ref_prefix: d.ref_prefix } : {}), about: d.about ?? null, class: d.class, payload: d.payload,
   });
+  // Once a passkey is enrolled, every owner event carries an assertion from one. The one exception
+  // is a passkey's own registration, which src/passkeys.mjs allows only with a ticket or a recovery code.
+  const passkeyOnly = () => new Refusal({ field: 'assertion', code: 'passkey-required', fix: 'a passkey is enrolled: owner events need its signature, and the session alone is refused.' }, 401);
   function writeOwner(drafts, proofFor = () => null) {
-    return tx(() => drafts.map((d, i) => append({
-      ...OWNER, time: d.time, project: d.project ?? null, ref: d.ref_prefix ? (id) => `${d.ref_prefix}${id}` : d.ref ?? null,
-      about: d.about ?? undefined, class: d.class, proof: proofFor(i),
-    }, d.kind, d.payload)));
+    return tx(() => drafts.map((d, i) => {
+      const proof = proofFor(i);
+      if (auth.passkey && proof?.type !== 'passkey' && !(d.kind === 'passkey' && proof?.type === 'registration')) throw passkeyOnly();
+      return append({
+        ...OWNER, time: d.time, project: d.project ?? null, ref: d.ref_prefix ? (id) => `${d.ref_prefix}${id}` : d.ref ?? null,
+        about: d.about ?? undefined, class: d.class, proof,
+      }, d.kind, d.payload);
+    }));
   }
   const draftOf = (op, input, request) => {
     if (!Object.hasOwn(own, op)) throw new Refusal({ field: 'op', fix: `op is one of ${Object.keys(own).join(', ')}.` });
@@ -834,7 +846,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       const nonce = b64u(crypto.randomBytes(16));
       const challenge = ownerChallenge({ head: head.hash, nonce, hashes });
       const key = pending.issue({ challenge, head: head.hash, nonce, hashes, drafts });
-      return { challenge: key, head: head.hash, events, hashes, expires_in_s: 120 };
+      return { challenge: key, head: head.hash, events, hashes, expires_in_s: CHALLENGE_TTL_MS / 1000 };
     },
     ownerFinish({ challenge, events } = {}, proof = { type: 'session' }) {
       let entry;
@@ -845,7 +857,21 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       if (!same || !ownerChallenge({ head: entry.head, nonce: entry.nonce, hashes: entry.hashes }).equals(entry.challenge)) {
         throw new Refusal({ field: 'events', fix: 'the events differ from the ones this challenge was issued for: begin again.' }, 409);
       }
-      return writeOwner(entry.drafts, (i) => ({ type: proof.type, v: 1, head: entry.head, nonce: entry.nonce, batch: entry.hashes, index: i }));
+      // A passkey proof checks its assertion against this challenge before anything is written.
+      const signed = proof.verify ? proof.verify(entry) : {};
+      return writeOwner(entry.drafts, (i) => ({ type: proof.type, v: 1, head: entry.head, nonce: entry.nonce, batch: entry.hashes, index: i, ...signed }));
+    },
+    // An owner action defined outside the store (src/passkeys.mjs): build(input, request) returns
+    // its event as a draft. The store's own ops cannot be replaced.
+    ownerOp(name, build) {
+      if (Object.hasOwn(own, name) && !external.has(name)) throw new Error(`owner op ${name} is the store's own`);
+      external.add(name);
+      own[name] = build;
+    },
+    // A passkey registered through the owner's session: its proof is the registration itself.
+    ownerPasskey(payload, proof) {
+      if (proof?.type !== 'registration') throw new Refusal({ field: 'proof', fix: 'a passkey is registered with its registration as proof.' }, 401);
+      return writeOwner([{ kind: 'passkey', project: null, ref: null, about: null, class: 'N', time: new Date().toISOString(), payload: plain(payload) }], () => proof)[0];
     },
 
     // ---------- extractor runs and observations ----------

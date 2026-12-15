@@ -26,6 +26,7 @@ import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
+import { createPasskeys } from './passkeys.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
@@ -195,6 +196,8 @@ export async function startDaemon(opts = {}) {
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log });
+  // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
+  const passkeys = createPasskeys({ store, origin: boardOrigin });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
@@ -350,15 +353,18 @@ export async function startDaemon(opts = {}) {
         const body = await readJson(req);
         const what = p.slice('/api/owner/'.length);
         // Begin builds the owner's events and a challenge over them; finish writes them.
-        if (what === 'begin') return sendJson(res, 200, store.ownerBegin(body.ops ?? body, meta(req)));
+        if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
         if (what === 'finish') {
-          const written = store.ownerFinish(body, { type: 'session' });
+          const written = store.ownerFinish(body, passkeys.proof(body));
           for (const ev of body.events) {
             if (ev.kind === 'hold' && ev.payload?.asset) remakeFor(ev.payload.asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written) });
         }
-        return sendJson(res, 404, { error: 'not found', line: 'Owner actions go through /api/owner/begin, then /api/owner/finish.' });
+        // Enrolment, one more passkey with a ticket, or one with a recovery code.
+        const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
+        if (enrol) return sendJson(res, enrol.status, enrol.body);
+        return sendJson(res, 404, { error: 'not found', line: 'Owner actions go through /api/owner/begin, then /api/owner/finish; passkeys through /api/owner/passkey/begin, then /finish.' });
       }
 
       if (p.startsWith('/api/board/')) {
@@ -368,6 +374,7 @@ export async function startDaemon(opts = {}) {
         const view = ownerViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams);
         if (view !== undefined) return sendJson(res, 200, view);
         const project = url.searchParams.get('project') || undefined;
+        if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
           return sendJson(res, 200, {
@@ -504,7 +511,7 @@ export async function startDaemon(opts = {}) {
   log(`open the board (this link works once): ${firstLink}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, ingest, fcpWatch, claudeCode, extractor, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
-    ownerSession: session, backupDir,
+    ownerSession: session, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     async stop() {

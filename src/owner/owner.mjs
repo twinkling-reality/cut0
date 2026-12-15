@@ -26,9 +26,13 @@ export function enrolChallenge({ head, nonce, user }) {
   return sha256(`${ENROL_DOMAIN}\n${head}\n${nonce}\n${canonicalJSON(user)}`);
 }
 
+// How long a challenge can be answered: five minutes, the low end of the 300000 to 600000 ms
+// WebAuthn Level 3 recommends for a ceremony's timeout, so the owner has time to read what is signed.
+export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+
 // Pending challenges: single use, short expiry. Keyed by the challenge in base64url, which is
 // what comes back inside clientDataJSON.
-export function challengeStore({ ttlMs = 120000, now = () => Date.now() } = {}) {
+export function challengeStore({ ttlMs = CHALLENGE_TTL_MS, now = () => Date.now() } = {}) {
   const pending = new Map();
   const sweep = () => { const t = now(); for (const [k, v] of pending) if (v.expires <= t) pending.delete(k); };
   return {
