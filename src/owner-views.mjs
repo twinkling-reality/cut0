@@ -11,6 +11,9 @@
 //   /api/board/asset/<id>/record   one asset whole: its details, observations, claims, the owner's
 //                                  words, steps, links, posts, timeline uses and jobs
 //   /api/board/checks?project      the project's checks, standing and past
+//   /api/board/levels?project      where a work sits: identity, outlet, arcs, setups, overrides, conflicts, lift proposals
+//   /api/board/identities          the identities, each with its outlets, works, arc, series and rules
+//   /api/board/skills              the owner's skill per concept: met, guided, unaided, explained
 //   /api/board/suggestions?project precedents that agree, offered as a rule or a check to confirm
 //   /api/board/search?project&q    moments matching words: speech lines, sound events, Vision labels,
 //                                  moments, the owner's words, claims and notes, per asset, ranked
@@ -194,6 +197,14 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/lanes') return { lanes: store.activity.profiles() };
       if (p === '/api/board/media') return media(q);
       if (p === '/api/board/search') return search(q);
+      if (p === '/api/board/identities') return { identities: store.listIdentities().map((i) => store.identityView(i.id)) };
+      if (p === '/api/board/skills') return { skills: store.skills() };
+      if (p === '/api/board/levels') {
+        const project = q.get('project');
+        checkProjectId(project, 'project');
+        store.needProject(project);
+        return { project, ...store.levelsOf(project) };
+      }
       if (p === '/api/board/checks' || p === '/api/board/suggestions') {
         const project = q.get('project');
         checkProjectId(project, 'project');

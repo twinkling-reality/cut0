@@ -100,7 +100,7 @@ async function markdownFiles(a) {
   const token = a.token ?? process.env.CUT0_LANE_TOKEN;
   const dir = path.resolve(a.out);
   fs.mkdirSync(dir, { recursive: true });
-  for (const view of ['brief', 'precedents', 'decisions', 'glossary']) {
+  for (const view of ['brief', 'precedents', 'decisions', 'glossary', 'bible']) {
     let res;
     try {
       res = await fetch(`${api}/api/read?uri=${encodeURIComponent(`cut0://md/${a.project}/${view}`)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });

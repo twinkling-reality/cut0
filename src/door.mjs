@@ -42,7 +42,7 @@ export function budgetOf(b = {}) {
   return out;
 }
 export const WITHHELD = '[withheld: path]';
-const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'link', steps: 'step', guides: 'guide', actions: 'action' };
+const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference' };
 // What a file path or a media file name looks like: an extension of a media file anywhere, a path of
 // two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
 const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));
@@ -537,6 +537,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         const r = store.addPractice(voice, a.project, a.practice);
         return { event: r.event, line: `Recorded how the step went (event ${r.event}, author relayed).` };
       }
+      // An identity, outlet, placement, override, arc, series or reference in the owner's words.
+      const lv = graph.relayKey(a);
+      if (lv) { checkShape(a[lv], lv); return graph.relayLevel(voice, lv, a[lv]); }
       checkShape({ text: a.text, context: a.context }, 'relay');
       if (a.post !== undefined) {
         const ev = store.relay(ctx.lane, a);

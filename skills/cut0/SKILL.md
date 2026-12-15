@@ -91,8 +91,29 @@ budget for the minute or hour is spent: wait.
 
 `cut0 md --project <id> --out <dir>` writes the brief, precedents, decisions and glossary as
 read-only Markdown files. They are views: change things through cut0, never in those files. Over
-MCP the same views are `cut0://md/<project>/brief`, `/precedents`, `/decisions` and
+MCP the same views are `cut0://md/<project>/brief`, `/precedents`, `/decisions`, `/bible` and
 `cut0://md/glossary`.
+
+## Levels
+
+A project is one work. It sits in an identity (a brand, such as the owner's channel) and an
+outlet (where it is published, such as a YouTube channel). `brief` returns `levels`: the
+identity, the outlet with its platform facts, the arc, series, open setups, checks, overrides and
+conflicts. Each pushed precedent says its `level`: work, outlet, identity or person.
+
+- A precedent with `overridden_here` is set aside in this work by the owner. Follow the override.
+- Show every item in `conflicts` to the owner. Never pick a side yourself.
+- Everything you record is at level work. To ask the owner to lift a precedent, propose
+  `lifts` and cite the other works where the same call came up. `board_inbox` tells you when
+  the owner lifts it or declines.
+- Platform facts are not taste. Record one with `facts`, with its source and date.
+- When you plan a work, read the open setups. Record `setups` on ranges, and `payoffs` that
+  point back to them in a work of the same identity.
+- Add references to this work's lookbook with `references`. Give the reason and say whether
+  it was made by AI.
+- `cut0://bible/<identity>` is the identity's bible, read only. `cut0://skills` shows what the
+  owner has met, been guided through, done unaided and explained. Learned means done unaided in a
+  later work. There are no scores.
 
 ## Export
 

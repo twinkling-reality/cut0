@@ -26,16 +26,17 @@ import { CALLS, eventList, createActivity } from './activity.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { MOMENT_SEARCH, momentRows, cleanText } from './moment-search.mjs';
 import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mjs';
+import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, levelStore } from './levels.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector'];
-const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner];
+const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
 const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon];
-const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed];
+const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
 export const extractorActor = (name, tool, version) => ({ actor: `cut0.${name}`, type: 'extractor', tool, version });
@@ -98,7 +99,8 @@ CREATE TRIGGER IF NOT EXISTS events_daemon_names BEFORE INSERT ON events
   WHEN (NEW.actor_type IN ('extractor', 'daemon') AND NEW.actor NOT LIKE 'cut0.%')
     OR (NEW.actor_type = 'agent' AND NEW.actor LIKE 'cut0%')
   BEGIN SELECT RAISE(ABORT, 'cut0 names are the daemon''s own'); END;
-${GRAPH_TRIGGERS}`;
+${GRAPH_TRIGGERS}
+${LEVEL_TRIGGERS}`;
 
 const VIEWS = `
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, title TEXT NOT NULL);
@@ -140,6 +142,7 @@ CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, sc
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 ${MOMENT_SEARCH}
 ${CHECK_VIEWS}
+${LEVEL_VIEWS}
 ${GRAPH_VIEWS}`;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -191,9 +194,11 @@ function migrateJobs(db) {
   }
 }
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...GRAPH_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
+// The owner's level ops and the kind of event each writes.
+const OWNER_LEVEL_OPS = { identity: 'identity', outlet: 'outlet', place: 'placement', lift: 'lift', override: 'override', arc: 'arc', series: 'series', reference: 'reference', fact: 'fact', setup: 'setup', payoff: 'payoff' };
 const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -485,6 +490,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         break;
       default:
         applyGraph({ db, index }, ev, p);
+        applyLevels(db, ev, p);
         break;
     }
   }
@@ -728,6 +734,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       if (c.project) needProject(c.project);
       return { kind: 'connector', project: c.project ?? null, ref: null, about: null, class: c.folder !== undefined ? 'N' : 'D', payload: { ...c, request: requestMeta(request) } };
     },
+    // Identities, outlets, where a work sits, lifts and overrides, arcs, series, setups, payoffs,
+    // references and platform facts (levels.mjs).
+    ...Object.fromEntries(Object.entries(OWNER_LEVEL_OPS).map(([op, kind]) => [op, (input, request) => {
+      const d = store.levelDraft(OWNER, kind, input ?? {});
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    }])),
   };
   const external = new Set();
   // The event as it is signed: what will be stored, without its id and chain hashes.
@@ -1125,14 +1137,20 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const rows = db.prepare(`SELECT e.* FROM events e WHERE e.id > ? AND (
           (e.kind IN ('answer', 'comment') AND e.actor IN (${OWNER_VOICES.map(() => '?').join(', ')}) AND e.ref IN (SELECT id FROM posts WHERE lane = ?))
           OR (e.kind = 'verdict' AND e.ref IN (SELECT id FROM claims WHERE author = ?))
-          OR (e.kind = 'precedent' AND json_extract(e.payload, '$.decision') IN (SELECT id FROM decisions WHERE author = ?)))
-        ORDER BY e.id LIMIT ?`).all(after, ...OWNER_VOICES, lane, lane, lane, limit + 1);
+          OR (e.kind = 'precedent' AND json_extract(e.payload, '$.decision') IN (SELECT id FROM decisions WHERE author = ?))
+          OR (e.kind = 'lift' AND json_extract(e.payload, '$.proposal') IN (SELECT id FROM level_records WHERE kind = 'lift_proposal' AND author = ?)))
+        ORDER BY e.id LIMIT ?`).all(after, ...OWNER_VOICES, lane, lane, lane, lane, limit + 1);
       const more = rows.length > limit;
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
         if (r.kind === 'precedent') {
           // The owner's ruling on a decision this lane asked: the precedent's id, kind, pick and words.
           return { event: id, type: 'precedent', project: r.project, precedent: r.ref, class: r.class, ...v };
+        }
+        if (r.kind === 'lift') {
+          // The owner's answer to this lane's lift proposal: lifted to a level, or declined.
+          const { declined, from: _f, ...rest } = v;
+          return { event: id, type: 'lift', project: r.project, outcome: declined ? 'declined' : 'lifted', ...rest };
         }
         const target = r.kind === 'verdict' ? q.claim.get(r.ref) : q.postRow.get(r.ref);
         const about = r.kind === 'verdict' ? { claim: r.ref, predicate: target?.predicate, subject: target?.subject } : { post: r.ref, post_title: target?.title, post_kind: target?.kind };
@@ -1316,6 +1334,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     close() { db.close(); },
   };
   store.activity = createActivity(db, store);
+  Object.assign(store, levelStore({
+    db, tx, append, needProject,
+    assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
+  }));
   Object.assign(store, graphStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

@@ -82,7 +82,9 @@ export const TOOLS = [
       + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
       + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
-      + 'and Markdown views cut0://md/<project>/brief, /precedents, /decisions and cut0://md/glossary.',
+      + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
+      + 'cut0://arc/<id>, cut0://series/<id>, cut0://setup/<id>, cut0://payoff/<id>, cut0://fact/<id>, cut0://override/<id>, cut0://reference/<id>, cut0://lift/<id>, cut0://conflict/<id>, '
+      + 'and Markdown views cut0://md/<project>/brief, /precedents, /decisions, /bible and cut0://md/glossary.',
     inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
@@ -96,7 +98,10 @@ export const TOOLS = [
       + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, part, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
       + 'branches {part, label, parent, rationale, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, decision, branch, evidence}; '
-      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}. Only the owner records precedents.',
+      + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
+      + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
+      + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
+      + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}. Only the owner records precedents, lifts them and overrides rules.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -110,6 +115,12 @@ export const TOOLS = [
         steps: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         guides: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         actions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        setups: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        payoffs: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        facts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        lifts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        conflicts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        references: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         claims: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
@@ -199,8 +210,10 @@ export const TOOLS = [
     name: 'relay', title: 'Relay the owner\'s chat words',
     description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
       + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, part, source: [{file, quote}], said_at}}): '
-      + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went. Authored relayed, never owner.',
-    inputSchema: { type: 'object', properties: { post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' }, chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' }, project: { type: 'string' }, about: {}, context: { type: 'string' }, precedent: { type: 'object' }, practice: { type: 'object' } } },
+      + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went (state "explained" for the owner explaining a technique in his words). '
+      + 'With identity {id, title, about}, outlet {id, identity, platform, title, url}, placement {project, identity, outlet}, override {project or outlet, rule, reason}, arc {identity, destination, words_kind: verbatim, routes: [{text, when}], supersedes}, '
+      + 'series {identity, title, about, outlet, playlist}, or reference {level: person | identity | work, identity or project, asset | url | uses, reason, in, out, ai_made, source}: the owner\'s levels, from his words. A precedent relayed stays at level work; only the owner lifts it, and overrides a locked rule. Authored relayed, never owner.',
+    inputSchema: { type: 'object', properties: { post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' }, chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' }, project: { type: 'string' }, about: {}, context: { type: 'string' }, precedent: { type: 'object' }, practice: { type: 'object' }, identity: { type: 'object' }, outlet: { type: 'object' }, placement: { type: 'object' }, override: { type: 'object' }, arc: { type: 'object' }, series: { type: 'object' }, reference: { type: 'object' } } },
   },
 ];
 
@@ -214,10 +227,13 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://decision/{id}', name: 'decision', description: 'A decision put to the owner, its options and status', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedent/{id}', name: 'precedent', description: 'One of the owner\'s precedents, with its scope, words and sources', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{part}', name: 'precedents', description: 'The owner\'s precedents for a part (and the whole film), live ones first', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://bible/{identity}', name: 'bible', description: 'An identity\'s bible as read-only Markdown', mimeType: 'text/markdown' },
   { uriTemplate: 'cut0://checks/{project}', name: 'checks', description: 'The owner\'s checks for a project: measurable rules run on proposals of ranges and on exports', mimeType: 'application/json' },
   { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a part of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
   { uriTemplate: 'cut0://concept/{id}', name: 'concept', description: 'An editing concept: definition, aliases, broader and related ones, Final Cut steps, examples', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions or glossary', mimeType: 'text/markdown' },
+  { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions, bible or glossary', mimeType: 'text/markdown' },
 ];
 export const FIXED = [
   { uri: 'cut0://vocabulary', name: 'vocabulary', description: 'Feeling words, topic names, part names, and concept names and aliases, for writing find phrasings. No records.', mimeType: 'application/json' },

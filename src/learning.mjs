@@ -16,10 +16,12 @@ import { Refusal, isStr } from './refusal.mjs';
 import { seconds } from './time.mjs';
 import { overlaps } from './holds.mjs';
 import { terms, partKey } from './graph.mjs';
+import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 
 export const CHECK_VIEWS = `
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
-  scope TEXT NOT NULL, precedent TEXT, status TEXT NOT NULL, superseded_by TEXT, proof TEXT NOT NULL, data TEXT NOT NULL);
+  scope TEXT NOT NULL, precedent TEXT, status TEXT NOT NULL, superseded_by TEXT, proof TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'work',
+  identity TEXT, outlet TEXT, lock TEXT, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS checks_project ON checks (project, status);
 `;
 export const CHECK_TABLES = ['checks'];
@@ -41,6 +43,11 @@ export const MEASURES = {
   'motion.held': {
     params: { max: [0, 1000] }, need: [], dflt: { max: 0 },
     says: (c) => (c.max === 0 ? 'no held frames' : `at most ${c.max} held frames a shot`),
+  },
+  // Measured on exports only: the length of the whole programme.
+  'export.duration': {
+    params: { min: [0, 86400], max: [0, 86400] }, need: [], dflt: {},
+    says: (c) => [c.min !== undefined ? `exports ${c.min} s or longer` : null, c.max !== undefined ? `exports ${c.max} s or shorter` : null].filter(Boolean).join(' and '),
   },
 };
 
@@ -69,8 +76,8 @@ export function checkDraft(db, project, input = {}) {
     condition[k] = input[k];
   }
   for (const k of m.need) if (condition[k] === undefined) fail(k, `a ${input.measure} check needs ${k}.`);
-  if (input.measure === 'shot.length') {
-    if (condition.min === undefined && condition.max === undefined) fail('min', 'a shot.length check gives min, max or both, in seconds.');
+  if (['shot.length', 'export.duration'].includes(input.measure)) {
+    if (condition.min === undefined && condition.max === undefined) fail('min', `a ${input.measure} check gives min, max or both, in seconds.`);
     if (condition.min !== undefined && condition.max !== undefined && condition.min > condition.max) fail('max', 'max is not under min.');
   }
   if (input.measure === 'motion.held' && !Number.isInteger(condition.max)) fail('max', 'max is a whole number of held frames.');
@@ -92,7 +99,16 @@ export function checkDraft(db, project, input = {}) {
     supersedes = old.id;
   }
   if (input.text !== undefined && (!isStr(input.text) || input.text.length > 500)) fail('text', 'text is the owner\'s own wording of the check, up to 500 characters.');
-  return { measure: input.measure, condition, scope, precedent, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
+  // A check is for this work unless the owner puts it at the work's outlet or identity, or on
+  // everything the person makes.
+  const level = input.level ?? 'work';
+  if (!LEVELS.includes(level)) fail('level', `level is one of ${LEVELS.join(', ')}.`);
+  const at = placementOf(db, project);
+  const where = {};
+  if (level === 'identity') { if (!at) fail('level', `work ${project} is in no identity yet: place it first.`); where.identity = at.identity; }
+  if (level === 'outlet') { if (!at?.outlet) fail('level', `work ${project} has no outlet yet: place it on one first.`); where.outlet = at.outlet; }
+  if (input.lock !== undefined && (!LOCKS.includes(input.lock) || level === 'work')) fail('lock', `lock is ${LOCKS.join(' or ')}, for a check above one work.`);
+  return { measure: input.measure, condition, scope, ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), precedent, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
 }
 
 export function applyCheck(db, ev, p) {
@@ -100,8 +116,9 @@ export function applyCheck(db, ev, p) {
     db.prepare("UPDATE checks SET status = 'retired' WHERE id = ?").run(p.retire);
     return;
   }
-  db.prepare('INSERT INTO checks (id, event, time, project, measure, scope, precedent, status, superseded_by, proof, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)')
-    .run(ev.ref, ev.id, ev.time, ev.project, p.measure, p.scope, p.precedent, 'standing', p.owner?.proof?.type ?? 'none', JSON.stringify(p));
+  db.prepare(`INSERT INTO checks (id, event, time, project, measure, scope, precedent, status, superseded_by, proof, level, identity, outlet, lock, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, p.measure, p.scope, p.precedent, 'standing',
+    p.owner?.proof?.type ?? 'none', p.level ?? 'work', p.identity ?? null, p.outlet ?? null, p.lock ?? null, JSON.stringify(p));
   if (p.supersedes) db.prepare("UPDATE checks SET status = 'widened', superseded_by = ? WHERE id = ?").run(ev.ref, p.supersedes);
 }
 
@@ -110,6 +127,7 @@ export function checkOut(row) {
   const p = JSON.parse(row.data);
   return {
     id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope,
+    level: row.level ?? 'work', ...(row.identity ? { identity: row.identity } : {}), ...(row.outlet ? { outlet: row.outlet } : {}), ...(row.lock ? { lock: row.lock } : {}),
     precedent: row.precedent, cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
     says: MEASURES[row.measure]?.says(p.condition) ?? row.measure, confirmed: { event: row.event, proof: row.proof },
   };
@@ -135,7 +153,23 @@ function integrated(pieces) {
 
 export function createChecks({ store }) {
   const db = store.db;
-  const standing = (project) => db.prepare("SELECT * FROM checks WHERE project = ? AND status = 'standing' ORDER BY event").all(project).map(checkOut);
+  // The standing checks that reach a work (its own, and those of its outlet, its identity and the
+  // person), less those an override in the work or its outlet sets aside.
+  const standing = (project) => {
+    const outlet = placementOf(db, project)?.outlet ?? '';
+    const over = new Set(db.prepare("SELECT target FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL))")
+      .all(project, outlet).map((r) => r.target));
+    return db.prepare("SELECT * FROM checks WHERE status = 'standing' ORDER BY event").all()
+      .filter((r) => !over.has(r.id) && reaches(db, project, { level: r.level, project: r.project, identity: r.identity, outlet: r.outlet })).map(checkOut);
+  };
+  // The measurable platform facts of the work's outlet: run like checks, never overridden.
+  const facts = (project) => {
+    const outlet = placementOf(db, project)?.outlet;
+    const platform = outlet ? db.prepare('SELECT platform FROM outlets WHERE id = ?').get(outlet)?.platform : null;
+    if (!platform) return [];
+    return db.prepare("SELECT * FROM level_records WHERE kind = 'fact' AND platform = ? AND status = 'standing' ORDER BY event").all(platform)
+      .map((r) => ({ ...JSON.parse(r.data), id: r.id })).filter((f) => f.measure && MEASURES[f.measure]);
+  };
   const latest = (project, asset, name) => store.listObservations({ project, asset, name, full: true })[0] ?? null;
 
   // The ranges of what a proposal wrote: claims about a range, versions of a part, and the media
@@ -166,7 +200,7 @@ export function createChecks({ store }) {
   // are one programme (an export), so loudness is measured over all of them together. Ranges in
   // held media are left out and not named.
   function run(project, ranges, { whole = false } = {}) {
-    const checks = standing(project);
+    const checks = [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))];
     const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
     if (!checks.length) return out;
     const shown = ranges.filter((r) => {
@@ -177,8 +211,9 @@ export function createChecks({ store }) {
     const at = (r) => ({ asset: r.asset, in_s: r2(r.in_s), out_s: r2(r.out_s), ...(r.ref ? { ref: r.ref } : {}) });
     const where = (r) => `${r.asset} ${r2(r.in_s)}-${r2(r.out_s)} s`;
     for (const c of checks) {
-      const from = `check ${c.id}, from precedent ${c.precedent}`;
-      const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, value, words: `${words} (${from})` });
+      const from = c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
+        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from precedent ${c.precedent}`;
+      const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from})` });
       const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
       if (c.measure === 'shot.length') {
         for (const r of shown) {
@@ -196,6 +231,13 @@ export function createChecks({ store }) {
           if (inside.length > c.condition.max) failed(r, inside.length, `${inside.length} held frame${inside.length === 1 ? '' : 's'} in ${where(r)} (at ${inside.slice(0, 3).map((f) => `${r2(f.t)} s`).join(', ')}); ${c.condition.max === 0 ? 'none are' : `at most ${c.condition.max} are`} allowed`);
           else out.passed++;
         }
+      }
+      if (c.measure === 'export.duration' && whole && ranges.length) {
+        // Held ranges count toward the length; nothing of what they hold is read.
+        const d = r2(ranges.reduce((s, r) => s + (r.out_s - r.in_s), 0));
+        if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(null, d, `the export is ${d} s; the shortest allowed is ${c.condition.min} s`);
+        else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(null, d, `the export is ${d} s; the longest allowed is ${c.condition.max} s`);
+        else out.passed++;
       }
       if (c.measure === 'loudness.integrated') {
         const groups = whole ? [shown] : shown.map((r) => [r]);
@@ -217,11 +259,16 @@ export function createChecks({ store }) {
   // A sentence for a door reply, or ''.
   const line = (r) => (r.failed.length ? ` ${r.failed.length} check${r.failed.length === 1 ? '' : 's'} failed: ${r.failed.slice(0, 3).map((f) => f.words).join('; ')}${r.failed.length > 3 ? '; and more in checks.failed' : ''}.` : '');
 
-  // Every check of a project, with the status of the precedent it came from: a check stands until
-  // the owner retires it, even when its precedent was replaced.
-  const list = (project) => db.prepare('SELECT * FROM checks WHERE project = ? ORDER BY event').all(project).map(checkOut)
-    .map((c) => ({ ...c, precedent_status: db.prepare('SELECT status FROM precedents WHERE id = ?').get(c.precedent)?.status ?? null }));
-  return { standing, rangesOf, run, line, list };
+  // Every check made in a work, then the standing ones that reach it from its outlet, identity and
+  // the person, each with the status of the precedent it came from: a check stands until the owner
+  // retires it, even when its precedent was replaced.
+  const list = (project) => {
+    const own = db.prepare('SELECT * FROM checks WHERE project = ? ORDER BY event').all(project).map(checkOut);
+    const ids = new Set(own.map((c) => c.id));
+    return [...own, ...standing(project).filter((c) => !ids.has(c.id))]
+      .map((c) => ({ ...c, precedent_status: db.prepare('SELECT status FROM precedents WHERE id = ?').get(c.precedent)?.status ?? null }));
+  };
+  return { standing, facts, rangesOf, run, line, list };
 }
 
 // ---------- counters ----------

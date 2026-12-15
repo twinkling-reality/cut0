@@ -17,12 +17,18 @@ import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
 import { partKey, WHOLE_FILM } from './graph.mjs';
 import { countersOf, createChecks } from './learning.mjs';
+import { LEVEL_TYPES } from './levels.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
 // concept added in the same call), and the event kind of each.
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action' };
-export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary'];
+// Level records lanes write (levels.mjs): setups and payoffs on ranges, platform facts with their
+// source, lift proposals, reported conflicts and lookbook references.
+const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS };
+export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
+// What the lead relays from the owner's chat words, beside precedents and practice.
+const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
 const HELD = Object.freeze({ withheld: 'about media the owner holds' });
 const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents only when the owner turns on share.private for this project' });
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -127,12 +133,19 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     const who = p.voice === 'owner' ? 'owner' : 'relayed';
     const words = p.words ? `; ${who}, ${p.words.kind}: "${short(p.words.text, 160)}"` : `; ${who}, no words recorded`;
     const st = p.status === 'standing' ? '' : ` [${p.status}${p.superseded_by ? ` by ${p.superseded_by}` : ''}]`;
-    return `${what}${q}${words}${st}`;
+    const lv = p.level && p.level !== 'work' ? ` [level ${p.level}${p.lock === 'locked' ? ', locked' : ''}]` : '';
+    return `${what}${q}${words}${st}${lv}`;
   }
   const compact = (p) => ({
     id: p.id, uri: p.uri, line: p.line ?? precedentLine(p), kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
     part: p.part, topics: p.topics, voice: p.voice, words: p.words, ...(p.decision ? { decision: p.decision } : {}),
+    level: p.level ?? 'work', ...(p.level && p.level !== 'work' ? { from: p.project } : {}), ...(p.identity ? { identity: p.identity } : {}), ...(p.outlet ? { outlet: p.outlet } : {}), ...(p.lock ? { lock: p.lock } : {}),
   });
+  // A pushed precedent says when an override in this work or its outlet sets it aside here.
+  const overriddenIn = (project) => {
+    const o = store.overridesIn(project);
+    return (p) => (o.has(p.id) ? { ...p, overridden_here: o.get(p.id) } : p);
+  };
 
   const lineOf = {
     decision: (d) => ({ id: d.id, type: 'decision', uri: d.uri, line: `decision "${short(d.question, 100)}" (${d.status}; ${d.options.length} options${d.part ? `; part ${d.part}` : ''})`, status: d.status }),
@@ -184,13 +197,49 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
   // The owner's precedents an agent must follow for a part and topics, found without searching.
   function standing(project, { part, topics } = {}) {
     if (!project || (!part && !topics?.length)) return undefined;
-    return store.standingFor({ project, part: part ?? null, topics: topics ?? [], projects: seen }).map(precedentView).filter(Boolean).map(compact);
+    return store.standingFor({ project, part: part ?? null, topics: topics ?? [], projects: seen }).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
   }
-  // Every live precedent of a project that reaches past one item, and those about the whole film.
+  // Every live precedent of a project that reaches past one item, and those about the whole film,
+  // then those lifted to a level that reaches it from other works.
   function standingAll(project) {
-    return store.listPrecedents({ project, status: ['standing', 'open'] })
-      .filter((p) => p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || !p.part || p.part === WHOLE_FILM)
-      .map(precedentView).filter(Boolean).map(compact);
+    const own = store.listPrecedents({ project, status: ['standing', 'open'] })
+      .filter((p) => p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || !p.part || p.part === WHOLE_FILM);
+    const above = store.standingFor({ project, part: null, topics: [], projects: seen }).filter((p) => p.project !== project);
+    return [...own, ...above].map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
+  }
+
+  // ---------- levels ----------
+
+  const rangeShown = (r) => seen(r.project, r.class) && shown({ asset: r.asset, in_s: r.in_s, out_s: r.out_s });
+  const refShown = (r) => (r.asset && heldOf(r.asset) ? { ...r, asset: undefined, range: undefined, withheld: HELD.withheld } : r);
+  // Where a work sits, each record labelled with its level, as an agent may see it.
+  function levelsView(project) {
+    const l = store.levelsOf(project);
+    const refs = l.references;
+    return {
+      ...l, open_setups: l.open_setups.filter(rangeShown),
+      references: { person: refs.person.map(refShown), identity: refs.identity.map(refShown), work: refs.work.map(refShown) },
+    };
+  }
+  function levelRecordView(type, id) {
+    const r = store.getLevelRecord(type, id);
+    if (!r) return null;
+    if (['setup', 'payoff'].includes(type)) return rangeShown(r) ? r : null;
+    return type === 'reference' ? refShown(r) : r;
+  }
+  function identityShown(id) {
+    const v = store.identityView(id);
+    if (!v) return null;
+    const ps = (ids) => ids.map((x) => precedentView(store.getPrecedent(x))).filter(Boolean).map(compact);
+    return {
+      ...v, precedents: ps(v.precedents), outlet_precedents: ps(v.outlet_precedents), person_precedents: ps(v.person_precedents),
+      setups: v.setups.filter(rangeShown), payoffs: v.payoffs.filter(rangeShown), look_book: v.look_book.map(refShown),
+    };
+  }
+  const relayKey = (a) => Object.keys(RELAY_LEVELS).find((k) => a?.[k] !== undefined) ?? null;
+  function relayLevel(voice, key, input) {
+    const r = store.addLevel(voice, RELAY_LEVELS[key], input);
+    return { id: r.id, line: `Recorded the owner's ${key} as ${r.id} (author relayed).` };
   }
 
   // ---------- search and lists ----------
@@ -245,6 +294,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
       return e;
     };
     for (const k of Object.keys(RECORD_LISTS).filter((x) => lists.includes(x))) {
+      if (LEVEL_LISTS[k]) {
+        out[k] = a[k].map((item, i) => {
+          try { return store.addLevel(env, LEVEL_LISTS[k], { ...item, project }).id; } catch (e) { throw at(e, `${k}[${i}]`); }
+        });
+        continue;
+      }
       if (k === 'actions') {
         const r = store.addActions(env, project, a.actions);
         out.actions = r.ids;
@@ -330,8 +385,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, part: x.part, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended ? { recommended: true } : {}) })) })),
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, part: b.part, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       parts: partsOf(project),
-      read_next: ['cut0://vocabulary', `cut0://precedents/${project}${part ? `/${part}` : ''}`, `cut0://md/${project}/brief`],
-      line: `${p.title}${part ? `, part ${part}` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}.`,
+      levels: levelsView(project),
+      read_next: ['cut0://vocabulary', `cut0://precedents/${project}${part ? `/${part}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`],
+      line: `${p.title}${part ? `, part ${part}` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${store.levelsOf(project).line}`,
     };
   };
   function precedentsOf(project, partText) {
@@ -347,6 +403,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     return {
       project, part,
       precedents: [...live, ...replaced].map((p) => ({ ...p, source: located(p.source), counts: counts.get(p.id) ?? { pushed: 0, followed: 0, edited: 0, overridden: 0 } })),
+      // Rules of other works lifted to a level that reaches this one: its outlet, identity, the person.
+      from_levels: store.standingFor({ project, part: null, topics: [], projects: seen }).filter((p) => p.project !== project).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)),
       open_decisions: open.map((x) => lineOf.decision(x)),
       search: `find {"project": "${project}"${part ? `, "part": "${part}"` : ''}, "phrasings": ["...", "..."], "topics": [...]}`,
     };
@@ -374,7 +432,17 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
         ...(b.parts.length ? b.parts.map((p) => `- ${one(p.label)} (\`${p.key}\`)`) : ['None named yet.']), '',
         '## Versions', '',
         ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.part}, ${x.duration_s} s${x.parent ? `, from ${x.parent}` : ''}`) : ['None yet.']), '',
+        '## Where this work sits', '', one(b.levels.line), '',
+        ...(b.levels.arcs.length ? b.levels.arcs.map((x) => `- Arc **${x.id}** (identity): "${one(x.destination)}"`) : []),
+        ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),
+        ...b.levels.conflicts.map((x) => `- Conflict: ${one(x.line)}`),
+        ...b.levels.overrides.map((x) => `- Override **${x.id}** sets aside ${x.rule} here: "${one(x.reason)}"`), '',
       ].join('\n');
+    },
+    // The identity's bible: everything recorded at its level, read only.
+    bible(project) {
+      const at = store.placementOf(project);
+      return at ? bibleOf(at.identity) : [`# Bible`, '', HEAD, '', `Work ${project} is in no identity yet.`, ''].join('\n');
     },
     precedents(project) {
       const v = guard(precedentsOf(project));
@@ -439,6 +507,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
       store.needProject(m[1]);
       return { uri, checks: createChecks({ store }).list(m[1]), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
     }
+    if (uri === 'cut0://identities') return { uri, identities: store.listIdentities() };
+    if ((m = /^cut0:\/\/identity\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, ...found(identityShown(m[1]), 'identity', m[1]) };
+    if ((m = /^cut0:\/\/outlet\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, outlet: found(store.getOutlet(m[1]), 'outlet', m[1]) };
+    if ((m = /^cut0:\/\/levels\/([^/]+)$/.exec(uri))) { store.needProject(m[1]); return { uri, ...levelsView(m[1]) }; }
+    if (uri === 'cut0://skills') return { uri, skills: store.skills(), use: 'The person\'s skill with each concept: met, guided, unaided and explained. Learned means done unaided in a later work. There are no scores.' };
+    if ((m = /^cut0:\/\/bible\/([a-z0-9-]{1,64})$/.exec(uri))) { found(store.getIdentity(m[1]), 'identity', m[1]); return { uri, mimeType: 'text/markdown', markdown: bibleOf(m[1]) }; }
+    if ((m = /^cut0:\/\/(fact|override|arc|series|setup|payoff|reference|lift|conflict)\/([a-z]\d+)$/.exec(uri))) return { uri, [m[1]]: found(levelRecordView(m[1], m[2]), m[1], m[2]) };
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
@@ -457,5 +532,29 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     return null;
   }
 
-  return { line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary };
+  // The bible of an identity as Markdown, from its records.
+  function bibleOf(id) {
+    const v = identityShown(id);
+    const out = [`# ${one(v.identity.title)}: bible`, '', HEAD, ''];
+    if (v.identity.about) out.push(one(v.identity.about), '');
+    const list = (title, items, none = 'None yet.') => out.push(`## ${title}`, '', ...(items.length ? items : [none]), '');
+    list('Where it publishes', v.outlets.flatMap((o) => [`- **${o.id}** ${o.platform}: ${one(o.title)}`, ...o.facts.map((f) => `  - Platform fact **${f.id}**: ${one(f.text)} (${f.source.url ?? one(f.source.title)}, as of ${f.as_of})`)]));
+    const arcs = v.arcs.filter((a) => a.status === 'standing');
+    list('Arc', arcs.flatMap((a) => [`Destination, in the owner's words (**${a.id}**): "${one(a.destination)}"`, ...(a.routes ?? []).map((r) => `- Alternative route: ${one(r.text)}${r.when ? ` (when ${one(r.when)})` : ''}`)]));
+    const old = v.arcs.filter((a) => a.status !== 'standing');
+    if (old.length) list('Earlier destinations, kept', old.map((a) => `- **${a.id}** "${one(a.destination)}" (superseded by ${a.by})`));
+    list('Series', v.series.filter((s) => s.status === 'standing').map((s) => `- **${s.id}** ${one(s.title)}${s.about ? `: ${one(s.about)}` : ''}${s.outlet ? ` (${s.outlet}${s.playlist ? `, ${one(s.playlist)}` : ''})` : ''}`));
+    const rule = (p) => `- **${p.id}** ${one(p.line)}`;
+    list('Rules of this identity', v.precedents.filter((p) => p.status === 'standing').map(rule));
+    list('Rules of its outlets', v.outlet_precedents.filter((p) => p.status === 'standing').map(rule));
+    list('Rules for everything the owner makes', v.person_precedents.filter((p) => p.status === 'standing').map(rule));
+    list('Overrides of these rules', v.overrides.map((o) => `- **${o.id}** in ${o.project ?? o.outlet} sets aside ${o.rule}: "${one(o.reason)}"`), 'None.');
+    list('Open setups', v.setups.filter((s) => s.status === 'open').map((s) => `- **${s.id}** in ${s.project}: ${one(s.promise)}${s.arc ? ` (arc ${s.arc})` : ''}`), 'None.');
+    list('Paid setups', v.setups.filter((s) => s.status === 'paid').map((s) => `- **${s.id}** in ${s.project}: ${one(s.promise)}, paid by ${s.by}`), 'None.');
+    list('Look book', v.look_book.map((r) => `- **${r.id}** ${one(r.reason)}${r.url ? ` (${r.url})` : ''}${r.ai_made ? ', made by AI' : ''}`));
+    list('Works', v.works.map((w) => `- ${w}`));
+    return out.join('\n');
+  }
+
+  return { line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel };
 }

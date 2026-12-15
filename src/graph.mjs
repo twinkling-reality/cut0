@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6 } from './records.mjs';
+import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link'],
@@ -29,7 +30,8 @@ export const REACH = ['item', 'kind', 'rule'];
 export const PRECEDENT_STATUS = ['standing', 'open', 'superseded', 'reversed'];
 export const WORDS_KINDS = ['verbatim', 'paraphrase'];
 export const LINK_RELATIONS = ['example', 'broader', 'narrower', 'related', 'uses'];
-export const PRACTICE_STATES = ['done', 'stuck', 'done-unaided', 'skipped'];
+// explained: the owner put the technique in his own words.
+export const PRACTICE_STATES = ['done', 'stuck', 'done-unaided', 'skipped', 'explained'];
 export const FADES = ['full', 'hint', 'label', 'goal'];
 export const WHOLE_FILM = 'whole-film';
 
@@ -438,11 +440,14 @@ export function graphStore(ctx) {
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
     const cls = c.cls(input.class);
+    // Where it applies: this work unless the owner says otherwise (levels.mjs).
+    const lv = precedentLevel(db, env, project, input);
+    c.problems.push(...lv.problems);
     c.done();
     return {
       class: cls, decision: d,
       payload: {
-        kind, ...(d ? { decision: d.id } : {}), part, ...(partLabel ? { part_label: partLabel } : {}), topics,
+        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), part, ...(partLabel ? { part_label: partLabel } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
         ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
@@ -703,7 +708,7 @@ export function graphStore(ctx) {
     if (!steps.includes(input.step)) c.fail('step', `step is one of guide ${g.id}'s step numbers: ${steps.join(', ')}.`);
     const state = c.oneOf(input.state, 'state', PRACTICE_STATES, { required: true });
     const fade = c.oneOf(input.fade, 'fade', FADES);
-    const text = c.text(input.text, 'text', { required: env.actor === 'relayed', max: 4000, fix: 'add text: the owner\'s words saying how the step went.' });
+    const text = c.text(input.text, 'text', { required: env.actor === 'relayed' || input.state === 'explained', max: 4000, fix: input.state === 'explained' ? 'add text: the owner\'s own explanation of the technique.' : 'add text: the owner\'s words saying how the step went.' });
     c.done();
     return { guide: g.id, payload: { guide: g.id, step: input.step, state, ...(fade ? { fade } : {}), ...(text ? { text } : {}), ...(env.relayed_by ? { relayed_by: env.relayed_by } : {}) } };
   }
@@ -733,6 +738,7 @@ export function graphStore(ctx) {
     const label = (id) => d?.options.find((o) => o.id === id)?.label ?? null;
     return {
       id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
+      ...precedentLevelOf(db, row.id),
       voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}), class: row.class,
       decision: p.decision ?? null, part: p.part, part_label: p.part_label ?? null, topics: p.topics ?? [],
       question: d?.question ?? p.question ?? null, options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : (p.options ?? []).map((o) => ({ label: o })),
@@ -836,18 +842,24 @@ export function graphStore(ctx) {
   // The precedents an agent must see for a part and topics, without searching: every standing
   // precedent of that part (or the whole film), and every standing rule or kind-wide no that shares
   // a topic. Rules come first.
+  // A work's own precedents by part and topic, and those lifted to a level that reaches it (its
+  // outlet, its identity, the person): a work-level precedent of another work never reaches it.
   function standingFor({ project, part, topics = [], projects }) {
-    const rows = all("SELECT * FROM precedents WHERE status IN ('standing', 'open') ORDER BY event DESC");
+    const rows = all(`SELECT p.*, l.level, l.identity AS l_identity, l.outlet AS l_outlet FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+      WHERE p.status IN ('standing', 'open') ORDER BY p.event DESC`);
     const want = new Set(topics);
     const hits = [];
     for (const r of rows) {
       if (projects && !projects(r.project, r.class)) continue;
+      const here = r.project === project;
+      const above = (r.level ?? 'work') !== 'work';
+      if (!here && !(above && reaches(db, project, { level: r.level, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
       const tp = JSON.parse(r.topics);
       const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
-      const samePart = r.project === project && part && partCovers(part, r.part);
-      const whole = r.project === project && (r.part === WHOLE_FILM || r.part === null);
-      const shared = tp.some((t) => want.has(t)) && (wide || r.project === project);
-      if (samePart || whole || shared) hits.push({ row: r, wide });
+      const samePart = here && part && partCovers(part, r.part);
+      const whole = here && (r.part === WHOLE_FILM || r.part === null);
+      const shared = tp.some((t) => want.has(t));
+      if (samePart || whole || shared || (above && !here)) hits.push({ row: r, wide });
     }
     hits.sort((a, b) => Number(b.wide) - Number(a.wide));
     return hits.slice(0, 40).map((h) => precedentOut(h.row));
