@@ -64,7 +64,9 @@ deleted after the lookup, and the activity log keeps only its size and hash.
 
 Lookups run one at a time, the owner's first. At most 2 of one lane wait or run at once, and 6 of
 all agents; one more is refused with 429 until an answer comes. The owner has 2 of their own. A
-picture is read, and written to the work folder, only when its turn comes.
+picture is read, and written to the work folder, only when its turn comes. A picture given by path
+is answered alike when the file is missing, outside the project's folders, not media, unreadable
+or held, so an answer tells no file apart.
 
 ## Previews
 

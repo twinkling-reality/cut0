@@ -33,6 +33,7 @@ import { checkInput, contentId, inside, withQos, withReadCheck, VIDEO_EXT, STILL
 import { lastRuns } from './fcp/connector.mjs';
 import { seconds } from './time.mjs';
 import { ASSET_ID, round6, rangeUri, toRange } from './records.mjs';
+import { agentMayRead } from './scan-rules.mjs';
 
 export const CANON = 299;
 export const MARGIN = Object.freeze({ high: 0.10, medium: 0.05 });
@@ -185,6 +186,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
   const work = path.join(dataDir, 'work');
   const waiting = { owner: [], agents: [] };
   const inLine = new Map();
+  const folders = (project) => store.folders(project).map((f) => f.path);
   let busy = false;
 
   // ---------- the ingest job ----------
@@ -245,7 +247,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
 
   // The picture as a file the tool reads: { query, cleanup, self }, self being the asset the
   // picture comes from (left out of the search unless asked).
-  async function queryOf(image, project, { roots }) {
+  async function queryOf(image, project, { roots, footage }) {
     const fix = () => new Refusal({ field: 'image', fix: IMAGE_FIX });
     if (Buffer.isBuffer(image)) return written(image);
     if (typeof image === 'string') {
@@ -276,26 +278,26 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
       return { query: { video: input.file, t }, self: a.id };
     }
     if (image.path !== undefined) {
-      const nowhere = () => new Refusal({ field: 'image.path', fix: 'give the absolute path of a still or movie inside a folder of this project, or a folder the owner named with --footage.' });
-      let real;
+      // What the name alone says is answered first; then a file that is missing, outside the
+      // folders, unreadable, not media or held gets one answer, so no file is told apart.
+      const nowhere = () => new Refusal({ field: 'image.path', fix: 'give the absolute path of a still or movie the owner does not hold, inside a folder of this project or a folder the owner named with --footage.' });
+      if (typeof image.path !== 'string' || !path.isAbsolute(image.path)) throw nowhere();
+      const kind = kindOf(image.path);
+      if (!kind) throw nowhere();
+      const movie = (file) => AV_READS.has(path.extname(file).toLowerCase());
+      if (kind === 'video' && t === null) throw needT();
+      if (kind === 'video' && !movie(image.path)) throw new Refusal({ field: 'image.path', fix: 'a movie to take a frame from is a .mov, .mp4 or .m4v file.' });
       try {
-        if (typeof image.path !== 'string' || !path.isAbsolute(image.path)) throw nowhere();
-        real = await fsp.realpath(image.path);
-        if (!inside(real, roots) || !kindOf(real) || !(await fsp.stat(real)).isFile()) throw nowhere();
+        const real = await fsp.realpath(image.path);
+        if (!inside(real, roots) || kindOf(real) !== kind || (kind === 'video' && !movie(real))) throw nowhere();
+        const { id } = await contentId(real);
+        if (!agentMayRead(store, real, id, { folders: folders(project), footage, skip: [dataDir] })) throw nowhere();
+        const hold = store.holdOf(id, real);
+        if (hold === true || (kind === 'video' && inHold(t, hold))) throw nowhere();
+        await checkInput(real, kind);
+        const self = store.inProject(project, id) ? id : null;
+        return kind === 'image' ? { query: { image: real }, self } : { query: { video: real, t }, self };
       } catch { throw nowhere(); }
-      const id = (await contentId(real)).id;
-      const hold = store.holdOf(id, real);
-      if (hold === true) throw new Refusal({ field: 'image.path', fix: 'that file is held by the owner: it is not looked at.' }, 403);
-      const self = store.inProject(project, id) ? id : null;
-      if (kindOf(real) === 'image') {
-        await checkInput(real, 'image');
-        return { query: { image: real }, self };
-      }
-      if (t === null) throw needT();
-      if (inHold(t, hold)) throw heldT();
-      if (!AV_READS.has(path.extname(real).toLowerCase())) throw new Refusal({ field: 'image.path', fix: 'a movie to take a frame from is a .mov, .mp4 or .m4v file.' });
-      await checkInput(real, 'video');
-      return { query: { video: real, t }, self };
     }
     throw fix();
   }
@@ -370,7 +372,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
     const filmUses = film ? usesIn(project, assets.map((x) => x.id)) : new Map();
     const ofFilm = (u) => !film || u.value?.sequence === film.id;
     if (scope === 'film') assets = assets.filter((x) => (filmUses.get(x.id) ?? []).some(ofFilm));
-    const q = await queryOf(a.image, project, { roots: [...store.folders(project).map((f) => f.path), ...footage] });
+    const q = await queryOf(a.image, project, { roots: [...folders(project), ...footage], footage });
     // Each folder's real path is found once for the whole lookup.
     const seen = new Map();
     const source = (p, id) => sourceOf(p, id, seen);

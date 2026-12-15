@@ -14,6 +14,7 @@ import { validatePost } from './posts.mjs';
 import { agentActor, DAEMON } from './store.mjs';
 import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
+import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold } from './holds.mjs';
 import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
@@ -408,6 +409,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
           real = await fsp.realpath(m.path);
           if (!inside(real, roots) || !mediaType(real) || !(await fsp.stat(real)).isFile()) throw nowhere();
           sampled = await contentId(real);
+          if (!agentMayRead(store, real, sampled.id, { footage, skip: [dataDir, keyDir].filter(Boolean) })) throw nowhere();
         } catch { throw nowhere(); }
         const { id } = await resolveAsset(store, real, sampled.id);
         const info = await inspect(real, field, { id }).catch(() => { throw nowhere(); });

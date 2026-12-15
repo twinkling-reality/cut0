@@ -20,11 +20,8 @@ import { watchOf } from './fcp/watch.mjs';
 import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf, withReadCheck } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
+import { dirRule, namesOf } from './scan-rules.mjs';
 
-const SKIP_DIRS = /\.(fcpbundle|photoslibrary|app|bundle|lrlibrary|cocatalog|imovielibrary|tvlibrary)$/i;
-// Folders of media made from other media: frames and thumbnails, and editors' render, proxy,
-// transcode and analysis caches. Skipped unless an ingest asks for them.
-export const DERIVED_DIRS = /^(frames|thumbs|thumbnails|proxies|proxy media|transcoded media|optimized media|render files|analysis files|thumbnail media|peaks data)$/i;
 const VISION_TOLERANCE = 0.5; // seconds: each sample is the nearest frame that decodes cheaply
 const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read from its proxy
 const SPEECH_GATE = 0.5; // SoundAnalysis speech confidence from which a window counts as speech
@@ -60,7 +57,7 @@ export const mediaType = (file) => {
 // true, and so are the folders named in names: a folder name, or a path relative to the folder.
 export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [] } = {}) {
   const out = [];
-  const named = new Set(names.map((n) => n.replace(/\/+$/, '').toLowerCase()));
+  const named = namesOf(names);
   const walk = async (dir) => {
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
@@ -69,10 +66,9 @@ export async function listMedia(folder, { skip = [], names = [], derived = false
       if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (SKIP_DIRS.test(e.name) || skip.includes(p)) continue;
-        const rel = path.relative(folder, p).toLowerCase();
-        if ((!derived && DERIVED_DIRS.test(e.name)) || named.has(e.name.toLowerCase()) || named.has(rel)) { skipped.push(rel); continue; }
-        await walk(p);
+        const why = dirRule(folder, p, { skip, named, derived });
+        if (why === 'named') skipped.push(path.relative(folder, p).toLowerCase());
+        if (!why) await walk(p);
       } else if (e.isFile() && mediaType(p)) out.push(p);
     }
   };

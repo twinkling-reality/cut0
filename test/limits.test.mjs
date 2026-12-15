@@ -14,6 +14,7 @@ import { LANES_LIVE, MINTS_PER_HOUR } from '../src/door.mjs';
 import { openStore, DAEMON, OWNER, extractorActor, agentActor } from '../src/store.mjs';
 import { REVOKED, FOLD_ROWS, FOLD_MS, readsOf, createActivity, CALLS } from '../src/activity.mjs';
 import { createFrameLookup, printsFile, WAIT_LANE, WAIT_ALL } from '../src/frame-lookup.mjs';
+import { contentId } from '../src/media.mjs';
 import { execFileSync } from 'node:child_process';
 
 let d;
@@ -827,3 +828,62 @@ test('frame lookups wait in a bounded line: a few per lane and in all, the owner
   f.store.close();
 });
 
+test('a {path} picture gets one answer for a missing file, one outside, one not media, one unreadable and one held', async () => {
+  const f = lookups();
+  const outside = path.join(path.dirname(f.folder), 'outside.png');
+  fs.copyFileSync(f.still, outside);
+  fs.writeFileSync(path.join(f.folder, 'notes.png'), 'plain text');
+  const held = path.join(f.folder, 'held.png');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=white:size=32x18', '-frames:v', '1', held]);
+  f.store.hold(OWNER, { path: fs.realpathSync(held), hold: true, project: 'film' });
+  fs.writeFileSync(path.join(f.folder, 'broken.mov'), 'not a movie');
+  const answers = [];
+  for (const p of [path.join(f.folder, 'nothing.png'), outside, path.join(f.folder, 'notes.png'), held, path.join(f.folder, 'nothing.mov'), path.join(f.folder, 'broken.mov')]) {
+    const r = await settled(f.frames.forAgent({ project: 'film', image: { path: p, t: 1 } }, { lane: 'a' }));
+    answers.push(`${r.status} ${r.fix}`);
+  }
+  assert.equal(new Set(answers).size, 1, answers.join('\n'));
+  f.store.close();
+});
+
+test('a file named inside a project folder is read only where the folder\'s scan goes, or at a path an asset has', async () => {
+  const f = lookups();
+  const png = (rel, c = 'gray') => {
+    const p = path.join(f.folder, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=${c}:size=32x18`, '-frames:v', '1', p]);
+    return p;
+  };
+  f.store.enqueueJob({ project: 'film', ref: f.folder, kind: 'scan', data: { folder: f.folder, skip: ['Skip Me'], derived: false } });
+  const unseen = ['.private/a.png', '.b.png', 'Old.fcpbundle/c.png', 'proxies/d.png', 'Skip Me/e.png'].map((r) => png(r));
+  const known = png('thumbs/known.png', 'black');
+  f.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'film', { id: (await contentId(known)).id, path: known, type: 'image', probe: { type: 'image', width: 32, height: 18 } });
+  const seen = [png('Day 1/ok.png'), known];
+  // Each answer, letting a lookup that reaches Vision through.
+  const ask = async (p) => {
+    let over = false;
+    const r = settled(f.frames.forAgent({ project: 'film', image: { path: p } }, { lane: 'a' })).finally(() => { over = true; });
+    const n = f.started.length;
+    while (!over && f.started.length === n) await new Promise((x) => setImmediate(x));
+    if (!over) await f.turn();
+    return r;
+  };
+  const nowhere = await ask(path.join(f.folder, 'nothing.png'));
+  for (const p of unseen) assert.deepEqual(await ask(p), nowhere, p);
+  for (const p of seen) assert.ok((await ask(p)).ok, p);
+  assert.deepEqual(f.started.map((x) => x.query), seen);
+  f.store.close();
+  // A post the same way, in the daemon: a hidden file of a project folder is no file it can use.
+  const folder = path.join(tmpDir('limits-scan'), 'Shoot');
+  fs.mkdirSync(path.join(folder, '.private'), { recursive: true });
+  d.store.createProject(DAEMON, { id: 'shoot' });
+  d.store.addFolder(DAEMON, 'shoot', { path: folder });
+  for (const rel of ['.private/x.png', 'ok.png']) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=32x18', '-frames:v', '1', path.join(folder, rel)]);
+  const lane = (await mintAs(d.leadToken, { lane: 'scan-poster', scopes: ['post'] })).json.token;
+  const made = { how: 'script', basis: 'judged', rough: true, silent: true, unseen: 'no sound' };
+  const post = (rel) => tool(d, lane, 'board_post', { project: 'shoot', kind: 'preview', title: 'look', made, media: [{ path: path.join(folder, rel) }] });
+  const [hidden, missing] = [await post('.private/x.png'), await post('nothing.png')];
+  assert.deepEqual([hidden.status, hidden.json.problems], [missing.status, missing.json.problems]);
+  const ok = await post('ok.png');
+  assert.equal(ok.status, 201, ok.text);
+});

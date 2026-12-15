@@ -107,6 +107,12 @@ Unicode form, or through a link, still holds its files. A file with more than on
 kernel may name by any of them, is also read by its name when that name is the file and its folder
 is inside them. sips, which reads by name, reads a copy cut0 makes from the file it opened.
 
+A file an agent names by path, in a post or a frame lookup, is read only where cut0 would read it
+anyway: anywhere in a folder the owner named with `--footage`, and in a project's folder only at a
+path an asset already has or where the folder's scan goes. So a hidden file or folder, a library
+bundle, a folder the scan skipped and cut0's own data stay unread, with the same answer as a file
+that is not there.
+
 ## The network
 
 The daemon listens on loopback only and answers only to its own loopback names, which blocks DNS
