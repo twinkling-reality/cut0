@@ -590,9 +590,12 @@ export function matchFcpxml(pa, pb) {
     }
     return out;
   };
+  // Between clips alike in place and source: the one that looks the same (enabled, roles, audio
+  const look = (a, b) => (a.it.enabled === b.it.enabled ? 1 : 0) + (same(a.it.roles, b.it.roles) ? 1 : 0)
+    + (a.it._look?.only === b.it._look?.only ? 1 : 0) + (a.it._look?.name === b.it._look?.name ? 1 : 0);
   pairUp(media, (a, b) => {
     const overlap = Math.round((Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0)) * 1e6);
-    return overlap > 0 ? [place(a, b), overlap, around(a, b), near(a, b)] : null;
+    return overlap > 0 ? [place(a, b), overlap, look(a, b), around(a, b), near(a, b)] : null;
   }, pair, free);
   // Titles, generators and captions: the same template, the same text first.
   const titles = groupsOf(A, B, (x) => (['title', 'generator', 'caption'].includes(x.it.kind) ? `${x.it.kind}|${x.it.template ?? ''}` : null));

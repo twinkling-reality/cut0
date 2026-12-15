@@ -160,7 +160,9 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const target = (id) => {
     const x = W.get(id);
     const told = twins(id).some((k) => laneOf(k) === laneOf(id) && !near(W.duration(k), W.duration(id)));
-    return { kind: x.kind, asset: x.assets?.[0] ?? null, at: tc(W.start(id)), place: placeOf(id), lane: laneOf(id), source: has(x.src) ? srcTc(x.src, x) : null, ...(told ? { length: lengthTc(W.duration(id)) } : {}) };
+    const by = tellOf(id);
+    return { kind: x.kind, asset: x.assets?.[0] ?? null, at: tc(W.start(id)), place: placeOf(id), lane: laneOf(id), source: has(x.src) ? srcTc(x.src, x) : null, ...(told ? { length: lengthTc(W.duration(id)) } : {}),
+      ...(by?.shown ? { shown: by.shown } : by?.alike ? { alike: by.alike } : {}) };
   };
   // The other items of the same kind and media that start with an item.
   const twins = (id) => {
@@ -169,17 +171,53 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     // connected items far from it are ruled out by where they start as a float
     return W.nearby(t, near, (y, k) => alike(y) && Math.abs(W.roughStart(k) - u) < 2 * NEAR).filter((k) => k !== id && alike(W.get(k)) && near(W.start(k), t));
   };
+  const looks = new Map();
+  const lookOf = (id) => {
+    if (looks.has(id)) return looks.get(id);
+    const o = before.get(id)?.item ?? before.get(replaced.get(id))?.item ?? cameFrom.get(id);
+    if (o) return { off: o.enabled === false, only: o._look?.only ?? null, roles: o.roles ?? [], name: o._look?.name ?? null };
+    const n = after.get(id)?.item;
+    return { off: false, only: null, roles: (n?.roles ?? []).filter((r) => (n.kind === 'title' ? r === 'titles' : r === 'video' || r === 'dialogue')), name: n?._look?.name ?? null };
+  };
+  const relook = (id, change) => looks.set(id, { ...lookOf(id), ...change });
+  const standard = (id) => lookOf(id).roles.map((r) => r.split('.')[0]).filter((r) => ROLE_NAMES[r]);
+  // Two items alike in all the owner sees.
+  const alikeAll = (a, b) => {
+    const x = W.get(a); const y = W.get(b); const la = lookOf(a); const lb = lookOf(b);
+    return near(W.duration(a), W.duration(b)) && (has(x.src) ? has(y.src) && near(x.src, y.src) : !has(y.src))
+      && la.off === lb.off && la.only === lb.only && la.roles.join() === lb.roles.join() && la.name === lb.name;
+  };
+  const tellOf = (id) => {
+    const by = twins(id).filter((k) => laneOf(k) === laneOf(id));
+    if (!by.length || by.every((k) => alikeAll(k, id))) return null;
+    const x = W.get(id); const d = W.duration(id); const src = has(x.src) ? srcTc(x.src, x) : null;
+    const L = lookOf(id); const mine = standard(id);
+    const theirs = [...new Set(by.flatMap(standard))].filter((r) => !mine.includes(r));
+    const ways = [
+      { is: (k) => near(W.duration(k), d), words: `the one ${len(d)} long` },
+      ...(src ? [{ is: (k) => { const y = W.get(k); return has(y.src) && srcTc(y.src, y) === src; }, words: `the one that opens on ${src} of its source` }] : []),
+      { is: (k) => lookOf(k).off === L.off, words: L.off ? 'the disabled one' : 'the enabled one', shown: L.off ? 'disabled' : 'enabled' },
+      { is: (k) => lookOf(k).only === L.only, words: L.only ? `the ${L.only} only one` : 'the one with both video and audio', shown: L.only ? `${L.only} only` : 'video and audio' },
+      ...mine.map((r) => ({ is: (k) => standard(k).includes(r), words: `the one with the ${ROLE_NAMES[r][0]} role`, shown: `role ${r}` })),
+      ...theirs.map((r) => ({ is: (k) => !standard(k).includes(r), words: `the one without the ${ROLE_NAMES[r][0]} role`, shown: `not role ${r}` })),
+    ];
+    const way = ways.find((w) => by.every((k) => !w.is(k))) ?? ways.find((w) => by.some((k) => !w.is(k)) && by.filter(w.is).every((k) => alikeAll(k, id)));
+    return way ?? { alike: by.length + 1 };
+  };
+  const toldAlike = new Set();
   const here = (id, { lane = false } = {}) => {
     const x = W.get(id); const t = W.start(id);
     const others = twins(id);
     const at = `${named(x)} at ${tc(t)}${!lane && !others.length ? '' : placeOf(id) === 'primary' ? ' in the primary storyline' : ` in lane ${laneOf(id)}`}`;
-    const by = others.filter((k) => laneOf(k) === laneOf(id));
-    if (!by.length) return at;
-    const d = W.duration(id);
-    if (by.every((k) => !near(W.duration(k), d))) return `${at} (the one ${len(d)} long)`;
-    const src = has(x.src) ? srcTc(x.src, x) : null;
-    if (src && by.every((k) => { const y = W.get(k); return !has(y.src) || srcTc(y.src, y) !== src; })) return `${at} (the one that opens on ${src} of its source)`;
-    return at;
+    const by = tellOf(id);
+    if (!by) return at;
+    if (by.words) return `${at} (${by.words})`;
+    const key = `${tc(t)}|${laneOf(id)}|${x.assets?.[0]}`;
+    if (!toldAlike.has(key)) {
+      toldAlike.add(key);
+      unsupported.push({ step: 'clip.alike', at: tc(t), text: `${named(x)} at ${tc(t)} in lane ${laneOf(id)} is one of ${by.alike} there alike in all cut0 shows: only a name or a role of your own, which cut0 does not show, tells them apart. Where a step names one of them, pick it by its name or role in the Info inspector, as the new version has the clip the step is for.` });
+    }
+    return `${at} (one of ${by.alike} alike here: see the pitfalls)`;
   };
   const connectedName = (x) => named(x).replace(/^the /, 'the connected ');
   const connectedHere = (id, opts) => here(id, opts).replace(/^the /, 'the connected ');
@@ -232,6 +270,7 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const cameFrom = new Map(cuts.flatMap(({ t, chain }) => chain.map((x) => [x.a.id, before.get(t.id).item])));
   const changes = found.flatMap((c) => (c.step === `${c.kind}.added` && c.kind !== 'transition' && after.get(c.id)?.item ? [c, ...settingsOf(after.get(c.id).item, { frameHeight, from: cameFrom.get(c.id) })] : [c]));
   const used = new Set();
+  const replaced = new Map(changes.filter((c) => c.replaces && c.replaces !== c.id).map((c) => [c.id, c.replaces]));
   const edits = [];
   const unsupported = [];
   const cannotIds = new Set();
@@ -1223,7 +1262,8 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     if (c.step === 'clip.disabled' || c.step === 'clip.enabled') {
       const on = c.step === 'clip.enabled';
       edit(`${on ? 'Enable' : 'Disable'} ${named(n)} at ${tc(n.start)}`, ['disable'], [{ do: `Select ${here(c.id)} and choose Clip > ${on ? 'Enable' : 'Disable'} (V).`, why: on ? 'to see and hear the clip again' : 'to keep the clip in place without seeing or hearing it',
-        check: on ? 'the clip shows in colour and plays' : 'the clip is dimmed and does not play', panel: 'timeline', control: `Clip > ${on ? 'Enable' : 'Disable'}`, at: n.start }], c);
+        check: on ? 'the clip shows in colour and plays' : 'the clip is dimmed and does not play', panel: 'timeline', control: `Clip > ${on ? 'Enable' : 'Disable'}`, at: n.start, action: { op: 'set', target: target(c.id), enabled: on } }], c);
+      relook(c.id, { off: !on });
       return;
     }
     if (c.step === 'role.changed') { roleStep(c, n); return; }
@@ -1526,10 +1566,11 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
       const [name, side] = ROLE_NAMES[r] ?? [`${r} (a role of your own; cut0 does not read its name)`, null];
       const menu = side === 'video' ? 'Modify > Assign Video Roles' : 'Modify > Assign Audio Roles';
       return { do: `Select ${here(n.id)} and choose ${menu} > ${name}${side ? '' : ' (or the video roles, if it is one)'}.`, why: 'so the clip sorts, exports and mixes with that role',
-        check: `the Info inspector's Roles shows ${name}`, panel: 'timeline', control: menu, value: name, at: n.start };
+        check: `the Info inspector's Roles shows ${name}`, panel: 'timeline', control: menu, value: name, at: n.start, action: { op: 'set', target: target(n.id), role: ROLE_NAMES[r] ? r : null } };
     });
     if (list.length) edit(`Assign a role to ${named(n)}`, ['roles'], list, c);
     else used.add(c);
+    relook(n.id, { roles: c.to ?? [] });
   }
 
   function volumeStep(c, n) {

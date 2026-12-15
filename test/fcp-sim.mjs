@@ -16,6 +16,7 @@ export const ASSUME = Object.freeze({
   insert_transition: 'inserting or dragging a clip to an edit point with a transition drops that transition',
   connect_lane: 'Connect (Q) connects the clip to the primary clip under the playhead (at an edit point, the later clip)',
   reattach: 'a connected clip moved by drag or by typing a duration connects to the primary clip under its first frame',
+  told: 'two connected clips of one medium that start on one frame of one lane, alike in length and source, are told apart by what the owner sees: disabled or not, audio or video only, a standard role',
   range_len: 'a marked source range at another rate becomes the nearest whole number of project frames',
   source_frame: 'a clip whose first frame starts between two frames of its source shows either of them as where it opens: a step may name it by the one it starts in or by the nearer',
   marker_owner: 'Add Marker with nothing selected puts the marker on the primary clip under the playhead; with a clip selected, on that clip',
@@ -98,7 +99,7 @@ export function insertAt(s, container, i, item) {
 export function blade(s, container, i, f) {
   const it = container[i];
   if (f <= 0 || f >= it.dur) throw new Error(`blade outside the clip: ${f} of ${it.dur}`);
-  const b = { kind: it.kind, m: it.m ?? null, src: it.src ? it.src.add(fr(s, f)) : null, uid: uid(), dur: it.dur - f, conn: [], marks: [] };
+  const b = { kind: it.kind, m: it.m ?? null, src: it.src ? it.src.add(fr(s, f)) : null, uid: uid(), dur: it.dur - f, conn: [], marks: [], ...looks(it) };
   b.conn = it.conn.filter((c) => c.off >= f).map((c) => Object.assign(c, { off: c.off - f }));
   it.conn = it.conn.filter((c) => !b.conn.includes(c));
   b.marks = it.marks.filter((m) => m >= f).map((m) => m - f);
@@ -153,7 +154,9 @@ export function toFcpxml(s) {
     if (it.kind === 'gap') return el('gap', { offset: tv(offset), start: '0s', duration: f(it.dur), lane }, ...(local0Of ? local0Of(it) : []));
     if (it.kind === 'title') return el('title', { ref: 'e1', lane, offset: tv(offset), start: '0s', duration: f(it.dur) }, el('text', {}, `t${it.uid}`), ...marks(it, new Q(0n)), ...(local0Of ? local0Of(it) : []));
     const vol = it.vol === undefined ? [] : [el('adjust-volume', { amount: `${it.vol}dB` })];
-    return el('asset-clip', { ref: `m${it.m}`, lane, offset: tv(offset), start: tv(it.src), duration: f(it.dur), tcFormat: tcf(it.m) }, ...conform(it.m), ...vol, ...marks(it, it.src), ...(local0Of ? local0Of(it) : []));
+    // what the owner sees of it besides its media and times: disabled, audio or video only, a role
+    const shown = { ...(it.dis ? { enabled: '0' } : {}), ...(it.only ? { srcEnable: it.only } : {}), ...(it.role ? { audioRole: it.role } : {}), ...(it.name ? { name: it.name } : {}) };
+    return el('asset-clip', { ref: `m${it.m}`, lane, offset: tv(offset), start: tv(it.src), duration: f(it.dur), tcFormat: tcf(it.m), ...shown }, ...conform(it.m), ...vol, ...marks(it, it.src), ...(local0Of ? local0Of(it) : []));
   };
   const children = (it) => {
     const local0 = it.kind === 'clip' ? it.src : new Q(0n);
@@ -195,11 +198,15 @@ export function toFcpxml(s) {
 export const label = (src) => { const m = /shot-(\d+)\.mov/.exec(src); return m ? `a${m[1].padStart(16, '0')}` : null; };
 
 // ---- two models compared: what one has that the other does not ----
+const STANDARD = new Set(['video', 'titles', 'dialogue', 'music', 'effects']);
+// what a piece of a clip keeps of how the clip looks
+const looks = (it) => ({ ...(it.dis ? { dis: true } : {}), ...(it.only ? { only: it.only } : {}), ...(it.role ? { role: it.role } : {}), ...(it.name ? { name: it.name } : {}) });
+export const lookKey = (it) => `${it.dis ? 'disabled' : ''}|${it.only ?? ''}|${it.role ?? ''}|${it.name ?? ''}`;
 export function canon(s) {
   const lay = layout(s);
   const pIdx = new Map(s.primary.map((x, i) => [x, i]));
   const prim = s.primary.map((x) => ({ k: x.kind, m: x.m ?? null, src: x.src ?? null, dur: x.dur, vol: x.vol ?? 0, marks: [...x.marks].sort((a, b) => a - b) }));
-  const conns = lay.filter((x) => x.rel === 'conn').map((x) => ({ parent: pIdx.get(x.parent), lane: x.node.lane, abs: x.abs, k: x.node.kind, m: x.node.m ?? null, src: x.node.src ?? null, dur: connDur(x.node), vol: x.node.vol ?? 0,
+  const conns = lay.filter((x) => x.rel === 'conn').map((x) => ({ parent: pIdx.get(x.parent), lane: x.node.lane, abs: x.abs, k: x.node.kind, m: x.node.m ?? null, src: x.node.src ?? null, dur: connDur(x.node), vol: x.node.vol ?? 0, look: lookKey(x.node),
     items: x.node.kind === 'story' ? x.node.items.map((y) => ({ k: y.kind, m: y.m ?? null, src: y.src ?? null, dur: y.dur, vol: y.vol ?? 0 })) : null, marks: [...(x.node.marks ?? [])].sort((a, b) => a - b) }));
   conns.sort((a, b) => a.abs - b.abs || a.lane - b.lane || String(a.m).localeCompare(String(b.m)) || a.dur - b.dur);
   const starts = new Map(); let t = 0; for (const x of s.primary) { starts.set(x.uid, t); t += x.dur; }
@@ -216,8 +223,8 @@ export function compare(a, b, s) {
   const show = (x) => (x.k === 'clip' ? `m${x.m}[${x.src.toNumber().toFixed(3)}s]x${x.dur}${x.vol ? `(${x.vol}dB)` : ''}` : `${x.k}x${x.dur}`);
   if (a.prim.length !== b.prim.length || a.prim.some((x, i) => !item(x, b.prim[i]))) out.push(`primary: got ${a.prim.map(show).join(' ')} | want ${b.prim.map(show).join(' ')}`);
   else a.prim.forEach((x, i) => { if (x.marks.join() !== b.prim[i].marks.join()) out.push(`markers on primary ${i}: got [${x.marks}] want [${b.prim[i].marks}]`); });
-  const cshow = (c) => `${c.k === 'story' ? `story[${c.items.map(show).join(' ')}]` : show(c)}@${c.abs} lane ${c.lane} on #${c.parent}${c.marks.length ? ` marks[${c.marks}]` : ''}`;
-  const ceq = (x, y) => x.parent === y.parent && x.lane === y.lane && x.abs === y.abs && x.k === y.k && x.dur === y.dur && x.marks.join() === y.marks.join()
+  const cshow = (c) => `${c.k === 'story' ? `story[${c.items.map(show).join(' ')}]` : show(c)}@${c.abs} lane ${c.lane} on #${c.parent}${c.marks.length ? ` marks[${c.marks}]` : ''}${c.look !== '|||' ? ` (${c.look})` : ''}`;
+  const ceq = (x, y) => x.parent === y.parent && x.lane === y.lane && x.abs === y.abs && x.k === y.k && x.dur === y.dur && x.marks.join() === y.marks.join() && x.look === y.look
     && (x.k === 'story' ? x.items.length === y.items.length && x.items.every((z, i) => item(z, y.items[i])) : item(x, y));
   const left = [...b.conns];
   const extra = [];
@@ -251,16 +258,22 @@ export function perform(old, how) {
     const md = s.media[n.m];
     return new Set([frameAtOrBefore(n.src, md.rate), nearestFrame(n.src, md.rate)].map((k) => timecodeOf(onGrid(k, md.rate), md.rate, { drop: md.drop })));
   };
+  // the words a step tells one of two alike clips by (ASSUME.told): what the owner sees of it
+  const shows = (n, w) => ({ disabled: !!n.dis, enabled: !n.dis, 'audio only': n.only === 'audio', 'video only': n.only === 'video', 'video and audio': !n.only }[w]
+    ?? (/^role (\w+)$/.test(w) ? n.role === w.slice(5) : /^not role (\w+)$/.test(w) ? n.role !== w.slice(9) : false));
+  const seenAlike = (a, b) => !a.dis === !b.dis && (a.only ?? null) === (b.only ?? null) && (STANDARD.has(a.role) ? a.role : null) === (STANDARD.has(b.role) ? b.role : null);
   const locate = (t) => {
     const f = frameOf(t.at);
     const m = mediumOf(t.asset);
     const rel = { primary: 'primary', connected: 'conn', storyline: 'story' }[t.place];
     const all = layout(s).filter((x) => x.abs === f && x.rel === rel && x.node.kind === KIND[t.kind] && (x.node.m ?? null) === m
       && (rel === 'primary' || (rel === 'conn' ? x.node.lane : x.parent.lane) === t.lane));
-    const fits = (t.source && m ? all.filter((x) => x.node.src && shownSrc(x.node).has(t.source)) : all).filter((x) => !t.length || x.end - x.abs === framesOf(t.length));
+    const fits = (t.source && m ? all.filter((x) => x.node.src && shownSrc(x.node).has(t.source)) : all).filter((x) => !t.length || x.end - x.abs === framesOf(t.length)).filter((x) => !t.shown || shows(x.node, t.shown));
     if (!fits.length) throw new Error(`no ${t.kind}${m ? ` of m${m}` : ''} at ${t.at} in the ${t.place}${t.lane ? ` lane ${t.lane}` : ''}`);
     const same = fits.every((x) => x.node.kind === fits[0].node.kind && x.node.m === fits[0].node.m && x.rel === fits[0].rel && x.end === fits[0].end);
     if (!same) throw new Error(`${fits.length} items fit ${t.kind} at ${t.at}`);
+    // only a name or a role of the owner's own tells them apart, and the step says how many there are
+    if (fits.some((x) => lookKey(x.node) !== lookKey(fits[0].node)) && !(t.alike === fits.length && fits.every((x) => seenAlike(x.node, fits[0].node)))) throw new Error(`${fits.length} items that look unlike fit ${t.kind} at ${t.at}`);
     return fits[0];
   };
   // the storyline an edit point or a new item is in: the primary, or the connected one starting at a timecode
@@ -415,6 +428,9 @@ export function perform(old, how) {
       if (!a.target) return;
       const x = find(a.target);
       if (a.volume !== undefined) x.node.vol = a.volume;
+      if (a.enabled !== undefined) x.node.dis = !a.enabled;
+      // a role of the owner's own, which a step does not name, as the one the new version gives
+      if (a.role !== undefined && a.role !== 'video' && a.role !== 'titles') x.node.role = a.role ?? 'own';
     },
     // skimming is not modelled: every edit here is at the playhead, as with skimming off
     skimming(a) { if (a.on !== false) throw new Error('skimming is turned on'); },
@@ -441,7 +457,10 @@ export function perform(old, how) {
   // The pairs a subgoal's checks name: "X and Y share time in lane L:", each item by what the
   // owner sees of it (its medium or kind, start, and the length or source in-point that tells it
   const SHARE = /^(the .+?) and (the .+?) share time in lane (-?\d+):/;
-  const ITEM = /^the (?:connected )?(?:clip of (a\d+)|(\w+)) at (\S+)(?: in lane -?\d+| in the primary storyline)?(?: \(the one (?:(\S+) \(\d+ frames?\) long|that opens on (\S+) of its source)\))?$/;
+  const ITEM = /^the (?:connected )?(?:clip of (a\d+)|(\w+)) at (\S+)(?: in lane -?\d+| in the primary storyline)?(?: \(the one (?:(\S+) \(\d+ frames?\) long|that opens on (\S+) of its source)\)| \((the [a-z ]+? one|the one with[A-Za-z ]+)\)| \(one of (\d+) alike here: see the pitfalls\))?$/;
+  // the words of a clip told by what the owner sees, as a target gives them
+  const TOLD = { 'the disabled one': 'disabled', 'the enabled one': 'enabled', 'the audio only one': 'audio only', 'the video only one': 'video only', 'the one with both video and audio': 'video and audio' };
+  const toldOf = (w) => TOLD[w] ?? (/^the one with the (\w+) role$/.exec(w) ? `role ${w.split(' ')[4].toLowerCase()}` : /^the one without the (\w+) role$/.exec(w) ? `not role ${w.split(' ')[4].toLowerCase()}` : null);
   const namedIn = (text) => {
     const L = layout(s).filter((x) => x.rel === 'conn');
     const one = (d, lane) => {
@@ -449,8 +468,11 @@ export function perform(old, how) {
       if (!m) return null;
       const f = frameOf(m[3]); const md = mediumOf(m[1]);
       const fits = L.filter((x) => x.node.lane === lane && x.abs === f && (md ? x.node.m === md : x.node.kind === KIND[m[2]])
-        && (!m[4] || x.end - x.abs === framesOf(m[4])) && (!m[5] || shownSrc(x.node).has(m[5])));
-      const alike = fits.every((x) => x.end === fits[0].end && String(x.node.src) === String(fits[0].node.src));
+        && (!m[4] || x.end - x.abs === framesOf(m[4])) && (!m[5] || shownSrc(x.node).has(m[5])) && (!m[6] || shows(x.node, toldOf(m[6]))));
+      // items alike in length, source and how they look are alike in all the owner sees: it names each
+      // (or, where the step says how many are alike but for a name or role of the owner's own, in all cut0 shows)
+      const alike = fits.every((x) => x.end === fits[0].end && String(x.node.src) === String(fits[0].node.src)
+        && (m[7] ? Number(m[7]) === fits.length && seenAlike(x.node, fits[0].node) : lookKey(x.node) === lookKey(fits[0].node)));
       return alike ? fits.map((x) => x.node.uid) : [];
     };
     const out = new Set();

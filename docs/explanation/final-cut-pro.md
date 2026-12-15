@@ -47,8 +47,9 @@ For each change, cut0 writes the steps to make it by hand in Final Cut Pro: an A
 version, compared with the version before it, and the changes between two reads of a library. Both
 come from the same diff: FCPXML versions are read into the library reader's project model, and
 their items are matched by media, source range, template and place, since FCPXML has no stable
-item ids: an item in the same storyline and lane first, then the one between the same neighbours,
-then the nearest in storyline order, counted from both ends. An item left over in another's place
+item ids: an item in the same storyline and lane first, then the one with the most source in
+common, then the one that looks the same (enabled, roles, audio or video only, name), then the one
+between the same neighbours, then the nearest in storyline order, counted from both ends. An item left over in another's place
 (of the same kind and lane, on the same frame of the same parent, of the new parent that replaces
 that parent, or of the gap Edit > Replace with Gap leaves of it, on its start and of its length,
 which keeps the clip's connected clips) replaces it, so a connected storyline whose clips all
@@ -70,7 +71,11 @@ its text made from it, and cut0 makes the steps on a working copy of the old ver
 is done on the copy as it is written, so each time and each "the clip at" is where things are when
 that step runs, not where they were before the steps or will be after them. A clip is named by its
 media and time, with its lane too when another item of the same media starts with it, and with its
-length, or else where it opens in its source, when that other is in the same lane. Connected
+length, or else where it opens in its source, or else what the owner sees of it (disabled, audio or
+video only, a standard role), when that other is in the same lane. A clip's name and a role of the
+owner's own never tell it apart: where only those do, the step says how many are alike there and a
+pitfall says to pick the one by its name or role in the Info inspector, as the new version has it.
+Clips alike in all of these are named alike, since either one gives the same timeline. Connected
 clips and markers are anchored in their item's own time, as FCPXML has them, so a trim of a clip's
 start leaves them on the same frame of it. A blade or a jump cut of a retimed clip works out the
 pieces' source through the clip's time map, so a moment taken out is as long in the timeline as in

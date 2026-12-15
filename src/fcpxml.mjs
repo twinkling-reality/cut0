@@ -203,6 +203,8 @@ export function buildFcpxml({ title, event, clips, rate }) {
 // their identity is that asset id or else a keyed digest, title and marker text are kept only as
 // keyed digests (not enumerable) and a character count, and custom role names become placeholders.
 // An effect or template of the owner's own keeps its name for this process only, marked `_own`
+// or `_ownTemplate` (not enumerable) so that name is never shown. A clip's name is kept as a
+// keyed digest in `_look` (not enumerable), to tell it from a clip like it. FCPXML items have no ids:
 // diffFcpxml gives the items of two versions shared ids.
 
 const CLIPS = new Set(['asset-clip', 'clip', 'ref-clip', 'sync-clip', 'mc-clip', 'video', 'audio']);
@@ -428,6 +430,10 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
     if (attrOf(el, 'enabled') === '0') it.enabled = false;
     const roles = [attrOf(el, 'videoRole'), attrOf(el, 'audioRole'), attrOf(el, 'role')].map(roleName).filter(Boolean);
     if (roles.length) it.roles = [...new Set(roles)].sort();
+    // How the owner tells it from a clip like it, for this process only: audio or video only, and
+    // its name as a keyed digest.
+    const only = ['audio', 'video'].includes(attrOf(el, 'srcEnable')) ? attrOf(el, 'srcEnable') : null;
+    Object.defineProperty(it, '_look', { value: { only, name: attrOf(el, 'name') === null ? null : digest('name', attrOf(el, 'name')) }, enumerable: false });
     // Split edits: how far the sound starts before and runs on after the picture.
     const aStart = timeAttr(el, 'audioStart');
     const aDur = timeAttr(el, 'audioDuration');

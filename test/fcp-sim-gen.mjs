@@ -21,6 +21,10 @@ const MEDIA_RATES = ['25', '23.976', '29.97', '24', '50', '30'];
 
 // features: noConn, noStory, noTrans, noMarks leave those out; many gives clips several connected
 // clips each; share keeps connected clips below the primary storyline that share time, as a library
+// read may hold them, with long ones in lane -1 under many others; twins (with share) gives some
+// of those a clip alike in medium, place and length, which the owner may tell from it by what
+// they see (disabled, audio or video only, a standard role) or only by a name or role of their own.
+const LOOKS = [{}, { dis: true }, { only: 'audio' }, { only: 'video' }, { role: 'music' }, { role: 'effects' }, { name: 'take 2' }, { role: 'own' }];
 export function makeOld(r, { mixed = true, features = {} } = {}) {
   resetUid();
   const p = r.pick(PROJECTS);
@@ -36,6 +40,7 @@ export function makeOld(r, { mixed = true, features = {} } = {}) {
   for (let i = 0; i < n; i++) s.primary.push(r() < 0.1 && i > 0 ? gap(r) : clip(s, r));
   const conns = features.noConn ? 0 : features.many ? r.int(2, 3 * n) : r.int(0, 3);
   for (let i = 0; i < conns; i++) addConn(s, r);
+  if (features.twins) for (const host of s.primary) for (const c of [...host.conn]) if (c.lane < 0 && r() < 0.5) host.conn.push({ ...c, uid: uid(), conn: [], marks: [], ...r.pick(LOOKS) });
   if (!features.noStory && r() < 0.2) {
     const host = r.pick(s.primary);
     host.conn.push({ kind: 'story', uid: uid(), lane: r.pick([1, 2]), off: r.int(0, host.dur - 1), items: Array.from({ length: r.int(2, 3) }, () => clip(s, r, { story: true })), conn: [], marks: [] });

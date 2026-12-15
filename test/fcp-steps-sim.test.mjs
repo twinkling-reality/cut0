@@ -22,13 +22,19 @@ test('random edits, at mixed frame rates and at one, with connected clips that s
   let named = 0;
   // and clips with several connected clips each, those below the primary storyline sharing time
   const shared = { share: true, many: true };
-  const seeds = [...Array.from({ length: 300 }, (_, i) => [1 + i, true]), ...Array.from({ length: 100 }, (_, i) => [2000 + i, false]), ...Array.from({ length: 150 }, (_, i) => [70000 + i, true, shared])];
+  // and some of those with a clip alike in medium, place and length beside them
+  const twins = { ...shared, twins: true };
+  const seeds = [...Array.from({ length: 300 }, (_, i) => [1 + i, true]), ...Array.from({ length: 100 }, (_, i) => [2000 + i, false]), ...Array.from({ length: 150 }, (_, i) => [70000 + i, true, shared]),
+    ...Array.from({ length: 100 }, (_, i) => [80000 + i, true, twins])];
   for (const [seed, mixed, features] of seeds) {
     const r = rng(seed);
     const old = makeOld(r, { mixed, features });
     const { s: nu, done } = edit(old, r, r.int(1, 4));
     const { how, left } = check(old, nu);
     if (!left.length) continue;
+    // clips told apart only by a name or role of the owner's own: the checker, which cannot pick
+    // by those, may pick the other one; the guide says how to pick
+    if (features?.twins && how.unsupported.length && how.unsupported.every((u) => u.step === 'clip.alike')) continue;
     // a step cut0 cannot give is named in the guide, with what to check
     if (how.unsupported.length) { named++; continue; }
     missed.push(`seed ${seed} (${done.join(', ')}): ${left.join('; ')}`);
@@ -415,6 +421,36 @@ test('two connected clips of one medium that start together in one lane are told
   const s = exact(model([c(1, 0, 100, { conn: [a, b] })]), model([c(1, 0, 100, { conn: [a, { ...b, off: 40 }] })]));
   assert.equal(s[0].do, 'Select the connected clip of a0000000000000002 at 00:00:00:10 in lane 1 (the one 00:00:01:05 (30 frames) long), type +105 (30 frames), and press Return.');
   assert.equal(s[0].action.target.length, '00:00:01:05');
+});
+
+test('two connected clips of one medium alike in length and source that start together in one lane are told apart by what the owner sees of them, never by a name of their own', () => {
+  const twin = (look) => { const a = k(2, 0, 30, 10); const b = { ...k(2, 0, 30, 10), ...look }; return [model([c(1, 0, 100, { conn: [a, b] })]), model([c(1, 0, 100, { conn: [a, { ...b, off: 40 }] })])]; };
+  const said = (look) => exact(...twin(look))[0];
+  const at = 'Select the connected clip of a0000000000000002 at 00:00:00:10 in lane 1';
+  assert.equal(said({ dis: true }).do, `${at} (the disabled one), type +105 (30 frames), and press Return.`);
+  assert.equal(said({ only: 'audio' }).do, `${at} (the audio only one), type +105 (30 frames), and press Return.`);
+  assert.equal(said({ only: 'video' }).action.target.shown, 'video only');
+  assert.equal(said({ role: 'music' }).do, `${at} (the one with the Music role), type +105 (30 frames), and press Return.`);
+  // the other one moves: it is told by what the moved one lacks
+  const [o] = twin({ role: 'music' });
+  const [plain, music] = o.primary[0].conn;
+  assert.equal(exact(o, model([c(1, 0, 100, { conn: [{ ...plain, off: 40 }, music] })]))[0].do, `${at} (the one without the Music role), type +105 (30 frames), and press Return.`);
+  // alike in all the owner sees: the same words as ever
+  assert.equal(said({}).do, `${at}, type +105 (30 frames), and press Return.`);
+  for (const look of [{ name: 'Interview take 2' }, { role: 'ownrole' }]) {
+    const { how } = check(...twin(look));
+    const step = edits(how).flatMap((sg) => sg.steps)[0];
+    assert.equal(step.do, `${at} (one of 2 alike here: see the pitfalls), type +105 (30 frames), and press Return.`);
+    assert.deepEqual(how.unsupported.map((u) => [u.step, u.at]), [['clip.alike', '00:00:00:10']]);
+    assert.match(how.unsupported[0].text, /^the clip of a0000000000000002 at 00:00:00:10 in lane 1 is one of 2 there alike in all cut0 shows: only a name or a role of your own/);
+    assert.ok(!JSON.stringify(how).includes('Interview') && !JSON.stringify(how).includes('ownrole'));
+  }
+});
+
+test('a disabled clip enabled, beside one like it: the step says which, and the checker sees it done', () => {
+  const a = k(2, 0, 30, 10); const b = { ...k(2, 0, 30, 10), dis: true };
+  const s = exact(model([c(1, 0, 100, { conn: [a, b] })]), model([c(1, 0, 100, { conn: [a, { ...b, dis: false }] })]));
+  assert.deepEqual(s.map((x) => [x.do, x.action.op]), [['Select the clip of a0000000000000002 at 00:00:00:10 in lane 1 (the disabled one) and choose Clip > Enable (V).', 'set']]);
 });
 
 test('connected items a version holds over each other in one lane: the steps take them as they are, and a step that puts or leaves an item over another says so', () => {
