@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { pipeline as pipelineP } from 'node:stream/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
@@ -61,6 +62,30 @@ const READ = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NO
 class Input { constructor(file) { this.file = file; } }
 export const inputOf = (file) => [...SAFE_INPUT, '-i', new Input(file)];
 
+// Inside withReadCheck({ pathOf, roots }, fn) (ingest runs each job so), every file opened to read
+// must be, by the path the kernel gives its open descriptor (pathOf(fd, stat)), at the very path it
+// was opened by or inside roots() (openedInside()): a folder on the way swapped for a link is
+// caught, whenever the swap.
+const reading = new AsyncLocalStorage();
+export const withReadCheck = (check, fn) => reading.run(check, fn);
+
+// A path as its volume stores it: links resolved, in the stored case and Unicode form (realpath(3),
+// which fs.promises.realpath runs); null for a path that is not there.
+const canonical = (p) => (typeof p === 'string' && p ? fsp.realpath(p).catch(() => null) : Promise.resolve(null));
+// Whether a file opened by a name (st its stat) is inside roots: by the kernel's path of its
+// descriptor (at), it and the roots compared canonical; or, for a file with more than one link (the
+// kernel may name any of them), by the name itself, when the name is that file (no link at its end)
+// and its folder, canonical, is inside the roots.
+async function openedInside(at, st, file, roots) {
+  const real = await canonical(at);
+  const within = (await Promise.all(roots.map(canonical))).filter(Boolean);
+  if (real && inside(real, within)) return true;
+  if (st.nlink < 2) return false;
+  const named = await fsp.lstat(file).catch(() => null);
+  const folder = await canonical(path.dirname(file));
+  return !!named && !!folder && named.dev === st.dev && named.ino === st.ino && inside(folder, within);
+}
+
 // Open a file to read: no link followed at its end, no waiting on a pipe, a regular file only, and
 // the one its name points at now (the same device and inode).
 async function openToRead(file) {
@@ -70,6 +95,11 @@ async function openToRead(file) {
     const st = await fh.stat();
     const named = await fsp.stat(file);
     if (!st.isFile() || named.dev !== st.dev || named.ino !== st.ino) throw new Error('not a plain file where it was named: it is not read');
+    const check = reading.getStore();
+    if (check) {
+      const at = await check.pathOf(fh.fd, st);
+      if (!at || (at !== file && !(await openedInside(at, st, file, check.roots())))) throw new Error('the file opened is not inside the folders cut0 reads: it is not read');
+    }
     return fh;
   } catch (e) {
     await fh.close().catch(() => {});
@@ -643,8 +673,14 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
   const tmp = `${out}.part-${process.pid}${ext}`;
   let note = null;
   if (m.type === 'image') {
-    await checkInput(m.path, 'image');
-    await run(...nicedCmd('sips', ['-s', 'format', 'jpeg', m.path, '--out', tmp]));
+    // sips reads by name, so it reads a copy made from the file cut0 opened, beside the proxy.
+    const copy = `${tmp}.source${path.extname(m.path).toLowerCase()}`;
+    try {
+      const fh = await openToRead(m.path);
+      try { await pipelineP(fh.createReadStream({ autoClose: false }), fs.createWriteStream(copy, { flags: 'wx', mode: 0o600 })); } finally { await fh.close(); }
+      await checkInput(copy, 'image');
+      await run(...nicedCmd('sips', ['-s', 'format', 'jpeg', copy, '--out', tmp]));
+    } finally { await fsp.rm(copy, { force: true }); }
   } else if (m.type === 'audio') {
     const k = await streamOf(m);
     if (k === null) throw new Error('no sound stream ffmpeg can decode: each audio stream lacks a codec');
@@ -726,8 +762,9 @@ export function parseRange(header, size) {
 }
 
 // Open a file to serve, then check what was opened. With pathOf (the kernel's path for the open
-// descriptor), the file actually opened must sit inside one of the roots, however its path was
-// resolved: a folder above it swapped for a link leads to a file outside them, which is refused.
+// descriptor), the file actually opened must sit inside one of the roots (openedInside()), however
+// its path was resolved: a folder above it swapped for a link leads to a file outside them, which
+// is refused.
 // Without pathOf, the open file must be the one its real path names (same device and inode), that
 // real path the stored path, inside a root; that check can still lose a race with a fast swap.
 // Returns { fh, st } or { status, body }.
@@ -741,8 +778,8 @@ export async function openChecked(file, roots, { pathOf } = {}) {
   if (!st.isFile()) return refuse(403, { error: 'refused', line: 'Not a file.' });
   const outside = { error: 'refused', line: 'This file is no longer where it was checked, or is outside the served folders.' };
   if (pathOf) {
-    const opened = await pathOf(fh.fd, st);
-    if (!opened || (roots && !inside(opened, roots))) return refuse(403, outside);
+    const at = await pathOf(fh.fd, st);
+    if (!at || (roots && !(await openedInside(at, st, file, roots)))) return refuse(403, outside);
     return { fh, st };
   }
   let real;

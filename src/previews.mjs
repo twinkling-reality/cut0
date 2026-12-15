@@ -27,7 +27,7 @@ import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { ASSET_ID, mergeHolds, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
-import { ffmpeg, withQos, inside, sendJson, serveFile } from './media.mjs';
+import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck } from './media.mjs';
 import {
   PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
@@ -102,9 +102,11 @@ function sharedSize(sizes) {
   return best ? best.list.reduce((m, s) => (s[0] * s[1] > m[0] * m[1] ? s : m)) : null;
 }
 
+// pathOf: the kernel's path of an open file; with it, each file a render opens is read only inside
+// roots(), as a job's is (withReadCheck in media.mjs).
 export function createPreviews({
   store, dataDir, log = () => {}, secret, roots = () => [], capBytes = 32 * MIB, cacheBytes = 1024 * MIB, keepRecords = 2000,
-  loadLimit = Math.min(20, os.availableParallelism()), ttlSeconds = 3600, retryMs = 5 * 60 * 1000, pollMs = 2000,
+  loadLimit = Math.min(20, os.availableParallelism()), ttlSeconds = 3600, retryMs = 5 * 60 * 1000, pollMs = 2000, pathOf = null,
 } = {}) {
   const dir = path.join(dataDir, 'previews');
   const filesDir = path.join(dir, 'files');
@@ -483,7 +485,8 @@ export function createPreviews({
       for (let attempt = 0; attempt < 2; attempt++) {
         abort = new AbortController();
         const run = async (encoder) => {
-          await withQos('utility', () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment: COMMENT }), { signal: abort.signal }));
+          const go = () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment: COMMENT }), { signal: abort.signal });
+          await withQos('utility', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
           state.encoder = encoder;
         };
         try { await run('videotoolbox'); } catch (e) {

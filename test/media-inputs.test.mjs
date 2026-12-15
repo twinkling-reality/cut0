@@ -8,10 +8,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { tmpDir } from './helpers.mjs';
-import { contentId, fullHash, inspect, makePoster, checkInput, soundStreamOf, ffmpeg } from '../src/media.mjs';
+import { tmpDir, BIN_DIR } from './helpers.mjs';
+import { contentId, fullHash, inspect, makePoster, makeProxy, checkInput, soundStreamOf, ffmpeg, withReadCheck } from '../src/media.mjs';
 import { createExtractor } from '../src/extract.mjs';
 import { renderArgs } from '../src/preview-render.mjs';
+import { openStore, DAEMON, extractorActor } from '../src/store.mjs';
+import { createIngest } from '../src/ingest.mjs';
+import { printsFile } from '../src/frame-lookup.mjs';
 
 const execFileP = promisify(execFile);
 const ff = (...a) => execFileP('nice', ['-n', '10', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...a]);
@@ -91,3 +94,162 @@ test('a still in a preview is its first frame held for its length, read by its b
   assert.ok(b2[1] > 100 && b2[0] < 60 && b2[2] < 60, `then green: ${b2}`);
 });
 
+test('a file, or the folder it is in, swapped for a link after the scan is not read by the jobs after it', async () => {
+  const root = path.join(dir, 'swap', 'Footage');
+  const away = path.join(dir, 'swap', 'away');
+  fs.mkdirSync(path.join(root, 'sub'), { recursive: true });
+  fs.mkdirSync(away, { recursive: true });
+  // In the folder: a still blue picture with a quiet tone. Away: a moving test card, loud.
+  const quiet = ['-f', 'lavfi', '-i', 'color=c=blue:size=320x180:rate=30:d=2', '-f', 'lavfi', '-i', 'aevalsrc=0.01*sin(2*PI*440*t):s=48000:d=2'];
+  const loud = ['-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:d=2', '-f', 'lavfi', '-i', 'aevalsrc=0.7*sin(2*PI*440*t):s=48000:d=2'];
+  const enc = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'];
+  await ff(...quiet, ...enc, path.join(root, 'clip.mov'));
+  await ff(...quiet, ...enc, '-metadata', 'title=two', path.join(root, 'sub', 'clip2.mov'));
+  await ff(...loud, ...enc, path.join(away, 'private.mov'));
+  fs.mkdirSync(path.join(away, 'sub'));
+  await ff(...loud, ...enc, '-metadata', 'title=three', path.join(away, 'sub', 'clip2.mov'));
+  const dataDir = path.join(dir, 'swap', 'data');
+  fs.mkdirSync(dataDir);
+  const store = openStore(path.join(dataDir, 'cut0.db'));
+  store.createProject(DAEMON, { id: 'demo' });
+  store.addFolder(DAEMON, 'demo', { path: root });
+  const real = createExtractor({ binDir: path.join(dir, 'bin'), workDir: path.join(dataDir, 'work') });
+  const stub = async () => { throw new Error('no Swift tool in this test'); };
+  const extractor = { ...real, info: async () => ({ ffmpeg: '8', extract: 'stub', os: 'test', speech_available: false }), sound: stub, vision: stub, prints: stub, meta: stub, speech: stub };
+  const ingest = createIngest({ store, extractor, dataDir, loadLimit: Infinity, pollMs: 1, pressure: async () => 1 });
+  ingest.folder('demo', root);
+  ingest.start();
+  await ingest.idle();
+  const assets = store.listAssets('demo');
+  assert.equal(assets.length, 2);
+  // After the scan and its jobs: the file becomes a link to the loud file away, and the folder of
+  // the other a link to a folder away; the jobs run again.
+  fs.rmSync(path.join(root, 'clip.mov'));
+  fs.symlinkSync(path.join(away, 'private.mov'), path.join(root, 'clip.mov'));
+  fs.renameSync(path.join(root, 'sub'), path.join(dir, 'swap', 'sub-moved'));
+  fs.symlinkSync(path.join(away, 'sub'), path.join(root, 'sub'));
+  const again = assets.flatMap((a) => ['loudness', 'motion', 'proxy'].map((kind) => store.enqueueJob({ project: 'demo', ref: a.id, kind })));
+  ingest.kick();
+  await ingest.idle();
+  await ingest.stop();
+  for (const j of again) {
+    const done = store.getJob(j.id);
+    assert.deepEqual([done.status, /not read/.test(done.error)], ['failed', true], `${j.kind}: ${done.status} ${done.error}`);
+  }
+  for (const a of assets) {
+    const loudness = store.listObservations({ project: 'demo', asset: a.id, name: 'loudness.summary', full: true }).map((o) => o.value.integrated);
+    assert.ok(loudness.length === 1 && loudness[0] < -30, `only the quiet file was measured: ${loudness}`);
+  }
+  store.close();
+});
+
+test('in a job, a file is read only where the kernel puts the file opened: inside the folders the job reads', async () => {
+  const root = path.join(dir, 'fd', 'Footage');
+  const away = path.join(dir, 'fd', 'away');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(away, { recursive: true });
+  await ff('-f', 'lavfi', '-i', 'sine=d=1', path.join(root, 'here.wav'));
+  await ff('-f', 'lavfi', '-i', 'sine=f=880:d=1', path.join(away, 'there.wav'));
+  // A folder on the way to a file is a link away: opening the file follows it, and the descriptor tells.
+  fs.symlinkSync(away, path.join(root, 'via'));
+  const extractor = createExtractor({ binDir: BIN_DIR, workDir: path.join(dir, 'fd', 'work') });
+  const check = { pathOf: (fd) => extractor.fdPath(fd), roots: () => [root] };
+  const there = path.join(root, 'via', 'there.wav');
+  assert.ok((await contentId(there)).id, 'the open alone does not tell');
+  assert.ok((await withReadCheck(check, () => contentId(path.join(root, 'here.wav')))).id);
+  await assert.rejects(withReadCheck(check, () => contentId(there)), /not inside the folders/);
+  await assert.rejects(withReadCheck(check, () => soundStreamOf(there)), /not inside the folders/);
+  // Ingest runs every job under the check it is given.
+  const dataDir = path.join(dir, 'fd', 'data');
+  fs.mkdirSync(dataDir);
+  const store = openStore(path.join(dataDir, 'cut0.db'));
+  store.createProject(DAEMON, { id: 'demo' });
+  store.addFolder(DAEMON, 'demo', { path: root });
+  const ingest = createIngest({ store, extractor, dataDir, loadLimit: Infinity, pollMs: 1, pressure: async () => 1, reads: { pathOf: async () => path.join(away, 'there.wav'), roots: () => [] } });
+  ingest.folder('demo', root);
+  ingest.start();
+  await ingest.idle();
+  await ingest.stop();
+  assert.equal(store.listAssets('demo').length, 0);
+  assert.match(store.jobFor('scan', root, 'demo').note, /1 unreadable/);
+  store.close();
+});
+
+test('in a job, a file inside the folders is read however the folders are spelled, and a file with more than one link by its name', async () => {
+  const base = path.join(dir, 'spell');
+  const root = path.join(base, 'Footage');
+  // A folder named in one Unicode form (decomposed), and the same name composed.
+  const decomposed = path.join(root, 'été');
+  fs.mkdirSync(decomposed, { recursive: true });
+  fs.mkdirSync(path.join(base, 'away'));
+  await ff('-f', 'lavfi', '-i', 'sine=d=1', path.join(root, 'Clip.wav'));
+  await ff('-f', 'lavfi', '-i', 'sine=f=660:d=1', path.join(decomposed, 'take.wav'));
+  fs.symlinkSync(root, path.join(base, 'Linked'));
+  const extractor = createExtractor({ binDir: BIN_DIR, workDir: path.join(base, 'work') });
+  const reads = (name, roots, pathOf = (fd) => extractor.fdPath(fd)) => withReadCheck({ pathOf, roots: () => roots }, () => contentId(name)).then(() => true, () => false);
+  assert.equal(await reads(path.join(base, 'Linked', 'Clip.wav'), [path.join(base, 'Linked')]), true, 'a folder given by a link to it');
+  const composed = path.join(root, 'été');
+  assert.equal(await reads(path.join(composed, 'take.wav'), [composed]), true, 'a folder given in another Unicode form');
+  const lower = root.toLowerCase();
+  if (fs.existsSync(path.join(lower, 'clip.wav'))) assert.equal(await reads(path.join(lower, 'clip.wav'), [lower]), true, 'a folder given in another case');
+  // A file with a second link outside the folders: the kernel may name either link.
+  const other = path.join(base, 'away', 'Clip-link.wav');
+  fs.linkSync(path.join(root, 'Clip.wav'), other);
+  assert.equal(await reads(path.join(root, 'Clip.wav'), [root], async () => other), true, 'read by its name inside the folders');
+  const elsewhere = async () => path.join(base, 'away', 'gone.wav');
+  assert.equal(await reads(other, [root], elsewhere), false, 'not by a name whose folder is outside them');
+  assert.equal(await reads(path.join(decomposed, 'take.wav'), [root], elsewhere), false, 'a file with one link is read only where the kernel puts it');
+});
+
+test('sips reads a copy cut0 made from the file it opened, never the file by its name', async (t) => {
+  const tiff = path.join(dir, 'sips', 'still.tiff');
+  fs.mkdirSync(path.dirname(tiff), { recursive: true });
+  await ff('-f', 'lavfi', '-i', 'color=c=green:size=32x18', '-frames:v', '1', '-update', '1', tiff);
+  // A sips that says what it was given to read, and makes nothing.
+  const bin = path.join(dir, 'sips', 'bin');
+  fs.mkdirSync(bin);
+  const said = path.join(dir, 'sips', 'said.txt');
+  fs.writeFileSync(path.join(bin, 'sips'), `#!/bin/zsh\nprint -r -- "$4" >> ${JSON.stringify(said)}\nexit 1\n`, { mode: 0o755 });
+  const PATH = process.env.PATH;
+  process.env.PATH = `${bin}:${PATH}`;
+  t.after(() => { process.env.PATH = PATH; });
+  const m = { ...(await inspect(tiff)), path: tiff, hash: 'a4444444444444444' };
+  const proxyDir = path.join(dir, 'sips', 'proxies');
+  await assert.rejects(makeProxy(m, { proxyDir }));
+  const read = fs.readFileSync(said, 'utf8').trim();
+  assert.notEqual(read, tiff);
+  assert.ok(read.startsWith(proxyDir + path.sep), read);
+  assert.deepEqual(fs.readdirSync(proxyDir), [], 'the copy is gone');
+});
+
+test('one lookup over many clips of one folder finds the folder\'s real path once, not once a clip', async () => {
+  const dir = tmpDir('inputs-many');
+  const dataDir = path.join(dir, 'data');
+  const folder = path.join(dir, 'Footage');
+  fs.mkdirSync(path.join(dataDir, 'prints'), { recursive: true });
+  fs.mkdirSync(folder);
+  const store = openStore(path.join(dataDir, 'cut0.db'));
+  store.createProject(DAEMON, { id: 'film' });
+  store.addFolder(DAEMON, 'film', { path: folder });
+  const N = 30;
+  for (let k = 0; k < N; k++) {
+    const id = `a${String(k).padStart(16, '0')}`;
+    const file = path.join(folder, `clip${k}.mov`);
+    fs.writeFileSync(file, 'x');
+    store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'film', { id, path: file, type: 'video', probe: { type: 'video', width: 32, height: 18, duration: 2, fps: 25 } });
+    fs.writeFileSync(printsFile(dataDir, id), Buffer.concat([Buffer.from('C0FP', 'latin1'), Buffer.alloc(28)]));
+  }
+  const extractor = { lookup: async () => ({ answer: null, entries: 0, ms: 1 }) };
+  const ingest = createIngest({ store, extractor, dataDir });
+  const still = path.join(dir, 'still.png');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:size=32x18', '-frames:v', '1', still]);
+  const realpath = fs.realpathSync;
+  let calls = 0;
+  fs.realpathSync = (...a) => { calls++; return realpath(...a); };
+  try {
+    const out = await ingest.frames.forAgent({ project: 'film', image: `data:image/png;base64,${fs.readFileSync(still).toString('base64')}` }, { lane: 'a' });
+    assert.equal(out.searched.assets, N);
+  } finally { fs.realpathSync = realpath; }
+  assert.ok(calls <= 2, `${calls} real paths found for ${N} clips`);
+  store.close();
+});

@@ -224,8 +224,8 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
 
   // The file a lookup may decode to check an asset: the one its prints were read from, unchanged
   // since it passed the format check. Null otherwise (its prints still count).
-  function checkedFile(project, asset) {
-    const input = printInput(project, asset, sourceOf);
+  function checkedFile(project, asset, source = sourceOf) {
+    const input = printInput(project, asset, source);
     if (!input) return null;
     try {
       const note = JSON.parse(fs.readFileSync(noteFile(dataDir, asset.id), 'utf8'));
@@ -357,6 +357,9 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
     const ofFilm = (u) => !film || u.value?.sequence === film.id;
     if (scope === 'film') assets = assets.filter((x) => (filmUses.get(x.id) ?? []).some(ofFilm));
     const q = await queryOf(a.image, project, { roots: [...store.folders(project).map((f) => f.path), ...footage] });
+    // Each folder's real path is found once for the whole lookup.
+    const seen = new Map();
+    const source = (p, id) => sourceOf(p, id, seen);
     try {
       const manifest = [];
       let unprinted = 0;
@@ -367,10 +370,10 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
         const prints = printsFile(dataDir, x.id);
         if (!readPrintsHeader(prints)) {
           // A file on this Mac not printed yet; a clip known only from a library or a board has none.
-          if (printInput(project, x, sourceOf)) unprinted++;
+          if (printInput(project, x, source)) unprinted++;
           continue;
         }
-        manifest.push({ id: x.id, kind: x.type === 'image' ? 'photo' : 'video', prints, file: x.type === 'video' ? checkedFile(project, x) : null,
+        manifest.push({ id: x.id, kind: x.type === 'image' ? 'photo' : 'video', prints, file: x.type === 'video' ? checkedFile(project, x, source) : null,
           fps: fpsOf(x), dur: x.duration ?? null, held: Array.isArray(hold) ? hold : [] });
       }
       if (!manifest.length) {

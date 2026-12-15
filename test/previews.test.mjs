@@ -734,3 +734,13 @@ test('each file stays under the size cap, and past the cache cap the least recen
   await small.stop();
   await cache.stop();
 });
+
+test('a render reads each file only where the kernel puts the file opened: inside the served folders', async () => {
+  const roots = () => [path.join(dir, 'footage'), d.ingest.dirs.proxies];
+  const away = createPreviews({ store: d.store, dataDir: tmpDir('previews-away'), secret: () => 'x', roots, loadLimit: 1000, pathOf: async () => path.join(dir, 'elsewhere', 'blue.mp4') });
+  const one = away.request({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: 0, out: 1 } });
+  await away.idle();
+  assert.equal(away.status(one.id).status, 'failed');
+  assert.match(away.status(one.id).error, /not inside the folders cut0 reads/);
+  await away.stop();
+});

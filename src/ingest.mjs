@@ -17,7 +17,7 @@ import { underHold, overlaps, spansOutside } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
-import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf } from './media.mjs';
+import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf, withReadCheck } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
 
@@ -112,7 +112,7 @@ export async function resolveAsset(store, real, id, { project = null } = {}) {
 
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
-  remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, fcpWait,
+  remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, fcpWait, reads = null,
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
@@ -193,11 +193,24 @@ export function createIngest({
     store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
   }
 
+  const ownFile = (p, seen = new Map()) => {
+    try {
+      const dir = path.dirname(p);
+      if (!fs.lstatSync(p).isFile()) return false;
+      if (!seen.has(dir)) seen.set(dir, fs.realpathSync(dir));
+      return seen.get(dir) === dir;
+    } catch { return false; }
+  };
   // The file a job reads: a local file of the asset, this project's first; an address (a board
-  // or library one) only when the asset has no file on this Mac.
-  const sourceOf = (project, id) => {
+  const sourceOf = (project, id, seen) => {
     const all = [...store.assetPaths(id, project), ...store.assetPaths(id)];
-    return all.find((p) => p.path.startsWith('/') && fs.existsSync(p.path))?.path ?? all[0]?.path;
+    const local = all.filter((p) => p.path.startsWith('/'));
+    return local.find((p) => ownFile(p.path, seen))?.path ?? (local.length ? null : all[0]?.path ?? null);
+  };
+  const sourceFile = (project, id) => {
+    const file = sourceOf(project, id);
+    if (!file) throw new Error('its file is gone, or is a link or inside a link now: it is not read');
+    return file;
   };
   const localFile = (project, id) => { const f = sourceOf(project, id); return f && f.startsWith('/') && fs.existsSync(f) ? f : null; };
   // The sound stream the analysis reads (its index among the audio streams), or null when none decodes.
@@ -207,7 +220,7 @@ export function createIngest({
 
   async function proxy(job) {
     const asset = store.getAsset(job.ref);
-    const file = sourceOf(job.project, asset.id);
+    const file = sourceFile(job.project, asset.id);
     const hold = store.holdOf(asset.id, file);
     const m = withHold({ ...asset, path: file, hash: asset.id, hold: hold ?? undefined, reasons: asset.reasons ?? [], proxy: !!asset.proxy, plan: asset.plan });
     const env = await actor('proxy', 'ffmpeg');
@@ -251,7 +264,7 @@ export function createIngest({
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
-    const file = sourceOf(job.project, asset.id);
+    const file = sourceFile(job.project, asset.id);
     const stream = await streamFor(asset, file);
     if (stream === null) return NO_SOUND;
     const out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job), stream });
@@ -268,7 +281,7 @@ export function createIngest({
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
-    const file = sourceOf(job.project, asset.id);
+    const file = sourceFile(job.project, asset.id);
     const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job), stream: Number.isInteger(asset.plan?.video) ? asset.plan.video : 0 });
     const env = await actor('motion', 'ffmpeg signalstats YDIF');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { scale: 320, deinterlace: asset.plan?.interlaced ? 'bwdif send_field' : null, held_rule: 'under 15% of the median of 4 frames each side, median 1.0 or more, alone within 2 frames' } });
@@ -288,7 +301,7 @@ export function createIngest({
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
-    const file = sourceOf(job.project, asset.id);
+    const file = sourceFile(job.project, asset.id);
     const stream = await streamFor(asset, file);
     if (stream === null) return NO_SOUND;
     const wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
@@ -325,7 +338,7 @@ export function createIngest({
     if (!spans.length) return { status: 'skipped', note: 'no speech heard by SoundAnalysis: not transcribed' };
     const v = await extractor.info();
     if (!v.speech_available) return { status: 'skipped', note: 'SpeechTranscriber is not available on this Mac' };
-    const file = sourceOf(job.project, asset.id);
+    const file = sourceFile(job.project, asset.id);
     const wav = await extractor.wav(file, `${asset.id}-16k`, { stream: (await streamFor(asset, file)) ?? 0 });
     const pieces = [];
     // Padded spans with the held ranges cut out: held speech is never transcribed.
@@ -368,7 +381,7 @@ export function createIngest({
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
-    const src = sourceOf(job.project, asset.id);
+    const src = sourceFile(job.project, asset.id);
     const served = asset.media?.serve;
     // A transcoded proxy is read instead of a source over 2560 pixels: Vision looks at 512 anyway.
     const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
@@ -426,7 +439,7 @@ export function createIngest({
   async function hash(job) {
     const asset = store.getAsset(job.ref);
     if (asset.full_hash) return { status: 'skipped', note: 'already hashed' };
-    const sha = await fullHash(sourceOf(job.project, asset.id));
+    const sha = await fullHash(sourceFile(job.project, asset.id));
     store.assetHash(await actor('hash', 'sha256'), asset.id, sha);
     return { note: 'hashed' };
   }
@@ -557,6 +570,7 @@ export function createIngest({
   const quiet = () => !running.size && !store.listJobs({ status: 'queued', limit: 1 }).length;
   const settle = () => { if (quiet()) for (const w of waiters.splice(0)) w(); };
 
+  const check = reads ? { pathOf: reads.pathOf, roots: () => [...Object.values(dirs), path.join(dataDir, 'store'), ...reads.roots()] } : null;
   async function loop(resource) {
     loops++;
     while (!stopping) {
@@ -571,7 +585,8 @@ export function createIngest({
       const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
       const qos = withQos(level, qosNow);
       try {
-        const out = (await withQos(level, () => KINDS[job.kind](started))) ?? {};
+        const work = () => KINDS[job.kind](started);
+        const out = (await withQos(level, () => (check ? withReadCheck(check, work) : work()))) ?? {};
         store.finishJob(job.id, out.status ?? 'done', { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } });
       } catch (e) {
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);

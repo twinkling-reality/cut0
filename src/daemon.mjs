@@ -173,6 +173,7 @@ export async function startDaemon(opts = {}) {
   const ingest = createIngest({
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
+    reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() },
   });
   const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project) });
   // Final Cut libraries read again after each finished automatic backup.
@@ -203,6 +204,7 @@ export async function startDaemon(opts = {}) {
   // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
   const previews = createPreviews({
     store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit,
+    pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
   const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews });
