@@ -44,7 +44,8 @@ import { FILM, PROPOSAL_ID } from './scenes.mjs';
 import { filmOf, splitAt } from './scene-tree.mjs';
 import { fieldsOf } from './scene-plan.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { seconds } from './time.mjs';
+import { suggestionsFor } from './first-cut.mjs';
+import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -291,7 +292,12 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // plays, else its ranges in order (one range of one file or project as that range).
   function scenePreview(n, make) {
     if (!n.segs.length) return null;
-    const [first] = splitAt(film.fc, n.segs, seconds(MAX_RANGE_S));
+    // Its first part ends on the last frame edge at or before the limit, at the frame rate its
+    // preview takes (that of the first video or project in it), so it is never longer than a preview
+    // shows. Sound and stills have no frames: with no video, the limit itself.
+    const rate = n.segs.find((x) => x.rate)?.rate ?? null;
+    const limit = rate ? onGrid(frameAtOrBefore(seconds(MAX_RANGE_S), rate), rate) : seconds(MAX_RANGE_S);
+    const [first] = splitAt(film.fc, n.segs, limit);
     if (!reader.owner && first.some((s) => !reader.shown({ asset: s.asset, in_s: s.in.toNumber(), out_s: s.out.toNumber() }))) return null;
     const side = n.pick ? n.pick.version : first.length === 1 ? { asset: first[0].asset, in: first[0].in.toString(), out: first[0].out.toString() }
       : { ranges: first.map((s) => rangeUri(s.asset, s.in, s.out)) };
@@ -357,6 +363,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       notes: [...notesOn(n.id), ...(carried.get(n.id) ?? [])],
       threads: threadsOf.get(n.id) ?? [],
       working: working.filter((w) => w.scenes.has(n.id)).map(workOut),
+      suggested: suggestionsFor(store, project, film, n),
       children: n.children.map(sceneOut),
     };
   }

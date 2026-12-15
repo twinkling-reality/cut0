@@ -27,6 +27,13 @@
 //
 //   {"op": "scene_answer", "project", "proposal": "sp12", "answer": "accept" | "decline", "text"?}
 //
+// The owner chooses the film from Final Cut (owner op film): the projects of a library read that
+// are its sections, in order. Each becomes a scene under the film whose cut is its project's
+// timeline from start to end, read again from the newest read each time; the scenes records made
+// before move after them.
+//
+//   {"op": "film", "project", "sequences": [<sequence asset id>, ...], "names"?: [...]}
+//
 // A scene is named by its id or its key; at_s is seconds into what the scene plays (into both
 // scenes, for boundary), a number or exact ("1001/30000"), moved to the nearest frame of the
 // material there.
@@ -39,7 +46,8 @@ import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.m
 export const MAX_SCENES = 200;
 export const REASON_MAX = 2000;
 // The fields a change is asked for with, as a proposal keeps them.
-const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class'];
+const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences'];
+const MAX_SECTIONS = 50;
 const secs = (q) => round6(q.toNumber());
 const cutOf = (segs) => {
   const pieces = piecesOf(segs);
@@ -50,11 +58,12 @@ const under = (n) => [n, ...n.children.flatMap(under)];
 const fail = (field, fix, status = 422) => { throw new Refusal({ field, fix }, status); };
 
 // The patch a change makes to the film as it plays now: { action, fields, patch, class }.
-export function planScene(store, project, input) {
+// actions: the ones this caller may ask for (the film op asks for film).
+export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
   const action = input.action;
-  if (!SCENE_ACTIONS.includes(action)) fail('action', `action is one of ${SCENE_ACTIONS.join(', ')}.`);
+  if (!actions.includes(action)) fail('action', `action is one of ${actions.join(', ')}.`);
   const film = filmOf(store, project);
   const { root, nodes } = film;
   const story = `read the story (/api/board/story?project=${project}) for its scenes`;
@@ -106,7 +115,7 @@ export function planScene(store, project, input) {
   }
   // Names for the scenes a change makes: the ones given, or free ones made from a name (itself
   // first when plain, then with a number).
-  function namesFor(field, given, base, count, cls, { plain = false } = {}) {
+  function namesFor(field, given, base, count, cls, { plain = false, from = 1 } = {}) {
     if (given !== undefined && given !== null) {
       if (!Array.isArray(given) || given.length !== count) fail(field, `${field} lists ${count} names, one for each scene this makes.`);
       return given.map((x, i) => nameOf(`${field}[${i}]`, x, cls));
@@ -117,7 +126,7 @@ export function planScene(store, project, input) {
     const out = [];
     for (const stem of [...new Set([cleanName(base, NAME_MAX - 8), 'Scene'])].filter(Boolean)) {
       if (plain && free(stem)) out.push(nameOf(field, stem, cls));
-      for (let i = plain ? 2 : 1; out.length < count && i < count + 1000; i++) if (free(`${stem} ${i}`)) out.push(nameOf(field, `${stem} ${i}`, cls));
+      for (let i = plain ? 2 : from; out.length < count && i < from + count + 1000; i++) if (free(`${stem} ${i}`)) out.push(nameOf(field, `${stem} ${i}`, cls));
       if (out.length === count) return out;
     }
     fail(field, `no free names are left to give ${count === 1 ? 'this scene' : `these ${count} scenes`}: give ${field} yourself.`, 409);
@@ -287,6 +296,36 @@ export function planScene(store, project, input) {
       fields.scene = n.id;
       break;
     }
+    case 'film': {
+      if (!Array.isArray(input.sequences) || !input.sequences.length || input.sequences.length > MAX_SECTIONS) {
+        fail('sequences', `sequences lists 1 to ${MAX_SECTIONS} Final Cut projects, by their sequence asset id, in film order: read /api/board/film?project=${project} for them.`);
+      }
+      const known = new Map(film.fc.projects().map((x) => [x.sequence, x]));
+      const seqs = input.sequences.map((id, i) => {
+        if (!isStr(id) || !known.has(id)) fail(`sequences[${i}]`, `${JSON.stringify(id)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+        return id;
+      });
+      if (new Set(seqs).size !== seqs.length) fail('sequences', 'a project is listed twice.');
+      const chosen = [...nodes.values()].find((n) => n.row.cut?.pieces?.some((x) => x.kind === 'final-cut'));
+      if (chosen) fail('sequences', `the film is chosen already (${chosen.id} plays a Final Cut project): change its scenes with the scene op.`, 409);
+      // Each section's name: the one given, else its project's (class P), else a number.
+      let names;
+      if (input.names !== undefined && input.names !== null) names = namesFor('names', input.names, '', seqs.length, classOf(input.class, 'D'));
+      else {
+        names = seqs.map((id, i) => {
+          const own = known.get(id).name;
+          return own ? namesFor('names', null, own, 1, 'P', { plain: true })[0] : namesFor('names', null, 'Section', 1, 'D', { plain: false, from: i + 1 })[0];
+        });
+      }
+      const kids = root.children.map((c) => c.id);
+      seqs.forEach((sequence, k) => patch.create.push({
+        n: k + 1, parent: FILM, position: k, name: names[k], class: named.find((x) => x.name === names[k])?.cls ?? 'D',
+        cut: { pieces: [{ kind: 'final-cut', sequence, in: 'start', out: 'end' }] }, made: 'final-cut', from: [],
+      }));
+      patch.move.push(...kids.map((id, i) => ({ id, parent: FILM, position: seqs.length + i })));
+      Object.assign(fields, { sequences: seqs, names });
+      break;
+    }
     case 'remove': {
       const n = node('scene', input.scene);
       if (n.length.cmp(ZERO) > 0) fail('scene', `${n.id} plays ${secs(n.length)} s: merge it with a scene beside it instead, so nothing the film plays is lost.`, 409);
@@ -381,9 +420,9 @@ export function createScenePlans({ store }) {
       if (JSON.stringify(again.patch) !== signed) throw changed();
     };
   };
-  function sceneDraft(input, request) {
+  function sceneDraft(input, request, actions = SCENE_ACTIONS) {
     const { project, ...rest } = input ?? {};
-    const plan = () => planScene(store, project, rest);
+    const plan = () => planScene(store, project, rest, { actions });
     const p = plan();
     return {
       kind: 'scene', project, ref: null, about: null, class: p.class,
@@ -391,7 +430,8 @@ export function createScenePlans({ store }) {
       check: checked(project, JSON.stringify(p.patch), plan, () => new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409)),
     };
   }
-  store.ownerOp('scene', sceneDraft);
+  store.ownerOp('scene', (input, request) => sceneDraft(input, request));
+  store.ownerOp('film', (input, request) => sceneDraft({ ...input, action: 'film' }, request, ['film']));
 
   function answerDraft(input, request) {
     const { project, proposal, answer, text } = input ?? {};

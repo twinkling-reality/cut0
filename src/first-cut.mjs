@@ -1,0 +1,215 @@
+// The first cut from Final Cut, from a library read already in the store (the connector is
+// unchanged):
+//
+//   the projects    each project of the newest read of each library, with its length, rate and
+//                   saved time (its name and event folder only for a reader that may see class P),
+//                   and which are likely the film's sections, in order, with the owner op film
+//                   that would choose them. Nothing is chosen until the owner sends it.
+//   a scene laid    one scene's cut as ranges: each item its Final Cut pieces place (every lane,
+//   suggested       boundaries cut0 suggests inside a scene cut from a project: at gaps, chapter
+//                   markers, transitions, and song sections and stops (observations music.section
+//                   and music.mark on the media the scene plays), each moved to the nearest edit
+//                   within half a second, with what it rests on and the scene op that accepts it.
+//                   An ordinary marker suggests nothing by itself (an editor leaves hundreds); one
+//                   where something else suggests a boundary is listed in its basis. None is
+//                   applied by itself.
+//
+//   GET /api/board/film?project=<id>                  read("cut0://film/<project>")
+//   GET /api/board/scene?project=<id>&scene=<id>      read("cut0://scene/<project>/<scene>")
+import { Refusal, checkProjectId } from './refusal.mjs';
+import { HELD, PRIVATE } from './graph.mjs';
+import { round6, rangeUri } from './records.mjs';
+import { rangeOf } from './preview-plan.mjs';
+import { seconds } from './time.mjs';
+import { FILM } from './scenes.mjs';
+import { ZERO, filmOf } from './scene-tree.mjs';
+
+const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
+const numRun = (r) => Number(String(r).slice(1));
+const NEAR = seconds('1/2');
+const qmax = (a, b) => (a.cmp(b) >= 0 ? a : b);
+const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
+const dist = (a, b) => (a.cmp(b) >= 0 ? a.sub(b) : b.sub(a));
+// What a boundary may rest on, in the order a suggestion lists them.
+const BASES = ['gap', 'chapter', 'marker', 'transition', 'song section', 'song stop', 'edit'];
+
+// The projects of the newest reads, and the likely sections: one project for each event folder
+// when names are kept (the newest saved in each, the folders in the order the read gives them,
+// never sorted by name), else the longest project as the whole film. The owner sets the order in
+// choosing the film.
+export function filmChoices(store, project, reader) {
+  checkProjectId(project, 'project');
+  store.needProject(project);
+  const film = filmOf(store, project);
+  const all = film.fc.projects();
+  const names = reader.seen(project, 'P');
+  const projects = all.map((x) => ({
+    sequence: x.sequence, duration_s: secs(x.length), rate: x.rate, saved: x.saved, ...(names ? { name: x.name, event: x.event } : {}),
+  }));
+  let likely = [];
+  if (all.some((x) => x.event)) {
+    const byEvent = new Map();
+    for (const x of all) if (x.event && (!byEvent.has(x.event) || String(x.saved ?? '') > String(byEvent.get(x.event).saved ?? ''))) byEvent.set(x.event, x);
+    likely = [...byEvent.values()];
+  } else if (all.length) likely = [all.reduce((m, x) => (x.length.cmp(m.length) > 0 ? x : m))];
+  const chosen = [...film.nodes.values()].filter((n) => n.row.cut?.pieces?.some((p) => p.kind === 'final-cut')).map((n) => n.id);
+  return {
+    project, projects, chosen,
+    suggested: chosen.length || !likely.length ? null : { sequences: likely.map((x) => x.sequence), op: { op: 'film', project, sequences: likely.map((x) => x.sequence) } },
+    line: `${projects.length} Final Cut project${projects.length === 1 ? '' : 's'} in the newest read${chosen.length ? `; the film is chosen (${chosen.length} section${chosen.length === 1 ? '' : 's'})`
+      : likely.length ? `; ${likely.length} likely section${likely.length === 1 ? '' : 's'}, chosen with the film op` : ''}.`,
+  };
+}
+
+// A range of an item's media for a part of its time on the project: the same part of it, or all
+// of it for a retimed item (whose speed the read does not give).
+function partOf(uri, o, from, to, retimed) {
+  const r = rangeOf(uri);
+  if (!r?.in || !r.out || retimed) return uri;
+  const a = r.in.add(from.sub(o.tin));
+  return rangeUri(r.asset, a, a.add(to.sub(from)));
+}
+
+// One scene's cut laid out as ranges, in scene order: each piece of a Final Cut project as the
+export function sceneRanges(store, project, scene, reader) {
+  checkProjectId(project, 'project');
+  store.needProject(project);
+  const film = filmOf(store, project);
+  const s = store.sceneFor(project, scene ?? FILM, 'scene');
+  const n = s?.id ? film.nodes.get(s.id) : null;
+  if (!n) throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(scene)} in project ${project}: read the story for its scenes.` }, 404);
+  const held = (uri) => {
+    const r = rangeOf(uri);
+    return r && !reader.shown({ asset: r.asset, in_s: r.in?.toNumber() ?? null, out_s: r.out?.toNumber() ?? null });
+  };
+  const ranges = [];
+  let at = ZERO;
+  for (const seg of n.segs) {
+    const length = seg.out.sub(seg.in);
+    const r = seg.fc ? film.fc.read(seg.asset) : null;
+    const base = (from, to) => ({ scene_in_s: secs(at.add(from.sub(seg.in))), scene_out_s: secs(at.add(to.sub(seg.in))), film_in_s: n.film_in === null ? null : secs(n.film_in.add(at).add(from.sub(seg.in))) });
+    if (!r) {
+      const uri = rangeUri(seg.asset, seg.in, seg.out);
+      ranges.push({ ...base(seg.in, seg.out), ...(held(uri) ? HELD : { range: uri }) });
+    } else {
+      const items = r.placements.filter((o) => o.tin.cmp(seg.out) < 0 && o.tout.cmp(seg.in) > 0)
+        .sort((a, b) => a.tin.cmp(b.tin) || (a.value.lane ?? 0) - (b.value.lane ?? 0));
+      for (const o of items) {
+        const from = qmax(o.tin, seg.in);
+        const to = qmin(o.tout, seg.out);
+        const v = o.value;
+        const sources = (v.sources ?? []).map((u) => partOf(u, o, from, to, v.retimed));
+        const files = (v.files ?? []).map((u) => partOf(u, o, from, to, v.retimed));
+        const out = {
+          ...base(from, to), kind: v.kind, item: v.item, lane: v.lane ?? 0, connected_to: v.connected_to ?? null,
+          sequence: rangeUri(seg.asset, from, to), sources, files, ...(v.ref ? { ref_kind: v.ref_kind ?? 'reference' } : {}), ...(v.retimed ? { retimed: true } : {}),
+        };
+        ranges.push([...sources, ...files].some(held) ? { ...base(from, to), kind: v.kind, lane: out.lane, ...HELD } : out);
+      }
+    }
+    at = at.add(length);
+  }
+  return {
+    project, scene: n.id, name: n.id === FILM || reader.seen(project, n.row.class) ? n.row.name : PRIVATE, plays: n.plays,
+    film_in_s: secs(n.film_in), duration_s: secs(n.length), ranges,
+    line: `${ranges.length} range${ranges.length === 1 ? '' : 's'} in ${n.id}, ${secs(n.length)} s.`,
+  };
+}
+
+// The boundaries cut0 suggests inside a scene that plays its cut from a Final Cut project:
+export function suggestionsFor(store, project, film, n) {
+  if (n.plays !== 'cut' || n.children.length || !n.segs.some((s) => s.fc)) return [];
+  const found = new Map();
+  let at = ZERO;
+  const songs = songMarks(store, project, film);
+  for (const seg of n.segs) {
+    const m = seg.fc ? film.fc.marks(seg.asset) : null;
+    if (m) {
+      // The nearest edit within NEAR: the edits are in order, so the two around t.
+      const near = (t) => {
+        let [lo, hi] = [0, m.edits.length];
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (m.edits[mid].cmp(t) < 0) lo = mid + 1;
+          else hi = mid;
+        }
+        let best = null;
+        for (const e of [m.edits[lo - 1], m.edits[lo]]) if (e && dist(e, t).cmp(NEAR) <= 0 && (!best || dist(e, t).cmp(dist(best, t)) < 0)) best = e;
+        return best;
+      };
+      const add = (t, basis) => {
+        if (t.cmp(seg.in) <= 0 || t.cmp(seg.out) >= 0) return;
+        const e = near(t);
+        const x = e ?? t;
+        if (x.cmp(seg.in) <= 0 || x.cmp(seg.out) >= 0) return;
+        const k = at.add(x.sub(seg.in)).toString();
+        const f = found.get(k) ?? { t: at.add(x.sub(seg.in)), basis: new Set() };
+        f.basis.add(basis);
+        if (e && !e.eq(t)) f.basis.add('edit');
+        found.set(k, f);
+      };
+      for (const g of m.gaps) add(g.out, 'gap');
+      for (const x of m.markers) if (x.kind === 'chapter' || x.kind === 'marker') add(x.t, x.kind);
+      for (const x of m.transitions) add(x.in.add(x.out.sub(x.in).div(2)), 'transition');
+      for (const x of songs.get(seg.asset) ?? []) add(x.t, x.basis);
+    }
+    at = at.add(seg.out.sub(seg.in));
+  }
+  const action = n.row.made === 'final-cut' ? 'divide' : 'split';
+  // An ordinary marker only adds to a boundary something else suggests.
+  const alone = (f) => [...f.basis].every((b) => b === 'marker' || b === 'edit');
+  return [...found.values()].filter((f) => !alone(f)).sort((a, b) => a.t.cmp(b.t)).map((f) => {
+    const at_s = secs(f.t);
+    return {
+      at_s, film_s: n.film_in === null ? null : secs(n.film_in.add(f.t)), basis: BASES.filter((b) => f.basis.has(b)),
+      op: { op: 'scene', project, action, scene: n.id, at_s: action === 'divide' ? [at_s] : at_s },
+    };
+  });
+}
+
+const songCache = new WeakMap();
+function songMarks(store, project, film) {
+  if (songCache.has(film)) return songCache.get(film);
+  // The newest run's, for each asset, kept in one pass (not a search for the newest run per row).
+  const newest = (name) => {
+    const rows = store.listObservations({ project, name, latest: false, full: true, limit: 100000 });
+    const top = new Map();
+    for (const o of rows) if (!top.has(o.about?.asset) || numRun(o.run) > numRun(top.get(o.about?.asset))) top.set(o.about?.asset, o.run);
+    return rows.filter((o) => o.run === top.get(o.about?.asset));
+  };
+  const list = [...newest('music.section').map((o) => ({ o, basis: 'song section' })), ...newest('music.mark').map((o) => ({ o, basis: 'song stop' }))]
+    .filter(({ o }) => o.about?.asset && o.about.in !== null);
+  const out = new Map();
+  songCache.set(film, out);
+  if (!list.length) return out;
+  // The marks of each asset, their times read once.
+  const onAsset = new Map();
+  for (const { o, basis } of list) onAsset.set(o.about.asset, [...(onAsset.get(o.about.asset) ?? []), { t: seconds(o.about.in), basis }]);
+  for (const x of film.fc.projects()) {
+    const r = film.fc.read(x.sequence);
+    for (const o of r?.placements ?? []) {
+      if (o.value.retimed) continue;
+      for (const uri of [...(o.value.files ?? []), ...(o.value.sources ?? [])]) {
+        const u = rangeOf(uri);
+        if (!u?.in || !u.out) continue;
+        for (const { t, basis } of onAsset.get(u.asset) ?? []) {
+          if (t.cmp(u.in) < 0 || t.cmp(u.out) >= 0) continue;
+          out.set(x.sequence, [...(out.get(x.sequence) ?? []), { t: o.tin.add(t.sub(u.in)), basis }]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The owner's board: the projects and one scene laid out.
+export function createFirstCut({ store }) {
+  const OWNER_READER = { owner: true, seen: () => true, shown: () => true };
+  return {
+    route(p, q) {
+      if (p === '/api/board/film') return filmChoices(store, q.get('project'), OWNER_READER);
+      if (p === '/api/board/scene') return sceneRanges(store, q.get('project'), q.get('scene'), OWNER_READER);
+      return undefined;
+    },
+  };
+}

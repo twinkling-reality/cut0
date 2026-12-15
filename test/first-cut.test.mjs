@@ -1,0 +1,384 @@
+// The first cut from Final Cut: the projects of a library read and the likely sections, the owner's
+// film op, each section's cut laid out as ranges, suggested boundaries, and what a read after an
+// edit in Final Cut does to them. Synthetic library reads only, varied on every axis: 23.976, 25
+// and 29.97 drop-frame projects; media at other rates and with start timecodes; connected clips
+// and storylines; compound clips; gaps, markers, chapters, transitions; ties; hundreds of items.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { tmpDir } from './helpers.mjs';
+import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
+import { recordsOf, sequenceAssetId, mediaAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
+import { storyOf, createStory } from '../src/story.mjs';
+import { createScenePlans } from '../src/scene-plan.mjs';
+import { filmChoices, sceneRanges } from '../src/first-cut.mjs';
+import { filmOf } from '../src/scene-tree.mjs';
+import { seconds } from '../src/time.mjs';
+import { createPreviews } from '../src/previews.mjs';
+
+const OWNER_READER = { owner: true, seen: () => true, shown: () => true };
+const AGENT = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
+const refusal = (re, status) => (e) => e.name === 'Refusal' && re.test(e.message) && (!status || e.status === status);
+const owner = (s, op) => { const b = s.ownerBegin([op]); return s.ownerFinish({ challenge: b.challenge, events: b.events })[0]; };
+const lane = agentActor('lane-a', { tool: 'test-model' });
+// Frames as a Final Cut time: n frames of a frame length.
+const at = (n, frame) => { const [a, b] = frame.split('/'); return `${n * Number(a)}/${b}s`; };
+const F24 = '1001/24000';
+const F25 = '1/25';
+const F30 = '1001/30000';
+// A 23.976 timecode (non-drop) for a frame count.
+const tc24 = (n) => `00:00:${String(Math.floor(n / 24)).padStart(2, '0')}:${String(n % 24).padStart(2, '0')}`;
+
+// One library read: three sections in three event folders, and an older cut of the first.
+// trim: frames cut off the first clip of the intro; cut: the intro's second clip taken out.
+function library({ trim = 0, cut = false } = {}) {
+  const a = 120 - trim;
+  const intro = [
+    { kind: 'clip', id: 'c1', lane: 0, startR: at(0, F24), durationR: at(a, F24), sourceStartR: '3610s', assetUIDs: ['U-A'], tc: tc24(0),
+      connected: [{ kind: 'clip', id: 'k1', lane: 1, startR: at(24, F24), durationR: at(48, F24), sourceStartR: '5s', assetUIDs: ['U-B'] }] },
+    { kind: 'gap', id: 'g1', lane: 0, startR: at(a, F24), durationR: at(48, F24), tc: tc24(a) },
+  ];
+  let t = a + 48;
+  if (!cut) {
+    intro.push({ kind: 'clip', id: 'c2', lane: 0, startR: at(t, F24), durationR: at(240, F24), sourceStartR: '10s', assetUIDs: ['U-B'], tc: tc24(t),
+      connected: [{ kind: 'storyline', connected: [], items: [{ kind: 'clip', id: 's1', lane: -1, startR: at(t + 24, F24), durationR: at(96, F24), sourceStartR: '20s', assetUIDs: ['U-S'] }] }] });
+    intro.push({ kind: 'transition', id: 't1', lane: 0, startR: at(t + 228, F24), durationR: at(24, F24) });
+    t += 240;
+  }
+  intro.push({ kind: 'clip', id: 'c3', lane: 0, startR: at(t, F24), durationR: at(120, F24), ref: 'REF-1', refKind: 'compound', assetUIDs: [], tc: tc24(t) });
+  t += 120;
+  // Hundreds of short clips at 25 fps, from media at 29.97 with a start timecode.
+  const middle = Array.from({ length: 300 }, (_, i) => ({ kind: 'clip', id: `m${i}`, lane: 0, startR: at(i * 5, F25), durationR: at(5, F25), sourceStartR: `${i}s`, assetUIDs: ['U-B'] }));
+  const end = [
+    { kind: 'clip', id: 'e1', lane: 0, startR: at(0, F30), durationR: at(300, F30), sourceStartR: '0s', assetUIDs: ['U-A'], tc: '00:00:00;00' },
+    { kind: 'clip', id: 'e2', lane: 0, startR: at(300, F30), durationR: at(300, F30), sourceStartR: '3630s', assetUIDs: ['U-A'], tc: '00:00:10;00' },
+  ];
+  const project = (id, name, event, frame, fps, timeline, length, saved, markers = []) => ({
+    id, name, event, durationR: at(length, frame), duration: length, frameDuration: `${frame}s`, fps, frameSize: [320, 180], modDate: saved, timeline, markers,
+  });
+  return {
+    library: { libraryID: 'LIB-1' },
+    assets: [
+      { uid: 'U-A', startR: '3600s', durationR: '120s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'a.mov' },
+      { uid: 'U-B', startR: '0s', durationR: '400s', uttype: 'public.mpeg-4', fps: 29.97, video: true, audio: true, ref: 'b.mov' },
+      { uid: 'U-S', startR: '0s', durationR: '300s', uttype: 'public.mp3', audio: true, audioRate: 48000, ref: 'song.mp3' },
+    ],
+    projects: [
+      project('P-OLD', 'Intro, first try', '01 Intro', F24, 23.976, intro.slice(0, 1), a, '2026-01-01T10:00:00Z'),
+      project('P-INTRO', 'Intro', '01 Intro', F24, 23.976, intro, t, '2026-01-02T10:00:00Z',
+        [{ id: 'mk1', kind: 'chapter', tR: at(60, F24) }, { id: 'mk2', kind: 'marker', tR: at(60, F24) }, { id: 'mk3', kind: 'todo', tR: at(90, F24) }]),
+      project('P-MID', 'Middle', '02 Middle', F25, 25, middle, 1500, '2026-01-03T10:00:00Z', [{ id: 'mk4', kind: 'marker', tR: at(752, F25) }]),
+      project('P-END', 'End', '10 End', F30, 29.97, end, 600, '2026-01-04T10:00:00Z'),
+    ],
+  };
+}
+function read(s, doc, n) {
+  const env = extractorActor(EXTRACTOR, TOOL, `${TOOL} test`);
+  const { assets, items } = recordsOf(doc, { keepNames: true });
+  const run = s.startRun(env, 'demo', { params: { library: 'LIB-1', digest: `d${n}`, names: true } });
+  for (const a of assets) s.recordAsset(env, 'demo', { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+  s.observe(run, items);
+}
+function fresh(name) {
+  const s = openStore(path.join(tmpDir(name), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s, previews: null });
+  createScenePlans({ store: s });
+  read(s, library(), 1);
+  return s;
+}
+const [INTRO, OLD, MID, END] = ['P-INTRO', 'P-OLD', 'P-MID', 'P-END'].map(sequenceAssetId);
+const all = (n) => [n, ...n.children.flatMap(all)];
+const tree = (s, reader = OWNER_READER) => storyOf(s, 'demo', { reader });
+// What the film plays, with the pieces of one range side by side joined.
+const plays = (s) => filmOf(s, 'demo').root.segs.reduce((out, g) => {
+  const last = out.at(-1);
+  if (last && last.asset === g.asset && last.out.eq(g.in)) last.out = g.out;
+  else out.push({ asset: g.asset, in: g.in, out: g.out });
+  return out;
+}, []).map((g) => `${g.asset} ${g.in}-${g.out}`);
+
+test('the projects of the newest read, and the likely sections: the newest of each event folder, in folder order; nothing chosen until the owner sends it', () => {
+  const s = fresh('first-cut-choices');
+  const c = filmChoices(s, 'demo', OWNER_READER);
+  assert.deepEqual(c.projects.map((x) => [x.sequence, x.name, x.event, x.duration_s, x.rate]), [
+    [OLD, 'Intro, first try', '01 Intro', 5.005, '24000/1001'], [INTRO, 'Intro', '01 Intro', 22.022, '24000/1001'],
+    [MID, 'Middle', '02 Middle', 60, '25'], [END, 'End', '10 End', 20.02, '30000/1001']]);
+  assert.deepEqual(c.suggested.op, { op: 'film', project: 'demo', sequences: [INTRO, MID, END] });
+  assert.deepEqual(c.chosen, []);
+  assert.deepEqual(tree(s).film.children, [], 'nothing applied');
+  // An agent that may not see class P reads no names.
+  assert.deepEqual(filmChoices(s, 'demo', AGENT).projects.map((x) => Object.keys(x).sort()), Array(4).fill(['duration_s', 'rate', 'saved', 'sequence']));
+  s.close();
+});
+
+test('the film op makes a section of each project, in order, whose cut is the project\'s timeline; scenes records made before move after them', () => {
+  const s = fresh('first-cut-film');
+  const named = s.getBranch(s.addBranch(lane, 'demo', { scene: 'Credits', label: 'v', rationale: 'x', ranges: [{ asset: END, in: 0, out: 1 }] }).id).scene;
+  const e = owner(s, { op: 'film', project: 'demo', sequences: [INTRO, MID, END] }).id;
+  const v = tree(s);
+  assert.deepEqual(v.film.children.map((n) => [n.id, n.name, n.plays.from, n.film_in_s, n.duration_s, n.cut?.made]), [
+    [`sc${e}`, 'Intro', 'cut', 0, 22.022, 'final-cut'], [`sc${e}-2`, 'Middle', 'cut', 22.022, 60, 'final-cut'], [`sc${e}-3`, 'End', 'cut', 82.022, 20.02, 'final-cut'],
+    [named, 'Credits', 'nothing', 102.042, 0, undefined]]);
+  assert.deepEqual(v.film.children[0].cut.pieces, [{ kind: 'final-cut', sequence: INTRO, run: v.film.children[0].cut.pieces[0].run, in_s: 0, out_s: 22.022, in: 'start', out: 'end' }]);
+  // The names are the projects', class P: withheld from an agent that may not see them.
+  assert.deepEqual([s.sceneRow('demo', `sc${e}`).class, s.sceneRow('demo', `sc${e}`).key, tree(s, AGENT).film.children[0].name.withheld !== undefined], ['P', `sc${e}`, true]);
+  assert.deepEqual(filmChoices(s, 'demo', OWNER_READER).chosen, [`sc${e}`, `sc${e}-2`, `sc${e}-3`]);
+  // Refusals.
+  for (const [input, re, status] of [
+    [{ sequences: [INTRO] }, /the film is chosen already/, 409],
+    [{ sequences: [] }, /sequences lists 1 to 50 Final Cut projects/],
+    [{ sequences: ['a0000000000000000'] }, /is not a project of the newest library read of demo/, 404],
+  ]) assert.throws(() => owner(s, { op: 'film', project: 'demo', ...input }), refusal(re, status), JSON.stringify(input));
+  s.close();
+  const t = fresh('first-cut-film-2');
+  assert.throws(() => owner(t, { op: 'film', project: 'demo', sequences: [INTRO, INTRO] }), refusal(/a project is listed twice/));
+  const e2 = owner(t, { op: 'film', project: 'demo', sequences: [END], names: ['The whole film'] }).id;
+  assert.deepEqual(tree(t).film.children.map((n) => [n.id, n.name, n.duration_s]), [[`sc${e2}`, 'The whole film', 20.02]]);
+  t.close();
+});
+
+test('a section laid out as ranges: every item and lane, with times in the scene and the film, media and file ranges without the start timecode', () => {
+  const s = fresh('first-cut-ranges');
+  const e = owner(s, { op: 'film', project: 'demo', sequences: [MID, INTRO] }).id;
+  const r = sceneRanges(s, 'demo', `sc${e}-2`, OWNER_READER);
+  assert.equal(r.film_in_s, 60);
+  const [A, B, S] = ['U-A', 'U-B', 'U-S'].map(mediaAssetId);
+  assert.deepEqual(r.ranges.map((x) => [x.item, x.kind, x.lane, x.connected_to, x.scene_in_s, x.scene_out_s, x.film_in_s, x.sources, x.ref_kind]), [
+    ['c1', 'clip', 0, null, 0, 5.005, 60, [`cut0://range/${A}/10-3001/200`], undefined],
+    ['k1', 'clip', 1, 'c1', 1.001, 3.003, 61.001, [`cut0://range/${B}/5-3501/500`], undefined],
+    ['g1', 'gap', 0, null, 5.005, 7.007, 65.005, [], undefined],
+    ['c2', 'clip', 0, null, 7.007, 17.017, 67.007, [`cut0://range/${B}/10-2001/100`], undefined],
+    ['s1', 'clip', -1, 'c2', 8.008, 12.012, 68.008, [`cut0://range/${S}/20-6001/250`], undefined],
+    ['t1', 'transition', 0, null, 16.5165, 17.5175, 76.5165, [], undefined],
+    ['c3', 'clip', 0, null, 17.017, 22.022, 77.017, [], 'compound']]);
+  assert.equal(sceneRanges(s, 'demo', `sc${e}`, OWNER_READER).ranges.length, 300, 'hundreds of items');
+  assert.throws(() => sceneRanges(s, 'demo', 'nowhere', OWNER_READER), refusal(/no scene/, 404));
+  s.close();
+});
+
+test('suggested boundaries rest on gaps, chapters, transitions and song sections, moved to an edit within half a second, with any marker there beside; accepting one changes nothing that plays', () => {
+  const s = fresh('first-cut-suggest');
+  // A song section, on the song, where the intro plays it.
+  const env = extractorActor('song', 'test', '1');
+  const run = s.startRun(env, 'demo', { params: {} });
+  s.observe(run, [{ name: 'music.section', about: { asset: mediaAssetId('U-S'), in: '22', out: '22' }, value: { label: 'chorus' } }]);
+  const e = owner(s, { op: 'film', project: 'demo', sequences: [INTRO, MID] }).id;
+  const intro = tree(s).film.children[0];
+  assert.deepEqual(intro.suggested.map((x) => [x.at_s, x.film_s, x.basis]), [
+    [2.5025, 2.5025, ['chapter', 'marker']], [7.007, 7.007, ['gap']], [10.008, 10.008, ['song section']], [17.017, 17.017, ['transition']]]);
+  assert.deepEqual(intro.suggested[0].op, { op: 'scene', project: 'demo', action: 'divide', scene: `sc${e}`, at_s: [2.5025] });
+  const middle = tree(s).film.children[1];
+  assert.deepEqual(middle.suggested, [], 'an ordinary marker alone suggests nothing');
+  // Accepted: the section gets scenes inside it, and the film plays the same.
+  const before = plays(s);
+  const d = owner(s, { ...intro.suggested[1].op, at_s: [2.5025, 7.007] }).id;
+  assert.deepEqual(plays(s), before);
+  const now = tree(s).film.children[0];
+  assert.deepEqual(now.children.map((n) => [n.id, n.duration_s, n.cut.pieces.map((p) => [p.in, p.out])]), [
+    [`sc${d}`, 2.5025, [['start', { item: 'c1', offset_s: 2.5025 }]]],
+    [`sc${d}-2`, 4.5045, [[{ item: 'c1', offset_s: 2.5025 }, { item: 'c2', offset_s: 0 }]]],
+    [`sc${d}-3`, 15.015, [[{ item: 'c2', offset_s: 0 }, 'end']]]]);
+  assert.deepEqual(now.children[2].suggested[0].op, { op: 'scene', project: 'demo', action: 'split', scene: `sc${d}-3`, at_s: 3.001 }, 'inside a section, a split, at the song section');
+  s.close();
+});
+
+test('hundreds of ordinary markers suggest no boundary by themselves: a few chapters do, with the markers on them beside', () => {
+  const doc = library();
+  const mid = doc.projects.find((x) => x.id === 'P-MID');
+  // A marker on every clip, and three chapters, one of them on a marker.
+  mid.markers = [...Array.from({ length: 300 }, (_, i) => ({ id: `n${i}`, kind: 'marker', tR: at(i * 5 + 2, F25) })),
+    ...[250, 750, 1250].map((f, i) => ({ id: `ch${i}`, kind: 'chapter', tR: at(f, F25) })), { id: 'on', kind: 'marker', tR: at(750, F25) }];
+  const s = openStore(path.join(tmpDir('first-cut-markers'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s, previews: null });
+  createScenePlans({ store: s });
+  read(s, doc, 1);
+  owner(s, { op: 'film', project: 'demo', sequences: [MID] });
+  const [section] = tree(s).film.children;
+  assert.deepEqual(section.suggested.map((x) => [x.at_s, x.basis]), [[10, ['chapter', 'marker', 'edit']], [30, ['chapter', 'marker', 'edit']], [50, ['chapter', 'marker', 'edit']]], 'each marker moved to its nearest edit, where a chapter is');
+  s.close();
+});
+
+test('the likely sections come in the order the read gives the projects, never by the names of their folders', () => {
+  const doc = library();
+  doc.projects.reverse();
+  const s = openStore(path.join(tmpDir('first-cut-read-order'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  read(s, doc, 1);
+  const c = filmChoices(s, 'demo', OWNER_READER);
+  assert.deepEqual(c.projects.map((x) => x.sequence), [END, MID, INTRO, OLD]);
+  assert.deepEqual(c.suggested.sequences, [END, MID, INTRO], 'the newest of each folder, where the read has the folder first');
+  s.close();
+});
+
+test('a read after an edit in Final Cut moves each boundary with its clip; one whose clip was cut out moves to the next clip still there, and says so', () => {
+  const s = fresh('first-cut-reread');
+  const e = owner(s, { op: 'film', project: 'demo', sequences: [INTRO] }).id;
+  const d = owner(s, { op: 'scene', project: 'demo', action: 'divide', scene: `sc${e}`, at_s: [2.5025, 7.007, 12.012] }).id;
+  const note = owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'hold it', scene: `sc${d}-2` }).ref;
+  // Trimmed: 24 frames off the first clip, so everything after it is a second earlier.
+  read(s, library({ trim: 24 }), 2);
+  const kids = () => tree(s).film.children[0].children;
+  assert.deepEqual(kids().map((n) => [n.film_in_s, n.duration_s]), [[0, 2.5025], [2.5025, 3.5035], [6.006, 5.005], [11.011, 10.01]]);
+  assert.deepEqual(kids()[1].notes.map((n) => n.id), [note], 'notes stay');
+  // Cut out: the clip three boundaries were on is gone; they move to the start of the next clip.
+  // The clip is named by where it was when the boundary was set on it.
+  const MOVED = 'the clip at 00:00:07:00 a boundary was on was cut out in Final Cut: the boundary moved to the start of the next clip still there, at 00:00:06:00';
+  read(s, library({ trim: 24, cut: true }), 3);
+  const now = kids();
+  assert.deepEqual(now.map((n) => [n.film_in_s, n.duration_s, n.plays.from]), [[0, 2.5025, 'cut'], [2.5025, 3.5035, 'cut'], [6.006, 0, 'nothing'], [6.006, 5.005, 'cut']]);
+  assert.deepEqual(now.map((n) => n.cut.pieces[0].moved), [undefined, [MOVED], [MOVED, MOVED], [MOVED]]);
+  s.close();
+});
+
+test('a read of the film looks up the newest library read once a project: no observation is read by a per-row search for the newest run, and the count of lookups does not grow with scenes', () => {
+  const s = fresh('first-cut-counted');
+  // With previews on, as the daemon reads: each scene's preview is looked up too.
+  const previews = createPreviews({ store: s, dataDir: tmpDir('first-cut-counted-data'), secret: () => 'x', loadLimit: -1, pollMs: 5 });
+  const e = owner(s, { op: 'film', project: 'demo', sequences: [INTRO, MID, END] }).id;
+  const calls = [];
+  const list = s.listObservations;
+  s.listObservations = (a = {}) => { calls.push(a); return list.call(s, a); };
+  // Nor an asset a scene: the rate a scene's preview takes comes with what it plays.
+  let assets = 0;
+  const getAsset = s.getAsset;
+  s.getAsset = (id) => { assets++; return getAsset.call(s, id); };
+  const readAll = (withPreviews) => {
+    calls.length = 0;
+    assets = 0;
+    storyOf(s, 'demo', { reader: OWNER_READER, previews: withPreviews ? previews : null });
+    filmChoices(s, 'demo', OWNER_READER);
+    sceneRanges(s, 'demo', `sc${e}-2`, OWNER_READER);
+    return calls.length;
+  };
+  // The lookups of the library's reads are a constant: 17 for the story, the choices and one
+  // scene's ranges; 41 with each scene's preview looked up too (a preview of a project reads its
+  // placements once a sequence and read), at 3 scenes or 33.
+  const few = readAll(false);
+  const fewAssets = assets;
+  assert.deepEqual(calls.filter((a) => a.latest !== false), [], 'every lookup names its run');
+  const withPreviews = readAll(true);
+  assert.deepEqual([few, withPreviews], [17, 41]);
+  owner(s, { op: 'scene', project: 'demo', action: 'divide', scene: `sc${e}-2`, at_s: Array.from({ length: 30 }, (_, i) => i + 1) });
+  assert.equal(readAll(false), few, 'thirty more scenes, no more lookups');
+  assert.equal(assets, fewAssets, 'thirty more scenes, no more asset lookups');
+  assert.equal(readAll(true), withPreviews, 'thirty more scenes with their previews, no more lookups');
+  assert.deepEqual(calls.filter((a) => a.latest !== false), []);
+  s.listObservations = list;
+  s.getAsset = getAsset;
+  s.close();
+});
+
+test('a read after an edit keeps each boundary on its frame of the material: a head trim moves it with the material, and a clip moved past another never makes the film play a frame twice', () => {
+  // Ten 48-frame clips at 23.976 from U-A; a head trim starts a clip later in its media.
+  const spine = ({ headTrim = {}, order = null } = {}) => {
+    const items = [];
+    let t = 0;
+    for (const id of order ?? Array.from({ length: 10 }, (_, i) => `c${i}`)) {
+      const i = Number(id.slice(1));
+      const th = headTrim[id] ?? 0;
+      items.push({ kind: 'clip', id, lane: 0, startR: at(t, F24), durationR: at(48 - th, F24), sourceStartR: `${(3600 + i * 10) * 24000 + th * 1001}/24000s`, assetUIDs: ['U-A'], tc: tc24(t) });
+      t += 48 - th;
+    }
+    const { assets } = library();
+    return { library: { libraryID: 'LIB-1' }, assets, projects: [{ id: 'P24', name: 'Cut', event: '01 A', durationR: at(t, F24), duration: t, frameDuration: `${F24}s`, fps: 23.976, frameSize: [320, 180], modDate: 'x', timeline: items, markers: [] }] };
+  };
+  const s = openStore(path.join(tmpDir('first-cut-anchors'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s, previews: null });
+  createScenePlans({ store: s });
+  read(s, spine(), 1);
+  const SEQ = sequenceAssetId('P24');
+  const e = owner(s, { op: 'film', project: 'demo', sequences: [SEQ] }).id;
+  owner(s, { op: 'scene', project: 'demo', action: 'divide', scene: `sc${e}`, at_s: [100 * 1001 / 24000, 300 * 1001 / 24000] });
+  const frames = () => filmOf(s, 'demo').nodes.get(`sc${e}`).children.map((c) => c.segs.map((g) => [g.in, g.out].map((x) => x.div(seconds(F24)).toNumber())));
+  assert.deepEqual(frames(), [[[0, 100]], [[100, 300]], [[300, 480]]]);
+  // c2 loses 2 frames at its head: the material at the first boundary is now at frame 98, and
+  // everything after c2 is 2 frames earlier.
+  read(s, spine({ headTrim: { c2: 2 } }), 2);
+  assert.deepEqual(frames(), [[[0, 98]], [[98, 298]], [[298, 478]]]);
+  // c6, the second boundary's clip, moves to the start: the scenes keep the timeline's order, so
+  // the film plays each frame of the project once, and the scene says so.
+  read(s, spine({ order: ['c6', 'c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c7', 'c8', 'c9'] }), 3);
+  assert.deepEqual(frames(), [[[0, 148]], [], [[148, 480]]], 'the project once, no frame twice');
+  const moved = storyOf(s, 'demo', { reader: OWNER_READER }).film.children[0].children.flatMap((c) => c.cut.pieces.flatMap((p) => p.moved ?? []));
+  assert.ok(moved.some((l) => /moved in Final Cut/.test(l)), JSON.stringify(moved));
+  s.close();
+});
+
+test('a scene of a minute or more has a preview of its first minute, to within a frame, at every rate, and whatever it starts on; a look at one queued says pending', async () => {
+  const s = openStore(path.join(tmpDir('first-cut-long-previews'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  // Renders wait on the load (a limit no load is under): nothing is made while the test reads.
+  const previews = createPreviews({ store: s, dataDir: tmpDir('first-cut-long-previews-data'), secret: () => 'x', loadLimit: -1, pollMs: 5 });
+  createStory({ store: s, previews });
+  createScenePlans({ store: s });
+  // One clip at each rate cut0 knows: 60 s and a frame, and 80 s.
+  const rates = [['r23', '1001/24000', 23.976, ':'], ['r24', '1/24', 24, ':'], ['r25', '1/25', 25, ':'], ['r29d', '1001/30000', 29.97, ';'], ['r29n', '1001/30000', 29.97, ':'],
+    ['r30', '1/30', 30, ':'], ['r50', '1/50', 50, ':'], ['r59', '1001/60000', 59.94, ':'], ['r60', '1/60', 60, ':']];
+  const frames = (f, t, up) => { const [a, b] = f.split('/').map(Number); const n = (t * b) / a; return up ? Math.ceil(n) : Math.floor(n) + 1; };
+  const kinds = rates.flatMap(([id, f, fps, sep]) => [[`${id}-a`, f, fps, sep, frames(f, 60, false)], [`${id}-b`, f, fps, sep, frames(f, 80, true)]]);
+  const { assets } = library();
+  // And a project that starts on a still: 10 s of it, then 70 s of a clip.
+  const still = { id: 'still-first', name: 'still-first', event: 'still-first', durationR: at(1920, F24), duration: 1920, frameDuration: `${F24}s`, fps: 23.976, frameSize: [320, 180], modDate: 'x', markers: [],
+    timeline: [{ kind: 'clip', id: 'st-1', lane: 0, startR: at(0, F24), durationR: at(240, F24), sourceStartR: '0s', assetUIDs: ['U-STILL'], tc: '00:00:00:00' },
+      { kind: 'clip', id: 'st-2', lane: 0, startR: at(240, F24), durationR: at(1680, F24), sourceStartR: '3600s', assetUIDs: ['U-A'], tc: '00:00:10:00' }] };
+  read(s, { library: { libraryID: 'LIB-1' }, assets: [...assets, { uid: 'U-STILL', startR: '0s', durationR: '0s', uttype: 'public.jpeg', video: true, ref: 'still.jpg' }], projects: [...kinds.map(([id, f, fps, sep, n]) => ({
+    id, name: id, event: id, durationR: at(n, f), duration: n, frameDuration: `${f}s`, fps, frameSize: [320, 180], modDate: 'x', markers: [],
+    timeline: [{ kind: 'clip', id: `${id}-c`, lane: 0, startR: at(0, f), durationR: at(n, f), sourceStartR: '3600s', assetUIDs: ['U-A'], tc: `00:00:00${sep}00` }],
+  })), still] }, 1);
+  kinds.push(['still-first', F24]);
+  owner(s, { op: 'film', project: 'demo', sequences: kinds.map(([id]) => sequenceAssetId(id)) });
+  const length = (of) => (of.ranges ? of.ranges.map((r) => /^cut0:\/\/range\/[^/]+\/(.+)-(.+)$/.exec(r).slice(1).map((x) => seconds(x.replace(/s$/, '')))) : [[seconds(of.in), seconds(of.out)]])
+    .reduce((t, [a, b]) => t.add(b.sub(a)), seconds(0));
+  const sections = storyOf(s, 'demo', { reader: OWNER_READER, previews }).film.children;
+  assert.equal(sections.length, kinds.length);
+  for (const [i, x] of sections.entries()) {
+    const [id, f] = kinds[i];
+    assert.ok(x.duration_s > 60, `${id} ${x.duration_s}`);
+    assert.notEqual(x.preview.status, 'none', `${id}: ${x.preview.line}`);
+    const t = length(x.preview.request.of);
+    assert.ok(t.cmp(seconds(60)) <= 0 && t.cmp(seconds(60).sub(seconds(f))) > 0, `${id}: ${t.toNumber()} s is not within a frame of 60 s`);
+  }
+  // The owner's read of each scene queues its preview (the waiting past the owner's cap is in
+  // previews.test.mjs), and a read of the whole film says pending for those queued.
+  const one = sections.map((x) => storyOf(s, 'demo', { reader: OWNER_READER, previews, scene: x.id }).film.preview);
+  assert.ok(one.every((v) => v.status === 'pending'), JSON.stringify(one.map((v) => v.status)));
+  const whole = storyOf(s, 'demo', { reader: OWNER_READER, previews }).film.children.map((x) => x.preview.status);
+  assert.deepEqual(whole, one.map((v) => v.status), 'a look says what a read queued');
+  // Scenes whose cut starts on sound, and on a clip at another rate than the next (a still is never a
+  // range: it starts a scene only in a project, as above).
+  const env = extractorActor('probe', 'ffprobe', 'test');
+  const A = { song: 'a00000000000000a1', v25: 'a00000000000000a3', v30: 'a00000000000000a4', v23: 'a00000000000000a5', v12: 'a00000000000000a6', v120: 'a00000000000000a7', vfr: 'a00000000000000a8' };
+  s.recordAsset(env, 'demo', { id: A.song, path: '/synthetic/song.mp3', type: 'audio', probe: { type: 'audio', duration: 200, sound: { rate: 48000, channels: 2 } } });
+  s.recordAsset(env, 'demo', { id: A.v25, path: '/synthetic/v25.mov', type: 'video', probe: { type: 'video', duration: 200, fps: 25, rate: '25', width: 320, height: 180 } });
+  s.recordAsset(env, 'demo', { id: A.v30, path: '/synthetic/v30.mov', type: 'video', probe: { type: 'video', duration: 200, fps: 29.97, rate: '30000/1001', width: 320, height: 180 } });
+  for (const [id, fps, rate] of [[A.v23, 23.976, '24000/1001'], [A.v12, 12.5, '25/2'], [A.v120, 120, '120'], [A.vfr, 1873 / 63, '1873/63']]) {
+    s.recordAsset(env, 'demo', { id, path: `/synthetic/${id}.mov`, type: 'video', probe: { type: 'video', duration: 200, fps, rate, width: 320, height: 180 } });
+  }
+  // A cut of one file at 23.976, 12.5, 120 and a variable rate, as a split of a picked version makes.
+  const starts = [['sound', [[A.song, 0, 40], [A.v30, 0, 50]]], ['another rate', [[A.v25, 0, 30], [A.v30, 0, 60]]],
+    ...[['23.976', A.v23], ['12.5', A.v12], ['120', A.v120], ['a variable rate', A.vfr]].map(([what, id]) => [`one file at ${what}`, [[id, 0, 90]]])];
+  for (const [what, list] of starts) {
+    const id = `sc${owner(s, { op: 'scene', project: 'demo', action: 'add', name: `Starts on ${what}` }).id}`;
+    const v = s.addBranch(lane, 'demo', { scene: id, label: what, rationale: 'x', ranges: list.map(([asset, a, b]) => ({ asset, in: a, out: b })) }).id;
+    s.addBranch(lane, 'demo', { scene: id, label: `${what}, shorter`, rationale: 'x', ranges: [{ asset: A.v25, in: 0, out: 5 }] });
+    owner(s, { op: 'story_pick', project: 'demo', choice: `versions:${id}`, option: v });
+    const e = owner(s, { op: 'scene', project: 'demo', action: 'split', scene: id, at_s: 70 }).id;
+    const x = storyOf(s, 'demo', { reader: OWNER_READER, previews }).film.children.find((c) => c.id === `sc${e}`);
+    assert.notEqual(x.preview?.status ?? 'none', 'none', `starts on ${what}: ${JSON.stringify(x.preview)}`);
+    const t = length(x.preview.request.of);
+    assert.ok(t.cmp(seconds(60)) <= 0 && t.cmp(seconds(59.9)) > 0, `starts on ${what}: ${t.toNumber()} s`);
+  }
+  // The board's option of one range of a timeline, past a minute, at 23.976: its first minute too.
+  const long = sequenceAssetId('r23-b');
+  const dec = s.addDecision(lane, 'demo', { choice: 'long.option', scene: 'Long option', question: 'Which?',
+    options: [{ id: 'A', label: 'the timeline', media: [{ asset: long, in: 0, out: 70 }] }, { id: 'B', label: 'short', media: [{ asset: long, in: 0, out: 1 }] }] }).id;
+  const opt = all(storyOf(s, 'demo', { reader: OWNER_READER, previews }).film).flatMap((n) => n.choices).find((c) => c.id === dec).options[0];
+  assert.notEqual(opt.preview?.status ?? 'none', 'none', JSON.stringify(opt.preview));
+  const v = previews.request(opt.preview.request, { owner: true, queue: false });
+  assert.ok(v.duration_s <= 60 && v.duration_s > 60 - 1001 / 24000, `the option: ${v.duration_s} s`);
+  await previews.stop();
+  s.close();
+});

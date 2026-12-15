@@ -19,22 +19,86 @@ import { FILM } from './scenes.mjs';
 export const ZERO = seconds(0);
 const num = (id) => Number(String(id).replace(/^[a-z]+/, '').split('-')[0]);
 const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
+const numId = (id) => Number(String(id).replace(/^[a-z]+/, ''));
+// The frame rate of a video or a project (a Q), else null: sound and stills have no frames.
+export const frameRate = (asset) => ((asset?.type === 'video' || asset?.type === 'sequence') && asset.rate ? seconds(asset.rate) : null);
 export const sumOf = (segs) => segs.reduce((t, s) => t.add(s.out.sub(s.in)), ZERO);
+
+// Where an item starts in its first media, from its placement's sources, or null.
+function sourceIn(v) {
+  const m = /^cut0:\/\/range\/[^/]+\/([^-]+)-/.exec(v?.sources?.[0] ?? '');
+  try { return m ? seconds(m[1]) : null; } catch { return null; }
+}
 
 // The primary storylines of a project's Final Cut projects, as reads of the library place them.
 export function finalCut(store, project) {
   const cache = new Map();
+  // The newest run that placed a sequence's items, looked up once (a search for the newest run per
+  // row would grow with the square of the items).
+  const newestRun = store.db.prepare("SELECT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.placement' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC LIMIT 1");
+  // The newest read of a sequence, or one read of it: { run, spine: [{ item, kind, tc, in, out }],
+  // length, placements (every item, each lane, as observed) }.
   function read(sequence, run = null) {
     const k = `${sequence}/${run ?? ''}`;
     if (!cache.has(k)) {
-      const list = store.listObservations({ project, asset: sequence, name: 'fcp.placement', ...(run ? { run, latest: false } : {}), full: true, limit: 200000 });
-      const spine = list.filter((o) => o.value?.connected_to === null && o.value.kind !== 'transition' && o.about?.in !== null && o.about?.out !== null)
-        .map((o) => ({ item: o.value.item, kind: o.value.kind, tc: o.value.tc ?? null, in: seconds(o.about.in), out: seconds(o.about.out) }))
+      const at = run ?? newestRun.get(project, sequence)?.run ?? null;
+      const list = at ? store.listObservations({ project, asset: sequence, name: 'fcp.placement', run: at, latest: false, full: true, limit: 200000 }) : [];
+      // Each placement with its times read once (tin, tout).
+      const placed = list.filter((o) => o.about?.in !== null && o.about?.out !== null && o.value).map((o) => ({ ...o, tin: seconds(o.about.in), tout: seconds(o.about.out) }));
+      const spine = placed.filter((o) => o.value.connected_to === null && o.value.kind !== 'transition')
+        .map((o) => ({ item: o.value.item, kind: o.value.kind, tc: o.value.tc ?? null, in: o.tin, out: o.tout, src: sourceIn(o.value) }))
         .sort((a, b) => a.in.cmp(b.in) || a.out.cmp(b.out));
       const length = spine.reduce((m, x) => (x.out.cmp(m) > 0 ? x.out : m), ZERO);
-      cache.set(k, list.length ? { run: list[0].run, spine, length } : null);
+      cache.set(k, list.length ? { run: list[0].run, spine, byItem: new Map(spine.map((x) => [x.item, x])), length, placements: placed } : null);
     }
     return cache.get(k);
+  }
+  // What the newest read of a sequence marks: { edits (times between spine items), gaps,
+  // transitions, markers: [{ t, kind }] }, from the same read as its placements.
+  function marks(sequence) {
+    const k = `marks/${sequence}`;
+    if (!cache.has(k)) {
+      const r = read(sequence);
+      const edits = new Map();
+      for (const x of r?.spine ?? []) for (const t of [x.in, x.out]) edits.set(t.toString(), t);
+      const span = (o) => ({ in: o.tin, out: o.tout });
+      cache.set(k, !r ? null : {
+        edits: [...edits.values()].sort((a, b) => a.cmp(b)),
+        gaps: r.spine.filter((x) => x.kind === 'gap'),
+        transitions: r.placements.filter((o) => o.value.kind === 'transition' && o.value.connected_to === null).map(span),
+        markers: store.listObservations({ project, asset: sequence, name: 'fcp.marker', run: r.run, latest: false, full: true, limit: 100000 })
+          .filter((o) => o.about?.in !== null).map((o) => ({ t: seconds(o.about.in), kind: o.value?.kind ?? 'marker' })),
+      });
+    }
+    return cache.get(k);
+  }
+  // The projects of the newest read of each library that read projects: [{ sequence, run, fcp
+  // (Final Cut's id), length, rate, saved, name, event }], in the order the reads give them (never
+  // by folder name); a name and event only when the read kept names (class P).
+  function projects() {
+    if (cache.has('projects')) return cache.get('projects');
+    const newest = new Map();
+    for (const r of store.db.prepare(`SELECT DISTINCT o.run AS run, r.event AS event, r.params AS params FROM observations o JOIN runs r ON r.id = o.run
+      WHERE o.project = ? AND o.name = 'fcp.sequence'`).all(project)) {
+      const lib = JSON.parse(r.params).library ?? '';
+      if (!newest.has(lib) || newest.get(lib).event < r.event) newest.set(lib, r);
+    }
+    const out = [];
+    for (const r of [...newest.values()].sort((a, b) => a.event - b.event)) {
+      const names = new Map(store.listObservations({ project, name: 'fcp.name', run: r.run, latest: false, full: true, limit: 100000 })
+        .filter((o) => o.value?.of === 'project').map((o) => [o.about.asset, o.value]));
+      // As the read wrote them: the order of the library's projects.
+      for (const o of store.listObservations({ project, name: 'fcp.sequence', run: r.run, latest: false, full: true, limit: 100000 }).sort((x, y) => numId(x.id) - numId(y.id))) {
+        const id = o.about.asset;
+        const n = names.get(id);
+        out.push({
+          sequence: id, run: r.run, fcp: o.value.project, length: read(id)?.length ?? ZERO, rate: o.value.frame_duration ? seconds(1).div(seconds(o.value.frame_duration)).toString() : null,
+          saved: o.value.saved ?? null, name: n?.name ?? null, event: n?.event ?? null,
+        });
+      }
+    }
+    cache.set('projects', out);
+    return out;
   }
   // The anchor of a time on the newest read.
   function anchorAt(sequence, t) {
@@ -44,13 +108,25 @@ export function finalCut(store, project) {
     const it = r.spine.find((x) => x.in.cmp(t) <= 0 && x.out.cmp(t) > 0) ?? r.spine.find((x) => x.in.cmp(t) > 0);
     return { item: it.item, offset: t.sub(qmin(it.in, t)).toString(), run: r.run };
   }
+  // The time an anchor gives on the newest read, with a line when its clip was cut out. An anchor
+  // keeps its frame of the material: when the clip starts later or earlier in its media (a head
+  // trim), the offset moves by as much, and stays inside the clip.
   function timeOf(sequence, a) {
     const r = read(sequence);
     if (a === 'start' || !r) return { t: ZERO };
     if (a === 'end') return { t: r.length };
-    const hit = r.spine.find((x) => x.item === a.item);
-    if (hit) return { t: hit.in.add(qmin(seconds(a.offset), hit.out.sub(hit.in))) };
-    const old = read(sequence, a.run);
+    const hit = r.byItem.get(a.item);
+    const old = a.run === r.run ? r : read(sequence, a.run);
+    if (hit) {
+      const was = old?.byItem.get(a.item);
+      const shift = was?.src && hit.src ? was.src.sub(hit.src) : ZERO;
+      const off = seconds(a.offset).add(shift);
+      const len = hit.out.sub(hit.in);
+      if (off.cmp(ZERO) < 0 || off.cmp(len) > 0) {
+        return { t: off.cmp(ZERO) < 0 ? hit.in : hit.out, moved: `the frame a boundary was on${hit.tc ? ` in the clip at ${hit.tc}` : ''} was trimmed away in Final Cut: the boundary moved to the clip's ${off.cmp(ZERO) < 0 ? 'start' : 'end'}` };
+      }
+      return { t: hit.in.add(off) };
+    }
     const i = old ? old.spine.findIndex((x) => x.item === a.item) : -1;
     const now = new Map(r.spine.map((x) => [x.item, x]));
     const next = i >= 0 ? old.spine.slice(i + 1).map((x) => now.get(x.item)).find(Boolean) : null;
@@ -70,9 +146,18 @@ export function finalCut(store, project) {
     if (b.t.cmp(a.t) < 0) moved.push('its boundaries are out of order in Final Cut: it plays nothing until a boundary moves');
     return { sequence: p.sequence, run: r?.run ?? null, in: a.t, out: b.t.cmp(a.t) < 0 ? a.t : b.t, moved };
   }
-  return { read, anchorAt, timeOf, piece };
+  // A project's frame rate, looked up once.
+  function rateOf(sequence) {
+    const k = `rate/${sequence}`;
+    if (!cache.has(k)) cache.set(k, frameRate(store.getAsset(sequence)));
+    return cache.get(k);
+  }
+  return { read, marks, projects, anchorAt, timeOf, piece, rateOf };
 }
 
+// What a list of ranges plays, as segments { asset, in, out, rate } (whole files and projects from
+// start to end; rate: the frame rate of a video or a project, else null); a piece of a Final Cut
+// project's timeline also carries its anchors (fc).
 export function segsOf(store, fc, list) {
   const out = [];
   for (const x of list ?? []) {
@@ -81,19 +166,33 @@ export function segsOf(store, fc, list) {
     if (!asset) continue;
     const from = r.in ?? ZERO;
     const to = r.out ?? (asset.type === 'sequence' ? fc.read(asset.id)?.length : lengthOf(asset)) ?? ZERO;
-    if (to.cmp(from) > 0) out.push({ asset: asset.id, in: from, out: to });
+    if (to.cmp(from) > 0) out.push({ asset: asset.id, in: from, out: to, rate: frameRate(asset) });
   }
   return out;
 }
 // What a cut plays, and its pieces as read now: each piece of a Final Cut project with its run,
-export function cutOf(store, fc, cut) {
+// its times (in_t, out_t) and lines on boundaries that moved, beside its anchors. taken: for each
+// sequence, the times earlier scenes of the film play of it; a piece plays only what they do not,
+// so a clip moved in Final Cut past another never makes the film play a frame twice.
+export function cutOf(store, fc, cut, taken = null) {
   const segs = [];
   const pieces = [];
   for (const p of cut?.pieces ?? []) {
     if (p.kind === 'final-cut') {
       const r = fc.piece(p);
-      pieces.push({ ...p, run: r.run, in_t: r.in, out_t: r.out, moved: r.moved });
-      if (r.out.cmp(r.in) > 0) segs.push({ asset: p.sequence, in: r.in, out: r.out, fc: { in: p.in, out: p.out } });
+      let parts = r.out.cmp(r.in) > 0 ? [{ in: r.in, out: r.out }] : [];
+      if (taken) {
+        const had = taken.get(p.sequence) ?? [];
+        const left = parts.flatMap((x) => had.reduce((list, h) => list.flatMap((y) => (h.out.cmp(y.in) <= 0 || h.in.cmp(y.out) >= 0 ? [y]
+          : [...(h.in.cmp(y.in) > 0 ? [{ in: y.in, out: h.in }] : []), ...(h.out.cmp(y.out) < 0 ? [{ in: h.out, out: y.out }] : [])])), [x]));
+        if (sumOf(left).cmp(sumOf(parts)) !== 0) r.moved.push('a clip a boundary was on moved in Final Cut: this scene plays only what no scene before it plays, in timeline order');
+        parts = left;
+        taken.set(p.sequence, [...had, ...parts]);
+      }
+      const [a, b] = parts.length ? [parts[0].in, parts.at(-1).out] : [r.in, r.in];
+      pieces.push({ ...p, run: r.run, in_t: a, out_t: b, moved: r.moved });
+      const rate = fc.rateOf(p.sequence);
+      for (const x of parts) segs.push({ asset: p.sequence, in: x.in, out: x.out, rate, fc: { in: p.in, out: p.out } });
     } else {
       pieces.push(p);
       segs.push(...segsOf(store, fc, p.ranges));
@@ -220,6 +319,7 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     if (segs.length) picks.set(n.id, { ruling: p.id, version, segs });
   }
 
+  const taken = new Map();
   function settle(n, depth, covered) {
     n.depth = depth;
     n.pick = picks.get(n.id) ?? null;
@@ -228,7 +328,8 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
       c.parent = n;
       settle(c, depth + 1, covered ?? (n.pick ? n.id : null));
     }
-    const cut = n.row.cut ? cutOf(store, fc, n.row.cut) : null;
+    // A scene that plays its cut plays only what no scene before it plays of the same project.
+    const cut = n.row.cut ? cutOf(store, fc, n.row.cut, !covered && !n.pick && !n.children.length ? taken : null) : null;
     n.pieces = cut?.pieces ?? null;
     n.cutLength = cut ? sumOf(cut.segs) : null;
     if (n.pick) [n.plays, n.segs] = ['pick', n.pick.segs];

@@ -82,6 +82,8 @@ export const TOOLS = [
       + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
       + 'cut0://precedents/<project> or cut0://precedents/<project>/<scene> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
       + 'cut0://story/<project> or cut0://story/<project>/<scene> (the film as a tree of scenes in film order, each with what it plays, its choices, their options, who made each and its preview, the threads across scenes and who works where; reasons withheld until the owner picks or looks first), '
+      + 'cut0://scene/<project>/<scene> (one scene\'s cut laid out as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to), '
+      + 'cut0://film/<project> (the Final Cut projects of the newest library read and the likely sections of the film), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
@@ -244,6 +246,8 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://precedent/{id}', name: 'precedent', description: 'One of the owner\'s precedents, with its scope, words and sources', mimeType: 'application/json' },
   { uriTemplate: 'cut0://story/{project}', name: 'story', description: 'The film as a tree of scenes in film order, each with what it plays, its choices and their options (versions), who made each and its preview; the threads across scenes and who works where', mimeType: 'application/json' },
   { uriTemplate: 'cut0://story/{project}/{scene}', name: 'story of a scene', description: 'One scene of the film and the scenes inside it, as in the story', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://scene/{project}/{scene}', name: 'scene laid out', description: 'One scene\'s cut as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://film/{project}', name: 'film projects', description: 'The Final Cut projects of the newest library read and the likely sections of the film, in order', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{scene}', name: 'precedents', description: 'The owner\'s precedents for a scene: on it, the scenes around it and the whole film, live ones first', mimeType: 'application/json' },
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },

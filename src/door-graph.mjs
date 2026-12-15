@@ -21,6 +21,7 @@ import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
 import { threadChange } from './threads.mjs';
 import { checkScope, scopeOf } from './scene-work.mjs';
+import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -594,6 +595,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if ((m = /^cut0:\/\/(fact|override|arc|series|setup|payoff|reference|lift|conflict)\/([a-z]\d+)$/.exec(uri))) return { uri, [m[1]]: found(levelRecordView(m[1], m[2]), m[1], m[2]) };
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
+    if ((m = /^cut0:\/\/film\/([^/]+)$/.exec(uri))) return { uri, ...filmChoices(store, m[1], { seen, shown }) };
+    if ((m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(uri))) {
+      let scene;
+      try { scene = decodeURIComponent(m[2]); } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://scene/<project>/<scene> is a scene id or key, e.g. "sc12".' }); }
+      return { uri, ...sceneRanges(store, m[1], scene, { seen, shown }) };
+    }
     if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
       try { scene = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://story/<project>/<scene> is a scene id or key, e.g. "sc12" or "opening".' }); }
