@@ -202,7 +202,7 @@ const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 // The owner's level ops and the kind of event each writes.
 const OWNER_LEVEL_OPS = { identity: 'identity', outlet: 'outlet', place: 'placement', lift: 'lift', override: 'override', arc: 'arc', series: 'series', reference: 'reference', fact: 'fact', setup: 'setup', payoff: 'payoff' };
-const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
+export const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
@@ -763,6 +763,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     return tx(() => drafts.map((d, i) => {
       const proof = proofFor(i);
       if (auth.passkey && proof?.type !== 'passkey' && !(d.kind === 'passkey' && proof?.type === 'registration')) throw passkeyOnly();
+      d.check?.(drafts.slice(0, i));
       return append({
         ...OWNER, time: d.time, project: d.project ?? null, ref: d.ref_prefix ? (id) => `${d.ref_prefix}${id}` : d.ref ?? null,
         about: d.about ?? undefined, class: d.class, proof,

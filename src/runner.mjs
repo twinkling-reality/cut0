@@ -40,7 +40,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
-import { DAEMON } from './store.mjs';
+import { DAEMON, requestMeta } from './store.mjs';
 import { parseSubject } from './records.mjs';
 import { lineFor, word } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
@@ -265,7 +265,6 @@ export function providerOf(env = {}, managedFile = MANAGED_SETTINGS) {
   try { managed = JSON.parse(fs.readFileSync(managedFile, 'utf8'))?.env ?? null; } catch { /* none */ }
   return from(managed, 'managed settings') ?? from(env, 'environment') ?? { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true };
 }
-const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
 
 // JSON with sorted keys, to compare a tool call's input with the arguments the door kept.
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));

@@ -48,12 +48,22 @@ owner's own timeline; an agent's re-edit of that timeline is the agent's), what 
 4 options that can be shown carries one grid of them, played together on one clock. Nothing is
 kept for the story: it is made from the records on each read. The owner reads it on the board, and
 agents read `cut0://story/<project>` with the door's rules: a ruling of class P is withheld from
-them until the owner shares class P, and so are the statuses and reasons it would show.
+them until the owner shares class P, and so are the statuses and reasons it would show. A ruling
+on a class P decision, or among versions one of which is class P, is class P itself, as it carries
+their words and labels. The owner makes any pick private by asking for class P.
 
 Until the owner picks, every option's reasons stay hidden: its note, its branch's rationale, the
 why of the steps made for it and the maker's recommendation, so the owner compares what each shows
 first. After the pick, the picked option's reasons show and the others stay hidden. A version added
 after a pick among versions opens the choice again.
+
+The owner picks with the `story_pick` op, signed like any owner action. One pick compares at most
+200 versions: past that, the owner picks among 200 of them with the `precedent` op, and the choice
+reads picked, the versions left out of it open, until a version is made after it. A pick among
+fewer leaves the choice open. The pick is a precedent: on the decision, or on the versions
+compared. It is at the work level unless the owner names another, and every lane that made an
+option hears of it in its inbox. A pick is not a no to the
+other options: the owner gives reasons for any of them in `rejected`.
 
 ## Pushed, not only searched
 

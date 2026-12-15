@@ -5,14 +5,20 @@
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
 //
 //
+//
+// The owner picks one option with the owner op story_pick, through begin and finish (the passkey
+// rule applies): one precedent of kind pick, on the decision, or on the versions compared. Its
+// level is the work unless the owner names another (levels.mjs). Every lane that made an option
+// hears of it in its inbox (store.inbox). A run's versions are picked with run_pick.
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { partKey, partCovers, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
+import { OWNER, requestMeta } from './store.mjs';
+import { partKey, partCovers, MAX_COMPARED, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
 import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from './preview-plan.mjs';
 import { CELLS, LABEL } from './previews.mjs';
 import { round6 } from './records.mjs';
 
-export const VERSIONS = 'versions:';
-export const RUN = 'run:';
+const VERSIONS = 'versions:';
+const RUN = 'run:';
 const HIDDEN = 'until the owner picks: an option\'s note, its branch\'s rationale, its steps\' why and the maker\'s recommendation; then the picked option\'s show';
 // The owner reads everything; an agent's reader says which records and media it may see.
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -83,9 +89,11 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     const ruling = hidden ? null : found;
     const status = hidden ? 'withheld' : given;
     const picked = status === 'picked' ? ruling?.pick?.id : null;
+    // A pick among versions leaves the ones it did not compare open.
+    const compared = (o) => !ruling?.branches || ruling.branches.includes(o.id);
     const options = raw.map((o) => {
       const out = optionOut(o);
-      const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : ruling?.rejected.some((x) => x.id === o.id) ? 'rejected' : ruling?.kind === 'pick' ? 'not picked' : 'open';
+      const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : ruling?.rejected.some((x) => x.id === o.id) ? 'rejected' : ruling?.kind === 'pick' && compared(o) ? 'not picked' : 'open';
       return { ...out, status: st, reasons: o.id === picked ? out.reasons : null };
     });
     const cells = options.filter((o) => o.side && !o.side.withheld);
@@ -123,11 +131,14 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;
     return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
   }
+  // all, or, past the most one pick compares, when it compared that many and every version left out
+  // was made before it.
   function versionsChoice(key, list) {
     const shown = list.filter((b) => reader.seen(b.project, b.class));
     const raw = shown.map((b) => ({ id: b.id, label: b.label, maker: b.author, branch: b, list: b.ranges, record: { branch: b.id }, reasons: reasonsOf(null, b) }));
-    const ids = list.map((b) => b.id);
-    const ruling = onVersions.filter((p) => p.part === key && ids.every((id) => p.branches.includes(id))).at(-1) ?? null;
+    const many = list.length > MAX_COMPARED;
+    const covers = (p) => list.every((b) => p.branches.includes(b.id) || (many && p.branches.length === MAX_COMPARED && num(b.id) < num(p.id)));
+    const ruling = onVersions.filter((p) => p.part === key && covers(p)).at(-1) ?? null;
     const status = ruling ? (ruling.voice === 'relayed' ? 'relayed' : RULING_STATUS[ruling.kind]) : 'open';
     const out = choiceOut({ id: `${VERSIONS}${key}`, kind: 'versions', question: null, context: null }, raw, ruling, status);
     return shown.length < list.length ? { ...out, withheld: `${list.length - shown.length} more ${PRIVATE.withheld}` } : out;
@@ -205,7 +216,42 @@ export function storyOf(store, project, { previews = null, runner = null, part =
   };
 }
 
+// The owner's story on the board, and the owner's pick of one option.
 export function createStory({ store, previews, runner = null }) {
+  function pickDraft(input, request) {
+    const { project, choice, option, text, rejected, level, lock } = input ?? {};
+    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, or "versions:<part>".' });
+    if (choice.startsWith(RUN)) {
+      throw new Refusal({ field: 'choice', fix: `a run's versions are picked with the run: {"op": "run_pick", "run": "${choice.slice(RUN.length)}", "version": "<export id>"}, which ends the run.` });
+    }
+    const now = () => {
+      const s = storyOf(store, project, { reader: OWNER_READER });
+      return [...s.parts.flatMap((p) => p.choices), ...s.unplaced].find((x) => x.id === choice);
+    };
+    const c = now();
+    if (!c) throw new Refusal({ field: 'choice', fix: `no choice ${JSON.stringify(choice)} in project ${project}: read the story (/api/board/story?project=${project}) for its choices.` }, 404);
+    if (c.options.length < 2) throw new Refusal({ field: 'choice', fix: `nothing to choose between: ${choice} has one option.` }, 409);
+    const once = (x) => {
+      if (x?.status !== 'picked') return;
+      // A reversal is at the level of what it reverses (levels.mjs).
+      const { level } = store.getPrecedent(x.ruling);
+      const at = level === 'work' ? '' : `, "level": "${level}"`;
+      throw new Refusal({ field: 'choice', fix: `${choice} is picked already (${x.ruling}). To pick again, reverse that pick first: {"op": "precedent", "project": "${project}", "kind": "reversal", "supersedes": ["${x.ruling}"]${at}}.` }, 409);
+    };
+    once(c);
+    if (!c.options.some((o) => o.id === option)) throw new Refusal({ field: 'option', fix: `option is one of ${c.options.map((o) => o.id).join(', ')}.` });
+    if (c.options.length > MAX_COMPARED) {
+      const fix = `{"op": "precedent", "project": "${project}", "kind": "pick", "branches": [up to ${MAX_COMPARED} of them, "${option}" among them], "pick": "${option}"}`;
+      throw new Refusal({ field: 'choice', fix: `${choice} has ${c.options.length} versions, more than the ${MAX_COMPARED} one pick compares: pick among the ones you compared with ${fix}.` }, 409);
+    }
+    const d = store.precedentDraft(OWNER, project, {
+      kind: 'pick', ...(c.kind === 'decision' ? { decision: c.id } : { branches: c.options.map((o) => o.id) }), pick: option,
+      ...(text !== undefined ? { text } : {}), ...(rejected !== undefined ? { rejected } : {}), ...(level !== undefined ? { level } : {}), ...(lock !== undefined ? { lock } : {}),
+      ...(input.class !== undefined ? { class: input.class } : {}),
+    });
+    return { ...d, payload: { ...d.payload, request: requestMeta(request) }, check: (earlier) => { d.check(earlier); once(now()); } };
+  }
+  store.ownerOp('story_pick', pickDraft);
   return {
     // The answer for one path, or undefined when the path is not this one.
     route(p, q) {

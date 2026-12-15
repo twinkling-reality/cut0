@@ -294,6 +294,14 @@ export function applyGraph(ctx, ev, p) {
 
 // ---------- reading and writing ----------
 
+const choiceOfPick = (p) => (p.kind !== 'pick' ? null : p.decision ?? (p.branches ? `versions:${p.part}` : null));
+function onePick(project, payload, earlier = []) {
+  const key = choiceOfPick(payload);
+  if (key && earlier.some((e) => e.kind === 'precedent' && e.project === project && choiceOfPick(e.payload) === key)) {
+    throw new Refusal({ field: 'ops', fix: `this batch picks ${key} twice: keep one of the two picks.` }, 409);
+  }
+}
+
 // The story-record half of the store. `ctx` comes from openStore: db, tx, append, needProject,
 // assetIn (an asset of a project, or null), getPost and getClaim.
 export function graphStore(ctx) {
@@ -405,7 +413,7 @@ export function graphStore(ctx) {
       if (list.length < 2) c.fail('branches', 'branches lists at least two versions of one part that the owner compared.');
       if (new Set(list).size !== list.length) c.fail('branches', 'a branch is listed twice.');
       versions = list.map((id, i) => {
-        const row = typeof id === 'string' ? get('SELECT id, project, part, label, data FROM branches WHERE id = ?', id) : null;
+        const row = typeof id === 'string' ? get('SELECT id, project, part, label, class, data FROM branches WHERE id = ?', id) : null;
         return row && row.project === project ? row : c.fail(`branches[${i}]`, `${JSON.stringify(id)} is not a branch of project ${project}.`);
       }).filter(Boolean);
       if (new Set(versions.map((r) => r.part)).size > 1) c.fail('branches', 'branches are versions of one part; these are of several.');
@@ -473,7 +481,8 @@ export function graphStore(ctx) {
     const saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
-    const cls = c.cls(input.class);
+    const wanted = c.cls(input.class);
+    const cls = [d?.class, ...(versions ?? []).map((r) => r.class)].includes('P') ? 'P' : wanted;
     // Where it applies: this work unless the owner says otherwise (levels.mjs).
     const lv = precedentLevel(db, env, project, input);
     c.problems.push(...lv.problems);
@@ -920,7 +929,7 @@ export function graphStore(ctx) {
     precedentDraft(env, project, input) {
       needProject(project);
       const p = checkPrecedent(env, project, input);
-      return { kind: 'precedent', project, ref_prefix: 't', class: p.class, payload: p.payload };
+      return { kind: 'precedent', project, ref_prefix: 't', class: p.class, payload: p.payload, check: (earlier) => onePick(project, p.payload, earlier) };
     },
     practiceDraft(env, project, input) {
       needProject(project);

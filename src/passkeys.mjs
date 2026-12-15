@@ -16,6 +16,7 @@
 // recovery codes are in one reply only; the log keeps the codes as salted SHA-256 hashes.
 import crypto from 'node:crypto';
 import { Refusal } from './refusal.mjs';
+import { requestMeta } from './store.mjs';
 import { relyingParty, WebAuthnError } from './owner/webauthn.mjs';
 import { challengeStore, challengeFromClientData, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u, fromB64u, sha256, sha256hex, canonicalJSON } from './owner/util.mjs';
@@ -74,7 +75,6 @@ export function registrationChallenge({ purpose, head, nonce, user, grant }) {
   return sha256(`${PASSKEY_DOMAIN}\n${purpose}\n${head}\n${nonce}\n${canonicalJSON({ user, grant: grant ?? null })}`);
 }
 
-const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
 const credentialOf = (r) => ({ id: r.id, publicKey: r.publicKey, alg: r.alg, aaguid: r.aaguid, backupEligible: r.backupEligible, backupState: r.backupState, transports: r.transports, signCount: r.signCount });
 
 // A WebAuthn refusal as the daemon answers it: 401, with the check that failed and the spec step.
