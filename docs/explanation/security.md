@@ -9,7 +9,7 @@ so.
 At each start the daemon makes a new owner session secret (32 random bytes) and a one-time link to
 the board. Opening the link trades the code for the secret; the board page keeps it in memory and
 sends it with every board and owner request. Requests without it get 401, and media URLs on the
-board are signed with it.
+board are signed with it, each for an hour.
 
 Owner actions take two requests. The first (`POST /api/owner/begin`) returns the events the action
 would write and a challenge: SHA-256 over those events, the log head and a random nonce, usable
@@ -118,6 +118,22 @@ anyway: anywhere in a folder the owner named with `--footage`, and in a project'
 path an asset already has or where the folder's scan goes. So a hidden file or folder, a library
 bundle, a folder the scan skipped and cut0's own data stay unread, with the same answer as a file
 that is not there.
+
+## What one lane can use
+
+A lane cannot use up the Mac, the disk or the owner's place in line. A call over the lane's budget,
+or over its minting tree's, is refused before the activity log keeps it, and only counted. A row of
+the log keeps at most 8 KiB of a call's arguments, each lane at most its own share of the log, each
+tree its head's, and the log 256 MiB in all: past a share, only what is over it is pruned, revoked
+lanes (the one revoked longest ago first) and refused calls first. Past the total, the largest tree
+is pruned only down to the next largest, and the lead's lane and the owner's own sessions last.
+Every asset a lane read stays kept, however much it reads after, and revoked lanes hand theirs on,
+so revoked heads hold one kept read an asset in all, cut0's own runs among them. Each call does only
+a bounded part of a prune or fold, so none waits long on it (see
+[The activity log](activity.md#retention)). Frame lookups and previews wait in short lines per
+lane and for the agents in all, with the owner's apart; past them a call gets 429. Past four live
+streams the oldest ends, at most 12 times a minute. A program with the owner's session is
+the owner to cut0: it can take the board's place in the live stream that often, and no more.
 
 ## The network
 
