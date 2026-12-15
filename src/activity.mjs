@@ -15,6 +15,7 @@
 // Watchers (watch()) are told after each row or link is committed, and when a source of calls in
 // flight says its calls changed (changed()): the live stream (stream.mjs) reads what is new then.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { sha256 } from './redact.mjs';
 
 export const CALLS = `
 CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, time TEXT NOT NULL, lane TEXT, via TEXT NOT NULL, tool TEXT NOT NULL,
@@ -42,7 +43,13 @@ const scope = new AsyncLocalStorage();
 export const withEvents = (list, fn) => scope.run(list, fn);
 export const eventList = () => scope.getStore();
 
-const ARGS_MAX = 64 * 1024;
+// A door row keeps its arguments up to ARGS_MAX bytes, else their size, hash and first HEAD
+// characters, and a refusal's first PROBLEMS_MAX problems. A connector's row, from the owner's own
+// transcripts, keeps up to EXTERNAL_MAX.
+const ARGS_MAX = 8 * 1024;
+const HEAD = 2000;
+const PROBLEMS_MAX = 20;
+const EXTERNAL_MAX = 64 * 1024;
 const RECORDS_MAX = 5000;
 const TOKEN = /^cut0_[A-Za-z0-9_-]{16,}$/;
 const RECORD_URI = /^cut0:\/\/[a-z_]+\/(?:[a-z0-9_-]+\/)?([a-z]\d+|a[0-9a-f]{16})$/;
@@ -147,10 +154,12 @@ export function createActivity(db, store) {
     record({ time, ctx = {}, tool, args, result, error, events = [], ms, blank = (v) => v }) {
       const [kept, hasP] = classed(args ?? {});
       let argsText = JSON.stringify(noTokens(blank(kept))) ?? '{}';
-      if (argsText.length > ARGS_MAX) argsText = JSON.stringify({ truncated: true, bytes: argsText.length, head: argsText.slice(0, 16000) });
+      const size = Buffer.byteLength(argsText);
+      if (size > ARGS_MAX) argsText = JSON.stringify({ truncated: true, bytes: size, sha256: sha256(argsText), head: argsText.slice(0, HEAD) });
       const summary = error ? null : blank(noTokens(summaryOf(result)));
+      const problems = error?.problems ?? [];
       const refusal = !error ? null : blank(error.name === 'Refusal'
-        ? { status: error.status, problems: (error.problems ?? []).map((p) => ({ field: p.field, fix: short(p.fix, 1000) })) }
+        ? { status: error.status, problems: problems.slice(0, PROBLEMS_MAX).map((p) => ({ field: short(p.field, 200), fix: short(p.fix, 1000) })), ...(problems.length > PROBLEMS_MAX ? { more: problems.length - PROBLEMS_MAX } : {}) }
         : { status: 500, error: short(String(error.message ?? error).split('\n')[0], 500) });
       const records = recordsOf(events, tool, args, error ? null : result);
       const cls = hasP ? 'P' : 'D';
@@ -178,12 +187,12 @@ export function createActivity(db, store) {
       if (typeof key !== 'string' || !key || typeof lane !== 'string' || typeof via !== 'string' || typeof tool !== 'string') throw new Error('an external call needs key, lane, via and tool');
       if (hasKey.get(key)) return null;
       let argsText = JSON.stringify(noTokens(args)) ?? '{}';
-      if (argsText.length > ARGS_MAX) argsText = JSON.stringify({ truncated: true, bytes: argsText.length });
+      if (argsText.length > EXTERNAL_MAX) argsText = JSON.stringify({ truncated: true, bytes: argsText.length });
       const resultText = result === null ? null : JSON.stringify(noTokens(result));
       db.exec('BEGIN');
       try {
         const r = insert.run(time, lane.slice(0, 120), via.slice(0, 40), tool.slice(0, 120), typeof project === 'string' ? project.slice(0, 64) : null,
-          argsText, resultText && resultText.length > ARGS_MAX ? JSON.stringify({ truncated: true, bytes: resultText.length, line: result?.line ?? null }) : resultText,
+          argsText, resultText && resultText.length > EXTERNAL_MAX ? JSON.stringify({ truncated: true, bytes: resultText.length, line: result?.line ?? null }) : resultText,
           status, refusal ? JSON.stringify(noTokens(refusal)) : null, 0, Math.max(0, Math.round(ms * 1000) / 1000), cls === 'D' ? 'D' : 'P', short(model, 120),
           client ? JSON.stringify({ name: short(client.name, 120), version: short(client.version, 60) }) : null);
         const id = Number(r.lastInsertRowid);

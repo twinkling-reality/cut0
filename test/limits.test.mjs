@@ -231,3 +231,23 @@ test('a call over the budget is refused before anything of it is kept: counted, 
   assert.ok(Date.parse(p.over_budget.last) > 0);
   assert.deepEqual(d.store.activity.profile('zero').over_budget.calls, 80);
 });
+
+test('a kept row is small: arguments over 8 KiB are kept as their size, hash and head; a refusal as its first problems', async () => {
+  const lane = (await mintAs(d.leadToken, { lane: 'big-args', scopes: ['read'] })).json.token;
+  const before = d.store.db.prepare('SELECT coalesce(max(id), 0) AS id FROM calls').get().id;
+  for (const text of ['x'.repeat(60000), '\u{1F3AC}'.repeat(3000)]) assert.equal((await tool(d, lane, 'find', { text })).status, 200);
+  const rows = d.store.db.prepare('SELECT args, length(CAST(args AS BLOB)) AS n FROM calls WHERE lane = ? AND id > ? ORDER BY id').all('big-args', before);
+  assert.equal(rows.length, 2);
+  for (const [k, r] of rows.entries()) {
+    assert.ok(r.n <= 8 * 1024, `${r.n} bytes kept`);
+    const kept = JSON.parse(r.args);
+    const full = JSON.stringify({ text: k === 0 ? 'x'.repeat(60000) : '\u{1F3AC}'.repeat(3000) });
+    assert.deepEqual([kept.truncated, kept.bytes, kept.sha256], [true, Buffer.byteLength(full), crypto.createHash('sha256').update(full).digest('hex')]);
+    assert.equal(kept.head, full.slice(0, 2000));
+  }
+  // A refusal with many problems keeps the first 20 and how many more there were.
+  const call = d.store.activity.record({ time: new Date().toISOString(), ctx: { lane: 'big-args' }, tool: 'propose', args: {}, ms: 1,
+    error: Object.assign(new Error('refused'), { name: 'Refusal', status: 422, problems: Array.from({ length: 500 }, (_, i) => ({ field: `claims[${i}]`, fix: 'y'.repeat(2000) })) }) });
+  const refusal = d.store.activity.get(call).refusal;
+  assert.deepEqual([refusal.problems.length, refusal.more, refusal.problems[0].fix.length], [20, 480, 1000]);
+});

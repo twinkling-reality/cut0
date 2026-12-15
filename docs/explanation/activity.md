@@ -9,6 +9,9 @@ Every door and MCP call is one row: the lane, the tool, the arguments (paths, to
 records blanked), a summary of the result, any refusal, the records it wrote or changed, its
 duration and its time.
 
+A row is small: arguments over 8 KiB are kept as their size, SHA-256 and first 2,000 characters,
+and a refusal as its first 20 problems and how many more there were.
+
 A call counts against its lane's calls a minute, and against its minting tree's (see
 [Connect an agent](../how-to/connect-an-agent.md#set-a-budget)), before anything of it is kept,
 refused or not. A call over either budget is refused (429) and is not a row: the lane profile counts
