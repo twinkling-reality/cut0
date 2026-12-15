@@ -247,3 +247,29 @@ export function lineFor(tool, args = {}, outcome = {}) {
   const out = `${line}${ending(outcome)}`;
   return out.length > LINE_MAX ? `${out.slice(0, LINE_MAX - 3)}...` : out;
 }
+
+// A line cut to `n` characters, never between the two halves of a pair.
+export function cut(s, n) {
+  if (s.length <= n) return s;
+  let end = n - 3;
+  if (/[\uD800-\uDBFF]/.test(s[end - 1])) end -= 1;
+  return `${s.slice(0, end)}...`;
+}
+// Control, direction and zero-width characters, which would reorder or hide what the owner reads.
+const UNSEEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g;
+
+// The plain line of one kept call (a row as the activity log lists it): the line a connector or a
+// run wrote for its own call, on one line and cut short; for a call through the door, whose reply
+// line is written for the agent, the template of one of cut0's own tools, and for any other name
+// (a run's step or a built-in an agent named itself) only that it used it.
+const DOOR = new Set(['http', 'mcp']);
+export function callLine(row) {
+  const own = row?.result?.line;
+  const outcome = { status: row?.status };
+  if (!DOOR.has(row?.via)) {
+    return typeof own === 'string' ? cut(own.replace(/[\t\n\v\f\r\u0085]+/g, ' ').replace(UNSEEN, '').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim(), LINE_MAX) : lineFor(row?.tool, row?.args ?? {}, outcome);
+  }
+  const { server, tool } = splitTool(row?.tool);
+  if ((server === null || server === 'cut0') && Object.hasOwn(CUT0, tool)) return lineFor(row.tool, row?.args ?? {}, outcome);
+  return cut(`Used ${word(tool) || 'a tool'}${ending(outcome)}`, LINE_MAX);
+}

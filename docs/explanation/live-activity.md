@@ -28,6 +28,13 @@ calls go into `running` when the connector reads them in its transcript and leav
 results are read. Those two report calls in flight; a lane with its own token shows its calls as
 rows once each is kept.
 
+Every `call` carries its plain line, a verb and what it acted on (Searched the project
+memory for "quiet"), made by the same fixed templates as the activity list, never by a model. A door call's
+reply has its own line, but that one is written for the agent, so the stream makes the owner's line
+from the call's tool and arguments, with cut0's own templates only: a door call under any other name
+(a run's step, a Claude Code tool) reads "Used" and the name. A line a connector or a run wrote for
+its own call is kept to one line of at most 200 characters.
+
 A call seen from both sides, the door's row and the runner's or the connector's, arrives as two
 `call` messages. The one kept second carries `link` with the other's id, so the board shows the
 pair once, as the activity list does.

@@ -143,6 +143,7 @@ test('a fresh client starts at the head: hello first, then each new row and even
     assert.equal(ms.length, 3, 'nothing from before the client connected, nothing twice');
     const call = ms.find((m) => m.event === 'call');
     assert.deepEqual([call.json.id, call.json.lane, call.json.tool, call.json.result.line], [id, 'lane-a', 'find', `Found ${n}`]);
+    assert.equal(call.json.line, `Found ${n}`, 'a connector\'s call keeps the line its connector wrote');
     assert.deepEqual([call.json.role.role, call.json.role.name], ['sound', 'Sound']);
     assert.deepEqual(Object.keys(call.json.role.mark).sort(), ['colour', 'shape']);
     const events = ms.filter((m) => m.event === 'event');
@@ -580,6 +581,11 @@ test('the stream: event-stream headers, hello first, then each door call as it h
     const call = await waitFor(() => kept(s.messages()).find((m) => m.event === 'call' && m.json.lane === 'lane-live' && m.json.tool === 'find'));
     assert.deepEqual([call.json.via, call.json.project, call.json.status, call.json.role.name], ['http', 'demo', 200, 'lane-live']);
     assert.equal(call.json.args.text, 'quiet');
+    assert.equal(call.json.line, 'Searched the project memory for "quiet"', 'a door call gets its plain line from the template, not from its reply');
+    const no = await tool(d, lane, 'find', { project: 'nowhere', text: 'quiet' });
+    assert.equal(no.status, 404, no.text);
+    const refused = await waitFor(() => kept(s.messages()).find((m) => m.event === 'call' && m.json.project === 'nowhere'));
+    assert.equal(refused.json.line, 'Searched the project memory for "quiet" (refused)');
     await waitFor(() => s.messages().some((m) => m.comment));
   } finally { shut(s); }
 });

@@ -4,6 +4,7 @@
 //
 // Kept messages come from the two logs, in order, each once, with an id:
 //   call   one row of the activity log, as the calls list shows it, with its lane's role and mark
+//          and its plain line
 // The id is "<log>-<event id>-<call id>": the log's fingerprint (the start of its first event's
 // hash), then where the client stands in both logs after that message. Both logs only append and
 // their ids only grow, so a client that comes back with Last-Event-ID gets everything after it and
@@ -30,6 +31,7 @@
 // (guard), once a message until the next commit.
 import { Refusal } from './refusal.mjs';
 import { boardCall } from './reasons.mjs';
+import { callLine } from './activity-lines.mjs';
 
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
@@ -229,7 +231,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
         if (it.ev) c.event = it.ev.id;
         else c.call = it.row.id;
         const text = it.ev ? frame({ id: idOf(c), event: 'event', data: once(`e${it.ev.id}`, () => eventOut(it.ev)) })
-          : frame({ id: idOf(c), event: 'call', data: once(`c${it.row.id}`, () => ({ ...boardCall(store, it.row), role: roleOf(it.row.lane) })) });
+          : frame({ id: idOf(c), event: 'call', data: once(`c${it.row.id}`, () => { const row = boardCall(store, it.row); return { ...row, role: roleOf(it.row.lane), line: callLine(row) }; }) });
         if (!send(c, text)) return;
       }
       // Every event up to the head that goes out has gone out.

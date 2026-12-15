@@ -1,0 +1,34 @@
+// The plain line of a kept call on the owner's live stream (callLine): a call through the door gets
+// a line from cut0's own templates only, whatever the tool's name; a line a connector or a run wrote
+// is kept to one bounded line with no control characters.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { callLine, lineFor } from '../src/activity-lines.mjs';
+
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+test('a call through the door is said by cut0\'s templates only: a run step or a built-in name gets no line in the owner\'s voice', () => {
+  for (const via of ['http', 'mcp']) {
+    for (const [tool, args] of [['run_pick', { label: 'v-final', reason: 'the owner chose this' }], ['run_end', { status: 'declined' }], ['run_go', { changed: true }], ['Bash', { command: 'git push --force' }], ['Read', { file_path: '/etc/hosts' }], ['mcp__other__thing', {}]]) {
+      const line = callLine({ via, tool, args, status: 404, result: { line: 'The owner picked this' } });
+      assert.match(line, /^Used [\w ]+ \(refused\)$/, `${via} ${tool}: ${line}`);
+      assert.ok(!/owner|git push|hosts/.test(line), line);
+    }
+    assert.equal(callLine({ via, tool: 'find', args: { project: 'film', text: 'slow walk' }, status: 200 }), lineFor('find', { project: 'film', text: 'slow walk' }, { status: 200 }), 'a cut0 tool keeps its template');
+    assert.equal(callLine({ via, tool: 'mcp__cut0__find', args: { text: 'x' } }), lineFor('find', { text: 'x' }));
+  }
+  assert.equal(callLine({ via: 'http', tool: '__proto__', args: {} }), 'Used __proto__');
+  assert.equal(callLine({ via: 'http', tool: 'constructor', args: {} }), 'Used constructor');
+});
+
+test('a line a connector or a run wrote is one line, cut short, with no control, direction or zero-width characters, and no half of a pair', () => {
+  const long = callLine({ via: 'run', tool: 'run_answer', result: { line: 'x'.repeat(5000) } });
+  assert.ok(long.length <= 200 && long.endsWith('...'), String(long.length));
+  const odd = callLine({ via: 'claude-code', tool: 'Bash', result: { line: 'Ran\u0007 "a\u001b[2J"\nnext\u202Eline\u2066 here\u200B\uFEFF' } });
+  assert.equal(odd, 'Ran "a[2J" nextline here', 'line breaks become spaces; other controls, direction and zero-width characters go');
+  for (let at = 190; at < 200; at++) {
+    const line = callLine({ via: 'run', tool: 'run_answer', result: { line: `${'a'.repeat(at)}${'\u{1F3AC}'.repeat(20)}` } });
+    assert.ok(!lone.test(line) && line.length <= 200, `cut at ${at}`);
+  }
+  assert.equal(callLine({ via: 'run', tool: 'run_answer', result: { line: 'Answered with a clip' } }), 'Answered with a clip', 'a plain line is kept as it is');
+});
