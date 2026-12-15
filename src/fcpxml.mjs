@@ -87,7 +87,9 @@ function heldFrames(held, tIn, frames, seq) {
   return out;
 }
 
-const ownGrid = (asset) => (asset.type === 'video' ? seconds(asset.rate) : new Q(BigInt(asset.sound?.rate ?? 48000)));
+// An asset's own grid: its frames a second for video, its samples a second for sound.
+export const mediaGrid = (asset) => (asset.type === 'video' ? seconds(asset.rate) : new Q(BigInt(asset.sound?.rate ?? 48000)));
+const ownGrid = mediaGrid;
 const floorTo = (t, grid) => onGrid(frameAtOrBefore(t, grid), grid);
 
 // clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note,
@@ -242,6 +244,15 @@ export function buildFcpxml({ title, event, clips, rate }) {
     '',
   ].join('\n');
   return { text, info: { rate: seq.toString(), rate_name: conformName(seq), duration: tv(total), duration_s: total.toNumber(), clips: laid, warnings } };
+}
+
+// The clips as an export lays them down, without the file: { rate, frames, clips: [{ asset, in,
+// offset, frames }] }, buildFcpxml's own info (each piece of a clip, its in-point and where it lands,
+// what is held of it left out as a gap) and the sequence's length in frames. clips as buildFcpxml
+// takes them, held included; src may be left out.
+export function layout(clips, rate) {
+  const { info } = buildFcpxml({ title: 'layout', event: 'layout', clips: clips.map((c) => ({ ...c, src: c.src ?? '/layout', name: c.name ?? 'clip' })), rate });
+  return { rate: info.rate, frames: Number(readTv(info.duration).mul(Q.of(info.rate)).floor()), clips: info.clips };
 }
 
 // ---------- reading ----------

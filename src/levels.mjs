@@ -554,7 +554,7 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
   function checksFor(project) {
     const o = overridesIn(project);
     return all("SELECT * FROM checks WHERE status = 'standing' ORDER BY event").filter((q) => reaches(db, project, { level: q.level ?? 'work', project: q.project, identity: q.identity, outlet: q.outlet }))
-      .map((q) => ({ id: q.id, measure: q.measure, condition: JSON.parse(q.data).condition, level: q.level ?? 'work', project: q.project, ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) }));
+      .map((q) => ({ id: q.id, measure: q.measure, condition: JSON.parse(q.data).condition, ...(JSON.parse(q.data).asset ? { asset: JSON.parse(q.data).asset } : {}), level: q.level ?? 'work', project: q.project, ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) }));
   }
   // Standing overrides that apply in a work: its own, and its outlet's. Map of rule id to override.
   function overridesIn(project) {
@@ -563,14 +563,16 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
     return new Map(rows.map((r) => [r.target, { id: r.id, level: r.level, reason: JSON.parse(r.data).reason }]));
   }
 
-  // What clashes in a work and has no override: checks of one measure with different conditions,
-  // checks a platform fact rules out, and conflicts lanes reported. Never settled here.
+  // What clashes in a work and has no override: checks of one measure (on the same asset, or the
+  // whole film) with different conditions, checks a platform fact rules out, and conflicts lanes
+  // reported. Never settled here.
   function conflictsOf(project) {
     const out = [];
     const checks = checksFor(project).filter((q) => !q.overridden_here);
     const byMeasure = new Map();
-    for (const q of checks) { if (!byMeasure.has(q.measure)) byMeasure.set(q.measure, []); byMeasure.get(q.measure).push(q); }
-    for (const [measure, list] of byMeasure) {
+    for (const q of checks) { const k = `${q.measure}|${q.asset ?? ''}`; if (!byMeasure.has(k)) byMeasure.set(k, []); byMeasure.get(k).push(q); }
+    for (const [k, list] of byMeasure) {
+      const measure = k.split('|')[0];
       if (new Set(list.map((q) => JSON.stringify(q.condition))).size > 1) {
         out.push({ type: 'checks', between: list.map((q) => q.id), line: `${list.map((q) => `${q.id} (${q.level}) ${JSON.stringify(q.condition)}`).join(' and ')} are ${measure} checks that differ, and no override here says which holds. Ask the owner.` });
       }

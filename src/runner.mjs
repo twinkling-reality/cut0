@@ -105,6 +105,7 @@ export const SYSTEM = {
     `Your last message is the plan alone, in at most ${PLAN_LINES} lines of at most 25 words each, in Final Cut Pro's own words: what will move, which clips (by asset id and time), and by how much.`,
     'If you need the owner\'s answer before you can plan, your last message is that one question instead.',
     'If the change needs the owner\'s call between two techniques, say so, naming both (for example "J-cut or hard cut"). If cut0 does not hold what the change needs, say so in one line.',
+    'If the plan goes against one of the owner\'s standing noes, name it by id: cut0 refuses a version that breaks a standing no.',
     NO_EXTRAS,
   ].join(' '),
   make: [
@@ -117,6 +118,7 @@ export const SYSTEM = {
     'Your last message: line 1 is what you did in Final Cut Pro\'s own words, naming the control and the value (for example "Slip on clip 3, 4 frames later"). Then a line "Why: " with the reason.',
     'With two versions, instead of the "Why: " line: "A: <name of the first version>", "B: <name of the second>", "Why A: <reason>", "Why B: <reason>".',
     'If you cannot make the change from what cut0 holds, say so in one line and do not export.',
+    'If cut0 refuses an export because the owner said no to the change, do not work around it: end, and say in one line which no stands in the way.',
     NO_EXTRAS,
   ].join(' '),
 };
@@ -632,7 +634,8 @@ export function createRunner({
     if (!status && run.phase === 'plan') {
       const plan = planOf(text);
       if (plan.length) {
-        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), text, models: run.models }, { cls: 'P', ms: phaseMs, model: run.agentModel });
+        const rulings = door.rulings.inPlan(run.project, text);
+        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models }, { cls: 'P', ms: phaseMs, model: run.agentModel });
         log(`run ${run.id} planned: ${line}`);
         live.delete(run.id);
         run.resolve({ run: run.id, status: 'planned', line });
@@ -1157,7 +1160,7 @@ export function createRunner({
     const version = sum.version ? store.getExport(sum.version) : null;
     return {
       ...sum,
-      plan: pa ? { lines: pa.plan, estimate: pa.estimate } : null,
+      plan: pa ? { lines: pa.plan, estimate: pa.estimate, rulings: pa.rulings ?? [] } : null,
       reply: aa ? {
         line: aa.reply?.line ?? null, why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
         ...(version ? { version: { id: version.id, name: version.name } } : {}),

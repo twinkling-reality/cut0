@@ -53,8 +53,9 @@ export const MEASURES = {
 
 // ---------- the owner's check records ----------
 
-// The payload of a check event from the owner's input: { measure, condition, scope, precedent,
-// cites, supersedes, text }, or { retire }.
+// The payload of a check event from the owner's input: { measure, condition, scope, asset,
+// precedent, cites, supersedes, text }, or { retire }. asset: the check holds for that one asset's
+// shots only, as when the owner said no about one clip.
 export function checkDraft(db, project, input = {}) {
   const fail = (field, fix) => { throw new Refusal({ field, fix }); };
   const live = (id, field) => {
@@ -83,6 +84,10 @@ export function checkDraft(db, project, input = {}) {
   if (input.measure === 'motion.held' && !Number.isInteger(condition.max)) fail('max', 'max is a whole number of held frames.');
   const scope = input.scope ?? 'video';
   if (!CHECK_SCOPES.includes(scope)) fail('scope', `scope is ${CHECK_SCOPES.join(' or ')}: this film.`);
+  if (input.asset !== undefined) {
+    if (input.measure === 'export.duration') fail('asset', 'export.duration measures the whole export: leave asset out.');
+    if (typeof input.asset !== 'string' || !db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND asset = ?').get(project, input.asset)) fail('asset', `asset is the id of an asset of project ${project}, e.g. "a0123456789abcdef".`);
+  }
   const precedentIn = (id, field) => {
     const row = typeof id === 'string' ? db.prepare('SELECT id, project FROM precedents WHERE id = ?').get(id) : null;
     if (!row || row.project !== project) fail(field, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
@@ -108,7 +113,7 @@ export function checkDraft(db, project, input = {}) {
   if (level === 'identity') { if (!at) fail('level', `work ${project} is in no identity yet: place it first.`); where.identity = at.identity; }
   if (level === 'outlet') { if (!at?.outlet) fail('level', `work ${project} has no outlet yet: place it on one first.`); where.outlet = at.outlet; }
   if (input.lock !== undefined && (!LOCKS.includes(input.lock) || level === 'work')) fail('lock', `lock is ${LOCKS.join(' or ')}, for a check above one work.`);
-  return { measure: input.measure, condition, scope, ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), precedent, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
+  return { measure: input.measure, condition, scope, ...(input.asset ? { asset: input.asset } : {}), ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), precedent, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
 }
 
 export function applyCheck(db, ev, p) {
@@ -126,10 +131,10 @@ export function checkOut(row) {
   if (!row) return null;
   const p = JSON.parse(row.data);
   return {
-    id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope,
+    id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope, ...(p.asset ? { asset: p.asset } : {}),
     level: row.level ?? 'work', ...(row.identity ? { identity: row.identity } : {}), ...(row.outlet ? { outlet: row.outlet } : {}), ...(row.lock ? { lock: row.lock } : {}),
     precedent: row.precedent, cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
-    says: MEASURES[row.measure]?.says(p.condition) ?? row.measure, confirmed: { event: row.event, proof: row.proof },
+    says: `${MEASURES[row.measure]?.says(p.condition) ?? row.measure}${p.asset ? ` (asset ${p.asset})` : ''}`, confirmed: { event: row.event, proof: row.proof },
   };
 }
 
@@ -200,11 +205,10 @@ export function createChecks({ store }) {
     return out;
   }
 
-  // Run a project's standing checks over ranges ({ asset, in_s, out_s, ref }). whole: the ranges
-  // are one programme (an export), so loudness is measured over all of them together. Ranges in
-  // held media are left out and not named.
-  function run(project, ranges, { whole = false } = {}) {
-    const checks = [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))];
+  // Run a project's standing checks over ranges ({ asset, in_s, out_s, ref }), or only the one
+  // measured over all of them together. Ranges in held media are left out and not named. A check
+  function run(project, ranges, { whole = false, only = null } = {}) {
+    const checks = only ? [].concat(only) : [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))];
     const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
     if (!checks.length) return out;
     const shown = ranges.filter((r) => {
@@ -215,12 +219,13 @@ export function createChecks({ store }) {
     const at = (r) => ({ asset: r.asset, in_s: r2(r.in_s), out_s: r2(r.out_s), ...(r.ref ? { ref: r.ref } : {}) });
     const where = (r) => `${r.asset} ${r2(r.in_s)}-${r2(r.out_s)} s`;
     for (const c of checks) {
+      const mine = c.asset ? shown.filter((r) => r.asset === c.asset) : shown;
       const from = c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
         : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from precedent ${c.precedent}`;
       const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from})` });
       const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
       if (c.measure === 'shot.length') {
-        for (const r of shown) {
+        for (const r of mine) {
           const d = r.out_s - r.in_s;
           if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the shortest allowed is ${c.condition.min} s`);
           else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the longest allowed is ${c.condition.max} s`);
@@ -228,7 +233,7 @@ export function createChecks({ store }) {
         }
       }
       if (c.measure === 'motion.held') {
-        for (const r of shown) {
+        for (const r of mine) {
           const o = latest(project, r.asset, 'motion.held');
           if (!o) { unmeasured(r, `held frames are not measured yet for ${r.asset}`); continue; }
           const inside = (o.value.frames ?? []).filter((f) => num(f.t) && f.t >= r.in_s && f.t < r.out_s);
@@ -244,7 +249,7 @@ export function createChecks({ store }) {
         else out.passed++;
       }
       if (c.measure === 'loudness.integrated') {
-        const groups = whole ? [shown] : shown.map((r) => [r]);
+        const groups = whole ? [mine] : mine.map((r) => [r]);
         for (const g of groups) {
           if (!g.length) continue;
           const pieces = g.map((r) => ({ r, m: latest(project, r.asset, 'loudness.momentary')?.value })).filter((x) => x.m?.values);

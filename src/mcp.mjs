@@ -198,7 +198,8 @@ export const TOOLS = [
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
     description: 'Write ranges, in order, as one FCPXML 1.14 sequence. ranges: claim ids, observation ids (e.g. moments), range addresses or {"asset", "in", "out"}. '
-      + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board.',
+      + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board. '
+      + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out.',
     inputSchema: {
       type: 'object',
       properties: {

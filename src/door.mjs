@@ -25,6 +25,7 @@ import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
+import { createRulings } from './rulings.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -97,6 +98,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const calls = new Map();
   const graph = createGraphDoor({ store, notes, guard: (x) => guard(x), previews });
   const checks = createChecks({ store });
+  const rulings = createRulings({ store, checks });
 
   // ---------- who is calling ----------
 
@@ -568,13 +570,21 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], held: store.holdOf(asset.id, src) };
       });
       const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
+      const ranges = clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() }));
+      const against = rulings.broken(a.project, info);
+      if (against.length) {
+        throw new Refusal(against.map((x) => ({
+          field: x.field, code: 'standing-no', ruling: x.ruling,
+          fix: `${x.ruling}: the owner said no to this change, and that no stands. Leave the change out of this version, or end without exporting and say that the owner must allow ${x.ruling} for this run.`,
+        })), 409);
+      }
       const dir = path.join(exportDir, a.project);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const file = path.join(dir, `${a.name.replace(/\s+/g, '-')}-${Date.now()}.fcpxml`);
       await fsp.writeFile(file, text, { mode: 0o600 });
       const sha = crypto.createHash('sha256').update(text).digest('hex');
       const ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format: 'FCPXML 1.14' } });
-      const checked = checks.run(a.project, clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() })), { whole: true });
+      const checked = checks.run(a.project, ranges, { whole: true });
       return {
         id: ev.ref, name: a.name, format: 'FCPXML 1.14', rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),
@@ -753,6 +763,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     track,
     toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t])),
     guard,
+    rulings,
     // Error text with every file path and name blanked, for replies to unexpected failures.
     scrub,
     nValues,

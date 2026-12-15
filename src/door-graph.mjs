@@ -553,7 +553,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if ((m = /^cut0:\/\/concept\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, concept: found(viewOf.concept(m[1]), 'concept', m[1]) };
     if ((m = /^cut0:\/\/checks\/([^/]+)$/.exec(uri))) {
       store.needProject(m[1]);
-      return { uri, checks: createChecks({ store }).list(m[1]), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
+      // clip, which the agent needs to comply; never the owner's words on it.
+      const cls = (id) => (typeof id === 'string' ? store.db.prepare('SELECT class FROM precedents WHERE id = ?').get(id)?.class : null);
+      const shownCheck = (c) => (seen(m[1], cls(c.precedent) ?? 'D') ? c : { ...c, text: undefined });
+      return { uri, checks: createChecks({ store }).list(m[1]).map(shownCheck), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
     }
     if (uri === 'cut0://identities') return { uri, identities: store.listIdentities() };
     if ((m = /^cut0:\/\/identity\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, ...found(identityShown(m[1]), 'identity', m[1]) };
