@@ -39,6 +39,9 @@ const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kin
 // segment always runs again, as its inputs changed.
 const DOWNSTREAM = { proxy: ['vision', 'segment'], loudness: ['segment'], sound: ['speech', 'segment'], speech: ['segment'], motion: ['segment'], vision: ['segment'] };
 const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation opens directly
+// The version of the file details reader. Files read by an older one that found no camera are read
+// again at start (2: cameras named only in their encoder tag or stream handlers).
+const META_READER = 2;
 // The stills cut0-extract meta reads with ImageIO (its stillTypes); other files go to ffprobe.
 const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp']);
 
@@ -261,7 +264,7 @@ export function createIngest({
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const file = sourceOf(job.project, asset.id);
-    const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job) });
+    const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job), stream: Number.isInteger(asset.plan?.video) ? asset.plan.video : 0 });
     const env = await actor('motion', 'ffmpeg signalstats YDIF');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { scale: 320, deinterlace: asset.plan?.interlaced ? 'bwdif send_field' : null, held_rule: 'under 15% of the median of 4 frames each side, median 1.0 or more, alone within 2 frames' } });
     const ydif = clip('motion.ydif', { times: out.times, values: out.ydif, unit: 'mean luma change from the frame before, 8-bit' }, hold);
@@ -474,11 +477,12 @@ export function createIngest({
       m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
       env = extractorActor('meta', 'ImageIO', `${v.extract}; macOS ${v.os}`);
     } else {
-      const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', file]), { timeoutMs: 30000 });
-      m = metaOfTags(JSON.parse(stdout).format?.tags ?? {});
+      const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', file]), { timeoutMs: 30000 });
+      const probed = JSON.parse(stdout);
+      m = metaOfTags(probed.format?.tags ?? {}, probed.streams ?? []);
       env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${v.ffmpeg}`);
     }
-    const run1 = store.startRun(env, job.project, { asset: asset.id });
+    const run1 = store.startRun(env, job.project, { asset: asset.id, params: { reader: META_READER } });
     const day = typeof m.taken === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.taken) ? m.taken.slice(0, 10) : null;
     store.observe(run1, [
       { name: 'meta.camera', value: m.camera },
@@ -500,10 +504,12 @@ export function createIngest({
 
   const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, meta, 'post-media': postMedia, 'fcp-read': fcpRead };
 
-  // Files ingested before the meta job existed: read what they say about themselves too.
+  // Files ingested before the meta job existed, or read by an older reader that named no camera:
+  // read what they say about themselves (again).
   function backfillMeta() {
     const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p WHERE p.path LIKE '/%'
-      AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera')`).all();
+      AND NOT EXISTS (SELECT 1 FROM observations o JOIN runs r ON r.id = o.run WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera'
+        AND (json_extract(o.value, '$.make') IS NOT NULL OR json_extract(o.value, '$.model') IS NOT NULL OR coalesce(json_extract(r.params, '$.reader'), 1) >= ?))`).all(META_READER);
     for (const r of rows) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
     return rows.length;
   }

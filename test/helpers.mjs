@@ -125,6 +125,39 @@ export function rng(seed) {
   return { next, int: (n) => Math.floor(next() * n), pick: (a) => a[Math.floor(next() * a.length)], chance: (p) => next() < p };
 }
 
+// Set the encoder tag an MP4 carries (moov/udta/meta/ilst/\u00a9too), as a camera writes it; ffmpeg
+// always writes its own. The file must have its moov after its media data, as ffmpeg writes it by
+// default, so no chunk offset moves.
+export function setMp4Encoder(file, text) {
+  const buf = fs.readFileSync(file);
+  const kids = (start, end) => {
+    const out = [];
+    for (let i = start; i + 8 <= end;) {
+      const size = buf.readUInt32BE(i);
+      out.push({ i, size, type: buf.toString('latin1', i + 4, i + 8) });
+      if (size < 8) break;
+      i += size;
+    }
+    return out;
+  };
+  const top = kids(0, buf.length);
+  const moov = top.find((b) => b.type === 'moov');
+  if (top.findIndex((b) => b.type === 'moov') < top.findIndex((b) => b.type === 'mdat')) throw new Error('moov comes before mdat');
+  const udta = kids(moov.i + 8, moov.i + moov.size).find((b) => b.type === 'udta');
+  const meta = kids(udta.i + 8, udta.i + udta.size).find((b) => b.type === 'meta');
+  const ilst = kids(meta.i + 12, meta.i + meta.size).find((b) => b.type === 'ilst');
+  const too = kids(ilst.i + 8, ilst.i + ilst.size).find((b) => b.type === '\u00a9too');
+  const data = kids(too.i + 8, too.i + too.size).find((b) => b.type === 'data');
+  const value = Buffer.from(text, 'utf8');
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(16 + value.length, 0);
+  head.write('data', 4, 'latin1');
+  const out = Buffer.concat([buf.subarray(0, data.i), head, buf.subarray(data.i + 8, data.i + 16), value, buf.subarray(data.i + data.size)]);
+  const delta = 16 + value.length - data.size;
+  for (const b of [moov, udta, meta, ilst, too]) out.writeUInt32BE(b.size + delta, b.i);
+  fs.writeFileSync(file, out);
+}
+
 export const probe = async (file) => JSON.parse((await execFileP('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file])).stdout);
 
 // A JPEG with an EXIF block added after its start marker: make, model, when it was taken (with its

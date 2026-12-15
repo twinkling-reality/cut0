@@ -205,13 +205,13 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
 
     // Motion: the mean change in luma from the frame before (signalstats YDIF), for every frame,
     // and the frames held when the picture around them moves (a duplicated or frozen frame).
-    async motion(file, { duration, key, interlaced = false, onProgress }) {
+    async motion(file, { duration, key, interlaced = false, onProgress, stream = 0 }) {
       fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
       const out = path.join(workDir, `${key}.ydif`);
       const vf = [interlaced ? 'bwdif=mode=send_field' : null, 'scale=320:-2:flags=fast_bilinear', 'format=yuv420p', 'signalstats',
         `metadata=mode=print:key=lavfi.signalstats.YDIF:file='${graphPath(out)}'`].filter(Boolean).join(',');
       const args = (hw) => ['-nostdin', '-hide_banner', '-loglevel', 'error', ...(hw ? ['-hwaccel', 'videotoolbox'] : []), ...SAFE_INPUT, '-i', file,
-        '-map', '0:v:0', '-vf', vf, '-f', 'null', '-'];
+        '-map', `0:v:${stream}`, '-vf', vf, '-f', 'null', '-'];
       try {
         await ffmpeg(args(true), { onProgress, duration });
       } catch {

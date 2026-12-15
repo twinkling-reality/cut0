@@ -170,3 +170,15 @@ test('a sound stream with no codec is never mapped: the first one that decodes i
   await assert.rejects(inspect(mute), (e) => e.name === 'Refusal' && /no sound stream with a codec ffmpeg can decode/.test(e.problems[0].fix));
   await assert.rejects(makeProxy({ type: 'audio', path: mute, hash: 'codecless-sound', reasons: [] }, { proxyDir: path.join(dir, 'proxies') }), /no sound stream ffmpeg can decode/);
 });
+
+test('a small preview track before the picture is not taken for it', async () => {
+  const file = path.join(dir, 'preview-first.mp4');
+  await promisify(execFile)('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=30:duration=2', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=2',
+    '-map', '0:v', '-map', '1:v', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', file]);
+  const m = await inspect(file);
+  assert.deepEqual([m.width, m.height, m.plan.video], [640, 360, 1]);
+  const made = await makeProxy({ ...m, proxy: true, path: file, hash: 'preview-first' }, { proxyDir: path.join(dir, 'proxies') });
+  const v = (await probe(made.out)).streams.filter((s) => s.codec_type === 'video');
+  assert.deepEqual([v.length, v[0].width, v[0].height], [1, 640, 360]);
+});

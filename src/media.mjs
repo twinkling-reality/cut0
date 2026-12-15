@@ -342,11 +342,28 @@ async function streamOf(m) {
   return (await soundStreamOf(m.path)).index;
 }
 const soundMap = (k) => (Number.isInteger(k) ? ['-map', `0:a:${k}`] : []);
+// The picture stream of a media item, as inspect chose it (the first one for items probed before).
+const pictureMap = (m) => `0:v:${Number.isInteger(m.plan?.video) ? m.plan.video : 0}`;
 
-// What a movie or sound file says about itself, from ffprobe's format tags: the camera's make and
-// model and the software (QuickTime keys, or the plain make and model tags), when it was taken,
-// and where (ISO 6709 location). Returns { camera, taken, place }, each null when not there.
-export function metaOfTags(tags = {}) {
+// "OsmoPocket3" as "Osmo Pocket 3": a model name written without spaces.
+const spaced = (s) => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2').replace(/(\d)([A-Z])/g, '$1 $2');
+
+// The camera named by a file's other tags, for cameras that write no make or model tag: DJI names
+// itself in the format's encoder tag ("DJI OsmoPocket3"), in its streams' handler names ("DJI.AVC")
+// and in its own data streams (djmd, dbgi). Returns { make, model } or null.
+export function cameraOfStreams(tags = {}, streams = []) {
+  const enc = typeof tags.encoder === 'string' ? tags.encoder.trim() : '';
+  const m = /^DJI[\s._-]*(.*)$/i.exec(enc);
+  if (m) return { make: 'DJI', model: m[1] ? spaced(m[1]).slice(0, 120) : null };
+  const dji = streams.some((s) => /^DJI\b/i.test(String(s.tags?.handler_name ?? '')) || ['djmd', 'dbgi'].includes(String(s.codec_tag_string ?? '').toLowerCase()));
+  return dji ? { make: 'DJI', model: null } : null;
+}
+
+// What a movie or sound file says about itself, from ffprobe's format tags (and its streams, for a
+// camera that names itself only there): the camera's make and model and the software (QuickTime
+// keys, or the plain make and model tags), when it was taken, and where (ISO 6709 location).
+// Returns { camera, taken, place }, each null when not there.
+export function metaOfTags(tags = {}, streams = []) {
   const t = Object.fromEntries(Object.entries(tags).map(([k, v]) => [k.toLowerCase(), typeof v === 'string' ? v.trim() : v]));
   const pick = (...keys) => { for (const k of keys) if (typeof t[k] === 'string' && t[k]) return t[k].slice(0, 120); return null; };
   const camera = {
@@ -354,7 +371,11 @@ export function metaOfTags(tags = {}) {
     model: pick('com.apple.quicktime.model', 'model', 'com.android.model'),
     software: pick('com.apple.quicktime.software', 'software'),
   };
-  const taken = pick('com.apple.quicktime.creationdate');
+  const named = camera.make || camera.model ? null : cameraOfStreams(t, streams);
+  if (named) Object.assign(camera, named);
+  // A camera that writes no QuickTime creation date gives its recording time as creation_time.
+  // Only then is it read: on a file made by an editor or a converter it is when that file was made.
+  const taken = pick('com.apple.quicktime.creationdate') ?? (named ? pick('creation_time') : null);
   return { camera, taken, place: iso6709(pick('com.apple.quicktime.location.iso6709', 'location', 'location-eng')) };
 }
 // "+12.3456-045.6789+010.000/" to { lat, lon, alt }.
@@ -388,7 +409,12 @@ export async function inspect(file, field = 'path', { id } = {}) {
   }
   const fmt = probe.format || {};
   const streams = probe.streams || [];
-  const v = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  // The picture: the largest video stream that decodes. Some cameras add a small preview or cover
+  // track as another video stream; its index among the video streams is kept for -map 0:v:<index>.
+  const videos = streams.filter((s) => s.codec_type === 'video');
+  const pictures = videos.filter((s) => !s.disposition?.attached_pic && typeof s.codec_name === 'string' && !['', 'none', 'unknown'].includes(s.codec_name));
+  const v = pictures.reduce((best, s) => ((s.width ?? 0) * (s.height ?? 0) > (best ? (best.width ?? 0) * (best.height ?? 0) : -1) ? s : best), null);
+  const videoAt = v ? videos.indexOf(v) : 0;
   const audios = streams.filter((s) => s.codec_type === 'audio');
   const soundAt = audios.findIndex(decodableSound);
   const a = soundAt < 0 ? null : audios[soundAt];
@@ -438,7 +464,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
       color: { primaries: v.color_primaries ?? null, transfer: transfer || null, matrix: v.color_space ?? null },
       field_order: v.field_order ?? null, rotation: rot, timecode: tc, tc_start: tcStart ? String(tcStart) : '0',
       taken, created, proxy, reasons, status: proxy ? 'pending' : 'ready', poster_status: 'pending',
-      plan: { pix, sar, interlaced: !!interlaced, hdr: HDR_TRANSFER.has(transfer), deep: /1[02]/.test(pix), codedW: v.width, codedH: v.height, hasAudio: !!a },
+      plan: { pix, sar, interlaced: !!interlaced, hdr: HDR_TRANSFER.has(transfer), deep: /1[02]/.test(pix), codedW: v.width, codedH: v.height, hasAudio: !!a, video: videoAt },
     };
   }
   if (a) {
@@ -489,21 +515,21 @@ function videoArgs(src, out, m, { hardware }) {
     if (scale < 1) vf.push(`scale=${outW}:${outH}`);
     vf.push('format=yuv420p');
   }
-  args.push(...SAFE_INPUT, '-i', src, '-map', '0:v:0', ...soundMap(m.soundStream), '-vf', vf.join(','),
+  args.push(...SAFE_INPUT, '-i', src, '-map', pictureMap(m), ...soundMap(m.soundStream), '-vf', vf.join(','),
     '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', '-f', 'mp4', out);
   return args;
 }
 
 // Black and silence the held ranges of a playable file. The source is never served for held media.
-async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?']) {
+async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture = '0:v:0?') {
   const tag = holdTag(m.hold);
   const ext = m.type === 'audio' ? '.m4a' : '.mp4';
   const out = path.join(proxyDir, `${m.hash}-held-${tag}${ext}`);
   if (fs.existsSync(out)) return out;
   const tmp = `${out}.part-${process.pid}${ext}`;
   const when = m.hold.map(([a, b]) => `between(t,${a},${b})`).join('+');
-  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', base, '-map', '0:v:0?', ...sound];
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', base, '-map', picture, ...sound];
   if (m.type === 'video') {
     const fps = m.fps || 30;
     args.push('-vf', `drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='${when}',format=yuv420p`,
@@ -534,7 +560,7 @@ export async function makeRemux(m, { proxyDir, onProgress } = {}) {
   if (fs.existsSync(out)) return { out, note: 'HEVC as it is, in MP4' };
   const tmp = `${out}.part-${process.pid}.mp4`;
   const sound = m.audio === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2'];
-  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', '0:v:0', ...soundMap(await streamOf(m)),
+  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', pictureMap(m), ...soundMap(await streamOf(m)),
     '-c:v', 'copy', '-tag:v', 'hvc1', ...sound, '-movflags', '+faststart', '-f', 'mp4', tmp], { onProgress, duration: m.duration });
   await fsp.rename(tmp, out);
   return { out, note: 'HEVC as it is, in MP4' };
@@ -547,7 +573,8 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
     const own = m.reasons.filter((r) => r !== HELD_REASON);
     const base = own.length ? (await makeProxy({ ...m, hold: undefined, reasons: own }, { proxyDir, log, onProgress })).out : m.path;
     const sound = base === m.path ? soundMap(m.type === 'image' ? null : await streamOf(m)) : ['-map', '0:a:0?'];
-    return { out: await makeHeld(m, base, proxyDir, sound), note: null, held_tag: holdTag(m.hold) };
+    const picture = base === m.path && m.type === 'video' ? pictureMap(m) : '0:v:0?';
+    return { out: await makeHeld(m, base, proxyDir, sound, picture), note: null, held_tag: holdTag(m.hold) };
   }
   const ext = m.type === 'image' ? '.jpg' : m.type === 'audio' ? '.m4a' : '.mp4';
   const out = path.join(proxyDir, m.hash + ext);

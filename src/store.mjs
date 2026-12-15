@@ -24,6 +24,7 @@ import { b64u } from './owner/util.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
 import { CALLS, eventList, createActivity } from './activity.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
+import { MOMENT_SEARCH, momentRows, cleanText } from './moment-search.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
@@ -136,6 +137,7 @@ CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL,
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
+${MOMENT_SEARCH}
 ${GRAPH_VIEWS}`;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -187,7 +189,7 @@ function migrateJobs(db) {
   }
 }
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', ...GRAPH_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
@@ -269,6 +271,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
     job: db.prepare('SELECT * FROM jobs WHERE id = ?'),
     fts: db.prepare('INSERT INTO search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)'),
+    moment: db.prepare('INSERT INTO moment_search (text, kind, ref, project, asset, in_s, out_s, post, n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   };
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
@@ -332,6 +335,14 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   };
   const aboutCols = (ev) => [ev.about_asset, ev.about_in, ev.about_out,
     ev.about_in ? round6(Number(eval2(ev.about_in))) : null, ev.about_out ? round6(Number(eval2(ev.about_out))) : null];
+  // The rows of the owner's moment search an event adds (see moment-search.mjs).
+  const momentIndex = (kind, p, ev, asset = ev.about_asset) => {
+    const [, , , inS, outS] = aboutCols(ev);
+    for (const r of momentRows(kind, p, { in_s: inS, out_s: outS })) {
+      const t = cleanText(r.text);
+      if (t) q.moment.run(t, r.kind, ev.ref, ev.project ?? '', asset ?? null, r.in_s ?? null, r.out_s ?? null, r.post ?? null, Number.isInteger(r.n) ? r.n : null);
+    }
+  };
 
   // Apply one event to the views. Used live and by rebuild(), so both always agree.
   function apply(ev) {
@@ -376,6 +387,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, ev.run, ev.actor, ...aboutCols(ev),
           p.name, ev.class, JSON.stringify(p.value), ev.derived_from);
         index(p.text, ev.ref, 'observation', ev.project, ev.class, ev.about_asset);
+        momentIndex('observation', p, ev);
         break;
       case 'claim':
         db.prepare(`INSERT INTO claims (id, event, time, project, author, actor_type, tool, version, subject, asset, t_in, t_out, in_s, out_s,
@@ -385,6 +397,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
           p.basis, p.how, JSON.stringify(p.evidence ?? []), p.supersedes, ev.class);
         if (p.supersedes) db.prepare('UPDATE claims SET superseded_by = ? WHERE id = ?').run(ev.ref, p.supersedes);
         index(`${p.predicate.replace(/[._]/g, ' ')} ${words(p.value).join(' ')} ${p.how ?? ''}`, ev.ref, 'claim', ev.project, ev.class, ev.about_asset);
+        momentIndex('claim', { text: `${p.predicate.replace(/[._]/g, ' ')} ${words(p.value).join(' ')} ${p.how ?? ''}` }, ev);
         break;
       case 'verdict': {
         db.prepare('INSERT INTO verdicts (event, time, project, target, verdict, value, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -405,6 +418,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.subject ?? null, ...aboutCols(ev),
           p.text, p.context ?? null, p.post ?? null, ev.class);
         index(p.text, ev.ref, 'owner_words', ev.project, ev.class, ev.about_asset);
+        momentIndex('owner_words', p, ev);
         break;
       case 'hold': {
         if (p.release) {
@@ -452,9 +466,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       case 'answer':
         db.prepare('INSERT INTO answers (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)').run(ev.id, ev.ref, ev.time, ev.actor, ev.payload);
         break;
-      case 'comment':
+      case 'comment': {
         db.prepare('INSERT INTO comments (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)').run(ev.id, ev.ref, ev.time, ev.actor, ev.payload);
+        const m = Number.isInteger(p.media) ? db.prepare('SELECT data FROM media WHERE post = ? AND n = ?').get(ev.ref, p.media) : null;
+        momentIndex('comment', { ...p, post: ev.ref }, { ...ev, ref: `e${ev.id}` }, m ? JSON.parse(m.data).asset ?? null : null);
         break;
+      }
       case 'checkpoint':
         db.prepare('INSERT INTO checkpoints (event, lane, time, data) VALUES (?, ?, ?, ?)').run(ev.id, ev.actor, ev.time, ev.payload);
         touchLane(ev.actor);
@@ -1249,7 +1266,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
     snapshot() {
       const out = {};
-      for (const t of VIEW_TABLES) out[t] = t === 'search' ? db.prepare('SELECT * FROM search ORDER BY ref, type, text').all() : db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all();
+      for (const t of VIEW_TABLES) out[t] = t === 'search' ? db.prepare('SELECT * FROM search ORDER BY ref, type, text').all() : t === 'moment_search' ? db.prepare('SELECT * FROM moment_search ORDER BY ref, kind, in_s, text').all() : db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all();
       return JSON.parse(JSON.stringify(out));
     },
     // Drop every view, create them again and replay the whole log into them.

@@ -1,0 +1,220 @@
+// The owner's search over what is in the media: speech lines, sound events, Vision labels, moments,
+// the owner's words, claims and notes, each kept with the asset and the time range it is about.
+//
+// The index is a view of the log like the others: rows are written as events are applied and made
+// again when the views are rebuilt. A sound event or a Vision label is one row per run of windows
+// or frames that carry it, so a bark two seconds long in a long clip is found at its own time.
+import { Refusal, checkProjectId } from './refusal.mjs';
+import { terms } from './graph.mjs';
+import { overlaps } from './holds.mjs';
+
+export const MOMENT_SEARCH = `CREATE VIRTUAL TABLE IF NOT EXISTS moment_search USING fts5(text, kind UNINDEXED, ref UNINDEXED,
+  project UNINDEXED, asset UNINDEXED, in_s UNINDEXED, out_s UNINDEXED, post UNINDEXED, n UNINDEXED,
+  tokenize = 'porter unicode61 remove_diacritics 2');`;
+
+export const KINDS = ['speech', 'sound', 'vision', 'moment', 'owner_words', 'claim', 'note'];
+// Kinds by how much a match says, for ranking after the number of words matched: the owner's own
+// words first, sound classifier labels (the noisiest) last.
+export const TIER = { owner_words: 0, note: 0, speech: 1, moment: 2, claim: 2, vision: 3, sound: 4 };
+// A sound event is indexed from this SoundAnalysis confidence up: the confidence from which cut0
+// counts a window as speech (ingest's SPEECH_GATE). The extractor reports classes from 0.3, and
+// between the two the classifier often names a similar sound instead.
+export const SOUND_MIN = 0.5;
+const OPEN = '\u0002';
+const CLOSE = '\u0003';
+const MARKS = /[\u0002\u0003]/g;
+const label = (id) => String(id).replace(/_/g, ' ');
+
+// Runs of each label over windows or frames: [[label, in_s, out_s], ...]. A label stays one run
+// across a gap of up to `gap` seconds.
+export function runsOf(items, labelsOf, gap) {
+  const open = new Map();
+  const out = [];
+  for (const it of items) {
+    const t = Number(it.t);
+    if (!Number.isFinite(t)) continue;
+    const end = t + (Number(it.d) > 0 ? Number(it.d) : 1);
+    const now = new Set(labelsOf(it));
+    for (const [l, r] of open) {
+      if (!now.has(l) && t > r[1] + gap) { out.push([l, r[0], r[1]]); open.delete(l); }
+    }
+    for (const l of now) {
+      const r = open.get(l);
+      if (r && t <= r[1] + gap) r[1] = Math.max(r[1], end);
+      else {
+        if (r) out.push([l, r[0], r[1]]);
+        open.set(l, [t, end]);
+      }
+    }
+  }
+  for (const [l, r] of open) out.push([l, r[0], r[1]]);
+  return out.map(([l, a, b]) => [l, Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000]);
+}
+
+// The rows one applied event adds: [{ kind, text, in_s, out_s, post, n }]. `about` is the event's
+// range in seconds ({ in_s, out_s }, either null for the whole asset).
+export function momentRows(kind, p, about) {
+  const at = { in_s: about.in_s ?? null, out_s: about.out_s ?? null };
+  if (kind === 'observation') {
+    if (p.name === 'speech.text') return [{ kind: 'speech', text: p.text, ...at }];
+    if (p.name === 'segment.moment') return [{ kind: 'moment', text: p.text, ...at }];
+    if (p.name === 'sound.windows') {
+      const sure = (w) => (w.top ?? []).filter((x) => Number(x[1]) >= SOUND_MIN).map((x) => x[0]);
+      return runsOf(p.value?.windows ?? [], sure, 0.5).map(([l, a, b]) => ({ kind: 'sound', text: label(l), in_s: a, out_s: b }));
+    }
+    if (p.name === 'vision.frames') {
+      return runsOf(p.value?.frames ?? [], (f) => (f.labels ?? []).map((x) => x[0]), 1).map(([l, a, b]) => ({ kind: 'vision', text: label(l), in_s: a, out_s: b }));
+    }
+    return [];
+  }
+  if (kind === 'claim') return [{ kind: 'claim', text: p.text, ...at }];
+  if (kind === 'owner_words') return [{ kind: 'owner_words', text: p.text, ...at }];
+  if (kind === 'comment') {
+    const t = typeof p.t === 'number' ? p.t : null;
+    return [{ kind: 'note', text: p.text, in_s: t, out_s: t === null ? null : (typeof p.t_end === 'number' ? p.t_end : t), post: p.post, n: p.media }];
+  }
+  return [];
+}
+export const cleanText = (s) => String(s ?? '').replace(MARKS, '').trim().slice(0, 4000);
+
+// The text with FTS5's marks taken out, and where they were: [[start, end], ...] in UTF-16 code
+// units (JavaScript string indexes). A long text is cut to a window around the first match.
+export function marksOf(marked, width = 320) {
+  let text = '';
+  const marks = [];
+  let start = -1;
+  for (const ch of marked) {
+    if (ch === OPEN) { start = text.length; continue; }
+    if (ch === CLOSE) { if (start >= 0) marks.push([start, text.length]); start = -1; continue; }
+    text += ch;
+  }
+  if (text.length <= width || !marks.length) return { text: text.length <= width ? text : `${text.slice(0, width)}...`, marks: marks.filter(([, b]) => b <= width) };
+  const from = Math.max(0, Math.min(marks[0][0] - Math.floor(width / 4), text.length - width));
+  const to = Math.min(text.length, from + width);
+  const lead = from > 0 ? '...' : '';
+  const cut = `${lead}${text.slice(from, to)}${to < text.length ? '...' : ''}`;
+  const shift = lead.length - from;
+  return { text: cut, marks: marks.filter(([a, b]) => a >= from && b <= to).map(([a, b]) => [a + shift, b + shift]) };
+}
+
+function queryOf(q) {
+  const text = q.get('q');
+  const phrasings = q.getAll('phrasing');
+  if ((text === null || !text.trim()) && !phrasings.length) throw new Refusal({ field: 'q', fix: 'q is the words to search for, e.g. ?project=demo&q=dog barking.' });
+  for (const [field, v] of [['q', text ?? ''], ...phrasings.map((p) => ['phrasing', p])]) {
+    if (v.length > 500) throw new Refusal({ field, fix: `${field} is at most 500 characters.` });
+  }
+  if (phrasings.length > 8) throw new Refusal({ field: 'phrasing', fix: 'give at most 8 phrasings: the same question put other ways.' });
+  const kinds = q.getAll('kind').flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
+  const bad = kinds.find((k) => !KINDS.includes(k));
+  if (bad) throw new Refusal({ field: 'kind', fix: `kind is one of ${KINDS.join(', ')}.` });
+  const num = (k, d, max) => {
+    const v = q.get(k);
+    if (v === null) return d;
+    if (!/^\d{1,6}$/.test(v)) throw new Refusal({ field: k, fix: `${k} is a whole number.` });
+    return Math.min(max, Number(v));
+  };
+  return { text: text ?? '', phrasings, kinds, limit: Math.max(1, num('limit', 20, 100)), offset: num('offset', 0, 1e6), per: Math.max(1, num('per', 5, 50)) };
+}
+
+const SCAN = 20000;
+
+export function createMomentSearch({ store, card = (a) => a }) {
+  const db = store.db;
+  const obsRow = db.prepare('SELECT run, name, asset FROM observations WHERE id = ?');
+  const latestRun = db.prepare('SELECT max(CAST(substr(run, 2) AS INTEGER)) AS n FROM observations WHERE project = ? AND asset IS ? AND name = ?');
+  const claimRow = db.prepare('SELECT status, superseded_by FROM claims WHERE id = ?');
+  const mediaRow = db.prepare('SELECT data FROM media WHERE post = ? AND n = ?');
+  const postRow = db.prepare('SELECT project FROM posts WHERE id = ?');
+
+  // GET /api/board/search?project&q[&phrasing...][&kind][&limit][&offset][&per]
+  return function search(q) {
+    const project = q.get('project');
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    const a = queryOf(q);
+    const typed = terms(a.text);
+    const words = [...new Set([...typed, ...a.phrasings.flatMap(terms)])].slice(0, 32);
+    if (!words.length) throw new Refusal({ field: 'q', fix: 'q has no words to search for beyond small ones like "the" and "and".' });
+    // The last word typed is also a prefix, so a search can be read as it is typed.
+    const prefix = typed.length && /[\p{L}\p{N}]$/u.test(a.text.trim()) && typed.at(-1).length >= 3 ? typed.at(-1) : null;
+    const match = words.map((t) => `"${t.replaceAll('"', '')}"${t === prefix ? '*' : ''}`).join(' OR ');
+    const where = ['moment_search MATCH ?', 'project = ?'];
+    const args = [match, project];
+    if (a.kinds.length) { where.push(`kind IN (${a.kinds.map(() => '?').join(', ')})`); args.push(...a.kinds); }
+    const rows = db.prepare(`SELECT kind, ref, asset, in_s, out_s, post, n, bm25(moment_search) AS score, highlight(moment_search, 0, ?, ?) AS marked
+      FROM moment_search WHERE ${where.join(' AND ')} ORDER BY score LIMIT ?`).all(OPEN, CLOSE, ...args, SCAN + 1);
+    const capped = rows.length > SCAN;
+
+    const latest = new Map();
+    const isLatest = (ref) => {
+      const o = obsRow.get(ref);
+      if (!o) return false;
+      const k = `${o.asset}\u0000${o.name}`;
+      if (!latest.has(k)) latest.set(k, latestRun.get(project, o.asset, o.name)?.n ?? null);
+      return Number(o.run.slice(1)) === latest.get(k);
+    };
+    const holds = new Map();
+    const holdOf = (id) => {
+      if (!holds.has(id)) {
+        let h = store.heldOf(id);
+        for (const p of store.assetPaths(id, project)) {
+          const more = store.holdOf(id, p.path);
+          if (more === true || h === true) h = true;
+          else if (Array.isArray(more)) h = [...(Array.isArray(h) ? h : []), ...more];
+        }
+        holds.set(id, h);
+      }
+      return holds.get(id);
+    };
+    const assets = new Map();
+    const assetOf = (id) => {
+      if (!assets.has(id)) assets.set(id, store.inProject(project, id) ? store.getAsset(id) : null);
+      return assets.get(id);
+    };
+
+    const groups = new Map();
+    let held = 0;
+    let moments = 0;
+    for (const r of rows.slice(0, SCAN)) {
+      let id = r.asset;
+      if (r.kind === 'note') {
+        if (postRow.get(r.post)?.project !== project) continue;
+        id = id ?? (Number.isInteger(r.n) ? JSON.parse(mediaRow.get(r.post, r.n)?.data ?? '{}').asset ?? null : null);
+      }
+      if (!id) continue;
+      const asset = assetOf(id);
+      if (!asset) continue;
+      let status;
+      if (r.kind === 'claim') {
+        const c = claimRow.get(r.ref);
+        if (!c || c.superseded_by) continue;
+        status = c.status;
+      } else if (['speech', 'sound', 'vision', 'moment'].includes(r.kind) && !isLatest(r.ref)) continue;
+      let at = r.in_s === null ? null : { in_s: r.in_s, out_s: r.out_s ?? r.in_s };
+      if (asset.type === 'image') at = null;
+      else if (at && Number.isFinite(asset.duration)) at = { in_s: Math.min(at.in_s, asset.duration), out_s: Math.min(at.out_s, asset.duration) };
+      const hold = holdOf(id);
+      if (hold === true || (Array.isArray(hold) && at && overlaps(at.in_s, Math.max(at.out_s, at.in_s + 0.001), hold))) { held++; continue; }
+      const { text, marks } = marksOf(r.marked);
+      const matched = new Set(marks.map(([s, e]) => text.slice(s, e).toLowerCase())).size;
+      const m = { kind: r.kind, ref: r.ref, at, text, marks, matched, score: Math.round(-r.score * 1000) / 1000, ...(status ? { status } : {}), ...(r.kind === 'note' ? { post: r.post } : {}) };
+      if (!groups.has(id)) groups.set(id, { id, count: 0, kinds: {}, moments: [] });
+      const g = groups.get(id);
+      g.count++;
+      g.kinds[r.kind] = (g.kinds[r.kind] ?? 0) + 1;
+      g.moments.push(m);
+      moments++;
+    }
+    // Best first: the moments that match more of the words, then by kind (TIER), then FTS5's bm25
+    // rank. An asset ranks by its best moment, then by how many it has.
+    const better = (x, y) => y.matched - x.matched || TIER[x.kind] - TIER[y.kind] || y.score - x.score;
+    for (const g of groups.values()) g.moments.sort((x, y) => better(x, y) || (x.at?.in_s ?? -1) - (y.at?.in_s ?? -1));
+    const ranked = [...groups.values()].sort((x, y) => better(x.moments[0], y.moments[0]) || y.count - x.count || x.id.localeCompare(y.id));
+    return {
+      project, q: a.text, phrasings: a.phrasings, words, ...(prefix ? { prefix } : {}), kinds: a.kinds.length ? a.kinds : KINDS,
+      assets: ranked.length, moments, held, capped, offset: a.offset, limit: a.limit, per: a.per,
+      groups: ranked.slice(a.offset, a.offset + a.limit).map((g) => ({ asset: card(assetOf(g.id), project), count: g.count, kinds: g.kinds, moments: g.moments.slice(0, a.per) })),
+    };
+  };
+}

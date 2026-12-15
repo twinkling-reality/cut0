@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { tmpDir, makeMedia, startTestDaemon, request, bearer, boardGet, ownerPost, tool, mint, withExif } from './helpers.mjs';
-import { contentId, metaOfTags, iso6709 } from '../src/media.mjs';
+import { tmpDir, makeMedia, startTestDaemon, request, bearer, boardGet, ownerPost, tool, mint, withExif, setMp4Encoder } from './helpers.mjs';
+import { contentId, metaOfTags, iso6709, cameraOfStreams } from '../src/media.mjs';
 import { mediaAssetId, sequenceAssetId } from '../src/fcp/connector.mjs';
 import { extractorActor, DAEMON } from '../src/store.mjs';
 import { makeLibrary, IDS } from './fcp-library.mjs';
@@ -167,4 +167,39 @@ test('file details skip assets with no file on this Mac and read a still ImageIO
   assert.equal(jobs.find((j) => j.ref === gifId).status, 'done');
   const [cam] = d.store.listObservations({ project: 'views', asset: gifId, name: 'meta.camera', full: true });
   assert.ok(cam, 'the GIF has its details');
+});
+
+test('a camera that names itself only in its encoder tag or stream handlers, as DJI cameras do', async () => {
+  assert.deepEqual(cameraOfStreams({ encoder: 'DJI OsmoPocket3' }), { make: 'DJI', model: 'Osmo Pocket 3' });
+  assert.deepEqual(cameraOfStreams({ encoder: 'DJIMini3Pro' }), { make: 'DJI', model: 'Mini 3 Pro' });
+  assert.deepEqual(cameraOfStreams({ encoder: 'Lavf62.12.101' }, [{ tags: { handler_name: 'DJI.AVC' } }]), { make: 'DJI', model: null });
+  assert.deepEqual(cameraOfStreams({}, [{ codec_type: 'data', codec_tag_string: 'djmd' }]), { make: 'DJI', model: null });
+  assert.equal(cameraOfStreams({ encoder: 'Lavf62.12.101' }, [{ tags: { handler_name: 'VideoHandler' } }]), null);
+  assert.equal(metaOfTags({ encoder: 'Lavf62', creation_time: '2025-01-01T00:00:00Z' }).taken, null, 'an editor\'s creation time is not when it was taken');
+  assert.equal(metaOfTags({ make: 'Sony', encoder: 'DJI x' }).camera.make, 'Sony', 'a make tag wins');
+
+  await d.ingest.stop();
+  const file = path.join(dir, 'Footage', 'DJI_0001.MP4');
+  await ff('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=30:duration=1', '-c:v', 'libx264', '-preset', 'ultrafast',
+    '-pix_fmt', 'yuv420p', '-metadata', 'creation_time=2025-03-04T05:06:07Z', '-metadata:s:v:0', 'handler_name=DJI.AVC', '-f', 'mp4', file]);
+  setMp4Encoder(file, 'DJI OsmoPocket3');
+  const tags = (await ff('ffprobe', ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', file])).stdout;
+  assert.match(tags, /DJI OsmoPocket3/, 'the file reads back with the encoder tag');
+  const id = (await contentId(file)).id;
+  d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'views', { id, path: fs.realpathSync(file), type: 'video', probe: { width: 320, height: 180 } });
+  // Read before by the first reader, which found no camera in it: it is read again at start.
+  d.store.observe(d.store.startRun(extractorActor('meta', 'ffprobe format tags', 'test'), 'views', { asset: id }), [{ name: 'meta.camera', value: { make: null, model: null, software: null } }]);
+  d.ingest.start();
+  await d.ingest.idle();
+  const [cam] = d.store.listObservations({ project: 'views', asset: id, name: 'meta.camera', full: true });
+  assert.deepEqual([cam?.value.make, cam?.value.model], ['DJI', 'Osmo Pocket 3']);
+  const metaJobs = d.store.listJobs({ project: 'views' }).filter((j) => j.kind === 'meta');
+  await d.ingest.stop();
+  d.ingest.start();
+  await d.ingest.idle();
+  assert.equal(d.store.listJobs({ project: 'views' }).filter((j) => j.kind === 'meta').length, metaJobs.length, 'a file read by this reader is not read again');
+  const [taken] = d.store.listObservations({ project: 'views', asset: id, name: 'meta.taken', full: true });
+  assert.equal(taken?.value.day, '2025-03-04');
+  const devices = (await media('&sources=files')).json.facets.device.map((x) => x.value);
+  assert.ok(devices.includes('DJI Osmo Pocket 3'), devices.join(', '));
 });

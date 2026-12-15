@@ -10,6 +10,9 @@
 //                                  used in the film, sequence, observation types; each also a filter
 //   /api/board/asset/<id>/record   one asset whole: its details, observations, claims, the owner's
 //                                  words, steps, links, posts, timeline uses and jobs
+//   /api/board/search?project&q    moments matching words: speech lines, sound events, Vision labels,
+//                                  moments, the owner's words, claims and notes, per asset, ranked
+//                                  (see moment-search.mjs)
 //
 // The Claude Code connector answers /api/board/claude-code and /api/board/claude-code/sessions
 // (claude-code/connector.mjs).
@@ -17,6 +20,7 @@
 // These are the owner's views, so they show class N and P too: a file's place and paths, and names.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { lastRuns, usesOf } from './fcp/connector.mjs';
+import { createMomentSearch } from './moment-search.mjs';
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -59,6 +63,7 @@ const cellOf = (p) => (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? `
 
 export function createOwnerViews({ store, card = (a) => a }) {
   const db = store.db;
+  const search = createMomentSearch({ store, card });
 
   // Every media item of a project with what the facets need, from a few queries.
   function mediaRows(project, sources) {
@@ -185,6 +190,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
       }
       if (p === '/api/board/lanes') return { lanes: store.activity.profiles() };
       if (p === '/api/board/media') return media(q);
+      if (p === '/api/board/search') return search(q);
       m = /^\/api\/board\/asset\/(a[0-9a-f]{16})\/record$/.exec(p);
       if (m) return record(m[1], q);
       m = /^\/api\/board\/lanes\/([^/]+)$/.exec(p);
