@@ -277,8 +277,8 @@ test('the activity log keeps the picture\'s size and hash, never its bytes', asy
   assert.match(args.image.data.sha256, /^[0-9a-f]{64}$/);
   const all = d.store.db.prepare('SELECT group_concat(args) AS t FROM calls').get().t;
   assert.ok(!all.includes(b64.slice(1000, 1100)), 'no image bytes in the log');
-  assert.equal(lineFor('frame_lookup', args), `Looked up a picture in ${P}`);
-  assert.equal(lineFor('frame_lookup', { project: P, image: { asset: ids['seahorse.mp4'], t: 1 }, film: film() }), `Looked up a frame of a clip in the film in ${P}`);
+  assert.equal(lineFor('frame_lookup', args), 'Looked up a picture');
+  assert.equal(lineFor('frame_lookup', { project: P, image: { asset: ids['seahorse.mp4'], t: 1 }, film: film() }), 'Looked up a frame of a clip in the film');
 });
 
 test('the owner looks up a picture from the board: its bytes or JSON, with cards; never without the session, never an agent', async () => {

@@ -237,7 +237,7 @@ test('turned on, each tool call is one row in an external lane, redacted, with i
   const lane = 'claude-code:1a2b3c4d';
   assert.ok(rows.every((r) => r.lane === lane && r.via === 'claude-code' && r.project === 'film' && r.class === 'P'));
   assert.deepEqual(rows.map((r) => r.result.line), [
-    'Read a .md file', 'Ran "ANTHROPIC_API_KEY=[secret] cat <path> | wc -l"', 'Edited a .md file', 'Ran "npm test" (exit 1)', 'Wrote a .md file (declined)', 'Proposed 1 claim in film',
+    'Read a .md file', 'Ran "ANTHROPIC_API_KEY=[secret] cat <path> | wc -l"', 'Edited a .md file', 'Ran "npm test" (exit 1)', 'Wrote a .md file (declined)', 'Proposed a finding',
   ]);
   assert.deepEqual(rows.map((r) => r.status), [200, 200, 200, 500, 403, 200]);
   assert.deepEqual(rows[3].refusal, { kind: 'error', exit: 1 });
@@ -263,7 +263,7 @@ test('turned on, each tool call is one row in an external lane, redacted, with i
   // The lane is in the owner's activity views like any lane.
   const now = await boardGet(d, '/api/board/activity/now');
   const me = now.json.lanes.find((l) => l.lane === lane);
-  assert.deepEqual([me.last_call.tool, me.last_call.line, me.model, me.client.name], ['mcp__cut0__propose', 'Proposed 1 claim in film', 'model-test-1', 'claude-code']);
+  assert.deepEqual([me.last_call.tool, me.last_call.line, me.model, me.client.name], ['mcp__cut0__propose', 'Proposed a finding', 'model-test-1', 'claude-code']);
   // What it is doing while it does it: the call still waiting for its result.
   assert.deepEqual([me.state, me.active, me.team, me.agent], ['running', true, S1, null]);
   assert.deepEqual(me.running.map((x) => [x.tool, x.line, x.project]), [['Grep', 'Searched file contents for "held frame"', 'film']]);

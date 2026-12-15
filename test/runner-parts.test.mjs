@@ -66,33 +66,34 @@ test('the last message is read by fixed rules: the reply line, its reason, a cli
 
 test('run steps have plain lines from their arguments alone', () => {
   const cases = [
-    [['run_start', { mode: 'agent', project: 'demo', range: `cut0://range/${A}/48000/48000-3` }], `Started an Agent run in demo on the range ${A} 1-3 s`],
-    [['run_start', { mode: 'ask', project: 'demo', range: `cut0://asset/${A}` }], `Started an Ask run in demo on the asset ${A}`],
-    [['run_ready', { phase: 'make', tools: ['find', 'read'], connected: true }], 'Connected to cut0 with 2 tools to make the change'],
+    [['run_start', { mode: 'agent', project: 'demo', range: `cut0://range/${A}/48000/48000-3` }], 'Started an Agent run on a stretch of a clip'],
+    [['run_start', { mode: 'ask', project: 'demo', range: `cut0://asset/${A}` }], 'Started an Ask run on a clip'],
+    [['run_ready', { phase: 'make', tools: ['find', 'read'], connected: true }], 'Connected to cut0 to make the change'],
     [['run_ready', { connected: false }], 'Could not connect to cut0'],
     [['run_ready', {}], 'Started the agent'],
-    [['run_intent', { intent: 'I will look at the brief.' }], 'Stated its intent (6 words)'],
-    [['run_plan', { plan: ['a', 'b'] }], 'Planned the change in 2 lines, for the owner to agree to'],
+    [['run_intent', { intent: 'I will look at the brief.' }], 'Stated its intent'],
+    [['run_plan', { plan: ['a', 'b'] }], 'Planned the change, for the owner to agree to'],
     [['run_go', { changed: false }], 'The owner agreed to the plan'],
     [['run_go', { changed: true }], 'The owner changed the plan and started the change'],
-    [['run_answer', { mode: 'ask', answer: 'It is quiet.', clip: `cut0://range/${A}/0-2` }], `Answered in 3 words with a clip of the range ${A} 0-2 s`],
-    [['run_answer', { mode: 'agent', answer: 'Slip on clip 3.' }], 'Reported the change in 4 words'],
-    [['run_pick', { version: 'x6', label: 'J-cut' }], 'The owner picked x6 ("J-cut")'],
-    [['run_pick', { version: 'x6', label: 'J-cut', guide: 'g4' }], 'The owner picked x6 ("J-cut"); how to make it in Final Cut Pro: guide g4'],
-    [['run_pick', { version: 'x6', label: 'J-cut', guides_not_made: 1 }], 'The owner picked x6 ("J-cut"); cut0 could not make its Final Cut Pro guide'],
-    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5 }], 'Finished with a new version x5 after 5 steps'],
-    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5, guide: 'g2' }], 'Finished with a new version x5 after 5 steps; how to make it in Final Cut Pro: guide g2'],
-    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5, guides_not_made: 1 }], 'Finished with a new version x5 after 5 steps; cut0 could not make its Final Cut Pro guide'],
-    [['run_end', { mode: 'agent', status: 'choose', options: [{ version: 'x5' }, { version: 'x6' }], steps: 2 }], 'Finished with two versions to choose from: x5 and x6 after 2 steps'],
-    [['run_end', { mode: 'agent', phase: 'plan', status: 'incomplete', steps: 0 }], 'Finished without a plan after 0 steps'],
-    [['run_end', { mode: 'agent', status: 'declined', steps: 1 }], 'Declined by the owner: the plan did not run after 1 step'],
-    [['run_end', { mode: 'ask', status: 'timeout', limit_s: 300, steps: 2 }], 'Stopped at the time limit of 300 s after 2 steps'],
-    [['run_end', { mode: 'ask', status: 'failed', reason: 'exit', exit: 3, steps: 0 }], 'Failed: the agent exited with code 3 after 0 steps'],
+    [['run_answer', { mode: 'ask', answer: 'It is quiet.', clip: `cut0://range/${A}/0-2` }], 'Answered with a stretch of a clip'],
+    [['run_answer', { mode: 'agent', answer: 'Slip on clip 3.' }], 'Reported the change'],
+    [['run_pick', { version: 'x6', label: 'J-cut' }], 'The owner picked a version ("J-cut")'],
+    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5 }], 'Finished with a new version'],
+    [['run_end', { mode: 'agent', status: 'choose', options: [{ version: 'x5' }, { version: 'x6' }], steps: 2 }], 'Finished with two versions to choose from'],
+    [['run_end', { mode: 'agent', phase: 'plan', status: 'incomplete', steps: 0 }], 'Finished without a plan'],
+    [['run_end', { mode: 'agent', status: 'declined', steps: 1 }], 'Declined by the owner: the plan did not run'],
+    [['run_end', { mode: 'ask', status: 'timeout', limit_s: 300, steps: 2 }], 'Stopped at the time limit'],
+    [['run_end', { mode: 'ask', status: 'failed', reason: 'exit', exit: 3, steps: 0 }], 'Failed: the agent exited with code 3'],
+    [['run_pick', { version: 'x6', label: 'J-cut', guide: 'g4' }], 'The owner picked a version ("J-cut"); with a guide to make it in Final Cut Pro'],
+    [['run_pick', { version: 'x6', label: 'J-cut', guides_not_made: 1 }], 'The owner picked a version ("J-cut"); cut0 could not make its Final Cut Pro guide'],
+    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5, guide: 'g2' }], 'Finished with a new version; with a guide to make it in Final Cut Pro'],
+    [['run_end', { mode: 'agent', status: 'done', version: 'x5', steps: 5, guides_not_made: 1 }], 'Finished with a new version; cut0 could not make its Final Cut Pro guide'],
+    [['run_capped', { kept: 500 }], 'Kept the first steps of this phase; the rest are only counted'],
     [['run_end', { mode: 'ask', status: 'failed', reason: 'something new' }], 'Failed: the agent reported an error'],
     [['run_end', { status: 'odd' }], 'Ended'],
   ];
   for (const [[tool, args], want] of cases) assert.equal(lineFor(tool, args), want, `${tool} ${JSON.stringify(args)}`);
-  // A line never quotes the agent's own words, only counts them.
+  // A line never quotes the agent's own words, nor counts them.
   assert.ok(!lineFor('run_intent', { intent: 'secret plan words' }).includes('secret'));
 });
 
@@ -120,5 +121,5 @@ test('run.provider is an owner setting of two values', () => {
   assert.throws(() => validateSetting({ name: 'run.provider', value: 'fireworks' }), /run.provider is "anthropic" or "any"/);
   assert.throws(() => validateSetting({ name: 'run.provider', value: true }), /run.provider is/);
   assert.deepEqual(validateSetting({ name: 'share.speech', value: false }), { name: 'share.speech', value: false });
-  assert.equal(lineFor('run_end', { mode: 'ask', status: 'failed', reason: 'provider', steps: 0 }), 'Failed: the agent would not use Anthropic, and run.provider is anthropic after 0 steps');
+  assert.equal(lineFor('run_end', { mode: 'ask', status: 'failed', reason: 'provider', steps: 0 }), 'Failed: the agent would not use Anthropic, and run.provider is anthropic');
 });

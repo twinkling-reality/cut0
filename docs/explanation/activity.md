@@ -99,7 +99,9 @@ kept stays.
 
 Each step has a plain line made by a fixed template from the tool and its arguments
 (`src/activity-lines.mjs`), never by a model. The same templates serve door calls, Claude Code
-sessions and Ask and Agent runs, so one call reads the same wherever it came from.
+sessions and Ask and Agent runs, so one call reads the same wherever it came from. A line is written
+for the owner: it counts nothing, names no project and no id, and calls what cut0 keeps by the
+owner's words (Proposed a finding, Read a version, Read a stretch of a clip).
 
 ## Redaction
 

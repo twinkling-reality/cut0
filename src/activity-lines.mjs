@@ -2,17 +2,18 @@
 // the tool's name and arguments by a fixed template, never by a model. The same templates serve
 // calls through cut0's door, a run of an agent cut0 starts, and Claude Code sessions the owner
 // turns on. Anything quoted from the arguments has its secrets, paths and media file names taken
-// out first (redact.mjs), so a line is safe to show whatever the arguments were.
+// out first (redact.mjs), so a line is safe to show whatever the arguments were. A line is for the
+// owner: it counts nothing, names no project and no id, and uses the owner's words for what cut0
+// keeps (a finding, a question, a version, a scene), never cut0's own (claim, decision, branch, part).
 //
 //   lineFor('Bash', { command: 'npm test' })                      Ran "npm test"
-//   lineFor('mcp__cut0__propose', { project: 'demo', claims })    Proposed 3 claims in demo
+//   lineFor('mcp__cut0__propose', { project: 'demo', claims })    Proposed findings
 //   lineFor('Read', { file_path }, { status: 500 })               Read a .mjs file (failed)
 import path from 'node:path';
 import { redactText } from './redact.mjs';
 
 const LINE_MAX = 200;
 const QUOTE_MAX = 80;
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const count = (v) => (Array.isArray(v) ? v.length : 0);
 const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
 
@@ -32,24 +33,28 @@ function fileWord(p, noun = 'file') {
   const ext = p && typeof p === 'object' ? p.ext : typeof p === 'string' ? path.extname(p).toLowerCase() : '';
   return /^\.[a-z0-9]{1,8}$/.test(ext ?? '') ? `a ${ext} ${noun}` : `a ${noun}`;
 }
-function gridWords(a) {
-  if (!count(a.cells)) return '';
-  const cell = (c, i) => word(a.labels?.[i]) || (c && typeof c === 'object' && (word(c.branch) || (word(c.decision) && `${word(c.decision)} option ${word(c.option, 4)}`) || word(c.export))) || 'a range';
-  return ` of ${plural(count(a.cells), 'option')} played together (${andList(a.cells.map(cell))})`;
-}
+// What cut0 keeps, in the owner's words: one of a kind, and several.
+const THING = {
+  claim: ['a finding', 'findings'], decision: ['a question', 'questions'], branch: ['a version', 'versions'],
+  precedent: ['one of the owner\'s rulings', 'the owner\'s rulings'], concept: ['a concept', 'concepts'], link: ['a link', 'links'],
+  step: ['a step', 'steps'], guide: ['a guide', 'guides'], action: ['an action', 'actions'], post: ['a post', 'posts'],
+  observation: ['an observation', 'observations'], asset: ['a clip', 'clips'], range: ['a stretch of a clip', 'stretches of clips'],
+  project: ['the project', 'projects'], story: ['the story', 'stories'], precedents: ['the owner\'s rulings for a scene', 'the owner\'s rulings'],
+  levels: ['the owner\'s identities and outlets', 'identities and outlets'], identity: ['an identity', 'identities'], bible: ['an identity\'s bible', 'bibles'],
+  role: ['a role', 'roles'], checks: ['the checks', 'checks'], md: ['a written view of the project', 'written views'],
+  comment: ['a comment', 'comments'], scene: ['a scene', 'scenes'], thread: ['a thread', 'threads'],
+  scene_change: ['a change to the scenes', 'changes to the scenes'],
+};
+const one = (type) => THING[type]?.[0];
+const some = (type, n) => (n === 1 ? THING[type][0] : THING[type][1]);
 function host(u) {
   if (typeof u !== 'string') return 'the web';
   try { return word(new URL(u).hostname, 80) || 'the web'; } catch { return 'the web'; }
 }
-// "cut0://claim/c12" as "the claim c12"; addresses with more parts as "a range" and the like.
+// "cut0://claim/c12" as "a finding": what the address holds, in the owner's words, never its id.
 function address(uri) {
-  const range = rangeWords(uri);
-  if (range) return range;
-  const m = typeof uri === 'string' ? /^cut0:\/\/([a-z_]+)(?:\/(.*))?$/.exec(uri) : null;
-  if (!m) return 'a cut0 address';
-  const [, type, rest = ''] = m;
-  const id = /^[a-z0-9_-]{1,40}$/i.test(rest) ? ` ${rest}` : '';
-  return `the ${type.replace(/_/g, ' ')}${id}`;
+  const m = typeof uri === 'string' ? /^cut0:\/\/([a-z_]+)(?:\/.*)?$/.exec(uri) : null;
+  return (m && one(m[1])) ?? 'something in the project memory';
 }
 
 // Tool names as Claude Code gives them: built-in ("Bash"), or from an MCP server ("mcp__cut0__find").
@@ -67,7 +72,7 @@ const BUILT_IN = {
   Read: (a) => `Read ${fileWord(a.file_path)}`,
   Write: (a) => `Wrote ${fileWord(a.file_path)}`,
   Edit: (a) => (a.replace_all ? `Replaced every match in ${fileWord(a.file_path)}` : `Edited ${fileWord(a.file_path)}`),
-  MultiEdit: (a) => `Made ${plural(count(a.edits), 'edit')} to ${fileWord(a.file_path)}`,
+  MultiEdit: (a) => `Edited ${fileWord(a.file_path)}`,
   NotebookEdit: (a) => ({ insert: 'Added a cell to', delete: 'Deleted a cell from' }[a.edit_mode] ?? 'Edited a cell in') + ` ${fileWord(a.notebook_path, 'notebook')}`,
   Glob: (a) => (quote(a.pattern) ? `Listed files matching ${quote(a.pattern)}` : 'Listed files'),
   Grep: (a) => (quote(a.pattern) ? `Searched file contents for ${quote(a.pattern)}` : 'Searched file contents'),
@@ -78,10 +83,10 @@ const BUILT_IN = {
   Agent: (a) => `Started a subagent${word(a.subagent_type) ? ` (${word(a.subagent_type)})` : ''}`,
   TaskOutput: () => 'Read the output of a background task',
   TaskStop: () => 'Stopped a background task',
-  TodoWrite: (a) => `Updated the to-do list (${plural(count(a.todos), 'item')})`,
+  TodoWrite: () => 'Updated the to-do list',
   Skill: (a) => (word(a.skill ?? a.command ?? a.name) ? `Used the skill ${word(a.skill ?? a.command ?? a.name)}` : 'Used a skill'),
   ToolSearch: () => 'Looked up tools',
-  AskUserQuestion: (a) => (count(a.questions) > 1 ? `Asked the owner ${count(a.questions)} questions` : 'Asked the owner a question'),
+  AskUserQuestion: (a) => (count(a.questions) > 1 ? 'Asked the owner some questions' : 'Asked the owner a question'),
   ExitPlanMode: () => 'Presented a plan',
   EnterPlanMode: () => 'Started planning',
   SendMessage: () => 'Sent a message to another agent',
@@ -90,57 +95,40 @@ const BUILT_IN = {
 };
 
 // cut0's own tools, through the door (the same names over MCP, the API and the CLI).
-const RECORD_LISTS = ['claims', 'decisions', 'branches', 'concepts', 'links', 'steps', 'guides', 'actions'];
-const ONE = { claims: 'claim', decisions: 'decision', branches: 'branch', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action' };
-const MANY = { branches: 'branches' };
-const inProject = (a) => (word(a.project) ? ` in ${word(a.project)}` : '');
+const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread' };
+const POSTED = { decision: 'a question', preview: 'a preview', comparison: 'a comparison', measurement: 'a measurement', recipe: 'a recipe', critique: 'a critique', design: 'a design', document: 'a document' };
 const CUT0 = {
   find: (a) => {
     const said = quote(a.text) ?? quote(Array.isArray(a.phrasings) ? a.phrasings[0] : null);
-    const more = count(a.phrasings) > 1 ? ` and ${plural(count(a.phrasings) - 1, 'more phrasing')}` : '';
-    return said ? `Searched the project memory for ${said}${more}` : `Listed ${word(a.type) ? `${word(a.type)} records` : 'records'}${inProject(a)}`;
+    const more = count(a.phrasings) > 1 ? ' and other phrasings' : '';
+    return said ? `Searched the project memory for ${said}${more}` : `Listed ${THING[a.type]?.[1] ?? 'what the project memory holds'}`;
   },
   read: (a) => `Read ${address(a.uri)}`,
-  brief: (a) => `Read the brief${word(a.scene) ? ` for ${word(a.scene)}` : ''}${inProject(a)}`,
-  propose: (a) => {
-    const parts = RECORD_LISTS.filter((k) => count(a[k])).map((k) => plural(count(a[k]), ONE[k], MANY[k]));
-    const list = andList(parts) ?? 'nothing';
-    return `Proposed ${list}${inProject(a)}`;
-  },
-  board_post: (a) => `Posted ${word(a.kind) ? `a ${word(a.kind)}` : 'a note'} to the board${inProject(a)}`,
+  brief: (a) => (word(a.scene) ? 'Read the brief for a scene' : 'Read the brief'),
+  propose: (a) => `Proposed ${andList(Object.keys(PROPOSED).filter((k) => count(a[k])).map((k) => some(PROPOSED[k], count(a[k])))) ?? 'nothing'}`,
+  board_post: (a) => `Posted ${POSTED[a.kind] ?? 'a note'} to the board`,
   board_inbox: () => 'Read its inbox',
   lane_checkpoint: () => 'Saved a checkpoint',
-  lane_resume: () => 'Picked up its lane',
-  ingest: (a) => `Ingested a folder${inProject(a)}`,
-  export_fcpxml: (a) => `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}${count(a.ranges) ? ` (${plural(count(a.ranges), 'range')})` : ''}${inProject(a)}`,
+  lane_resume: () => 'Picked up where it left off',
+  ingest: () => 'Ingested a folder',
+  export_fcpxml: (a) => `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}`,
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
-    : `Made a preview${{ range: ' of a range', change: ' of a change', pair: ' of two ranges side by side', grid: gridWords(a) }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}${inProject(a)}`),
-  frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}${inProject(a)}`,
+    : `Made a preview${{ range: ' of a clip', change: ' of a change', pair: ' of two clips side by side', grid: ' of options played together' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}`),
+  frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}`,
   relay: () => 'Relayed the owner\'s words',
-  token_mint: (a) => `Minted a token${word(a.lane) ? ` for ${word(a.lane)}` : ''}`,
-  token_revoke: (a) => `Revoked ${word(a.lane) ? `the tokens of ${word(a.lane)}` : 'a token'}`,
-  import_board: (a) => `Imported an earlier board${inProject(a)}`,
-  import_fcp: (a) => `Read a Final Cut library${inProject(a)}`,
-  import_fcp_watch: (a) => (a.on === false ? `Stopped watching a Final Cut library${inProject(a)}` : `Watched a Final Cut library${inProject(a)}`),
+  token_mint: () => 'Minted a token for an agent',
+  token_revoke: () => 'Revoked an agent\'s tokens',
+  import_board: () => 'Imported an earlier board',
+  import_fcp: () => 'Read a Final Cut library',
+  import_fcp_watch: (a) => (a.on === false ? 'Stopped watching a Final Cut library' : 'Watched a Final Cut library'),
   backup: () => 'Backed up the database',
 };
 
 // The steps of a run cut0 starts (runner.mjs) that are not tool calls: its start, what the agent
-// was given, the agent's stated intent and answer (counted, never quoted), and its end.
+// was given, that the agent stated its intent and answered (never what it said), and its end.
 const MODE = { ask: 'Ask', agent: 'Agent' };
-const seconds = (t) => {
-  const [n, d] = String(t).replace(/s$/, '').split('/').map(Number);
-  const v = d ? n / d : n;
-  return Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : '?';
-};
-// "the range a0123456789abcdef 1-3 s" from a range address.
-export function rangeWords(uri) {
-  const m = typeof uri === 'string' ? /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(uri) : null;
-  if (m) return `the range ${m[1]} ${seconds(m[2])}-${seconds(m[3])} s`;
-  const a = typeof uri === 'string' ? /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(uri) : null;
-  return a ? `the asset ${a[1]}` : null;
-}
-const wordsIn = (t) => (typeof t === 'string' ? t.trim().split(/\s+/).filter(Boolean).length : 0);
+// "a stretch of a clip" from a range address, "a clip" from an asset's.
+const clipWords = (uri) => (typeof uri !== 'string' ? null : uri.startsWith('cut0://range/') ? one('range') : uri.startsWith('cut0://asset/') ? one('asset') : null);
 const FAILED = {
   spawn: () => 'the agent program could not start',
   tools: () => 'the agent offered tools other than cut0\'s',
@@ -154,10 +142,12 @@ const FAILED = {
   error_max_budget_usd: () => 'it reached its budget',
   error_during_execution: () => 'an error during the run',
 };
+// A count, only in cut0's own sentence on a run it ended incomplete: what the owner acts on.
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // A version's guide, or that cut0 could not make it.
-const guideWords = (a) => (word(a.guide) ? `; how to make it in Final Cut Pro: guide ${word(a.guide)}` : a.guides_not_made ? '; cut0 could not make its Final Cut Pro guide' : '');
+const guideWords = (a) => (word(a.guide) ? '; with a guide to make it in Final Cut Pro' : a.guides_not_made ? '; cut0 could not make its Final Cut Pro guide' : '');
 const END = {
-  done: (a) => (a.mode === 'agent' ? `Finished with a new version${word(a.version) ? ` ${word(a.version)}` : ''}` : 'Finished with an answer'),
+  done: (a) => (a.mode === 'agent' ? 'Finished with a new version' : 'Finished with an answer'),
   incomplete: (a) => {
     if (a.reason === 'versions' && Number.isInteger(a.written) && Number.isInteger(a.allowed)) {
       return `Finished incomplete: ${plural(a.written, 'version')} written of the ${a.allowed} the plan allowed; ${Number.isInteger(a.refused) ? a.refused : 'one'} more refused. To have more, start the run again and set more versions at go.`;
@@ -168,13 +158,10 @@ const END = {
     }
     return a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version';
   },
-  choose: (a) => {
-    const v = Array.isArray(a.options) ? a.options.map((o) => word(o?.version)).filter(Boolean) : [];
-    return `Finished with two versions to choose from${v.length === 2 ? `: ${v[0]} and ${v[1]}` : ''}`;
-  },
+  choose: () => 'Finished with two versions to choose from',
   declined: () => 'Declined by the owner: the plan did not run',
   stopped: () => 'Stopped by the owner',
-  timeout: (a) => `Stopped at the time limit${Number.isInteger(a.limit_s) ? ` of ${a.limit_s} s` : ''}`,
+  timeout: () => 'Stopped at the time limit',
   interrupted: () => 'Interrupted: the daemon stopped during the run',
   failed: (a) => `Failed: ${Object.hasOwn(FAILED, a.reason) ? FAILED[a.reason](a) : 'the agent reported an error'}`,
 };
@@ -197,25 +184,19 @@ export function servedWords(provider, models = [], model = null) {
   return `${to}${word(model) ? `, model ${word(model)}` : ''}`;
 }
 const RUN = {
-  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${inProject(a)}${rangeWords(a.range) ? ` on ${rangeWords(a.range)}` : ''}${a.provider?.route === 'fireworks' ? ' through Fireworks' : ''}`,
+  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${clipWords(a.range) ? ` on ${clipWords(a.range)}` : ''}${a.provider?.route === 'fireworks' ? ' through Fireworks' : ''}`,
   run_ready: (a) => {
     if (a.connected === false) return 'Could not connect to cut0';
     const to = a.phase === 'plan' ? ' to plan the change' : a.phase === 'make' ? ' to make the change' : '';
-    if (count(a.tools)) return `Connected to cut0 with ${plural(count(a.tools), 'tool')}${to}`;
-    return a.connected === true ? `Connected to cut0${to}` : 'Started the agent';
+    return a.connected === true || count(a.tools) ? `Connected to cut0${to}` : 'Started the agent';
   },
-  run_plan: (a) => `Planned the change in ${plural(count(a.plan), 'line')}, for the owner to agree to`,
+  run_plan: () => 'Planned the change, for the owner to agree to',
   run_go: (a) => (a.changed === true ? 'The owner changed the plan and started the change' : 'The owner agreed to the plan'),
-  run_pick: (a) => `The owner picked ${word(a.version) || 'a version'}${a.label ? ` (${quote(a.label)})` : ''}${guideWords(a)}`,
-  run_intent: (a) => `Stated its intent${wordsIn(a.intent) ? ` (${plural(wordsIn(a.intent), 'word')})` : ''}`,
-  run_capped: (a) => `Kept the first ${plural(Number.isInteger(a.kept) ? a.kept : 0, 'step')} of this phase; the rest are only counted`,
-  run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'} in ${plural(wordsIn(a.answer), 'word')}${rangeWords(a.clip) ? ` with a clip of ${rangeWords(a.clip)}` : ''}`,
-  run_end: (a) => {
-    const head = (END[a.status] ?? (() => 'Ended'))(a);
-    if (a.status === 'incomplete' && ['versions', 'standing-noes'].includes(a.reason) && head.endsWith('.')) return head;
-    const steps = !Number.isInteger(a.steps) ? '' : head.endsWith('.') ? ` Ended after ${plural(a.steps, 'step')}.` : ` after ${plural(a.steps, 'step')}`;
-    return `${head}${steps}${a.status === 'done' ? guideWords(a) : ''}`;
-  },
+  run_pick: (a) => `The owner picked a version${a.label ? ` (${quote(a.label)})` : ''}${guideWords(a)}`,
+  run_intent: () => 'Stated its intent',
+  run_capped: () => 'Kept the first steps of this phase; the rest are only counted',
+  run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'}${clipWords(a.clip) ? ` with ${clipWords(a.clip)}` : ''}`,
+  run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${a.status === 'done' ? guideWords(a) : ''}`,
 };
 
 // How the call ended, as a few words after the line. outcome: { status, kind, exit } as the

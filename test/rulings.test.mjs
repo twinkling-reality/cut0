@@ -334,7 +334,7 @@ test('the measured loop: a run exports the versions its agreed plan says and no 
   assert.equal(exportCalls.filter((x) => x.door.args.dry_run !== true).length, 26, 'the 26 exports of the measured run were tried');
   assert.equal(exportCalls.length, 29);
   assert.match(exportCalls[4].door.refusal?.problems?.[0]?.fix ?? JSON.stringify(exportCalls[4].door), /has made 2 of the 2 versions the plan the owner agreed to allows/);
-  assert.equal(exportCalls[0].line, 'Checked, without writing it, a timeline version named "probe" (3 ranges) in loop');
+  assert.equal(exportCalls[0].line, 'Checked, without writing it, a timeline version named "probe"');
   assert.equal(v.status, 'choose', JSON.stringify(v.steps.at(-1).args));
   assert.deepEqual(v.reply.options.map((o) => o.label), ['J-cut', 'hard cut']);
   assert.ok(witness('loop').prompt.endsWith('Versions this run may export: 2.'));

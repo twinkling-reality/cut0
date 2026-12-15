@@ -220,10 +220,10 @@ counts them (the end's `phase_steps`), drops the words before them, and one line
 
 A run that ends with a new version also gets a guide: the steps to make that version by hand in
 Final Cut Pro, from the newest version before the run (or from an empty project), in its commands
-and inspector controls with their guide pages. The end's line names it, as in "Finished with a new
-version x5 after 7 steps; how to make it in Final Cut Pro: guide g3", and its arguments carry it
-as `guide`. A run that ends with versions to choose from gets the guide of the version the owner
-picks, from the same base, and the pick's line names it the same way. The steps are worked out on
+and inspector controls with their guide pages. The end's line says so, as in "Finished with a new
+version; with a guide to make it in Final Cut Pro", and its arguments carry the guide's id as
+`guide`. A run that ends with versions to choose from gets the guide of the version the owner
+picks, from the same base, and the pick's line says so the same way. The steps are worked out on
 a thread of their own, so the daemon goes on answering meanwhile; the run keeps its place until its
 guide is made, and a new run asked for meanwhile is refused with how long that takes at most. There
 are at most 2 such threads at once, each with at most 256 MB of heap, and at most 16 more guides
