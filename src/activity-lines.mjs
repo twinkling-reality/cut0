@@ -101,7 +101,7 @@ const CUT0 = {
     return said ? `Searched the project memory for ${said}${more}` : `Listed ${word(a.type) ? `${word(a.type)} records` : 'records'}${inProject(a)}`;
   },
   read: (a) => `Read ${address(a.uri)}`,
-  brief: (a) => `Read the brief${word(a.part) ? ` for ${word(a.part)}` : ''}${inProject(a)}`,
+  brief: (a) => `Read the brief${word(a.scene) ? ` for ${word(a.scene)}` : ''}${inProject(a)}`,
   propose: (a) => {
     const parts = RECORD_LISTS.filter((k) => count(a[k])).map((k) => plural(count(a[k]), ONE[k], MANY[k]));
     const list = andList(parts) ?? 'nothing';

@@ -15,7 +15,8 @@
 import { Refusal, isStr } from './refusal.mjs';
 import { seconds } from './time.mjs';
 import { overlaps } from './holds.mjs';
-import { terms, partKey, WHOLE_FILM } from './graph.mjs';
+import { terms } from './graph.mjs';
+import { FILM } from './scenes.mjs';
 import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 
 export const CHECK_VIEWS = `
@@ -177,7 +178,7 @@ export function createChecks({ store }) {
   };
   const latest = (project, asset, name) => store.listObservations({ project, asset, name, full: true })[0] ?? null;
 
-  // The ranges of what a proposal wrote: claims about a range, versions of a part, and the media
+  // The ranges of what a proposal wrote: claims about a range, versions of a scene, and the media
   // ranges of a decision's options.
   function rangesOf(claimIds = [], records = {}) {
     const out = [];
@@ -289,11 +290,13 @@ export function createChecks({ store }) {
 // answer follows when it takes the option the lane recommended or says yes,
 // and a ruling on a decision when it picks the recommended option. The credit goes to the
 // precedents the record names (t12 in its text), or else to those carried that share a topic or
-// the part with the call or the record. The owner's precedents that replace one override it too.
+// the scene with the call or the record. The owner's precedents that replace one override it too.
 export function countersOf(db, project) {
   const out = new Map();
-  const rows = db.prepare('SELECT id, topics, part FROM precedents WHERE project = ?').all(project);
-  const mine = new Map(rows.map((r) => [r.id, { topics: JSON.parse(r.topics ?? '[]'), part: r.part }]));
+  const rows = db.prepare('SELECT id, topics, scene FROM precedents WHERE project = ?').all(project);
+  const mine = new Map(rows.map((r) => [r.id, { topics: JSON.parse(r.topics ?? '[]'), scene: r.scene }]));
+  const sceneOfRecord = db.prepare('SELECT scene FROM decisions WHERE id = ? UNION ALL SELECT scene FROM branches WHERE id = ? UNION ALL SELECT scene FROM precedents WHERE id = ?');
+  const sceneNamed = db.prepare("SELECT id FROM scenes WHERE project = ? AND (id = ? OR key = ?) AND status = 'live'");
   for (const id of mine.keys()) out.set(id, { pushed: 0, followed: 0, edited: 0, overridden: 0 });
   for (const r of db.prepare("SELECT record, count(DISTINCT call) AS n FROM call_records WHERE change = 'pushed' GROUP BY record").all()) {
     if (mine.has(r.record)) out.get(r.record).pushed = r.n;
@@ -312,11 +315,12 @@ export function countersOf(db, project) {
       let args = {};
       try { args = JSON.parse(c.args) ?? {}; } catch { args = {}; }
       const topics = new Set([...(Array.isArray(args.topics) ? args.topics : []), ...(Array.isArray(p.topics) ? p.topics : [])]);
-      const parts = new Set([p.part, typeof args.part === 'string' ? partKey(args.part) : null].filter(Boolean));
+      const said = typeof args.scene === 'string' ? sceneNamed.get(project, args.scene, args.scene)?.id : null;
+      const scenes = new Set([sceneOfRecord.get(record, record, record)?.scene, said].filter((x) => x && x !== FILM));
       for (const { record: id } of pushedIn.all(c.id)) {
         const t = mine.get(id);
         if (!t) continue;
-        if (named.size ? named.has(id) : t.topics.some((x) => topics.has(x)) || (t.part && parts.has(t.part))) got.add(id);
+        if (named.size ? named.has(id) : t.topics.some((x) => topics.has(x)) || (t.scene && scenes.has(t.scene))) got.add(id);
       }
     }
     for (const id of got) out.get(id)[how]++;
@@ -385,7 +389,7 @@ export function suggestionsOf(db, project) {
     for (const topic of p.topics ?? []) {
       const k = `${p.kind}\u0000${topic}`;
       if (!groups.has(k)) groups.set(k, { kind: p.kind, topic, list: [] });
-      groups.get(k).list.push({ id: r.id, text: p.text ?? null, part: p.part ?? null, decision: p.decision ?? null, kind_of: p.kind_of ?? null, pick: p.pick ?? null });
+      groups.get(k).list.push({ id: r.id, text: p.text ?? null, scene: r.scene ?? null, decision: p.decision ?? null, kind_of: p.kind_of ?? null, pick: p.pick ?? null });
     }
   }
   const out = [];
@@ -395,7 +399,7 @@ export function suggestionsOf(db, project) {
     const check = measurableIn(g.list.map((x) => x.text ?? ''));
     out.push({
       key: `${g.kind}:${g.topic}`, kind: g.kind, topic: g.topic, count: ids.length, precedents: g.list,
-      parts: [...new Set(g.list.map((x) => x.part).filter(Boolean))],
+      scenes: [...new Set(g.list.map((x) => x.scene).filter(Boolean))],
       rule: { op: 'precedent', project, kind: 'rule', scope: 'rule', topics: [g.topic], cites: ids, text: null },
       ...(check ? { check: { op: 'check', project, ...check, precedent: ids[ids.length - 1], cites: ids } } : {}),
       line: `${ids.length} ${g.kind} precedents on ${g.topic} agree (${ids.join(', ')}): make them a rule${check ? ' or a check' : ''} in your words?`,
@@ -409,10 +413,10 @@ export function suggestionsOf(db, project) {
 const DECIDING = ['pick', 'rejection', 'rule', 'correction', 'reversal', 'delegation'];
 
 // The owner's decisions (their precedents) in time order. For each: the precedents there before it
-// that were relevant (a shared topic, the same part of the same work, the same decision, or one it
+// that were relevant (a shared topic, the same scene of the same work, the same decision, or one it
 // replaces), whether the search
 // agents use (precedent_search, bm25) put a relevant one in the top k when asked what was known
-// before the owner answered (the question, kind, context, part and topics, not the owner's words)
+// before the owner answered (the question, kind, context, scene and topics, not the owner's words)
 // (recall), and whether the decision kept to the best one found (agreement): it does not when it
 // replaces it, reverses, picks another option of the same decision, or picks what that one turned
 // down. kinds: the precedent kinds that count as decisions (notes, such as answers imported from an
@@ -423,6 +427,7 @@ export function replay(db, { project, k = 3, window = 10, kinds = DECIDING } = {
   const supersededAt = new Map();
   for (const r of all) for (const id of JSON.parse(r.data).supersedes ?? []) if (!supersededAt.has(id)) supersededAt.set(id, r.event);
   const decisionOfEvent = new Map();
+  const keyOf = db.prepare('SELECT key FROM scenes WHERE project = ? AND id = ?');
   const rows = [];
   for (const d of all) {
     const p = JSON.parse(d.data);
@@ -433,10 +438,11 @@ export function replay(db, { project, k = 3, window = 10, kinds = DECIDING } = {
     const replaces = new Set(p.supersedes ?? []);
     const relevant = new Set(before.filter((x) => {
       const q = JSON.parse(x.data);
-      const samePart = p.part && p.part !== WHOLE_FILM && q.part === p.part;
-      return replaces.has(x.id) || samePart || (p.decision && q.decision === p.decision) || (q.topics ?? []).some((t) => topics.has(t));
+      const sameScene = d.scene && d.scene !== FILM && x.scene === d.scene;
+      return replaces.has(x.id) || sameScene || (p.decision && q.decision === p.decision) || (q.topics ?? []).some((t) => topics.has(t));
     }).map((x) => x.id));
-    const words = [...new Set(terms([p.question, p.kind_of, p.context, p.part_label, ...(p.topics ?? [])].filter(Boolean).join(' ')))].slice(0, 32);
+    const sceneWords = d.scene && d.scene !== FILM ? keyOf.get(d.project, d.scene)?.key?.replace(/-/g, ' ') : null;
+    const words = [...new Set(terms([p.question, p.kind_of, p.context, sceneWords, ...(p.topics ?? [])].filter(Boolean).join(' ')))].slice(0, 32);
     let found = [];
     if (words.length && before.length) {
       const ok = new Set(before.map((x) => x.id));

@@ -29,8 +29,8 @@ const USAGE = `usage: cut0 <command> [options]
              --project <id> --retry-failed [all]   (queue failed jobs again: those whose cause is now handled, or all)
   status     [--project <id>]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
-             [--phrasing <text>]... [--part <part>] [--topics song,pace]
-  brief      --project <id> [--part <part>] [--topics song,pace]
+             [--phrasing <text>]... [--scene <scene>] [--topics song,pace]
+  brief      --project <id> [--scene <scene>] [--topics song,pace]
   read       <cut0:// address>
   md         --project <id> --out <dir>      (writes brief, precedents, decisions and glossary as read-only .md)
   propose    --project <id> --file <claims.json>       (a JSON list of claims)
@@ -92,6 +92,9 @@ async function call(a, method, route, body) {
 }
 
 const readFileJson = (f) => JSON.parse(fs.readFileSync(path.resolve(f), 'utf8'));
+// The scene a find or a brief is for. A --part left from before scenes is sent as it is, so the
+// daemon refuses it with the fix.
+const scenePart = (a) => ({ ...(typeof a.scene === 'string' ? { scene: a.scene } : {}), ...(a.part !== undefined ? { part: a.part } : {}) });
 
 // The project's Markdown views as files an agent can read with its own tools. Each file is read-only
 // (mode 444) and is replaced whole on every run: edits to it change nothing in cut0.
@@ -213,9 +216,9 @@ async function main(argv) {
     case 'status': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(a.project ? `cut0://project/${a.project}` : 'cut0://projects')}`);
     case 'find': return tool('find', {
       text: rest.join(' ') || undefined, project: a.project, type: a.type, ...(a.phrasing.length ? { phrasings: a.phrasing } : {}),
-      ...(typeof a.part === 'string' ? { part: a.part } : {}), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}),
+      ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}),
     });
-    case 'brief': return tool('brief', { project: a.project, ...(typeof a.part === 'string' ? { part: a.part } : {}), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}) });
+    case 'brief': return tool('brief', { project: a.project, ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}) });
     case 'md': return markdownFiles(a);
     case 'read': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(rest[0] ?? '')}`);
     case 'propose': return tool('propose', { project: a.project, claims: readFileJson(a.file) });

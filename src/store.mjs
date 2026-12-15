@@ -29,6 +29,7 @@ import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mj
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, levelStore } from './levels.mjs';
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
+import { SCENE_VIEWS, SCENE_TABLES, sceneStore } from './scenes.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
@@ -153,6 +154,7 @@ ${MOMENT_SEARCH}
 ${CHECK_VIEWS}
 ${LEVEL_VIEWS}
 ${ROLE_VIEWS}
+${SCENE_VIEWS}
 ${GRAPH_VIEWS}`;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -204,7 +206,7 @@ function migrateJobs(db) {
   }
 }
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 // The owner's level ops and the kind of event each writes.
@@ -284,7 +286,13 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
   syncTriggers(db);
-  db.exec(VIEWS);
+  // Views an older cut0 made with other columns are made again, and filled from the log below.
+  let stale = false;
+  try { db.exec(VIEWS); } catch {
+    for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
+    db.exec(VIEWS);
+    stale = true;
+  }
   db.exec(JOBS);
   db.exec('BEGIN');
   try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -1420,6 +1428,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   };
   store.activity = createActivity(db, store, { maxBytes: activityBytes, totalBytes: activityTotal });
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
+  Object.assign(store, sceneStore({ db }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
@@ -1430,7 +1439,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
     skills: () => store.skills(),
+    sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder,
   }));
+  if (stale) store.rebuild();
   return store;
 }
 

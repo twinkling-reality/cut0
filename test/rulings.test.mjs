@@ -83,7 +83,7 @@ after(async () => { await d?.stop(); });
 
 test('a no made measurable by a check refuses an export that breaks it, before anything is written, naming the ruling by id alone', async () => {
   await project('hold');
-  const no = await ruling('hold', { kind: 'rejection', class: 'P', part: 'Walk', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  const no = await ruling('hold', { kind: 'rejection', class: 'P', scene: 'Walk', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
   const q = await check('hold', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no, text: 'the 25p clip stays 2.5 s or longer' });
   const [x0, f0] = [exportsIn('hold'), filesIn('hold')];
   const refused = await exportOf('hold', [r('c30', 0, 4), r('c25', 0, 1.5), r('c2398', 0, 3)]);
@@ -117,7 +117,7 @@ test('a whole-film check made from a no refuses any shot that breaks it; a check
 
 test('a version the owner turned down is refused when an export makes it again, within half a frame; others pass', async () => {
   await project('versions');
-  const cut = (ranges, label) => ({ part: 'Walk', label, rationale: 'a version for the owner to compare', ranges });
+  const cut = (ranges, label) => ({ scene: 'Walk', label, rationale: 'a version for the owner to compare', ranges });
   const p = await tool(d, d.leadToken, 'propose', { project: 'versions', branches: [
     cut([r('c30', 0, 4), r('c25', 0, 3), r('late', 0, 2)], 'first'),
     cut([r('c30', 0, 4), r('late', 0, 2), r('c25', 0, 3)], 'late in the middle'),
@@ -139,11 +139,11 @@ test('a version the owner turned down is refused when an export makes it again, 
 test('a no on a decision whose turned-down option is a version holds that version', async () => {
   await project('decided');
   const p = await tool(d, d.leadToken, 'propose', { project: 'decided', branches: [
-    { part: 'End', label: 'end on the 30p clip', rationale: 'option A', ranges: [r('c25', 0, 3), r('c30', 0, 4)] },
-    { part: 'End', label: 'end on the 23.976 clip', rationale: 'option B', ranges: [r('c25', 0, 3), r('c2398', 0, 3)] },
+    { scene: 'End', label: 'end on the 30p clip', rationale: 'option A', ranges: [r('c25', 0, 3), r('c30', 0, 4)] },
+    { scene: 'End', label: 'end on the 23.976 clip', rationale: 'option B', ranges: [r('c25', 0, 3), r('c2398', 0, 3)] },
   ] });
   const [a, b] = p.json.records.branches;
-  const q = await tool(d, d.leadToken, 'propose', { project: 'decided', decisions: [{ choice: 'end.clip', question: 'Which clip ends it?', part: 'End', options: [{ id: 'A', label: '30p', branch: a }, { id: 'B', label: '23.976', branch: b }] }] });
+  const q = await tool(d, d.leadToken, 'propose', { project: 'decided', decisions: [{ choice: 'end.clip', question: 'Which clip ends it?', scene: 'End', options: [{ id: 'A', label: '30p', branch: a }, { id: 'B', label: '23.976', branch: b }] }] });
   assert.equal(q.status, 201, q.text);
   const no = await ruling('decided', { kind: 'rejection', decision: q.json.records.decisions[0], rejected: [{ option: 'B' }], text: 'Not B.' });
   assert.deepEqual((await exportOf('decided', [r('c25', 0, 3), r('c2398', 0, 3)])).json.problems?.map((x) => x.ruling), [no]);
@@ -152,7 +152,7 @@ test('a no on a decision whose turned-down option is a version holds that versio
 
 test('a no in words alone, a reversed no and a no whose check was retired do not refuse', async () => {
   await project('loose');
-  await ruling('loose', { kind: 'rejection', part: 'Walk', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await ruling('loose', { kind: 'rejection', scene: 'Walk', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
   const gone = await ruling('loose', { kind: 'rejection', text: 'No shots under a second.' });
   await check('loose', { measure: 'shot.length', min: 1, precedent: gone });
   await ruling('loose', { kind: 'reversal', supersedes: [gone], text: 'Short shots are fine now.' });
@@ -183,7 +183,7 @@ test('a check about one asset is refused for a measure of the whole export or an
 
 test('the ignored no: a plan that never names the no still lists it, worked out by cut0, and the export is refused', async () => {
   await project('ignored');
-  const no = await ruling('ignored', { kind: 'rejection', part: 'Walk', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  const no = await ruling('ignored', { kind: 'rejection', scene: 'Walk', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
   await check('ignored', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
   // As measured: the plan describes the trim by asset id and never mentions the no.
   script('ignored.plan', [init(), result(`Trim clip 2, asset ${A.c25}, from 0-3 s to 0-1.5 s. Nothing else moves.`)]);
@@ -461,7 +461,7 @@ test('two exports of the same ranges sent at once: one is the version, the other
 
 test('a turned-down version is matched on the timeline as written: a nudge under a frame, a split, a merge or another address still make it', async () => {
   await project('frames');
-  const cut = (ranges, label) => ({ part: 'Walk', label, rationale: 'a version for the owner to compare', ranges });
+  const cut = (ranges, label) => ({ scene: 'Walk', label, rationale: 'a version for the owner to compare', ranges });
   const p = await tool(d, d.leadToken, 'propose', { project: 'frames', branches: [
     cut([r('c30', 0, 4), r('late', 0, 2), r('c25', 0, 3)], 'kept'),
     cut([r('c30', 0, 2), r('c30', 2, 4), r('c25', 0, 3)], 'turned down, in two pieces'),
@@ -531,7 +531,7 @@ test('a relayed record never changes a ruling of the owner\'s: no reversal, supe
   assert.equal((await exportOf('relayed', [r('c25', 0, 1)])).status, 409, 'the no still holds');
   // A decision and a comparison of versions the owner ruled on: a relayed ruling does not replace it.
   const bs = await tool(d, d.leadToken, 'propose', { project: 'relayed', branches: [
-    { part: 'End', label: 'one', rationale: 'r', ranges: [r('c30', 0, 2)] }, { part: 'End', label: 'two', rationale: 'r', ranges: [r('c30', 0, 3)] },
+    { scene: 'End', label: 'one', rationale: 'r', ranges: [r('c30', 0, 2)] }, { scene: 'End', label: 'two', rationale: 'r', ranges: [r('c30', 0, 3)] },
   ], decisions: [{ choice: 'end.how', question: 'How does it end?', options: [{ id: 'A', label: 'fade' }, { id: 'B', label: 'cut' }] }] });
   const [one, two] = bs.json.records.branches;
   const dec = bs.json.records.decisions[0];
@@ -657,7 +657,7 @@ test('a check made from a no holds again when the owner gives that no again', as
 
 test('a plan lists a no it names, or one whose subject a range it names overlaps; at most 20, and how many more', async () => {
   await project('many');
-  const cut = (i) => ({ part: `Part ${Math.floor(i / 2)}`, label: `v${i}`, rationale: 'r', ranges: [r('c30', 0, 1 + i / 30)] });
+  const cut = (i) => ({ scene: `Part ${Math.floor(i / 2)}`, label: `v${i}`, rationale: 'r', ranges: [r('c30', 0, 1 + i / 30)] });
   const p = await tool(d, d.leadToken, 'propose', { project: 'many', branches: Array.from({ length: 50 }, (_, i) => cut(i)) });
   const b = p.json.records.branches;
   for (let i = 0; i < 25; i++) await ruling('many', { kind: 'rejection', branches: [b[2 * i], b[2 * i + 1]], rejected: [{ option: b[2 * i + 1] }], text: `Not ${i}.` });
@@ -673,8 +673,8 @@ test('a plan lists a no it names, or one whose subject a range it names overlaps
 test('a clip cut in two at a sequence rate that is not its own still plays the version the owner turned down', async () => {
   await project('mixed');
   const p = await tool(d, d.leadToken, 'propose', { project: 'mixed', branches: [
-    { part: 'Walk', label: 'kept', rationale: 'r', ranges: [r('c30', 0, 3), r('late', 0, 1)] },
-    { part: 'Walk', label: 'turned down', rationale: 'r', ranges: [r('c30', 0, 2), r('late', 0, 1)] },
+    { scene: 'Walk', label: 'kept', rationale: 'r', ranges: [r('c30', 0, 3), r('late', 0, 1)] },
+    { scene: 'Walk', label: 'turned down', rationale: 'r', ranges: [r('c30', 0, 2), r('late', 0, 1)] },
   ] });
   assert.equal(p.status, 201, p.text);
   const [kept, down] = p.json.records.branches;
@@ -710,8 +710,8 @@ const s48 = (n) => `${n}/48000`;
 test('sound is laid on the sequence frame: a turned-down sound shifted by less than a frame is the same version, a whole frame is another', async () => {
   const tone = await soundWork('heard');
   const p = await tool(d, d.leadToken, 'propose', { project: 'heard', branches: [
-    { part: 'Bed', label: 'kept', rationale: 'r', ranges: [{ asset: tone, in: 4, out: 6 }] },
-    { part: 'Bed', label: 'turned down', rationale: 'r', ranges: [{ asset: tone, in: 1, out: 3 }] },
+    { scene: 'Bed', label: 'kept', rationale: 'r', ranges: [{ asset: tone, in: 4, out: 6 }] },
+    { scene: 'Bed', label: 'turned down', rationale: 'r', ranges: [{ asset: tone, in: 1, out: 3 }] },
   ] });
   assert.equal(p.status, 201, p.text);
   const [kept, down] = p.json.records.branches;
@@ -742,8 +742,8 @@ test('what the owner holds of a turned-down version is a gap in it as in the exp
   await waitFor(() => d.store.listAssets('heldno').length === 1);
   const clip = d.store.listAssets('heldno')[0].id;
   const p = await tool(d, d.leadToken, 'propose', { project: 'heldno', branches: [
-    { part: 'Glow', label: 'kept', rationale: 'r', ranges: [{ asset: clip, in: 0, out: 1 }] },
-    { part: 'Glow', label: 'turned down', rationale: 'r', ranges: [{ asset: clip, in: 0, out: 2 }] },
+    { scene: 'Glow', label: 'kept', rationale: 'r', ranges: [{ asset: clip, in: 0, out: 1 }] },
+    { scene: 'Glow', label: 'turned down', rationale: 'r', ranges: [{ asset: clip, in: 0, out: 2 }] },
   ] });
   assert.equal(p.status, 201, p.text);
   const [kept, down] = p.json.records.branches;
@@ -860,7 +860,7 @@ test('a relay only makes things stricter: no relayed supersede, reversal or over
   assert.equal((await exportOf('strict', [r('c30', 0, 0.5)])).status, 409, 'the no still holds');
   // A relayed no held by versions it turned down alone, with no act of the owner's: the same.
   const bs = await tool(d, d.leadToken, 'propose', { project: 'strict', branches: [
-    { part: 'End', label: 'one', rationale: 'r', ranges: [r('c30', 0, 2)] }, { part: 'End', label: 'two', rationale: 'r', ranges: [r('c30', 0, 3)] },
+    { scene: 'End', label: 'one', rationale: 'r', ranges: [r('c30', 0, 2)] }, { scene: 'End', label: 'two', rationale: 'r', ranges: [r('c30', 0, 3)] },
   ], decisions: [{ choice: 'end.how', question: 'How does it end?', options: [{ id: 'A', label: 'fade' }, { id: 'B', label: 'cut' }] }] });
   const [one, two] = bs.json.records.branches;
   const dec = bs.json.records.decisions[0];
@@ -883,12 +883,12 @@ test('a relay only makes things stricter: no relayed supersede, reversal or over
 test('a relay does not give again a no the owner lifted for good; the owner\'s old check stays off', async () => {
   await project('lifted');
   const words = 'No. The 25p clip stays at least 2.5 seconds long.';
-  const no = await ruling('lifted', { kind: 'rejection', part: 'Walk', text: words });
+  const no = await ruling('lifted', { kind: 'rejection', scene: 'Walk', text: words });
   await check('lifted', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
   assert.equal((await ownerPost(d, 'allow', { ruling: no, for: 'good' })).status, 201);
   assert.equal((await exportOf('lifted', [r('c25', 0, 1)])).status, 201);
   const relayLane = await mint(d, 'lane-relay-lifted', ['read', 'relay']);
-  const again = await tool(d, relayLane, 'relay', { project: 'lifted', precedent: { kind: 'rejection', part: 'Walk', text: words, words_kind: 'verbatim' } });
+  const again = await tool(d, relayLane, 'relay', { project: 'lifted', precedent: { kind: 'rejection', scene: 'Walk', text: words, words_kind: 'verbatim' } });
   assert.equal(again.status, 422, again.text);
   assert.match(again.json.problems[0].fix, /the owner lifted this for good; only the owner can give it again/);
   assert.equal((await exportOf('lifted', [r('c25', 0, 1.2)])).status, 201, 'the old check stays off');
@@ -905,7 +905,7 @@ test('a run\'s token is blind outside its project: find, read, /api/read and MCP
   const t = await ruling('unseen', { kind: 'rejection', text: 'No zebra crossings in the opening.' });
   await check('unseen', { measure: 'shot.length', min: 1, precedent: t });
   const prop = await tool(d, d.leadToken, 'propose', { project: 'unseen', claims: [{ subject: { asset: away, in: 0, out: 1 }, predicate: 'mood', value: 'zebra calm' }],
-    branches: [{ part: 'Zebra', label: 'one', rationale: 'r', ranges: [{ asset: away, in: 0, out: 1 }] }],
+    branches: [{ scene: 'Zebra', label: 'one', rationale: 'r', ranges: [{ asset: away, in: 0, out: 1 }] }],
     decisions: [{ choice: 'zebra.how', question: 'Zebra how?', options: [{ id: 'A', label: 'slow' }, { id: 'B', label: 'fast' }] }] });
   assert.equal(prop.status, 201, prop.text);
   const claim = prop.json.ids[0];

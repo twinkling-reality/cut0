@@ -103,7 +103,7 @@ export const SYSTEM = {
   plan: [
     'You are cut0\'s Agent, planning a change the owner asked for in their video project. Nothing changes until the owner agrees to your plan.',
     'You can only look, with cut0\'s tools (find, read, brief). You never see footage, frames or file paths: only measurements, records and ids.',
-    'First call brief for the project, with the part if the request names one, and follow the owner\'s standing precedents. Never widen a no.',
+    'First call brief for the project, with the scene if the request names one, and follow the owner\'s standing precedents. Never widen a no.',
     'Before each tool call, say in one short sentence what you will look up and why.',
     `Your last message is the plan alone, in at most ${PLAN_LINES} lines of at most 25 words each, in Final Cut Pro's own words: what will move, which clips (by asset id and time), and by how much.`,
     'End the plan with a line "Versions: <n>": how many versions you will export, 1 unless the owner\'s call is between techniques. cut0 lets the run export that many and no more.',

@@ -14,7 +14,7 @@
 // trims, lanes, gaps, J and L cuts made with detached or connected audio, constant volume and
 // audio fade handles. Effects, titles, generators, transitions, speed changes and the contents
 // of compound clips are listed, not drawn. Held media plays black and silent.
-import { Q, seconds, nearestFrame, onGrid, readTv } from './time.mjs';
+import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readTv } from './time.mjs';
 import { Refusal } from './refusal.mjs';
 import { ASSET_ID, readTime, round6 } from './records.mjs';
 
@@ -61,7 +61,7 @@ export function kindsOf(asset) {
   const t = asset.type;
   return { picture: t === 'video' || t === 'image', still: t === 'image', sound: t === 'audio' || (t === 'video' && !!(asset.sound || asset.audio)) };
 }
-const lengthOf = (asset) => {
+export const lengthOf = (asset) => {
   const d = asset?.duration_exact ?? asset?.media?.duration_exact ?? asset?.duration;
   try { return d === null || d === undefined ? null : seconds(d); } catch { return null; }
 };
@@ -384,6 +384,9 @@ export function windowOf(version, tIn, tOut, { field = 'range', max = MAX_RANGE_
   if (t0.cmp(version.length) >= 0) throw new Refusal({ field, fix: `in ${s3(t0)} s is at or past the end (${s3(version.length)} s).` });
   if (t1.cmp(version.length) > 0) t1 = version.length;
   if (t1.cmp(t0) <= 0) throw new Refusal({ field, fix: 'the range is empty: out must be at least one frame after in.' });
+  // A window asked at max seconds or less is never refused for its rounding: past max, it ends on the
+  // last frame at or before in plus max.
+  if (version.rate && t1.sub(t0).toNumber() > max && b.sub(a).toNumber() <= max + 1e-6) t1 = onGrid(frameAtOrBefore(t0.add(seconds(max)), version.rate), version.rate);
   if (t1.sub(t0).toNumber() > max + 1e-6) throw new Refusal({ field, fix: `the range is ${s3(t1.sub(t0))} s; a preview shows at most ${max} s here. Pick a shorter range.` });
   return [t0, t1];
 }

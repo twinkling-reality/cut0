@@ -359,12 +359,11 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (types && types.some((t) => !known.includes(t))) throw new Refusal({ field: 'type', fix: `type is one of ${known.join(', ')}.` });
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
-      // The owner's standing precedents for a declared part and topics come with every answer.
       const standing = a.project ? graph.standing(a.project, said) : undefined;
       const out = (items) => ({ count: items.length, items, ...(standing ? { standing } : {}) });
       if (phrasings.length) {
         if (types && types.some((t) => !GRAPH_TYPES.includes(t))) throw new Refusal({ field: 'type', fix: `phrasings search story records: type is one of ${GRAPH_TYPES.join(', ')}, or left out for precedents, decisions and concepts.` });
-        return out(graph.search({ text: a.text, phrasings, project: a.project, part: said.part, topics: said.topics, types, limit }));
+        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types, limit }));
       }
       let items = [];
       if (isStr(a.text)) {
@@ -388,7 +387,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         if (t === 'observation') items = store.listObservations({ project: a.project, asset: a.asset, prefix: a.name, overlap }).map((o) => line({ type: 'observation', ref: o.id })).filter(Boolean);
         if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
         if (t === 'owner_words') items = store.listOwnerWords({ project: a.project, asset: a.asset }).map((w) => line({ type: 'owner_words', ref: w.id, project: a.project })).filter(Boolean);
-        if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, part: said.part, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
+        if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, scene: said.scene, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
         items = items.slice(0, limit);
       }
       return out(items);
@@ -429,7 +428,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       ];
       return {
         ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this part and its topics.` : ''}${checks.line(checked)}`,
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}`,
       };
     },
 

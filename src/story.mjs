@@ -1,5 +1,11 @@
+// The story as scenes: the film as a tree of scenes in film order (scenes.mjs), each with what it
+// plays now (scene-tree.mjs), its choices and their options (versions made by agents or by the
+// owner), its notes and a preview, built on each read from records alone: scenes, decisions,
 // branches, steps, precedents, the runner's versions (exports) and previews.
 //
+//   scene    its id, key and name, its place in the tree and in the film, what it plays, its cut,
+//            its preview, its choices, its notes, and the scenes inside it
+//   choice   a live decision on the scene and its options; the versions of the scene that no
 //   option   who made it (a lane's role and mark, or the owner when it is one range of the owner's
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
@@ -9,6 +15,13 @@
 // the owner rules on a choice that holds the option, or reveals its reasons first (owner op
 // reveal). A run's reasons stay with the run (runner.mjs), under the same rule.
 //
+// A scene's preview shows what it plays (its first MAX_RANGE_S seconds). The owner's read of one
+// scene asks for that scene's, so it is made in the background, and answers at once with its
+// status; a read of the whole film, and an agent's read, only look previews up. An option's preview
+// is made when the owner opens it.
+//
+//   GET /api/board/story?project=<id>[&scene=<id or key>]   the owner's, with preview URLs
+//   read("cut0://story/<project>[/<scene>]")                an agent's, through the door's rules
 //
 // The owner picks one option with the owner op story_pick, through begin and finish (the passkey
 // rule applies): one precedent of kind pick, on the decision, or on the versions compared. Its
@@ -16,11 +29,14 @@
 // hears of it in its inbox (store.inbox). A run's versions are picked with run_pick.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
-import { partKey, partCovers, MAX_COMPARED, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
+import { MAX_COMPARED, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
 import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from './preview-plan.mjs';
-import { CELLS, LABEL } from './previews.mjs';
+import { CELLS, LABEL, WAITING_LINE } from './previews.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
-import { round6 } from './records.mjs';
+import { round6, rangeUri } from './records.mjs';
+import { FILM } from './scenes.mjs';
+import { filmOf, splitAt } from './scene-tree.mjs';
+import { seconds } from './time.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -29,16 +45,25 @@ const WAITING = Object.freeze({ withheld: HIDDEN });
 // The owner reads everything; an agent's reader says which records and media it may see.
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const num = (id) => Number(String(id).slice(1));
+const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
 
-export function storyOf(store, project, { previews = null, runner = null, part = null, film = null, reader } = {}) {
+// reader: { owner, seen(project, class), shown(about), lane }, the owner's or an agent's (door-graph.mjs).
+// scene: the scene the tree starts at (an id or a key); by default the film.
+export function storyOf(store, project, { previews = null, runner = null, scene = null, reader } = {}) {
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
   store.needProject(project);
-  const want = part === null ? null : partKey(part);
-  if (part !== null && !want) throw new Refusal({ field: 'part', fix: 'part is a part\'s key or label, e.g. "opening".' });
   const decisions = store.listDecisions({ project });
   const branches = store.listBranches({ project });
   const branchById = new Map(branches.map((b) => [b.id, b]));
+  const standing = store.listPrecedents({ project, status: 'standing' });
+  const film = filmOf(store, project, { decisions, branches, precedents: standing.filter((p) => p.kind === 'pick') });
+  let top = film.root;
+  if (scene !== null) {
+    const s = store.sceneFor(project, scene);
+    if (!s?.id) throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(scene)} in project ${project}: read the story for its scenes.` }, 404);
+    top = film.nodes.get(s.id);
+  }
   // An agent's reader counts only the rulings it may see (reasons.mjs).
   const revealed = shownIn(store, project, reader.owner ? null : ['D', 'P'].filter((c) => reader.seen(project, c)));
   const mine = (author) => !reader.owner && typeof reader.lane === 'string' && author === reader.lane;
@@ -48,7 +73,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
   const roleOf = once((lane) => store.roleOfLane(lane));
   const stepsOf = new Map();
   for (const s of store.listSteps({ project })) if (s.branch) stepsOf.set(s.branch, [...(stepsOf.get(s.branch) ?? []), s]);
-  const onVersions = store.listPrecedents({ project, status: 'standing' }).filter((p) => p.branches && RULING_STATUS[p.kind]);
+  const onVersions = standing.filter((p) => p.branches && RULING_STATUS[p.kind]);
 
   // ---------- options ----------
 
@@ -66,14 +91,20 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     const out = one.out.sub(one.in).cmp(max) > 0 ? one.in.add(max) : one.out;
     return { asset: one.asset, in: one.in.toString(), out: out.toString() };
   }
-  const ownerMade = (list) => timeline(list) !== null;
   const heldIn = (list) => list.some((x) => {
     const r = rangeOf(x);
     return r && !reader.shown({ asset: r.asset, in_s: r.in?.toNumber() ?? null, out_s: r.out?.toNumber() ?? null });
   });
-  function previewOf(request) {
+  // Its preview: the request that makes it, its id and status, and the owner's URL once made. The
+  // owner's read of a scene asks for it (made in the background); anything else only looks it up.
+  function previewOf(request, { make = false } = {}) {
     if (!previews) return null;
-    try { return { request, ...previews.lookup(request, { owner: !!reader.owner }) }; } catch (e) {
+    try {
+      if (!make || !reader.owner) return { request, ...previews.lookup(request, { owner: !!reader.owner }) };
+      // The owner's read waits its turn past the cap (waiting), and is never refused for it.
+      const v = previews.request(request, { owner: true, wait: true });
+      return { request, id: v.id, status: v.status, ...(v.status === 'waiting' ? { line: WAITING_LINE } : {}), ...(v.url ? { url: v.url } : {}) };
+    } catch (e) {
       if (e instanceof Refusal) return { request, status: 'none', line: e.problems[0]?.fix ?? 'it cannot be shown' };
       throw e;
     }
@@ -86,7 +117,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     const steps = o.branch ? (stepsOf.get(o.branch.id) ?? []).filter((s) => reader.seen(s.project, s.class)) : [];
     const length = o.list.length ? rangesVersion(store, o.list).length.toNumber() : null;
     return {
-      id: o.id, label: o.label, by: ownerMade(o.list) ? { owner: true } : byOf(o.maker),
+      id: o.id, label: o.label, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
       ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
@@ -153,16 +184,17 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;
     return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
   }
+  // The versions of a scene no decision's option shows; picked when the standing ruling compared them
   // all, or, past the most one pick compares, when it compared that many and every version left out
   // was made before it.
-  function versionsChoice(key, list) {
+  function versionsChoice(id, list) {
     const shown = list.filter((b) => reader.seen(b.project, b.class));
     const raw = shown.map((b) => ({ id: b.id, label: b.label, maker: b.author, branch: b, list: b.ranges, record: { branch: b.id }, reasons: reasonsOf(null, b), shown: revealed.branch(b.id) }));
     const many = list.length > MAX_COMPARED;
     const covers = (p) => list.every((b) => p.branches.includes(b.id) || (many && p.branches.length === MAX_COMPARED && num(b.id) < num(p.id)));
-    const ruling = onVersions.filter((p) => p.part === key && covers(p)).at(-1) ?? null;
+    const ruling = onVersions.filter((p) => p.scene === id && covers(p)).at(-1) ?? null;
     const status = ruling ? (ruling.voice === 'relayed' ? 'relayed' : RULING_STATUS[ruling.kind]) : 'open';
-    const out = choiceOut({ id: `${VERSIONS}${key}`, kind: 'versions', question: null, context: null }, raw, ruling, status);
+    const out = choiceOut({ id: `${VERSIONS}${id}`, kind: 'versions', question: null, context: null }, raw, ruling, status);
     return shown.length < list.length ? { ...out, withheld: `${list.length - shown.length} more ${PRIVATE.withheld}` } : out;
   }
   // A run's two versions, for the owner; its pick is the run's own.
@@ -186,73 +218,109 @@ export function storyOf(store, project, { previews = null, runner = null, part =
     });
   }
 
-
-  const parts = new Map();
-  const partOf = (key, label, at) => {
-    const p = parts.get(key) ?? { part: key, label, film_t: null, first: at, choices: [] };
-    if (at < p.first) Object.assign(p, { label: label ?? p.label, first: at });
-    parts.set(key, p);
-    return p;
-  };
-  const lists = [...branches.filter((b) => reader.seen(b.project, b.class)).map((b) => b.ranges), ...decisions.filter((x) => reader.seen(x.project, x.class)).flatMap((x) => x.options.map((o) => o.media ?? []))];
-  let theFilm = null;
-  if (film !== null) {
-    if (!sequence(film) || !store.inProject(project, film)) throw new Refusal({ field: 'film', fix: `film is the asset id of a sequence (a Final Cut project) of ${project}.` });
-    theFilm = film;
-  } else {
-    const uses = new Map();
-    for (const r of lists.flat().map(rangeOf)) if (r && sequence(r.asset)) uses.set(r.asset, (uses.get(r.asset) ?? 0) + 1);
-    for (const [asset, n] of uses) if (theFilm === null || n > uses.get(theFilm)) theFilm = asset;
-  }
-  const newest = (id) => {
-    let p = id ? store.getPost(id) : null;
-    while (p?.superseded_by) p = store.getPost(p.superseded_by);
-    return p;
-  };
-  const place = (p, list, post) => {
-    const at = newest(post)?.where?.film_t ?? null;
-    const times = [at, ...list.map(rangeOf).filter((r) => r && r.asset === theFilm).map((r) => r.in?.toNumber() ?? 0)];
-    for (const t of times) if (Number.isFinite(t) && (p.film_t === null || t < p.film_t)) p.film_t = t;
-  };
-  const loose = new Map();
-  for (const b of branches) {
-    if (reader.seen(b.project, b.class)) place(partOf(b.part, b.part_label, num(b.id)), b.ranges, b.post);
-    if (!claimed.has(b.id)) loose.set(b.part, [...(loose.get(b.part) ?? []), b]);
-  }
+  // Each scene's choices: its decisions, then its versions no decision shows. A decision this
+  // reader may not see, or on no scene, is listed as unplaced.
+  const choicesOf = new Map();
+  const add = (id, c) => choicesOf.set(id, [...(choicesOf.get(id) ?? []), c]);
   const unplaced = [];
   for (const x of decisions) {
-    if (!x.part || !reader.seen(x.project, x.class)) { unplaced.push(decisionChoice(x)); continue; }
-    const p = partOf(x.part, x.part_label, num(x.id));
-    place(p, x.options.flatMap((o) => o.media ?? []), x.post);
-    p.choices.push(decisionChoice(x));
+    if (x.scene && reader.seen(x.project, x.class)) add(x.scene, decisionChoice(x));
+    else unplaced.push(decisionChoice(x));
   }
-  const ordered = [...parts.values()].filter((p) => partCovers(want, p.part))
-    .sort((a, b) => (a.film_t === null) - (b.film_t === null) || (a.film_t ?? 0) - (b.film_t ?? 0) || a.first - b.first)
-    .map(({ first, ...p }) => ({ ...p, label: p.label ?? p.part, choices: loose.has(p.part) ? [...p.choices, versionsChoice(p.part, loose.get(p.part))] : p.choices }));
-  const all = want ? [] : [...unplaced, ...runChoices()];
-  const choices = [...ordered.flatMap((p) => p.choices), ...all];
-  const waiting = choices.filter((c) => c.status === 'open' && c.options?.length >= 2).length;
+  const loose = new Map();
+  for (const b of branches) if (!claimed.has(b.id)) loose.set(b.scene, [...(loose.get(b.scene) ?? []), b]);
+  for (const [id, list] of loose) add(id, versionsChoice(id, list));
+
+  const notesOf = new Map();
+  for (const p of standing.filter((x) => x.kind === 'note')) {
+    const at = p.scene ?? FILM;
+    const by = p.voice === 'owner' ? { owner: true } : { relayed: true, lane: p.relayed_by ?? null };
+    const note = reader.seen(p.project, p.class) ? { id: p.id, text: p.words?.text ?? null, time: p.time, by } : { id: p.id, ...PRIVATE, time: p.time, by };
+    notesOf.set(at, [...(notesOf.get(at) ?? []), note]);
+  }
+
+  // ---------- scenes ----------
+
+  // What a scene plays, as a preview side (its first MAX_RANGE_S seconds): the version its pick
+  // plays, else its ranges in order (one range of one file or project as that range).
+  function scenePreview(n, make) {
+    if (!n.segs.length) return null;
+    const [first] = splitAt(film.fc, n.segs, seconds(MAX_RANGE_S));
+    if (!reader.owner && first.some((s) => !reader.shown({ asset: s.asset, in_s: s.in.toNumber(), out_s: s.out.toNumber() }))) return null;
+    const side = n.pick ? n.pick.version : first.length === 1 ? { asset: first[0].asset, in: first[0].in.toString(), out: first[0].out.toString() }
+      : { ranges: first.map((s) => rangeUri(s.asset, s.in, s.out)) };
+    return previewOf({ project, recipe: 'range', of: side }, { make });
+  }
+  const anchorOut = (a) => (typeof a === 'string' ? a : { item: a.item, offset_s: secs(seconds(a.offset)) });
+  const pieceOut = (p) => (p.kind !== 'final-cut' ? { kind: p.kind, ranges: p.ranges } : {
+    kind: p.kind, sequence: p.sequence, run: p.run, in_s: secs(p.in_t), out_s: secs(p.out_t), in: anchorOut(p.in), out: anchorOut(p.out),
+    ...(p.moved.length ? { moved: p.moved } : {}),
+  });
+  const heldPiece = (p) => !reader.owner && (p.kind === 'final-cut' ? !reader.shown({ asset: p.sequence, in_s: p.in_t.toNumber(), out_s: p.out_t.toNumber() }) : heldIn(p.ranges));
+  // What a scene with no scenes inside it plays when nothing is picked.
+  const cutOut = (n) => (n.children.length || !n.row.cut ? null
+    : { pieces: n.pieces.map((p) => (heldPiece(p) ? HELD : pieceOut(p))), duration_s: secs(n.cutLength), made: n.row.made });
+  let count = 0;
+  function sceneOut(n) {
+    count++;
+    const r = n.row;
+    const ruling = n.pick ? standing.find((p) => p.id === n.pick.ruling) : null;
+    return {
+      id: n.id, key: r.key, name: n.id === FILM || reader.seen(project, r.class) ? r.name : PRIVATE, parent: r.parent, depth: n.depth,
+      film_in_s: secs(n.film_in), film_out_s: n.film_in === null ? null : secs(n.film_in.add(n.length)), duration_s: secs(n.length),
+      plays: {
+        from: n.plays, ...(n.pick ? { version: n.pick.version, ruling: reader.seen(project, ruling.class) ? ruling.id : PRIVATE } : {}),
+        ...(n.covered_by ? { covered_by: n.covered_by } : {}),
+      },
+      cut: cutOut(n),
+      preview: scenePreview(n, scene !== null && n === top),
+      choices: choicesOf.get(n.id) ?? [],
+      notes: notesOf.get(n.id) ?? [],
+      children: n.children.map(sceneOut),
+    };
+  }
+  const tree = sceneOut(top);
+  const whole = scene === null;
+  const earlier = whole ? film.ended.map((r) => ({
+    id: r.id, name: reader.seen(project, r.class) ? r.name : PRIVATE, ended: r.ended, choices: choicesOf.get(r.id) ?? [],
+  })) : [];
+  const rest = whole ? [...unplaced, ...runChoices()] : [];
+  const all = [...walk(tree).map((x) => x.choice), ...rest];
+  const waiting = all.filter((c) => c.status === 'open' && c.options?.length >= 2).length;
   return {
-    project, ...(want ? { part: want } : {}), film: theFilm, parts: ordered, unplaced: all,
-    line: `${ordered.length} part${ordered.length === 1 ? '' : 's'} in film order and ${choices.length} choice${choices.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick.`,
+    project, ...(whole ? {} : { scene: top.id }), film: tree, earlier, unplaced: rest,
+    line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick.`,
   };
 }
 
+// Every choice in a story's tree, with the scene it is on.
+export const walk = (s) => [...s.choices.map((choice) => ({ choice, scene: s })), ...s.children.flatMap(walk)];
+
 // The owner's story on the board, and the owner's pick of one option.
 export function createStory({ store, previews, runner = null }) {
+  // A choice of the story as it stands, with the scene it is on (null when unplaced).
+  function choiceIn(project, choice, opts = {}) {
+    const s = storyOf(store, project, { ...opts, reader: OWNER_READER });
+    const hit = [...walk(s.film), ...s.unplaced.map((c) => ({ choice: c, scene: null }))].find((x) => x.choice.id === choice);
+    if (hit) return hit;
+    const gone = s.earlier.find((e) => e.choices.some((c) => c.id === choice));
+    if (gone) throw new Refusal({ field: 'choice', fix: `${choice} is on ${gone.id}, which a ${gone.ended.action} change ended${gone.ended.into.length ? `; its material is in ${gone.ended.into.join(', ')}` : ''}: make a version of a live scene from it to pick.` }, 409);
+    throw new Refusal({ field: 'choice', fix: `no choice ${JSON.stringify(choice)} in project ${project}: read the story (/api/board/story?project=${project}) for its choices.` }, 404);
+  }
   function pickDraft(input, request) {
     const { project, choice, option, text, rejected, level, lock } = input ?? {};
-    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, or "versions:<part>".' });
+    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, or "versions:<scene>".' });
     if (choice.startsWith(RUN)) {
       throw new Refusal({ field: 'choice', fix: `a run's versions are picked with the run: {"op": "run_pick", "run": "${choice.slice(RUN.length)}", "version": "<export id>"}, which ends the run.` });
     }
-    const now = () => {
-      const s = storyOf(store, project, { reader: OWNER_READER });
-      return [...s.parts.flatMap((p) => p.choices), ...s.unplaced].find((x) => x.id === choice);
-    };
-    const c = now();
-    if (!c) throw new Refusal({ field: 'choice', fix: `no choice ${JSON.stringify(choice)} in project ${project}: read the story (/api/board/story?project=${project}) for its choices.` }, 404);
+    const now = () => choiceIn(project, choice).choice;
+    const { choice: c, scene } = choiceIn(project, choice);
     if (c.options.length < 2) throw new Refusal({ field: 'choice', fix: `nothing to choose between: ${choice} has one option.` }, 409);
+    // A pick inside a scene whose own pick plays would not be heard.
+    if (scene?.plays.covered_by) {
+      const over = store.listPrecedents({ project, status: 'standing', kind: 'pick' }).filter((p) => p.scene === scene.plays.covered_by).at(-1);
+      throw new Refusal({ field: 'choice', fix: `${scene.id} plays inside ${scene.plays.covered_by}, whose pick (${over?.id}) plays instead: reverse that pick first: {"op": "precedent", "project": "${project}", "kind": "reversal", "supersedes": ["${over?.id}"]}.` }, 409);
+    }
     const once = (x) => {
       if (x?.status !== 'picked') return;
       // A reversal is at the level of what it reverses (levels.mjs).
@@ -280,10 +348,8 @@ export function createStory({ store, previews, runner = null }) {
   // The session alone writes it (SESSION_KINDS).
   function revealDraft(input, request) {
     const { project, choice } = input ?? {};
-    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, "versions:<part>" or "run:<run>".' });
-    const s = storyOf(store, project, { runner, reader: OWNER_READER });
-    const c = [...s.parts.flatMap((p) => p.choices), ...s.unplaced].find((x) => x.id === choice);
-    if (!c) throw new Refusal({ field: 'choice', fix: `no choice ${JSON.stringify(choice)} in project ${project}: read the story (/api/board/story?project=${project}) for its choices.` }, 404);
+    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, "versions:<scene>" or "run:<run>".' });
+    const { choice: c } = choiceIn(project, choice, { runner });
     const branches = c.kind === 'decision' ? c.options.map((o) => o.branch).filter(Boolean) : [];
     return { kind: 'reveal', project, ref: null, about: null, class: 'D', payload: { choice, options: c.options.map((o) => o.id), ...(branches.length ? { branches } : {}), request: requestMeta(request) } };
   }
@@ -292,7 +358,8 @@ export function createStory({ store, previews, runner = null }) {
     // The answer for one path, or undefined when the path is not this one.
     route(p, q) {
       if (p !== '/api/board/story') return undefined;
-      return storyOf(store, q.get('project'), { previews, runner, part: q.get('part'), film: q.get('film'), reader: OWNER_READER });
+      if (q.has('part')) throw new Refusal({ field: 'part', fix: 'parts are scenes now: ask for &scene=<id or key> in place of &part=.' });
+      return storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER });
     },
   };
 }

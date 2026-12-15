@@ -17,8 +17,8 @@ const P = 'io.modelcontextprotocol/';
 
 export const INSTRUCTIONS = [
   'cut0 holds what is known about a video project: assets (footage, stills, sound) with content ids, what local tools measured about them (observations: loudness, motion, held frames, sound events, speech, Vision labels, moments), what agents propose (claims), and the owner\'s verdicts and words.',
-  'It also holds the story records: decisions put to the owner, the owner\'s precedents (picks, noes, rules, each with its own scope), versions of each part of the film, editing concepts and the links to them, and the build log (steps with why and check, actions, guides).',
-  'Before you work on a part of the film, call brief with the part and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
+  'It also holds the story records: decisions put to the owner, the owner\'s precedents (picks, noes, rules, each with its own scope), versions of each scene of the film, editing concepts and the links to them, and the build log (steps with why and check, actions, guides).',
+  'Before you work on a scene of the film, call brief with the scene and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
   'Find things with find (words, or several phrasings in the owner\'s words from cut0://vocabulary, plus topics) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
   'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
   'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
@@ -29,7 +29,7 @@ export const INSTRUCTIONS = [
 ].join(' ');
 const STORY_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 const declareProps = {
-  part: { type: 'string', description: 'the part of the film this is about, e.g. "intro-tv": the owner\'s standing precedents for it come back in standing' },
+  scene: { type: 'string', description: 'the scene of the film this is about: its id ("sc12") or key ("intro") from cut0://story/<project>; the owner\'s standing precedents for it, the scenes around it and the threads through it come back in standing' },
   topics: { type: 'array', items: { type: 'string' }, description: 'topic names from cut0://vocabulary, e.g. ["song", "pace"]: standing precedents that share one come back too' },
 };
 
@@ -51,7 +51,7 @@ export const TOOLS = [
     name: 'find', title: 'Find in the project memory',
     description: 'Search claims, observations (labels, speech, moments, held frames), owner words, board posts and story records (decisions, precedents, branches, concepts, steps, guides) by words, or list them by filters. '
       + 'For the owner\'s precedents, send phrasings: the same question put 3 to 5 ways in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary); their union is searched. '
-      + 'With part or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read.',
+      + 'With scene or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -80,8 +80,8 @@ export const TOOLS = [
       + 'cut0://range/<asset>/<in>-<out> (loudness, motion, held frames, sound, Vision, moments, speech, claims and owner words in that range), cut0://observation/<id> (the full series), '
       + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>, '
       + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
-      + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
-      + 'cut0://story/<project> or cut0://story/<project>/<part> (the parts in film order, each with its choices, their options, who made each and its preview; reasons withheld until the owner picks or looks first), '
+      + 'cut0://precedents/<project> or cut0://precedents/<project>/<scene> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
+      + 'cut0://story/<project> or cut0://story/<project>/<scene> (the film as a tree of scenes in film order, each with what it plays, its choices, their options, who made each and its preview, the threads across scenes and who works where; reasons withheld until the owner picks or looks first), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
@@ -97,8 +97,8 @@ export const TOOLS = [
     description: 'Add claims to a project: what you conclude about the project, an asset or a range. Each claim: subject, predicate (dotted lowercase, e.g. "pick", "story.role", "shot.type"), value, confidence 0 to 1, '
       + 'basis ("measured" from observations or "judged"), how (short text), evidence (ids it rests on), and supersedes (your own earlier claim with no verdict yet). '
       + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status. '
-      + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, part, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
-      + 'branches {part, label, parent, rationale, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
+      + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
+      + 'branches {scene, label, parent, rationale, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, decision, branch, evidence}; '
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
@@ -141,9 +141,9 @@ export const TOOLS = [
     _meta: { 'anthropic/alwaysLoad': true },
   },
   {
-    name: 'brief', title: 'Brief for a part of the film',
-    description: 'What to know before working on a part: the owner\'s standing precedents for that part and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
-      + 'the open decisions, the versions of the part, and the parts named so far. Without part or topics: every precedent that reaches past one item, and those about the whole film. '
+    name: 'brief', title: 'Brief for a scene of the film',
+    description: 'What to know before working on a scene: the owner\'s standing precedents for that scene, the scenes around it and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
+      + 'the open decisions, the versions of the scene and of the scenes inside it, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
       + 'roles: the agent roles known so far with their recent work titles (give a known role\'s name when the job is the same), and your own role with what it did and was told before.',
     inputSchema: { type: 'object', properties: { project: { type: 'string' }, ...declareProps }, required: ['project'], additionalProperties: false },
     annotations: { readOnlyHint: true },
@@ -153,7 +153,7 @@ export const TOOLS = [
     name: 'board_post', title: 'Post to the owner\'s board',
     description: 'Post one output for the owner: a preview, comparison, measurement, decision, recipe, critique, design or document. '
       + 'Media are absolute paths of files inside the folders cut0 serves (ingested folders and the owner\'s --footage folders); the door probes them, makes H.264 proxies when needed and serves them only to the board. '
-      + 'With part or topics, the owner\'s standing precedents for them come back in standing. '
+      + 'With scene or topics, the owner\'s standing precedents for them come back in standing. '
       + 'Returns { id, url, line }: give the owner the url. detail by kind: preview {}; comparison { items: [{ media, label }], sync }; '
       + 'measurement { unit, series, about }; decision { type: "taste" | "logistics", question, options: [{ id, label, media: [n] }], recommend, answer: "pick" | "yes-no" | "text", evidence: [post ids] }; '
       + 'recipe { editor, steps: [{ do, why, check, t, media }] } where every step says why and how to check it; critique { issues: [{ severity, where, text }] }; design { sections }; document {} with the text in body. '
@@ -219,7 +219,7 @@ export const TOOLS = [
   {
     name: 'relay', title: 'Relay the owner\'s chat words',
     description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
-      + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, part, source: [{file, quote}], said_at}}): '
+      + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, scene, source: [{file, quote}], said_at}}): '
       + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went (state "explained" for the owner explaining a technique in his words). '
       + 'With identity {id, title, about}, outlet {id, identity, platform, title, url}, placement {project, identity, outlet}, override {project or outlet, rule, reason}, arc {identity, destination, words_kind: verbatim, routes: [{text, when}], supersedes}, '
       + 'series {identity, title, about, outlet, playlist}, or reference {level: person | identity | work, identity or project, asset | url | uses, reason, in, out, ai_made, source}: the owner\'s levels, from his words. A precedent relayed stays at level work; only the owner lifts it, and overrides a locked rule. Authored relayed, never owner.',
@@ -236,19 +236,20 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://post/{id}', name: 'post', description: 'One post on the review board', mimeType: 'application/json' },
   { uriTemplate: 'cut0://decision/{id}', name: 'decision', description: 'A decision put to the owner, its options and status', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedent/{id}', name: 'precedent', description: 'One of the owner\'s precedents, with its scope, words and sources', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://story/{project}', name: 'story', description: 'The parts of the film in film order, each with its choices and their options (versions), who made each and its preview', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://precedents/{project}/{part}', name: 'precedents', description: 'The owner\'s precedents for a part (and the whole film), live ones first', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://story/{project}', name: 'story', description: 'The film as a tree of scenes in film order, each with what it plays, its choices and their options (versions), who made each and its preview; the threads across scenes and who works where', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://story/{project}/{scene}', name: 'story of a scene', description: 'One scene of the film and the scenes inside it, as in the story', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://precedents/{project}/{scene}', name: 'precedents', description: 'The owner\'s precedents for a scene: on it, the scenes around it and the whole film, live ones first', mimeType: 'application/json' },
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },
   { uriTemplate: 'cut0://bible/{identity}', name: 'bible', description: 'An identity\'s bible as read-only Markdown', mimeType: 'text/markdown' },
   { uriTemplate: 'cut0://role/{role}', name: 'role', description: 'An agent role: its mark, its works, the precedents pushed to it and the records it changed', mimeType: 'application/json' },
   { uriTemplate: 'cut0://checks/{project}', name: 'checks', description: 'The owner\'s checks for a project: measurable rules run on proposals of ranges and on exports', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a part of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a scene of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
   { uriTemplate: 'cut0://concept/{id}', name: 'concept', description: 'An editing concept: definition, aliases, broader and related ones, Final Cut steps, examples', mimeType: 'application/json' },
   { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions, bible or glossary', mimeType: 'text/markdown' },
 ];
 export const FIXED = [
-  { uri: 'cut0://vocabulary', name: 'vocabulary', description: 'Feeling words, topic names, part names, and concept names and aliases, for writing find phrasings. No records.', mimeType: 'application/json' },
+  { uri: 'cut0://vocabulary', name: 'vocabulary', description: 'Feeling words, topic names, scene names, and concept names and aliases, for writing find phrasings. No records.', mimeType: 'application/json' },
   { uri: 'cut0://concepts', name: 'concepts', description: 'Every editing concept, by id', mimeType: 'application/json' },
   { uri: 'cut0://md/glossary', name: 'glossary', description: 'The concepts as a read-only Markdown glossary', mimeType: 'text/markdown' },
   { uri: 'cut0://skill', name: 'skill', description: 'How to work with cut0, for agents', mimeType: 'text/markdown' },

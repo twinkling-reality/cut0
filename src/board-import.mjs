@@ -138,7 +138,7 @@ export async function importBoard({ store, project, from, lane = 'lead', log = (
     try {
       store.addPrecedent(voice, project, {
         kind: 'note', scope: 'item', text, words_kind: 'verbatim', class: 'P',
-        ...(p.where?.section ? { part: short(p.where.section, 200) } : {}),
+        ...(p.where?.section ? { scene: short(p.where.section, 200) } : {}),
         origin: short(`the earlier board, ${p.kind} ${p.id}${by ? `, ${by}` : ''}`, 300),
         ...(isoOr(item.said_at) ? { said_at: item.said_at } : {}),
         ...(sourceOf(item.source, text) ? { source: sourceOf(item.source, text) } : {}),
@@ -181,7 +181,7 @@ export async function importBoard({ store, project, from, lane = 'lead', log = (
           if (opts.length < 2) throw new Error('fewer than two options');
           const r = store.addDecision(env, project, {
             choice: choiceOf(rootOf(p)), question: short(detail.question, 1000) ?? short(p.title, 1000) ?? 'A question from the earlier board',
-            ...(p.where?.section ? { part: short(p.where.section, 200) } : {}),
+            ...(p.where?.section ? { scene: short(p.where.section, 200) } : {}),
             options: opts, class: 'P', source: { system: 'board', id: p.id, ...(prev ? { after: prev } : {}) },
             ...(short(p.body, 4000) ? { context: short(p.body, 4000) } : {}),
           });

@@ -1,4 +1,3 @@
-// Story records: decisions and the owner's precedents, branch versions of a part of the film,
 // concepts (editing techniques) and the links between them and the footage, and the build log
 // (steps, actions, guides and the owner's practice). Each is an event in the one log; the views
 // here are rebuilt from the log like every other view.
@@ -16,6 +15,7 @@ import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6 } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
+import { FILM, placeScene, sceneGiven } from './scenes.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link', 'reveal'],
@@ -31,6 +31,7 @@ export const RULING_STATUS = Object.freeze({ pick: 'picked', rejection: 'rejecte
 // What an agent reads in place of a record or media the door withholds from it.
 export const HELD = Object.freeze({ withheld: 'about media the owner holds' });
 export const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents only when the owner turns on share.private for this project' });
+// The most versions of a scene one ruling compares.
 export const MAX_COMPARED = 200;
 // How far a no reaches: this one item, a kind of item, or a standing rule.
 export const REACH = ['item', 'kind', 'rule'];
@@ -40,7 +41,6 @@ export const LINK_RELATIONS = ['example', 'broader', 'narrower', 'related', 'use
 // explained: the owner put the technique in his own words.
 export const PRACTICE_STATES = ['done', 'stuck', 'done-unaided', 'skipped', 'explained'];
 export const FADES = ['full', 'hint', 'label', 'goal'];
-export const WHOLE_FILM = 'whole-film';
 
 export const GRAPH_TRIGGERS = `
 CREATE TRIGGER IF NOT EXISTS events_precedent_voice BEFORE INSERT ON events
@@ -54,18 +54,19 @@ CREATE TRIGGER IF NOT EXISTS events_precedent_reach BEFORE INSERT ON events
 
 export const GRAPH_VIEWS = `
 CREATE TABLE IF NOT EXISTS decisions (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
-  choice TEXT NOT NULL, part TEXT, class TEXT NOT NULL, superseded_by TEXT, src TEXT, data TEXT NOT NULL);
+  choice TEXT NOT NULL, scene TEXT, class TEXT NOT NULL, superseded_by TEXT, src TEXT, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS decisions_choice ON decisions (project, choice, event);
 CREATE TABLE IF NOT EXISTS options (decision TEXT NOT NULL, n INTEGER NOT NULL, id TEXT NOT NULL, choice TEXT NOT NULL, label TEXT NOT NULL,
   data TEXT NOT NULL, PRIMARY KEY (decision, id));
 CREATE TABLE IF NOT EXISTS precedents (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
-  kind TEXT NOT NULL, decision TEXT, part TEXT, topics TEXT NOT NULL, scope TEXT NOT NULL, status TEXT NOT NULL, superseded_by TEXT,
+  kind TEXT NOT NULL, decision TEXT, scene TEXT, topics TEXT NOT NULL, scope TEXT NOT NULL, status TEXT NOT NULL, superseded_by TEXT,
   class TEXT NOT NULL, src TEXT, data TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS precedents_part ON precedents (project, part, event);
-CREATE VIRTUAL TABLE IF NOT EXISTS precedent_search USING fts5(words, question, options, pick, rejected, context, part, topics, tokenize = 'porter unicode61');
+CREATE INDEX IF NOT EXISTS precedents_scene ON precedents (project, scene, event);
+CREATE VIRTUAL TABLE IF NOT EXISTS precedent_search USING fts5(words, question, options, pick, rejected, context, scene, topics, tokenize = 'porter unicode61');
 CREATE TABLE IF NOT EXISTS branches (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
-  part TEXT NOT NULL, label TEXT NOT NULL, parent TEXT, class TEXT NOT NULL, src TEXT, data TEXT NOT NULL);
+  scene TEXT NOT NULL, label TEXT NOT NULL, parent TEXT, class TEXT NOT NULL, src TEXT, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS branches_author ON branches (author);
+CREATE INDEX IF NOT EXISTS branches_scene ON branches (project, scene, event);
 CREATE INDEX IF NOT EXISTS branches_parent ON branches (parent);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
   digest TEXT NOT NULL, data TEXT NOT NULL);
@@ -98,13 +99,6 @@ const CHOICE = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+){0,5}$/;
 const REF = /^(?:[a-z]{1,2}\d+|a[0-9a-f]{16}|cut0:\/\/[a-z_]+(?:\/[^\s]{1,240})?)$/;
 const ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 const LINE_NO = /:\d+(?:-\d+)?$/;
-
-// A part of the film as a key: "Intro: the TV opening" becomes "intro-the-tv-opening".
-export function partKey(s) {
-  return String(s ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-}
-// A declared part covers itself and the parts under it ("intro" covers "intro-the-tv-opening").
-export const partCovers = (want, part) => !want || part === want || (part ?? '').startsWith(`${want}-`);
 
 // Words for full-text search: lowercase, no short words, no common words. Words like "no", "not",
 // "never" and "slow" stay: they carry meaning in a precedent.
@@ -200,32 +194,35 @@ function branchLabels(db, ids) {
 export function applyGraph(ctx, ev, p) {
   const { db, index } = ctx;
   const run = (sql, ...a) => db.prepare(sql).run(...a);
+  const get = (sql, ...a) => db.prepare(sql).get(...a);
   // A version or a step is found by what it shows in the main index, and with its reasons in its own
   // one, searched only where the reader may read them (door-graph.mjs).
   const indexReasons = (text, ref, type, asset) => run('INSERT INTO reason_search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)',
     text.slice(0, 20000), ref, type, ev.project ?? '', ev.class, asset);
-  const get = (sql, ...a) => db.prepare(sql).get(...a);
-  const ftsPrecedent = (rowid, f) => run('INSERT INTO precedent_search (rowid, words, question, options, pick, rejected, context, part, topics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    rowid, f.words ?? '', f.question ?? '', f.options ?? '', f.pick ?? '', f.rejected ?? '', f.context ?? '', (f.part ?? '').replace(/-/g, ' '), (f.topics ?? []).join(' '));
+  // The scene a record names, made when it names a new one (scenes.mjs), and the words of its key.
+  const scene = ['decision', 'precedent', 'branch'].includes(ev.kind) ? placeScene(db, ev.project, ev, sceneGiven(p)) : null;
+  const sceneWords = scene ? (get('SELECT key FROM scenes WHERE project = ? AND id = ?', ev.project, scene)?.key ?? '').replace(/-/g, ' ') : '';
+  const ftsPrecedent = (rowid, f) => run('INSERT INTO precedent_search (rowid, words, question, options, pick, rejected, context, scene, topics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    rowid, f.words ?? '', f.question ?? '', f.options ?? '', f.pick ?? '', f.rejected ?? '', f.context ?? '', sceneWords, (f.topics ?? []).join(' '));
   switch (ev.kind) {
     case 'decision': {
       const old = get('SELECT id, event FROM decisions WHERE project = ? AND choice = ? AND superseded_by IS NULL', ev.project, p.choice);
-      run('INSERT INTO decisions (id, event, time, project, author, choice, part, class, superseded_by, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)',
-        ev.ref, ev.id, ev.time, ev.project, ev.actor, p.choice, p.part ?? null, ev.class, p.src ?? null, JSON.stringify(p));
+      run('INSERT INTO decisions (id, event, time, project, author, choice, scene, class, superseded_by, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)',
+        ev.ref, ev.id, ev.time, ev.project, ev.actor, p.choice, scene, ev.class, p.src ?? null, JSON.stringify(p));
       p.options.forEach((o, n) => run('INSERT INTO options (decision, n, id, choice, label, data) VALUES (?, ?, ?, ?, ?, ?)', ev.ref, n, o.id, p.choice, o.label, JSON.stringify(o)));
       if (old) {
         run('UPDATE decisions SET superseded_by = ? WHERE id = ?', ev.ref, old.id);
         run('DELETE FROM precedent_search WHERE rowid = ?', old.event);
       }
       // An open decision is searchable until the owner rules on it.
-      ftsPrecedent(ev.id, { question: p.question, options: p.options.map((o) => o.label).join(' | '), context: p.context, part: p.part, topics: p.topics });
+      ftsPrecedent(ev.id, { question: p.question, options: p.options.map((o) => o.label).join(' | '), context: p.context, topics: p.topics });
       index(`${p.question}\n${p.options.map((o) => o.label).join('\n')}\n${p.context ?? ''}`, ev.ref, 'decision', ev.project, ev.class, null);
       break;
     }
     case 'precedent': {
       const status = p.kind === 'question' ? 'open' : 'standing';
-      run(`INSERT INTO precedents (id, event, time, project, author, kind, decision, part, topics, scope, status, superseded_by, class, src, data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`, ev.ref, ev.id, ev.time, ev.project, ev.actor, p.kind, p.decision ?? null, p.part ?? null,
+      run(`INSERT INTO precedents (id, event, time, project, author, kind, decision, scene, topics, scope, status, superseded_by, class, src, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`, ev.ref, ev.id, ev.time, ev.project, ev.actor, p.kind, p.decision ?? null, scene,
       JSON.stringify(p.topics ?? []), p.scope, status, ev.class, p.src ?? null, JSON.stringify(p));
       for (const id of p.supersedes ?? []) {
         run('UPDATE precedents SET status = ?, superseded_by = ? WHERE id = ?', p.kind === 'reversal' ? 'reversed' : 'superseded', ev.ref, id);
@@ -242,24 +239,24 @@ export function applyGraph(ctx, ev, p) {
       }
       const versions = branchLabels(db, p.branches);
       if (versions && RULINGS.has(p.kind)) {
-        run(`UPDATE precedents SET status = 'superseded', superseded_by = ? WHERE project = ? AND part IS ? AND decision IS NULL AND id <> ? AND status IN ('standing', 'open')
-          AND kind IN ('pick', 'rejection', 'delegation') AND json_extract(data, '$.branches') IS NOT NULL`, ev.ref, ev.project, p.part ?? null, ev.ref);
+        run(`UPDATE precedents SET status = 'superseded', superseded_by = ? WHERE project = ? AND scene IS ? AND decision IS NULL AND id <> ? AND status IN ('standing', 'open')
+          AND kind IN ('pick', 'rejection', 'delegation') AND json_extract(data, '$.branches') IS NOT NULL`, ev.ref, ev.project, scene, ev.ref);
       }
       const label = (id) => d?.options.find((o) => o.id === id)?.label ?? versions?.get(id) ?? id;
       ftsPrecedent(ev.id, {
         words: [p.text, ...(p.feeling ?? []), ...(p.source ?? []).map((s) => s.quote)].filter(Boolean).join('\n'),
         question: d?.question ?? p.question, options: (d ? d.options.map((o) => o.label) : versions ? [...versions.values()] : p.options ?? []).join(' | '),
         pick: p.pick ? label(p.pick) : '', rejected: (p.rejected ?? []).map((r) => `${label(r.option)} ${r.reason ?? ''}`).join(' | ') + (p.kind_of ? ` ${p.kind_of}` : ''),
-        context: p.context, part: p.part, topics: p.topics,
+        context: p.context, topics: p.topics,
       });
       index([p.text, d?.question ?? p.question, p.pick ? label(p.pick) : null, p.kind_of, p.context].filter(Boolean).join('\n'), ev.ref, 'precedent', ev.project, ev.class, null);
       break;
     }
     case 'branch':
-      run('INSERT INTO branches (id, event, time, project, author, part, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ev.ref, ev.id, ev.time, ev.project, ev.actor, p.part, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
-      index(`${p.label}\n${p.part_label ?? p.part}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
-      indexReasons(`${p.label}\n${p.part_label ?? p.part}\n${p.rationale ?? ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
+      run('INSERT INTO branches (id, event, time, project, author, scene, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ev.ref, ev.id, ev.time, ev.project, ev.actor, scene ?? FILM, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
+      index(`${p.label}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
+      indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
       break;
     case 'concept': {
       run('INSERT OR REPLACE INTO concepts (id, event, time, author, label, digest, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -308,7 +305,8 @@ export function applyGraph(ctx, ev, p) {
 
 // ---------- reading and writing ----------
 
-const choiceOfPick = (p) => (p.kind !== 'pick' ? null : p.decision ?? (p.branches ? `versions:${p.part}` : null));
+// A batch of the owner's picks picks each choice once: a decision, or the versions of a scene.
+const choiceOfPick = (p) => (p.kind !== 'pick' ? null : p.decision ?? (p.branches ? `versions:${p.scene}` : null));
 function onePick(project, payload, earlier = []) {
   const key = choiceOfPick(payload);
   if (key && earlier.some((e) => e.kind === 'precedent' && e.project === project && choiceOfPick(e.payload) === key)) {
@@ -326,6 +324,18 @@ export function graphStore(ctx) {
   const decisionRow = (id) => get('SELECT * FROM decisions WHERE id = ?', id);
   const conceptRow = (id) => get('SELECT * FROM concepts WHERE id = ?', id);
   const conceptId = (v) => (typeof v === 'string' ? v.replace(/^cut0:\/\/concept\//, '') : v);
+  // The scene a record names (scenes.mjs): { scene } of a live one, { scene_name } of one it makes.
+  function sceneField(project, input, c) {
+    if (input.part !== undefined) c.fail('part', 'a record names its scene with scene: a scene\'s id or key from cut0://story/<project>, or a new scene\'s name.');
+    try {
+      const s = ctx.sceneFor(project, input.scene, 'scene');
+      return !s ? {} : s.id ? { scene: s.id } : { scene_name: s.name };
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      c.problems.push(...e.problems);
+      return {};
+    }
+  }
 
   // Media an option or a branch points at: assets or ranges of this project, as cut0 addresses.
   function mediaList(project, list, field, c) {
@@ -362,11 +372,11 @@ export function graphStore(ctx) {
 
   function checkDecision(project, input) {
     const c = check();
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'decision', fix: 'a decision is an object: {"choice", "part", "question", "options": [{"id", "label"}]}.' });
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'decision', fix: 'a decision is an object: {"choice", "scene", "question", "options": [{"id", "label"}]}.' });
     const choice = input.choice;
     if (!(typeof choice === 'string' && CHOICE.test(choice) && choice.length <= 120)) c.fail('choice', 'add choice: a stable key for this question across versions, dotted lowercase, e.g. "opening.song". A new decision with the same choice is its next version.');
     const question = c.text(input.question, 'question', { required: true, max: 1000, fix: 'add question: what the owner is asked, in one sentence.' });
-    const partLabel = c.text(input.part, 'part', { max: 200 });
+    const scene = sceneField(project, input, c);
     const topics = c.topics(input.topics);
     const context = c.text(input.context, 'context', { max: 4000 });
     const options = c.list(input.options, 'options', { max: 12 });
@@ -409,8 +419,7 @@ export function graphStore(ctx) {
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
     c.done();
-    const part = partLabel ? partKey(partLabel) : null;
-    return { class: cls, payload: { choice, question, part, ...(partLabel ? { part_label: partLabel } : {}), topics, options: opts, ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
+    return { class: cls, payload: { choice, question, ...scene, topics, options: opts, ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
   }
 
   function checkPrecedent(env, project, input) {
@@ -420,22 +429,24 @@ export function graphStore(ctx) {
     const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
     let d = null;
     if (input.decision !== undefined && input.decision !== null) d = liveDecision(project, input.decision, 'decision', c);
+    // Versions of one scene the owner compared without a decision: their branches.
     let versions = null;
     if (input.branches !== undefined && input.branches !== null) {
-      if (d) c.fail('branches', 'give decision or branches, not both: branches are versions of a part compared without a decision.');
+      if (d) c.fail('branches', 'give decision or branches, not both: branches are versions of a scene compared without a decision.');
       const list = c.list(input.branches, 'branches', { max: MAX_COMPARED });
-      if (list.length < 2) c.fail('branches', 'branches lists at least two versions of one part that the owner compared.');
+      if (list.length < 2) c.fail('branches', 'branches lists at least two versions of one scene that the owner compared.');
       if (new Set(list).size !== list.length) c.fail('branches', 'a branch is listed twice.');
       versions = list.map((id, i) => {
-        const row = typeof id === 'string' ? get('SELECT id, project, part, label, class, data FROM branches WHERE id = ?', id) : null;
+        const row = typeof id === 'string' ? get('SELECT id, project, scene, label, class, data FROM branches WHERE id = ?', id) : null;
         return row && row.project === project ? row : c.fail(`branches[${i}]`, `${JSON.stringify(id)} is not a branch of project ${project}.`);
       }).filter(Boolean);
-      if (new Set(versions.map((r) => r.part)).size > 1) c.fail('branches', 'branches are versions of one part; these are of several.');
-      if (versions.length && input.part && partKey(input.part) !== versions[0].part) c.fail('part', `the branches are versions of ${versions[0].part}: leave part out.`);
+      if (new Set(versions.map((r) => r.scene)).size > 1) c.fail('branches', 'branches are versions of one scene; these are of several.');
     }
     const asked = d ?? (versions?.length ? { ids: versions.map((r) => r.id) } : null);
-    const partLabel = c.text(input.part, 'part', { max: 200 }) ?? d?.data.part_label ?? (versions?.length ? JSON.parse(versions[0].data).part_label : undefined);
-    const part = input.part ? partKey(input.part) : d?.data.part ?? versions?.[0]?.part ?? null;
+    // Its scene: the one named, else its decision's, else the versions'.
+    const named = sceneField(project, input, c);
+    if (versions?.length && named.scene && named.scene !== versions[0].scene) c.fail('scene', `the branches are versions of ${versions[0].scene}: leave scene out.`);
+    const scene = input.scene !== undefined && input.scene !== null ? named : d?.scene ? { scene: d.scene } : versions?.length ? { scene: versions[0].scene } : {};
     const topics = input.topics !== undefined ? c.topics(input.topics) : d?.data.topics ?? [];
     const question = d ? undefined : c.text(input.question, 'question', { max: 1000 });
     if (versions && input.options !== undefined) c.fail('options', 'the options are the branches compared: leave options out.');
@@ -506,8 +517,8 @@ export function graphStore(ctx) {
     if (env.actor !== 'owner' && RULINGS.has(kind)) {
       const held = `status IN ('standing', 'open') AND ((author = 'owner' AND kind IN ('pick', 'rejection', 'delegation')) OR (kind = 'rejection' AND status = 'standing'))`;
       const ruled = d ? get(`SELECT id, author FROM precedents WHERE decision = ? AND ${held} LIMIT 1`, d.id)
-        : asked ? get(`SELECT id, author FROM precedents WHERE project = ? AND part IS ? AND decision IS NULL AND ${held}
-          AND json_extract(data, '$.branches') IS NOT NULL LIMIT 1`, project, part) : null;
+        : asked ? get(`SELECT id, author FROM precedents WHERE project = ? AND scene IS ? AND decision IS NULL AND ${held}
+          AND json_extract(data, '$.branches') IS NOT NULL LIMIT 1`, project, versions[0].scene) : null;
       if (ruled) {
         c.fail(d ? 'decision' : 'branches', ruled.author === 'owner'
           ? `the owner ruled on this already (${ruled.id}): only the owner changes that ruling, on the board. Post a decision asking the owner, or relay the owner's words as a note.`
@@ -515,10 +526,11 @@ export function graphStore(ctx) {
       }
     }
     // A no the owner lifted for good is given again by the owner alone: a relay of the same no (the
+    // same decision or versions and options, kind of item, or words on the scene or thread) is refused.
     if (env.actor !== 'owner' && kind === 'rejection') {
-      const key = subjectOf({ decision: d?.id, branches: asked && !d ? ids : undefined, rejected, kind_of: kindOf, text, part });
-      const lifted = key ? all(`SELECT p.data FROM precedents p JOIN precedents r ON r.id = p.superseded_by
-        WHERE p.project = ? AND p.kind = 'rejection' AND p.status = 'reversed' AND r.author = 'owner'`, project).some((x) => subjectOf(JSON.parse(x.data)) === key) : false;
+      const key = subjectOf({ decision: d?.id, branches: asked && !d ? ids : undefined, rejected, kind_of: kindOf, text, scene: scene.scene ?? scene.scene_name, thread: thread ?? undefined });
+      const lifted = key ? all(`SELECT p.data, p.scene FROM precedents p JOIN precedents r ON r.id = p.superseded_by
+        WHERE p.project = ? AND p.kind = 'rejection' AND p.status = 'reversed' AND r.author = 'owner'`, project).some((x) => subjectOf({ ...JSON.parse(x.data), scene: x.scene ?? undefined }) === key) : false;
       if (lifted) c.fail('text', 'the owner lifted this for good; only the owner can give it again. Post a decision asking the owner.');
     }
     const wanted = c.cls(input.class);
@@ -530,7 +542,7 @@ export function graphStore(ctx) {
     return {
       class: cls, decision: d,
       payload: {
-        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), part, ...(partLabel ? { part_label: partLabel } : {}), topics,
+        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
         ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
@@ -541,8 +553,9 @@ export function graphStore(ctx) {
 
   function checkBranch(env, project, input) {
     const c = check();
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'branch', fix: 'a branch is an object: {"part", "label", "parent", "rationale", "ranges"}.' });
-    const partLabel = c.text(input.part, 'part', { required: true, max: 200, fix: 'add part: the part of the film this is a version of, e.g. "Opening".' });
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'branch', fix: 'a branch is an object: {"scene", "label", "parent", "rationale", "ranges"}.' });
+    if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
+    const scene = sceneField(project, input, c);
     const label = c.text(input.label, 'label', { required: true, max: 300, fix: 'add label: a short name for this version, e.g. "Opening v2, warmer".' });
     const rationale = c.text(input.rationale, 'rationale', { required: env.type === 'agent', max: 8000, fix: 'add rationale: why this version exists, what it changes from its parent.' });
     let parent = null;
@@ -577,7 +590,7 @@ export function graphStore(ctx) {
     return {
       class: cls,
       payload: {
-        part: partKey(partLabel), part_label: partLabel, label, parent, ...(rationale ? { rationale } : {}), ranges, duration_s: round6(duration),
+        ...scene, label, parent, ...(rationale ? { rationale } : {}), ranges, duration_s: round6(duration),
         ...(sg ? { song: sg } : {}), ...(option ? { option } : {}), ...(post ? { post } : {}), ...(source ? { source, src } : {}),
       },
     };
@@ -798,10 +811,11 @@ export function graphStore(ctx) {
 
   // ---------- outputs ----------
 
-  function decisionOut(row) {
+  // rulingRows: the precedents on it, when a list read them all at once.
+  function decisionOut(row, rulingRows = null) {
     if (!row) return null;
     const d = JSON.parse(row.data);
-    const rulings = all("SELECT * FROM precedents WHERE decision = ? ORDER BY event", row.id).map(precedentOut);
+    const rulings = (rulingRows ?? all("SELECT * FROM precedents WHERE decision = ? ORDER BY event", row.id)).map(precedentOut);
     const live = rulings.filter((p) => p.status === 'standing' && RULINGS.has(p.kind)).at(-1) ?? null;
     // A ruling relayed from chat stays "relayed" until the owner confirms or corrects it on the board
     // (an owner ruling on the same decision then supersedes it).
@@ -809,7 +823,7 @@ export function graphStore(ctx) {
       : live ? RULING_STATUS[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
     return {
       id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
-      choice: d.choice, part: d.part, part_label: d.part_label ?? null, topics: d.topics, question: d.question, options: d.options,
+      choice: d.choice, scene: row.scene, topics: d.topics, question: d.question, options: d.options,
       context: d.context ?? null, post: d.post ?? null, branch: d.branch ?? null, source: d.source ?? null,
       superseded_by: row.superseded_by, status, ruling: live ? live.id : null, precedents: rulings.map((p) => p.id),
     };
@@ -825,7 +839,7 @@ export function graphStore(ctx) {
       id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
       ...precedentLevelOf(db, row.id),
       voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}), class: row.class,
-      decision: p.decision ?? null, part: p.part, part_label: p.part_label ?? null, topics: p.topics ?? [],
+      decision: p.decision ?? null, scene: row.scene, topics: p.topics ?? [],
       question: d?.question ?? p.question ?? null,
       options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : versions ? [...versions].map(([id, l]) => ({ id, label: l })) : (p.options ?? []).map((o) => ({ label: o })),
       ...(versions ? { branches: p.branches } : {}),
@@ -837,11 +851,12 @@ export function graphStore(ctx) {
       ...(p.from ? { from: p.from } : {}),
     };
   }
-  function branchOut(row) {
+  function branchOut(row, kids = null) {
     if (!row) return null;
-    const b = JSON.parse(row.data);
-    const children = all('SELECT id FROM branches WHERE parent = ? ORDER BY event', row.id).map((r) => r.id);
-    return { id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, ...b, children };
+    // Its scene as the view resolved it, not as its payload named it (an id, a name, or a part).
+    const { part: _p, part_label: _l, scene_name: _n, scene: _s, ...b } = JSON.parse(row.data);
+    const children = kids ?? all('SELECT id FROM branches WHERE parent = ? ORDER BY event', row.id).map((r) => r.id);
+    return { id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene, ...b, children };
   }
   function conceptOut(row) {
     if (!row) return null;
@@ -914,11 +929,12 @@ export function graphStore(ctx) {
   // Precedents ranked for the words given: an OR of their words, best first by bm25, with
   // superseded and reversed ones after what replaced them. Topics, when given, keep precedents that
   // share one (or that carry none).
-  function searchPrecedents({ phrasings = [], project, part, topics = [], classes = ['D'], limit = 10, projects } = {}) {
+  function searchPrecedents({ phrasings = [], project, scene, topics = [], classes = ['D'], limit = 10, projects } = {}) {
     const ts = [...new Set(phrasings.flatMap(terms))];
     if (!ts.length) return [];
     const rows = all('SELECT rowid, bm25(precedent_search) AS score FROM precedent_search WHERE precedent_search MATCH ? ORDER BY score LIMIT 400', anyOf(ts));
     const want = new Set(topics);
+    const near = scene && project ? ctx.scenesAround(project, scene) : null;
     const out = [];
     for (const r of rows) {
       const p = get('SELECT * FROM precedents WHERE event = ?', r.rowid);
@@ -929,7 +945,7 @@ export function graphStore(ctx) {
       if (projects && !projects(rec.project, rec.class)) continue;
       if (!projects && !classes.includes(rec.class)) continue;
       const data = JSON.parse(rec.data);
-      if (part && !partCovers(part, data.part) && data.part !== WHOLE_FILM) continue;
+      if (near && rec.scene !== null && rec.scene !== FILM && !near.has(rec.scene)) continue;
       const tp = data.topics ?? [];
       if (want.size && tp.length && !tp.some((t) => want.has(t))) continue;
       const status = p ? p.status : 'open';
@@ -939,12 +955,13 @@ export function graphStore(ctx) {
     return out.slice(0, limit);
   }
 
-  // The precedents an agent must see for a part and topics, without searching: every standing
-  // precedent of that part (or the whole film), and every standing rule or kind-wide no that shares
-  // a topic. Rules come first.
-  // A work's own precedents by part and topic, and those lifted to a level that reaches it (its
+  // The precedents an agent must see for a scene and topics, without searching: every standing
+  // precedent of that scene and of the scenes around it up to the film and inside it (scenes.mjs),
+  // every one on the whole film, and every standing rule or kind-wide no that shares a topic.
+  // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
-  function standingFor({ project, part, topics = [], projects }) {
+  function standingFor({ project, scene, topics = [], projects }) {
+    const near = scene ? ctx.scenesAround(project, scene) : null;
     const rows = all(`SELECT p.*, l.level, l.identity AS l_identity, l.outlet AS l_outlet FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
       WHERE p.status IN ('standing', 'open') ORDER BY p.event DESC`);
     const want = new Set(topics);
@@ -956,10 +973,10 @@ export function graphStore(ctx) {
       if (!here && !(above && reaches(db, project, { level: r.level, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
       const tp = JSON.parse(r.topics);
       const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
-      const samePart = here && part && partCovers(part, r.part);
-      const whole = here && (r.part === WHOLE_FILM || r.part === null);
+      const sameScene = here && near && near.has(r.scene);
+      const whole = here && (r.scene === FILM || r.scene === null);
       const shared = tp.some((t) => want.has(t));
-      if (samePart || whole || shared || (above && !here)) hits.push({ row: r, wide });
+      if (sameScene || whole || shared || (above && !here)) hits.push({ row: r, wide });
     }
     hits.sort((a, b) => Number(b.wide) - Number(a.wide));
     return hits.slice(0, 40).map((h) => precedentOut(h.row));
@@ -1106,14 +1123,20 @@ export function graphStore(ctx) {
     },
 
     getDecision: (id) => decisionOut(decisionRow(id)),
-    listDecisions({ project, part, live = true } = {}) {
+    listDecisions({ project, scene, live = true } = {}) {
+      const inside = scene && project ? ctx.scenesUnder(project, scene) : null;
+      const rulings = new Map();
+      for (const r of all(`SELECT * FROM precedents WHERE decision IS NOT NULL ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : []))) {
+        rulings.set(r.decision, [...(rulings.get(r.decision) ?? []), r]);
+      }
       return all(`SELECT * FROM decisions WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ${live ? 'AND superseded_by IS NULL' : ''} ORDER BY event`, ...(project ? [project] : []))
-        .filter((r) => partCovers(part, r.part)).map(decisionOut);
+        .filter((r) => !inside || inside.has(r.scene)).map((r) => decisionOut(r, rulings.get(r.id) ?? []));
     },
     getPrecedent: (id) => precedentOut(get('SELECT * FROM precedents WHERE id = ?', id)),
-    listPrecedents({ project, part, status, kind } = {}) {
+    listPrecedents({ project, scene, status, kind } = {}) {
+      const near = scene && project ? ctx.scenesAround(project, scene) : null;
       return all(`SELECT * FROM precedents WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : []))
-        .filter((r) => (!part || partCovers(part, r.part) || r.part === WHOLE_FILM) && (!status || [].concat(status).includes(r.status)) && (!kind || r.kind === kind))
+        .filter((r) => (!near || near.has(r.scene) || r.scene === FILM || r.scene === null) && (!status || [].concat(status).includes(r.status)) && (!kind || r.kind === kind))
         .map(precedentOut);
     },
     searchPrecedents,
@@ -1121,8 +1144,12 @@ export function graphStore(ctx) {
     getBranch: (id) => branchOut(get('SELECT * FROM branches WHERE id = ?', id)),
     listReveals: (project) => all('SELECT * FROM reveals WHERE project = ? ORDER BY event', project)
       .map((r) => ({ event: r.event, time: r.time, choice: r.choice, options: JSON.parse(r.options), branches: JSON.parse(r.branches) })),
-    listBranches({ project, part } = {}) {
-      return all(`SELECT * FROM branches WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : [])).filter((r) => partCovers(part, r.part)).map(branchOut);
+    listBranches({ project, scene } = {}) {
+      const inside = scene && project ? ctx.scenesUnder(project, scene) : null;
+      const rows = all(`SELECT * FROM branches WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : []));
+      const kids = new Map();
+      for (const r of rows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r.id]);
+      return rows.filter((r) => !inside || inside.has(r.scene)).map((r) => branchOut(r, kids.get(r.id) ?? []));
     },
     getConcept: (id) => conceptOut(conceptRow(id)),
     listConcepts: () => all('SELECT * FROM concepts ORDER BY id').map(conceptOut),

@@ -14,9 +14,11 @@ see footage, frames or file paths through it: you get measurements, ids and `cut
 
 1. Call `lane_resume`. It gives your last checkpoint, your posts, and the owner's answers, verdicts
    and rulings since your stored cursor.
-2. Call `brief` with the project, the part of the film you work on, and its topics. Read every item
-   in `standing`: these are the owner's precedents you must follow. Searching alone misses them.
-3. Read `cut0://vocabulary` once. It lists the owner's feeling words, the topic names, the part
+2. Call `brief` with the project, the scene of the film you work on (its id or key from
+   `cut0://story/<project>`), and its topics. Read every item in `standing`: these are the owner's
+   precedents you must follow, on the scene, the scenes around it and the whole film. Searching
+   alone misses them.
+3. Read `cut0://vocabulary` once. It lists the owner's feeling words, the topic names, the scene
    names, and the editing concepts with their aliases. Use these words when you search.
 
 ## Follow the owner's precedents exactly
@@ -25,7 +27,7 @@ Each precedent has a scope. Keep it as it is.
 
 - `item`: a no to this one thing. It is not a no to things like it.
 - `kind`: a no to a kind of thing, named in `kind_of`, in the owner's words.
-- `rule`: a standing rule for the whole project or the part.
+- `rule`: a standing rule for the whole project or the scene.
 
 Never widen a no. If you think the owner means more than one item, post a decision and ask.
 `words.kind` says whether the text is the owner's own words (`verbatim`) or someone's summary
@@ -44,8 +46,9 @@ from. Fix the range or ask the owner. Only the owner makes or changes a check.
 - `find` with a `type` and no text lists records: `decision`, `precedent`, `branch`, `concept`,
   `step`, `guide`, `claim`, `observation`, `post`, `owner_words`, `asset`.
 - `read` opens any `cut0://` address, for example `cut0://range/<asset>/<in>-<out>` for what was
-  measured in a range, `cut0://precedents/<project>/<part>` for a part's precedents, or
-  `cut0://story/<project>` for the parts in film order with their choices and options.
+  measured in a range, `cut0://precedents/<project>/<scene>` for a scene's precedents, or
+  `cut0://story/<project>` for the film as a tree of scenes in film order, each with what it plays,
+  its choices and their options.
 - Another lane's reasons (a version's rationale, an option's note and recommendation, a step's why)
   read "hidden until you pick" until the owner rules on the choice or looks, and `find` does not
   match words in them. Your own always show. Make your option from the brief, not from theirs.
@@ -73,7 +76,8 @@ a `preview` lists those of the songs heard in it.
   ids of your evidence.
 - Decisions: a question for the owner with two or more options. A new decision with the same
   `choice` key is its next version.
-- Branches: a version of a part, as ranges in order, with its parent and why it exists.
+- Branches: a version of a scene, as ranges in order, with its parent and why it exists. Name the
+  scene by its id or key; a name no scene has makes a new, empty scene at the end of the film.
 - Links: from a range, asset or record to a concept (`example`, `uses`).
 - Steps: what you did, `why`, and `check` (how to see it worked). A step without why and check is
   refused.
@@ -88,7 +92,7 @@ like a path or a media file name is refused.
 
 Post with `board_post`: a preview, a comparison, a decision, a recipe or a document. Send a `key`
 that stays the same on every retry, so a retry never posts twice. To post a new version, use a new
-key and `supersedes`. Give the owner the `url` from the reply. Name the `part` and `topics`, and
+key and `supersedes`. Give the owner the `url` from the reply. Name the `scene` and `topics`, and
 the standing precedents come back with the reply.
 
 Read the answers with `board_inbox` and pass its `next` back as `after`. The owner's pick among
@@ -163,7 +167,7 @@ three exports of a run refused for the owner's noes, the run ends and asks the o
 ## Show the owner a clip
 
 `preview` makes a short MP4 on the owner's Mac for the board: `range` (a range of an asset, of a
-Final Cut sequence as a read of the library places it, of an export, or of a version of a part:
+Final Cut sequence as a read of the library places it, of an export, or of a version of a scene:
 `{"branch"}` plays a branch's ranges in order, `{"decision", "option"}` an option's branch or its
 media in order), `change` (before, then after, of an observed step), `pair` (two ranges side by
 side) or `grid` (2 to 4 options of the same moment played together, in `cells`, with the sound of

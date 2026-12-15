@@ -12,10 +12,11 @@ import { promisify } from 'node:util';
 import { tmpDir, startTestDaemon, request, bearer, board, forged, ownerPost, mint, tool, probe } from './helpers.mjs';
 import { inspect, makeProxy } from '../src/media.mjs';
 import { probeOf } from '../src/ingest.mjs';
-import { extractorActor, agentActor, DAEMON } from '../src/store.mjs';
+import { openStore, extractorActor, agentActor, DAEMON } from '../src/store.mjs';
+import { createStory, storyOf } from '../src/story.mjs';
 import { recordsOf, mediaAssetId, sequenceAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
-import { sequenceVersion, cutWindow, changeWindows } from '../src/preview-plan.mjs';
-import { createPreviews, LANE_RENDERS, RENDERS_ALL } from '../src/previews.mjs';
+import { sequenceVersion, cutWindow, changeWindows, windowOf } from '../src/preview-plan.mjs';
+import { createPreviews, LANE_RENDERS, RENDERS_ALL, LATER_MAX } from '../src/previews.mjs';
 import { MODERN } from '../src/mcp.mjs';
 import { seconds } from '../src/time.mjs';
 import { makeLibrary, IDS } from './fcp-library.mjs';
@@ -355,7 +356,7 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   const maker = agentActor('maker');
   const red = ids['red.mov'];
   const blue = ids['blue.mp4'];
-  const b = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'red then blue', rationale: 'two shots', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 2, out: '17/5' }] }).id;
+  const b = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'red then blue', rationale: 'two shots', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 2, out: '17/5' }] }).id;
   const res = await agentPreview({ project: 'film', recipe: 'range', of: { branch: b } });
   assert.equal(res.status, 200, res.text);
   assert.equal(res.json.duration_s, 2.4);
@@ -369,7 +370,7 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   assert.deepEqual([toneAt(hear, 0.5), toneAt(hear, 1.5)], [440, 880]);
   // A decision's option shows its branch, or its media laid end to end.
   const dec = d.store.addDecision(maker, 'film', {
-    choice: 'opening.look', part: 'Opening', question: 'Which opening?',
+    choice: 'opening.look', scene: 'Opening', question: 'Which opening?',
     options: [{ id: 'A', label: 'red, green', media: [{ asset: red, in: 0, out: 1 }, { asset: ids['green.mp4'], in: 0, out: 1 }] }, { id: 'B', label: 'the branch', branch: b }, { id: 'C', label: 'words only' }],
   }).id;
   const a = await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'A' } });
@@ -377,7 +378,7 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   assert.deepEqual([a.json.duration_s, a.json.parts[0].of], [2, { decision: dec, option: 'A', in_s: 0, out_s: 2 }]);
   assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'B' } })).json.id, res.json.id, 'the same as its branch');
   // A range of a sequence in the list plays as the newest read places it: cuts, lanes, L cuts and fades.
-  const mixed = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with the cut', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: SEQ, in: 2, out: 3 }, { asset: SEQ, in: 5, out: 7 }] }).id;
+  const mixed = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'with the cut', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: SEQ, in: 2, out: 3 }, { asset: SEQ, in: 5, out: 7 }] }).id;
   const m = await agentPreview({ project: 'film', recipe: 'range', of: { branch: mixed } });
   assert.equal(m.json.duration_s, 4);
   assert.ok(!m.json.not_shown.some((l) => /black and silent/.test(l)), m.text);
@@ -389,16 +390,16 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   assert.deepEqual([0.5, 1.5, 3.5].map((t) => toneAt(mh, t)), [440, 440, 660], 'the L cut of the red clip carries on under the blue');
   assert.ok(mh(2.02, 660, 0.1) < mh(3.5, 660, 0.1) / 4, 'the tone fades in from its clip\'s start');
   // Stills and ranges of unknown length cannot be laid end to end: they are left out, and said to be.
-  const still = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with a still', rationale: 'x', ranges: [`cut0://asset/${ids['still.jpg']}`, { asset: red, in: 0, out: 1 }] }).id;
+  const still = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'with a still', rationale: 'x', ranges: [`cut0://asset/${ids['still.jpg']}`, { asset: red, in: 0, out: 1 }] }).id;
   const st = await agentPreview({ project: 'film', recipe: 'range', of: { branch: still } });
   assert.equal(st.json.duration_s, 1);
   assert.ok(st.json.not_shown.includes(`range 1, the still ${ids['still.jpg']} with no in and out (left out: give it in and out to show it)`), st.text);
   // A song under a version plays from film times: it is not laid under the preview.
-  const sung = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with a song', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 1, film_in: 0 } }).id;
+  const sung = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'with a song', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 1, film_in: 0 } }).id;
   const withSong = await agentPreview({ project: 'film', recipe: 'range', of: { branch: sung } });
   assert.ok(withSong.json.not_shown.includes(`the song under it, ${blue} from 1 s (preview the song on its own)`), withSong.text);
   const songOption = d.store.addDecision(maker, 'film', {
-    choice: 'opening.tune', part: 'Opening', question: 'Which tune?',
+    choice: 'opening.tune', scene: 'Opening', question: 'Which tune?',
     options: [{ id: 'A', label: 'red', media: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 2 } }, { id: 'B', label: 'blue', media: [{ asset: blue, in: 0, out: 1 }] }],
   }).id;
   const tuned = await agentPreview({ project: 'film', recipe: 'range', of: { decision: songOption, option: 'A' } });
@@ -406,7 +407,7 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   const both = await agentPreview({ project: 'film', recipe: 'grid', cells: [{ decision: songOption, option: 'A' }, { decision: songOption, option: 'B' }] });
   assert.ok(both.json.not_shown.includes(`A: the song under it, ${blue} from 2 s (preview the song on its own)`), both.text);
   assert.ok(!both.json.not_shown.some((l) => l.startsWith('B: the song')));
-  const long = d.store.addBranch(maker, 'film', { part: 'Middle', label: 'long', rationale: 'x', ranges: [{ asset: ids['long.mp4'], in: 0, out: 70 }] }).id;
+  const long = d.store.addBranch(maker, 'film', { scene: 'Middle', label: 'long', rationale: 'x', ranges: [{ asset: ids['long.mp4'], in: 0, out: 70 }] }).id;
   assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { branch: long } })).json.duration_s, 60);
   const bad = async (of, status, re) => {
     const r = await agentPreview({ project: 'film', recipe: 'range', of });
@@ -450,7 +451,7 @@ test('a grid of 2 to 4 options at the same moment: one clock and one rate, the s
   const A = { asset: red, in: 0, out: 2 };
   const B = { asset: blue, in: 0, out: 3 };
   const C = { asset: ids['white30.mp4'], in: 0, out: 4 };
-  const cut = d.store.addBranch(agentActor('maker'), 'film', { part: 'Grid', label: 'a cut at 1 s', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 0, out: 1 }] }).id;
+  const cut = d.store.addBranch(agentActor('maker'), 'film', { scene: 'Grid', label: 'a cut at 1 s', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 0, out: 1 }] }).id;
   const three = await agentPreview({ project: 'film', recipe: 'grid', cells: [A, B, C], sound: 'B' });
   assert.equal(three.status, 200, three.text);
   const g = three.json;
@@ -751,6 +752,82 @@ test('a lane has at most a few previews waiting to be made; one more is 429 unti
     assert.equal(kept.status, 201, kept.text);
     assert.deepEqual(asked.splice(0), [{ lane: 'poster', queue: false, posts: before }, { lane: 'poster', posts: before + 1 }]);
   } finally { d.previews.request = request; }
+});
+
+test('the owner\'s read that waits is never refused past the cap: its preview waits, then joins the queue and is made by itself; a look says pending for one queued', async () => {
+  const held = createPreviews({ store: d.store, dataDir: tmpDir('previews-owner-wait'), secret: () => 'x', roots: () => [path.join(dir, 'footage'), d.ingest.dirs.proxies], loadLimit: -1, pollMs: 5 });
+  const of = (i) => ({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: i / 8, out: i / 8 + 0.25 } });
+  const asked = Array.from({ length: RENDERS_ALL + 3 }, (_, i) => held.request(of(i), { owner: true, wait: true }));
+  assert.deepEqual(asked.map((v) => v.status), [...Array(RENDERS_ALL + 1).fill('pending'), 'waiting', 'waiting']);
+  assert.equal(held.lookup(of(1), { owner: true }).status, 'pending', 'a look at a queued preview says pending, not not made');
+  assert.deepEqual(held.lookup(of(RENDERS_ALL + 2), { owner: true }), { id: asked.at(-1).id, status: 'waiting', line: 'Other previews are being made first: this one starts by itself once there is room.' });
+  assert.equal(held.request(of(RENDERS_ALL + 2), { owner: true, wait: true }).status, 'waiting', 'asked again, it waits on');
+  // Without wait (the board's own route) the owner is refused as before.
+  assert.throws(() => held.request(of(30), { owner: true }), (e) => e.status === 429);
+  // Past the most that wait, a read still waits in the owner's words: the oldest waiting gives way.
+  const from0 = (i) => ({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: 0, out: `${i + 1}/25` } });
+  const lots = Array.from({ length: LATER_MAX + 20 }, (_, i) => held.request(from0(i), { owner: true, wait: true }));
+  assert.ok(lots.every((v) => v.status === 'waiting' || v.status === 'pending'), JSON.stringify(lots.map((v) => v.status)));
+  assert.equal(held.lookup(from0(LATER_MAX + 19), { owner: true }).line, 'Other previews are being made first: this one starts by itself once there is room.');
+  assert.notEqual(held.lookup(from0(0), { owner: true }).status, 'waiting', 'the oldest gave way');
+  await held.stop();
+  // With renders running, the waiting ones are made in turn, with no one asking again.
+  const quick = createPreviews({ store: d.store, dataDir: tmpDir('previews-owner-drain'), secret: () => 'x', roots: () => [path.join(dir, 'footage'), d.ingest.dirs.proxies], loadLimit: 1000 });
+  const many = Array.from({ length: RENDERS_ALL + 3 }, (_, i) => quick.request(of(i), { owner: true, wait: true }));
+  assert.ok(many.some((v) => v.status === 'waiting'));
+  await quick.idle();
+  assert.deepEqual(many.map((v) => quick.lookup(of(many.indexOf(v)), { owner: true }).status), Array(RENDERS_ALL + 3).fill('ready'));
+  await quick.stop();
+});
+
+test('a version of a minute or more, at any rate, previews its first minute to the last frame at or before 60 s: a version, a decision\'s option, and a scene that plays its pick', async () => {
+  // The end of a version's own preview was the frame nearest the limit: at 23.976 that is 60.018 s,
+  // past the most a preview shows, so a version of a minute or more of 23.976 media had none (an
+  // older cut0 had this too). It is the last frame at or before the limit now.
+  const s = openStore(path.join(tmpDir('previews-minute'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  // Renders wait on the load (a limit no load is under): nothing is made while the test reads.
+  const previews = createPreviews({ store: s, dataDir: tmpDir('previews-minute-data'), secret: () => 'x', loadLimit: -1, pollMs: 5 });
+  createStory({ store: s, previews });
+  const maker = agentActor('maker');
+  const env = extractorActor('probe', 'ffprobe', 'test');
+  const pick = (op) => { const b = s.ownerBegin([op]); return s.ownerFinish({ challenge: b.challenge, events: b.events })[0]; };
+  const OWNER_READER = { owner: true, seen: () => true, shown: () => true };
+  // The nine rates of Final Cut, 48, 12.5, 120, and media of a variable rate (its mean).
+  const rates = [['24000/1001', 23.976], ['24', 24], ['25', 25], ['30000/1001', 29.97], ['30', 30], ['48', 48], ['50', 50], ['60000/1001', 59.94], ['60', 60],
+    ['25/2', 12.5], ['120', 120], ['1873/63', 1873 / 63]];
+  for (const [i, [rate, fps]] of rates.entries()) {
+    const asset = `a${String(i + 1).padStart(16, '0')}`;
+    s.recordAsset(env, 'demo', { id: asset, path: `/synthetic/r${i}.mov`, type: 'video', probe: { type: 'video', duration: 100, fps, rate, width: 320, height: 180 } });
+    const [n, d] = rate.includes('/') ? rate.split('/').map(Number) : [Number(rate), 1];
+    // A minute, a minute and a frame, and a minute and a half.
+    for (const long of ['60', `${60 * n + d}/${n}`, '90']) {
+      const what = `${fps.toFixed(3)} fps, ${long} s`;
+      const ranges = [{ asset, in: 0, out: long }];
+      const within = (v, how) => assert.ok(v.duration_s <= 60 && v.duration_s > 60 - d / n - 1e-6, `${what}, ${how}: ${v.duration_s} s is not the last frame at or before 60 s`);
+      const b = s.addBranch(maker, 'demo', { scene: `Scene ${i} ${long}`, label: 'long', rationale: 'x', ranges }).id;
+      within(previews.request({ project: 'demo', recipe: 'range', of: { branch: b } }, { owner: true, queue: false }), 'a version');
+      const dec = s.addDecision(maker, 'demo', { choice: `long.r${i}.l${long.length}`, scene: `Choice ${i} ${long}`, question: 'Which?',
+        options: [{ id: 'A', label: 'long', media: ranges }, { id: 'B', label: 'short', media: [{ asset, in: 0, out: 1 }] }] }).id;
+      within(previews.request({ project: 'demo', recipe: 'range', of: { decision: dec, option: 'A' } }, { owner: true, queue: false }), 'an option');
+      // A scene that plays the version picked: its preview is that version's first minute.
+      const scene = s.getBranch(b).scene;
+      s.addBranch(maker, 'demo', { scene, label: 'short', rationale: 'x', ranges: [{ asset, in: 0, out: 1 }] });
+      pick({ op: 'story_pick', project: 'demo', choice: `versions:${scene}`, option: b });
+      const node = storyOf(s, 'demo', { reader: OWNER_READER, previews }).film.children.find((x) => x.id === scene);
+      assert.notEqual(node.preview?.status ?? 'none', 'none', `${what}, a scene: ${JSON.stringify(node.preview)}`);
+      within(previews.request(node.preview.request, { owner: true, queue: false }), 'a scene');
+    }
+  }
+  // A window asked at a minute is never refused for its rounding either: the board's option of one
+  // range of a timeline asks for in plus 60 s.
+  for (const [rate, fps] of rates) {
+    const version = { rate: seconds(rate), length: seconds(90) };
+    const [t0, t1] = windowOf(version, '1001/24000', `${seconds('1001/24000').add(seconds(60))}`, { max: 60 });
+    assert.ok(t1.sub(t0).toNumber() <= 60 && t1.sub(t0).toNumber() > 60 - 2 / fps, `${fps} fps: ${t1.sub(t0).toNumber()}`);
+  }
+  await previews.stop();
+  s.close();
 });
 
 test('each file stays under the size cap, and past the cache cap the least recently watched go first', async () => {

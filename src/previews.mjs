@@ -26,8 +26,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
-import { ASSET_ID, round6 } from './records.mjs';
-import { seconds } from './time.mjs';
+import { ASSET_ID, round6, rangeUri } from './records.mjs';
+import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import {
@@ -47,13 +47,18 @@ export const PREVIEW_ID = /^v[0-9a-f]{16}$/;
 // all, and apart from those RENDERS_ALL of the owner's. One more is refused (429) until one is made.
 export const LANE_RENDERS = 2;
 export const RENDERS_ALL = 6;
+// The owner's previews that wait past the cap for a read that waits, at most.
+export const LATER_MAX = 100;
+export const WAITING_LINE = 'Other previews are being made first: this one starts by itself once there is room.';
+// The most ranges one side plays in order.
+const MAX_RANGES = 200;
 const MIB = 1024 * 1024;
 // Every preview that shows the same is one file, so the file names none of them.
 const COMMENT = 'cut0 preview: a small copy for the owner\'s board, which lists what it does not show';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // What an agent sent, as a refusal says it back: quoted, and only its start.
 const said = (v, n = 40) => JSON.stringify(String(v).slice(0, n));
-const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), {"export", "in", "out"}, {"branch", "in", "out"} (a branch\'s ranges in order) or {"decision", "option", "in", "out"} (the option\'s branch, or its media in order).';
+const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), {"export", "in", "out"}, {"branch", "in", "out"} (a branch\'s ranges in order), {"decision", "option", "in", "out"} (the option\'s branch, or its media in order) or {"ranges": [...], "in", "out"} (ranges in order, as a scene plays them).';
 
 // The tool as MCP lists it.
 const sideSchema = {
@@ -68,7 +73,7 @@ const sideSchema = {
 };
 export const PREVIEW_TOOL = {
   name: 'preview', title: 'Make a short clip for the owner',
-  description: 'Make a short MP4 the owner watches on the board, from the proxies on this Mac. recipe "range": one range (of an asset, of a Final Cut sequence as a read of the library places it, of an export, or of a version of a part: a branch or a decision\'s option) in of. '
+  description: 'Make a short MP4 the owner watches on the board, from the proxies on this Mac. recipe "range": one range (of an asset, of a Final Cut sequence as a read of the library places it, of an export, or of a version of a scene: a branch or a decision\'s option) in of. '
     + 'recipe "change": before, then after, of a timeline change: step (an observed step id from the Final Cut connector) or before and after. recipe "pair": two ranges side by side (left and right, or step), with the sound of one side. '
     + 'recipe "grid": 2 to 4 options of the same moment played together (cells, in order A to D; three or four in a 2x2 grid), at one frame rate, the shorter ones held on their last frame, with the sound of one cell. '
     + `A range is at most ${MAX_RANGE_S} s, each side of a change or pair and each cell of a grid at most ${MAX_SIDE_S} s. Returns the preview's id, its parts, and not_shown: what it does not show (effects, titles, transitions, speed changes, held media and the like). `
@@ -124,6 +129,9 @@ export function createPreviews({
   const failures = new Map();
   const touched = new Map();
   const queue = [];
+  // The owner's previews past the owner's RENDERS_ALL, asked for by a read that waits (the story's
+  // scene read): each joins the queue by itself once one of the owner's is made. At most LATER_MAX.
+  const later = [];
   const waiters = [];
   let running = null;
   let stopping = false;
@@ -133,8 +141,11 @@ export function createPreviews({
   // ---------- records: one small file per preview id ----------
 
   const recFile = (id) => path.join(dir, `${id}.json`);
+  // The ids that have a record file, listed once: a lookup of a preview never made reads no disk.
+  const known = new Set(fs.readdirSync(dir).filter((f) => PREVIEW_ID.test(f.slice(0, -5)) && f.endsWith('.json')).map((f) => f.slice(0, -5)));
   function load(id) {
     if (records.has(id)) return records.get(id);
+    if (!known.has(id)) return null;
     try {
       const rec = JSON.parse(fs.readFileSync(recFile(id), 'utf8'));
       records.set(id, rec);
@@ -145,6 +156,7 @@ export function createPreviews({
     const tmp = `${recFile(rec.id)}.part-${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 });
     fs.renameSync(tmp, recFile(rec.id));
+    known.add(rec.id);
     records.set(rec.id, rec);
   }
 
@@ -212,7 +224,7 @@ export function createPreviews({
   // A version is laid out once, however many sides and previews show it.
   function versionOf(project, side) {
     const { versions } = now();
-    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision, side.run ?? side.option ?? null, side.runs ?? null]);
+    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision ?? side.ranges, side.run ?? side.option ?? null, side.runs ?? null]);
     if (!versions.has(key)) versions.set(key, layOut(project, side));
     return versions.get(key);
   }
@@ -229,6 +241,7 @@ export function createPreviews({
       const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
       return rangesVersion(store, o.media, { playable, song: o.song, sequence });
     }
+    if (side.kind === 'ranges') return rangesVersion(store, side.ranges, { playable, sequence });
     return assetVersion(store.getAsset(side.asset), { playable });
   }
 
@@ -260,6 +273,24 @@ export function createPreviews({
     return { kind: 'option', decision: dec.id, option: opt.id, ...readsOf(project, opt.media) };
   }
 
+  // Ranges in order, each of an asset of the project with an in before its out, as addresses.
+  function rangeList(project, list, field) {
+    if (!Array.isArray(list) || !list.length || list.length > MAX_RANGES) throw new Refusal({ field, fix: `${field} is a list of 1 to ${MAX_RANGES} ranges, each "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"}.` });
+    return list.map((x, i) => {
+      let r = null;
+      try { r = rangeOf(x); } catch { /* not a time: refused below */ }
+      if (!r || !ASSET_ID.test(String(r.asset)) || !store.inProject(project, r.asset)) throw new Refusal({ field: `${field}[${i}]`, fix: `${field}[${i}] is a range of an asset of project ${project}.` }, 404);
+      if (!r.in || !r.out || r.out.cmp(r.in) <= 0) throw new Refusal({ field: `${field}[${i}]`, fix: `${field}[${i}] needs an in before its out.` });
+      return rangeUri(r.asset, r.in, r.out);
+    });
+  }
+  // Where a side asked for whole ends: the version's end, or past max seconds the last frame at or
+  // before max, so the window is never longer than max (the nearest frame may be past it).
+  const upTo = (version, max) => {
+    const limit = seconds(max);
+    if (version.length.cmp(limit) <= 0) return version.length.toString();
+    return (version.rate ? onGrid(frameAtOrBefore(limit, version.rate), version.rate) : limit).toString();
+  };
   // One side of a request, checked and pinned: { kind, asset | export, run?, in, out }.
   function sideOf(project, input, field, max) {
     let o = input;
@@ -274,13 +305,18 @@ export function createPreviews({
     if (o.branch !== undefined || o.decision !== undefined) {
       side = recordSide(project, o, field);
       version = versionOf(project, side);
-      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: Math.min(max, version.length.toNumber()) };
+      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: upTo(version, max) };
+    } else if (o.ranges !== undefined) {
+      side = { kind: 'ranges', ranges: rangeList(project, o.ranges, `${field}.ranges`) };
+      side = { ...side, ...readsOf(project, side.ranges) };
+      version = versionOf(project, side);
+      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: upTo(version, max) };
     } else if (o.export !== undefined) {
       const x = typeof o.export === 'string' && /^x\d+$/.test(o.export) ? store.getExport(o.export) : null;
       if (!x || x.project !== project) throw new Refusal({ field: `${field}.export`, fix: `${said(o.export)} is not an export of project ${project}.` }, 404);
       side = { kind: 'export', export: x.id };
       version = versionOf(project, side);
-      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: Math.min(max, version.length.toNumber()) };
+      if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: upTo(version, max) };
     } else {
       const a = typeof o.asset === 'string' && ASSET_ID.test(o.asset) && store.inProject(project, o.asset) ? store.getAsset(o.asset) : null;
       if (!a) throw new Refusal({ field: `${field}.asset`, fix: `asset ${said(o.asset)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
@@ -404,6 +440,7 @@ export function createPreviews({
     if (side.kind === 'sequence') return { sequence: side.asset, run: side.run, ...span };
     if (side.kind === 'branch') return { branch: side.branch, ...span };
     if (side.kind === 'option') return { decision: side.decision, option: side.option, ...span };
+    if (side.kind === 'ranges') return { ranges: side.ranges.length, ...span };
     return { asset: side.asset, uri: `cut0://range/${side.asset}/${side.in}-${side.out}`, ...span };
   }
 
@@ -467,19 +504,40 @@ export function createPreviews({
   // ---------- the render queue: one at a time, niced, at utility QoS, waiting while the Mac is busy ----------
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
-  function enqueue(plan, rec, lane) {
-    if (running?.key === plan.key || queue.some((q) => q.plan.key === plan.key)) return;
+  const queued = (key) => running?.key === key || queue.some((q) => q.plan.key === key);
+  const isLater = (key) => later.some((q) => q.plan.key === key);
+  // wait: the owner's read that waits past the cap; true when the preview waits in later.
+  function enqueue(plan, rec, lane, { wait = false } = {}) {
+    if (queued(plan.key)) return false;
     const again = 'ask again once one of them is ready (preview {"id": "<id>"} says).';
     const mine = queue.filter((q) => q.lane === lane).length;
+    // The owner's read never meets the cap: past LATER_MAX waiting, the oldest waiting gives way
+    // (a read of its scene asks for it again), so the newest the owner opened wait.
+    if (!lane && mine >= RENDERS_ALL && wait) {
+      if (!isLater(plan.key)) {
+        if (later.length >= LATER_MAX) later.shift();
+        later.push({ plan, rec, lane: null });
+      }
+      return true;
+    }
     if (!lane && mine >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `the owner has ${mine} previews waiting to be made, the most: ${again}` }, 429);
     if (lane && mine >= LANE_RENDERS) throw new Refusal({ field: 'preview', fix: `lane ${lane} has ${mine} previews waiting to be made, the most for one lane: ${again}` }, 429);
     const agents = queue.filter((q) => q.lane).length;
     if (lane && agents >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `agents have ${agents} previews waiting to be made, the most in all: ${again}` }, 429);
     queue.push({ plan, rec, lane });
     pump();
+    return false;
   }
-  function settle() { if (!running && !queue.length) for (const w of waiters.splice(0)) w(); }
+  // The owner's waiting previews join the queue while the owner has room in it.
+  function fromLater() {
+    while (later.length && queue.filter((q) => !q.lane).length < RENDERS_ALL) {
+      const next = later.shift();
+      if (!queued(next.plan.key)) queue.push(next);
+    }
+  }
+  function settle() { if (!running && !queue.length && !later.length) for (const w of waiters.splice(0)) w(); }
   async function pump() {
+    fromLater();
     if (running || stopping) return settle();
     const next = queue.shift();
     if (!next) return settle();
@@ -563,6 +621,7 @@ export function createPreviews({
     for (const r of recs.slice(0, Math.max(0, recs.length - keepRecords))) {
       fs.rmSync(path.join(dir, r.f), { force: true });
       records.delete(r.f.slice(0, -5));
+      known.delete(r.f.slice(0, -5));
       plans.delete(r.f.slice(0, -5));
     }
     return { evicted: gone, bytes: total };
@@ -577,7 +636,7 @@ export function createPreviews({
 
   // Where a preview is now. queue: false only reads (a listing); otherwise a missing file is queued,
   // for the lane that asks (null: the owner).
-  function statusOf(rec, { queue: q = true, lane = null } = {}) {
+  function statusOf(rec, { queue: q = true, lane = null, wait = false } = {}) {
     const plan = planOf(rec);
     if (rec.key !== plan.key) {
       // A new plan (a hold changed, a file became playable): the file made for the old one goes.
@@ -589,8 +648,9 @@ export function createPreviews({
     if (fs.existsSync(file)) return { rec, plan, status: 'ready', file, bytes: fs.statSync(file).size };
     const failed = failures.get(plan.key);
     if (failed && Date.now() - failed.at < retryMs) return { rec, plan, status: 'failed', error: failed.line };
-    if (!q) return { rec, plan, status: 'not made', line: 'made when the owner opens it' };
-    enqueue(plan, rec, lane);
+    if (isLater(plan.key)) return { rec, plan, status: 'waiting', line: WAITING_LINE };
+    if (!q) return queued(plan.key) ? { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) } : { rec, plan, status: 'not made', line: 'made when the owner opens it' };
+    if (enqueue(plan, rec, lane, { wait })) return { rec, plan, status: 'waiting', line: WAITING_LINE };
     return { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) };
   }
 
@@ -641,12 +701,13 @@ export function createPreviews({
     const rec = load(id);
     if (!rec) return { id, status: 'not made' };
     const st = statusOf(rec, { queue: false });
-    return { id, status: st.status, ...(owner && st.status === 'ready' ? { url: signedUrl(id) } : {}) };
+    return { id, status: st.status, ...(st.status === 'waiting' ? { line: WAITING_LINE } : {}), ...(owner && st.status === 'ready' ? { url: signedUrl(id) } : {}) };
   }
 
   // lane: the agent's lane that asks (its previews waiting are bounded); owner: the owner's board;
   // queue: false only looks (a preview not made stays so).
-  function request(a = {}, { owner = false, lane = null, queue: q = true } = {}) {
+  // wait: the owner's read past the owner's cap waits its turn (status waiting) and is not refused.
+  function request(a = {}, { owner = false, lane = null, queue: q = true, wait = false } = {}) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'arguments', fix: 'preview takes an object.' });
     if (a.id !== undefined) {
       const rec = PREVIEW_ID.test(String(a.id)) ? load(a.id) : null;
@@ -662,7 +723,26 @@ export function createPreviews({
     } else {
       try { const now = Date.now() / 1000; fs.utimesSync(recFile(id), now, now); } catch { /* evicted meanwhile */ }
     }
-    return view(statusOf(rec, { lane }), { owner });
+    return view(statusOf(rec, { lane, wait: wait && !lane }), { owner });
+  }
+
+  // What a request names, for a caller's work (scene-work.mjs): { project, branches, decisions,
+  // steps }. A request by id names what its record does. Refused as request would refuse it.
+  function named(a = {}) {
+    if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'arguments', fix: 'preview takes an object.' });
+    let spec;
+    if (a.id !== undefined) {
+      const rec = PREVIEW_ID.test(String(a.id)) ? load(a.id) : null;
+      if (!rec || (a.project !== undefined && rec.spec.project !== a.project)) throw new Refusal({ field: 'id', fix: `no preview ${said(a.id)}${a.project ? ` in project ${said(a.project, 64)}` : ''}.` }, 404);
+      spec = rec.spec;
+    } else spec = specOf(a);
+    const sides = spec.sides ?? [];
+    return {
+      project: spec.project,
+      branches: sides.filter((x) => x?.kind === 'branch').map((x) => x.branch),
+      decisions: sides.filter((x) => x?.kind === 'option').map((x) => x.decision),
+      steps: spec.step ? [spec.step] : [],
+    };
   }
 
   // GET /media/preview/<id>: the owner session or a signed URL that has not expired.
@@ -724,7 +804,7 @@ export function createPreviews({
   }
 
   return {
-    request, lookup, serve, serveId, peek, board, evict, signedUrl, dir, filesDir, state,
+    request, named, lookup, serve, serveId, peek, board, evict, signedUrl, dir, filesDir, state,
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.
@@ -732,6 +812,7 @@ export function createPreviews({
     async stop() {
       stopping = true;
       queue.length = 0;
+      later.length = 0;
       abort?.abort();
       while (running) await sleep(20);
       settle();

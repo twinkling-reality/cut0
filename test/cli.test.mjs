@@ -45,6 +45,16 @@ test('ingest with the lead token; status, find, read and propose with a lane tok
   assert.match(p.stdout, /Proposed 1 claim/);
   const r = await cli(['read', 'cut0://projects', '--json'], env);
   assert.ok(JSON.parse(r.stdout).projects.some((x) => x.id === 'demo'));
+  // A brief and a find for a scene; a --part left from before scenes is refused with the fix.
+  const b = await cli(['brief', '--project', 'demo', '--scene', 'Opening', '--json'], env);
+  assert.equal(b.code, 0, b.stderr);
+  assert.equal(JSON.parse(b.stdout).scene_name, 'Opening');
+  assert.equal((await cli(['find', 'loudness', '--project', 'demo', '--scene', 'Opening', '--json'], env)).code, 0);
+  for (const cmd of [['brief', '--project', 'demo'], ['find', 'loudness', '--project', 'demo']]) {
+    const old = await cli([...cmd, '--part', 'Opening'], env);
+    assert.equal(old.code, 2, cmd[0]);
+    assert.match(old.stderr, /parts are scenes now: send scene/);
+  }
 });
 
 test('exit 2 with the fix on stderr when refused; exit 1 when the daemon is not there', async () => {
