@@ -169,10 +169,13 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const markAfter = new Map(marks.after.map((m) => [m.id, m]));
   const placeOf = (id) => { const x = W.get(id); return x.line === PRIMARY ? 'primary' : x.line !== null ? 'storyline' : 'connected'; };
   const laneOf = (id) => { const x = W.get(id); return x.line === null ? x.lane : x.line === PRIMARY ? 0 : W.get(x.line).lane; };
+  // Where a clip opens in its source as the owner has it: a start trim from a medium at another rate
+  // moves its start by whole frames of the project (the working copy's length and start follow
+  // them), which may land it less than half a frame of its source from the in-point the working
+  // copy has, until its source changes again.
   const landedAt = new Map();
   const landing = (id) => { const x = W.get(id); const l = landedAt.get(id); return l && has(x.src) && l.src.eq(x.src) ? l : null; };
   const opensAt = (id) => landing(id)?.from ?? W.get(id).src;
-  const ownLength = (id) => W.duration(id).sub(landing(id)?.by ?? ZERO);
   // An item of the working copy as an action points at it: what the owner sees of it in the timeline.
   const target = (id) => {
     const x = W.get(id);
@@ -811,14 +814,18 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     const give = () => { if (list.length) edit(`Trim ${named(n)} at ${tc(W.start(id))}`, ['trim', 'timecode'], list.splice(0), c); };
     if (!near(dIn, 0)) {
       const s0 = W.start(id); const tg = target(id); const what = here(id);
-      const whole = dIn.n < 0n ? onGrid(nFrames(dIn.mul(-1)), R).mul(-1) : onGrid(nFrames(dIn), R);
+      // the trim moves the start by the whole frames of the project the step names, which from a
+      // medium at another rate may land it between two frames of its source, less than half a frame
+      // from the new version's in-point: the clip opens where it lands (opensAt), and what rides on
+      // it moves by those frames
+      const whole = dIn.n > 0n ? onFrame(T0.add(s0).add(dIn), R).sub(onFrame(T0.add(s0), R)) : onFrame(dIn.mul(-1), R).mul(-1);
       const from = x.src.add(whole);
       const lands = startsWith(from, n);
       let one;
       if (dIn.n > 0n) {
         // what is connected to its content moves back with it: one the trim would take before the
         // timeline's start moves later first, so the trim leaves it where it is
-        if (!connected) for (const k of [...W.get(id).kids]) if (W.start(k).sub(dIn).cmp(W.base) < 0) nudgeConnected(k, dIn, 'so the trim, which takes it back with the clip\'s content, leaves it where it is');
+        if (!connected) for (const k of [...W.get(id).kids]) if (W.start(k).sub(whole).cmp(W.base) < 0) nudgeConnected(k, whole, 'so the trim, which takes it back with the clip\'s content, leaves it where it is');
         const at = s0.add(dIn);
         one = { do: `${goto(at)} (the frame that now opens the clip), select ${what}, and choose Trim > Trim Start (Option-[).`, why: `to start the clip ${fr(dIn)} later in its source, at ${srcTc(n.sourceIn, n)}`,
           check: `the clip ${connected ? `starts at ${tc(at)}` : `starts at ${tc(s0)}`} ${lands} of its source`, panel: 'timeline', control: 'Trim > Trim Start', at, action: { op: 'trimStart', target: tg, at: tc(at) } };
@@ -826,14 +833,14 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
         one = { do: `Click the start edge of ${what} so it highlights, type -${typed(dIn.mul(-1))} (${fr(dIn.mul(-1))}), and press Return.`, why: `to start the clip ${fr(dIn.mul(-1))} earlier in its source, at ${srcTc(n.sourceIn, n)}`,
           check: `the clip starts${connected ? ` at ${tc(s0.add(dIn))}` : ''} ${lands} of its source`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: s0, action: { op: 'trimEdge', target: tg, edge: 'start', frames: -nFrames(dIn.mul(-1)) } };
       }
-      staged(give, () => { along(id, (t) => t.trimStart(id, dIn)); if (!from.eq(W.get(id).src)) landedAt.set(id, { from, src: W.get(id).src, by: whole.sub(dIn) }); });
+      staged(give, () => { along(id, (t) => t.trimStart(id, dIn, whole)); if (!from.eq(W.get(id).src)) landedAt.set(id, { from, src: W.get(id).src }); });
       list.push(one);
     }
     const dOut = n.sourceIn.add(n.duration).sub(W.get(id).src.add(W.get(id).dur));
     if (!near(dOut, 0)) {
       const tg = target(id); const e = W.end(id); const what = here(id);
       // from the length the owner has, which a start trim between frames of the source leaves
-      const at = W.start(id).add(n.duration); const more = n.duration.sub(ownLength(id));
+      const at = W.start(id).add(n.duration); const more = n.duration.sub(W.duration(id));
       const two = more.n < 0n
         ? { do: `${goto(at)}, select ${what}, and choose Trim > Trim End (Option-]).`, why: `to end the clip ${fr(more.mul(-1))} sooner`, check: `the clip ends at ${tc(at)}, ${len(n.duration)} long`, panel: 'timeline', control: 'Trim > Trim End', at, action: { op: 'trimEnd', target: tg, at: tc(at) } }
         : { do: `Click the end edge of ${what} (at ${tc(e)}) so it highlights, type +${typed(more)} (${fr(more)}), and press Return.`, why: `to let the clip run ${fr(more)} longer`, check: `the clip ends at ${tc(at)}, ${len(n.duration)} long`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: e, action: { op: 'trimEdge', target: tg, edge: 'end', frames: nFrames(more) } };

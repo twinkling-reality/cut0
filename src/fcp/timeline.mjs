@@ -791,13 +791,17 @@ export class Timeline {
     return [];
   }
   // Trim the start k later in the item's own time (earlier when k is negative). In a storyline the
-  trimStart(id, k) {
+  // start stays put and what comes after ripples; a connected item's start moves. by: how much the
+  // trim takes off the timeline, when that is not k: whole frames of the project, from a source at
+  // another rate. The item then opens by later in its content, and what is connected to it moves
+  // as much, while its source in-point is k later.
+  trimStart(id, k, by = k) {
     const x = this.items.get(id); const was = this.spanOf(id);
     if (x.src !== null) x.src = x.src.add(k);
     if (x.map) x.map = { ...x.map, start: x.map.start.add(k) };
-    x.own0 = x.own0.add(k);
-    resize(x, x.dur.sub(k));
-    if (x.line === null) x.anchor = x.anchor.add(k);
+    x.own0 = x.own0.add(by);
+    resize(x, x.dur.sub(by));
+    if (x.line === null) x.anchor = x.anchor.add(by);
     this.resized(id);
     this.guard(id, was);
     return [];

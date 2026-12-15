@@ -112,9 +112,11 @@ to it. A trim moves an edge by whole frames of the project too: from a medium at
 trim whose nearest whole number of frames lands half a frame of the source or more from the new
 version's in-point is a pitfall, and it gives the length and end the clip must have, with the source
 range Replace lands it on exactly. One that lands nearer is a step, whose check names the frame of
-the source the clip starts in after that trim, and the steps after it count from the length that
-trim leaves and name the clip by where it opens. No step names a time before the timeline's start: a connected
-clip a trim would take there is moved later first, so the trim leaves it in its place.
+the source the clip starts in after that trim. The steps after it count from the whole frames that
+step takes off: the length it leaves, and where the connected clips that ride on the clip go, as
+they move with its content by as many frames; and they name the clip by where it opens. No step
+names a time before the timeline's start: a connected clip a trim would take there is moved later
+first, so the trim leaves it in its place.
 
 Final Cut Pro moves a connected clip dropped over another in one lane to a lane its guide does not
 name, so the steps clear a stretch of a lane before they fill it. What holds the place goes first

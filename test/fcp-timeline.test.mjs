@@ -39,6 +39,15 @@ test('a connected clip hangs on its parent\'s own time: a trim of the parent\'s 
   assert.equal(frames(W.length), 125);
 });
 
+test('a start trim that takes whole frames off where its source moves less: the clip, what rides on it and what follows go by those frames', () => {
+  const { W, ids } = of(doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, from: 100, frames: 80, children: [clipOf(g, 3, { at: 130, frames: 20, lane: 1 }), mark(140)] }), clipOf(g, 4, { at: 130, frames: 10 })]));
+  const [kid] = W.get(ids[1]).kids;
+  const src = W.get(ids[1]).src;
+  W.trimStart(ids[1], f(5).sub(new Q(1n, 100n)), f(5));
+  assert.deepEqual([frames(W.start(ids[1])), frames(W.duration(ids[1])), frames(W.start(kid)), frames(W.markAt('k0')), frames(W.start(ids[2]))], [50, 75, 75, 85, 125]);
+  assert.ok(W.get(ids[1]).src.eq(src.add(f(5)).sub(new Q(1n, 100n))));
+});
+
 test('delete ripples and takes the item\'s connected clips, markers and edge transitions; Replace with Gap keeps them on the gap', () => {
   const text = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), tr(45), clipOf(g, 2, { at: 50, frames: 50, children: [clipOf(g, 3, { at: 10, frames: 20, lane: 1 }), mark(20)] }), clipOf(g, 4, { at: 100, frames: 50 })], fx);
   const a = of(text);

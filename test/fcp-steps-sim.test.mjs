@@ -99,6 +99,26 @@ test('a clip whose start trim lands between two frames of its source is found by
   assert.deepEqual(e.map((x) => x.action.frames), [-23, 17]);
 });
 
+test('a start trim at another rate takes whole frames off the clip: what rides on it moves as many, and the step after it counts from them', () => {
+  // 2 frames of a 23.976 source are 2.5 frames of a 29.97 timeline: Final Cut trims a whole
+  // number of them, and the connected clip on it moves with its content by that number
+  const m24 = { ...media, 3: { rate: RATES['23.976'], start: new Q(0n), drop: false } };
+  const on = (primary) => ({ R: RATES['29.97'], drop: false, tc0: 0, media: m24, primary, trans: [] });
+  const at24 = (from, dur, conn = []) => ({ kind: 'clip', m: 3, src: onGrid(from, RATES['23.976']), dur, uid: 'y', conn, marks: [] });
+  const kid = (src, dur, off) => ({ ...c(4, src, dur), uid: 'z', off, lane: 1 });
+  for (const off of [20, 21, 22]) {
+    const s = exact(on([c(1, 0, 30), at24(100, 60, [kid(10, 20, off)])]), on([c(1, 0, 30), at24(102, 57, [kid(10, 20, off - 3)])]));
+    assert.deepEqual(s.map((x) => x.control), ['Trim > Trim Start'], `off ${off}`);
+  }
+  // a connected clip of the same medium trimmed too, 2.5 frames at its start and then at its end:
+  // each trim counts from the frames the one before it took
+  const kid24 = (from, dur, off) => ({ ...at24(from, dur), uid: 'z', off, lane: 1 });
+  for (const dur of [17, 18, 19]) {
+    const s = exact(on([c(1, 0, 30), at24(100, 60, [kid24(10, 24, 20)])]), on([c(1, 0, 30), at24(102, 57, [kid24(12, dur, 20)])]));
+    assert.deepEqual(s.map((x) => x.control), ['Trim > Trim Start', 'Trim > Trim Start', ...(dur === 24 - 3 ? [] : [dur < 21 ? 'Trim > Trim End' : 'Clip edge, then + or - and a duration'])], `${dur}: ${s.map((x) => x.do).join(' / ')}`);
+  }
+});
+
 test('a connected clip moved on a parent whose start is trimmed lands where the trim leaves its parent', () => {
   exact(model([c(1, 100, 40), c(2, 200, 80, { conn: [k(4, 50, 20, 30)] })]), model([c(1, 100, 40), c(2, 205, 75, { conn: [k(4, 50, 20, 30 - 5 - 8)] })]));
 });
