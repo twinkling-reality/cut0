@@ -249,8 +249,7 @@ export function autoKey(p) {
 
 // key: the HMAC key for the chain (new events are schema 2); without one, events are chained with
 // SHA-256 (schema 1). onHead(head) is called after each commit that moved the log head. now: the
-// clock owner challenges expire by (tests move it).
-export function openStore(file, { key = null, onHead = null, now = () => Date.now() } = {}) {
+export function openStore(file, { key = null, onHead = null, now = () => Date.now(), activityBytes, activityTotal } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = FULL');
@@ -263,6 +262,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
   db.exec(JOB_INDEXES);
   db.exec(CALLS);
+  syncTriggers(db, CALLS);
 
   const q = {
     head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
@@ -300,7 +300,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     if (ev.kind === 'token') {
       if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: ev.actor, note: p.note ?? null, revoked: false, expires: p.expires ?? null });
     } else if (ev.kind === 'revoke') {
-      for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) t.revoked = true;
+      for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) { t.revoked = true; t.revokedAt ??= ev.time; }
     } else if (ev.kind === 'setting') {
       if (!auth.settings.has(ev.project)) auth.settings.set(ev.project, new Map());
       auth.settings.get(ev.project).set(p.name, p.value);
@@ -1072,7 +1072,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     revokeTokens(env, { lane, token }) {
       return tx(() => append({ ...env, class: 'N', ref: lane ?? null }, 'revoke', token ? { hash: sha256(token) } : { lane: checkLane(lane) }));
     },
-    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, note: t.note, expires: t.expires, by: t.actor })); },
+    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, revokedAt: t.revokedAt ?? null, note: t.note, expires: t.expires, by: t.actor })); },
     tokensAt() { return auth.at; },
     // How many events of these kinds an actor wrote since a time (for budgets).
     countSince(actor, kinds, since) {
@@ -1357,7 +1357,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     atomic(fn) { return tx(fn); },
     close() { db.close(); },
   };
-  store.activity = createActivity(db, store);
+  store.activity = createActivity(db, store, { maxBytes: activityBytes, totalBytes: activityTotal });
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
@@ -1373,8 +1373,8 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 }
 
 // Create each trigger of this version, and replace any older one of the same name whose text differs.
-function syncTriggers(db) {
-  const want = [...SCHEMA.matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)([\s\S]*?END;)/g)].map(([, name, rest]) => ({ name, sql: `CREATE TRIGGER ${name}${rest}` }));
+function syncTriggers(db, text = SCHEMA) {
+  const want = [...text.matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)([\s\S]*?END;)/g)].map(([, name, rest]) => ({ name, sql: `CREATE TRIGGER ${name}${rest}` }));
   const have = new Map(db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").all().map((r) => [r.name, r.sql]));
   const stale = want.filter((t) => have.has(t.name) && have.get(t.name) !== t.sql.replace(/;$/, ''));
   if (!stale.length) return;

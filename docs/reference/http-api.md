@@ -98,7 +98,7 @@ is disconnected. Class N never goes out.
 | `/api/board/media?project=` | A project's media with facets by day, device, place, kind, held state, use in the film, sequence and observation type, each also a filter. |
 | `/api/board/search?project=` | The owner's search over moments. See [Media analysis](../explanation/media.md#search). |
 | `/api/board/activity`, `/api/board/activity/<id>`, `/api/board/activity/now` | The activity log by lane, time or record; one call; each lane's last call and checkpoint and the calls in flight. Reasons for a choice the owner has not ruled on read "hidden until you pick" (see [Story records](../explanation/story-records.md#the-story-as-parts)). |
-| `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget and the model a lane declared; one profile with its recent calls. |
+| `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget and the model a lane declared; one profile with its recent calls. `<lane>` may be `cut0:revoked`, which holds what revoked heads read (see [Retention](../explanation/activity.md#retention)). |
 | `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles; one role's history. |
 | `/api/board/claude-code`, `/api/board/claude-code/sessions?folder=` | Claude Code folders and their sessions. |
 | `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs, and one run's plan, reply, version, steps and work. |

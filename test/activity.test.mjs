@@ -6,9 +6,11 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { startTestDaemon, request, bearer, mint, tool, boardGet } from './helpers.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpDir, startTestDaemon, request, bearer, mint, tool, boardGet } from './helpers.mjs';
 import { MODERN } from '../src/mcp.mjs';
 import { DAEMON } from '../src/store.mjs';
+import { CALLS, createActivity } from '../src/activity.mjs';
 
 const P = 'io.modelcontextprotocol/';
 let d;
@@ -124,4 +126,26 @@ test('the owner reads it on the board: by lane, time and record, one call, now, 
   // Not for agents, and not without the owner session.
   assert.equal((await request(`${d.api}/api/board/activity`, { headers: bearer(lane) })).status, 403);
   assert.equal((await boardGet(d, '/api/board/activity', { 'x-cut0-session': 'wrong' })).status, 401);
+});
+
+test('an arguments cut reads the sizes of a lane\'s oldest rows, then the arguments of only the rows it cuts', () => {
+  const db = new DatabaseSync(path.join(tmpDir('activity-cut'), 'calls.db'));
+  db.exec(CALLS);
+  // The text of arguments the log reads back, counted.
+  let read = 0;
+  const counted = (rows) => { for (const r of [].concat(rows ?? [])) if (typeof r?.args === 'string') read += Buffer.byteLength(r.args); return rows; };
+  const watched = new Proxy(db, {
+    get: (t, k) => (k === 'prepare' ? (sql) => { const st = t.prepare(sql); return { all: (...a) => counted(st.all(...a)), get: (...a) => counted(st.get(...a)), run: (...a) => st.run(...a) }; }
+      : typeof t[k] === 'function' ? t[k].bind(t) : t[k]),
+  });
+  const activity = createActivity(watched, { tokens: () => [] }, { maxBytes: 1024 * 1024 });
+  const cuts = () => db.prepare("SELECT coalesce(sum(rows), 0) AS n FROM call_prunes WHERE kind = 'args'").get().n;
+  let k = 0;
+  while (!cuts()) {
+    read = 0;
+    activity.record({ time: new Date(Date.UTC(2026, 0, 1, 0, 0, 0, k++)).toISOString(), ctx: { lane: 'big' }, tool: 'find', args: { text: 'z'.repeat(7900) }, ms: 1 });
+  }
+  assert.ok(k > 120, 'the lane filled its share first');
+  assert.ok(read <= cuts() * 8000, `the cut of ${cuts()} rows read ${read} bytes of arguments`);
+  db.close();
 });

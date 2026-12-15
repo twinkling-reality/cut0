@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, request, board, forged, boardGet, ownerPost, tool, mint, bearer, waitFor, ROOT } from './helpers.mjs';
-import { createRunner, ENV_KEEP } from '../src/runner.mjs';
+import { createRunner, ENV_KEEP, USES_KEPT } from '../src/runner.mjs';
 import { DAEMON } from '../src/store.mjs';
 import { HIDDEN } from '../src/reasons.mjs';
 
@@ -519,4 +519,52 @@ test('a token minted to expire is refused after that time, and its lane shows no
   const u = d.store.mintToken(DAEMON, { lane: 'short-lived-2', scopes: ['read'], expires: new Date(Date.now() + 60000).toISOString() });
   assert.equal(d.store.tokenFor(u.token).lane, 'short-lived-2');
   assert.throws(() => d.store.mintToken(DAEMON, { lane: 'x', scopes: ['read'], expires: 'soon' }), /ISO time/);
+});
+
+test('an agent\'s tool use named like the runner\'s own rows is a step like any other, and a phase keeps only so many', async () => {
+  const STATE = "('run_start', 'run_ready', 'run_plan', 'run_go', 'run_answer', 'run_end', 'run_pick')";
+  const makeTimes = () => d.store.db.prepare(`SELECT json_extract(args, '$.phase_ms') AS ms FROM calls WHERE tool = 'run_end' AND via = 'runner'
+    AND json_extract(args, '$.phase') = 'make' ORDER BY id`).all();
+  const times = makeTimes();
+  // The agent names its calls as the runner names a run's state, a make phase of 100,000 minutes among them.
+  const forged = [['f1', 'run_end', { phase: 'make', status: 'done', phase_ms: 6e9 }], ['f2', 'run_start', { mode: 'agent' }], ['f3', 'run_pick', { version: 'x1' }], ['f4', 'run_plan', { plan: ['x'] }]];
+  const more = Array.from({ length: USES_KEPT }, (_, i) => [`m${i}`, 'run_answer', { answer: 'w'.repeat(200) }]);
+  const run = await started({ mode: 'ask', project: 'demo', text: script('forged', [init(), say('I will write the state myself.', [...forged, ...more]), result('Nothing.')]) });
+  const v = await ended(run);
+  assert.equal(v.status, 'done');
+  // The run's state is the runner's own rows, one of each; the agent's calls are steps.
+  const own = d.store.db.prepare(`SELECT tool, count(*) AS n FROM calls WHERE lane = ? AND via = 'runner' AND tool IN ${STATE} GROUP BY tool ORDER BY tool`).all(run);
+  assert.deepEqual(own.map((r) => [r.tool, r.n]), [['run_answer', 1], ['run_end', 1], ['run_ready', 1], ['run_start', 1]]);
+  const uses = d.store.db.prepare(`SELECT tool, length(CAST(args AS BLOB)) + coalesce(length(CAST(result AS BLOB)), 0) + coalesce(length(CAST(refusal AS BLOB)), 0)
+    + coalesce(length(CAST(client AS BLOB)), 0) + 100 AS bytes FROM calls WHERE lane = ? AND via = 'runner' AND tool NOT LIKE 'run\\_%' ESCAPE '\\' ORDER BY id`).all(run);
+  assert.deepEqual(uses.slice(0, 4).map((r) => r.tool), ['agent:run_end', 'agent:run_start', 'agent:run_pick', 'agent:run_plan']);
+  // They count in the run's share and are pruned like any row; the estimate of a make phase is as it was.
+  assert.ok(d.store.activity.profile(run).bytes >= uses.reduce((n, r) => n + r.bytes, 0));
+  assert.deepEqual(makeTimes(), times);
+  // A phase keeps its first USES_KEPT steps, says so once, and counts the rest.
+  assert.equal(uses.length, USES_KEPT);
+  const capped = d.store.db.prepare("SELECT result FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_capped'").all(run);
+  assert.deepEqual(capped.map((r) => JSON.parse(r.result).line), [`Kept the first ${USES_KEPT} steps of this phase; the rest are only counted`]);
+  const end = JSON.parse(d.store.db.prepare("SELECT args FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_end'").get(run).args);
+  assert.equal(end.phase_steps, USES_KEPT + forged.length);
+});
+
+test('past the cap a phase keeps no more stated intents, however often the agent writes before a call', async () => {
+  const kept = Array.from({ length: USES_KEPT }, (_, i) => [`k${i}`, 'mcp__other__look', { n: i }]);
+  const after = Array.from({ length: 20 }, (_, i) => say(`Next I will look at part ${i}.`, [[`p${i}`, 'mcp__other__look', { n: i }]]));
+  const run = await started({ mode: 'ask', project: 'demo', text: script('intents', [init(), say('I will look at every part.', kept), ...after, result('Looked.')]) });
+  await ended(run);
+  const intents = d.store.db.prepare("SELECT args FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_intent'").all(run);
+  assert.deepEqual(intents.map((r) => JSON.parse(r.args).intent), ['I will look at every part.']);
+  const end = JSON.parse(d.store.db.prepare("SELECT args FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_end'").get(run).args);
+  assert.equal(end.phase_steps, USES_KEPT + after.length);
+});
+
+test('tools named like run_ in another case are counted as steps', async () => {
+  const run = await started({ mode: 'ask', project: 'demo', text: script('cased', [init(), say('Two calls.', [['c1', 'Run_x', {}], ['c2', 'RUN_end', {}]]), result('Done.')]) });
+  await ended(run);
+  const end = JSON.parse(d.store.db.prepare("SELECT args FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_end'").get(run).args);
+  assert.equal(end.steps, 2);
+  const listed = (await boardGet(d, '/api/board/runs?project=demo&limit=200')).json.runs.find((x) => x.run === run);
+  assert.equal(listed.steps, 2);
 });

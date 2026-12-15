@@ -41,10 +41,12 @@ The JSON API takes a budget with the mint (`POST /api/tokens` with the lead's to
 { "lane": "editor", "budget": { "calls_per_minute": 60, "posts_per_hour": 20, "claims_per_hour": 2000 } }
 ```
 
-The defaults are 600 calls a minute, 120 posts an hour and 20,000 claims an hour. Each count is at
-most the minter's own: a larger one, or one not given, becomes the minter's. A count that is not a
-whole number, such as `"none"`, counts as 0. A lane past its budget gets 429. The lanes of a tree
-also share its head's calls a minute.
+The defaults are 600 calls a minute, 120 posts an hour, 20,000 claims an hour and 64 MiB of the
+activity log (`activity_bytes`, the lane's share; see
+[The activity log](../explanation/activity.md#retention)). Each count is at most the minter's own:
+a larger one, or one not given, becomes the minter's. A count that is not a whole number, such as
+`"none"`, counts as 0. A lane past its budget gets 429. The lanes of a tree also share its head's
+calls a minute and its share of the activity log.
 
 ## Revoke a token
 

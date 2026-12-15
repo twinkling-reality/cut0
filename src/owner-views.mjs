@@ -32,6 +32,7 @@ import { lastRuns, usesOf } from './fcp/connector.mjs';
 import { createMomentSearch } from './moment-search.mjs';
 import { createChecks, suggestionsOf } from './learning.mjs';
 import { boardCall, boardStep } from './reasons.mjs';
+import { REVOKED } from './activity.mjs';
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -230,9 +231,11 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (m) return record(m[1], q);
       m = /^\/api\/board\/lanes\/([^/]+)$/.exec(p);
       if (m) {
-        if (!LANE.test(m[1])) throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes.' });
+        if (!LANE.test(m[1]) && m[1] !== REVOKED) throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes.' });
         const profile = store.activity.profile(m[1]);
-        if (!profile.calls && !profile.tokens.live && !profile.tokens.revoked) throw new Refusal({ field: 'lane', fix: `no lane ${m[1]}.` }, 404);
+        if (!profile.calls && !profile.tokens.live && !profile.tokens.revoked && !profile.pruned.calls && !profile.pruned.reads.length) {
+          throw new Refusal({ field: 'lane', fix: `no lane ${m[1]}.` }, 404);
+        }
         return { ...profile, recent: store.activity.list({ lane: m[1], limit: 20 }).items.map((c) => boardCall(store, c)) };
       }
       return undefined;

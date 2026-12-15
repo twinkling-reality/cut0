@@ -79,6 +79,10 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
 const RANGE_IN_TEXT = /cut0:\/\/range\/a[0-9a-f]{16}\/\d+(?:\/\d+)?s?-\d+(?:\/\d+)?s?/;
 const STEP_PAGE = 500;
 const TOUCHED_MAX = 200;
+export const USES_KEPT = 500;
+// The runner's own rows are named run_..., and some of them are a run's state (activity.mjs): an
+// agent's tool call of such a name is kept as agent:<name>, so no agent writes one.
+const useName = (name) => (name.startsWith('run_') ? `agent:${name}` : name);
 
 const NO_EXTRAS = 'Do not suggest anything the owner did not ask for.';
 export const SYSTEM = {
@@ -297,7 +301,7 @@ export function createRunner({
     doorRows: db.prepare(`SELECT id, args, status FROM calls WHERE lane = ? AND tool = ? AND via <> 'runner' AND id > ? ORDER BY id`),
     records: db.prepare('SELECT record, kind, change FROM call_records WHERE call = ? ORDER BY record'),
     exports: db.prepare("SELECT r.record FROM call_records r JOIN calls c ON c.id = r.call WHERE c.lane = ? AND r.kind = 'export' AND r.change = 'created' ORDER BY c.id"),
-    steps: db.prepare(`SELECT count(*) AS n FROM calls WHERE lane = ? AND ${R} AND tool NOT LIKE 'run\\_%' ESCAPE '\\'`),
+    steps: db.prepare(`SELECT count(*) AS n FROM calls WHERE lane = ? AND ${R} AND substr(tool, 1, 4) <> 'run_'`),
     makeTimes: db.prepare(`SELECT json_extract(args, '$.phase_ms') AS ms FROM calls WHERE tool = 'run_end' AND ${R}
       AND json_extract(args, '$.phase') = 'make' AND json_extract(args, '$.status') IN ('done', 'choose') ORDER BY id DESC LIMIT 20`),
     open: db.prepare(`SELECT s.lane FROM calls s WHERE s.tool = 'run_start' AND s.${R}
@@ -318,7 +322,7 @@ export function createRunner({
 
   // The calls each run is making now, for the activity log's "now" view.
   store.activity.addRunning?.(() => [...live.values()].flatMap((run) => [...run.uses.values()].map((u) => ({
-    lane: run.id, tool: u.name, line: lineFor(u.name, door.guard(u.input)), since: new Date(u.at).toISOString(), project: run.project,
+    lane: run.id, tool: useName(u.name), line: lineFor(useName(u.name), door.guard(u.input)), since: new Date(u.at).toISOString(), project: run.project,
     ...(run.team ? { team: run.team.id, agent: run.name ?? null } : {}),
   }))));
 
@@ -441,13 +445,27 @@ export function createRunner({
     const reason = declined ? (own && PHASES[run.phase].tools.includes(own) ? 'the call did not reach cut0' : `not allowed in ${run.phase === 'plan' ? 'the plan of an Agent run' : `an ${MODES[run.mode]} run`}`) : null;
     const records = row ? q.records.all(row.id).map((r) => ({ record: r.record, kind: r.kind, change: r.change })) : [];
     const media = own && status < 400 ? mediaOf(run, own, json(row?.args) ?? input, records) : [];
-    const line = note(run, use.name, input, {
+    const line = note(run, useName(use.name), input, {
       key: `${run.id}:${run.phase}:use:${s.id}`, status, kind: declined ? 'declined' : undefined, ms: Date.now() - use.at,
       refusal: status >= 400 ? { kind: declined ? 'declined' : 'refused', ...(reason ? { reason } : {}) } : null,
       extra: { step: run.steps, call: row?.id ?? null, records, media, ...(reason ? { reason } : {}) },
     });
     // The door's row and this one are one call seen from both sides.
     if (row && line) { try { store.activity.link?.(row.id, run.lastId); } catch (e) { log(`runner: link: ${e.message}`); } }
+  }
+
+  function onUse(run, s) {
+    if (run.steps + run.uses.size < USES_KEPT) {
+      flushIntent(run);
+      run.uses.set(s.id, { ...s, at: Date.now() });
+      return;
+    }
+    run.pending = [];
+    run.steps++;
+    if (!run.capped) {
+      run.capped = true;
+      note(run, 'run_capped', { run: run.id, project: run.project, kept: USES_KEPT });
+    }
   }
 
   function onLine(run, text) {
@@ -457,7 +475,7 @@ export function createRunner({
     for (const s of stepsOf(ev)) {
       if (s.kind === 'init') onInit(run, s);
       else if (s.kind === 'text') run.pending.push(s.text);
-      else if (s.kind === 'tool_use') { flushIntent(run); run.uses.set(s.id, { ...s, at: Date.now() }); store.activity.changed?.(); }
+      else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
       else if (s.kind === 'tool_result') onResult(run, s);
       else if (s.kind === 'result') run.result = s;
     }
@@ -671,7 +689,7 @@ export function createRunner({
     const run = {
       id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
       seq: 0, client: null, agentModel: null, since: q.maxId.get().id ?? 0,
-      pending: [], uses: new Map(), matched: new Set(), steps: 0, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
+      pending: [], uses: new Map(), matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
     live.set(r.id, run);
     return { run, args, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };

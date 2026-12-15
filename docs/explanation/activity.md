@@ -1,7 +1,8 @@
 # The activity log
 
 The owner can see what every agent did: each call, what it changed, and on which media. The
-activity log keeps it, outside the event log's hash chain. Rows are only ever added.
+activity log keeps it, outside the event log's hash chain. Only the retention below removes a row
+or cuts its arguments; nothing else changes one.
 
 ## Door calls
 
@@ -13,13 +14,86 @@ A row is small: arguments over 8 KiB are kept as their size, SHA-256 and first 2
 and a refusal as its first 20 problems and how many more there were.
 
 A call counts against its lane's calls a minute, and against its minting tree's (see
-[Connect an agent](../how-to/connect-an-agent.md#set-a-budget)), before anything of it is kept,
-refused or not. A call over either budget is refused (429) and is not a row: the lane profile counts
-such calls (`over_budget`, since cut0 started, with the time of the last one).
+[Retention](#retention)), before anything of it is kept, refused or not. A call over either budget
+is refused (429) and is not a row: the lane profile counts such calls (`over_budget`, since cut0
+started, with the time of the last one).
 
 The owner reads it on the board by lane, time or record; a "now" view shows each lane's last call
 and checkpoint and the calls in flight; lane profiles show scopes, budget and the model a lane
 declared at `lane_resume` or when its token was minted.
+
+## Retention
+
+Each lane keeps its own share of the log: `activity_bytes` in its newest token's budget, 64 MiB
+unless that gives less, and never under 64 KiB. A lane with no token of its own, such as a
+connector's, has the default share. A lane's prunes and kept reads count in what it holds; a row
+counts the bytes of its arguments, result, refusal, client, lane, way in and tool name, and 100
+more.
+
+A lane the lead, cut0 or a connector made heads a minting tree: every lane minted under it, and
+under those in turn, live or revoked, is in its tree. A tree holds at most its head's share in all,
+makes at most its head's calls a minute in all, and mints at most 60 lanes an hour (see
+[Connect an agent](../how-to/connect-an-agent.md)). So minting lanes, flooding them and revoking
+them in turn holds no more than one share.
+
+The whole log holds at most 256 MiB. Only a lane over its share, a tree over its head's, or the
+log over its total is pruned, so however much other lanes hold, a quiet lane under them keeps all
+its rows.
+
+What is over is pruned to 90 percent of its share or total: a lane on its own; a tree's revoked
+lanes first, the one revoked longest ago first, then its other lanes, the largest first. For the
+whole log, the revoked lanes of every tree go first, the one revoked longest ago first; then the
+largest trees, each only down to the next largest, so no tree is pruned below another that holds
+more; and the lead's lane and the owner's own Claude Code sessions only once every other tree is
+down to them. Every main session of Claude Code in a folder the owner follows counts as the owner's
+own; its subagents' lanes do not. Each lane is pruned oldest first, in this order:
+
+1. its refused calls that wrote nothing;
+2. then the arguments of its oldest rows, cut to their size and SHA-256 (the row keeps its tool,
+   time, status, result summary and records);
+3. then its oldest rows, whole.
+
+So that no call waits long on what is over, each call does a part of it that takes about 15 ms,
+sized from how long the part of the call before took (at most 200 rows pruned or 800 prunes and
+kept reads folded, below, and at most twice the call before), and later calls do the rest. A call
+after more lanes wait to fold starts from at most the part of the last call that folded, however
+cheap the calls between.
+
+The runner's rows that hold a run's state (`run_start`, `run_ready`, `run_plan`, `run_go`,
+`run_answer`, `run_end` and `run_pick`, one or two of each a run) say among other things whether its
+reasons still wait for the owner's pick: no prune cuts or removes them, and they count in no share
+and not in the total. Each run is one the owner started, and its state rows hold a few KiB (about
+3 KiB for an Ask run and 6 KiB for an Agent run in cut0's tests). Only the runner writes them: a
+tool call of the run's agent with a name like theirs is kept as `agent:<name>`, a step like any
+other. The rest of a run's lane, with at most 500 steps a phase, is pruned as any other.
+
+A read that succeeded is kept as a read of the asset or range it returned; a refused one read
+nothing. Before a row goes, the assets it read are kept: one kept read for each asset a lane read,
+whether it read it whole, at most 16 of its ranges (the closest joined), how many calls and when,
+so what each lane saw stays known whatever it reads after and whatever its share. A lane profile
+lists them (`pruned.reads`), and the calls listed by an asset add the kept reads of it
+(`pruned_reads`). Kept reads are bounded by the library, not by the share: a lane that read every
+asset of a library of 350 holds about 120 KiB of them, and of 3,500 about 1.2 MiB. When its kept
+reads alone fill a lane's share, it keeps only its newest row.
+
+Each prune is kept as a row of its own (the lane, its kind, the newest id it reached, how many rows
+and bytes, and its heir), and the database refuses every other change: a row goes, or has its
+arguments cut, only when a prune of its lane and kind covers it, never the newest row, and not
+before the assets it read are kept; the records and links of a call go only once its row is gone;
+a kept read only grows. A lane keeps one prune of each kind: each holds the counts of the one
+before, which then goes. A prune or kept read names its heir, the lane's tree head, or
+`cut0:revoked` for a head. A revoked lane with no rows left but the runner's state gives its prunes
+and kept reads to its heir: one prune of each kind and one kept read an asset there hold them all,
+and each kept read names the first 8 lanes folded into it (`folded`) and how many there were
+(`folded_count`). So what a tree saw stays known by its head, and however many revoked heads there
+are, what they read stays known by `cut0:revoked` in one kept read an asset. A lane profile shows
+its share, what it holds, its tree's head, share and holding (`tree`), and what was pruned
+(`pruned`); the owner opens `cut0:revoked` on the board like any lane.
+
+Pruning touches only the activity log. The event log, with every claim, post, checkpoint, token and
+hold, stays whole and hash chained: what a pruned call wrote is still there, without the row that
+said which call wrote it. A connector does not add a pruned call again, as the key of each call it
+kept stays.
 
 ## Plain lines
 

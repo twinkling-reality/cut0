@@ -19,7 +19,7 @@ import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.m
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
-import { withEvents } from './activity.mjs';
+import { withEvents, LANE_BYTES } from './activity.mjs';
 import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
@@ -38,7 +38,7 @@ export const MINTS_PER_HOUR = 60;
 // The live lanes a lane other than the lead may hold: those it minted and those they minted in
 // turn. 20 is as many subagents as one Claude Code session runs at once by default.
 export const LANES_LIVE = 20;
-export const DEFAULT_BUDGET = { posts_per_hour: 120, claims_per_hour: 20000, calls_per_minute: 600 };
+export const DEFAULT_BUDGET = { posts_per_hour: 120, claims_per_hour: 20000, calls_per_minute: 600, activity_bytes: LANE_BYTES };
 // A budget as numbers: a count given as a whole number (or digits) is kept; anything else
 // ("none", "unlimited", null, a negative number) is 0.
 export function budgetOf(b = {}) {
