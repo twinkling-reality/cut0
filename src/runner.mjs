@@ -61,7 +61,9 @@ const PREFIX = 'mcp__cut0__';
 // Any other tool in the agent's list ends the run before it starts work.
 const QUIET_TOOLS = new Set(['ListMcpResourcesTool', 'ReadMcpResourceTool', 'ToolSearch', 'StructuredOutput']);
 export const RUN_BUDGET = { posts_per_hour: 0, claims_per_hour: 500, calls_per_minute: 120 };
-export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900, guide: GUIDE_MS / 1000 };
+// Time limits in seconds: ask, plan, agent (the make phase), the guide of a run's version, and how
+// soon the owner's read makes again a guide that was not made.
+export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900, guide: GUIDE_MS / 1000, again: 60 };
 // What the child's environment keeps from the daemon's. Nothing else passes.
 export const ENV_KEEP = ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR'];
 const TEXT_MAX = 4000;
@@ -376,6 +378,8 @@ export function createRunner({
       AND NOT EXISTS (SELECT 1 FROM calls p WHERE p.lane = e.lane AND p.tool = 'run_pick' AND p.${R}) ORDER BY e.id`),
     event: db.prepare('SELECT id, kind, payload FROM events WHERE id = ?'),
     maxRun: db.prepare(`SELECT max(CAST(substr(lane, 5) AS INTEGER)) AS n FROM calls WHERE tool = 'run_start' AND ${R}`),
+    notMade: db.prepare(`SELECT lane FROM calls WHERE tool IN ('run_end', 'run_pick') AND ${R} AND json_extract(args, '$.project') = ?
+      AND json_extract(args, '$.version') = ? AND json_extract(args, '$.guides_not_made') = 1 ORDER BY id DESC LIMIT 1`),
   };
   const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
   const argsOf = (row) => json(row?.args) ?? {};
@@ -592,6 +596,13 @@ export function createRunner({
       const guide = await guideForVersion(store, { project: run.project, version, run: run.id, made, ms: limitsS.guide * 1000, signal: guiding.signal });
       return guide ? { guide } : {};
     } catch (e) { log(`run ${run.id}: no guide for ${version}: ${e.message}`); return { guides_not_made: 1 }; }
+  }
+  const tried = new Map();
+  async function guideAgain(project, version) {
+    const row = q.notMade.get(project, version);
+    if (!row || Date.now() - (tried.get(version) ?? -Infinity) < limitsS.again * 1000) return;
+    tried.set(version, Date.now());
+    await guideOf({ id: row.lane, project }, version, store.listExports(project).filter((x) => x.author === row.lane).map((x) => x.id));
   }
 
   async function finish(run, { code = null, signal = null } = {}) {
@@ -1153,7 +1164,7 @@ export function createRunner({
 
   return {
     // limits: the time limit of each phase in seconds (ask, plan, agent), read when a phase starts.
-    start, stop, go, pick, view, live, limits: limitsS,
+    start, stop, go, pick, view, live, limits: limitsS, guideAgain,
     // After POST /api/owner/finish: the run decisions among the events written, carried out.
     async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
     // The owner's routes under /api/owner/: run, run/go, run/pick and run/stop. Undefined for any other.

@@ -303,7 +303,15 @@ test('a version whose steps take longer than the guide\'s time limit ends its ru
     const end = v.steps.at(-1);
     assert.deepEqual([end.args.guide, end.args.guides_not_made], [undefined, 1]);
     assert.equal(end.line, `Finished with a new version ${v.version} after 7 steps; cut0 could not make its Final Cut Pro guide`);
-  } finally { d.runner.limits.guide = 10; }
+    // the owner's read of the version's guides makes it again, at most once a minute
+    const again = await boardGet(d, `/api/board/guides?project=demo&version=${v.version}`);
+    assert.deepEqual(again.json.guides, []);
+    d.runner.limits.guide = 10;
+    assert.deepEqual((await boardGet(d, `/api/board/guides?project=demo&version=${v.version}`)).json.guides, [], 'not again within a minute');
+    d.runner.limits.again = 0;
+    const made = await boardGet(d, `/api/board/guides?project=demo&version=${v.version}`);
+    assert.deepEqual(made.json.guides.map((x) => [x.source_runs[0].run, x.source_runs[0].to]), [[run, v.version]]);
+  } finally { d.runner.limits.guide = 10; d.runner.limits.again = 60; }
 });
 
 test('the owner says no to a plan: the run ends, nothing changed, and a plan waiting survives a restart', async () => {

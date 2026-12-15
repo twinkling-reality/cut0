@@ -185,7 +185,7 @@ export async function startDaemon(opts = {}) {
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() },
   });
   const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project) });
-  const guideViews = createGuideViews({ store });
+  const guideViews = createGuideViews({ store, again: (project, version) => runner.guideAgain(project, version) });
   // Final Cut libraries read again after each finished automatic backup.
   const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
   // Claude Code sessions' tool calls, read only, from the folders the owner turns on (none by default).
@@ -431,7 +431,7 @@ export async function startDaemon(opts = {}) {
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
         const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? story.route(p, url.searchParams);
-        if (view !== undefined) return sendJson(res, 200, view);
+        if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
         if (p === '/api/board/state') {

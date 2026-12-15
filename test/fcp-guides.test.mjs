@@ -9,7 +9,7 @@ import { tmpDir } from './helpers.mjs';
 import { grid, doc, clipOf, el } from './fcpxml-fixtures.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { seedConcepts } from '../src/seed.mjs';
-import { guideForVersion, guideForRead, createGuideViews } from '../src/fcp/guides.mjs';
+import { guideForVersion, guideForRead, createGuideViews, MOST_GUIDING, MOST_WAITING } from '../src/fcp/guides.mjs';
 
 const lane = agentActor('run-1', { tool: 'test-model' });
 const ids = [1, 2, 3].map((n) => `a${String(n).padStart(16, '0')}`);
@@ -166,4 +166,18 @@ test('a stored guide that leaves out steps past what a subgoal holds says how ma
   const many = Array.from({ length: 30 }, (_, i) => ({ step: 'clip.added', text: `cut0 cannot turn this change into Final Cut steps: change ${i}` }));
   const full = s.getGuide(guideForRead(s, { project: 'demo', sequence: ids[0], run: read, how: { subgoals: [{ label: 'Many', why_source: [], steps }], unsupported: many, notes: [] } }));
   assert.match(full.pitfalls[0].text, /^10 steps are left out/);
+});
+
+test('guides are worked out on at most two threads at once, each with a heap of its own; the rest wait their turn, and past those none is made', async () => {
+  const s = fresh('guide-threads');
+  s.version(one, [1, 2]);
+  const xs = Array.from({ length: MOST_GUIDING + MOST_WAITING + 1 }, () => s.version(two, [1, 2, 3]));
+  const all = xs.map((x) => guideForVersion(s, { project: 'demo', version: x, run: 'run-1', made: xs }).then((id) => id, (e) => e.message));
+  const got = await Promise.all(all);
+  assert.equal(got.filter((x) => /^g\d+$/.test(x)).length, MOST_GUIDING + MOST_WAITING);
+  assert.deepEqual(got.filter((x) => !/^g\d+$/.test(x)), [`${MOST_GUIDING} guides were being made and ${MOST_WAITING} more waited`]);
+  // a thread that needs more heap than it has ends, and the guide is not made
+  const x = s.version(one, [1, 2]);
+  await assert.rejects(guideForVersion(s, { project: 'demo', version: x, run: 'run-2', made: [x], heapMb: 1 }), /took more than 1 MB to work out|stopped with code/);
+  s.close();
 });

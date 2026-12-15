@@ -22,8 +22,18 @@ const MAX_STEPS = 60;
 const MAX_PAGES = 10;
 const MAX_PITFALLS = 20;
 const VERSION = /^x\d{1,12}$/;
+// The longest the steps of a version may take to work out, waiting for a thread included: past it,
+// the version has no guide.
 export const GUIDE_MS = 10000;
 const WORKER = new URL('./guide-worker.mjs', import.meta.url);
+// At most MOST_GUIDING threads work out steps at once, each with at most GUIDE_HEAP_MB of heap;
+// MOST_WAITING more wait their turn in order, and past those a guide is not made.
+export const MOST_GUIDING = 2;
+export const MOST_WAITING = 16;
+export const GUIDE_HEAP_MB = 256;
+let working = 0;
+const waiting = [];
+const next = () => { working--; waiting.shift()?.(); };
 
 // At most 30 subgoals of at most 60 steps each (the guide record's limits): neighbouring edits
 // share a subgoal when there are more, in order.
@@ -75,9 +85,11 @@ function exportText(x) {
   return text;
 }
 
-function howOf(input, { ms, signal }) {
+// The steps between two versions, worked out on a thread of their own once one is free, which
+// ends ms after they are asked for, or when signal aborts. heapMb: the most heap the thread has.
+function howOf(input, { ms, signal, heapMb = GUIDE_HEAP_MB }) {
   return new Promise((resolve, reject) => {
-    const w = new Worker(WORKER, { workerData: input });
+    let w = null;
     let timer = null;
     let over = false;
     const end = (f, v) => {
@@ -85,25 +97,37 @@ function howOf(input, { ms, signal }) {
       over = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', aborted);
-      w.removeAllListeners();
-      w.on('error', () => {});
-      w.terminate();
+      const i = waiting.indexOf(start);
+      if (i >= 0) waiting.splice(i, 1);
+      if (w) {
+        w.removeAllListeners();
+        w.on('error', () => {});
+        w.terminate();
+        next();
+      }
       f(v);
     };
     const aborted = () => end(reject, new Error('the daemon stopped before its steps were made'));
+    function start() {
+      working++;
+      w = new Worker(WORKER, { workerData: input, resourceLimits: { maxOldGenerationSizeMb: heapMb } });
+      w.once('message', (how) => end(resolve, how));
+      w.once('error', (e) => end(reject, e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? new Error(`its steps took more than ${heapMb} MB to work out`) : e));
+      w.once('exit', (code) => end(reject, new Error(`its steps stopped with code ${code}`)));
+    }
     timer = setTimeout(() => end(reject, new Error(`its steps took longer than ${ms / 1000} s`)), ms);
     if (signal?.aborted) { aborted(); return; }
     signal?.addEventListener('abort', aborted);
-    w.once('message', (how) => end(resolve, how));
-    w.once('error', (e) => end(reject, e));
-    w.once('exit', (code) => end(reject, new Error(`its steps stopped with code ${code}`)));
+    if (working < MOST_GUIDING) start();
+    else if (waiting.length < MOST_WAITING) waiting.push(start);
+    else end(reject, new Error(`${MOST_GUIDING} guides were being made and ${MOST_WAITING} more waited`));
   });
 }
 
 // The guide of a runner version, made once. made: the versions the same run exported, none of
 // which is the base of another. Resolves to the guide id, or null when the version changes
 // nothing; rejects when the steps take longer than ms, or signal aborts.
-export async function guideForVersion(store, { project, version, run, made = [], ms = GUIDE_MS, signal = null }) {
+export async function guideForVersion(store, { project, version, run, made = [], ms = GUIDE_MS, signal = null, heapMb = GUIDE_HEAP_MB }) {
   const x = typeof version === 'string' && VERSION.test(version) ? store.getExport(version) : null;
   if (!x || x.project !== project) throw new Refusal({ field: 'version', fix: `version ${JSON.stringify(version)} is not an export of project ${project}.` }, 404);
   const known = store.guideIdTo({ project, author: DAEMON.actor, to: x.id });
@@ -118,7 +142,7 @@ export async function guideForVersion(store, { project, version, run, made = [],
   const evidence = base ? [x.id, base.id] : [x.id];
   const how = await howOf({
     oldText: base ? exportText(base) : null, newText: exportText(x), labels: [...assets], concepts: store.listConcepts().map((c) => c.id), evidence,
-  }, { ms, signal });
+  }, { ms, signal, heapMb });
   // made while the steps were worked out
   const now = store.guideIdTo({ project, author: DAEMON.actor, to: x.id });
   if (now) return now;
@@ -160,7 +184,10 @@ export function guideForRead(store, { project, sequence, run, from = null, to = 
   }).id;
 }
 
-export function createGuideViews({ store }) {
+// The owner's read: GET /api/board/guides?project=<id>[&version=x<n>]. again(project, version):
+// makes again the guide of a version that has none, when it was not made; the read waits for it.
+export function createGuideViews({ store, again = null }) {
+  const list = (project, version) => store.listGuides({ project }).filter((gd) => version === null || gd.source_runs?.some((r) => r.to === version));
   return {
     route(p, q) {
       if (p !== '/api/board/guides') return undefined;
@@ -169,8 +196,9 @@ export function createGuideViews({ store }) {
       store.needProject(project);
       const version = q.get('version');
       if (version !== null && !VERSION.test(version)) throw new Refusal({ field: 'version', fix: 'version is an export id, e.g. "x12".' });
-      const guides = store.listGuides({ project }).filter((gd) => version === null || gd.source_runs?.some((r) => r.to === version));
-      return { project, ...(version ? { version } : {}), guides };
+      const guides = list(project, version);
+      if (guides.length || version === null || !again) return { project, ...(version ? { version } : {}), guides };
+      return again(project, version).then(() => ({ project, version, guides: list(project, version) }));
     },
   };
 }

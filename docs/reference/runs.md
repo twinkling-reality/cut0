@@ -164,9 +164,15 @@ and inspector controls with their guide pages. The end's line names it, as in "F
 version x5 after 7 steps; how to make it in Final Cut Pro: guide g3", and its arguments carry it
 as `guide`. A run that ends with versions to choose from gets the guide of the version the owner
 picks, from the same base, and the pick's line names it the same way. The steps are worked out on
-a thread of their own, so the daemon goes on answering meanwhile. A version whose file changed
-since cut0 wrote it, or whose steps take longer than 10 s to work out, gets no guide: the line says
-that cut0 could not make it, and its arguments carry `guides_not_made`. See
+a thread of their own, so the daemon goes on answering meanwhile: at most 2 such threads at once,
+each with at most 256 MB of heap, and at most 16 more guides waiting their turn. A version gets no
+guide when its file is gone or changed since cut0 wrote it, when its steps take longer than 10 s
+to work out (waiting for a thread included), when 16 guides already wait, when its thread runs out
+of heap or stops, or when the daemon stops first. Then the line says that cut0 could not make it,
+and its arguments carry `guides_not_made`. The owner's read of that version's guides
+(`GET /api/board/guides?project=<id>&version=<x>`) makes it again, at most once a minute, and
+answers with it once made. A version with more to work out than cut0 takes on for one guide still
+gets one, whose pitfall says so. See
 [Final Cut Pro](../explanation/final-cut-pro.md#show-me-how).
 
 ## What leaves the Mac
