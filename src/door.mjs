@@ -23,14 +23,21 @@ import { withEvents } from './activity.mjs';
 import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
+import { treesOf } from './trees.mjs';
 
-export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
+export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
 // Ingest reads a folder on the Mac: the lead's, not a lane's.
 export const LEAD_SCOPES = [...LANE_SCOPES, 'ingest', 'relay', 'tokens'];
 // Anything shaped like an absolute path on this Mac, even cut short, counts as class N.
 const LOCAL_PATH = /(^|[^\w.])\/(Users|Volumes|private|var|tmp|home|Library|System)\//;
 const LOCAL_PATH_ALL = /(^|[^\w.])\/(?:Users|Volumes|private|var|tmp|home|Library|System)\/\S*/g;
+// The mints in an hour of a minting tree (trees.mjs) by lanes other than the lead: its live lanes
+// (LANES_LIVE) replaced three times.
+export const MINTS_PER_HOUR = 60;
+// The live lanes a lane other than the lead may hold: those it minted and those they minted in
+// turn. 20 is as many subagents as one Claude Code session runs at once by default.
+export const LANES_LIVE = 20;
 export const DEFAULT_BUDGET = { posts_per_hour: 120, claims_per_hour: 20000, calls_per_minute: 600 };
 // A budget as numbers: a count given as a whole number (or digits) is kept; anything else
 // ("none", "unlimited", null, a negative number) is 0.
@@ -687,29 +694,69 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   // model the lane runs on; it is kept in the activity log, for the lane's profile. The lane joins
   // as its role (the lane's name unless one is given), with the title of its work and the minter's
   // team, whose goal a mint may give (roles.mjs).
+  //
+  function live(t) { return !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now()); }
+  function mayManage(ctx, lane) {
+    const first = store.tokens().find((t) => t.lane === lane);
+    if (ctx.lane !== 'lead' && first && first.by !== ctx.lane && lane !== ctx.lane) {
+      throw new Refusal({ field: 'lane', fix: `${lane} was minted by another lane: only that lane or the lead mints or revokes its tokens.` }, 403);
+    }
+  }
   function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal } = {}) {
     need(ctx, 'tokens');
     if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
     checkLane(lane);
     // run-<n> lanes are cut0's own runs (runner.mjs), each minted its token when it starts.
     if (/^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named run-... are cut0\'s own Ask and Agent runs: pick another name.' });
+    if (lane === 'lead') throw new Refusal({ field: 'lane', fix: 'lead is the lead\'s own lane: cut0 makes its token when it starts. Pick another name.' }, 403);
     const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
     if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });
-    if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {
-      throw new Refusal({ field: 'budget', fix: `budget is an object of counts: ${Object.keys(DEFAULT_BUDGET).join(', ')}. A count that is not a whole number counts as 0.` });
+    const wider = [].concat(scopes).filter((s) => !ctx.scopes.includes(s));
+    if (wider.length) throw new Refusal({ field: 'scopes', fix: `a token grants only scopes its minter has: ${wider.join(', ')} ${wider.length === 1 ? 'is' : 'are'} not in ${ctx.lane}'s token.` }, 403);
+    mayManage(ctx, lane);
+    if (store.tokens().some((t) => t.lane === lane && live(t))) {
+      throw new Refusal({ field: 'lane', fix: `${lane} has a live token: revoke it first (cut0 token revoke --lane ${lane}), then mint a new one.` }, 409);
     }
+    if (ctx.lane !== 'lead') {
+      const trees = treesOf(store);
+      const head = trees.headOf(ctx.lane);
+      if (trees.liveUnder(head) >= LANES_LIVE) {
+        throw new Refusal({ field: 'lane', fix: `the lanes minted from ${head}, and from those in turn, hold ${LANES_LIVE} live lanes: revoke one first (cut0 token revoke --lane <name>).` }, 429);
+      }
+      if (trees.mintsSince(head, Date.now() - 3600000) >= MINTS_PER_HOUR) {
+        throw new Refusal({ field: 'lane', fix: `the lanes minted from ${head}, and from those in turn, minted ${MINTS_PER_HOUR} lanes in the last hour, the most: mint again later, or ask the lead to.` }, 429);
+      }
+    }
+    if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {
+      throw new Refusal({ field: 'budget', fix: `budget is an object of counts: ${Object.keys(DEFAULT_BUDGET).join(', ')}, each at most the minter's own. A count that is not a whole number counts as 0.` });
+    }
+    const own = budgetOf(ctx.budget);
+    const granted = Object.fromEntries(Object.entries(budgetOf(budget)).map(([k, v]) => [k, Math.min(v, own[k])]));
     const joining = { role: checkRole(role ?? lane), title: checkTitle(title), goal: checkTitle(goal, 'goal') };
     for (const [k, v] of Object.entries(joining)) checkShape(v, k);
     return store.atomic(() => {
-      const minted = store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: budgetOf(budget), note: note ?? `minted by ${ctx.lane}` });
+      const minted = store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: granted, note: note ?? `minted by ${ctx.lane}` });
       const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: ctx.lane, team: { id: ctx.lane, title: joining.goal }, title: joining.title });
       return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}) };
     });
   }
   function revokeTokens(ctx, { lane, token } = {}) {
     need(ctx, 'tokens');
-    store.revokeTokens(env(ctx), { lane, token });
-    return { line: token ? 'Revoked that token.' : `Revoked every token of ${lane}.` };
+    if (!token) {
+      if (lane === 'lead' && ctx.lane !== 'lead') throw new Refusal({ field: 'lane', fix: 'only the lead revokes the lead\'s token.' }, 403);
+      mayManage(ctx, lane);
+    }
+    return store.atomic(() => {
+      const of = token ? store.tokenFor(token)?.lane : lane;
+      const was = store.tokens().some((t) => t.lane === of && live(t));
+      store.revokeTokens(env(ctx), { lane, token });
+      const lives = new Set(store.tokens().filter(live).map((t) => t.lane));
+      const under = of && of !== 'lead' && !lives.has(of) ? treesOf(store).under(of).filter((l) => lives.has(l)) : [];
+      for (const l of under) store.revokeTokens(env(ctx), { lane: l });
+      const lanes = `${under.length} live lane${under.length === 1 ? '' : 's'} minted under`;
+      const line = token ? `Revoked that token${under.length ? ` and every token of the ${lanes} ${of}` : ''}.` : `Revoked every token of ${lane}${under.length ? ` and of the ${lanes} it` : ''}.`;
+      return { line, ended: (was && !lives.has(of) ? 1 : 0) + under.length };
+    });
   }
 }
 

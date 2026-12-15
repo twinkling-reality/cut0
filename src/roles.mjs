@@ -52,11 +52,38 @@ export function roleKey(name) {
   return cleanText(name, NAME_MAX).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 }
 
+// Names no agent joins as: the person's, and the lead's.
+const RESERVED = { owner: '"owner" is the person, not an agent\'s role.', lead: '"lead" is the lead\'s own lane, not another agent\'s role.' };
+// The characters that look like a letter of a reserved name, or of a pair that looks like one (c
+// and v, for cl and vv), by that letter: each character left after compatibility forms are folded
+// (NFKC) and other than the letter in either case whose confusable skeleton (Unicode Technical
+// Standard #39, as ICU computes it) is that letter.
+const LOOKS = new Map(Object.entries({
+  a: '\u{251}\u{391}\u{3B1}\u{410}\u{430}\u{13AA}\u{15C5}\u{237A}\u{A4EE}\u{102A0}\u{16F40}',
+  c: '\u{421}\u{441}\u{1004}\u{105A}\u{13DF}\u{1D04}\u{2CA4}\u{2CA5}\u{A4DA}\u{ABAF}\u{102A2}\u{10302}\u{10415}\u{1043D}\u{1051C}\u{118E9}\u{118F2}\u{1F74C}',
+  d: '\u{501}\u{13A0}\u{13E7}\u{146F}\u{15DE}\u{15EA}\u{A4D2}\u{A4D3}',
+  e: '\u{395}\u{415}\u{435}\u{4BD}\u{13AC}\u{212E}\u{22FF}\u{2D39}\u{A4F0}\u{AB32}\u{10286}\u{118A6}\u{118AE}',
+  l: '\u{31}\u{49}\u{7C}\u{196}\u{1C0}\u{399}\u{406}\u{4C0}\u{4CF}\u{5C0}\u{5D5}\u{5DF}\u{627}\u{661}\u{6F1}\u{7CA}\u{13DE}\u{14AA}\u{16C1}\u{2223}\u{23FD}\u{2C92}'
+    + '\u{2CD0}\u{2D4F}\u{A4E1}\u{A4F2}\u{1028A}\u{10309}\u{10320}\u{1041B}\u{10526}\u{118A3}\u{118B2}\u{11DDA}\u{11DE1}\u{16EAA}\u{16F16}\u{16F28}\u{1D22A}\u{1E8C7}',
+  n: '\u{39D}\u{578}\u{57C}\u{2C9A}\u{A4E0}\u{10513}',
+  o: '\u{30}\u{39F}\u{3BF}\u{3C3}\u{3ED}\u{41E}\u{43E}\u{555}\u{585}\u{5E1}\u{647}\u{665}\u{6BE}\u{6C1}\u{6D5}\u{6F5}\u{7C0}\u{966}\u{9E6}\u{A66}\u{AE6}\u{B20}'
+    + '\u{B66}\u{BE6}\u{C02}\u{C66}\u{C82}\u{CE6}\u{D02}\u{D20}\u{D66}\u{D82}\u{E50}\u{ED0}\u{101D}\u{1040}\u{10FF}\u{12D0}\u{17E0}\u{1D0F}\u{1D11}\u{2C9E}\u{2C9F}\u{2D54}'
+    + '\u{3007}\u{A4F3}\u{AB3D}\u{10292}\u{102AB}\u{10404}\u{1042C}\u{104C2}\u{104EA}\u{10516}\u{114D0}\u{118B5}\u{118C8}\u{118D7}\u{118E0}\u{11DE0}',
+  r: '\u{1A6}\u{433}\u{13A1}\u{13D2}\u{1587}\u{1D26}\u{2C85}\u{A4E3}\u{AB47}\u{AB48}\u{AB81}\u{104B4}\u{16F35}\u{1D216}',
+  v: '\u{3BD}\u{474}\u{475}\u{5D8}\u{667}\u{6F7}\u{13D9}\u{142F}\u{1D20}\u{2228}\u{22C1}\u{2D38}\u{A4E6}\u{A6DF}\u{ABA9}\u{1051D}\u{11706}\u{118A0}\u{118C0}\u{16F08}\u{1D20D}',
+  w: '\u{26F}\u{448}\u{461}\u{51C}\u{51D}\u{561}\u{13B3}\u{13D4}\u{1D21}\u{2CBD}\u{A4EA}\u{AB83}\u{1170A}\u{1170E}\u{1170F}\u{118E6}\u{118EF}',
+}).flatMap(([letter, chars]) => [...chars].map((c) => [c, letter])));
+// The reserved name a name looks like, or null: its key once characters that show nothing are
+// dropped, each lookalike is its letter, and each pair of letters that looks like one is that one.
+function reservedOf(name) {
+  const key = roleKey([...cleanText(name, NAME_MAX).replace(/\p{Default_Ignorable_Code_Point}/gu, '')].map((c) => LOOKS.get(c) ?? c).join('')).replace(/cl/g, 'd').replace(/vv/g, 'w');
+  return Object.hasOwn(RESERVED, key) ? key : null;
+}
 // A role name given at mint or run start.
 export function checkRole(name, field = 'role') {
   const fix = `${field} is the job in plain words, up to ${NAME_MAX} characters, e.g. "Sound" or "Picks". When the job is a known role's (brief lists them), give that name.`;
   if (typeof name !== 'string' || !roleKey(name) || name.trim().length > NAME_MAX) throw new Refusal({ field, fix });
-  if (roleKey(name) === 'owner') throw new Refusal({ field, fix: `"owner" is the person, not an agent's role. ${fix}` }, 403);
+  if (reservedOf(name)) throw new Refusal({ field, fix: `${RESERVED[reservedOf(name)]} ${fix}` }, 403);
   return cleanText(name, NAME_MAX);
 }
 // The title of a piece of work, or a team's goal, given at mint.
@@ -182,6 +209,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     const name = cleanText(role, NAME_MAX);
     const key = roleKey(name);
     if (!key) throw new Refusal({ field: 'role', fix: 'role is the job in plain words, e.g. "Sound".' });
+    if (reservedOf(name)) throw new Refusal({ field: 'role', fix: RESERVED[reservedOf(name)] }, 403);
     if (typeof lane !== 'string' || !lane) throw new Error('a join needs its lane');
     if (!ROLE_SOURCES.includes(source)) throw new Error(`a join comes from ${ROLE_SOURCES.join(', ')}`);
     const t = now();

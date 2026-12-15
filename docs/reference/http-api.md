@@ -21,8 +21,8 @@ Errors are JSON. A refusal says which field to fix and how, in `line` or in its 
 | `POST /api/tools/<name>` | The same tools as MCP, with the arguments as the JSON body. 201 for a write, 200 otherwise. |
 | `GET /api/read?uri=<cut0:// address>` | The `read` tool. |
 | `GET /api/status` | The lane, its scopes, the log chain check, job counts, running jobs, whether ingest is paused, and project ids. Needs `read`. |
-| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?}`. Needs `tokens`. |
-| `POST /api/tokens/revoke` | Revoke `{lane}` (every token of the lane) or `{token}`. Needs `tokens`. |
+| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?}`. Needs `tokens`; the scopes are a subset of the caller's, and each count of the budget at most the caller's. 409 while the lane has a live token. Refused for `lead`, `run-...` and a lane another lane minted first (the lead mints those), and for the role `lead` or `owner`. 429 when a caller other than the lead mints in a tree that holds 20 live lanes or minted 60 lanes in the last hour. |
+| `POST /api/tokens/revoke` | Revoke `{lane}` (every token of the lane) or `{token}`, and every live lane minted under that lane once it has no live token. Needs `tokens`; by lane, only the lead, the lane's first minter or the lane itself, and `lead` only the lead. Returns `{line, ended}`, `ended` the number of lanes left with no live token. |
 | `POST /api/backup` | A backup now. Lead only. |
 | `POST /api/import/board` | `{project, from}`: import an earlier board. Lead only. |
 | `POST /api/import/fcp` | `{project, backups: {root?, library?}}`, `{project, bundle}` or `{project, copy}`: read a Final Cut library. Lead only. |

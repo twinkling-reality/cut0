@@ -237,7 +237,7 @@ test('6d: views are rebuilt from the log at every start', async () => {
 
 // ---------- 7 ----------
 
-test('7: a relayed answer waits for the owner to confirm; relayed words are labelled; "none" budgets are zero; a new token replaces the old', async () => {
+test('7: a relayed answer waits for the owner to confirm; relayed words are labelled; "none" budgets are zero; a lane gets a new token once its old one is revoked', async () => {
   const dec = (await tool(d, laneA, 'board_post', { project: 'demo', kind: 'decision', title: 'Which opening?', made: written, key: 'r7',
     detail: { type: 'taste', question: 'Which opening?', options: [{ id: 'A', label: 'fast' }, { id: 'B', label: 'slow' }], answer: 'pick' } })).json.id;
   const rel = await tool(d, d.leadToken, 'relay', { post: dec, option: 'B', text: 'B', chat_time: '2026-01-31T10:00:00Z' });
@@ -254,6 +254,8 @@ test('7: a relayed answer waits for the owner to confirm; relayed words are labe
   const none = (await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'budget-none', budget: { calls_per_minute: 'none' } }, headers: bearer(d.leadToken) })).json.token;
   assert.equal((await tool(d, none, 'find', { text: 'x' })).status, 429);
   const old = await mint(d, 'lane-c');
+  assert.equal((await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'lane-c' }, headers: bearer(d.leadToken) })).status, 409, 'not while its token is live');
+  await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane: 'lane-c' }, headers: bearer(d.leadToken) });
   await mint(d, 'lane-c');
   assert.equal((await tool(d, old, 'find', { text: 'x' })).status, 401);
 });

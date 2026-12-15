@@ -98,8 +98,9 @@ test('a lane joins at mint as its role: its own name, or the role named; the sam
   const reopened = openStore(path.join(d.dataDir, 'cut0.db'));
   assert.deepEqual(reopened.getRole('sound'), sound.role);
   reopened.close();
-  // A lane minted again with the same role, title and team adds no join.
+  // A lane minted again (its token revoked first) with the same role, title and team adds no join.
   const before = d.store.roleHistory('sound').works.length;
+  await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane: 'lane-sound-2' }, headers: bearer(d.leadToken) });
   await joined('lane-sound-2', { role: 'Sound', title: 'Duck the music under speech' });
   assert.equal(d.store.roleHistory('sound').works.length, before);
 });

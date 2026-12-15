@@ -46,6 +46,19 @@ hash. A lane token can read, propose, post and export by default; it cannot inge
 owner's words, mint tokens or write anything as the owner. Each lane has a budget of calls a
 minute, posts an hour and claims an hour.
 
+A token that mints grants only its own scopes and at most its own budget, and never mints for a
+lane that has a live token, for the lead's lane, or for a lane another lane minted first (with one
+answer for that lane live or not); only the lead revokes the lead's token. A lane other than the
+lead mints in its minting tree, the lanes under the lane the lead made: a tree holds at most 20
+live lanes and mints at most 60 lanes an hour. Revoking a lane, or its last live token, revokes
+every live lane minted under it, and under those in turn, and a token that expires never has the
+`tokens` scope, so no lane outlives the one that minted it. No agent joins as the `lead` or `owner`
+role, or as a name that looks like one (letters of other scripts, digits and symbols that Unicode
+lists as confusable with theirs, characters that show nothing, and the pairs `cl` and `vv`, which
+look like `d` and `w`, are folded first, with the lookalikes of `c` and `v` too). So a token given
+the `tokens` scope cannot grant itself more, multiply itself without bound, pass as the lead, cut
+the lead off, or take over another agent's lane, its inbox and checkpoints.
+
 ## Data classes
 
 Every event has a class:

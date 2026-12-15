@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { startTestDaemon, request, bearer, tool } from './helpers.mjs';
 import { handleMcp } from '../src/mcp.mjs';
+import { LANES_LIVE, MINTS_PER_HOUR } from '../src/door.mjs';
+import { DAEMON } from '../src/store.mjs';
 
 let d;
 const mintAs = (token, body) => request(`${d.api}/api/tokens`, { method: 'POST', body, headers: bearer(token) });
@@ -33,4 +35,124 @@ test('an MCP resource error that is not a refusal is scrubbed like every other r
     assert.equal(r.body.error.code, -32603, method);
     assert.ok(!r.body.error.message.includes(os.homedir()) && !r.body.error.message.includes('clip.mov'), `${method}: ${r.body.error.message}`);
   }
+});
+
+test('a mint grants only the minter\'s own scopes, never the lead\'s lane, never a lane with a live token or of another minter', async () => {
+  const revoke = (token, body) => request(`${d.api}/api/tokens/revoke`, { method: 'POST', body, headers: bearer(token) });
+  const sub = (await mintAs(d.leadToken, { lane: 'minter', scopes: ['tokens'] })).json.token;
+  const wider = await mintAs(sub, { lane: 'wider', scopes: ['read', 'ingest', 'relay'] });
+  assert.equal(wider.status, 403, wider.text);
+  assert.match(wider.json.problems[0].fix, /read, ingest, relay/);
+  const lead = await mintAs(sub, { lane: 'lead', scopes: ['tokens'] });
+  assert.equal(lead.status, 403, lead.text);
+  assert.equal((await revoke(sub, { lane: 'lead' })).status, 403);
+  assert.equal((await tool(d, d.leadToken, 'find', { text: 'x' })).status, 200, 'the lead keeps its token');
+  assert.equal((await mintAs(d.leadToken, { lane: 'lead', scopes: ['read'] })).status, 403, 'not even the lead mints its own lane again');
+  assert.equal((await mintAs(d.leadToken, { lane: 'any', scopes: ['replay'] })).status, 422, 'replay is no scope');
+  // Its own lane: minted once, not again while the token is live; revoked, then minted again.
+  assert.equal((await mintAs(sub, { lane: 'helper', scopes: ['tokens'] })).status, 201);
+  const again = await mintAs(sub, { lane: 'helper', scopes: ['tokens'] });
+  assert.equal(again.status, 409, again.text);
+  assert.match(again.json.problems[0].fix, /revoke/);
+  assert.equal((await revoke(sub, { lane: 'helper' })).status, 200);
+  assert.equal((await mintAs(sub, { lane: 'helper', scopes: ['tokens'] })).status, 201);
+  // Another minter's lane: neither revoked nor minted by this one, live or not, with one answer for both.
+  const victim = (await mintAs(d.leadToken, { lane: 'victim', scopes: ['read'] })).json.token;
+  assert.equal((await revoke(sub, { lane: 'victim' })).status, 403);
+  const whileLive = await mintAs(sub, { lane: 'victim', scopes: ['tokens'] });
+  assert.equal(whileLive.status, 403, whileLive.text);
+  assert.equal((await tool(d, victim, 'find', { text: 'x' })).status, 200, 'the victim keeps its token');
+  assert.equal((await revoke(d.leadToken, { lane: 'victim' })).status, 200);
+  const revoked = await mintAs(sub, { lane: 'victim', scopes: ['tokens'] });
+  assert.deepEqual([revoked.status, revoked.json.problems], [403, whileLive.json.problems], 'a revoked lane stays its minter\'s, and the answer does not say whether it is live');
+  assert.equal((await mintAs(d.leadToken, { lane: 'victim', scopes: ['read'] })).status, 201);
+});
+
+test('a tree mints at most MINTS_PER_HOUR lanes an hour, revoked or not, counted at its head', async () => {
+  const revoke = (token, body) => request(`${d.api}/api/tokens/revoke`, { method: 'POST', body, headers: bearer(token) });
+  const head = (await mintAs(d.leadToken, { lane: 'cycler', scopes: ['tokens', 'read'] })).json.token;
+  const deeper = (await mintAs(head, { lane: 'cycler-sub', scopes: ['tokens', 'read'] })).json.token;
+  let made = 1;
+  let refused = null;
+  for (let round = 0; !refused && round < 20; round++) {
+    const lanes = [];
+    for (let i = 0; i < LANES_LIVE - 1 && !refused; i++) {
+      const lane = `cycler-${round}-${i}`;
+      const by = i % 2 ? deeper : head;
+      const r = await mintAs(by, { lane, scopes: ['read'] });
+      if (r.status === 201) { made++; lanes.push([by, lane]); } else refused = r;
+    }
+    for (const [by, lane] of lanes) assert.equal((await revoke(by, { lane })).status, 200);
+  }
+  assert.equal(made, MINTS_PER_HOUR, 'each mint in the tree counts, by whichever of its lanes');
+  assert.equal(refused?.status, 429, refused?.text);
+  assert.match(refused.json.problems[0].fix, new RegExp(`${MINTS_PER_HOUR} lanes in the last hour`));
+  assert.equal((await mintAs(d.leadToken, { lane: 'cycler-lead', scopes: ['read'] })).status, 201, 'the lead is not held to it');
+});
+
+test('revoking a lane revokes every live lane minted under it, and the reply says how many lanes it ended', async () => {
+  const revoke = (token, body) => request(`${d.api}/api/tokens/revoke`, { method: 'POST', body, headers: bearer(token) });
+  const works = async (token) => (await tool(d, token, 'find', { text: 'x' })).status === 200;
+  const chief = (await mintAs(d.leadToken, { lane: 'chief', scopes: ['tokens', 'read'] })).json.token;
+  const mid = (await mintAs(chief, { lane: 'chief-mid', scopes: ['tokens', 'read'] })).json.token;
+  const low = (await mintAs(mid, { lane: 'chief-low', scopes: ['read'] })).json.token;
+  const side = (await mintAs(chief, { lane: 'chief-side', scopes: ['read'] })).json.token;
+  const one = await revoke(chief, { lane: 'chief-side' });
+  assert.deepEqual([one.status, one.json.ended], [200, 1], one.text);
+  const all = await revoke(d.leadToken, { lane: 'chief' });
+  assert.deepEqual([all.status, all.json.ended], [200, 3], all.text);
+  assert.match(all.json.line, /chief and of the 2 live lanes minted under it/);
+  for (const t of [chief, mid, low, side]) assert.equal(await works(t), false);
+  // A lane's last live token revoked ends the lane, and so the lanes under it.
+  const second = (await mintAs(d.leadToken, { lane: 'chief-2', scopes: ['tokens', 'read'] })).json.token;
+  const under = (await mintAs(second, { lane: 'chief-2-sub', scopes: ['read'] })).json.token;
+  const byToken = await revoke(d.leadToken, { token: second });
+  assert.deepEqual([byToken.status, byToken.json.ended], [200, 2], byToken.text);
+  assert.equal(await works(under), false);
+  // The lead's own lane is no tree: the lanes the lead mints are heads of their own.
+  assert.equal(await works(d.leadToken), true);
+  // A token that expires mints nothing, so no lane outlives it.
+  const soon = new Date(Date.now() + 3600000).toISOString();
+  assert.throws(() => d.store.mintToken(DAEMON, { lane: 'chief-soon', scopes: ['tokens', 'read'], expires: soon }), /expires/);
+  assert.equal(d.store.mintToken(DAEMON, { lane: 'chief-soon', scopes: ['read'], expires: soon }).expires, soon);
+});
+
+test('a minted budget is at most the minter\'s own, a lane other than the lead holds a few live lanes, and no agent takes the lead\'s role', async () => {
+  const revoke = (token, body) => request(`${d.api}/api/tokens/revoke`, { method: 'POST', body, headers: bearer(token) });
+  const sub = (await mintAs(d.leadToken, { lane: 'small', scopes: ['tokens', 'read'], budget: { calls_per_minute: 50, posts_per_hour: 5 } })).json.token;
+  const big = await mintAs(sub, { lane: 'small-big', scopes: ['tokens', 'read'], budget: { calls_per_minute: 999999999, posts_per_hour: 999999999, claims_per_hour: 999999999 } });
+  assert.equal(big.status, 201, big.text);
+  assert.deepEqual(big.json.budget, { posts_per_hour: 5, claims_per_hour: 20000, calls_per_minute: 50 });
+  const plain = await mintAs(sub, { lane: 'small-plain', scopes: ['read'] });
+  assert.equal(plain.json.budget.calls_per_minute, 50, 'a mint that gives no budget gets the minter\'s where it is smaller');
+  assert.equal((await mintAs(big.json.token, { lane: 'small-big-2', scopes: ['read'], budget: { posts_per_hour: 100 } })).json.budget.posts_per_hour, 5, 'and so on down');
+  // Its lanes and the lanes they mint in turn: at most LANES_LIVE live at once.
+  const made = ['small-big', 'small-plain', 'small-big-2'];
+  while (made.length < LANES_LIVE) {
+    const lane = `small-${made.length}`;
+    assert.equal((await mintAs(sub, { lane, scopes: ['read'] })).status, 201, lane);
+    made.push(lane);
+  }
+  for (const [token, lane] of [[sub, 'small-over'], [big.json.token, 'small-big-over']]) {
+    const over = await mintAs(token, { lane, scopes: ['read'] });
+    assert.equal(over.status, 429, over.text);
+    assert.match(over.json.problems[0].fix, new RegExp(`${LANES_LIVE} live lanes`));
+  }
+  assert.equal((await revoke(sub, { lane: 'small-plain' })).status, 200);
+  assert.equal((await mintAs(big.json.token, { lane: 'small-big-over', scopes: ['read'] })).status, 201, 'a lane revoked frees its place');
+  assert.equal((await mintAs(d.leadToken, { lane: 'small-lead', scopes: ['read'] })).status, 201, 'the lead is not held to it');
+  // The lead's role is no other agent's, at mint or in any join, whatever its case.
+  // Each as it looks: letters of other scripts, digits and symbols that look like its own (Unicode's
+  // confusables), compatibility forms, characters that show nothing, and pairs that look like one.
+  const lookalikes = ['lead', 'Lead', ' LEAD ', '\u0399ead', '\u04CFead', '1ead', 'l\u0435\u0430d', 'le\uFE0Fad', '\uFF4Cead', '\u{1D425}ead', 'leacl', 'Ieacl', 'l\u0435a\u0441l'];
+  for (const role of lookalikes) {
+    const r = await mintAs(d.leadToken, { lane: 'small-role', scopes: ['read'], role });
+    assert.equal(r.status, 403, `${role}: ${r.text}`);
+    assert.match(r.json.problems[0].fix, /lead/);
+  }
+  for (const role of ['\u043Ewner', '0WNER', 'ow\u034Fner', '\u039F\u051DNER', 'ovvner', '0vvner', 'o\u0475\u0475ner']) assert.equal((await mintAs(d.leadToken, { lane: 'small-role', scopes: ['read'], role })).status, 403, role);
+  for (const [k, role] of ['Leader', 'Lea', 'Owners', 'l e a d'].entries()) assert.equal((await mintAs(d.leadToken, { lane: `small-ok-${k}`, scopes: ['read'], role })).status, 201, `${role} is a role`);
+  assert.equal((await mintAs(d.leadToken, { lane: 'lead-sound', scopes: ['read'] })).status, 201, 'a name that starts with lead is a name');
+  assert.throws(() => d.store.joinRole({ role: 'Lead', lane: 'claude-code:abcd1234', source: 'claude-code' }), (e) => e.status === 403);
+  assert.throws(() => d.store.joinRole({ role: '\u0399ead', lane: 'claude-code:abcd1234', source: 'claude-code' }), (e) => e.status === 403);
 });

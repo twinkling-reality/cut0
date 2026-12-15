@@ -290,10 +290,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
   // Tokens, settings and holds as the log says, built from the events at open and kept up to date by
   // append(). Rows written into their view tables from outside change nothing here. passkey: whether
-  // the owner has enrolled one (src/passkeys.mjs keeps the rest).
-  const auth = { tokens: new Map(), settings: new Map(), holds: new Map(), passkey: false };
+  // the owner has enrolled one (src/passkeys.mjs keeps the rest). at: counts the changes to tokens.
+  const auth = { tokens: new Map(), settings: new Map(), holds: new Map(), passkey: false, at: 0 };
   function authApply(ev) {
     if (!AUTH_KINDS.includes(ev.kind)) return;
+    if (ev.kind === 'token' || ev.kind === 'revoke') auth.at++;
     if (ev.kind === 'passkey') { auth.passkey = true; return; }
     const p = JSON.parse(ev.payload);
     if (ev.kind === 'token') {
@@ -306,6 +307,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     } else applyHold(auth.holds, p, ev);
   }
   function loadAuth() {
+    auth.at++;
     auth.tokens.clear();
     auth.settings.clear();
     auth.holds.clear();
@@ -1048,10 +1050,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
     // ---------- tokens: only the hash is stored ----------
 
-    // expires: an ISO time after which the token is refused, for a short-lived lane.
     mintToken(env, { lane, scopes, budget = {}, note = null, expires = null }) {
       checkLane(lane);
       if (expires !== null && !Number.isFinite(Date.parse(expires))) throw new Error('expires is an ISO time');
+      if (expires !== null && [].concat(scopes).includes('tokens')) throw new Error('a token that expires has no tokens scope');
       const raw = `cut0_${crypto.randomBytes(24).toString('base64url')}`;
       const hash = sha256(raw);
       // One live token per lane: a new one revokes the lane's old ones.
@@ -1070,7 +1072,8 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     revokeTokens(env, { lane, token }) {
       return tx(() => append({ ...env, class: 'N', ref: lane ?? null }, 'revoke', token ? { hash: sha256(token) } : { lane: checkLane(lane) }));
     },
-    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, note: t.note, expires: t.expires })); },
+    tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, note: t.note, expires: t.expires, by: t.actor })); },
+    tokensAt() { return auth.at; },
     // How many events of these kinds an actor wrote since a time (for budgets).
     countSince(actor, kinds, since) {
       return db.prepare(`SELECT count(*) AS n FROM events WHERE actor = ? AND kind IN (${kinds.map(() => '?').join(', ')}) AND time >= ?`).get(actor, ...kinds, since).n;

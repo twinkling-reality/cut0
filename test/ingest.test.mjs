@@ -204,6 +204,6 @@ test('a restart requeues the job that was running, keeps the log intact and rebu
   assert.equal(d.chain.ok, true);
   await waitFor(() => d.store.getJob(job.id).status === 'done', { timeoutMs: 60000 });
   assert.equal(d.store.getJob(job.id).attempts, 2);
-  tok = await mint(d, 'lane-a');
+  // The lane's token comes from the log: the one minted before the restart still works.
   assert.equal((await tool(d, tok, 'find', { project: 'demo', type: 'asset' })).json.count, 6);
 });
