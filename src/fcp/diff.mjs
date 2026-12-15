@@ -222,6 +222,35 @@ function compareItem(steps, a, b, ctx) {
 
 const round3 = (x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : null);
 
+// What a new item brings with it beyond its place: its speed, sound, effects, roles and other
+// settings, as the changes from the same item with none of them. Roles an item gets by default
+// (video and dialogue, titles for a title) and the default spatial conform (fit) are not changes.
+const BARE = ['effects', 'adjusted', 'volume', 'audioFades', 'audio', 'rateConform', 'templateParams', 'templateValues', 'enabled', 'roles', 'spatialConformType'];
+// A new item's own settings, as changes from a new item's defaults; from: the clip a piece was cut
+// from, whose settings the piece starts with (its keyframes as FCPXML gives them, from the
+// piece's start).
+export function settingsOf(it, { frameHeight = null, from = null } = {}) {
+  const bare = Object.fromEntries(Object.entries(it).filter(([k]) => !BARE.includes(k)));
+  if (from) {
+    const shift = (it.sourceStart ?? 0) - (from.sourceStart ?? 0);
+    const seen = (p) => ('keyframes' in p && !p.projectTimes && Array.isArray(p.times) ? { ...p, times: p.times.map((t) => Math.round((t - shift) * 1000) / 1000) } : p);
+    const fx = (list) => list.map((e) => ({ ...e, ...(e.params ? { params: e.params.map(seen) } : {}), ...(e.values ? { values: e.values.map(seen) } : {}) }));
+    for (const k of BARE) if (k in from) bare[k] = from[k];
+    if (from.effects) bare.effects = fx(from.effects);
+    if (from.adjusted) bare.adjusted = fx(from.adjusted);
+    if (from.templateParams) bare.templateParams = from.templateParams.map(seen);
+    if (from.volume?.unit === 'dB' && from.volume.times) bare.volume = seen(from.volume);
+    if (from._unread) Object.defineProperty(bare, '_unread', { value: from._unread, enumerable: false });
+  } else {
+    const roles = (it.roles ?? []).filter((r) => (it.kind === 'title' ? r === 'titles' : r === 'video' || r === 'dialogue'));
+    if (roles.length) bare.roles = roles;
+    if (it.spatialConformType === 'fit') bare.spatialConformType = 'fit';
+  }
+  const steps = [];
+  compareItem(steps, bare, it, { frameHeight, replacement: !!from });
+  return steps;
+}
+
 function addedStep(it, parent) {
   const step = it.kind === 'title' ? 'title.added' : it.kind === 'transition' ? 'transition.added' : it.kind === 'gap' ? 'gap.added' : `${it.kind === 'clip' ? 'clip' : it.kind}.added`;
   const action = it.kind === 'title' ? 'c2pa.addedText' : it.kind === 'transition' || it.kind === 'gap' ? 'c2pa.edited' : 'c2pa.placed';
@@ -605,11 +634,16 @@ export function matchFcpxml(pa, pb) {
 
 // Two FCPXML files: the steps between them, with the two models whose items carry shared ids.
 // label(src): a cut0 asset id for a media file, or null (in-process only).
-export function diffFcpxml(oldText, newText, { label } = {}) {
+// With no old text, the new version is compared with an empty timeline. most: the most items a
+// version may hold; past it the two are not compared (diff is null) and items says how many the
+// larger holds.
+export function diffFcpxml(oldText, newText, { label, most = Infinity } = {}) {
   const key = crypto.randomBytes(32);
   const names = new Names(false);
-  const pa = readFcpxml(oldText, { key, names, label });
+  const pa = oldText === null || oldText === undefined ? { id: null, name: null, timeline: [], markers: [] } : readFcpxml(oldText, { key, names, label });
   const pb = readFcpxml(newText, { key, names, label });
+  const items = Math.max(...[pa, pb].map((p) => { let k = 0; walkItems(p.timeline, () => { k++; }); return k; }));
+  if (items > most) return { diff: null, items, old: pa, new: pb };
   matchFcpxml(pa, pb);
   return { diff: diffProjects(pa, pb), old: pa, new: pb };
 }
