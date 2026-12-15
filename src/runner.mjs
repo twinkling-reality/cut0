@@ -672,6 +672,7 @@ export function createRunner({
     const t = touched(run.id);
     const version = status === 'choose' ? null : exports.at(-1) ?? null;
     const steps = q.steps.get(run.id).n;
+    if (status === 'done' && version) run.guiding = Date.now();
     const guide = status === 'done' && version ? await guideOf(run, version, exports) : {};
     const line = note(run, 'run_end', {
       run: run.id, project: run.project, mode: run.mode, phase: run.phase, status, ...(reason ? { reason } : {}),
@@ -751,6 +752,12 @@ export function createRunner({
   }
 
   function busy() {
+    const ended = [...live].filter(([, r]) => r.guiding);
+    if (live.size >= maxRuns && ended.length === live.size) {
+      const left = Math.max(1, Math.ceil(Math.max(...ended.map(([, r]) => limitsS.guide * 1000 - (Date.now() - r.guiding))) / 1000));
+      const one = ended.length === 1;
+      throw new Refusal({ field: 'run', fix: `${ended.map(([id]) => id).join(', ')} ${one ? 'has' : 'have'} ended, and cut0 is making the Final Cut Pro guide of ${one ? 'its version' : 'their versions'}, which takes at most ${left} s more: start the new run then.` }, 409);
+    }
     if (live.size >= maxRuns) {
       throw new Refusal({ field: 'run', fix: `${[...live.keys()].join(', ')} is going: stop it or wait for it to end. cut0 runs ${maxRuns === 1 ? 'one agent' : `${maxRuns} agents`} at a time.` }, 409);
     }

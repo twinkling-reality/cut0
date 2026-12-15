@@ -314,6 +314,16 @@ test('a version whose steps take longer than the guide\'s time limit ends its ru
   } finally { d.runner.limits.guide = 10; d.runner.limits.again = 60; }
 });
 
+test('a new run asked for while a done run\'s guide is made waits for the guide, and says how long it takes at most', async () => {
+  // a run that has ended, its guide being made since 3 s ago
+  d.runner.live.set('run-990', { id: 'run-990', guiding: Date.now() - 3000 });
+  try {
+    const r = await owner('run', { mode: 'ask', project: 'demo', text: 'another' });
+    assert.equal(r.status, 409, r.text);
+    assert.equal(r.json.line, 'Refused: run-990 has ended, and cut0 is making the Final Cut Pro guide of its version, which takes at most 7 s more: start the new run then.');
+  } finally { d.runner.live.delete('run-990'); }
+});
+
 test('the owner says no to a plan: the run ends, nothing changed, and a plan waiting survives a restart', async () => {
   const { run } = await planned({ mode: 'agent', project: 'demo', text: script('nope', [init(), result('Move clip 1 to the end.')]) });
   // A new runner (the daemon started again) keeps the plan waiting.

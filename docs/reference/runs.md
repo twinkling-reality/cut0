@@ -164,8 +164,10 @@ and inspector controls with their guide pages. The end's line names it, as in "F
 version x5 after 7 steps; how to make it in Final Cut Pro: guide g3", and its arguments carry it
 as `guide`. A run that ends with versions to choose from gets the guide of the version the owner
 picks, from the same base, and the pick's line names it the same way. The steps are worked out on
-a thread of their own, so the daemon goes on answering meanwhile: at most 2 such threads at once,
-each with at most 256 MB of heap, and at most 16 more guides waiting their turn. A version gets no
+a thread of their own, so the daemon goes on answering meanwhile; the run keeps its place until its
+guide is made, and a new run asked for meanwhile is refused with how long that takes at most. There
+are at most 2 such threads at once, each with at most 256 MB of heap, and at most 16 more guides
+waiting their turn. A version gets no
 guide when its file is gone or changed since cut0 wrote it, when its steps take longer than 10 s
 to work out (waiting for a thread included), when 16 guides already wait, when its thread runs out
 of heap or stops, or when the daemon stops first. Then the line says that cut0 could not make it,
