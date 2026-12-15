@@ -193,13 +193,15 @@ found and agreed with each one. Reads the database only.
 ## scripts/music-eval.mjs
 
 ```sh
-node scripts/music-eval.mjs [--set core|stress|all] [--rate 44100] [--channels 1|2] [--cases <names>] [--json]
+node scripts/music-eval.mjs [--set core|stress|stress-2|all] [--rate 44100] [--channels 1|2] [--cases <names>] [--json]
 ```
 
 Scores the music analysis on synthetic songs with known beats, downbeats, tempo, sections, stops,
 lifts and drops, as ingest runs it: beat F-measure at 70 ms and continuity (CMLt, AMLt) as mir_eval
 defines them, tempo accuracy 1 and 2, downbeat F-measure, section hit rates at 0.5 s and 3 s, and
 marks within 0.5 s, and the mean signed beat error. The core cases are the ones the analysis was
-designed on; the stress cases show where it fails. Builds the Swift tool into `cut0-bin` in the
-system's temporary folder, kept and used again while its source is the same; writes the songs to a
-temporary folder, deleted after.
+designed on; the stress and stress-2 cases are harder ones that show where it fails. Both sets were
+held out while it was designed and have been used to check changes to it, so neither is held out.
+Builds the Swift tool into `cut0-bin` in the system's
+temporary folder, kept and used again while its source is the same; writes the songs to a temporary
+folder, deleted after.

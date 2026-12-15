@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 import { tmpDir, BIN_DIR, ROOT } from './helpers.mjs';
 import { createExtractor, muteSpan } from '../src/extract.mjs';
 import fs from 'node:fs';
-import { CASES, makeCase, writeWav, scoreCase, matches, fMeasure, continuity, beatScores, tempoScores, tempoAt } from '../src/music-eval.mjs';
+import { CASES, STRESS, STRESS_2, makeCase, writeWav, scoreCase, matches, fMeasure, continuity, beatScores, tempoScores, tempoAt } from '../src/music-eval.mjs';
 
 let dir;
 let ex;
@@ -425,15 +425,36 @@ test('silence and files under 4 s: nothing is claimed and nothing fails; from 4 
   assert.equal(e.seconds, 0);
 });
 
-test('the evaluation script scores chosen cases as JSON, the stress set included, and refuses unknown ones', { timeout: 120000 }, async () => {
+test('the evaluation script scores chosen cases as JSON, both stress sets included, and refuses unknown ones', { timeout: 120000 }, async () => {
   const run = (args) => promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts', 'music-eval.mjs'), ...args], { env: { ...process.env, TMPDIR: dir } });
-  const { stdout } = await run(['--cases', 'click-120,six-eight', '--json']);
+  const { stdout } = await run(['--cases', 'click-120,six-eight,claps', '--json']);
   const r = JSON.parse(stdout);
-  assert.deepEqual(r.cases.map((c) => [c.case, c.set]), [['click-120', 'core'], ['six-eight', 'stress']]);
+  assert.deepEqual(r.cases.map((c) => [c.case, c.set]), [['click-120', 'core'], ['six-eight', 'stress'], ['claps', 'stress-2']]);
   assert.ok(r.cases[0].score.beats.f >= 0.98 && Math.abs(r.cases[0].score.beats.offset) <= 0.005, JSON.stringify(r.cases[0].score.beats));
-  assert.equal(r.cases[1].score.meter, false, 'compound meter is a known miss');
+  assert.ok(r.cases[1].score.beats, 'a stress case is scored');
   const table = await run(['--cases', 'noise']);
   assert.match(table.stdout, /^case\tset\tbeat_f/);
   assert.match(table.stdout, /none \(no steady beat\)/);
   await assert.rejects(run(['--cases', 'no-such-case']), (e) => e.code === 2 && /usage/.test(e.stderr));
+});
+
+// A stress case written as a WAV and analysed as ingest does it.
+async function stress(set, name) {
+  const c = makeCase(set.find((x) => x.name === name), { rate: 44100 });
+  const file = path.join(dir, `${name}.wav`);
+  writeWav(file, c.channels, 44100);
+  const out = await ex.music(file, { key: name });
+  return { out, score: scoreCase(c.truth, out) };
+}
+
+test('a bell playing three against four does not make a bar: the downbeats\' confidence is low', { timeout: 120000 }, async () => {
+  const { out, score } = await stress(STRESS_2, 'three-over-four');
+  assert.ok(score.beats.f >= 0.95, `F ${score.beats.f}`);
+  assert.ok(out.downbeat_confidence < 0.5, String(out.downbeat_confidence));
+});
+
+test('a compound meter: 6/8 is read in bars of two dotted quarters', { todo: 'a named limit: the analysis reads bars of 3 or 4 beats only' }, async () => {
+  const { score } = await stress(STRESS, 'six-eight');
+  assert.equal(score.meter, true);
+  assert.ok(score.downbeats.f >= 0.95, `downbeat F ${score.downbeats.f}`);
 });
