@@ -56,6 +56,38 @@ The page keeps the secret in memory and sends it with every board and owner requ
 The challenge is SHA-256 over the events, the log head and a random nonce. It is usable once, for
 five minutes. See [Owner actions and settings](owner-actions.md) for the ops.
 
+## Live stream (`GET`, board origin, session)
+
+`GET /api/owner/stream` sends what agents are doing as it happens, as Server-Sent Events
+(`text/event-stream`, `Cache-Control: no-store`, `X-Accel-Buffering: no`). Like the owner routes it
+needs the board page and the session: 401 without the session, 403 from anywhere else or with
+another `Origin` (a same-origin `GET` carries none), 405 for another method (`OPTIONS` gets 204, as
+on every route), 429 past four open streams, 503 while cut0 is stopping. `EventSource` cannot send
+the session header, so the page reads the stream with `fetch()`, and reconnects itself when it
+drops, sending the id of the last message it read as `Last-Event-ID`. Browsers keep six
+connections to one host, so a board shares one stream across its tabs. See
+[Live activity](../explanation/live-activity.md).
+
+| Event | Id | Data |
+| --- | --- | --- |
+| `hello` | yes | First: `line`, `resumed` (whether `Last-Event-ID` was taken), `heartbeat_s`. It also carries `retry: 2000`, which only clients that reconnect on their own read. |
+| `call` | yes | One row of the activity log, as `/api/board/activity` lists it, with `role`: the lane's `{role, name, mark}`, or null. A call seen from both sides arrives as two rows; the one kept second carries `link`, with the other's `id`, so a client shows the pair once. |
+| `event` | yes | One event of kind `role`, `role_join`, `role_merge`, `post`, `answer`, `comment` or `run_decision`: `{id, time, kind, project, ref, class, by, data}`, with a fixed set of the event's fields in `data`. |
+| `running` | no | `{running}`: each call in flight that the runner or the Claude Code connector reports, with its lane, tool, plain line, start, project and `role`. |
+| `agents` | no | `{agents}`: the roster, each role with `role`, `name`, `mark`, `state`, `doing`, `title`, `team`, `lane` and `last_seen`, as `/api/board/agents` gives them. |
+| `waiting` | no | `{decisions, runs}`: open decision posts, and runs whose plan waits for a yes (`needs: "plan"`) or whose versions wait for a pick (`needs: "pick"`). |
+| `jobs` | no | Ingest progress: `{total, finished, idle, by_status, running}`. |
+| `resync` | yes | `{reason, skipped, line}`: the stream cannot go on from the client's id, `unknown` (an id of another log, or one ahead of this log) or `behind` (more than 1000 changes behind). Read the views again; the stream goes on from the head. |
+| `close` | no | cut0 is stopping; the response ends. |
+
+An id is `<log>-<event id>-<call id>`: the log's fingerprint (the first 8 hex digits of its first
+event's hash), then where the client stands in the event log and the activity log after that
+message. Sent back as `Last-Event-ID`, it gives every kept message after it, each once; an id of
+another shape gets 400 (`last-event-id`). Messages without an id are state: each replaces the last
+of its kind, and goes out when a client connects and when it changes. A comment (`: keep-alive`)
+goes out every 15 seconds to each client that is reading. A client that stops reading for a minute
+is disconnected. Class N never goes out.
+
 ## Board routes (`GET`, board origin, session)
 
 | Route | What it holds |

@@ -47,3 +47,4 @@ a design.
   previews.
 - [Final Cut Pro](explanation/final-cut-pro.md): FCPXML export and the library connector.
 - [The activity log](explanation/activity.md): door calls, Claude Code sessions and plain lines.
+- [Live activity](explanation/live-activity.md): one stream of what agents are doing as they do it.

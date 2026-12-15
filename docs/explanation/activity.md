@@ -60,3 +60,8 @@ See [Follow Claude Code sessions](../how-to/claude-code-sessions.md).
 
 Every step of an Ask or Agent run goes into the log as it happens, linked to the door's row of its
 call, with the run's agent and team. See [Runs](../reference/runs.md#steps).
+
+## Live
+
+The board follows the log as rows are added, with each agent's calls in flight, through one stream.
+See [Live activity](live-activity.md).
