@@ -464,10 +464,12 @@ export function graphStore(ctx) {
       c.fail('scope', `a paraphrase cannot set scope "${scope}": quote the owner verbatim, or record scope "item" and ask the owner to confirm the wider rule on the board.`);
     }
     const supersedes = c.list(input.supersedes, 'supersedes', { max: 20 });
+    const replaced = [];
     supersedes.forEach((id, i) => {
       const row = typeof id === 'string' ? get('SELECT * FROM precedents WHERE id = ?', id) : null;
       const f = `supersedes[${i}]`;
       if (!row || row.project !== project) return c.fail(f, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
+      replaced.push(row.class);
       if (row.superseded_by) return c.fail(f, `precedent ${id} was already replaced by ${row.superseded_by}: supersede that one.`);
       if (REACH.indexOf(scope) > REACH.indexOf(row.scope) && env.actor !== 'owner') {
         return c.fail('scope', `${id} has scope "${row.scope}"; only the owner, on the board, widens a precedent to "${scope}". Record scope "${row.scope}" and post a decision asking the owner.`);
@@ -488,7 +490,7 @@ export function graphStore(ctx) {
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
     const wanted = c.cls(input.class);
-    const cls = [d?.class, ...(versions ?? []).map((r) => r.class)].includes('P') ? 'P' : wanted;
+    const cls = [d?.class, ...(versions ?? []).map((r) => r.class), ...replaced].includes('P') ? 'P' : wanted;
     // Where it applies: this work unless the owner says otherwise (levels.mjs).
     const lv = precedentLevel(db, env, project, input);
     c.problems.push(...lv.problems);

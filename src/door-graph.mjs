@@ -86,17 +86,27 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // ---------- views ----------
 
+  // A decision as an agent sees it: a ruling this agent may not see is withheld, and so is the status
+  // it gives (as in the story, story.mjs).
   function decisionView(d) {
     if (!d || !seen(d.project, d.class)) return null;
     const media = (list) => list.map((u) => (shown(aboutOf(u)) ? u : HELD));
+    const known = d.precedents.filter((id) => { const p = store.getPrecedent(id); return p && seen(p.project, p.class); });
+    const hidden = d.ruling && !known.includes(d.ruling);
     return {
       ...d,
+      precedents: known,
+      ...(hidden ? { status: 'withheld', ruling: PRIVATE } : d.status === 'answered' && !known.length ? { status: 'open' } : {}),
       options: d.options.map((o) => ({ ...o, ...(o.media ? { media: media(o.media) } : {}), ...(o.song && heldOf(o.song.asset) ? { song: HELD } : {}) })),
     };
   }
+  // A precedent names no ruling this reader may not see: not one it superseded, nor the one that
+  // superseded it.
+  const seenRuling = (id) => { const x = store.getPrecedent(id); return !!x && seen(x.project, x.class); };
   function precedentView(p) {
     if (!p || !seen(p.project, p.class)) return null;
-    return { ...p, line: precedentLine(p) };
+    const v = { ...p, supersedes: p.supersedes.filter(seenRuling), superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null };
+    return { ...v, line: precedentLine(v) };
   }
   function branchView(b) {
     if (!b || !seen(b.project, b.class)) return null;
@@ -320,11 +330,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     return out;
   }
 
-  // An inbox item about a precedent, as this reader may see it.
   function inboxItem(item) {
     if (item.type !== 'precedent') return item;
-    if (seen(item.project, item.class)) return item;
-    return { event: item.event, type: item.type, project: item.project, precedent: item.precedent, time: item.time, author: item.author, ...PRIVATE };
+    if (seen(item.project, item.class)) return item.supersedes ? { ...item, supersedes: item.supersedes.filter(seenRuling) } : item;
+    return { type: item.type, project: item.project, time: item.time, author: item.author, ...PRIVATE };
   }
 
   // ---------- sources ----------

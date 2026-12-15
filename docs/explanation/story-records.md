@@ -48,9 +48,10 @@ owner's own timeline; an agent's re-edit of that timeline is the agent's), what 
 4 options that can be shown carries one grid of them, played together on one clock. Nothing is
 kept for the story: it is made from the records on each read. The owner reads it on the board, and
 agents read `cut0://story/<project>` with the door's rules: a ruling of class P is withheld from
-them until the owner shares class P, and so are the statuses and reasons it would show. A ruling
-on a class P decision, or among versions one of which is class P, is class P itself, as it carries
-their words and labels. The owner makes any pick private by asking for class P.
+them until the owner shares class P, and so are the statuses and reasons it would show. No record
+an agent reads names it. A ruling on a class P decision, or among versions one of which is class P,
+is class P itself, as it carries their words and labels, and so is one that supersedes or reverses
+a class P ruling, as it names it. The owner makes any pick private by asking for class P.
 
 Until the owner picks, every option's reasons wait, marked "hidden until you pick": its note, its
 branch's rationale, the why of the steps made for it and the maker's recommendation, so the owner

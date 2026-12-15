@@ -20,7 +20,7 @@ The same tools are on the JSON API at `POST /api/tools/<name>`, with the same to
 | `find` | read | Searches the project memory: words, several phrasings of one question, topics, or a `type` to list records. |
 | `read` | read | Reads one `cut0://` address. |
 | `brief` | read | The standing precedents for a part and its topics, and what a lane needs to start on it. |
-| `board_inbox` | read | The owner's answers, verdicts and rulings since a cursor. |
+| `board_inbox` | read | The owner's answers, verdicts and rulings since a cursor. A ruling of class P says only that the owner ruled, until the owner shares class P. Event numbers and record ids are not secret: what is withheld is a private ruling's content. |
 | `lane_resume` | read | The lane's last checkpoint, its posts, and what the owner said since its cursor. |
 | `frame_lookup` | read | Finds the clip, source time and frame a picture shows, how sure, and where the film uses it. |
 | `preview` | read | Makes a short MP4 for the owner; the agent gets its id and what it does not show. |
@@ -49,7 +49,7 @@ the minute or hour is spent.
 | `cut0://claim/<id>` | One claim with the owner's verdicts. |
 | `cut0://post/<id>` | One post on the board. |
 | `cut0://run/<id>`, `cut0://export/<id>` | One extractor run, one export. |
-| `cut0://decision/<id>` | A decision put to the owner, its options and status. |
+| `cut0://decision/<id>` | A decision put to the owner, its options and status. A ruling of class P reads as withheld, with its status, until the owner shares class P. |
 | `cut0://precedent/<id>` | One precedent, with its scope, words and sources. |
 | `cut0://precedents/<project>`, `cut0://precedents/<project>/<part>` | The owner's precedents, live ones first, with how often each was pushed, followed, edited and overridden. |
 | `cut0://story/<project>`, `cut0://story/<project>/<part>` | The parts in film order, each with its choices and their options, who made each and its preview. Reasons are withheld until the owner picks or looks first. |
