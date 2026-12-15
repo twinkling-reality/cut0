@@ -25,7 +25,7 @@ export const ASSUME = Object.freeze({
   lift_lane: 'Lift from Storyline puts the clip in lane 1 above a gap of its length',
   slip_marks: 'a slip moves the clip\'s markers with its content; the clips connected to it stay where they are in the timeline',
   default_length: 'a gap, title or transition comes in at some length that Change Duration then makes exact; the guide gives none for a title, so the checker gives a new one a length longer than any timeline the tests make, and a step that counts on a shorter one puts it over another clip',
-  lanes: 'a connected clip that comes to share time with another in its lane keeps the lane the step names: Apple\'s guide shows such clips stacked (Edit > Move > Move Up and Move Down swap them) without saying which lane Final Cut keeps for each, so an edit (a subgoal) that leaves two sharing time that did not before it is a problem unless a check of the edit names both ("X and Y share time in lane N"); a pair the edit makes and parts again before its end, as a gap that comes in at its default length can, is not looked at',
+  lanes: 'a connected clip that comes to share time with another in its lane keeps the lane the step names: Apple\'s guide shows such clips stacked (Edit > Move > Move Up and Move Down swap them) without saying which lane Final Cut keeps for each, so an edit (a subgoal) that leaves two sharing time that did not before it is a problem unless a check of the edit names both ("X and Y share time in lane N"); so is a pair one step of the edit makes and a later one parts, as a gap that comes in at its default length could, since Final Cut moves the item at that step',
   drag_lane: 'a connected clip dragged to a time in a lane where nothing is stays there, connected to the primary clip under it',
   break_apart: 'Break Apart Clip Items leaves each clip of a connected storyline connected where it plays, in the storyline\'s lane, to the primary clip under its first frame',
   drag_in: 'a connected clip, or a clip of a connected storyline, dragged to an edit point of the primary storyline is inserted there, and the storyline it leaves closes up',
@@ -505,17 +505,22 @@ export function perform(old, how) {
   };
   // A subgoal is one edit: a pair it leaves sharing time that did not before it must be named in
   // one of its checks, both items; a pair that shares time before and after it need not be.
+  // So is a pair a step makes and a later step of the same edit parts (ASSUME.lanes): Final Cut Pro
+  // moves the item at that step.
   for (const sg of how.subgoals) {
     const before = overlaps();
+    const made = new Set();
     for (const st of sg.steps) {
       where = `${sg.label} / ${st.do.slice(0, 60)}`;
       if (!st.action) { bad('the step has no action'); continue; }
       if (!ops[st.action.op]) { bad(`no such action ${st.action.op}`); continue; }
+      const was = overlaps();
       try { ops[st.action.op](st.action); } catch (e) { bad(e.message); }
+      for (const k of overlaps().keys()) if (!was.has(k) && !before.has(k)) made.add(k);
     }
     where = sg.label;
     const named = namedIn(sg.steps.map((st) => st.check ?? '').join('; '));
-    for (const k of overlaps().keys()) if (!before.has(k) && !named.has(k)) bad(`two connected items over each other: ${k}`);
+    for (const k of made) if (!named.has(k)) bad(`two connected items over each other: ${k}`);
   }
   return { state: s, problems };
 }

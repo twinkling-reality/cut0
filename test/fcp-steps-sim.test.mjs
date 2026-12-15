@@ -474,6 +474,15 @@ test('a disabled clip enabled, beside one like it: the step says which, and the 
   assert.deepEqual(s.map((x) => [x.do, x.action.op]), [['Select the clip of a0000000000000002 at 00:00:00:10 in lane 1 (the disabled one) and choose Clip > Enable (V).', 'set']]);
 });
 
+test('the checker looks after each step: a pair one step of an edit makes and a later one parts must be named too', () => {
+  const X = k(6, 0, 30, 10, 1); const Y = k(5, 0, 30, 10, 2);
+  const old = model([c(1, 0, 100, { conn: [X, Y] })]);
+  const at = (lane) => ({ kind: 'clip', asset: 'a0000000000000006', at: '00:00:00:10', place: 'connected', lane, source: '00:00:00:00' });
+  const step = (from, to) => ({ do: 'Drag it.', why: 'w', check: 'it moved', action: { op: 'moveConnected', target: at(from), at: '00:00:00:10', lane: to } });
+  const there = perform(old, { subgoals: [{ label: 'Move', steps: [step(1, 2), step(2, 1)] }], unsupported: [] });
+  assert.deepEqual(there.problems.map((x) => x.replace(/^.*: /, '')), [`${X.uid} and ${Y.uid} in lane 2`].map((x) => x.split(' and ').sort().join(' and ')));
+});
+
 test('connected items a version holds over each other in one lane: the steps take them as they are, and a step that puts or leaves an item over another says so', () => {
   const X = k(6, 0, 30, 10, -1); const Y = k(5, 0, 30, 30, -1);
   const apart = model([c(1, 0, 100, { conn: [X, { ...Y, lane: -2 }] })]);
