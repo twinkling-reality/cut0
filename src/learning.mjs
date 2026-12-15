@@ -15,7 +15,7 @@
 import { Refusal, isStr } from './refusal.mjs';
 import { seconds } from './time.mjs';
 import { overlaps } from './holds.mjs';
-import { terms, partKey } from './graph.mjs';
+import { terms, partKey, WHOLE_FILM } from './graph.mjs';
 import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 
 export const CHECK_VIEWS = `
@@ -400,13 +400,15 @@ export function suggestionsOf(db, project) {
 const DECIDING = ['pick', 'rejection', 'rule', 'correction', 'reversal', 'delegation'];
 
 // The owner's decisions (their precedents) in time order. For each: the precedents there before it
-// that were relevant (a shared topic, the same decision, or one it replaces), whether the search
+// that were relevant (a shared topic, the same part of the same work, the same decision, or one it
+// replaces), whether the search
 // agents use (precedent_search, bm25) put a relevant one in the top k when asked what was known
 // before the owner answered (the question, kind, context, part and topics, not the owner's words)
 // (recall), and whether the decision kept to the best one found (agreement): it does not when it
 // replaces it, reverses, picks another option of the same decision, or picks what that one turned
-// down. Reads only. Returns { rows, summary, curve }.
-export function replay(db, { project, k = 3, window = 10 } = {}) {
+// down. kinds: the precedent kinds that count as decisions (notes, such as answers imported from an
+// earlier board, are left out unless named). Reads only. Returns { rows, summary, curve }.
+export function replay(db, { project, k = 3, window = 10, kinds = DECIDING } = {}) {
   const all = db.prepare(`SELECT * FROM precedents ${project ? 'WHERE project = ?' : ''} ORDER BY event`).all(...(project ? [project] : []));
   const byEvent = new Map(all.map((r) => [r.event, r]));
   const supersededAt = new Map();
@@ -416,13 +418,14 @@ export function replay(db, { project, k = 3, window = 10 } = {}) {
   for (const d of all) {
     const p = JSON.parse(d.data);
     decisionOfEvent.set(d.id, p);
-    if (!['owner', 'relayed'].includes(d.author) || !DECIDING.includes(p.kind)) continue;
+    if (!['owner', 'relayed'].includes(d.author) || !kinds.includes(p.kind)) continue;
     const before = all.filter((x) => x.event < d.event && x.project === d.project && !(supersededAt.get(x.id) < d.event));
     const topics = new Set(p.topics ?? []);
     const replaces = new Set(p.supersedes ?? []);
     const relevant = new Set(before.filter((x) => {
       const q = JSON.parse(x.data);
-      return replaces.has(x.id) || (p.decision && q.decision === p.decision) || (q.topics ?? []).some((t) => topics.has(t));
+      const samePart = p.part && p.part !== WHOLE_FILM && q.part === p.part;
+      return replaces.has(x.id) || samePart || (p.decision && q.decision === p.decision) || (q.topics ?? []).some((t) => topics.has(t));
     }).map((x) => x.id));
     const words = [...new Set(terms([p.question, p.kind_of, p.context, p.part_label, ...(p.topics ?? [])].filter(Boolean).join(' ')))].slice(0, 32);
     let found = [];
@@ -448,5 +451,5 @@ export function replay(db, { project, k = 3, window = 10 } = {}) {
     const last = rows.slice(Math.max(0, i + 1 - window), i + 1);
     return { n: r.n, time: r.time, recall: rate(upto, 'hit'), agreement: rate(upto, 'agree'), recall_window: rate(last, 'hit'), agreement_window: rate(last, 'agree') };
   });
-  return { k, window, summary: { decisions: rows.length, with_relevant: rows.filter((r) => r.hit !== null).length, recall: rate(rows, 'hit'), agreement: rate(rows, 'agree') }, rows, curve };
+  return { k, window, kinds, summary: { decisions: rows.length, with_relevant: rows.filter((r) => r.hit !== null).length, recall: rate(rows, 'hit'), agreement: rate(rows, 'agree') }, rows, curve };
 }

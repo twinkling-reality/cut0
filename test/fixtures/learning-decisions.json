@@ -6,7 +6,8 @@
     { "kind": "rejection", "topics": ["song"], "question": "which song under the beach?", "text": "no drama soundtrack songs" },
     { "kind": "rejection", "topics": ["song"], "question": "this song for the drive?", "text": "not another drama song" },
     { "kind": "reversal", "topics": ["pace"], "supersedes": [1], "text": "faster after all, the opening pace drags" },
-    { "kind": "pick", "topics": ["titles"], "question": "which title style?", "pick": "white", "text": "white titles, small" },
+    { "kind": "pick", "topics": ["titles"], "part": "Ending", "question": "which title style?", "pick": "white", "text": "white titles, small" },
+    { "kind": "note", "part": "Ending", "question": "the ending titles again?", "text": "same as before" },
     { "kind": "pick", "topics": ["pace"], "question": "how quick are the cuts in the middle?", "pick": "quick", "text": "keep the cuts quick, the pace up" }
   ]
 }

@@ -165,11 +165,14 @@ test('the replay of the owner\'s decisions: recall and agreement over time, from
     ids.push(s.ownerFinish({ challenge: begun.challenge, events: begun.events })[0].ref);
   }
   const r = replay(s.db, { project: 'replay', k: 3, window: 3 });
-  s.close();
   assert.deepEqual(r.rows.map((x) => [x.hit, x.agree]), [[null, null], [true, true], [null, null], [true, true], [true, false], [null, null], [true, true]]);
   assert.deepEqual(r.summary, { decisions: 7, with_relevant: 4, recall: 1, agreement: 0.75 });
   assert.deepEqual(r.curve.map((c) => c.agreement), [null, 1, 1, 1, 0.67, 0.67, 0.75]);
-  assert.equal(r.rows[6].available, 5, 'the reversed rule is no longer there');
+  assert.equal(r.rows[6].available, 6, 'the reversed rule is no longer there');
+  assert.deepEqual(replay(s.db, { project: 'replay', kinds: ['pick'] }).rows.map((x) => x.kind), ['pick', 'pick', 'pick'], 'only the kinds named count');
+  const notes = replay(s.db, { project: 'replay', kinds: ['note'] });
+  assert.deepEqual(notes.rows.map((x) => [x.kind, x.relevant, x.hit]), [['note', 1, true]], 'a precedent on the same part is relevant');
+  s.close();
   const out = await promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts', 'learning-eval.mjs'), '--db', file, '--project', 'replay']);
   assert.match(out.stdout, /7 decisions, 4 with an earlier relevant precedent; recall in the top 3 1, agreement 0\.75\./);
   assert.equal(out.stdout.split('\n')[0].split('\t')[0], 'n');
