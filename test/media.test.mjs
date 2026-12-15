@@ -8,7 +8,10 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, probe } from './helpers.mjs';
-import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf } from '../src/media.mjs';
+import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia } from '../src/media.mjs';
+import crypto from 'node:crypto';
+import { createExtractor } from '../src/extract.mjs';
+import { underHold } from '../src/holds.mjs';
 
 let dir;
 let media;
@@ -105,6 +108,84 @@ test('posters are JPEGs; a held range never gives the poster frame', async () =>
   assert.ok(hp.at >= 3, `poster at ${hp.at}`);
   const still = await inspect(media['still.jpg']);
   assert.throws(() => withHold({ ...still, hold: [[0, 1]] }), /still/);
+});
+
+test('a held copy of lossy sound is silent past each edge by its codec\'s priming and frame, at 8, 22.05, 44.1 and 48 kHz', { timeout: 300000 }, async () => {
+  const ff = (...args) => promisify(execFile)('nice', ['-n', '10', 'ffmpeg', '-nostdin', '-v', 'error', '-y', ...args]);
+  const codecs = { 'AAC LC': [['-c:a', 'aac', '-b:a', '48k'], '.aac'], 'HE-AAC': [['-c:a', 'aac_at', '-profile:a', '4', '-b:a', '32k'], '.aac'],
+    MP3: [['-c:a', 'libmp3lame', '-b:a', '32k', '-write_xing', '0'], '.mp3'], Opus: [['-c:a', 'libopus', '-b:a', '32k'], '.ogg'] };
+  const made = [];
+  let n = 0;
+  for (const rate of [8000, 22050, 44100, 48000]) {
+    for (const [name, [enc, ext]] of Object.entries(codecs)) {
+      // Silence, and a 997 Hz tone only in the held range: any sound in the held copy is held sound.
+      const src = path.join(dir, `pad-${rate}-${name.replace(/\W/g, '')}${ext}`);
+      try {
+        await ff('-f', 'lavfi', '-i', `aevalsrc='0.8*between(t,1,3)*sin(2*PI*997*t)':s=${rate}:d=5`, ...enc, src);
+      } catch {
+        continue;
+      }
+      const m = withHold({ ...(await inspect(src)), path: src, hash: `a${String(++n).padStart(16, '0')}`, hold: [[1, 3]] });
+      const { out } = await makeProxy(m, { proxyDir: path.join(dir, 'held-pad') });
+      const raw = (await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', out, '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'], { encoding: 'buffer', maxBuffer: 1 << 26 })).stdout;
+      const x = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+      const peak = x.reduce((p, v) => Math.max(p, Math.abs(v)), 0);
+      assert.ok(peak < 0.001, `${name} at ${rate} Hz: the held copy peaks at ${peak.toFixed(4)}`);
+      made.push(`${name} ${rate}`);
+    }
+  }
+  for (const name of ['AAC LC', 'MP3', 'Opus']) for (const rate of [8000, 22050, 44100, 48000]) assert.ok(made.includes(`${name} ${rate}`), `${name} at ${rate} Hz was made`);
+  for (const rate of [22050, 44100, 48000]) assert.ok(made.includes(`HE-AAC ${rate}`), `HE-AAC at ${rate} Hz was made`);
+});
+
+test('the edges of a held range tell nothing of it: the motion series after it, the sound at its start', async () => {
+  const ff = (...args) => promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...args]);
+  const extractor = createExtractor({ binDir: path.join(dir, 'bin'), workDir: path.join(dir, 'work') });
+  // Gray, then a held second of one colour, then gray: the series as given out is the same whatever the held colour.
+  const seen = [];
+  for (const colour of ['gray', 'white']) {
+    const f = path.join(dir, `held-${colour}.mp4`);
+    await ff('-f', 'lavfi', '-i', 'color=c=gray:size=320x180:rate=30:d=1', '-f', 'lavfi', '-i', `color=c=${colour}:size=320x180:rate=30:d=1`, '-f', 'lavfi', '-i', 'color=c=gray:size=320x180:rate=30:d=1',
+      '-filter_complex', '[0][1][2]concat=n=3:v=1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', f);
+    const out = await extractor.motion(f, { duration: 3, key: `held-${colour}` });
+    seen.push(underHold({ name: 'motion.ydif', value: { times: out.times, values: out.ydif } }, [[1, 2]]).value);
+  }
+  assert.ok(seen[0].times.some((t) => t > 2), 'the series goes on after the hold');
+  assert.deepEqual(seen[1], seen[0]);
+  // A 440 Hz tone with 997 Hz only in the held range, as WAV (decoded in frames of 4096 samples): no 997 Hz in the held copy.
+  const src = path.join(dir, 'edge.wav');
+  await ff('-f', 'lavfi', '-i', 'aevalsrc=0.5*sin(2*PI*if(between(t\\,1.01\\,3)\\,997\\,440)*t):s=48000:d=4', '-c:a', 'pcm_s16le', src);
+  const m = withHold({ ...(await inspect(src)), path: src, hash: 'a2222222222222222', hold: [[1.01, 3]] });
+  const { out } = await makeProxy(m, { proxyDir: path.join(dir, 'held-edge') });
+  const raw = (await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', out, '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'], { encoding: 'buffer', maxBuffer: 1 << 26 })).stdout;
+  let x = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  const level = (t, f, w = 0.01) => {
+    const a = Math.round(t * 48000);
+    const n = Math.round(w * 48000);
+    const k = 2 * Math.cos((2 * Math.PI * f) / 48000);
+    let s1 = 0; let s2 = 0;
+    for (let i = a; i < a + n; i++) { const v = x[i] + k * s1 - s2; s2 = s1; s1 = v; }
+    return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - k * s1 * s2)) / (n / 2);
+  };
+  assert.ok(level(0.5, 440) > 0.3, 'the tone before the hold is heard');
+  // Each 10 ms window inside the hold, from its very start.
+  for (const t of [1.01, 1.012, 1.015, 1.02, 1.5, 2.99]) assert.ok(level(t, 997) < 0.01, `997 Hz at ${t} s: ${level(t, 997)}`);
+  assert.ok(level(1, 440) > 0.3, 'sound from a lossless codec is silenced from the very edge, no earlier');
+  // From a lossy codec, sound can come late by its encoder's priming (raw AAC does not say how much)
+  // and spreads over a decoded frame: it is silenced past each edge as well.
+  const lossy = path.join(dir, 'edge.aac');
+  await ff('-i', src, '-c:a', 'aac', '-b:a', '96k', lossy);
+  const n = withHold({ ...(await inspect(lossy)), path: lossy, hash: 'a3333333333333333', hold: [[1.01, 3]] });
+  const late = (await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', (await makeProxy(n, { proxyDir: path.join(dir, 'held-lossy') })).out, '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'], { encoding: 'buffer', maxBuffer: 1 << 26 })).stdout;
+  x = new Float32Array(late.buffer, late.byteOffset, late.byteLength / 4);
+  for (const t of [1.0, 1.01, 2.99, 3, 3.01, 3.02, 3.04]) assert.ok(level(t, 997) < 0.1, `997 Hz at ${t} s from AAC: ${level(t, 997)}`);
+  assert.ok(level(3.5, 440) > 0.3, 'the tone after the hold is heard');
+  // A held copy made the earlier way (tagged by its ranges alone) is made again, not served.
+  const older = crypto.createHash('sha1').update(JSON.stringify([[1.01, 3]])).digest('hex').slice(0, 8);
+  let stale = 0;
+  const res = { statusCode: 0, headers: {}, writeHead(code) { this.statusCode = code; return this; }, setHeader() {}, end() {} };
+  serveMedia({ method: 'GET', headers: {} }, res, { status: 'ready', serve: out, held_tag: older }, 'video', { hold: [[1.01, 3]], roots: [dir], onStale: () => stale++ });
+  assert.deepEqual([res.statusCode, stale], [503, 1]);
 });
 
 test('files from outside the roots are copied into the content-addressed store', async () => {

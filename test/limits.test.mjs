@@ -15,6 +15,7 @@ import { openStore, DAEMON, OWNER, extractorActor, agentActor } from '../src/sto
 import { REVOKED, FOLD_ROWS, FOLD_MS, readsOf, createActivity, CALLS } from '../src/activity.mjs';
 import { createFrameLookup, printsFile, WAIT_LANE, WAIT_ALL } from '../src/frame-lookup.mjs';
 import { contentId } from '../src/media.mjs';
+import { HOLD_RANGES, mergeHolds } from '../src/records.mjs';
 import { execFileSync } from 'node:child_process';
 
 let d;
@@ -224,6 +225,37 @@ test('text an agent sends is blanked and echoed in time linear in its length: a 
   const r = await tool(d, d.leadToken, 'preview', { id: long });
   assert.equal(r.status, 404, r.text.slice(0, 200));
   assert.ok(r.text.length < 2000, `the refusal echoes only the start of the id: ${r.text.length}`);
+});
+
+test('a file holds at most HOLD_RANGES ranges: an agent\'s hold that would give it more is refused, and the owner\'s holds the whole file', async () => {
+  const clip = path.join(footage, 'holds.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x36:rate=10:d=4', '-f', 'lavfi', '-i', 'sine=d=4', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', clip]);
+  const ranges = (n, from = 0) => Array.from({ length: n }, (_, k) => [from + k * 0.02, from + k * 0.02 + 0.01]);
+  d.store.createProject(DAEMON, { id: 'holds' });
+  const lane = (await mintAs(d.leadToken, { lane: 'holder', scopes: ['post'] })).json.token;
+  const made = { how: 'script', basis: 'judged', rough: true, silent: false, unseen: 'nothing' };
+  const post = (hold, title) => tool(d, lane, 'board_post', { project: 'holds', kind: 'preview', title, made, media: [{ path: clip, hold }] });
+  const many = await post(ranges(HOLD_RANGES + 1), 'many');
+  assert.equal(many.status, 422, many.text);
+  assert.match(many.json.problems[0].fix, new RegExp(`at most ${HOLD_RANGES} ranges`));
+  assert.equal((await post(ranges(40), 'forty')).status, 201);
+  const more = await post(ranges(40, 2), 'forty more');
+  assert.equal(more.status, 422, more.text);
+  assert.match(more.json.problems[0].fix, /hold the whole file/);
+  const { id } = await contentId(clip);
+  d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'holds', { id, path: fs.realpathSync(clip), type: 'video', probe: { type: 'video', duration: 4 } });
+  assert.equal(d.store.holdOf(id, fs.realpathSync(clip)).length, 40, 'what was held stays');
+  assert.equal(mergeHolds(ranges(40), ranges(40, 2)), true, 'more than that counts as the whole file');
+  const owned = d.store.ownerHold({ asset: id, hold: ranges(40, 2) }, { proof: 'session' });
+  assert.equal(d.store.holdOf(id, fs.realpathSync(clip)), true, 'the owner\'s hold past them holds the whole file');
+  assert.equal(JSON.parse(d.store.events(owned.id - 1, 1)[0].payload).hold, true, 'and is kept as the whole file, not as its ranges');
+  const one = path.join(footage, 'one-hold.mp4');
+  fs.copyFileSync(clip, one);
+  fs.appendFileSync(one, Buffer.alloc(16));
+  const other = (await contentId(one)).id;
+  d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'holds', { id: other, path: fs.realpathSync(one), type: 'video', probe: { type: 'video', duration: 4 } });
+  d.store.ownerHold({ asset: other, hold: ranges(HOLD_RANGES + 1) }, { proof: 'session' });
+  assert.equal(d.store.holdOf(other, null), true, 'so is one hold of more ranges than that');
 });
 
 test('a call over the budget is refused before anything of it is kept: counted, never a row', async () => {

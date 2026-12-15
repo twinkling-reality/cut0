@@ -9,6 +9,7 @@ import { pipeline as pipelineP } from 'node:stream/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
+import { round6 } from './records.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
@@ -612,6 +613,18 @@ function videoArgs(src, out, m, { hardware }) {
   return args;
 }
 
+// Sound decoded from a lossy codec can come late by its encoder's priming (a file such as raw AAC,
+// or an MP3 with no gapless header, does not say how much) and spreads over a decoded frame, so a
+// held range is silenced from a pad before it to a pad after it: PAD_SAMPLES at the sound's rate,
+// and at least LOSSY_PAD_S. That is more than the priming plus one decoded frame of the codecs cut0
+// reads, in samples at the rate they decode to (AAC LC 2112 + 2048, HE-AAC twice its core's 2112 +
+// 2048 with the SBR delay, MP3 1105 + 1152, Opus 312 + 5760, Vorbis 8192). A copy made from cut0's
+// own proxy (AAC at the source's rate) counts as lossy; a sound of no known rate is padded as 8 kHz.
+const LOSSY_PAD_S = 0.25;
+const PAD_SAMPLES = 12000;
+const LOSSLESS = /^(pcm_|flac$|alac$)/;
+const padOf = (m, base) => (base === m.path && LOSSLESS.test(m.audio ?? '') ? 0 : Math.max(LOSSY_PAD_S, PAD_SAMPLES / (m.sound?.rate > 0 ? m.sound.rate : 8000)));
+
 // Black and silence the held ranges of a playable file. The source is never served for held media.
 async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture = '0:v:0?') {
   const tag = holdTag(m.hold);
@@ -620,6 +633,8 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   if (fs.existsSync(out)) return out;
   const tmp = `${out}.part-${process.pid}${ext}`;
   const when = m.hold.map(([a, b]) => `between(t,${a},${b})`).join('+');
+  const pad = padOf(m, base);
+  const heard = m.hold.map(([a, b]) => `between(t,${round6(Math.max(0, a - pad))},${round6(b + pad)})`).join('+');
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(base), '-map', picture, ...sound];
   if (m.type === 'video') {
     const fps = m.fps || 30;
@@ -627,7 +642,7 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
       '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(proxyRate(m, m.width, m.height, fps)),
       '-g', String(Math.max(1, Math.round(fps / 2))));
   }
-  if (m.audio || m.type === 'audio') args.push('-af', `volume=0:enable='${when}'`, '-c:a', 'aac', '-b:a', '160k');
+  if (m.audio || m.type === 'audio') args.push('-af', `aeval='val(ch)*not(${heard})':c=same`, '-c:a', 'aac', '-b:a', '160k');
   args.push('-movflags', '+faststart', '-f', 'mp4', tmp);
   await ffmpeg(args);
   await fsp.rename(tmp, out);
@@ -827,7 +842,10 @@ export async function serveFile(req, res, file, type, { roots, pathOf } = {}) {
   stream.pipe(res);
 }
 
-export const holdTag = (hold) => crypto.createHash('sha1').update(JSON.stringify(hold)).digest('hex').slice(0, 8);
+// The tag of a held copy: its held ranges and how it is made (HELD_COPY), so a copy made before a
+// change to how held ranges are covered is made again before it is served.
+const HELD_COPY = 3;
+export const holdTag = (hold) => crypto.createHash('sha1').update(`${HELD_COPY}\n${JSON.stringify(hold)}`).digest('hex').slice(0, 8);
 
 // Serve one media item by its status and the hold on its file now. A file held whole is never
 // served; one with held ranges is served only from a copy made with exactly those ranges blacked out.

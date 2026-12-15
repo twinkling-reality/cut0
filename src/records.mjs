@@ -194,23 +194,40 @@ export function validateSetting(input) {
 }
 
 // A hold on a file: true (never shown or served) or ranges in seconds that are blacked out and silenced.
-export function checkHold(hold, field = 'hold') {
+// now: the file's hold now. An agent's hold that would give the file more than HOLD_RANGES ranges
+// is refused (checkRanges); the owner's (owner: true) holds the whole file instead.
+export function checkHold(hold, field = 'hold', { now = null, owner = false } = {}) {
   if (hold === true) return true;
   const ok = Array.isArray(hold) && hold.length > 0
     && hold.every((r) => Array.isArray(r) && r.length === 2 && isNum(r[0]) && isNum(r[1]) && r[0] >= 0 && r[1] > r[0]);
   if (!ok) throw new Refusal({ field, fix: 'hold is true (keep the whole file from being shown or served) or a list of [t, t_end] ranges in seconds, e.g. [[12.0, 15.5]].' });
-  return hold.map(([a, b]) => [a, b]).sort((x, y) => x[0] - y[0]);
+  const ranges = hold.map(([a, b]) => [a, b]).sort((x, y) => x[0] - y[0]);
+  if (owner) return now !== true && joined(now, ranges).length > HOLD_RANGES ? true : ranges;
+  return checkRanges(now, ranges, field);
 }
 
-// Two holds on the same file make one: the whole file if either is whole, else every range.
-export function mergeHolds(a, b) {
-  if (a === true || b === true) return true;
-  const all = [...(a || []), ...(b || [])].sort((x, y) => x[0] - y[0]);
+// A file holds at most HOLD_RANGES ranges (each is a term of the filters that black and silence
+// its copy): two holds that would give it more make the whole file held.
+export const HOLD_RANGES = 64;
+const joined = (a, b) => {
   const out = [];
-  for (const [s, e] of all) {
+  for (const [s, e] of [...(a || []), ...(b || [])].sort((x, y) => x[0] - y[0])) {
     const last = out[out.length - 1];
     if (last && s <= last[1]) last[1] = Math.max(last[1], e);
     else out.push([s, e]);
   }
-  return out.length ? out : null;
+  return out;
+};
+// Two holds on the same file make one: the whole file if either is whole, else every range.
+export function mergeHolds(a, b) {
+  if (a === true || b === true) return true;
+  const out = joined(a, b);
+  return out.length > HOLD_RANGES ? true : out.length ? out : null;
+}
+// A hold that, with the file's hold now, would give it more than HOLD_RANGES ranges is refused.
+export function checkRanges(now, hold, field = 'hold') {
+  if (now !== true && hold !== true && joined(now, hold).length > HOLD_RANGES) {
+    throw new Refusal({ field, fix: `a file holds at most ${HOLD_RANGES} ranges, and this hold would give it more: join near ranges into one, or hold the whole file (hold: true).` });
+  }
+  return hold;
 }

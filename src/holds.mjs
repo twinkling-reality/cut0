@@ -11,8 +11,9 @@ const LOUDNESS_WINDOW = 0.4;
 
 const SERIES = {
   'loudness.momentary': (v, r) => ({ ...v, values: v.values.map((x, k) => (overlaps(v.t0 + k * v.step - LOUDNESS_WINDOW, v.t0 + k * v.step, r) ? null : x)) }),
+  // Each value is the change from the frame before: the first after a held range is from a held frame.
   'motion.ydif': (v, r) => {
-    const keep = v.times.map((t) => !within(t, r));
+    const keep = v.times.map((t, k) => !within(t, r) && !(k > 0 && within(v.times[k - 1], r)));
     return { ...v, times: v.times.filter((_, k) => keep[k]), values: v.values.filter((_, k) => keep[k]) };
   },
   'motion.held': (v, r) => { const frames = (v.frames ?? []).filter((f) => !within(f.t, r)); return { ...v, count: frames.length, frames }; },

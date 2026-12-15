@@ -78,9 +78,15 @@ only the owner's own views show it.
 
 A hold covers the file and everything made from it. A held file, or a held range, is not analysed,
 and no observation, moment, transcript line or claim about it reaches an agent, including
-transcript lines made before the hold. A hold follows the content id, so the same bytes under
-another name or in another folder stay held. The owner holds and releases from the board; a
-release by asset clears every hold on that file.
+transcript lines made before the hold. A series over the whole file loses its samples inside a
+held range and any sample measured from one, such as the motion of the first frame after it. The
+copy cut0 serves of a file with held ranges is black over them, and silent sample by sample; sound
+from a lossy codec, which can come late by its encoder's priming and spreads over a decoded frame,
+is silent from 12,000 samples at its rate before each range to as many after it, and never less
+than a quarter second. A file holds at most 64 ranges: an agent's hold that would give it more is
+refused, and the owner's holds the whole file. A hold follows the content id, so the same bytes
+under another name or in another folder stay held.
+The owner holds and releases from the board; a release by asset clears every hold on that file.
 
 ## Served files
 

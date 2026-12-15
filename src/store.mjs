@@ -17,7 +17,7 @@ import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refus
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
-  mergeHolds, checkHold, round6,
+  mergeHolds, checkHold, checkRanges, round6,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
@@ -705,7 +705,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     },
     hold(input, request) {
       hold404(input?.asset);
-      const hold = checkHold(input.hold, 'hold');
+      const hold = checkHold(input.hold, 'hold', { now: store.holdOf(input.asset, null), owner: true });
       return { kind: 'hold', project: input.project ?? null, ref: null, about: { asset: input.asset }, class: 'N', payload: { asset: input.asset, path: null, hold, request: requestMeta(request) } };
     },
     release(input, request) {
@@ -864,6 +864,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     // ---------- holds, keyed by the file (content id and real path), never by post ----------
 
     hold(env, { asset = null, path = null, hold, project = null }) {
+      checkRanges(store.holdOf(asset, path), hold);
       return tx(() => append({ ...env, project, class: 'N', about: asset ? { asset } : undefined }, 'hold', { asset, path, hold }));
     },
     ownerRelease(input, request) { return writeOwner([draftOf('release', input, request)])[0]; },
