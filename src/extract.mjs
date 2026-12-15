@@ -8,7 +8,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ffmpeg, run, nicedCmd, SAFE_INPUT, toolVersion } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion } from './media.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -116,7 +116,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     const tmp = `${out}.part-${process.pid}.wav`;
     const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
     if (start !== undefined) args.push('-ss', String(start));
-    args.push(...SAFE_INPUT, '-i', file);
+    args.push(...inputOf(file));
     if (duration !== undefined) args.push('-t', String(duration));
     args.push('-map', `0:a:${stream}`, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
     await ffmpeg(args);
@@ -162,7 +162,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       const graph = `[0:a:${stream}]aresample=48000,asplit=2[k][e];[k]${K_WEIGHT},asetnsamples=n=2400:p=0,`
         + `astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=mode=print:file='${graphPath(blocksFile)}'[ko];`
         + '[e]ebur128=peak=true:framelog=quiet[eo]';
-      const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'info', ...SAFE_INPUT, '-i', file, '-filter_complex', graph,
+      const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'info', ...inputOf(file), '-filter_complex', graph,
         '-map', '[ko]', '-f', 'null', '-', '-map', '[eo]', '-f', 'null', '-'], { onProgress, duration });
       const text = await fsp.readFile(blocksFile, 'utf8');
       await fsp.rm(blocksFile, { force: true });
@@ -213,7 +213,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       const out = path.join(workDir, `${key}.ydif`);
       const vf = [interlaced ? 'bwdif=mode=send_field' : null, 'scale=320:-2:flags=fast_bilinear', 'format=yuv420p', 'signalstats',
         `metadata=mode=print:key=lavfi.signalstats.YDIF:file='${graphPath(out)}'`].filter(Boolean).join(',');
-      const args = (hw) => ['-nostdin', '-hide_banner', '-loglevel', 'error', ...(hw ? ['-hwaccel', 'videotoolbox'] : []), ...SAFE_INPUT, '-i', file,
+      const args = (hw) => ['-nostdin', '-hide_banner', '-loglevel', 'error', ...(hw ? ['-hwaccel', 'videotoolbox'] : []), ...inputOf(file),
         '-map', `0:v:${stream}`, '-vf', vf, '-f', 'null', '-'];
       try {
         await ffmpeg(args(true), { onProgress, duration });

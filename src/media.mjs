@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
@@ -49,16 +49,58 @@ export function niced() {
 export const nicedCmd = (cmd, args) => { const [first, ...rest] = niced(); return [first, [...rest, cmd, ...args]]; };
 
 // ffprobe and ffmpeg read only local files in these containers: no playlists, no network, no
-// concat lists, so a file inside a root cannot make them read anything outside it.
-export const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,mxf,avi,wav,w64,aiff,caf,mp3,flac,aac,ogg,image2,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif,gif_pipe';
-export const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS];
+// concat lists and no image sequences, so a file inside a root cannot make them read anything
+// outside it. A still is read by its bytes (the image pipe formats), never by its name.
+export const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,mxf,avi,wav,w64,aiff,caf,mp3,flac,aac,ogg,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif,gif_pipe';
+const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS];
+const READ = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+
+// One local file as an input of ffmpeg or ffprobe: the allowlists, then -i and the file. run() and
+// ffmpeg() open the file themselves and give the tool the open file as /dev/fd/N, so the tool reads
+// the bytes of that file and never reads its name (as an image sequence, a pattern or a protocol).
+class Input { constructor(file) { this.file = file; } }
+export const inputOf = (file) => [...SAFE_INPUT, '-i', new Input(file)];
+
+// Open a file to read: no link followed at its end, no waiting on a pipe, a regular file only, and
+// the one its name points at now (the same device and inode).
+async function openToRead(file) {
+  if (typeof file !== 'string' || !file) throw new Error('no file to read');
+  const fh = await fsp.open(file, READ);
+  try {
+    const st = await fh.stat();
+    const named = await fsp.stat(file);
+    if (!st.isFile() || named.dev !== st.dev || named.ino !== st.ino) throw new Error('not a plain file where it was named: it is not read');
+    return fh;
+  } catch (e) {
+    await fh.close().catch(() => {});
+    throw e;
+  }
+}
+// The inputs of a command opened, one open per input (opening /dev/fd/N shares the offset of N, so
+// two inputs never share one): the arguments with /dev/fd/N in their place, the descriptors for
+// the child's stdio from 3 on, and close() for after.
+async function withInputs(args) {
+  const handles = [];
+  try {
+    for (const a of args) if (a instanceof Input) handles.push(await openToRead(a.file));
+  } catch (e) {
+    await Promise.all(handles.map((h) => h.close().catch(() => {})));
+    throw e;
+  }
+  let k = 0;
+  return {
+    args: args.map((a) => (a instanceof Input ? `/dev/fd/${3 + k++}` : a)),
+    fds: handles.map((h) => h.fd),
+    close: () => Promise.all(handles.map((h) => h.close().catch(() => {}))),
+  };
+}
 const CHUNK = 1024 * 1024;
 const SAMPLE = 64 * 1024;
 
 // A content id from the size and a partial hash: the first and last MiB and eight blocks between.
 // The same bytes at any path get the same id. The full hash comes later, in the background.
 export async function contentId(file) {
-  const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const fh = await openToRead(file);
   try {
     const { size } = await fh.stat();
     const h = crypto.createHash('sha256').update(`cut0 content id 1\n${size}\n`);
@@ -106,7 +148,7 @@ export async function contentIdOfStream(size, chunks) {
 
 export async function fullHash(file) {
   const h = crypto.createHash('sha256');
-  const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const fh = await openToRead(file);
   try {
     for await (const chunk of fh.createReadStream({ highWaterMark: 4 * CHUNK })) h.update(chunk);
   } finally {
@@ -128,23 +170,42 @@ export async function copyIntoStore(file, id, storeDir) {
 
 export const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
 
-export function run(cmd, args, { timeoutMs = 10 * 60 * 1000 } = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, { maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs }, (err, stdout, stderr) => {
-      if (err) {
-        err.stderr = String(stderr || '');
-        reject(err);
-      } else resolve({ stdout: String(stdout), stderr: String(stderr) });
+const OUT_MAX = 256 * 1024 * 1024;
+export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000 } = {}) {
+  const io = await withInputs(args);
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn(cmd, io.args, { stdio: ['ignore', 'pipe', 'pipe', ...io.fds], timeout: timeoutMs });
+      const out = [];
+      let size = 0;
+      let err = '';
+      child.stdout.on('data', (d) => { size += d.length; if (size > OUT_MAX) child.kill(); else out.push(d); });
+      child.stderr.on('data', (d) => { err = (err + d).slice(-1024 * 1024); });
+      child.on('error', (e) => reject(Object.assign(e, { stderr: err })));
+      child.on('close', (code, signal) => {
+        if (code === 0) resolve({ stdout: Buffer.concat(out).toString(), stderr: err });
+        else reject(Object.assign(new Error(`${path.basename(cmd)} ${signal ? `was stopped (${signal})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal, stderr: err }));
+      });
     });
-  });
+  } finally {
+    await io.close();
+  }
 }
 
 // ffmpeg, niced (the Mac is in use). With onProgress and a duration, reports 0 to 1 from -progress.
 // With onLine, every stdout line is handed over (for filters that print to stdout).
-export function ffmpeg(args, { onProgress, duration, onLine, signal } = {}) {
+export async function ffmpeg(args, opts = {}) {
+  const io = await withInputs(args);
+  try {
+    return await ffmpegRun(io, opts);
+  } finally {
+    await io.close();
+  }
+}
+function ffmpegRun(io, { onProgress, duration, onLine, signal }) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
-    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...args]), { stdio: ['ignore', 'pipe', 'pipe'], signal });
+    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds], signal });
     let err = '';
     let buf = '';
     child.stdout.on('data', (d) => {
@@ -298,12 +359,12 @@ export async function selfContained(file) { return (await quicktimeReference(fil
 // Before a reader outside FFmpeg (AVFoundation for Vision, sips) opens a file: FFmpeg, held to the
 // same format and protocol allowlist as every other read, must see it as the kind expected, and a
 // QuickTime or MP4 file must not point at other files.
-const IMAGE_FORMATS = /^(image2|jpeg_pipe|png_pipe|webp_pipe|tiff_pipe|gif|gif_pipe|mov)$/;
+const IMAGE_FORMATS = /^(jpeg_pipe|png_pipe|webp_pipe|tiff_pipe|gif|gif_pipe|mov)$/;
 const MOVIE_FORMATS = /^(mov|mp4|m4a|3gp|3g2|mj2)$/;
 export async function checkInput(file, kind) {
   let fmt;
   try {
-    const { stdout } = await run('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', file], { timeoutMs: 30000 });
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format'], { timeoutMs: 30000 });
     fmt = JSON.parse(stdout).format?.format_name ?? '';
   } catch {
     throw new Error('refused: FFmpeg cannot read this file within its format allowlist');
@@ -330,7 +391,7 @@ export const decodableSound = (s) => s?.codec_type === 'audio' && typeof s.codec
 // The sound stream to read, as its index among the file's audio streams (for -map 0:a:<index>):
 // the first one ffmpeg can decode, or null when there is none.
 export async function soundStreamOf(file) {
-  const { stdout } = await run('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-select_streams', 'a', '-show_entries', 'stream=index,codec_type,codec_name', '-print_format', 'json', file], { timeoutMs: 30000 });
+  const { stdout } = await run('ffprobe', ['-v', 'error', ...inputOf(file), '-select_streams', 'a', '-show_entries', 'stream=index,codec_type,codec_name', '-print_format', 'json'], { timeoutMs: 30000 });
   const list = JSON.parse(stdout).streams ?? [];
   const k = list.findIndex(decodableSound);
   return { index: k < 0 ? null : k, streams: list.length };
@@ -401,7 +462,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
   const ext = path.extname(file).toLowerCase();
   let probe;
   try {
-    const { stdout } = await run('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', file], { timeoutMs: 30000 });
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format', '-show_streams'], { timeoutMs: 30000 });
     probe = JSON.parse(stdout);
   } catch (e) {
     const why = (e.stderr || e.message).split('\n').find((l) => /whitelist|Invalid data/.test(l)) ? 'not a plain video, still or sound file (playlists and lists of other files are refused)' : (e.stderr || e.message).split('\n')[0].trim();
@@ -420,7 +481,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
   const a = soundAt < 0 ? null : audios[soundAt];
   const hash = id ?? (await contentId(file)).id;
   const base = { hash, bytes: st.size };
-  const isImage = IMAGE_OK.has(ext) || STILL_EXT.has(ext) || /(_pipe|image2)/.test(fmt.format_name || '');
+  const isImage = IMAGE_OK.has(ext) || STILL_EXT.has(ext) || /_pipe$/.test(fmt.format_name || '');
   const tags = { ...(fmt.tags || {}) };
   const taken = tags['com.apple.quicktime.creationdate'] ?? null;
   const created = tags.creation_time ?? null;
@@ -515,7 +576,7 @@ function videoArgs(src, out, m, { hardware }) {
     if (scale < 1) vf.push(`scale=${outW}:${outH}`);
     vf.push('format=yuv420p');
   }
-  args.push(...SAFE_INPUT, '-i', src, '-map', pictureMap(m), ...soundMap(m.soundStream), '-vf', vf.join(','),
+  args.push(...inputOf(src), '-map', pictureMap(m), ...soundMap(m.soundStream), '-vf', vf.join(','),
     '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', '-f', 'mp4', out);
   return args;
@@ -529,7 +590,7 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   if (fs.existsSync(out)) return out;
   const tmp = `${out}.part-${process.pid}${ext}`;
   const when = m.hold.map(([a, b]) => `between(t,${a},${b})`).join('+');
-  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', base, '-map', picture, ...sound];
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(base), '-map', picture, ...sound];
   if (m.type === 'video') {
     const fps = m.fps || 30;
     args.push('-vf', `drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='${when}',format=yuv420p`,
@@ -560,7 +621,7 @@ export async function makeRemux(m, { proxyDir, onProgress } = {}) {
   if (fs.existsSync(out)) return { out, note: 'HEVC as it is, in MP4' };
   const tmp = `${out}.part-${process.pid}.mp4`;
   const sound = m.audio === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2'];
-  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', pictureMap(m), ...soundMap(await streamOf(m)),
+  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(m.path), '-map', pictureMap(m), ...soundMap(await streamOf(m)),
     '-c:v', 'copy', '-tag:v', 'hvc1', ...sound, '-movflags', '+faststart', '-f', 'mp4', tmp], { onProgress, duration: m.duration });
   await fsp.rename(tmp, out);
   return { out, note: 'HEVC as it is, in MP4' };
@@ -587,7 +648,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
   } else if (m.type === 'audio') {
     const k = await streamOf(m);
     if (k === null) throw new Error('no sound stream ffmpeg can decode: each audio stream lacks a codec');
-    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', `0:a:${k}`, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
+    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(m.path), '-map', `0:a:${k}`, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
       { onProgress, duration: m.duration });
   } else {
     const hardware = m.plan.hdr || m.plan.deep;
@@ -623,7 +684,7 @@ export async function makePoster(m, served, { posterDir }) {
   const tmp = `${out}.part-${process.pid}.jpg`;
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   if (m.type === 'video') args.push('-ss', String(at));
-  args.push(...SAFE_INPUT, '-i', served, '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3', '-f', 'image2', tmp);
+  args.push(...inputOf(served), '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3', '-f', 'image2', tmp);
   await ffmpeg(args);
   await fsp.rename(tmp, out);
   return { out, at };

@@ -7,7 +7,7 @@
 // sides of a pair side by side, and the cells of a grid in a 2x2 grid (two side by side), each
 // held on its last frame until the longest ends. No metadata of the sources is copied into the output.
 import { Q, seconds, nearestFrame } from './time.mjs';
-import { SAFE_INPUT, even } from './media.mjs';
+import { inputOf, even } from './media.mjs';
 
 // Part of every cache key: a change to how the same plan is rendered makes new files.
 export const RENDER_VERSION = 3;
@@ -101,11 +101,12 @@ export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', c
       if (p.black) return black(p.frames, label);
       const f = resolve(p.file);
       const dur = (p.frames / rate.toNumber() + 1).toFixed(3);
+      // A still is its first frame, held: no image-sequence reader, so the file is read by its bytes.
       if (p.still) {
-        const k = input(['-f', 'image2', '-loop', '1', '-framerate', R, '-t', dur, ...SAFE_INPUT, '-i', f.path]);
-        return graph.push(`[${k}:v:0]${fit},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
+        const k = input(inputOf(f.path));
+        return graph.push(`[${k}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,fps=${R},${fit},tpad=stop_mode=clone:stop_duration=${dur},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
       }
-      const k = input(['-ss', seconds(p.src).toNumber().toFixed(6), '-t', dur, ...SAFE_INPUT, '-i', f.path]);
+      const k = input(['-ss', seconds(p.src).toNumber().toFixed(6), '-t', dur, ...inputOf(f.path)]);
       return graph.push(`[${k}:v:0]setpts=PTS-STARTPTS,fps=${R},${fit},tpad=stop_mode=clone:stop_duration=${dur},trim=end_frame=${p.frames},setpts=PTS-STARTPTS[${label}]`);
     });
     if (!v.length) { black(seg.frames, `${tag}p0`); v.push(`${tag}p0`); }
@@ -115,7 +116,7 @@ export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', c
     silence(seg.samples, `${tag}s`);
     seg.sounds.forEach((s, i) => {
       const f = resolve(s.file);
-      const k = input(['-ss', seconds(s.src).toNumber().toFixed(6), '-t', (s.samples / SAMPLE_RATE + 1).toFixed(3), ...SAFE_INPUT, '-i', f.path]);
+      const k = input(['-ss', seconds(s.src).toNumber().toFixed(6), '-t', (s.samples / SAMPLE_RATE + 1).toFixed(3), ...inputOf(f.path)]);
       const steps = ['asetpts=PTS-STARTPTS', `aresample=${SAMPLE_RATE}`, `aformat=sample_fmts=fltp:sample_rates=${SAMPLE_RATE}:channel_layouts=stereo`,
         `apad=whole_len=${s.samples}`, `atrim=end_sample=${s.samples}`];
       if (s.gain === '-inf') steps.push('volume=0');

@@ -90,6 +90,15 @@ ffprobe cannot read all get the same answer, which names no file. Media is serve
 opened file is checked to be inside those folders. Every refusal and error an agent gets has
 absolute local paths and media file names blanked.
 
+## What the media tools read
+
+ffmpeg and ffprobe read only local files in media containers: no playlists, lists of other files,
+network addresses or image sequences. cut0 opens each file itself (a link at its end is not
+followed, a pipe is not waited on, only a regular file is read) and hands the tool the open file,
+so the tool never reads a file's name as a pattern or a protocol, and a file's format is decided
+by its bytes, not its name. Vision and ImageIO read a file only after ffmpeg, held to the same
+rules, has read it as the kind expected.
+
 ## The network
 
 The daemon listens on loopback only and answers only to its own loopback names, which blocks DNS

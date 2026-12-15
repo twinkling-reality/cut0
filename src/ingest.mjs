@@ -12,7 +12,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, SAFE_INPUT, holdTag, checkInput } from './media.mjs';
+import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, inputOf, holdTag, checkInput } from './media.mjs';
 import { underHold, overlaps, spansOutside } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
 import { importFcp } from './fcp/connector.mjs';
@@ -333,7 +333,7 @@ export function createIngest({
     if (!padded.length) return { status: 'skipped', note: 'all heard speech is inside held ranges: not transcribed' };
     for (const [i, [start, end]] of padded.entries()) {
       const piece = path.join(dirs.work, `${asset.id}-speech-${i}.wav`);
-      await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', wav, '-ss', String(start), '-t', String(end - start), '-c:a', 'pcm_s16le', piece]);
+      await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(wav), '-ss', String(start), '-t', String(end - start), '-c:a', 'pcm_s16le', piece]);
       pieces.push({ file: piece, offset: round6(start) });
     }
     let out;
@@ -482,7 +482,7 @@ export function createIngest({
       m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
       env = extractorActor('meta', 'ImageIO', `${v.extract}; macOS ${v.os}`);
     } else {
-      const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', file]), { timeoutMs: 30000 });
+      const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format', '-show_streams']), { timeoutMs: 30000 });
       const probed = JSON.parse(stdout);
       m = metaOfTags(probed.format?.tags ?? {}, probed.streams ?? []);
       env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${v.ffmpeg}`);
