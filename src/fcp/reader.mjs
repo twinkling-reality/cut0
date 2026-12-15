@@ -31,6 +31,8 @@ export const PORT_VERSION = '0.2.0';
 export const MOVIES = (() => { const p = path.join(os.homedir(), 'Movies'); try { return fs.realpathSync(p); } catch { return p; } })();
 const STANDARD_ROLES = new Set(['video', 'titles', 'dialogue', 'music', 'effects']);
 const IGNORE_PARAMS = new Set(['Link Dimensions', 'Can Apply Speed', 'Ease In On First Keyframe']);
+// An effect or template that comes with Final Cut Pro (or a plug-in), by its id; any other is a
+export const builtInEffect = (id) => typeof id === 'string' && (['.../', 'FxPlug:', 'AudioUnit:', 'FF', 'HE'].some((x) => id.startsWith(x)) || id.endsWith('.effectBundle'));
 
 export function realish(p) {
   // resolve as much of the path as exists, like Path.resolve()
@@ -558,7 +560,7 @@ export class Library {
     const parts = [];
     for (const part of st.rel(pk, 'effectBundleParts')) for (const e of st.rel(part, 'effects')) parts.push(get(st.meta(e), 'effectID'));
     const ent = { class: st.type(pk), id: short, name: get(m, 'displayName'), type: get(m, 'effectType'), params };
-    if (typeof eid === 'string' && (this.keep || ['.../', 'FxPlug:', 'AudioUnit:', 'FF', 'HE'].some((x) => eid.startsWith(x)) || eid.endsWith('.effectBundle'))) ent.uid = eid;
+    if (typeof eid === 'string' && (this.keep || builtInEffect(eid))) ent.uid = eid;
     else ent.uid = 'user-template';
     if (parts.length) ent.parts = parts;
     if (st.type(pk) === 'FFMotionEffect') {

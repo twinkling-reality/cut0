@@ -1,6 +1,8 @@
 // Exact time: rationals over BigInt, frame grids, camera rates and timecode. Nothing here uses a
 // float once a time has been read, so every FCPXML time is a whole number of frames.
 
+import { Refusal } from './refusal.mjs';
+
 const gcd = (a, b) => {
   a = a < 0n ? -a : a;
   b = b < 0n ? -b : b;
@@ -39,16 +41,20 @@ export class Q {
 }
 
 // Seconds as an exact fraction. A float is read as the decimal it would be written as, to a
-// millionth, never as the binary number it is stored as. "1001/30000" and Q pass through.
+// millionth, never as the binary number it is stored as. A string is a whole number ("90",
+// however long), a decimal ("1.5") or a fraction with a positive denominator ("1001/30000"), each
+// read exactly; anything else is refused. Q passes through.
+const NOT_A_TIME = (x) => new Refusal({ field: 'time', fix: `${JSON.stringify(String(x)).slice(0, 60)} is not a time: give seconds as a whole number ("90"), a decimal ("1.5") or a fraction ("1001/30000").` });
 export function seconds(x) {
   if (x instanceof Q) return x;
   if (typeof x === 'bigint') return new Q(x);
   if (typeof x === 'string') {
-    const m = /^(-?\d+)\/(\d+)$/.exec(x.trim());
-    if (m) return new Q(BigInt(m[1]), BigInt(m[2]));
-    x = Number(x);
+    const m = /^(-?\d+)(?:\.(\d+)|\/(\d+))?$/.exec(x);
+    if (!m || m[3] !== undefined && /^0+$/.test(m[3])) throw NOT_A_TIME(x);
+    if (m[2] !== undefined) return new Q(BigInt(m[1] + m[2]), 10n ** BigInt(m[2].length));
+    return new Q(BigInt(m[1]), BigInt(m[3] ?? 1));
   }
-  if (typeof x !== 'number' || !Number.isFinite(x)) throw new RangeError(`not a time: ${x}`);
+  if (typeof x !== 'number' || !Number.isFinite(x) || Math.abs(x) >= 1e21) throw NOT_A_TIME(x);
   const fixed = x.toFixed(6);
   const neg = fixed.startsWith('-');
   const [whole, frac] = fixed.replace('-', '').split('.');
@@ -111,6 +117,13 @@ export function tv(t) {
   t = Q.of(t);
   if (t.n < 0n) throw new RangeError('negative time');
   return `${t}s`;
+}
+// A time as the project models keep it, signed: "5s", "-1001/30000s"; and back to seconds.
+export const ratOf = (t) => `${Q.of(t)}s`;
+export function ratSeconds(s) {
+  if (typeof s !== 'string') return seconds(s);
+  if (!s.endsWith('s')) throw NOT_A_TIME(s);
+  return seconds(s.slice(0, -1));
 }
 const TV = /^(\d{1,18})(?:\/(\d{1,18}))?s$/;
 export function readTv(s) {

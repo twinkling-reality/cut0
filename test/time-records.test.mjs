@@ -1,7 +1,8 @@
 // Exact time, frame grids and the record shapes: claims, verdicts, owner words, holds, subjects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Q, seconds, rateOf, RATES, nearestFrame, onGrid, timecodeSeconds, timecodeOf, tv, readTv, conformName, formatRateName } from '../src/time.mjs';
+import { Q, seconds, ratSeconds, rateOf, RATES, nearestFrame, onGrid, timecodeSeconds, timecodeOf, tv, readTv, conformName, formatRateName } from '../src/time.mjs';
+import { Refusal } from '../src/refusal.mjs';
 import { parseSubject, toRange, validateClaim, validateVerdict, validateOwnerWords, checkHold, mergeHolds, readTime } from '../src/records.mjs';
 
 const video = { id: 'a0123456789abcdef', type: 'video', rate: '30000/1001', duration: 10.01, sound: { rate: 48000 } };
@@ -19,6 +20,12 @@ test('times are exact fractions; floats are read as the decimals they print as',
   assert.throws(() => readTv('1/0s'));
 });
 
+test('a whole number of seconds written out is read exactly, however long; a float too large to write out is not a time', () => {
+  assert.equal(seconds('999999999999999999000000000000000000').toString(), '999999999999999999000000000000000000');
+  assert.equal(seconds('9007199254740993').toString(), '9007199254740993');
+  assert.throws(() => seconds(1e30), Refusal);
+});
+
 test('measured rates snap to camera rates within 1.5 percent', () => {
   assert.ok(rateOf('30000/1001').eq(RATES['29.97']));
   assert.ok(rateOf(29.970029).eq(RATES['29.97']));
@@ -28,6 +35,18 @@ test('measured rates snap to camera rates within 1.5 percent', () => {
   assert.equal(rateOf(0.5), null);
   assert.equal(conformName(RATES['23.976']), '23.98');
   assert.equal(formatRateName(RATES['59.94']), '5994');
+});
+
+test('a time is a whole number, a decimal or a fraction with a positive denominator, nothing else: FCPXML forms end in s', () => {
+  assert.deepEqual(['90', '-3', '1.5', '-0.25', '1001/30000', '-1001/30000'].map((x) => seconds(x).toString()), ['90', '-3', '3/2', '-1/4', '1001/30000', '-1001/30000']);
+  assert.equal(seconds('0.1000001').toString(), '1000001/10000000');
+  for (const x of ['', ' ', ' 1', '1 ', '0x10', '1e3', '+1', '.5', '1.', '1.5.2', '1/0', '1/-2', '1/2/3', 'abc', '5s', 'Infinity', 'NaN']) {
+    assert.throws(() => seconds(x), (e) => e instanceof Refusal && e.problems[0].field === 'time', JSON.stringify(x));
+  }
+  for (const x of [NaN, Infinity, undefined, null, true, {}]) assert.throws(() => seconds(x), Refusal, String(x));
+  assert.deepEqual(['1001/30000s', '90s', '-5s', '0s'].map((x) => ratSeconds(x).toString()), ['1001/30000', '90', '-5', '0']);
+  assert.equal(ratSeconds(1.5).toString(), '3/2');
+  for (const x of ['1001/30000', 's', '0x10s', ' 5s', '5ss', '1/0s', '']) assert.throws(() => ratSeconds(x), Refusal, JSON.stringify(x));
 });
 
 test('timecode to seconds, non drop and drop frame', () => {

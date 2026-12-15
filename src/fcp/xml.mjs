@@ -3,9 +3,11 @@
 // xml.etree.ElementTree builds for the parts the reader uses: tag, attributes, children, and
 // .text (character data before the first child, or null). It refuses what expat refuses in
 // practice: mismatched or unclosed tags, junk after the root, undefined entities, control
-// characters, "<" in attribute values, duplicate attributes. Declared entities are not supported.
+// characters, "<" in attribute values, duplicate attributes. Declared entities are not supported,
+// nor elements nested deeper than DEPTH, so that what reads the tree never runs out of stack.
 
 export class XmlError extends Error {}
+const DEPTH = 256;
 
 const NAME = /[^\s/>=<"'!?&;]+/y;
 const BAD_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/;
@@ -67,7 +69,8 @@ export function parseXml(input) {
     return m[0];
   }
 
-  function element() {
+  function element(depth = 1) {
+    if (depth > DEPTH) throw Object.assign(new XmlError(`cut0 reads elements nested up to ${DEPTH} deep, and this file nests them deeper; Final Cut Pro keeps compound and multicam clips by reference, so its own exports nest far less`), { limit: true });
     if (s[i] !== '<') err('expected <');
     i++;
     const tag = readName();
@@ -125,7 +128,7 @@ export function parseXml(input) {
       if (s.startsWith('<?', i)) { const e = s.indexOf('?>', i + 2); if (e < 0) err('unclosed processing instruction'); i = e + 2; continue; }
       if (s.startsWith('<!', i)) err('markup declaration inside element');
       if (el.children.length === 0) el.text = text;
-      el.children.push(element());
+      el.children.push(element(depth + 1));
     }
   }
 
