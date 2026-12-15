@@ -29,7 +29,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { checkInput, contentId, inside, withQos, VIDEO_EXT, STILL_EXT } from './media.mjs';
+import { checkInput, contentId, inside, withQos, withReadCheck, VIDEO_EXT, STILL_EXT } from './media.mjs';
 import { lastRuns } from './fcp/connector.mjs';
 import { seconds } from './time.mjs';
 import { ASSET_ID, round6, rangeUri, toRange } from './records.mjs';
@@ -44,6 +44,11 @@ export const FAR = 0.5;
 export const DUPLICATE = 0.10;
 export const IMAGE_LIMIT = 32 * 1024 * 1024;
 export const MAX_CANDIDATES = 20;
+// Lookups waiting or running: at most WAIT_LANE of one lane and WAIT_ALL of the agents in all. The
+// owner's own WAIT_LANE are apart from those and go first.
+export const WAIT_LANE = 2;
+export const WAIT_ALL = 6;
+const OWNER = Symbol('owner');
 const LOOKUP_TIMEOUT_MS = 5 * 60 * 1000;
 // Codecs where every frame is a key frame: printing two a second costs little.
 const INTRA = new Set(['prores', 'dnxhd', 'mjpeg', 'dvvideo', 'rawvideo', 'v210', 'cfhd', 'jpeg2000', 'qtrle', 'png']);
@@ -175,10 +180,12 @@ const IMAGE_FIX = 'image is the picture to look up: a data URL ("data:image/png;
 const inHold = (t, hold) => Array.isArray(hold) && hold.some(([s, e]) => t >= s && t < e);
 
 // The frame lookup service: the ingest job that makes prints, and the lookup itself.
-export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
+export function createFrameLookup({ store, extractor, dataDir, sourceOf, check = null }) {
   const dir = path.join(dataDir, 'prints');
   const work = path.join(dataDir, 'work');
-  let chain = Promise.resolve();
+  const waiting = { owner: [], agents: [] };
+  const inLine = new Map();
+  let busy = false;
 
   // ---------- the ingest job ----------
 
@@ -338,8 +345,9 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
 
   // One lookup. a: { project, image, film, scope, candidates, include_self }; image may be a Buffer.
   // footage: the folders the owner named with --footage. A {path} picture must be inside one of
-  // them or one of the project's folders. The answer has asset ids, times and a confidence; no paths.
-  async function lookup(a, { footage = [] } = {}) {
+  // them or one of the project's folders. lane: the agent's lane, or owner: true for the owner's
+  // own. The answer has asset ids, times and a confidence; no paths.
+  async function lookup(a, { footage = [], lane, owner = false } = {}) {
     checkProjectId(a.project, 'project');
     store.needProject(a.project);
     const project = a.project;
@@ -350,7 +358,13 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
     if (!Number.isInteger(n) || n < 1 || n > MAX_CANDIDATES) throw new Refusal({ field: 'candidates', fix: `candidates is how many other clips to list, 1 to ${MAX_CANDIDATES}.` });
     if (a.include_self !== undefined && typeof a.include_self !== 'boolean') throw new Refusal({ field: 'include_self', fix: 'include_self is true to search the asset the picture comes from too.' });
     const film = a.film === undefined ? null : sequenceOf(project, a.film);
+    const go = () => search(a, { project, scope, n, film, footage });
+    return line(owner ? OWNER : lane, () => (check ? withReadCheck(check, go) : go()));
+  }
 
+  // The lookup at its turn: the picture is read (and written to work/) only now, each file it opens
+  // under check (withReadCheck in media.mjs) when there is one.
+  async function search(a, { project, scope, n, film, footage }) {
     // What is searched: every video and still of the project with prints, never a held file.
     let assets = store.listAssets(project).filter((x) => x.type === 'video' || x.type === 'image');
     const filmUses = film ? usesIn(project, assets.map((x) => x.id)) : new Map();
@@ -385,17 +399,38 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
         const r = list.filter((u) => ofFilm(u) && u.value?.enabled !== false && Number.isFinite(u.about?.in_s)).map((u) => [u.about.in_s, u.about.out_s]);
         if (r.length) used[id] = r;
       }
-      const out = await serial(() => withQos('utility', () => extractor.lookup({ query: q.query, assets: manifest, used, k: 3, candidates: n }, { timeoutMs: LOOKUP_TIMEOUT_MS })));
+      const out = await withQos('utility', () => extractor.lookup({ query: q.query, assets: manifest, used, k: 3, candidates: n }, { timeoutMs: LOOKUP_TIMEOUT_MS }));
       return shape(out, { project, film, scope, n, searched: manifest.length, unprinted });
     } finally {
       await q.cleanup?.();
     }
   }
-  // One lookup at a time: each is a short burst of decoding and Vision.
-  function serial(fn) {
-    const next = chain.then(fn, fn);
-    chain = next.catch(() => {});
-    return next;
+  // One lookup at a time (each is a short burst of decoding and Vision), the owner's first, in a
+  // line with room for WAIT_LANE of each lane and WAIT_ALL of the agents: over either, 429.
+  function line(who, fn) {
+    const mine = inLine.get(who) ?? 0;
+    const agents = [...inLine].reduce((sum, [k, v]) => sum + (k === OWNER ? 0 : v), 0);
+    const wait = 'wait for an answer to one asked before, then ask again.';
+    if (mine >= WAIT_LANE) throw new Refusal({ field: 'image', fix: `${who === OWNER ? 'the owner has' : `lane ${who} has`} ${mine} frame lookups waiting, the most for one lane: ${wait}` }, 429);
+    if (who !== OWNER && agents >= WAIT_ALL) throw new Refusal({ field: 'image', fix: `agents have ${agents} frame lookups waiting, the most in all: ${wait}` }, 429);
+    inLine.set(who, mine + 1);
+    return new Promise((resolve, reject) => {
+      waiting[who === OWNER ? 'owner' : 'agents'].push({ who, fn, resolve, reject });
+      next();
+    });
+  }
+  function next() {
+    if (busy) return;
+    const job = waiting.owner.shift() ?? waiting.agents.shift();
+    if (!job) return;
+    busy = true;
+    Promise.resolve().then(job.fn).then(job.resolve, job.reject).finally(() => {
+      const left = inLine.get(job.who) - 1;
+      if (left) inLine.set(job.who, left);
+      else inLine.delete(job.who);
+      busy = false;
+      next();
+    });
   }
 
   function shape(out, { project, film, scope, n, searched, unprinted }) {
@@ -459,9 +494,9 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
   // ---------- the routes ----------
 
   // The agents' tool.
-  async function forAgent(a = {}, { footage = [] } = {}) {
+  async function forAgent(a = {}, { footage = [], lane } = {}) {
     if (a.image === undefined) throw new Refusal({ field: 'image', fix: IMAGE_FIX });
-    return lookup(a, { footage });
+    return lookup(a, { footage, lane });
   }
 
   // The owner's route: POST /api/owner/frame-lookup with the picture itself as the body
@@ -483,7 +518,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf }) {
       throw new Refusal({ field: 'content-type', fix: 'send the picture with Content-Type image/png, image/jpeg or another image type, or JSON as frame_lookup takes it.' }, 415);
     }
     if (!a || typeof a !== 'object' || Array.isArray(a) || a.image === undefined) throw new Refusal({ field: 'image', fix: IMAGE_FIX });
-    const out = await lookup(a, { footage });
+    const out = await lookup(a, { footage, owner: true });
     if (!out.asset) return out;
     const c = (id) => card(store.getAsset(id), out.project);
     return { ...out, card: c(out.asset), duplicates: out.duplicates.map((x) => ({ ...x, card: c(x.asset) })), candidates: out.candidates.map((x) => ({ ...x, card: c(x.asset) })) };

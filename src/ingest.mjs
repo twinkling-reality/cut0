@@ -117,6 +117,7 @@ export function createIngest({
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
   };
+  const check = reads ? { pathOf: reads.pathOf, roots: () => [...Object.values(dirs), path.join(dataDir, 'store'), ...reads.roots()] } : null;
   let loops = 0;
   let stopping = false;
   const wakers = new Set();
@@ -216,7 +217,7 @@ export function createIngest({
   // The sound stream the analysis reads (its index among the audio streams), or null when none decodes.
   const streamFor = async (asset, file) => (Number.isInteger(asset.sound?.stream) ? asset.sound.stream : (await soundStreamOf(file)).index);
   const NO_SOUND = { status: 'skipped', note: 'no sound stream ffmpeg can decode' };
-  const frames = createFrameLookup({ store, extractor, dataDir, sourceOf, log });
+  const frames = createFrameLookup({ store, extractor, dataDir, sourceOf, log, check });
 
   async function proxy(job) {
     const asset = store.getAsset(job.ref);
@@ -570,7 +571,6 @@ export function createIngest({
   const quiet = () => !running.size && !store.listJobs({ status: 'queued', limit: 1 }).length;
   const settle = () => { if (quiet()) for (const w of waiters.splice(0)) w(); };
 
-  const check = reads ? { pathOf: reads.pathOf, roots: () => [...Object.values(dirs), path.join(dataDir, 'store'), ...reads.roots()] } : null;
   async function loop(resource) {
     loops++;
     while (!stopping) {

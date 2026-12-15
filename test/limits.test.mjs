@@ -11,8 +11,10 @@ import { tmpDir, startTestDaemon, request, bearer, tool, boardGet } from './help
 import { handleMcp } from '../src/mcp.mjs';
 import { runWaits } from '../src/reasons.mjs';
 import { LANES_LIVE, MINTS_PER_HOUR } from '../src/door.mjs';
-import { openStore, DAEMON, agentActor } from '../src/store.mjs';
+import { openStore, DAEMON, OWNER, extractorActor, agentActor } from '../src/store.mjs';
 import { REVOKED, FOLD_ROWS, FOLD_MS, readsOf, createActivity, CALLS } from '../src/activity.mjs';
+import { createFrameLookup, printsFile, WAIT_LANE, WAIT_ALL } from '../src/frame-lookup.mjs';
+import { execFileSync } from 'node:child_process';
 
 let d;
 let footage;
@@ -748,3 +750,80 @@ test('each lane keeps its own share of the activity log: only a lane over it is 
   assert.ok(rows('near-1').length === 28, 'the other lanes are not touched');
   s.close();
 });
+
+// A frame lookup service on its own: one still with an empty prints file, and a tool that holds
+// each lookup until the test lets it go.
+function lookups({ check } = {}) {
+  const dir = tmpDir('limits-lookup');
+  const dataDir = path.join(dir, 'data');
+  const folder = path.join(dir, 'Footage');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.mkdirSync(dataDir);
+  const still = path.join(folder, 'still.png');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:size=32x18', '-frames:v', '1', still]);
+  const store = openStore(path.join(dataDir, 'cut0.db'));
+  store.createProject(DAEMON, { id: 'film' });
+  store.addFolder(DAEMON, 'film', { path: folder });
+  const id = 'a0123456789abcdef';
+  store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'film', { id, path: still, type: 'image', probe: { type: 'image', width: 32, height: 18 } });
+  fs.mkdirSync(path.join(dataDir, 'prints'), { recursive: true });
+  fs.writeFileSync(printsFile(dataDir, id), Buffer.concat([Buffer.from('C0FP', 'latin1'), Buffer.alloc(28)]));
+  const started = [];
+  const waiting = [];
+  const work = () => (fs.existsSync(path.join(dataDir, 'work')) ? fs.readdirSync(path.join(dataDir, 'work')).length : 0);
+  const extractor = { lookup: async ({ query }) => { started.push({ query: query.image, work: work() }); await new Promise((r) => waiting.push(r)); return { answer: null, entries: 0, ms: 1 }; } };
+  const frames = createFrameLookup({ store, extractor, dataDir, sourceOf: (project, a) => store.assetPaths(a, project)[0]?.path, check });
+  const picture = `data:image/png;base64,${fs.readFileSync(still).toString('base64')}`;
+  const turn = async () => { while (!waiting.length) await new Promise((r) => setImmediate(r)); waiting.shift()(); };
+  return { store, frames, folder, still, id, started, turn, picture, work };
+}
+const settled = (p) => p.then((v) => ({ ok: v }), (e) => ({ status: e.status, fix: e.problems?.[0]?.fix }));
+
+test('a lookup reads each picture only where the kernel puts the file opened: inside the folders lookups read', async () => {
+  const away = lookups({ check: { pathOf: async () => path.join(os.tmpdir(), 'elsewhere.png'), roots: () => [] } });
+  // Each answer, or that its picture was read and looked up (the test's tool then waits for its turn).
+  const answer = async (image) => {
+    let done = false;
+    const looked = (async () => { while (!done && !away.started.length) await new Promise((r) => setImmediate(r)); return { looked: true }; })();
+    const out = await Promise.race([settled(away.frames.forAgent({ project: 'film', image }, { lane: 'a' })), looked]);
+    done = true;
+    return out;
+  };
+  for (const image of [{ path: away.still }, { asset: away.id }]) {
+    const r = await answer(image);
+    assert.ok(!r.looked && !('ok' in r), `a picture by ${Object.keys(image)[0]} is refused before it is read: ${JSON.stringify(r)}`);
+  }
+  assert.deepEqual(away.started, [], 'nothing was looked up');
+  away.store.close();
+});
+
+test('frame lookups wait in a bounded line: a few per lane and in all, the owner\'s first, each picture read only at its turn', async () => {
+  const f = lookups();
+  const order = [];
+  const answered = (who) => (v) => { order.push(who); return v; };
+  const ask = (lane) => settled(f.frames.forAgent({ project: 'film', image: f.picture }, { lane }).then(answered(lane)));
+  const own = () => settled(f.frames.lookup({ project: 'film', image: f.picture }, { owner: true }).then(answered('owner')));
+  const lanes = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const first = [];
+  for (let k = 0; k < WAIT_ALL; k++) first.push(ask(lanes[Math.floor(k / WAIT_LANE)]));
+  const third = await ask('a');
+  assert.equal(third.status, 429, 'over the cap of one lane');
+  assert.match(third.fix, /wait/i);
+  const full = await ask(lanes.at(-1));
+  assert.equal(full.status, 429, 'over the cap of every lane together');
+  const mine = own();
+  // One runs; every other picture waits in memory, none in the work folder.
+  while (!f.started.length) await new Promise((r) => setImmediate(r));
+  assert.equal(f.started[0].work, 1, 'only the running lookup\'s picture is written');
+  await f.turn();
+  while (f.started.length < 2) await new Promise((r) => setImmediate(r));
+  for (let k = 1; k <= WAIT_ALL; k++) await f.turn();
+  const results = await Promise.all([...first, mine]);
+  assert.ok(results.every((r) => r.ok), JSON.stringify(results.filter((r) => !r.ok)));
+  assert.ok(f.started.every((s) => s.work === 1), JSON.stringify(f.started));
+  assert.equal(f.started.length, WAIT_ALL + 1);
+  assert.deepEqual(order.slice(0, 2), ['a', 'owner'], 'the owner\'s lookup is next after the one running');
+  assert.equal(f.work(), 0, 'every picture is gone after its lookup');
+  f.store.close();
+});
+

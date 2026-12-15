@@ -101,8 +101,8 @@ rules, has read it as the kind expected. The jobs after a scan read a file only 
 regular file at the real path the scan found: a file, or a folder above it, swapped for a link
 since then is not read, and the job fails with a line that says so. Each file a job opens must be,
 by the path the kernel gives the open file, at the path it was opened by or inside the folders cut0
-reads, so a swap at any moment is caught; so must each file a preview render opens.
-Both paths are compared as the volume stores them, so a folder named in another case or
+reads, so a swap at any moment is caught; so must each file a preview render or a frame lookup
+opens. Both paths are compared as the volume stores them, so a folder named in another case or
 Unicode form, or through a link, still holds its files. A file with more than one link, which the
 kernel may name by any of them, is also read by its name when that name is the file and its folder
 is inside them. sips, which reads by name, reads a copy cut0 makes from the file it opened.

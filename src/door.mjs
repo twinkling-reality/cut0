@@ -552,7 +552,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     // A screenshot or frame to the clip and time it came from (frame-lookup.mjs).
     async frame_lookup(ctx, a = {}) {
       need(ctx, 'read');
-      return ingest.frames.forAgent(a, { footage });
+      return ingest.frames.forAgent(a, { footage, lane: ctx.lane });
     },
 
     // A short clip for the owner (previews.mjs): the agent gets its id and what it does not show.

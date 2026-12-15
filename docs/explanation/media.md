@@ -62,6 +62,10 @@ the picture, and gives a confidence from the margin to the next clip: high above
 Agents call `frame_lookup`; the board posts the picture to `/api/owner/frame-lookup`. The picture is
 deleted after the lookup, and the activity log keeps only its size and hash.
 
+Lookups run one at a time, the owner's first. At most 2 of one lane wait or run at once, and 6 of
+all agents; one more is refused with 429 until an answer comes. The owner has 2 of their own. A
+picture is read, and written to the work folder, only when its turn comes.
+
 ## Previews
 
 Previews are short MP4 clips for the owner, made with ffmpeg on demand from the files cut0 serves
