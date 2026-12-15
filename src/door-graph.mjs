@@ -32,7 +32,7 @@ const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 
 export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
-const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
+export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;

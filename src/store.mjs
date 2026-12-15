@@ -28,6 +28,7 @@ import { MOMENT_SEARCH, momentRows, cleanText, LATEST_WITH } from './moment-sear
 import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mjs';
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, levelStore } from './levels.mjs';
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './roles.mjs';
+import { relayGuard } from './relays.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
@@ -35,13 +36,13 @@ export const VERSION = '0.1.0';
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', ...ROLE_KINDS.owner];
-const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner];
+export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
 const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon];
-const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
+export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
 export const extractorActor = (name, tool, version) => ({ actor: `cut0.${name}`, type: 'extractor', tool, version });
@@ -142,6 +143,8 @@ CREATE TABLE IF NOT EXISTS lanes (name TEXT PRIMARY KEY, first_time TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS checkpoints (event INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, data TEXT NOT NULL);
+-- The allows of a no for a run, found without reading every event.
+CREATE INDEX IF NOT EXISTS events_allow ON events (id) WHERE kind = 'allow';
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
@@ -533,8 +536,13 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     }
   }
 
-  // Append one event and apply it. `env` names the actor and what the event is about.
+  // Append one event and apply it. `env` names the actor and what the event is about. A lane's or a
+  // relay's event is held to relays.mjs: never replacing what the owner set, never loosening a
+  // standing no or a check; one that would is refused and not written.
+  let relays = null;
   function append(env, kind, payload) {
+    if (env.type === 'agent' && !depth) return tx(() => append(env, kind, payload));
+    const watch = env.type === 'agent' ? (relays ??= relayGuard(store)).before(env, kind, payload) : null;
     const id = head.id + 1;
     const time = env.time ?? new Date().toISOString();
     const ref = typeof env.ref === 'function' ? env.ref(id) : env.ref ?? null;
@@ -555,6 +563,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     apply(row);
     authApply(row);
     eventList()?.push({ id, ref, kind, class: row.class, supersedes: typeof payload?.supersedes === 'string' ? payload.supersedes : null });
+    if (watch) relays.after(watch);
     return { id, time, ref };
   }
 

@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6 } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
+import { subjectOf } from './rulings.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link', 'reveal'],
@@ -478,6 +479,10 @@ export function graphStore(ctx) {
       if (!row || row.project !== project) return c.fail(f, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
       replaced.push(row.class);
       if (row.superseded_by) return c.fail(f, `precedent ${id} was already replaced by ${row.superseded_by}: supersede that one.`);
+      // A relayed record never changes what the owner decided, and never loosens a standing no,
+      // whoever recorded it: a relay only makes things stricter. Only the owner does, on the board.
+      if (env.actor !== 'owner' && row.author === 'owner') return c.fail(f, `${id} is the owner's own: only the owner replaces or reverses it; the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
+      if (env.actor !== 'owner' && row.kind === 'rejection' && row.status === 'standing') return c.fail(f, `${id} is a standing no, and a relay only makes things stricter: the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
       if (REACH.indexOf(scope) > REACH.indexOf(row.scope) && env.actor !== 'owner') {
         return c.fail('scope', `${id} has scope "${row.scope}"; only the owner, on the board, widens a precedent to "${scope}". Record scope "${row.scope}" and post a decision asking the owner.`);
       }
@@ -496,6 +501,26 @@ export function graphStore(ctx) {
     const saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
+    // A ruling relayed on a decision, or on versions compared, that the owner ruled on already, or
+    // where a standing no holds, would replace that ruling: refused. The owner rules again on the board.
+    if (env.actor !== 'owner' && RULINGS.has(kind)) {
+      const held = `status IN ('standing', 'open') AND ((author = 'owner' AND kind IN ('pick', 'rejection', 'delegation')) OR (kind = 'rejection' AND status = 'standing'))`;
+      const ruled = d ? get(`SELECT id, author FROM precedents WHERE decision = ? AND ${held} LIMIT 1`, d.id)
+        : asked ? get(`SELECT id, author FROM precedents WHERE project = ? AND part IS ? AND decision IS NULL AND ${held}
+          AND json_extract(data, '$.branches') IS NOT NULL LIMIT 1`, project, part) : null;
+      if (ruled) {
+        c.fail(d ? 'decision' : 'branches', ruled.author === 'owner'
+          ? `the owner ruled on this already (${ruled.id}): only the owner changes that ruling, on the board. Post a decision asking the owner, or relay the owner's words as a note.`
+          : `a standing no holds here (${ruled.id}), and a relay only makes things stricter: the owner lifts it on the board. Post a decision asking the owner, or relay the owner's words as a note.`);
+      }
+    }
+    // A no the owner lifted for good is given again by the owner alone: a relay of the same no (the
+    if (env.actor !== 'owner' && kind === 'rejection') {
+      const key = subjectOf({ decision: d?.id, branches: asked && !d ? ids : undefined, rejected, kind_of: kindOf, text, part });
+      const lifted = key ? all(`SELECT p.data FROM precedents p JOIN precedents r ON r.id = p.superseded_by
+        WHERE p.project = ? AND p.kind = 'rejection' AND p.status = 'reversed' AND r.author = 'owner'`, project).some((x) => subjectOf(JSON.parse(x.data)) === key) : false;
+      if (lifted) c.fail('text', 'the owner lifted this for good; only the owner can give it again. Post a decision asking the owner.');
+    }
     const wanted = c.cls(input.class);
     const cls = [d?.class, ...(versions ?? []).map((r) => r.class), ...replaced].includes('P') ? 'P' : wanted;
     // Where it applies: this work unless the owner says otherwise (levels.mjs).

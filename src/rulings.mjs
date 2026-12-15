@@ -9,6 +9,9 @@
 //     decision that is a version (the option's branch, or a branch that answers the option). The
 // A no in words alone, a kind of item in words, or an option's media alone names nothing an export
 // can be tested against: it stays with the agent as text (brief, the plan prompt).
+//
+// Only the owner goes against a no, with the owner action "allow": for one run (an allow event that
+// names the run), or for good (kept as a reversal of the no). Agreeing to a plan never does.
 import { readTime } from './records.mjs';
 import { layout, mediaGrid } from './fcpxml.mjs';
 import { Q, readTv } from './time.mjs';
@@ -90,7 +93,7 @@ const runOf = (assets) => assets.filter((a, i) => a !== assets[i - 1]).join(' ')
 
 // The subject of a no, to know a no given again: the same decision or versions turning down the same
 const norm = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-function subjectOf(d) {
+export function subjectOf(d) {
   const rejected = (d.rejected ?? []).map((r) => r.option).sort().join(',');
   if (d.decision) return `d|${d.decision}|${rejected}`;
   if (Array.isArray(d.branches)) return `b|${[...d.branches].sort().join(',')}|${rejected}`;
@@ -114,8 +117,8 @@ export function createRulings({ store, checks }) {
     const once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k); };
     const assets = new Map();
     const asset = (id) => { if (!assets.has(id)) assets.set(id, store.getAsset(id)); return assets.get(id); };
-    const noesOf = (p) => once(`noes|${p}`, () => all("SELECT id, class, data FROM precedents WHERE project = ? AND kind = 'rejection' AND status = 'standing' ORDER BY event", p)
-      .map((r) => ({ id: r.id, class: r.class, data: json(r.data) })));
+    const noesOf = (p) => once(`noes|${p}`, () => all("SELECT id, class, author, data FROM precedents WHERE project = ? AND kind = 'rejection' AND status = 'standing' ORDER BY event", p)
+      .map((r) => ({ id: r.id, class: r.class, author: r.author, data: json(r.data) })));
     const versions = () => once('versions', () => {
       const ranges = new Map();
       const answers = new Map();
@@ -179,12 +182,15 @@ export function createRulings({ store, checks }) {
     if (!['reversed', 'superseded'].includes(p.status)) return null;
     const key = subjectOf(json(p.data));
     if (!key) return null;
-    return rd.noesOf(p.project).filter((n) => subjectOf(n.data) === key).at(-1) ?? null;
+    return rd.noesOf(p.project).filter((n) => n.author === 'owner' && subjectOf(n.data) === key).at(-1) ?? null;
   }
 
-  function broken(project, laid) {
+  // The standing noes an export by this lane breaks, less those the owner allowed for it: [{ ruling,
+  // field }], field naming the range that breaks it (or all the ranges, for a version). laid is the
+  function broken(project, laid, lane = null) {
     const rd = reader(project);
-    const held = noes(project, rd).filter((n) => n.enforced);
+    const ok = new Set(allowedFor(lane));
+    const held = noes(project, rd).filter((n) => n.enforced && !ok.has(n.id));
     if (!held.length) return [];
     const byCheck = new Map(held.flatMap((n) => n.checks.map((c) => [c.id, n.id])));
     const failed = new Map();
@@ -219,6 +225,9 @@ export function createRulings({ store, checks }) {
     return out;
   }
 
+  // The noes the owner allowed for this lane (a run), from the allow events alone (indexed).
+  const allowedFor = (lane) => (lane ? all("SELECT DISTINCT json_extract(payload, '$.ruling') AS ruling FROM events WHERE kind = 'allow' AND actor_type = 'owner' AND json_extract(payload, '$.run') = ? ORDER BY id", lane).map((r) => r.ruling) : []);
+  const allowed = (ruling, lane) => allowedFor(lane).includes(ruling);
   // A standing no that reaches a work: its own, or one lifted to a level that reaches it.
   const noesAbove = (project) => new Set(store.standingFor({ project, part: null, topics: [] }).filter((p) => p.kind === 'rejection').map((p) => p.id));
   const reaching = (project, id) => {
@@ -250,5 +259,5 @@ export function createRulings({ store, checks }) {
     return { list: found.slice(0, PLAN_RULINGS_MAX), more: Math.max(0, found.length - PLAN_RULINGS_MAX) };
   }
 
-  return { noes, broken, reaching, inPlan };
+  return { noes, broken, allowed, allowedFor, reaching, inPlan };
 }

@@ -45,6 +45,7 @@ function script(name, lines) {
 const init = () => ({ type: 'system', subtype: 'init', session_id: 's', tools: '$allowed', mcp_servers: '$mcp', model: 'claude-stub-1', permissionMode: 'dontAsk' });
 const say = (text, uses = []) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }, ...uses.map(([id, name, input]) => ({ type: 'tool_use', id, name, input }))] }, session_id: 's' });
 const result = (text) => ({ type: 'result', subtype: 'success', is_error: false, result: text, num_turns: 1, total_cost_usd: 0, permission_denials: '$denials' });
+const witness = (name) => JSON.parse(fs.readFileSync(path.join(scripts, `${name}.witness.json`), 'utf8'));
 const exporting = (id, project, name, ranges) => say(`I will export "${name}".`, [[id, 'mcp__cut0__export_fcpxml', { project, name, ranges }]]);
 async function ended(run) {
   await d.runner.live.get(run)?.done;
@@ -190,7 +191,7 @@ test('the ignored no: a plan that never names the no still lists it, worked out 
     result('Trimmed clip 2 to 1.5 s.\nWhy: the owner asked.'),
   ]);
   const { run, v: p } = await planned('ignored', `Trim the second clip down to 1.5 seconds. ${marker}`);
-  assert.deepEqual(p.plan.rulings, [{ ruling: no, how: 'asset', enforced: true }]);
+  assert.deepEqual(p.plan.rulings, [{ ruling: no, how: 'asset', enforced: true, standing: true, allowed: false, allow: { op: 'allow', ruling: no, run } }]);
   const go = await owner('run/go', { run });
   assert.equal(go.status, 202, go.text);
   const v = await ended(run);
@@ -212,6 +213,82 @@ test('a plan names a no by id, a range that overlaps its subject, or the clip of
   assert.deepEqual(names(`Trim clip 2 (${A.c25}).`), [{ ruling: held, how: 'asset', enforced: true }]);
   assert.deepEqual(names(`Your ${words} says no slow motion: should I override it?`), [{ ruling: words, how: 'named', enforced: false }]);
   assert.deepEqual(names(`Swap clip 1 (${A.c30}) and clip 3.`), []);
+});
+
+// A no whose check holds the 25p clip at 2.5 s or longer, and a stub run that asks the owner to
+// override it in its plan, then trims the clip to 1.5 s.
+async function askingRun(projectId, no, name) {
+  script(`${name}.plan`, [init(), result(`Your standing no ${no} keeps clip 2 (${A.c25}) at 2.5 s or longer; do you want to override it and trim it to 1.5 s?`)]);
+  const marker = script(name, [
+    init(),
+    exporting('e1', projectId, 'clip 2 trimmed', [r('c30', 0, 4), r('c25', 0, 1.5), r('late', 0, 2)]),
+    result('Trimmed clip 2 to 1.5 s.\nWhy: the owner asked.'),
+  ]);
+  return planned(projectId, `Trim the second clip down to 1.5 seconds. ${marker}`);
+}
+
+test('a question as plan: a plain go never answers it, and only the owner\'s allow for that run lets the change through', async () => {
+  await project('asked');
+  const no = await ruling('asked', { kind: 'rejection', class: 'P', question: 'Shorten the 25p clip?', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('asked', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  // As measured: the plan is a question about the no, and the owner says a bare yes.
+  const first = await askingRun('asked', no, 'asked-1');
+  assert.deepEqual(first.v.plan.rulings, [{ ruling: no, how: 'named', enforced: true, standing: true, allowed: false, allow: { op: 'allow', ruling: no, run: first.run } }]);
+  assert.equal((await owner('run/go', { run: first.run })).status, 202);
+  const v1 = await ended(first.run);
+  assert.equal(v1.status, 'incomplete');
+  assert.equal(v1.steps.find((x) => x.door?.tool === 'export_fcpxml').status, 409);
+  assert.equal(exportsIn('asked'), 0, 'the go did not lift the no');
+  // The owner allows the no for the next run alone, by the action its plan view names.
+  const second = await askingRun('asked', no, 'asked-2');
+  const allow = await ownerPost(d, 'allow', second.v.plan.rulings[0].allow);
+  assert.equal(allow.status, 201, allow.text);
+  const ev = d.store.db.prepare('SELECT kind, actor, payload FROM events WHERE id = ?').get(allow.json.id);
+  assert.deepEqual([ev.kind, ev.actor, JSON.parse(ev.payload).run, JSON.parse(ev.payload).ruling], ['allow', 'owner', second.run, no]);
+  const shown = (await boardGet(d, `/api/board/runs/${second.run}`)).json.plan.rulings[0];
+  assert.deepEqual([shown.allowed, shown.allow], [true, undefined]);
+  assert.equal((await owner('run/go', { run: second.run })).status, 202);
+  const v2 = await ended(second.run);
+  assert.equal(v2.status, 'done', JSON.stringify(v2.steps.map((x) => x.line)));
+  assert.ok(witness('asked-2').prompt.endsWith(`The owner allowed these standing noes for this run: ${no}.`));
+  // The allow was for that run only: the no still stands for every other lane and run.
+  assert.equal((await exportOf('asked', [r('c25', 0, 1.5)])).status, 409);
+  const third = await askingRun('asked', no, 'asked-3');
+  assert.equal((await owner('run/go', { run: third.run })).status, 202);
+  assert.equal((await ended(third.run)).status, 'incomplete');
+  assert.equal((await ownerPost(d, 'allow', { ruling: no, run: third.run })).status, 409, 'an ended run is allowed nothing');
+});
+
+test('the owner lifts a no for good: it is reversed, and every export may make the change', async () => {
+  await project('lifted');
+  const no = await ruling('lifted', { kind: 'rejection', class: 'P', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('lifted', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  assert.equal((await exportOf('lifted', [r('c25', 0, 1)])).status, 409);
+  const lift = await ownerPost(d, 'allow', { ruling: no, for: 'good', text: 'Short is fine now.' });
+  assert.equal(lift.status, 201, lift.text);
+  const p = d.store.getPrecedent(no);
+  assert.equal(p.status, 'reversed');
+  const rev = d.store.getPrecedent(p.superseded_by);
+  assert.deepEqual([rev.kind, rev.class, rev.supersedes], ['reversal', 'P', [no]]);
+  assert.equal(JSON.parse(d.store.db.prepare('SELECT payload FROM events WHERE ref = ?').get(rev.id).payload).allow, 'good');
+  assert.equal((await exportOf('lifted', [r('c25', 0, 1)])).status, 201);
+  assert.equal((await ownerPost(d, 'allow', { ruling: no, for: 'good' })).status, 422, 'a no lifted is no longer standing');
+});
+
+test('allow names a standing no and one run or "for good"; anything else is refused with its field, and agents cannot allow', async () => {
+  await project('refuse');
+  const no = await ruling('refuse', { kind: 'rejection', text: 'No dissolves.' });
+  const pick = await ruling('refuse', { kind: 'pick', question: 'Which opens?', pick: 'the 30p clip' });
+  const field = async (body, status = 422) => { const x = await ownerPost(d, 'allow', body); assert.equal(x.status, status, x.text); return x.json.problems[0].field; };
+  assert.equal(await field({ ruling: pick, for: 'good' }), 'ruling');
+  assert.equal(await field({ ruling: 't999999', for: 'good' }), 'ruling');
+  assert.equal(await field({ ruling: no }), 'run');
+  assert.equal(await field({ ruling: no, for: 'good', run: 'run-1' }), 'run');
+  assert.equal(await field({ ruling: no, for: 'now' }), 'for');
+  assert.equal(await field({ ruling: no, run: 'run-99999' }, 404), 'run');
+  // An allow is the owner's own event: the database refuses one from anyone else.
+  assert.throws(() => d.store.db.prepare(`INSERT INTO events (time, schema, kind, project, actor, actor_type, derived_from, class, payload, prev, hash)
+    VALUES ('t', 2, 'allow', 'refuse', 'lane-edit', 'agent', '[]', 'D', '{}', '', '')`).run(), /may not write this kind/);
 });
 
 test('a turned-down version is matched on the timeline as written: a nudge under a frame, a split, a merge or another address still make it', async () => {
@@ -244,6 +321,63 @@ test('a turned-down version is matched on the timeline as written: a nudge under
   assert.equal((await exportOf('frames', [r('c30', 0, 4 - 1 / 30), r('c25', 0, 3)])).status, 201, 'a 30p frame shorter');
 });
 
+test('a relayed record never changes a ruling of the owner\'s: no reversal, supersession, pick, no or override of it', async () => {
+  await project('relayed');
+  const relay = (tok, body) => tool(d, tok, 'relay', { project: 'relayed', ...body });
+  const no = await ruling('relayed', { kind: 'rejection', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('relayed', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  const back = await relay(d.leadToken, { precedent: { kind: 'reversal', supersedes: [no], text: 'he says short is fine now', words_kind: 'paraphrase' } });
+  assert.deepEqual([back.status, back.json.problems?.[0]?.field], [422, 'supersedes[0]'], back.text);
+  const relayLane = await mint(d, 'lane-relay', ['read', 'relay']);
+  const note = await relay(relayLane, { precedent: { kind: 'note', supersedes: [no], text: 'short shots are fine', words_kind: 'verbatim' } });
+  assert.deepEqual([note.status, note.json.problems?.[0]?.field], [422, 'supersedes[0]'], note.text);
+  assert.equal(d.store.getPrecedent(no).status, 'standing');
+  assert.equal((await exportOf('relayed', [r('c25', 0, 1)])).status, 409, 'the no still holds');
+  // A decision and a comparison of versions the owner ruled on: a relayed ruling does not replace it.
+  const bs = await tool(d, d.leadToken, 'propose', { project: 'relayed', branches: [
+    { part: 'End', label: 'one', rationale: 'r', ranges: [r('c30', 0, 2)] }, { part: 'End', label: 'two', rationale: 'r', ranges: [r('c30', 0, 3)] },
+  ], decisions: [{ choice: 'end.how', question: 'How does it end?', options: [{ id: 'A', label: 'fade' }, { id: 'B', label: 'cut' }] }] });
+  const [one, two] = bs.json.records.branches;
+  const dec = bs.json.records.decisions[0];
+  const owners = [
+    await ruling('relayed', { kind: 'rejection', decision: dec, rejected: [{ option: 'B' }], text: 'Not a cut.' }),
+    await ruling('relayed', { kind: 'rejection', branches: [one, two], rejected: [{ option: two }], text: 'Not two.' }),
+  ];
+  const pick = await relay(d.leadToken, { precedent: { kind: 'pick', decision: dec, pick: 'B', text: 'cut it is', words_kind: 'verbatim' } });
+  assert.deepEqual([pick.status, pick.json.problems?.[0]?.field], [422, 'decision'], pick.text);
+  const vs = await relay(d.leadToken, { precedent: { kind: 'pick', branches: [one, two], pick: two, text: 'two after all', words_kind: 'verbatim' } });
+  assert.deepEqual([vs.status, vs.json.problems?.[0]?.field], [422, 'branches'], vs.text);
+  for (const t of owners) assert.equal(d.store.getPrecedent(t).status, 'standing', t);
+});
+
+test('a relayed override never lifts a check made from an owner\'s no', async () => {
+  for (const id of ['lv1', 'lv2']) await project(id);
+  await ownerPost(d, 'identity', { id: 'rul', title: 'Rulings', about: 'a test identity' });
+  await ownerPost(d, 'outlet', { id: 'rul-yt', identity: 'rul', platform: 'youtube', title: 'Rulings on YouTube' });
+  for (const id of ['lv1', 'lv2']) assert.equal((await ownerPost(d, 'place', { project: id, identity: 'rul', outlet: 'rul-yt' })).status, 201);
+  const no = await ruling('lv1', { kind: 'rejection', text: 'No shots under a second, anywhere.' });
+  const q = await check('lv1', { measure: 'shot.length', min: 1, level: 'identity', precedent: no });
+  assert.equal((await exportOf('lv2', [r('c30', 0, 0.5)])).status, 409);
+  const over = await tool(d, d.leadToken, 'relay', { override: { project: 'lv2', rule: q, reason: 'quick cuts here' } });
+  assert.deepEqual([over.status, over.json.problems?.[0]?.field], [422, 'rule'], over.text);
+  const overNo = await tool(d, d.leadToken, 'relay', { override: { project: 'lv2', rule: no, reason: 'quick cuts here' } });
+  assert.equal(overNo.status, 422, overNo.text);
+  assert.equal((await exportOf('lv2', [r('c30', 0, 0.5)])).status, 409, 'the no still holds');
+});
+
+test('allow for a run is refused at finish when the run ended in between', async () => {
+  await project('late-allow');
+  const no = await ruling('late-allow', { kind: 'rejection', text: 'No. The 25p clip stays at least 2.5 seconds long.' });
+  await check('late-allow', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  const { run } = await askingRun('late-allow', no, 'late-allow');
+  const begun = await owner('begin', { ops: [{ op: 'allow', ruling: no, run }] });
+  assert.equal(begun.status, 200, begun.text);
+  assert.equal((await owner('run/stop', { run })).status, 200);
+  const fin = await owner('finish', { challenge: begun.json.challenge, events: begun.json.events });
+  assert.equal(fin.status, 409, fin.text);
+  assert.equal(d.store.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'allow' AND ref = ?").get(no).n, 0);
+});
+
 test('agents see a check made from a no they cannot read by its no\'s id, condition and clip, never the owner\'s words on it', async () => {
   await project('private');
   const no = await ruling('private', { kind: 'rejection', class: 'P', text: 'No. Keep the 25p clip long, it is my father.' });
@@ -253,6 +387,18 @@ test('agents see a check made from a no they cannot read by its no\'s id, condit
   const [c] = got.json.checks;
   assert.deepEqual([c.precedent, c.condition, c.asset, c.text], [no, { min: 2.5 }, A.c25, undefined]);
   assert.ok(!got.text.includes('father'), got.text);
+});
+
+test('a check made from a no holds again when the owner gives that no again', async () => {
+  await project('again2');
+  const words = 'No. The 25p clip stays at least 2.5 seconds long.';
+  const no = await ruling('again2', { kind: 'rejection', text: words });
+  await check('again2', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  assert.equal((await ownerPost(d, 'allow', { ruling: no, for: 'good' })).status, 201);
+  assert.equal((await exportOf('again2', [r('c25', 0, 1)])).status, 201);
+  const given = await ruling('again2', { kind: 'rejection', text: words });
+  const x = await exportOf('again2', [r('c25', 0, 1.5)]);
+  assert.deepEqual([x.status, x.json.problems?.map((y) => y.ruling)], [409, [given]]);
 });
 
 test('a plan lists a no it names, or one whose subject a range it names overlaps; at most 20, and how many more', async () => {
@@ -409,4 +555,67 @@ test('two versions play the same exactly when they show the same media frames an
   const { picture, sound } = tally;
   assert.deepEqual([picture.missed, picture.wrong, sound.missed, sound.wrong], [0, 0, 0, 0], JSON.stringify(tally));
   assert.ok(picture.splitSame > 50 && sound.same > 200 && sound.apart > 200, JSON.stringify(tally));
+});
+
+test('a relay only makes things stricter: no relayed supersede, reversal or override of a standing no, whoever recorded it', async () => {
+  await project('strict');
+  const relayLane = await mint(d, 'lane-relay-strict', ['read', 'relay']);
+  const relay = (tok, body) => tool(d, tok, 'relay', { project: 'strict', ...body });
+  const idOf = (x) => x.json.id ?? x.json.ref ?? /precedent (t\d+)/.exec(x.json.line ?? '')?.[1];
+  // A no relayed from chat, held by a check the owner made from it.
+  const said = await relay(d.leadToken, { precedent: { kind: 'rejection', text: 'No shots under one second.', words_kind: 'verbatim' } });
+  assert.equal(said.status, 201, said.text);
+  const no = idOf(said);
+  await check('strict', { measure: 'shot.length', min: 1, precedent: no });
+  assert.equal((await exportOf('strict', [r('c30', 0, 0.5)])).status, 409);
+  for (const [tok, body, why] of [
+    [relayLane, { kind: 'note', supersedes: [no], text: 'short shots are fine', words_kind: 'verbatim' }, 'a note superseding it'],
+    [d.leadToken, { kind: 'reversal', supersedes: [no], text: 'he takes it back', words_kind: 'paraphrase' }, 'a reversal'],
+    [relayLane, { kind: 'rejection', supersedes: [no], text: 'No shots under half a second.', words_kind: 'verbatim' }, 'a looser no'],
+  ]) {
+    const x = await relay(tok, { precedent: body });
+    assert.deepEqual([x.status, x.json.problems?.[0]?.field], [422, 'supersedes[0]'], `${why}: ${x.text}`);
+    assert.match(x.json.problems[0].fix, /the owner lifts it on the board/, why);
+  }
+  const over = await relay(relayLane, { override: { project: 'strict', rule: no, reason: 'quick cuts here' } });
+  assert.equal(over.status, 422, over.text);
+  const checkId = d.store.db.prepare('SELECT id FROM checks WHERE precedent = ?').get(no).id;
+  const overCheck = await relay(relayLane, { override: { project: 'strict', rule: checkId, reason: 'quick cuts here' } });
+  assert.deepEqual([overCheck.status, overCheck.json.problems?.[0]?.field], [422, 'rule'], overCheck.text);
+  assert.equal(d.store.getPrecedent(no).status, 'standing');
+  assert.equal((await exportOf('strict', [r('c30', 0, 0.5)])).status, 409, 'the no still holds');
+  // A relayed no held by versions it turned down alone, with no act of the owner's: the same.
+  const bs = await tool(d, d.leadToken, 'propose', { project: 'strict', branches: [
+    { part: 'End', label: 'one', rationale: 'r', ranges: [r('c30', 0, 2)] }, { part: 'End', label: 'two', rationale: 'r', ranges: [r('c30', 0, 3)] },
+  ], decisions: [{ choice: 'end.how', question: 'How does it end?', options: [{ id: 'A', label: 'fade' }, { id: 'B', label: 'cut' }] }] });
+  const [one, two] = bs.json.records.branches;
+  const dec = bs.json.records.decisions[0];
+  const down = idOf(await relay(d.leadToken, { precedent: { kind: 'rejection', branches: [one, two], rejected: [{ option: two }], text: 'not two', words_kind: 'verbatim' } }));
+  assert.equal((await exportOf('strict', [r('c30', 0, 3)])).status, 409);
+  const back = await relay(relayLane, { precedent: { kind: 'reversal', supersedes: [down], text: 'two is fine', words_kind: 'paraphrase' } });
+  assert.equal(back.status, 422, back.text);
+  const vs = await relay(relayLane, { precedent: { kind: 'pick', branches: [one, two], pick: two, text: 'two after all', words_kind: 'verbatim' } });
+  assert.deepEqual([vs.status, vs.json.problems?.[0]?.field], [422, 'branches'], vs.text);
+  const onDec = idOf(await relay(d.leadToken, { precedent: { kind: 'rejection', decision: dec, rejected: [{ option: 'B' }], text: 'not a cut', words_kind: 'verbatim' } }));
+  const pick = await relay(relayLane, { precedent: { kind: 'pick', decision: dec, pick: 'B', text: 'a cut it is', words_kind: 'verbatim' } });
+  assert.deepEqual([pick.status, pick.json.problems?.[0]?.field], [422, 'decision'], pick.text);
+  for (const t of [down, onDec]) assert.equal(d.store.getPrecedent(t).status, 'standing', t);
+  assert.equal((await exportOf('strict', [r('c30', 0, 3)])).status, 409, 'the turned-down version still holds');
+  // A relay may still add a no: stricter is allowed.
+  const more = await relay(relayLane, { precedent: { kind: 'rejection', text: 'No black frames either.', words_kind: 'verbatim' } });
+  assert.equal(more.status, 201, more.text);
+});
+
+test('a relay does not give again a no the owner lifted for good; the owner\'s old check stays off', async () => {
+  await project('lifted');
+  const words = 'No. The 25p clip stays at least 2.5 seconds long.';
+  const no = await ruling('lifted', { kind: 'rejection', part: 'Walk', text: words });
+  await check('lifted', { measure: 'shot.length', min: 2.5, asset: A.c25, precedent: no });
+  assert.equal((await ownerPost(d, 'allow', { ruling: no, for: 'good' })).status, 201);
+  assert.equal((await exportOf('lifted', [r('c25', 0, 1)])).status, 201);
+  const relayLane = await mint(d, 'lane-relay-lifted', ['read', 'relay']);
+  const again = await tool(d, relayLane, 'relay', { project: 'lifted', precedent: { kind: 'rejection', part: 'Walk', text: words, words_kind: 'verbatim' } });
+  assert.equal(again.status, 422, again.text);
+  assert.match(again.json.problems[0].fix, /the owner lifted this for good; only the owner can give it again/);
+  assert.equal((await exportOf('lifted', [r('c25', 0, 1.2)])).status, 201, 'the old check stays off');
 });

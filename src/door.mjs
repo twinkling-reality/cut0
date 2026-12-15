@@ -571,7 +571,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       });
       const { text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate });
       const ranges = clips.map((c) => ({ asset: c.asset.id, in_s: seconds(c.in).toNumber(), out_s: seconds(c.out).toNumber() }));
-      const against = rulings.broken(a.project, info);
+      const against = rulings.broken(a.project, info, ctx.lane);
       if (against.length) {
         throw new Refusal(against.map((x) => ({
           field: x.field, code: 'standing-no', ruling: x.ruling,

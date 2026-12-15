@@ -39,7 +39,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
-import { DAEMON, requestMeta } from './store.mjs';
+import { DAEMON, OWNER, requestMeta } from './store.mjs';
 import { parseSubject, settingsClash } from './records.mjs';
 import { lineFor, word, servedWords } from './activity-lines.mjs';
 import { redactText, SECRET } from './redact.mjs';
@@ -126,12 +126,12 @@ export const SYSTEM = {
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
 // The prompt on stdin: the mode and phase, the project, the range if one was given, the owner's
-// words and, in the make phase, the plan the owner agreed to.
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, allowed = [] }) {
   const ph = phaseOf(mode, phase);
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`, ...(range ? [`Range: ${range}`] : []), 'Request:', text,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
+    ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
   ].join('\n');
 }
 
@@ -960,8 +960,30 @@ export function createRunner({
     if (!o) throw new Refusal({ field: 'version', fix: `version is one of ${s.end.options.map((x) => `${x.version} (${x.label})`).join(' or ')}.` });
     return { kind: 'run_decision', project: start.project, ref: id, about: null, class: 'D', payload: { action: 'pick', run: id, version: o.version, request: requestMeta(request) } };
   }
+  function allowDraft(input, request) {
+    const { ruling, run: id, for: until, text } = input ?? {};
+    const p = typeof ruling === 'string' && /^t\d{1,12}$/.test(ruling) ? store.getPrecedent(ruling) : null;
+    if (!p || !door.rulings.reaching(p.project, ruling)) throw new Refusal({ field: 'ruling', fix: 'ruling is the id of a standing no: a precedent of kind rejection that still stands, e.g. "t12".' });
+    if ((id === undefined) === (until === undefined)) throw new Refusal({ field: 'run', fix: 'give run (allow the no for that one run) or "for": "good" (lift it for good), not both.' });
+    if (until !== undefined) {
+      if (until !== 'good') throw new Refusal({ field: 'for', fix: '"for" is "good": the no is lifted for good, as a reversal of it.' });
+      if (text !== undefined && (!isStr(text) || text.length > 2000)) throw new Refusal({ field: 'text', fix: 'text is the owner\'s own words, up to 2000 characters.' });
+      const d = store.precedentDraft(OWNER, p.project, { kind: 'reversal', supersedes: [ruling], ...(text ? { text } : {}) });
+      return { ...d, payload: { ...d.payload, allow: 'good', request: requestMeta(request) } };
+    }
+    const start = needRun(id);
+    const s = stateOf(id);
+    if (!['planned', 'running'].includes(s.status)) throw new Refusal({ field: 'run', fix: `${id} has ended: allow ${ruling} for a run that is planned or going.` }, 409);
+    if (!door.rulings.reaching(start.project, ruling)) throw new Refusal({ field: 'ruling', fix: `${ruling} does not reach ${start.project}, where ${id} works.` });
+    const still = () => {
+      if (!['planned', 'running'].includes(stateOf(id).status)) throw new Refusal({ field: 'run', fix: `${id} has ended: allow ${ruling} for a run that is planned or going.` }, 409);
+      if (!door.rulings.reaching(start.project, ruling)) throw new Refusal({ field: 'ruling', fix: `${ruling} no longer stands: nothing to allow.` }, 409);
+    };
+    return { kind: 'allow', project: start.project, ref: ruling, about: null, class: 'D', payload: { ruling, run: id, request: requestMeta(request) }, check: still };
+  }
   store.ownerOp?.('run_go', goDraft);
   store.ownerOp?.('run_pick', pickDraft);
+  store.ownerOp?.('allow', allowDraft);
 
   // Yes to the plan, as it is or as the owner changed it: the make phase starts.
   function applyGo(p, ev) {
@@ -985,7 +1007,7 @@ export function createRunner({
     }, { cls: 'P' });
     // A plan the owner changed is the work's new title.
     if (changed) join(r, id, r.team, titleOf(plan));
-    spawnAgent(run, args, promptFor({ ...r, phase: 'make' }));
+    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
   }
 
@@ -1103,6 +1125,15 @@ export function createRunner({
     return out;
   }
 
+  function planRulings(project, lane, list) {
+    const allowedHere = new Set(door.rulings.allowedFor(lane));
+    return list.map((x) => {
+      const standing = !!door.rulings.reaching(project, x.ruling);
+      const allowed = allowedHere.has(x.ruling);
+      return { ...x, standing, allowed, ...(x.enforced && standing && !allowed ? { allow: { op: 'allow', ruling: x.ruling, run: lane } } : {}) };
+    });
+  }
+
   function view(p, params) {
     if (p === '/api/board/runs') {
       const limit = Math.max(1, Math.min(200, Number(params.get('limit')) || 50));
@@ -1160,7 +1191,7 @@ export function createRunner({
     const version = sum.version ? store.getExport(sum.version) : null;
     return {
       ...sum,
-      plan: pa ? { lines: pa.plan, estimate: pa.estimate, rulings: pa.rulings ?? [] } : null,
+      plan: pa ? { lines: pa.plan, estimate: pa.estimate, rulings: planRulings(start.project, lane, pa.rulings ?? []), rulings_more: pa.rulings_more ?? 0 } : null,
       reply: aa ? {
         line: aa.reply?.line ?? null, why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
         ...(version ? { version: { id: version.id, name: version.name } } : {}),

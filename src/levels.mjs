@@ -192,6 +192,15 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
   const at = (project) => placementOf(db, project);
 
   // A rule (precedent or check) with its level, or null.
+  // What a relay never sets aside: a pick, a no or a delegation the owner made, any standing no
+  // whoever recorded it, and a check made from an owner's no or from a standing no.
+  function heldRuling(r) {
+    const id = r.type === 'check' ? checkRow(r.id)?.precedent : r.id;
+    const p = id ? get('SELECT author, kind, status FROM precedents WHERE id = ?', id) : null;
+    if (!p) return false;
+    if (p.kind === 'rejection' && (p.author === 'owner' || p.status === 'standing')) return true;
+    return r.type !== 'check' && p.author === 'owner' && ['pick', 'delegation'].includes(p.kind);
+  }
   function ruleOf(id) {
     if (/^t\d+$/.test(id ?? '')) {
       const p = precedentRow(id);
@@ -321,6 +330,10 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       const reach = level === 'work' ? reaches(db, a.project, r) : r.level === 'person' || (r.level === 'identity' && r.identity === outlet.identity);
       if (!reach) c.fail('rule', `${r.id} does not reach ${a.project ?? a.outlet}: nothing to override.`);
       if (r.lock === 'locked' && env.actor !== 'owner') c.fail('rule', `${r.id} is locked: only the owner overrides it, on the board.`);
+      // A relayed override never sets aside an owner's ruling, a standing no, or a check made from
+      // either: a relay only makes things stricter. An unlocked owner default with no ruling behind it
+      // may be overridden in one work, which only silences its warning there.
+      if (env.actor !== 'owner' && heldRuling(r)) c.fail('rule', `${r.id} holds a ruling of the owner's or a standing no, and a relay only makes things stricter: only the owner overrides it, on the board.`);
       const dup = get("SELECT id FROM level_records WHERE kind = 'override' AND status = 'standing' AND target = ? AND coalesce(project, '') = ? AND coalesce(outlet, '') = ?", r.id, a.project ?? '', outlet?.id ?? '');
       if (dup) c.fail('rule', `${r.id} is already overridden here by ${dup.id}.`);
       const reason = c.text(a.reason, 'reason', { required: true, max: 2000, fix: 'add reason: why this work or outlet does not follow the rule, in the owner\'s words.' });

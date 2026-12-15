@@ -1,0 +1,123 @@
+// What a voice other than the owner's may write, and what it may never change: a lane's own records,
+// the lead's, a run's, and the owner's words a lane relays from chat. A relay only makes things
+// stricter, and it never replaces what the owner set. Two rules, held here for every such write, in
+// the store as the event is written (store.mjs append), whatever door or tool it came by:
+//   - owned: a write that would replace or retire a record the owner set (an identity, an outlet, a
+//     placement, a precedent or a level record of the owner's) is refused;
+//   - reach: a write of a kind that can change what a standing no or a check applies to is applied
+//     and its works are read again: if a check or a no that held there no longer holds, it is
+//     refused and nothing is written.
+// Each kind below says whether it can change that reach, and why. A kind an agent or a relay can
+// write that is not listed here is refused (test/relays.test.mjs keeps the list whole).
+import { Refusal } from './refusal.mjs';
+import { createChecks } from './learning.mjs';
+import { createRulings } from './rulings.mjs';
+
+const one = (p) => (p ? [p] : []);
+export const RELAY_WRITES = Object.freeze({
+  // Can change what a standing no or a check applies to: read again after the write.
+  precedent: { reach: true, fields: ['kind', 'supersedes', 'decision', 'branches'], why: 'a reversal, a supersede or a newer ruling on the same decision or versions ends the no it replaces', works: (env) => one(env.project) },
+  placement: { reach: true, fields: ['identity', 'outlet'], why: 'which identity and outlet a work is in says which identity and outlet checks reach it', works: (env, p) => one(p.project) },
+  override: { reach: true, fields: ['rule', 'project', 'outlet', 'retire'], why: 'an override sets a check aside in one work or in the works of one outlet', works: (env, p, db) => {
+    if (env.project) return [env.project];
+    const outlet = p.outlet ?? (p.retire ? db.prepare('SELECT outlet FROM level_records WHERE id = ?').get(p.retire)?.outlet : null);
+    return outlet ? db.prepare('SELECT project FROM placements WHERE outlet = ?').all(outlet).map((r) => r.project) : [];
+  } },
+  // Cannot.
+  identity: { reach: false, fields: ['title', 'about'], why: 'a brand\'s name and words; checks reach by its id, which does not change' },
+  outlet: { reach: false, fields: ['platform', 'title', 'url'], why: 'an outlet keeps its identity, and checks reach it by its id' },
+  arc: { reach: false, why: 'where an identity is headed, in words' },
+  series: { reach: false, why: 'a series of an identity, in words' },
+  reference: { reach: false, why: 'a look book entry' },
+  fact: { reach: false, why: 'a platform fact with its source: not the owner\'s taste, kept current by a newer one' },
+  setup: { reach: false, why: 'a setup a work opens' },
+  payoff: { reach: false, why: 'pays off a setup' },
+  lift_proposal: { reach: false, why: 'asks the owner to lift a precedent; only the owner lifts' },
+  conflict: { reach: false, why: 'lists two rules that disagree, for the owner' },
+  decision: { reach: false, why: 'a question with options; a no keeps the options it named, a newer decision on the same choice included' },
+  branch: { reach: false, why: 'a new version, never changed; one that answers a turned-down option is held by that no too' },
+  concept: { reach: false, why: 'an editing concept' },
+  concept_link: { reach: false, why: 'links two concepts' },
+  step: { reach: false, why: 'a step of an edit' },
+  action: { reach: false, why: 'an action of a step' },
+  guide: { reach: false, why: 'a Final Cut Pro guide' },
+  practice: { reach: false, why: 'how a guide\'s step went' },
+  answer: { reach: false, why: 'the owner\'s answer to a lane\'s question, in words' },
+  owner_words: { reach: false, why: 'the owner\'s words, kept as words' },
+  claim: { reach: false, why: 'a claim about a range' },
+  post: { reach: false, why: 'a post on the board' },
+  checkpoint: { reach: false, why: 'a lane\'s own place' },
+  export: { reach: false, why: 'an export, written after the owner\'s noes are tested' },
+  hold: { reach: false, why: 'holds media back from agents; only the owner releases a hold' },
+  token: { reach: false, why: 'a lane token, within its minter\'s scopes' },
+  revoke: { reach: false, why: 'ends a token' },
+  project: { reach: false, why: 'a new work' },
+  folder: { reach: false, why: 'a footage folder of a work' },
+});
+// The owner's alone (the store refuses them from any other voice): what they change is the owner's.
+export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal']);
+// What the relay tool takes, and the kind it writes.
+export const RELAY_TOOL = Object.freeze({
+  precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',
+  arc: 'arc', series: 'series', reference: 'reference', post: 'answer', text: 'owner_words',
+});
+
+const STRICTER = 'a relay only makes things stricter: the owner changes it on the board.';
+
+export function relayGuard(store) {
+  const db = store.db;
+  const get = (sql, ...a) => db.prepare(sql).get(...a);
+  let held = null;
+  const rulings = () => {
+    if (!held) {
+      const checks = createChecks({ store });
+      held = { checks, rulings: createRulings({ store, checks }) };
+    }
+    return held;
+  };
+  // What holds in a work: its standing checks, and each enforced no with what holds it.
+  function holding(project) {
+    const { checks, rulings: r } = rulings();
+    const out = new Set(checks.standing(project).map((c) => c.id));
+    for (const n of r.noes(project)) {
+      for (const c of n.checks) out.add(`${n.id} (check ${c.id})`);
+      for (const v of n.versions) out.add(`${n.id} (version ${v.id})`);
+    }
+    return out;
+  }
+  // The record of the owner's a write would replace or retire, as words, or null.
+  function owned(kind, p) {
+    const by = (sql, id) => (typeof id === 'string' && get(sql, id)?.author === 'owner' ? id : null);
+    if (kind === 'identity' && by('SELECT author FROM identities WHERE id = ?', p.id)) return `identity ${p.id}`;
+    if (kind === 'outlet' && by('SELECT author FROM outlets WHERE id = ?', p.id)) return `outlet ${p.id}`;
+    if (kind === 'placement' && by('SELECT author FROM placements WHERE project = ?', p.project)) return `the placement of work ${p.project}`;
+    for (const id of [p.retire, ...[].concat(p.supersedes ?? [])]) {
+      if (by('SELECT author FROM level_records WHERE id = ?', id) || by('SELECT author FROM precedents WHERE id = ?', id)) return id;
+    }
+    return null;
+  }
+  return {
+    // Before an event of a voice other than the owner's: refuses what it may never write, and
+    // returns what to read again after it, or null.
+    before(env, kind, p) {
+      if (env.type !== 'agent') return null;
+      const w = RELAY_WRITES[kind];
+      if (!w) throw new Refusal({ field: kind, fix: `${kind} is not a record cut0 lets a lane or a relay write.` }, 403);
+      const mine = owned(kind, p ?? {});
+      if (mine) throw new Refusal({ field: kind, fix: `${mine} was set by the owner, and a relay never replaces what the owner set: ${STRICTER}` });
+      if (!w.reach) return null;
+      const works = [...new Set(w.works(env, p ?? {}, db))];
+      return works.length ? { kind, works, was: works.map(holding) } : null;
+    },
+    // After it is applied, in the same transaction: refused, and so not written, when a check or a
+    // no that held in one of its works no longer holds.
+    after(watch) {
+      if (!watch) return;
+      watch.works.forEach((project, i) => {
+        const now = holding(project);
+        const lost = [...watch.was[i]].filter((x) => !now.has(x));
+        if (lost.length) throw new Refusal({ field: watch.kind, fix: `this would end what holds in work ${project}: ${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ', ...' : ''}. A ${watch.kind} from a lane or a relay never loosens a standing no or a check: ${STRICTER}` });
+      });
+    },
+  };
+}
