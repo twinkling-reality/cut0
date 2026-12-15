@@ -29,14 +29,14 @@ import { ASSET_ID, mergeHolds, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile } from './media.mjs';
 import {
-  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
+  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
 import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
 
 export const RECIPES = ['range', 'change', 'pair', 'grid'];
 // The cells of a grid, in order: left to right, then top to bottom.
 export const CELLS = ['A', 'B', 'C', 'D'];
-const LABEL = /^[\p{L}\p{N} .,'&+/()-]{1,40}$/u;
+export const LABEL = /^[\p{L}\p{N} .,'&+/()-]{1,40}$/u;
 const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
 const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0]);
 const fpsText = (rate) => round6(rate.toNumber()).toFixed(3).replace(/\.?0+$/, '');
@@ -157,7 +157,18 @@ export function createPreviews({
     const src = store.assetPaths(id).map((p) => p.path).find(ok);
     return src ? { path: src, sound: a.sound?.stream ?? 0 } : null;
   }
-  const playable = (id) => fileFor(id) !== null;
+  let laid = { head: null, versions: new Map(), files: new Map() };
+  const now = () => {
+    const head = store.head().id;
+    if (laid.head !== head) laid = { head, versions: new Map(), files: new Map() };
+    return laid;
+  };
+  // Whether cut0 can play a file, asked once a file.
+  const playable = (id) => {
+    const { files } = now();
+    if (!files.has(id)) files.set(id, fileFor(id) !== null);
+    return files.get(id);
+  };
   // The owner's hold on a file now: on its content id and on every path recorded with it.
   const holdOf = (id) => {
     let h = store.holdOf(id, null);
@@ -167,36 +178,57 @@ export function createPreviews({
 
   // ---------- versions and their windows ----------
 
-  const runsOf = (project, sequence) => store.db.prepare("SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence'")
-    .all(project, sequence).map((r) => r.run).sort((a, b) => numRun(a) - numRun(b));
+  const runsQ = store.db.prepare("SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence'");
+  const runsOf = (project, sequence) => runsQ.all(project, sequence).map((r) => r.run).sort((a, b) => numRun(a) - numRun(b));
+  // A version is laid out once, however many sides and previews show it.
   function versionOf(project, side) {
+    const { versions } = now();
+    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision, side.run ?? side.option ?? null, side.runs ?? null]);
+    if (!versions.has(key)) versions.set(key, layOut(project, side));
+    return versions.get(key);
+  }
+  function layOut(project, side) {
     if (side.kind === 'export') return exportVersion(store, store.getExport(side.export), { playable });
     if (side.kind === 'sequence') return sequenceVersion(store, project, side.asset, side.run, { playable });
+    // A range of a sequence in a list plays as the read the side pinned lays it out.
+    const sequence = (asset) => (side.runs?.[asset] ? versionOf(project, { kind: 'sequence', asset, run: side.runs[asset] }) : null);
     if (side.kind === 'branch') {
       const b = store.getBranch(side.branch);
-      return rangesVersion(store, b.ranges, { playable, song: b.song });
+      return rangesVersion(store, b.ranges, { playable, song: b.song, sequence });
     }
     if (side.kind === 'option') {
       const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
-      return rangesVersion(store, o.media, { playable, song: o.song });
+      return rangesVersion(store, o.media, { playable, song: o.song, sequence });
     }
     return assetVersion(store.getAsset(side.asset), { playable });
   }
 
+  // The newest read of each sequence in a list of ranges: { runs: { <sequence>: <run> } }, or {} for none.
+  function readsOf(project, ranges) {
+    const runs = {};
+    for (const x of ranges ?? []) {
+      const r = rangeOf(x);
+      const all = r && ASSET_ID.test(String(r.asset)) && store.getAsset(r.asset)?.type === 'sequence' ? runsOf(project, r.asset) : [];
+      if (all.length) runs[r.asset] = all.at(-1);
+    }
+    return Object.keys(runs).length ? { runs } : {};
+  }
+  // A branch, or a decision's option, pinned: { kind: 'branch', branch } or { kind: 'option', decision,
+  // option }, with the newest read of each sequence it holds (runs).
   function recordSide(project, o, field) {
     if (o.branch !== undefined) {
       if (o.decision !== undefined || o.option !== undefined) throw new Refusal({ field, fix: `give ${field} a branch, or decision and option, not both.` });
       const b = typeof o.branch === 'string' && /^b\d+$/.test(o.branch) ? store.getBranch(o.branch) : null;
       if (!b || b.project !== project) throw new Refusal({ field: `${field}.branch`, fix: `${JSON.stringify(o.branch)} is not a branch of project ${project}: find them with find {"type": "branch"}.` }, 404);
-      return { kind: 'branch', branch: b.id };
+      return { kind: 'branch', branch: b.id, ...readsOf(project, b.ranges) };
     }
     const dec = typeof o.decision === 'string' && /^d\d+$/.test(o.decision) ? store.getDecision(o.decision) : null;
     if (!dec || dec.project !== project) throw new Refusal({ field: `${field}.decision`, fix: `${JSON.stringify(o.decision)} is not a decision of project ${project}: find them with find {"type": "decision"}.` }, 404);
     const opt = dec.options.find((x) => x.id === o.option);
     if (!opt) throw new Refusal({ field: `${field}.option`, fix: `option is one of ${dec.options.map((x) => x.id).join(', ')}, the options of ${dec.id}.` });
-    if (opt.branch) return { kind: 'branch', branch: opt.branch };
+    if (opt.branch) return { kind: 'branch', branch: opt.branch, ...readsOf(project, store.getBranch(opt.branch)?.ranges) };
     if (!opt.media?.length) throw new Refusal({ field: `${field}.option`, fix: `option ${opt.id} of ${dec.id} has no branch or media to show.` });
-    return { kind: 'option', decision: dec.id, option: opt.id };
+    return { kind: 'option', decision: dec.id, option: opt.id, ...readsOf(project, opt.media) };
   }
 
   // One side of a request, checked and pinned: { kind, asset | export, run?, in, out }.
@@ -566,6 +598,17 @@ export function createPreviews({
     };
   }
 
+  const idOf = (spec) => `v${sha(JSON.stringify(spec)).slice(0, 16)}`;
+  // What a request would make, without making it: its id and status, and for the owner the URL of
+  // one already made. It refuses what request refuses.
+  function lookup(a, { owner = false } = {}) {
+    const id = idOf(specOf(a));
+    const rec = load(id);
+    if (!rec) return { id, status: 'not made' };
+    const st = statusOf(rec, { queue: false });
+    return { id, status: st.status, ...(owner && st.status === 'ready' ? { url: signedUrl(id) } : {}) };
+  }
+
   function request(a = {}, { owner = false } = {}) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'arguments', fix: 'preview takes an object.' });
     if (a.id !== undefined) {
@@ -574,7 +617,7 @@ export function createPreviews({
       return view(statusOf(rec), { owner });
     }
     const spec = specOf(a);
-    const id = `v${sha(JSON.stringify(spec)).slice(0, 16)}`;
+    const id = idOf(spec);
     let rec = load(id);
     if (!rec) {
       rec = { id, spec, made: new Date().toISOString(), key: null };
@@ -643,7 +686,7 @@ export function createPreviews({
   }
 
   return {
-    request, serve, serveId, peek, board, evict, signedUrl, dir, filesDir, state,
+    request, lookup, serve, serveId, peek, board, evict, signedUrl, dir, filesDir, state,
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.

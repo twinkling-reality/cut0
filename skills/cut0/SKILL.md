@@ -44,7 +44,8 @@ from. Fix the range or ask the owner. Only the owner makes or changes a check.
 - `find` with a `type` and no text lists records: `decision`, `precedent`, `branch`, `concept`,
   `step`, `guide`, `claim`, `observation`, `post`, `owner_words`, `asset`.
 - `read` opens any `cut0://` address, for example `cut0://range/<asset>/<in>-<out>` for what was
-  measured in a range, or `cut0://precedents/<project>/<part>` for a part's precedents.
+  measured in a range, `cut0://precedents/<project>/<part>` for a part's precedents, or
+  `cut0://story/<project>` for the parts in film order with their choices and options.
 
 ## Add what you conclude
 

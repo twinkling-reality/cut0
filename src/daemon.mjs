@@ -31,6 +31,7 @@ import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 import { createPreviews } from './previews.mjs';
+import { createStory } from './story.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -211,6 +212,8 @@ export async function startDaemon(opts = {}) {
   const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, ...(opts.agent ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
   stream = createStream({ store, guard: door.guard, waiting: runner.waiting, log, ...(opts.stream ?? {}) });
+  // The story as parts, choices and options, for the owner's board.
+  const story = createStory({ store, previews, runner });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
@@ -409,7 +412,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams);
+        const view = ownerViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? story.route(p, url.searchParams);
         if (view !== undefined) return sendJson(res, 200, view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());

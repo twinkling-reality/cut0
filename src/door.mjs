@@ -80,7 +80,7 @@ const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a
 export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null }) {
   const exportDir = path.join(dataDir, 'exports');
   const calls = new Map();
-  const graph = createGraphDoor({ store, notes, guard: (x) => guard(x) });
+  const graph = createGraphDoor({ store, notes, guard: (x) => guard(x), previews });
   const checks = createChecks({ store });
 
   // ---------- who is calling ----------

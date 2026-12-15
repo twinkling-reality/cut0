@@ -15,10 +15,11 @@ import { Refusal, isStr } from './refusal.mjs';
 import { readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
-import { partKey, WHOLE_FILM } from './graph.mjs';
+import { partKey, WHOLE_FILM, HELD, PRIVATE } from './graph.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
+import { storyOf } from './story.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -30,8 +31,6 @@ export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branch
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
-const HELD = Object.freeze({ withheld: 'about media the owner holds' });
-const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents only when the owner turns on share.private for this project' });
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
@@ -77,7 +76,7 @@ export function lineOfQuote(text, quote) {
   return text.slice(0, i).split('\n').length;
 }
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, previews = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
@@ -519,6 +518,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     if ((m = /^cut0:\/\/(fact|override|arc|series|setup|payoff|reference|lift|conflict)\/([a-z]\d+)$/.exec(uri))) return { uri, [m[1]]: found(levelRecordView(m[1], m[2]), m[1], m[2]) };
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
+    if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
+      let part = null;
+      try { part = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the part in cut0://story/<project>/<part> is a part key, e.g. "opening".' }); }
+      return { uri, ...storyOf(store, m[1], { previews, part, reader: { seen, shown } }) };
+    }
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let part = null;
       try { part = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the part in cut0://precedents/<project>/<part> is a part key, e.g. "intro-tv".' }); }

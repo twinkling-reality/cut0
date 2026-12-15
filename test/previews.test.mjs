@@ -375,9 +375,23 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   assert.equal(a.status, 200, a.text);
   assert.deepEqual([a.json.duration_s, a.json.parts[0].of], [2, { decision: dec, option: 'A', in_s: 0, out_s: 2 }]);
   assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'B' } })).json.id, res.json.id, 'the same as its branch');
-  const mixed = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with the cut', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: SEQ, in: 0, out: 1 }] }).id;
+  // A range of a sequence in the list plays as the newest read places it: cuts, lanes, L cuts and fades.
+  const mixed = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with the cut', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: SEQ, in: 2, out: 3 }, { asset: SEQ, in: 5, out: 7 }] }).id;
   const m = await agentPreview({ project: 'film', recipe: 'range', of: { branch: mixed } });
-  assert.ok(m.json.not_shown.includes(`range of sequence ${SEQ} at 1 s (black and silent: preview the sequence range on its own)`), m.text);
+  assert.equal(m.json.duration_s, 4);
+  assert.ok(!m.json.not_shown.some((l) => /black and silent/.test(l)), m.text);
+  assert.ok(m.json.not_shown.includes('effect Gaussian Blur at 00:00:02:00 (not applied)'), 'what the sequence does not show is said');
+  await d.previews.idle();
+  const mf = fileOfPreview(m.json.id);
+  assert.deepEqual([await colourAt(mf, 0.5), await colourAt(mf, 1.5), await colourAt(mf, 3)], ['red', 'blue', 'green']);
+  const mh = await soundOf(mf);
+  assert.deepEqual([0.5, 1.5, 3.5].map((t) => toneAt(mh, t)), [440, 440, 660], 'the L cut of the red clip carries on under the blue');
+  assert.ok(mh(2.02, 660, 0.1) < mh(3.5, 660, 0.1) / 4, 'the tone fades in from its clip\'s start');
+  // Stills and ranges of unknown length cannot be laid end to end: they are left out, and said to be.
+  const still = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with a still', rationale: 'x', ranges: [`cut0://asset/${ids['still.jpg']}`, { asset: red, in: 0, out: 1 }] }).id;
+  const st = await agentPreview({ project: 'film', recipe: 'range', of: { branch: still } });
+  assert.equal(st.json.duration_s, 1);
+  assert.ok(st.json.not_shown.includes(`range 1, the still ${ids['still.jpg']} with no in and out (left out: give it in and out to show it)`), st.text);
   // A song under a version plays from film times: it is not laid under the preview.
   const sung = d.store.addBranch(maker, 'film', { part: 'Opening', label: 'with a song', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 1, film_in: 0 } }).id;
   const withSong = await agentPreview({ project: 'film', recipe: 'range', of: { branch: sung } });

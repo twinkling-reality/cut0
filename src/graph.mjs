@@ -25,6 +25,11 @@ export const GRAPH_KINDS = Object.freeze({
 export const PRECEDENT_KINDS = ['pick', 'rejection', 'rule', 'delegation', 'reversal', 'ask', 'correction', 'note', 'question'];
 // Kinds that settle a decision. A newer one on the same decision supersedes the older.
 const RULINGS = new Set(['pick', 'rejection', 'delegation']);
+// The status a standing ruling gives what it settles.
+export const RULING_STATUS = Object.freeze({ pick: 'picked', rejection: 'rejected', delegation: 'delegated' });
+// What an agent reads in place of a record or media the door withholds from it.
+export const HELD = Object.freeze({ withheld: 'about media the owner holds' });
+export const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents only when the owner turns on share.private for this project' });
 export const MAX_COMPARED = 200;
 // How far a no reaches: this one item, a kind of item, or a standing rule.
 export const REACH = ['item', 'kind', 'rule'];
@@ -752,7 +757,7 @@ export function graphStore(ctx) {
     // A ruling relayed from chat stays "relayed" until the owner confirms or corrects it on the board
     // (an owner ruling on the same decision then supersedes it).
     const status = live?.voice === 'relayed' ? 'relayed'
-      : live ? { pick: 'picked', rejection: 'rejected', delegation: 'delegated' }[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
+      : live ? RULING_STATUS[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
     return {
       id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
       choice: d.choice, part: d.part, part_label: d.part_label ?? null, topics: d.topics, question: d.question, options: d.options,

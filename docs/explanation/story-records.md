@@ -31,6 +31,30 @@ asked the decision and every lane that made a version among those compared.
 When a precedent quotes a note in a folder named with `--notes`, cut0 finds the quote's current
 line there when it shows the precedent.
 
+## The story as parts
+
+The story reads as the film's parts in film order. A part's place is the earliest film time its
+records give: a board post they link to (as its newest version has it), or a range of the film.
+The film is one Final Cut sequence: the one named with `film`, or else the one most of the story's
+ranges are on; a range of another timeline gives no place. Parts without a place follow in the
+order they were made. Each part holds its choices:
+
+- a decision, with its options;
+- the versions of the part that no decision's option shows, as one choice;
+- for the owner, a run's two versions.
+
+Each option says who made it (a lane's role and mark, or the owner when it is one range of the
+owner's own timeline; an agent's re-edit of that timeline is the agent's), what it shows, how long it is, its status and its preview. A choice of 2 to
+4 options that can be shown carries one grid of them, played together on one clock. Nothing is
+kept for the story: it is made from the records on each read. The owner reads it on the board, and
+agents read `cut0://story/<project>` with the door's rules: a ruling of class P is withheld from
+them until the owner shares class P, and so are the statuses and reasons it would show.
+
+Until the owner picks, every option's reasons stay hidden: its note, its branch's rationale, the
+why of the steps made for it and the maker's recommendation, so the owner compares what each shows
+first. After the pick, the picked option's reasons show and the others stay hidden. A version added
+after a pick among versions opens the choice again.
+
 ## Pushed, not only searched
 
 Searching alone misses precedents. So any call that names a part and topics (`brief`, `propose`,

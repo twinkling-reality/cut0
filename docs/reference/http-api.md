@@ -102,6 +102,7 @@ is disconnected. Class N never goes out.
 | `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles; one role's history. |
 | `/api/board/claude-code`, `/api/board/claude-code/sessions?folder=` | Claude Code folders and their sessions. |
 | `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs, and one run's plan, reply, version, steps and work. |
+| `/api/board/story?project=&part=&film=` | The story as parts in film order (`film`: the sequence whose times order them), each with its choices and their options, who made each, its preview and a grid to compare them. See [Story records](../explanation/story-records.md#the-story-as-parts). |
 | `/api/board/passkeys` | The enrolled passkeys, never their fingerprints or codes. |
 | `/api/board/identities`, `/api/board/levels?project=`, `/api/board/skills` | Identities, a work's levels, the owner's skills. |
 | `/api/board/checks?project=`, `/api/board/suggestions?project=` | The owner's checks; rules or checks the board may offer the owner. |

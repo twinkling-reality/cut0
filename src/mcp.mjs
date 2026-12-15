@@ -81,6 +81,7 @@ export const TOOLS = [
       + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>, '
       + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
       + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
+      + 'cut0://story/<project> or cut0://story/<project>/<part> (the parts in film order, each with its choices, their options, who made each and its preview; reasons hidden until the owner picks), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
@@ -228,6 +229,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://post/{id}', name: 'post', description: 'One post on the review board', mimeType: 'application/json' },
   { uriTemplate: 'cut0://decision/{id}', name: 'decision', description: 'A decision put to the owner, its options and status', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedent/{id}', name: 'precedent', description: 'One of the owner\'s precedents, with its scope, words and sources', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://story/{project}', name: 'story', description: 'The parts of the film in film order, each with its choices and their options (versions), who made each and its preview', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{part}', name: 'precedents', description: 'The owner\'s precedents for a part (and the whole film), live ones first', mimeType: 'application/json' },
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },

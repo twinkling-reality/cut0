@@ -46,6 +46,15 @@ export function parseRef(ref) {
   return m ? { asset: m[1], in: null, out: null } : null;
 }
 
+// A range given as an address or as { asset, in, out }: { asset, in, out } with exact times, null
+// in and out for the whole file; null when it is neither.
+export function rangeOf(x) {
+  if (typeof x === 'string') return parseRef(x);
+  if (!x || typeof x !== 'object') return null;
+  const at = (t) => (t === null || t === undefined ? null : seconds(t));
+  return { asset: x.asset, in: at(x.in), out: at(x.out) };
+}
+
 // What an asset holds: picture, a still, sound.
 export function kindsOf(asset) {
   if (!asset) return { picture: false, still: false, sound: false };
@@ -97,25 +106,54 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
 
 // Ranges laid end to end on one lane from 0: a branch's cut in order, or the media of a decision's
 // option. Each is an address or { asset, in, out } (null in and out: the whole file). A range of a
-export function rangesVersion(store, ranges, { playable = () => true, song = null } = {}) {
+// Final Cut sequence plays as sequence(asset) lays it out (a read of the library), its items cut to
+// the range; with no read it plays black and silent. A still or a file of unknown length given
+// whole has no length to lay: it is left out. A song under it is not laid in, as its in-point is a
+// film time. notes says what is left out.
+export function rangesVersion(store, ranges, { playable = () => true, song = null, sequence = () => null } = {}) {
   let at = ZERO;
   let size = null;
   let rate = null;
   const items = [];
+  const notes = [];
   ranges.forEach((x, i) => {
-    const r = typeof x === 'string' ? parseRef(x) : x;
+    const r = rangeOf(x);
     const asset = r && ASSET_ID.test(String(r.asset)) ? store.getAsset(r.asset) : null;
-    const from = r?.in === null || r?.in === undefined ? ZERO : seconds(r.in);
-    const to = r?.out === null || r?.out === undefined ? lengthOf(asset) ?? ZERO : seconds(r.out);
-    if (to.cmp(from) <= 0) return;
-    if (!size && asset?.width) size = [asset.width, asset.height];
-    if (!rate && asset?.rate) rate = seconds(asset.rate);
-    const span = blankItem({ id: String(i + 1), at, end: at.add(to.sub(from)) });
-    items.push(asset?.type === 'sequence' ? { ...span, kind: 'sequence', opaque: true, sequence: asset.id } : withFile(span, asset, from, { playable }));
+    const laid = asset?.type === 'sequence' ? sequence(asset.id) : null;
+    const from = r?.in ?? ZERO;
+    const to = r?.out ?? laid?.length ?? lengthOf(asset) ?? ZERO;
+    if (to.cmp(from) <= 0) {
+      const what = asset?.type === 'image' ? `the still ${asset.id}` : asset ? `${asset.id}` : 'an unknown file';
+      notes.push(`range ${i + 1}, ${what} with no in and out (left out: give it in and out to show it)`);
+      return;
+    }
+    const v = laid ?? (asset ? { size: asset.width ? [asset.width, asset.height] : null, rate: asset.rate ? seconds(asset.rate) : null } : {});
+    if (!size && v.size) size = v.size;
+    if (!rate && v.rate) rate = v.rate;
+    if (laid) items.push(...cutTo(laid, from, to, at, `${i + 1}/`));
+    else {
+      const span = blankItem({ id: String(i + 1), at, end: at.add(to.sub(from)) });
+      items.push(asset?.type === 'sequence' ? { ...span, kind: 'sequence', opaque: true, sequence: asset.id } : withFile(span, asset, from, { playable }));
+    }
     at = at.add(to.sub(from));
   });
-  const notes = song ? [`the song under it, ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`] : [];
+  if (song) notes.push(`the song under it, ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`);
   return { kind: 'ranges', rate, size, length: at, items, notes };
+}
+
+// The items of a version inside [from, to), moved to start at at, their ids prefixed. A fade keeps
+// the span of its whole item.
+function cutTo(version, from, to, at, prefix) {
+  const shift = at.sub(from);
+  const id = (x) => (typeof x === 'string' ? `${prefix}${x}` : x);
+  return version.items.filter((it) => it.at.cmp(to) < 0 && it.end.cmp(from) > 0).map((it) => {
+    const a = qmax(it.at, from);
+    return {
+      ...it, id: id(it.id), connected_to: id(it.connected_to), splitOf: id(it.splitOf), detachedFrom: id(it.detachedFrom),
+      at: a.add(shift), end: qmin(it.end, to).add(shift), src: it.src ? it.src.add(a.sub(it.at)) : it.src,
+      fadeSpan: it.fadeSpan ? { at: it.fadeSpan.at.add(shift), end: it.fadeSpan.end.add(shift) } : { at: it.at.add(shift), end: it.end.add(shift) },
+    };
+  });
 }
 
 // A sequence as one read (run) of a Final Cut library places it. Null when the run has no such sequence.
@@ -314,7 +352,7 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
       if (y.cmp(x) <= 0) continue;
       sounds.push({
         from: x, to: y, file: it.file, src: it.src.add(x.sub(it.at)), gain: it.gain,
-        fade: it.fades ? { start: it.at, end: it.end, in: it.fades.in, out: it.fades.out } : null,
+        fade: it.fades ? { start: it.fadeSpan?.at ?? it.at, end: it.fadeSpan?.end ?? it.end, in: it.fades.in, out: it.fades.out } : null,
       });
     }
   }

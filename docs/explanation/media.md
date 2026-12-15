@@ -70,7 +70,7 @@ are four recipes:
 
 - **range**: a range of an asset, of a Final Cut sequence as one read of the library places it, of
   an export, or of a version of a part (a branch's ranges in order, or a decision option's branch
-  or media in order);
+  or media in order, a range of a Final Cut sequence among them as the newest read places it);
 - **change**: before and after of a change (an observed step between two reads, or two ranges),
   joined by half a second of black;
 - **pair**: two ranges side by side, with the sound of one;

@@ -41,8 +41,8 @@ a design.
   records.
 - [The owner, agents and privacy](explanation/security.md): owner proof, lane tokens, data classes,
   holds and what is not covered.
-- [Story records and precedents](explanation/story-records.md): decisions, precedents, levels,
-  checks and roles.
+- [Story records and precedents](explanation/story-records.md): decisions, precedents, the story
+  as parts, levels, checks and roles.
 - [Media analysis](explanation/media.md): ingest, scheduling, moments, search, frame lookup and
   previews.
 - [Final Cut Pro](explanation/final-cut-pro.md): FCPXML export and the library connector.
