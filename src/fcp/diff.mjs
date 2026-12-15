@@ -20,6 +20,8 @@
 
 import crypto from 'node:crypto';
 import { Library, Names, isUnder, MOVIES } from './reader.mjs';
+import { readFcpxml } from '../fcpxml.mjs';
+import { ratSeconds } from '../time.mjs';
 
 export const CUT0 = 'cut0';
 const n = (x) => `${CUT0}.${x}`;
@@ -56,33 +58,55 @@ function displayHint(effect, param, frameHeight) {
 
 const frameHeightOf = (p) => (Array.isArray(p.frameSize) ? p.frameSize[1] : null);
 
+// Every item of a timeline, each before the items it holds: visit(it, { parent, rel, prev, list }),
+// with the item holding it (null in the primary storyline), how ('contained' in a storyline or
+// 'connected'), the item before it in its storyline (transitions left out; null when connected)
+// and the list it is in. A visit that returns false skips the items this one holds.
+export function walkItems(timeline, visit) {
+  const walk = (items, parent, rel) => {
+    let prev = null;
+    for (const it of items) {
+      const go = visit(it, { parent, rel, prev: rel === 'contained' ? prev : null, list: items });
+      if (rel === 'contained' && it.kind !== 'transition') prev = it;
+      if (go === false) continue;
+      if (it.items) walk(it.items, it, 'contained');
+      if (it.connected) walk(it.connected, it, 'connected');
+    }
+  };
+  walk(timeline ?? [], null, 'contained');
+}
+
 function flatten(project) {
   const nodes = new Map();
   const seqs = new Map(); // storyline id -> ordered ids of its contained items
-  const walk = (items, parent, rel) => {
-    const order = [];
-    for (const it of items) {
-      if (!it.id) continue;
-      nodes.set(it.id, { it, parent, rel });
-      if (rel === 'contained') order.push(it.id);
-      if (it.items) walk(it.items, it.id, 'contained');
-      if (it.connected) walk(it.connected, it.id, 'connected');
-    }
-    if (rel === 'contained') seqs.set(parent, order);
-  };
-  walk(project.timeline || [], 'spine', 'contained');
+  walkItems(project.timeline, (it, { parent, rel }) => {
+    if (!it.id) return false;
+    const pid = parent ? parent.id : 'spine';
+    nodes.set(it.id, { it, parent: pid, rel });
+    if (rel === 'contained') { if (!seqs.has(pid)) seqs.set(pid, []); seqs.get(pid).push(it.id); }
+    return true;
+  });
   return { nodes, seqs };
 }
 
+// The longest run of ids two orders of the same ids keep in order: the longest rising run of
+// each id's place in a, taken in b's order, the earliest in b of the longest. n log n time and
+// linear memory, however long the storyline.
 function lcs(a, b) {
-  const m = a.length; const k = b.length;
-  const dp = Array.from({ length: m + 1 }, () => new Uint32Array(k + 1));
-  for (let i = m - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const keep = new Set();
-  let i = 0; let j = 0;
-  while (i < m && j < k) {
-    if (a[i] === b[j]) { keep.add(a[i]); i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+  const at = new Map(a.map((id, i) => [id, i]));
+  const x = b.map((id) => at.get(id));
+  // from[i]: the longest rising run that starts at i, found from the end
+  const from = new Uint32Array(x.length);
+  const tops = []; // tops[k]: the highest place that starts a run of k + 1
+  for (let i = x.length - 1; i >= 0; i--) {
+    let lo = 0; let hi = tops.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (tops[mid] > x[i]) lo = mid + 1; else hi = mid; }
+    tops[lo] = x[i];
+    from[i] = lo + 1;
   }
+  const keep = new Set();
+  let need = tops.length; let last = -1;
+  for (let i = 0; i < x.length && need > 0; i++) if (from[i] === need && x[i] > last) { keep.add(b[i]); last = x[i]; need--; }
   return keep;
 }
 
@@ -155,12 +179,18 @@ function compareItem(steps, a, b, ctx) {
   if (!same(a.roles, b.roles)) steps.push({ ...base, step: 'role.changed', action: 'c2pa.edited.metadata', from: a.roles ?? null, to: b.roles ?? null });
   if (a.template !== b.template) steps.push({ ...base, step: 'template.changed', action: 'c2pa.edited', from: a.template ?? null, to: b.template ?? null });
   if (a._textDigest && b._textDigest && a._textDigest !== b._textDigest) steps.push({ ...base, step: 'title.textChanged', action: 'c2pa.edited', note: 'text not read; detected by a keyed digest that never leaves the process' });
+  // parts the model leaves out (FCPXML: multicam angles, audio channels, text styles, a compound
+  // clip's contents), compared by keyed digests
+  for (const part of new Set([...Object.keys(a._unread ?? {}), ...Object.keys(b._unread ?? {})])) {
+    if (a._unread?.[part] !== b._unread?.[part]) steps.push({ ...base, step: 'unread.changed', action: 'c2pa.edited', part, note: 'not read; detected by a keyed digest that never leaves the process' });
+  }
   if (a.spatialConformType !== b.spatialConformType) steps.push({ ...base, step: 'conform.changed', action: 'c2pa.edited', from: a.spatialConformType ?? null, to: b.spatialConformType ?? null });
   if (!same(a.rateConform, b.rateConform)) steps.push({ ...base, step: 'rateConform.changed', action: 'c2pa.changedSpeed', from: a.rateConform ?? null, to: b.rateConform ?? null });
   // volume
   if (!same(a.volume, b.volume)) {
-    const v = (x) => (!x ? 'default (0 dB)' : 'db' in x ? { db: x.db } : { keyframes: x.keyframes, times: x.times, gain: x.values });
-    steps.push({ ...base, step: 'volume.changed', action: 'c2pa.edited', from: v(a.volume), to: v(b.volume), unit: 'dB from linear gain (Final Cut display not verified)' });
+    // keyframe values: dB in FCPXML, the gain a library stores
+    const v = (x) => (!x ? 'default (0 dB)' : 'db' in x ? { db: x.db } : { keyframes: x.keyframes, times: x.times, [x.unit === 'dB' ? 'db' : 'gain']: x.values });
+    steps.push({ ...base, step: 'volume.changed', action: 'c2pa.edited', from: v(a.volume), to: v(b.volume), unit: b.volume?.unit === 'dB' ? 'dB' : 'dB from linear gain (Final Cut display not verified)' });
   }
   if (!same(a.audioFades ?? null, b.audioFades ?? null)) steps.push({ ...base, step: 'audio.fadeChanged', action: 'c2pa.edited', from: a.audioFades ?? null, to: b.audioFades ?? null, unit: 'seconds' });
   // a split edit made, changed or undone: how far the sound starts before and runs on after the picture
@@ -212,15 +242,37 @@ export function diffProjects(pa, pb, opts = {}) {
   const steps = [];
   const added = [...B.nodes.keys()].filter((id) => !A.nodes.has(id));
   const removed = [...A.nodes.keys()].filter((id) => !B.nodes.has(id));
-  // a removed and an added item of the same kind, lane and start under the same parent: a replacement
+  // a removed and an added item of the same kind, lane and start under the same parent: a
+  // replacement. The start is exact and in the parent's own source time, so one whose parent moved
+  // or was trimmed still counts. Under a new parent that replaces the old one, or under the gap
+  // Replace with Gap leaves of it, the start is from that parent's start. Parents come before what
+  // they hold, so a parent is paired first. Under any other parent the two are a removal and an
+  // addition, as Final Cut makes them.
   const replaced = new Map();
+  const exact = (r) => (typeof r === 'string' ? ratSeconds(r) : null);
+  // Replace with Gap attaches a clip's connected items to the gap it leaves (remove-clips-from-
+  // projects-verc5d34129): a new gap of the primary storyline on a removed item's start, of its length
+  const heir = new Map();
+  const gaps = added.filter((a) => B.nodes.get(a).parent === 'spine' && B.nodes.get(a).it.kind === 'gap');
+  for (const r of removed) {
+    const x = A.nodes.get(r).it;
+    if (A.nodes.get(r).parent !== 'spine' || x.kind === 'gap') continue;
+    const same = (p, q) => (exact(p) && exact(q) ? exact(p).eq(exact(q)) : false);
+    const g = gaps.find((a) => !heir.has(a) && same(B.nodes.get(a).it.startR, x.startR) && same(B.nodes.get(a).it.durationR, x.durationR));
+    if (g) heir.set(g, r);
+  }
+  const place = (x, nodes, own) => {
+    const p = nodes.get(x.parent)?.it;
+    const t = exact(x.it.startR ?? x.it.atR); const from = exact(p?.startR ?? p?.atR);
+    return `${own}|${x.it.kind}|${x.it.lane}|${t && from ? t.sub(from).add((own && exact(p.sourceStartR)) || 0) : x.it.start ?? x.it.at}`;
+  };
+  const addedAt = new Map();
+  for (const a of added) for (const own of [true, false]) { const k = place(B.nodes.get(a), B.nodes, own); if (!addedAt.has(k)) addedAt.set(k, []); addedAt.get(k).push(a); }
   for (const r of removed) {
     const x = A.nodes.get(r);
-    const hit = added.find((a) => {
-      const y = B.nodes.get(a);
-      return !replaced.has(a) && y.it.kind === x.it.kind && y.it.lane === x.it.lane && (y.it.start ?? y.it.at) === (x.it.start ?? x.it.at)
-        && (y.parent === x.parent || (A.nodes.has(y.parent) ? y.parent === x.parent : true));
-    });
+    const same = (addedAt.get(place(x, A.nodes, true)) ?? []).filter((a) => B.nodes.get(a).parent === x.parent);
+    const paired = (addedAt.get(place(x, A.nodes, false)) ?? []).filter((a) => (replaced.get(B.nodes.get(a).parent) ?? heir.get(B.nodes.get(a).parent)) === x.parent);
+    const hit = [...same, ...paired].find((a) => !replaced.has(a));
     if (hit) replaced.set(hit, r);
   }
   const replacedOld = new Set(replaced.values());
@@ -242,7 +294,8 @@ export function diffProjects(pa, pb, opts = {}) {
   for (const [sid, orderB] of B.seqs) {
     const orderA = A.seqs.get(sid);
     if (!orderA) continue;
-    const common = new Set(orderB.filter((id) => orderA.includes(id)));
+    const inA = new Set(orderA);
+    const common = new Set(orderB.filter((id) => inA.has(id)));
     const keep = lcs(orderA.filter((id) => common.has(id)), orderB.filter((id) => common.has(id)));
     for (const id of common) if (!keep.has(id)) moved.add(id);
   }
@@ -272,14 +325,16 @@ export function diffProjects(pa, pb, opts = {}) {
     } else if ((a.start ?? a.at) !== (b.start ?? b.at)) shifted++;
     compareItem(steps, a, b, { frameHeight });
   }
-  // markers, matched by id
+  // markers, matched by id; one that keeps its frame of its item's source has not moved, wherever a trim puts that frame
+  const sourceOf = (k) => (k.local ?? 0) + (k.owner?.sourceStart ?? 0);
+  const sameFrame = (x, m) => Math.abs(sourceOf(x) - sourceOf(m)) < 0.0005;
   const ma = new Map((pa.markers || []).filter((m) => m.id).map((m) => [m.id, m]));
   const mb = new Map((pb.markers || []).filter((m) => m.id).map((m) => [m.id, m]));
   for (const [id, m] of mb) {
     const x = ma.get(id);
     const base = { kind: m.kind, id, tc: m.tc, start: m.t, on: m.on };
     if (!x) { steps.push({ ...base, step: `${m.kind}.added`, action: 'c2pa.edited.metadata', textChars: m.nameChars ?? null }); continue; }
-    if (x.on !== m.on || x.local !== m.local) steps.push({ ...base, step: `${m.kind}.moved`, action: 'c2pa.edited.metadata', from: { tc: x.tc, on: x.on }, to: { tc: m.tc, on: m.on } });
+    if (x.on !== m.on || !sameFrame(x, m)) steps.push({ ...base, step: `${m.kind}.moved`, action: 'c2pa.edited.metadata', from: { tc: x.tc, on: x.on, local: x.local }, to: { tc: m.tc, on: m.on, local: m.local } });
     if (x.kind !== m.kind) steps.push({ ...base, step: 'marker.kindChanged', action: 'c2pa.edited.metadata', from: x.kind, to: m.kind });
     if ((x._digest && m._digest && x._digest !== m._digest) || x.nameChars !== m.nameChars) steps.push({ ...base, step: `${m.kind}.textChanged`, action: 'c2pa.edited.metadata', from: { textChars: x.nameChars ?? null }, to: { textChars: m.nameChars ?? null } });
     if (x.duration !== m.duration) steps.push({ ...base, step: `${m.kind}.resized`, action: 'c2pa.edited.metadata', from: x.duration, to: m.duration });
@@ -349,4 +404,212 @@ export function formatSteps(r) {
     }
   }
   return lines.join('\n');
+}
+
+// ---------- two FCPXML versions ----------
+//
+// FCPXML items have no ids, so the items of two versions are matched first, then diffProjects
+// compares them as it compares two library copies. Place comes first: an item pairs with one in
+// the same place (the same lane, held by or connected to items of the same media or template, up
+// to the primary storyline) before one anywhere else. Then a clip pairs with the clip of the same
+// media whose source range overlaps it most, and a title, generator or caption with one of the
+// same template, the same text first. Ties go to the nearer place in storyline order, never the
+// nearer time, which every ripple shifts. A gap pairs with one in the paired storyline after the
+// paired item; a storyline with the one holding most of its clips; a transition with the one
+// between the same two items; a marker on the same item with the same text first, then in order.
+// Anything unpaired was added or removed. A clip's candidates come from an index of its medium's
+// source ranges, and clips of one range in one place between the same neighbours count only for
+// the nearest few, so a long timeline matches in about linear time unless many of its clips
+// overlap in one stretch of one medium with ranges that differ.
+
+const KEEP = 8; // candidates kept for each item before the best are paired
+
+// The items of a version in storyline order, each with its place (sig), its rank among the items
+// of its kind in that place and its index in the whole timeline, both counted from each end, and
+// what its neighbours in its storyline are.
+function flatItems(p) {
+  const out = [];
+  const sigs = new Map();
+  const last = new Map(); // each storyline's latest item so far
+  walkItems(p.timeline, (it, { parent, rel, prev, list }) => {
+    const sig = `${parent ? `${sigs.get(parent)}/${parent.kind}:${parent.assetUIDs?.[0] ?? parent.template ?? ''}` : ''}@${it.lane ?? 0}`;
+    sigs.set(it, sig);
+    const x = { it, parent, prev, list, sig, idx: out.length, next: null };
+    if (rel === 'contained' && it.kind !== 'transition') { if (last.has(list)) last.get(list).next = it; last.set(list, x); }
+    out.push(x);
+  });
+  const ranks = new Map();
+  for (const x of out) { const k = `${x.sig}|${x.it.kind}`; x.rank = ranks.get(k) ?? 0; ranks.set(k, x.rank + 1); }
+  const what = (it) => (it ? `${it.kind}|${it.assetUIDs?.[0] ?? it.template ?? ''}|${it.sourceStartR ?? ''}|${it.durationR ?? ''}` : '');
+  for (const x of out) {
+    x.back = ranks.get(`${x.sig}|${x.it.kind}`) - 1 - x.rank;
+    x.idxBack = out.length - 1 - x.idx;
+    x.around = [what(x.prev), what(x.next)];
+  }
+  return out;
+}
+
+const better = (s, t) => { for (let i = 0; i < s.length; i++) if (s[i] !== t[i]) return s[i] > t[i]; return false; };
+
+// Pairs the items of each group: every item's best candidates, best first across all groups, then
+// for an item left over the best candidate left. group.each(a, fn) calls fn(b) for a's candidates;
+// group.few(a, fn), when a group has it, calls it for no fewer of the best of them than KEEP, in
+// the order each gives them. score(a, b) is an array compared in order, higher better, or null
+// when they cannot pair.
+function pairUp(groups, score, pair, free) {
+  const cands = [];
+  for (const g of groups) {
+    for (const a of g.as) {
+      const best = [];
+      const keep = (b) => {
+        const s = score(a, b);
+        if (!s) return;
+        let i = best.length;
+        while (i > 0 && better(s, best[i - 1].s)) i--;
+        if (i < KEEP) { best.splice(i, 0, { a, b, s }); if (best.length > KEEP) best.pop(); }
+      };
+      if (g.few) g.few(a, keep); else g.each(a, keep);
+      cands.push(...best);
+    }
+  }
+  cands.sort((x, y) => (better(x.s, y.s) ? -1 : better(y.s, x.s) ? 1 : 0));
+  for (const c of cands) if (free(c.a) && free(c.b)) pair(c.a, c.b);
+  for (const g of groups) {
+    for (const a of g.as) {
+      if (!free(a)) continue;
+      let best = null;
+      g.each(a, (b) => { const s = free(b) && score(a, b); if (s && (!best || better(s, best.s))) best = { b, s }; });
+      if (best) pair(a, best.b);
+    }
+  }
+}
+
+// Groups of A and B items by key; each(a, fn) visits all of a group's B items unless given.
+function groupsOf(A, B, keyOf) {
+  const m = new Map();
+  for (const [list, side] of [[A, 'as'], [B, 'bs']]) {
+    for (const x of list) {
+      const k = keyOf(x);
+      if (k === null) continue;
+      if (!m.has(k)) m.set(k, { as: [], bs: [], each(a, fn) { this.bs.forEach(fn); } });
+      m.get(k)[side].push(x);
+    }
+  }
+  return [...m.values()];
+}
+
+export function matchFcpxml(pa, pb) {
+  const A = flatItems(pa); const B = flatItems(pb);
+  const pairOf = new Map(); // A item -> B item, and B item -> A item
+  const pair = (a, b) => { pairOf.set(a.it, b.it); pairOf.set(b.it, a.it); };
+  const free = (x) => !pairOf.has(x.it);
+  const place = (a, b) => (a.sig === b.sig ? 1 : 0);
+  // Ties: the same neighbours, then the nearest rank, counted from both ends of the storyline (or
+  // of the timeline, in another place).
+  const around = (a, b) => (a.around[0] === b.around[0] ? 1 : 0) + (a.around[1] === b.around[1] ? 1 : 0);
+  const near = (a, b) => -(a.sig === b.sig ? Math.abs(a.rank - b.rank) + Math.abs(a.back - b.back) : Math.abs(a.idx - b.idx) + Math.abs(a.idxBack - b.idxBack));
+  // Media: the most source in common, from each medium's ranges sorted by their start.
+  const media = groupsOf(A, B, (x) => {
+    if (!x.it.assetUIDs?.length || x.it.sourceStartR === undefined || x.it.kind === 'generator') return null;
+    x.s0 = ratSeconds(x.it.sourceStartR).toNumber();
+    x.s1 = x.it.sourceEndR ? ratSeconds(x.it.sourceEndR).toNumber() : x.s0 + ratSeconds(x.it.durationR).toNumber();
+    return `${x.it.kind}|${x.it.assetUIDs[0]}`;
+  });
+  for (const g of media) {
+    g.bs.sort((x, y) => x.s0 - y.s0);
+    const longest = g.bs.reduce((m, b) => Math.max(m, b.s1 - b.s0), 0);
+    const from = (list, a) => { let lo = 0; let hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].s0 < a.s0 - longest) lo = mid + 1; else hi = mid; } return lo; };
+    g.each = (a, fn) => { for (let i = from(g.bs, a); i < g.bs.length && g.bs[i].s0 < a.s1; i++) fn(g.bs[i]); };
+    // B items of one range, in one place and between the same neighbours score alike against an
+    // item but for how near they are; nearness falls off each way from the nearest, so each such
+    // class gives only its KEEP nearest (the earlier first when two are as near).
+    const classes = new Map();
+    g.bs.forEach((b, i) => {
+      b.order = i;
+      const k = `${b.s0}|${b.s1}|${b.sig}|${b.around[0]}|${b.around[1]}`;
+      if (!classes.has(k)) classes.set(k, { s0: b.s0, sig: b.sig, bs: [] });
+      classes.get(k).bs.push(b);
+    });
+    const list = [...classes.values()].sort((x, y) => x.s0 - y.s0 || x.bs[0].order - y.bs[0].order);
+    g.few = (a, fn) => {
+      const picked = [];
+      for (let c = from(list, a); c < list.length && list[c].s0 < a.s1; c++) picked.push(...nearest(list[c], a));
+      picked.sort((x, y) => x.order - y.order).forEach(fn);
+    };
+  }
+  // near(a, b) for b of a class is -(|x - p| + |x - q|), x rising along the class: its rank in its
+  // place, or its index in another; p and q from a and the class.
+  const nearest = (c, a) => {
+    const same = c.sig === a.sig; const b0 = c.bs[0];
+    const x = (b) => (same ? b.rank : b.idx);
+    const p = same ? a.rank : a.idx;
+    const q = same ? b0.rank + b0.back - a.back : b0.idx + b0.idxBack - a.idxBack;
+    const f = (b) => Math.abs(x(b) - p) + Math.abs(x(b) - q);
+    let lo = 0; let hi = c.bs.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (x(c.bs[mid]) < Math.min(p, q)) lo = mid + 1; else hi = mid; }
+    const out = [];
+    let l = lo - 1; let r = lo;
+    while (out.length < KEEP && (l >= 0 || r < c.bs.length)) {
+      if (r < c.bs.length && (l < 0 || f(c.bs[r]) < f(c.bs[l]))) out.push(c.bs[r++]); else out.push(c.bs[l--]);
+    }
+    return out;
+  };
+  pairUp(media, (a, b) => {
+    const overlap = Math.round((Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0)) * 1e6);
+    return overlap > 0 ? [place(a, b), overlap, around(a, b), near(a, b)] : null;
+  }, pair, free);
+  // Titles, generators and captions: the same template, the same text first.
+  const titles = groupsOf(A, B, (x) => (['title', 'generator', 'caption'].includes(x.it.kind) ? `${x.it.kind}|${x.it.template ?? ''}` : null));
+  pairUp(titles, (a, b) => [place(a, b), a.it._textDigest && a.it._textDigest === b.it._textDigest ? 1 : 0, near(a, b)], pair, free);
+  // Storylines: the one holding most of the clips this one holds.
+  const stories = groupsOf(A, B, (x) => (x.it.kind === 'storyline' ? 'storyline' : null));
+  pairUp(stories, (a, b) => {
+    const shared = a.it.items.filter((i) => b.it.items.includes(pairOf.get(i))).length;
+    return shared ? [shared, place(a, b), near(a, b)] : null;
+  }, pair, free);
+  // Gaps: in the paired storyline, after the paired item.
+  const at = new Map(B.map((x, i) => [x.it, i]));
+  const where = (parent, prev) => `${parent ? at.get(parent) ?? 'none' : 'top'}|${prev ? at.get(prev) ?? 'none' : 'first'}`;
+  const gapsB = new Map(B.filter((x) => x.it.kind === 'gap').map((x) => [where(x.parent, x.prev), x]));
+  for (const a of A.filter((x) => x.it.kind === 'gap')) {
+    const b = gapsB.get(where(a.parent && pairOf.get(a.parent), a.prev && pairOf.get(a.prev)));
+    if (b && free(b) && (!a.parent || pairOf.has(a.parent)) && (!a.prev || pairOf.has(a.prev))) pair(a, b);
+  }
+  // Ids: shared for pairs, own for the rest.
+  let n = 0;
+  for (const a of A) { a.it.id = pairOf.has(a.it) ? `i${++n}` : `a${++n}`; if (pairOf.has(a.it)) pairOf.get(a.it).id = a.it.id; }
+  for (const b of B) if (!b.it.id) b.it.id = `b${++n}`;
+  // Transitions: named by the two items they join.
+  for (const x of [...A, ...B]) {
+    if (x.it.kind !== 'transition') continue;
+    const i = x.list.indexOf(x.it);
+    const next = x.list.slice(i + 1).find((y) => y.kind !== 'transition');
+    x.it.id = `t:${x.prev?.id ?? 'start'}>${next?.id ?? 'end'}`;
+  }
+  // Markers: on the same item, the same text first, then in order.
+  const byOwner = (p) => { const m = new Map(); for (const k of p.markers) { const l = m.get(k.owner.id) ?? []; l.push(k); m.set(k.owner.id, l); } return m; };
+  const ma = byOwner(pa); const mb = byOwner(pb);
+  for (const p of [pa, pb]) for (const k of p.markers) k.on = k.owner.id;
+  for (const [owner, la] of ma) {
+    const lb = [...(mb.get(owner) ?? [])];
+    const left = [];
+    for (const k of la) {
+      const j = lb.findIndex((x) => x._digest === k._digest);
+      if (j >= 0) { k.id = `k${++n}`; lb.splice(j, 1)[0].id = k.id; } else left.push(k);
+    }
+    left.forEach((k, j) => { k.id = `k${++n}`; if (lb[j]) lb[j].id = k.id; });
+  }
+  for (const p of [pa, pb]) for (const k of p.markers) k.id ??= `k${++n}`;
+  return { pa, pb };
+}
+
+// Two FCPXML files: the steps between them, with the two models whose items carry shared ids.
+// label(src): a cut0 asset id for a media file, or null (in-process only).
+export function diffFcpxml(oldText, newText, { label } = {}) {
+  const key = crypto.randomBytes(32);
+  const names = new Names(false);
+  const pa = readFcpxml(oldText, { key, names, label });
+  const pb = readFcpxml(newText, { key, names, label });
+  matchFcpxml(pa, pb);
+  return { diff: diffProjects(pa, pb), old: pa, new: pb };
 }

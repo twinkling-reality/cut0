@@ -30,6 +30,33 @@ test('same length, new in-point is a slip; a new id in the same place is a repla
   assert.equal(d.steps[0].replaces, 'a');
 });
 
+test('a new item in a removed one\'s place is a replacement: on the same frame of the same parent, or of the new parent that replaces its own or the gap Replace with Gap leaves of it', () => {
+  const kid = (id, start) => clip(id, start, 1, { lane: 1 });
+  const of = (a, b, id) => diffProjects(a, b).steps.filter((s) => s.id === id).map((s) => [s.step, s.replaces]);
+  // the parent starts 1 s later in its source and 2 s later in the timeline: the new clip is on the same frame of it
+  const a = project([clip('p', 0, 10, { connected: [kid('a', 4)] })]);
+  const b = project([clip('p', 2, 9, { sourceStart: 1, sourceStartR: '1s', connected: [kid('z', 5)] })]);
+  assert.deepEqual(of(a, b, 'z'), [['clip.replaced', 'a']]);
+  // the parent replaced by another clip in its place: the new clip on the same frame of that one replaces the old
+  const c = project([clip('p', 0, 10, { connected: [kid('a', 4)] })]);
+  const d = project([clip('q', 0, 10, { sourceStart: 3, sourceStartR: '3s', connected: [kid('z', 4)] })]);
+  assert.deepEqual(of(c, d, 'z'), [['clip.replaced', 'a']]);
+  // a new parent that replaces nothing, or a parent that went, does not pair: Final Cut deletes the
+  // old with its parent or by itself, and the new one is added
+  const e = project([clip('p', 0, 10, { connected: [kid('a', 0)] }), clip('q', 10, 10)]);
+  const f = project([clip('p', 0, 10), clip('q', 10, 10), clip('r', 20, 8, { connected: [kid('z', 20)] })]);
+  assert.deepEqual(of(e, f, 'z'), [['clip.added', undefined]]);
+  const g = project([clip('p', 0, 10, { connected: [kid('a', 4)] }), clip('q', 10, 10)]);
+  const h = project([clip('q', 0, 10, { connected: [kid('z', 4)] })]);
+  assert.deepEqual(of(g, h, 'z'), [['clip.added', undefined]]);
+  // Replace with Gap attaches a clip's connected items to the gap: the gap of its start and length is its heir
+  const gap = (id, start, duration, extra = {}) => ({ ...clip(id, start, duration, extra), kind: 'gap', sourceStart: undefined, sourceStartR: undefined });
+  assert.deepEqual(of(g, project([gap('v', 0, 10, { connected: [kid('z', 4)] }), clip('q', 10, 10)]), 'z'), [['clip.replaced', 'a']]);
+  // a gap of another length, or one somewhere else, is not one Replace with Gap leaves
+  assert.deepEqual(of(g, project([gap('v', 0, 8, { connected: [kid('z', 4)] }), clip('q', 8, 10)]), 'z'), [['clip.added', undefined]]);
+  assert.deepEqual(of(g, project([clip('q', 0, 10), gap('v', 10, 10, { connected: [kid('z', 14)] })]), 'z'), [['clip.added', undefined]]);
+});
+
 test('Position X shows inspector pixels from the stored frame size', () => {
   const fx = (x) => [{ effect: 'Transform', params: [{ param: 'Transform/Position/X', value: x }] }];
   const a = project([clip('a', 0, 1, { adjusted: fx(-22.3148) })], { frameSize: [1440, 1080] });
@@ -40,4 +67,75 @@ test('Position X shows inspector pixels from the stored frame size', () => {
   assert.deepEqual(s.display, { from: -241, to: 128.25 });
   const unknown = diffProjects({ ...a, frameSize: null }, { ...b, frameSize: null }).steps[0];
   assert.equal(unknown.display, undefined, 'no pixels when the frame height is unknown');
+});
+
+// ---------- two FCPXML versions: the same engine, after matching their items ----------
+
+test('two FCPXML versions: trims, a blade, a removal, a reorder and a new clip, by the library diff engine', async () => {
+  const { diffFcpxml } = await import('../src/fcp/diff.mjs');
+  const { grid, doc, clipOf } = await import('./fcpxml-fixtures.mjs');
+  const g = grid('25');
+  const before = doc(g, [clipOf(g, 1, { at: 0, frames: 100 }), clipOf(g, 2, { at: 100, frames: 50 }), clipOf(g, 3, { at: 150, frames: 50 }), clipOf(g, 4, { at: 200, frames: 50 })]);
+  const after = doc(g, [
+    clipOf(g, 1, { at: 0, frames: 40 }), clipOf(g, 1, { at: 40, from: 40, frames: 60 }), // clip 1 cut in two at frame 40
+    clipOf(g, 4, { at: 100, frames: 50 }), clipOf(g, 2, { at: 150, from: 10, frames: 40 }), // clip 4 moved before clip 2, whose start is trimmed
+    clipOf(g, 5, { at: 190, frames: 25 }), // clip 3 removed, clip 5 added
+  ]);
+  const { diff } = diffFcpxml(before, after);
+  const steps = diff.steps.map((s) => [s.step, s.tc, s.assets?.[0] ?? null]);
+  assert.deepEqual(steps.filter(([k]) => k !== 'item.moved').sort(), [
+    // clip 1 keeps its identity in the piece that holds most of its source
+    ['clip.added', '00:00:00:00', 'media-1'], ['clip.added', '00:00:07:15', 'media-5'], ['clip.removed', '00:00:06:00', null], ['clip.trimmed', '00:00:01:15', null], ['clip.trimmed', '00:00:06:00', null],
+  ].sort());
+  assert.equal(diff.steps.filter((s) => s.step === 'item.moved').length, 1, 'one of clips 2 and 4 moved');
+});
+
+test('FCPXML matching: new resource ids and orders, transitions by what they join, titles by template and text', async () => {
+  const { diffFcpxml } = await import('../src/fcp/diff.mjs');
+  const { grid, doc, clipOf, el } = await import('./fcpxml-fixtures.mjs');
+  const g = grid('29.97');
+  const title = (words, at) => el('title', { ref: 'e1', lane: 1, offset: g.f(at), duration: g.f(30) }, el('text', {}, el('text-style', {}, words)));
+  const before = doc(g, [
+    clipOf(g, 1, { at: 0, frames: 60, children: [title('Hello', 10)] }),
+    el('transition', { name: 'Cross Dissolve', offset: g.f(45), duration: g.f(30) }, el('filter-video', { ref: 'e2', name: 'Cross Dissolve' })),
+    clipOf(g, 2, { at: 60, frames: 60 }),
+  ], { effects: [['e1', 'Basic Title'], ['e2', 'Cross Dissolve', 'FxPlug:CrossDissolve']] });
+  // The same timeline with the media declared in another order, and the title's text changed.
+  const after = doc(g, [
+    clipOf(g, 1, { at: 0, frames: 60, children: [title('Hello there', 10)] }),
+    el('transition', { name: 'Cross Dissolve', offset: g.f(45), duration: g.f(30) }, el('filter-video', { ref: 'e2', name: 'Cross Dissolve' })),
+    clipOf(g, 2, { at: 60, frames: 60 }),
+  ].map((x) => x.replace(/ref="m1"/g, 'ref="TMP"').replace(/ref="m2"/g, 'ref="m1"').replace(/ref="TMP"/g, 'ref="m2"')), { effects: [['e1', 'Basic Title'], ['e2', 'Cross Dissolve', 'FxPlug:CrossDissolve']] })
+    .replace('shot-1.mov', 'TMP').replace('shot-2.mov', 'shot-1.mov').replace('TMP', 'shot-2.mov');
+  const { diff } = diffFcpxml(before, after);
+  assert.deepEqual(diff.steps.map((s) => s.step), ['title.textChanged'], 'nothing else changed');
+  assert.ok(!JSON.stringify(diff).includes('Hello') && !JSON.stringify(diff).includes('Volumes') && !JSON.stringify(diff).includes('Private'), 'no text, path or project name in the diff');
+  const longer = after.replace(`offset="${g.f(45)}" duration="${g.f(30)}"`, `offset="${g.f(40)}" duration="${g.f(40)}"`);
+  assert.deepEqual(diffFcpxml(before, longer).diff.steps.map((s) => s.step).sort(), ['title.textChanged', 'transition.changed']);
+});
+
+test('FCPXML matching: a gap in place of a clip, markers moved and added, and a clip that keeps none of its source', async () => {
+  const { diffFcpxml } = await import('../src/fcp/diff.mjs');
+  const { grid, doc, clipOf, el } = await import('./fcpxml-fixtures.mjs');
+  const g = grid('23.976');
+  const mark = (at, words) => el('marker', { start: g.f(at), duration: g.f(1), value: words });
+  const before = doc(g, [clipOf(g, 1, { at: 0, frames: 48, children: [mark(10, 'one'), mark(20, 'two')] }), clipOf(g, 2, { at: 48, frames: 48 }), clipOf(g, 3, { at: 96, from: 0, frames: 24 })]);
+  const after = doc(g, [clipOf(g, 1, { at: 0, frames: 48, children: [mark(12, 'one'), mark(20, 'two'), mark(30, 'three')] }), el('gap', { offset: g.f(48), duration: g.f(48) }), clipOf(g, 3, { at: 96, from: 500, frames: 24 })]);
+  const { diff } = diffFcpxml(before, after);
+  assert.deepEqual(diff.steps.map((s) => [s.step, s.tc]).sort(), [
+    // the clip that keeps none of its source is a new clip of the same media in its place: a replacement
+    ['clip.replaced', '00:00:04:00'], ['clip.slipped', '00:00:04:00'], ['clip.removed', '00:00:02:00'], ['gap.added', '00:00:02:00'], ['marker.added', '00:00:01:06'], ['marker.moved', '00:00:00:12'],
+  ].sort());
+});
+
+test('FCPXML matching: a marker that keeps its frame of the source has not moved when a trim moves that frame', async () => {
+  const { diffFcpxml } = await import('../src/fcp/diff.mjs');
+  const { grid, doc, clipOf, el } = await import('./fcpxml-fixtures.mjs');
+  const g = grid('25');
+  const mark = (at) => el('marker', { start: g.f(at), duration: g.f(1), value: 'm' });
+  const before = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, from: 100, frames: 80, children: [mark(130)] })]);
+  const trimmed = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, from: 105, frames: 75, children: [mark(130)] })]);
+  assert.deepEqual(diffFcpxml(before, trimmed).diff.steps.map((s) => s.step), ['clip.trimmed']);
+  const moved = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, from: 105, frames: 75, children: [mark(140)] })]);
+  assert.deepEqual(diffFcpxml(before, moved).diff.steps.map((s) => s.step).sort(), ['clip.trimmed', 'marker.moved']);
 });
