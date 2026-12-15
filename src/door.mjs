@@ -396,7 +396,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
           const nope = new Refusal({ field: `media[${i}].preview`, fix: `${m.preview} is not a preview of project ${p.project}: make one with the preview tool and give the id it returned.` }, 404);
           if (!previews) throw nope;
           let v;
-          try { v = previews.request({ id: m.preview, project: p.project }); } catch (e) { if (e instanceof Refusal) throw nope; throw e; }
+          try { v = previews.request({ id: m.preview, project: p.project }, { lane: ctx.lane, queue: false }); } catch (e) { if (e instanceof Refusal) throw nope; throw e; }
           const [w, h] = v.size.split('x').map(Number);
           pub.push({ n: i, label: m.label ?? null, preview: v.id, type: 'video', duration: v.duration_s, width: w, height: h, fps: v.fps });
           continue;
@@ -425,6 +425,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const { post, duplicate } = store.addPost(env(ctx), { ...p, media: pub }, files);
       if (duplicate) return { id: post.id, duplicate: true, url: `${origin}/#/p/${post.id}`, line: `Already posted as ${post.id}; returned that post.` };
       ingest.queuePostMedia(post);
+      for (const m of pub.filter((x) => x.preview)) {
+        try { previews.request({ id: m.preview }, { lane: ctx.lane }); } catch (e) { if (!(e instanceof Refusal)) throw e; notes.push(`preview ${m.preview} is made when the owner opens it`); }
+      }
       const proxies = files.filter((f) => f.proxy);
       if (proxies.length) notes.push(`making ${proxies.length === 1 ? 'a proxy' : `${proxies.length} proxies`} (${[...new Set(proxies.flatMap((f) => f.reasons))].join(', ')})`);
       if (p.supersedes) notes.push(`folds ${p.supersedes} under it`);
@@ -561,7 +564,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     preview(ctx, a = {}) {
       need(ctx, 'read');
       if (!previews) throw new Refusal({ field: 'tool', fix: 'previews are not set up on this daemon.' }, 404);
-      return previews.request(a);
+      return previews.request(a, { lane: ctx.lane });
     },
 
     relay(ctx, a = {}) {

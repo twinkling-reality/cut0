@@ -15,7 +15,7 @@ import { probeOf } from '../src/ingest.mjs';
 import { extractorActor, agentActor, DAEMON } from '../src/store.mjs';
 import { recordsOf, mediaAssetId, sequenceAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
 import { sequenceVersion, cutWindow, changeWindows } from '../src/preview-plan.mjs';
-import { createPreviews } from '../src/previews.mjs';
+import { createPreviews, LANE_RENDERS, RENDERS_ALL } from '../src/previews.mjs';
 import { MODERN } from '../src/mcp.mjs';
 import { seconds } from '../src/time.mjs';
 import { makeLibrary, IDS } from './fcp-library.mjs';
@@ -100,7 +100,8 @@ const fileOfPreview = (id) => {
   assert.equal(st.status, 'ready', JSON.stringify(st.status));
   return st.file;
 };
-const agentPreview = (args) => tool(d, agent, 'preview', args);
+// One lane holds a few previews waiting to be made (LANE_RENDERS): each asks once those before it are made.
+const agentPreview = async (args) => { await d.previews.idle(); return tool(d, agent, 'preview', args); };
 const ownerUrl = async (id) => (await request(`http://127.0.0.1:${d.port}/api/board/preview/${id}`, { headers: board(d) })).json.url;
 const media = (p, extra = {}) => request(`http://127.0.0.1:${d.port}${p}`, { headers: { ...forged(d), ...extra } });
 
@@ -708,6 +709,48 @@ test('a refusal echoes only the start of what an agent sent: a long branch, deci
     assert.ok(r.status >= 400 && r.status < 500, r.text.slice(0, 200));
     assert.ok(r.text.length < 1000, `${JSON.stringify(a).slice(0, 60)}: ${r.text.length} characters`);
   }
+});
+
+test('a lane has at most a few previews waiting to be made; one more is 429 until one is made, and other lanes and the owner still ask', async () => {
+  const held = createPreviews({ store: d.store, dataDir: tmpDir('previews-lane'), secret: () => 'x', roots: () => [path.join(dir, 'footage'), d.ingest.dirs.proxies], loadLimit: -1, pollMs: 5 });
+  const ask = (k, opts) => { try { return held.request({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: k, out: k + 0.5 } }, opts).status; } catch (e) { return `${e.status} ${e.problems[0].fix}`; } };
+  const flood = [0, 0.5, 1, 1.5].map((k) => ask(k, { lane: 'flood' }));
+  assert.deepEqual(flood.slice(0, 1 + LANE_RENDERS), Array(1 + LANE_RENDERS).fill('pending'), 'one rendering and the most waiting');
+  assert.match(flood[1 + LANE_RENDERS], /^429 lane flood has \d previews waiting to be made/);
+  assert.equal(ask(0.5, { lane: 'flood' }), 'pending', 'one already waiting is no more');
+  assert.equal(ask(2, { lane: 'other' }), 'pending');
+  assert.equal(ask(2.5, { owner: true }), 'pending');
+  // The agents' in all: at most RENDERS_ALL waiting, whichever lanes ask. The owner's are apart, as many.
+  const short = (i, opts) => { try { return held.request({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: i / 8, out: i / 8 + 0.25 } }, opts).status; } catch (e) { return `${e.status} ${e.problems[0].fix}`; } };
+  const lanes = Array.from({ length: RENDERS_ALL - 3 }, (_, i) => short(i, { lane: `l${i}` }));
+  assert.deepEqual(lanes, Array(RENDERS_ALL - 3).fill('pending'));
+  assert.match(short(10, { lane: 'late' }), new RegExp(`^429 agents have ${RENDERS_ALL} previews waiting to be made, the most in all`));
+  const owner = Array.from({ length: RENDERS_ALL }, (_, i) => short(11 + i, { owner: true }));
+  assert.deepEqual(owner.slice(0, -1), Array(RENDERS_ALL - 1).fill('pending'), 'the agents\' line does not hold the owner back');
+  assert.match(owner.at(-1), new RegExp(`^429 the owner has ${RENDERS_ALL} previews waiting`));
+  await held.stop();
+  // The door says which lane asks.
+  const asked = [];
+  const request = d.previews.request;
+  const posts = () => d.store.db.prepare('SELECT count(*) AS n FROM posts').get().n;
+  d.previews.request = (a, opts) => { asked.push({ ...opts, posts: posts() }); return request(a, opts); };
+  try {
+    const r = await agentPreview({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: 0, out: 1 } });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(asked.splice(0), [{ lane: 'asker', posts: posts() }]);
+    // A post asks for its previews as its lane, and has one made only once the post is kept.
+    const poster = await mint(d, 'poster', ['read', 'post']);
+    const v = (await tool(d, poster, 'preview', { project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: 0.5, out: 1.5 } })).json;
+    asked.splice(0);
+    const before = posts();
+    const made = { how: 'render', basis: 'judged', rough: true, silent: false, unseen: v.not_shown.join('; ') };
+    const refused = await tool(d, poster, 'board_post', { project: 'film', kind: 'comparison', title: 'refused', made, media: [{ preview: v.id, label: 'A' }, { path: path.join(dir, 'nowhere.mov'), label: 'B' }] });
+    assert.equal(refused.status, 422, refused.text);
+    assert.deepEqual(asked.splice(0), [{ lane: 'poster', queue: false, posts: before }], 'only looked at');
+    const kept = await tool(d, poster, 'board_post', { project: 'film', kind: 'preview', title: 'kept', made, media: [{ preview: v.id, label: 'A' }] });
+    assert.equal(kept.status, 201, kept.text);
+    assert.deepEqual(asked.splice(0), [{ lane: 'poster', queue: false, posts: before }, { lane: 'poster', posts: before + 1 }]);
+  } finally { d.previews.request = request; }
 });
 
 test('each file stays under the size cap, and past the cache cap the least recently watched go first', async () => {

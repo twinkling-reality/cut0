@@ -41,6 +41,10 @@ const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs
 const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0]);
 const fpsText = (rate) => round6(rate.toNumber()).toFixed(3).replace(/\.?0+$/, '');
 export const PREVIEW_ID = /^v[0-9a-f]{16}$/;
+// Previews waiting to be made: at most LANE_RENDERS of one lane and RENDERS_ALL of the agents in
+// all, and apart from those RENDERS_ALL of the owner's. One more is refused (429) until one is made.
+export const LANE_RENDERS = 2;
+export const RENDERS_ALL = 6;
 const MIB = 1024 * 1024;
 // Every preview that shows the same is one file, so the file names none of them.
 const COMMENT = 'cut0 preview: a small copy for the owner\'s board, which lists what it does not show';
@@ -444,9 +448,15 @@ export function createPreviews({
   // ---------- the render queue: one at a time, niced, at utility QoS, waiting while the Mac is busy ----------
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
-  function enqueue(plan, rec) {
+  function enqueue(plan, rec, lane) {
     if (running?.key === plan.key || queue.some((q) => q.plan.key === plan.key)) return;
-    queue.push({ plan, rec });
+    const again = 'ask again once one of them is ready (preview {"id": "<id>"} says).';
+    const mine = queue.filter((q) => q.lane === lane).length;
+    if (!lane && mine >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `the owner has ${mine} previews waiting to be made, the most: ${again}` }, 429);
+    if (lane && mine >= LANE_RENDERS) throw new Refusal({ field: 'preview', fix: `lane ${lane} has ${mine} previews waiting to be made, the most for one lane: ${again}` }, 429);
+    const agents = queue.filter((q) => q.lane).length;
+    if (lane && agents >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `agents have ${agents} previews waiting to be made, the most in all: ${again}` }, 429);
+    queue.push({ plan, rec, lane });
     pump();
   }
   function settle() { if (!running && !queue.length) for (const w of waiters.splice(0)) w(); }
@@ -546,8 +556,9 @@ export function createPreviews({
     try { fs.utimesSync(file, now / 1000, now / 1000); } catch { /* evicted meanwhile */ }
   }
 
-  // Where a preview is now. queue: false only reads (a listing); otherwise a missing file is queued.
-  function statusOf(rec, { queue: q = true } = {}) {
+  // Where a preview is now. queue: false only reads (a listing); otherwise a missing file is queued,
+  // for the lane that asks (null: the owner).
+  function statusOf(rec, { queue: q = true, lane = null } = {}) {
     const plan = planOf(rec);
     if (rec.key !== plan.key) {
       // A new plan (a hold changed, a file became playable): the file made for the old one goes.
@@ -560,7 +571,7 @@ export function createPreviews({
     const failed = failures.get(plan.key);
     if (failed && Date.now() - failed.at < retryMs) return { rec, plan, status: 'failed', error: failed.line };
     if (!q) return { rec, plan, status: 'not made', line: 'made when the owner opens it' };
-    enqueue(plan, rec);
+    enqueue(plan, rec, lane);
     return { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) };
   }
 
@@ -614,12 +625,14 @@ export function createPreviews({
     return { id, status: st.status, ...(owner && st.status === 'ready' ? { url: signedUrl(id) } : {}) };
   }
 
-  function request(a = {}, { owner = false } = {}) {
+  // lane: the agent's lane that asks (its previews waiting are bounded); owner: the owner's board;
+  // queue: false only looks (a preview not made stays so).
+  function request(a = {}, { owner = false, lane = null, queue: q = true } = {}) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'arguments', fix: 'preview takes an object.' });
     if (a.id !== undefined) {
       const rec = PREVIEW_ID.test(String(a.id)) ? load(a.id) : null;
       if (!rec || (a.project !== undefined && rec.spec.project !== a.project)) throw new Refusal({ field: 'id', fix: `no preview ${said(a.id)}${a.project ? ` in project ${said(a.project, 64)}` : ''}.` }, 404);
-      return view(statusOf(rec), { owner });
+      return view(statusOf(rec, { lane, queue: q }), { owner });
     }
     const spec = specOf(a);
     const id = idOf(spec);
@@ -630,7 +643,7 @@ export function createPreviews({
     } else {
       try { const now = Date.now() / 1000; fs.utimesSync(recFile(id), now, now); } catch { /* evicted meanwhile */ }
     }
-    return view(statusOf(rec), { owner });
+    return view(statusOf(rec, { lane }), { owner });
   }
 
   // GET /media/preview/<id>: the owner session or a signed URL that has not expired.
@@ -648,6 +661,7 @@ export function createPreviews({
     if (!rec) return sendJson(res, 404, { error: 'no such preview' });
     let st;
     try { st = statusOf(rec); } catch (e) {
+      if (e instanceof Refusal && e.status === 429) return sendJson(res, 503, { status: 'waiting', line: 'Other previews are being made first; try again in a few seconds.' }, { 'retry-after': '5' });
       if (e instanceof Refusal) return sendJson(res, e.status === 410 ? 410 : 404, { error: 'gone', line: e.problems.map((p) => p.fix).join(' ') });
       throw e;
     }

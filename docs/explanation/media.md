@@ -107,7 +107,10 @@ cuts), speed changes, compound clips, missing files and held media (black and si
 added later is never served from an older file).
 
 Agents call `preview` and get the id, the parts and those lines, never the clip. A `board_post` can
-carry it as media by its id. Files are cached by what they show, each kept under a size cap
-(32 MiB), and past the cache cap (1 GiB) the least recently watched are evicted. Previews that show
-the same share one file, so a file names no preview and no label. No metadata of the sources, such
-as camera or place, is copied into a preview.
+carry it as media by its id; a preview not made yet is made once the post is kept, as the posting
+lane's. Previews are made one at a time; at most 2 of one lane and 6 of the agents in all wait to be
+made, and one more is refused with 429 until one of them is made. The owner's own, up to 6, wait
+apart from those; past them the board is told to try again in a few seconds. Files are cached by
+what they show, each kept under a size cap (32 MiB), and past the cache cap (1 GiB) the least
+recently watched are evicted. Previews that show the same share one file, so a file names no
+preview and no label. No metadata of the sources, such as camera or place, is copied into a preview.
