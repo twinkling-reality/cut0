@@ -34,6 +34,10 @@
 //            viewer Vision finds in it, and for a big screenshot a grid of 16:9 windows; then checks
 //            the closest clips by decoding their frames around the best times. One line with the
 //            answer, the checked clips and the closest ones by their prints.
+//        cut0-extract music <audio file>
+//            The shape of a song (Accelerate): tempo and its changes, beats, downbeats and meter,
+//            sections, stops and silences, lifts and drops, each with a confidence. Any sample
+//            rate and channel count (averaged to mono). One line {"done": true, ...}.
 //
 // Every run ends with one line {"done": true, ...}. Progress lines are {"progress": 0 to 1}.
 //
@@ -54,13 +58,13 @@ import UniformTypeIdentifiers
 import Vision
 import simd
 
-let TOOL_VERSION = "4"
+let TOOL_VERSION = "5"
 let SOUND_FLOOR = 0.3       // a sound class is reported from this confidence up
 let LABEL_FLOOR: Float = 0.3
 
 func emit(_ obj: [String: Any]) {
     guard JSONSerialization.isValidJSONObject(obj),
-          let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return }
+          let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { fail("an output line is not valid JSON") }
     FileHandle.standardOutput.write(d)
     FileHandle.standardOutput.write(Data([0x0A]))
 }
@@ -885,11 +889,726 @@ func lookupCommand() async {
     emit(out)
 }
 
+// ---------- music: the shape of a song ----------
+//
+// The channels averaged, non-finite samples taken as silence, samples past full scale clipped, a
+// DC offset removed (a high-pass at 10 Hz). Frames every 5.8 ms (128 samples at 22050 Hz, scaled to the file's rate), with a Hann
+// window of the power of two nearest 46 ms (1024 samples at 22050 Hz, 2048 at 44.1 and 48 kHz):
+// power in 40 Mel bands from 30 Hz to 11025 Hz (the same bands at every rate), the mean square of
+// the samples, and the power under 150 Hz. From them:
+//   onset strength  spectral flux of log(1 + 10^6 p), p the Mel power over the file's peak (a soft
+//                   60 dB floor), half-wave rectified, summed over bands, smoothed (Gaussian, 10 ms).
+//   tempo           the flux's autocorrelation in 8 s windows every second, normalised by lag 0 and
+//                   by the window's own overlap, weighted by a log-normal prior at 120 BPM (one
+//                   octave), with half of its double or a third of its triple added in (after Ellis
+//                   2007's TPS2 and TPS3); a Viterbi path through the lags (40 to 300 BPM) at a cost
+//                   per octave of change, then again with a second prior, half an octave wide, at
+//                   the tempo that path holds longest, taken where the two differ for 12 windows or
+//                   fewer, or where it is half the first's tempo and every other beat of the first
+//                   has under half the flux under 2 kHz of the one before (the first counted the
+//                   hats between the beats); elsewhere the first. Confidence: the least of the
+//                   autocorrelation one, two, three and four periods on (a beat keeps time), along
+//                   the path, weighted by the flux's energy; under 0.3 there is no steady beat
+//                   (white noise gives 0.02, speech-like syllables 0.1, the band under noise as loud
+//                   as itself 0.64).
+//   beats           Ellis 2007's dynamic programming over the flux with the period of the tempo
+//                   path at each frame, and librosa's local score, first and last beat and trim;
+//                   each beat then moved back to where its sound starts: the steepest rise of the
+//                   flux within half a window before the peak the tracker picked.
+//   tempo curve     from the beats: a new tempo where three beat intervals running agree with each
+//                   other and differ from the tempo before by more than 4 percent, its tempo the
+//                   mean interval of its beats.
+//   downbeats       after Goto 2001, and Davies and Plumbley 2006: the beat of the bar where the
+//                   sound held under 2 kHz changes (a chord, the bass), or where nothing is held,
+//                   the accented beat; a Viterbi path through each beat's place in a bar of 3 or 4,
+//                   so the bar can move (a bar of two beats, an edit). The song's meter the one that
+//                   path holds longest; a stretch in the other keeps it from 8 of the song's bars
+//                   when its downbeats score one standard deviation of the cue more in it. Each
+//                   stretch of one bar is as sure as its place leads the runner-up (the chance of a
+//                   lead, a Bayes factor at even odds, times how much likelier the lead is its
+//                   own), and gives its downbeats only from 0.1.
+//   sections        Foote 2000 novelty: a Gaussian checkerboard kernel (6 s each side) along the
+//                   cosine self-similarity of 0.25 s blocks of z-scored log Mel, inside the music;
+//                   peaks snapped to a downbeat or a beat, or at a stop to where the music stops.
+//   stops           the level (50 ms blocks) 25 dB under the loudest 400 ms of the 4 s before, for
+//                   at least 0.5 s and 1.5 beats, with music after; a silence when it is mostly under
+//                   -60 dBFS.
+//   lifts, drops    the level of the 4 s after a point 6 dB or more over the 4 s before; a drop when
+//                   the bass rises 10 dB or more from 10 dB under its usual level, having been there
+//                   earlier in the song (the bassline comes back).
+// With no steady beat, or under 4 s, there are no beats, sections or marks.
+
+let M_RATE = 22050.0, M_N = 1024.0, M_HOP = 128.0
+let M_BANDS = 40
+let M_LOW_HZ = 30.0, M_TOP_HZ = 11025.0, M_BASS_HZ = 150.0, M_DOWNBEAT_HZ = 2000.0
+let M_GAIN: Float = 1e6
+let M_SMOOTH_S = 0.010
+let M_MIN_BPM = 40.0, M_MAX_BPM = 300.0, M_PRIOR_S = 0.5, M_PRIOR_OCTAVES = 1.0, M_SONG_OCTAVES = 0.5
+let M_WINDOW_S = 8.0, M_WINDOW_HOP_S = 1.0, M_SWITCH = 1.0, M_EXCURSION = 12, M_OFFBEAT = 0.5
+let M_ALPHA = 400.0
+let M_CONFIDENCE = 0.3
+let M_MIN_BEATS = 4, M_TEMPO_HOLD = 3
+let M_SHORT_S = 4.0
+let M_SILENT_DB = -60.0
+let M_HELD_LEVEL = 1.0, M_BAR_JUMP = 4.0, M_METER_BARS = 8, M_METER_GAIN = 1.0, M_DOWNBEAT_FLOOR = 0.1
+let M_BLOCK_S = 0.05, M_LOOK_S = 4.0
+let M_STOP_DB = 25.0, M_STOP_S = 0.5, M_STOP_BEATS = 1.5
+let M_LIFT_DB = 6.0, M_LIFT_GAP_S = 8.0, M_DROP_DB = 10.0
+let M_SECTION_BLOCK_S = 0.25, M_SECTION_HALF_S = 6.0, M_SECTION_EDGE_S = 4.0, M_SECTION_GAP_S = 4.0, M_SECTION_FLOOR = 0.1
+
+struct SongFrames {
+    var rate = 0.0, channels = 0, samples = 0, n = 0, hop = 0
+    var mel: [Float] = []      // frames x M_BANDS, power
+    var ms: [Float] = []       // mean square of the samples around each frame's centre
+    var bass: [Float] = []     // power under M_BASS_HZ
+    var centres: [Double] = [] // the Mel bands' centre frequencies
+    var count: Int { ms.count }
+    var fps: Double { rate / Double(hop) }
+}
+
+func db(_ x: Double) -> Double { x > 1e-12 ? 10 * log10(x) : -120 }
+func round1(_ x: Double) -> Double { x.isFinite ? (x * 10).rounded() / 10 : 0 }
+
+// Triangular Mel filters (HTK scale), M_BANDS x (n/2 + 1), and their centres.
+func melBank(n: Int, rate: Double) -> ([Float], [Double]) {
+    let mel = { (f: Double) in 2595 * log10(1 + f / 700) }
+    let hz = { (m: Double) in 700 * (pow(10, m / 2595) - 1) }
+    let top = min(M_TOP_HZ, rate / 2)
+    let pts = (0...(M_BANDS + 1)).map { hz(mel(M_LOW_HZ) + Double($0) * (mel(top) - mel(M_LOW_HZ)) / Double(M_BANDS + 1)) }
+    let bins = n / 2 + 1
+    var w = [Float](repeating: 0, count: M_BANDS * bins)
+    for b in 0..<M_BANDS {
+        let (l, c, r) = (pts[b], pts[b + 1], pts[b + 2])
+        for k in 0..<bins {
+            let f = Double(k) * rate / Double(n)
+            if f > l && f <= c { w[b * bins + k] = Float((f - l) / (c - l)) } else if f > c && f < r { w[b * bins + k] = Float((r - f) / (r - c)) }
+        }
+    }
+    return (w, Array(pts[1...M_BANDS]))
+}
+
+// Read a sound file in chunks, average its channels, and measure every frame.
+func songFrames(_ path: String) -> SongFrames {
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { fail("not a sound file this Mac can read") }
+    let fmt = file.processingFormat
+    var s = SongFrames()
+    s.rate = fmt.sampleRate
+    s.channels = Int(fmt.channelCount)
+    s.samples = Int(file.length)
+    s.hop = max(1, Int((s.rate * M_HOP / M_RATE).rounded()))
+    // The window: the power of two nearest M_N at M_RATE, so about 46 ms at every rate.
+    let want = s.rate * M_N / M_RATE
+    var log2n = 1
+    while Double(1 << (log2n + 1)) <= want { log2n += 1 }
+    if want - Double(1 << log2n) > Double(1 << (log2n + 1)) - want { log2n += 1 }
+    s.n = 1 << log2n
+    let (n, hop, half, bins) = (s.n, s.hop, s.n / 2, s.n / 2 + 1)
+    let (bank, centres) = melBank(n: n, rate: s.rate)
+    s.centres = centres
+    let bassTop = max(1, min(bins - 1, Int(M_BASS_HZ * Double(n) / s.rate)))
+    guard let setup = vDSP_create_fftsetup(vDSP_Length(log2n), FFTRadix(kFFTRadix2)) else { fail("the FFT cannot be set up") }
+    defer { vDSP_destroy_fftsetup(setup) }
+    var window = [Float](repeating: 0, count: n)
+    vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_DENORM))
+    let total = s.samples > 0 ? s.samples / hop + 1 : 0
+    s.mel.reserveCapacity(total * M_BANDS)
+    var buf = [Float](repeating: 0, count: half) // frames are centred: the first starts half a window early
+    var start = -half                               // the file sample buf[0] holds
+    var next = 0
+    var frame = [Float](repeating: 0, count: n)
+    var re = [Float](repeating: 0, count: n / 2), im = [Float](repeating: 0, count: n / 2)
+    var power = [Float](repeating: 0, count: bins)
+    var bands = [Float](repeating: 0, count: M_BANDS)
+    func measure() {
+        let off = next * hop - half - start
+        buf.withUnsafeBufferPointer { b in vDSP_vmul(b.baseAddress! + off, 1, window, 1, &frame, 1, vDSP_Length(n)) }
+        re.withUnsafeMutableBufferPointer { rp in
+            im.withUnsafeMutableBufferPointer { ip in
+                var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                frame.withUnsafeBytes { raw in vDSP_ctoz(raw.bindMemory(to: DSPComplex.self).baseAddress!, 2, &split, 1, vDSP_Length(n / 2)) }
+                vDSP_fft_zrip(setup, &split, 1, vDSP_Length(log2n), FFTDirection(FFT_FORWARD))
+                vDSP_zvmags(&split, 1, &power, 1, vDSP_Length(n / 2))
+            }
+        }
+        power[n / 2] = im[0] * im[0]
+        power[0] = re[0] * re[0]
+        vDSP_mmul(bank, 1, power, 1, &bands, 1, vDSP_Length(M_BANDS), 1, vDSP_Length(bins))
+        s.mel.append(contentsOf: bands)
+        var lo = 0.0 as Float
+        let a = next * hop - hop / 2 - start
+        buf.withUnsafeBufferPointer { b in vDSP_measqv(b.baseAddress! + a, 1, &lo, vDSP_Length(hop)) }
+        s.ms.append(lo)
+        var low = 0.0 as Float
+        power.withUnsafeBufferPointer { p in vDSP_sve(p.baseAddress! + 1, 1, &low, vDSP_Length(bassTop)) }
+        s.bass.append(low)
+        next += 1
+    }
+    let chunk: AVAudioFrameCount = 1 << 16
+    guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { fail("the sound cannot be read") }
+    var read = 0
+    var chunks = 0
+    // A DC blocker (a one-pole high-pass at 10 Hz), so an offset in the recording is not heard as sound;
+    // a sample past full scale is clipped to it first (a stray 3e38 would overflow the filter).
+    let pole = Float(exp(-2 * Double.pi * 10 / s.rate))
+    var lastIn: Float? = nil, lastOut: Float = 0
+    while read < s.samples {
+        do { try file.read(into: pcm, frameCount: AVAudioFrameCount(min(Int(chunk), s.samples - read))) } catch { fail("the sound cannot be read: \(error.localizedDescription)") }
+        let got = Int(pcm.frameLength)
+        if got == 0 { break }
+        var mono = [Float](repeating: 0, count: got)
+        for c in 0..<s.channels { vDSP_vadd(mono, 1, pcm.floatChannelData![c], 1, &mono, 1, vDSP_Length(got)) }
+        if s.channels > 1 { var k = 1 / Float(s.channels); vDSP_vsmul(mono, 1, &k, &mono, 1, vDSP_Length(got)) }
+        for k in 0..<got {
+            let x = mono[k].isFinite ? max(-1, min(1, mono[k])) : 0
+            lastOut = x - (lastIn ?? x) + pole * lastOut
+            lastIn = x
+            mono[k] = lastOut
+        }
+        buf.append(contentsOf: mono)
+        read += got
+        while next < total && next * hop + half <= start + buf.count { measure() }
+        let used = next * hop - half - start
+        if used > 0 { buf.removeFirst(used); start += used }
+        chunks += 1
+        if chunks % 16 == 0 { emit(["progress": round3(0.9 * Double(read) / Double(s.samples))]) }
+    }
+    // A file can hold fewer samples than its header says: only what was read is measured.
+    s.samples = read
+    let measured = read > 0 ? read / hop + 1 : 0
+    buf.append(contentsOf: [Float](repeating: 0, count: n + hop))
+    while next < measured { measure() }
+    return s
+}
+
+func gaussianSmooth(_ x: [Float], sigma: Double) -> [Float] {
+    if sigma < 0.5 || x.isEmpty { return x }
+    let r = Int((3 * sigma).rounded(.up))
+    let k = (-r...r).map { Float(exp(-0.5 * pow(Double($0) / sigma, 2))) }
+    let sum = k.reduce(0, +)
+    var out = [Float](repeating: 0, count: x.count)
+    for i in 0..<x.count {
+        var v: Float = 0
+        for j in -r...r where i + j >= 0 && i + j < x.count { v += k[j + r] * x[i + j] }
+        out[i] = v / sum
+    }
+    return out
+}
+
+func median(_ xs: [Double]) -> Double? {
+    if xs.isEmpty { return nil }
+    let s = xs.sorted()
+    return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+}
+
+// The tempo: a period in frames for each window of M_WINDOW_S every M_WINDOW_HOP_S, the
+// autocorrelation along that path, and the flux energy of each window. `low` is the flux under
+// M_DOWNBEAT_HZ.
+struct TempoPath { var lags: [Double]; var rho: [Double]; var energy: [Double]; var hopFrames: Int }
+
+func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
+    let F = env.count
+    // Ellis's high-pass (about 0.4 Hz), so the autocorrelation has no constant part.
+    let a = Float(1 - 2 * Double.pi * 0.4 / fps)
+    var hp = [Float](repeating: 0, count: F)
+    for i in 1..<max(1, F) { hp[i] = env[i] - env[i - 1] + a * hp[i - 1] }
+    let nw = max(8, Int(M_WINDOW_S * fps) / 2 * 2)
+    let hw = max(1, Int(M_WINDOW_HOP_S * fps))
+    let minLag = max(1, Int((fps * 60 / M_MAX_BPM).rounded(.down)))
+    let maxLag = Int((fps * 60 / M_MIN_BPM).rounded(.up))
+    let rhoMax = min(4 * maxLag + 1, nw - 1)
+    var w = [Float](repeating: 0, count: nw)
+    vDSP_hann_window(&w, vDSP_Length(nw), Int32(vDSP_HANN_DENORM))
+    var wr = [Float](repeating: 0, count: rhoMax + 1)
+    for l in 0...rhoMax { vDSP_dotpr(w, 1, Array(w[l...]), 1, &wr[l], vDSP_Length(nw - l)) }
+    let J = max(1, (F + hw - 1) / hw)
+    let S = maxLag - minLag + 1
+    var rhos = [[Double]](), energy = [Double]()
+    var seg = [Float](repeating: 0, count: nw)
+    for j in 0..<J {
+        let c = j * hw
+        for i in 0..<nw { let k = c - nw / 2 + i; seg[i] = k >= 0 && k < F ? hp[k] * w[i] : 0 }
+        var r = [Double](repeating: 0, count: rhoMax + 1)
+        seg.withUnsafeBufferPointer { p in
+            for l in 0...rhoMax { var v: Float = 0; vDSP_dotpr(p.baseAddress!, 1, p.baseAddress! + l, 1, &v, vDSP_Length(nw - l)); r[l] = Double(v) }
+        }
+        let e0 = r[0] / Double(wr[0])
+        rhos.append((0...rhoMax).map { l in e0 > 1e-12 && wr[l] > 0 ? (r[l] / Double(wr[l])) / e0 : 0 })
+        energy.append(r[0])
+    }
+    // A log-normal prior over lags, centred at `centre` seconds, `octaves` wide.
+    let prior = { (centre: Double, octaves: Double) in (0...rhoMax).map { l -> Double in l == 0 ? 0 : exp(-0.5 * pow(log2(Double(l) / fps / centre) / octaves, 2)) } }
+    // Each window's score for each lag: the autocorrelation at the lag under the prior at
+    // M_PRIOR_S, with half of the best of the three lags around its double or a third of its triple
+    // added in (after Ellis 2007's TPS2 and TPS3; the lag grid is coarse there); all of it times
+    // `song`, a prior on the window's tempo.
+    let general = prior(M_PRIOR_S, M_PRIOR_OCTAVES)
+    func emission(_ song: [Double]) -> [[Double]] {
+        rhos.map { rho in
+            let sc = (0...rhoMax).map { max(0, rho[$0]) * general[$0] }
+            let near = { (l: Int) -> Double in (l - 1...l + 1).map { $0 <= rhoMax ? sc[$0] : 0 }.max()! }
+            return (minLag...maxLag).map { l in song[l] * (sc[l] + max(0.5 * near(2 * l), 0.33 * near(3 * l))) }
+        }
+    }
+    // Viterbi: the best path through the lags, at M_SWITCH per octave of change.
+    var cost = [Double](repeating: 0, count: S * S)
+    for x in 0..<S { for y in 0..<S { cost[x * S + y] = M_SWITCH * abs(log2(Double(minLag + x) / Double(minLag + y))) } }
+    func viterbi(_ emission: [[Double]]) -> [Int] {
+        var score = emission[0]
+        var back = [[Int]](repeating: [Int](repeating: 0, count: S), count: J)
+        for j in 1..<J {
+            var nextScore = [Double](repeating: 0, count: S)
+            for x in 0..<S {
+                var best = -Double.infinity, arg = 0
+                for y in 0..<S { let v = score[y] - cost[x * S + y]; if v > best { best = v; arg = y } }
+                nextScore[x] = best + emission[j][x]
+                back[j][x] = arg
+            }
+            score = nextScore
+        }
+        var x = score.indices.max { score[$0] < score[$1] } ?? 0
+        var path = [Int](repeating: 0, count: J)
+        for j in stride(from: J - 1, through: 0, by: -1) { path[j] = minLag + x; x = back[j][x] }
+        return path
+    }
+    // First with that prior alone, which settles the song's tempo; then also with a prior at the
+    // tempo that first path holds longest, M_SONG_OCTAVES wide. Where the two disagree, the second
+    // is taken for a run of up to M_EXCURSION windows (a riff accented every dotted quarter is not a
+    // tempo of its own), or where it is an octave under the first and the first's pulses alternate
+    // under 2 kHz, every other one with under M_OFFBEAT of the sound there of the one before (the
+    // kick, snare and bass on the beats, the hats alone between: the first counted the eighths);
+    // elsewhere the first (a part that moves to 3:2).
+    let same = { (a: Int, b: Int) in abs(Double(a) / Double(b) - 1) <= 0.04 }
+    // The comb of the flux under 2 kHz in window j at lag L: half a period after its best phase,
+    // against that phase.
+    func offbeat(_ j: Int, _ L: Int) -> Double {
+        let c = j * hw - nw / 2
+        var comb = [Double](repeating: 0, count: L)
+        for f in max(0, c)..<min(F, c + nw) { comb[(f - c) % L] += Double(low[f]) }
+        let top = comb.indices.max { comb[$0] < comb[$1] }!
+        let half = (-1...1).map { comb[(top + L / 2 + L + $0) % L] }.max()!
+        return comb[top] > 0 ? half / comb[top] : 1
+    }
+    let first = viterbi(emission([Double](repeating: 1, count: rhoMax + 1)))
+    let held = first.map { l in first.filter { same($0, l) }.count }
+    let second = viterbi(emission(prior(Double(first[held.indices.max { held[$0] < held[$1] }!]) / fps, M_SONG_OCTAVES)))
+    var path = first
+    var j0 = 0
+    while j0 < J {
+        var j1 = j0
+        while j1 < J && !same(first[j1], second[j1]) { j1 += 1 }
+        let run = j0..<j1
+        if !run.isEmpty && (run.count <= M_EXCURSION || run.reduce(0.0) { $0 + (same(second[$1], 2 * first[$1]) ? offbeat($1, second[$1]) : 1) } < M_OFFBEAT * Double(run.count)) {
+            for j in run { path[j] = second[j] }
+        }
+        j0 = max(j1, j0 + 1)
+    }
+    var lags = [Double](), rho = [Double]()
+    for j in 0..<J {
+        let l = path[j]
+        let p = rhos[j]
+        // The lag to a fraction of a frame: a parabola through the autocorrelation around it.
+        var d = 0.0
+        if l > 1 && l < rhoMax { let den = p[l - 1] - 2 * p[l] + p[l + 1]; if den < 0 { d = max(-0.5, min(0.5, 0.5 * (p[l - 1] - p[l + 1]) / den)) } }
+        lags.append(Double(l) + d)
+        rho.append(max(0, min(1, (1...4).map { k in (k * l - 1...k * l + 1).map { $0 <= rhoMax ? p[$0] : 0 }.max()! }.min()!)))
+    }
+    return TempoPath(lags: lags, rho: rho, energy: energy, hopFrames: hw)
+}
+
+// Ellis 2007's dynamic programming with a period for every frame; librosa's local score, first beat,
+func trackBeats(_ env: [Float], period: [Double]) -> [Int] {
+    let F = env.count
+    let mean = env.reduce(0, +) / Float(F)
+    let sd = sqrt(env.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(F))
+    if sd <= 0 { return [] }
+    let med = median(period) ?? 1
+    let local = gaussianSmooth(env.map { $0 / sd }, sigma: med / 32).map(Double.init)
+    let thresh = 0.01 * (local.max() ?? 0)
+    var cum = [Double](repeating: 0, count: F), back = [Int](repeating: -1, count: F)
+    var started = false
+    for f in 0..<F {
+        cum[f] = local[f]
+        if !started { started = local[f] >= thresh; continue }
+        let tau = period[f]
+        let lo = max(0, f - Int((2 * tau).rounded())), hi = f - Int((tau / 2).rounded())
+        if hi < lo { continue }
+        var best = -Double.infinity, arg = -1
+        for p in lo...hi { let v = cum[p] - M_ALPHA * pow(log(Double(f - p) / tau), 2); if v > best { best = v; arg = p } }
+        cum[f] = local[f] + best
+        back[f] = arg
+    }
+    var peaks = [Int]()
+    for f in 1..<max(1, F - 1) where cum[f] > cum[f - 1] && cum[f] >= cum[f + 1] { peaks.append(f) }
+    guard let m = median(peaks.map { cum[$0] }), let last = peaks.last(where: { cum[$0] >= 0.5 * m }) else { return [] }
+    var beats = [last]
+    while back[beats[0]] >= 0 { beats.insert(back[beats[0]], at: 0) }
+    // Trim weak beats at both ends: under half the RMS of the local score at beats, Hann-smoothed.
+    let at = beats.map { local[$0] }
+    let smooth = at.indices.map { i in (i > 0 ? 0.5 * at[i - 1] : 0) + at[i] + (i + 1 < at.count ? 0.5 * at[i + 1] : 0) }
+    let cut = 0.5 * sqrt(smooth.reduce(0) { $0 + $1 * $1 } / Double(max(1, smooth.count)))
+    guard let a = smooth.firstIndex(where: { $0 > cut }), let b = smooth.lastIndex(where: { $0 > cut }) else { return [] }
+    return Array(beats[a...b])
+}
+
+func musicCommand(_ path: String) {
+    let t0 = Date()
+    let s = songFrames(path)
+    let F = s.count, fps = s.fps
+    let seconds = Double(s.samples) / max(1, s.rate)
+    var out: [String: Any] = ["done": true, "seconds": round3(seconds), "rate": Int(s.rate), "channels": s.channels, "frames": F,
+                              "hop_s": (Double(s.hop) / max(1, s.rate) * 1e6).rounded() / 1e6, "window_s": (Double(s.n) / max(1, s.rate) * 1e6).rounded() / 1e6, "silent": false,
+                              "tempo": NSNull(), "beats": [Double](), "downbeats": [Double](), "meter": NSNull(), "downbeat_confidence": NSNull(),
+                              "sections": [[String: Any]](), "marks": [[String: Any]](), "no_beat": NSNull()]
+    func finish() { out["wall_s"] = round3(Date().timeIntervalSince(t0)); emit(out) }
+    let peakMs = Double(s.ms.max() ?? 0)
+    if F == 0 || db(peakMs) < M_SILENT_DB {
+        out["silent"] = true
+        out["no_beat"] = "silent"
+        return finish()
+    }
+    // The end of frame f's window: a sound that starts there is heard from frame f + 1 on.
+    let windowEnd = { (f: Int) -> Double in (Double(f * s.hop) + Double(s.n) / 2) / s.rate }
+
+    // Onset strength.
+    let peak = s.mel.max() ?? 0
+    var logMel = [Float](repeating: 0, count: s.mel.count)
+    if peak > 0 {
+        var g = M_GAIN / peak
+        vDSP_vsmul(s.mel, 1, &g, &logMel, 1, vDSP_Length(s.mel.count))
+        var count = Int32(logMel.count)
+        vvlog1pf(&logMel, logMel, &count)
+    }
+    let lowBands = s.centres.filter { $0 < M_DOWNBEAT_HZ }.count
+    var flux = [Float](repeating: 0, count: F), lowFlux = [Float](repeating: 0, count: F)
+    for f in 1..<max(1, F) {
+        var v: Float = 0
+        for b in 0..<M_BANDS {
+            v += max(0, logMel[f * M_BANDS + b] - logMel[(f - 1) * M_BANDS + b])
+            if b == lowBands - 1 { lowFlux[f] = v }
+        }
+        flux[f] = v
+    }
+    let env = gaussianSmooth(flux, sigma: M_SMOOTH_S * fps)
+
+    // Tempo and beats.
+    var beatFrames = [Int]()
+    var beatPeriod = 0.0
+    if seconds < M_SHORT_S {
+        out["no_beat"] = "too short"
+    } else {
+        let tp = tempoPath(env, low: gaussianSmooth(lowFlux, sigma: M_SMOOTH_S * fps), fps: fps)
+        let eMax = tp.energy.max() ?? 0
+        let sure = tp.energy.indices.filter { tp.energy[$0] >= 0.1 * eMax }
+        let wsum = sure.reduce(0.0) { $0 + tp.energy[$1] }
+        let confidence = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.rho[$1] } / wsum : 0
+        if confidence < M_CONFIDENCE {
+            out["no_beat"] = "no steady beat"
+        } else {
+            let period = (0..<F).map { tp.lags[min(tp.lags.count - 1, Int((Double($0) / Double(tp.hopFrames)).rounded()))] }
+            beatFrames = trackBeats(env, period: period)
+            if beatFrames.count < M_MIN_BEATS {
+                beatFrames = []
+                out["no_beat"] = "no steady beat"
+            } else {
+                // Each beat where its sound starts. The tracker picks the peak of the smoothed flux,
+                // which comes after the start: the window's taper hears a sound only once it is well
+                // inside, and a sound that keeps building moves the peak later. So the beat goes back
+                // to the steepest rise of the flux within half a window before the peak, at the end of
+                // the last window that does not yet hear it.
+                let reach = max(1, s.n / 2 / s.hop)
+                let beats = beatFrames.map { b -> Double in
+                    var best = b, slope = -Float.infinity
+                    for f in max(1, b - reach)...min(F - 1, b + 1) where flux[f] - flux[f - 1] > slope { slope = flux[f] - flux[f - 1]; best = f }
+                    return windowEnd(best - 1)
+                }
+                // The tempo curve from the beats themselves, so the two always agree: a new entry where
+                // M_TEMPO_HOLD beat intervals running agree with each other and all differ from the
+                // current tempo by more than 4 percent, its tempo the mean interval over its beats. The
+                // tempo of the song: the one held longest.
+                let gaps = zip(beats.dropFirst(), beats).map { $0 - $1 }
+                let near = { (a: Double, b: Double) in abs(a / b - 1) <= 0.04 }
+                var runs = [[Int]]()
+                for k in gaps.indices {
+                    let next = Array(gaps[k..<min(gaps.count, k + M_TEMPO_HOLD)])
+                    let steady = next.count == M_TEMPO_HOLD && next.allSatisfy { near($0, median(next)!) }
+                    let current = runs.last.flatMap { median($0.map { gaps[$0] }) } ?? gaps[k]
+                    if runs.isEmpty || (steady && next.allSatisfy { !near($0, current) }) { runs.append([]) }
+                    runs[runs.count - 1].append(k)
+                }
+                let curve = runs.enumerated().map { (i, run) -> (t: Double, period: Double, held: Double) in
+                    let period = run.reduce(0.0) { $0 + gaps[$1] } / Double(run.count)
+                    return (i == 0 ? 0 : beats[run[0]], period, beats[run.last! + 1] - beats[run[0]])
+                }
+                guard let longest = curve.max(by: { $0.held < $1.held }) else { fail("no tempo curve from \(beats.count) beats") }
+                beatPeriod = longest.period
+                out["tempo"] = ["bpm": round1(60 / beatPeriod), "confidence": round3(confidence),
+                                "curve": curve.map { [round3($0.t), round1(60 / $0.period)] }] as [String: Any]
+                out["beats"] = beats.map(round3)
+            }
+        }
+    }
+
+    // Stops, lifts, drops and sections are told in beats and bars: with no steady beat there are none.
+    if beatFrames.isEmpty { return finish() }
+
+    // Downbeats (after Goto 2001, and Davies and Plumbley 2006): the beat of the bar where the
+    // sound held under 2 kHz changes, as a chord or the bass changes on the one. For each beat, the
+    // rise of the spectrum held after the attack (frames whose window starts a quarter beat after
+    // the onset, up to the next onset) over the beat before. Where nothing is held between the
+    // beats (a metronome), the accent decides: the onset strength at the beat.
+    if beatFrames.count >= 8 {
+        let after = s.n / s.hop + Int(beatPeriod * fps / 4)
+        var held = [[Double]]()
+        var accent = [Double]()
+        for (i, b) in beatFrames.enumerated() {
+            let e = min(F, i + 1 < beatFrames.count ? beatFrames[i + 1] : b + Int(beatPeriod * fps))
+            let a = max(0, min(e - 1, b + after))
+            var v = [Double](repeating: 0, count: lowBands)
+            for f in a..<e { for k in 0..<lowBands { v[k] += Double(logMel[f * M_BANDS + k]) } }
+            held.append(v.map { $0 / Double(max(1, e - a)) })
+            accent.append(Double((max(0, b - 2)...min(F - 1, b + 2)).map { env[$0] }.max() ?? 0))
+        }
+        let rise = held.indices.dropFirst().map { i in zip(held[i], held[i - 1]).reduce(0.0) { $0 + max(0, $1.0 - $1.1) } }
+        let heldLevel = held.reduce(0.0) { $0 + $1.reduce(0, +) / Double(lowBands) } / Double(held.count)
+        let cues = (heldLevel >= M_HELD_LEVEL ? [rise] : []) + [Array(accent.dropFirst())]
+        // A Viterbi path through each beat's place in a bar of 3 or 4, one place on from the beat
+        // before or, at a cost of M_BAR_JUMP standard deviations of the cue, any place (a bar of two
+        // beats, an edit, another meter). Its score is the cue at the downbeats, in standard
+        // deviations of the cue over the 12 beats either side (a loud part does not drown a quiet
+        // one); a wrong bar scores about nothing, as its downbeats fall on every place of the true
+        // one. The song's meter is the one that path holds longest. A stretch of it in the other meter
+        // keeps that meter when it lasts M_METER_BARS of the song's bars or more and its downbeats
+        // score M_METER_GAIN (one standard deviation of the cue) more in it than in the song's (a
+        // bridge in three); otherwise it is read in the song's (a riff that repeats every three beats
+        // is as likely in bars of four, and a short one does not make bars of three).
+        let x = cues[0]
+        let cue = x.indices.map { i -> Double in
+            let near = x[max(0, i - 12)..<min(x.count, i + 13)]
+            let mu = near.reduce(0, +) / Double(near.count)
+            let sd = sqrt(near.reduce(0) { $0 + ($1 - mu) * ($1 - mu) } / Double(near.count))
+            return sd > 0 ? (x[i] - mu) / sd : 0
+        }
+        let states = [3, 4].flatMap { m in (0..<m).map { (meter: m, place: $0) } }
+        let onFrom = states.map { st in states.firstIndex { $0.meter == st.meter && $0.place == (st.place + st.meter - 1) % st.meter }! }
+        // The path with each beat in a bar of `only[i]` beats, or of either with none, and its score.
+        func barPath(_ only: [Int]?) -> (path: [Int], score: Double) {
+            let allowed = { (i: Int, k: Int) in only.map { states[k].meter == $0[i] } ?? true }
+            var score = states.indices.map { k in allowed(0, k) ? (states[k].place == 0 ? cue[0] : 0) : -Double.infinity }
+            var from = [[Int]](repeating: [Int](repeating: 0, count: states.count), count: cue.count)
+            for i in 1..<cue.count {
+                let best = score.indices.max { score[$0] < score[$1] }!
+                score = states.indices.map { k in
+                    if !allowed(i, k) { return -Double.infinity }
+                    let on = onFrom[k]
+                    from[i][k] = score[on] >= score[best] - M_BAR_JUMP ? on : best
+                    return score[from[i][k]] - (from[i][k] == on ? 0 : M_BAR_JUMP) + (states[k].place == 0 ? cue[i] : 0)
+                }
+            }
+            var path = [Int](repeating: 0, count: cue.count)
+            path[cue.count - 1] = score.indices.max { score[$0] < score[$1] }!
+            for i in stride(from: cue.count - 1, to: 0, by: -1) { path[i - 1] = from[i][path[i]] }
+            return (path, score[path[cue.count - 1]])
+        }
+        let freeMeter = barPath(nil).path.map { states[$0].meter }
+        let meter = 2 * freeMeter.filter { $0 == 3 }.count > cue.count ? 3 : 4
+        var only = [Int](repeating: meter, count: cue.count)
+        var i0 = 0
+        while i0 < cue.count {
+            var i1 = i0
+            while i1 < cue.count && freeMeter[i1] == freeMeter[i0] { i1 += 1 }
+            if freeMeter[i0] != meter && i1 - i0 >= M_METER_BARS * meter {
+                var other = only
+                for i in i0..<i1 { other[i] = freeMeter[i0] }
+                if barPath(other).score >= barPath(only).score + M_METER_GAIN { only = other }
+            }
+            i0 = i1
+        }
+        let path = barPath(only).path
+        // Each stretch of one bar: how sure its downbeats are. Its downbeat place against its
+        // runner-up (the other place whose cue is highest there): the Bayes factor of a lead of about
+        // the cue's own spread (normal, one standard deviation) against none (the two alike), the
+        // lead's variance from the noise of the cue within a place over the song. Its confidence: the
+        // chance of a lead, at even odds, times how much likelier that lead is its own place's than the
+        // runner-up's. Two places alike (a kick on one and three) grow less sure the longer the song,
+        // as does a bar not heard at all; a cue that is clear and wrong (chords pushed ahead of the
+        // bar) is sure. Its downbeats are given only from M_DOWNBEAT_FLOOR.
+        var starts = [0] + (1..<cue.count).filter { onFrom[path[$0]] != path[$0 - 1] }
+        starts.append(cue.count)
+        let stateMean = states.indices.map { k -> Double in
+            let v = cue.indices.filter { path[$0] == k }.map { cue[$0] }
+            return v.isEmpty ? 0 : v.reduce(0, +) / Double(v.count)
+        }
+        let within = cue.indices.reduce(0.0) { $0 + pow(cue[$1] - stateMean[path[$1]], 2) } / Double(max(1, cue.count - Set(path).count))
+        let beatTimes = out["beats"] as! [Double]
+        var downbeats = [Double](), weighted = 0.0
+        for k in 0..<(starts.count - 1) {
+            let r = starts[k]..<starts[k + 1]
+            let first = states[path[r.lowerBound]].place
+            let byPlace = (0..<states[path[r.lowerBound]].meter).map { q in r.filter { states[path[$0]].place == q }.map { cue[$0] } }
+            let mean = byPlace.map { $0.isEmpty ? 0 : $0.reduce(0, +) / Double($0.count) }
+            let next = (1..<mean.count).max { mean[$0] < mean[$1] }!
+            let lead = mean[0] - mean[next]
+            let spread = byPlace[0].isEmpty || byPlace[next].isEmpty ? 0 : within * (1 / Double(byPlace[0].count) + 1 / Double(byPlace[next].count))
+            let factor = lead > 0 && spread > 0 ? 0.5 * log(spread / (spread + 1)) + 0.5 * lead * lead / (spread * (spread + 1)) : -Double.infinity
+            let confidence = erf(lead / sqrt(2 * spread * (spread + 1))) / (1 + exp(-factor))
+            weighted += confidence * Double(r.count)
+            guard confidence >= M_DOWNBEAT_FLOOR else { continue }
+            if k == 0 && first == 1 { downbeats.append(beatTimes[0]) }
+            downbeats += r.filter { states[path[$0]].place == 0 }.map { beatTimes[$0 + 1] }
+        }
+        out["meter"] = meter
+        out["downbeat_confidence"] = round3(weighted / Double(cue.count))
+        out["downbeats"] = downbeats
+    }
+    let beats = out["beats"] as! [Double]
+    let downbeats = out["downbeats"] as! [Double]
+    // A time moved to the nearest downbeat within a beat, or the nearest beat within half a beat.
+    func snap(_ t: Double) -> Double {
+        if beatPeriod <= 0 { return t }
+        if let d = downbeats.min(by: { abs($0 - t) < abs($1 - t) }), abs(d - t) <= 0.6 * beatPeriod { return d }
+        if let b = beats.min(by: { abs($0 - t) < abs($1 - t) }), abs(b - t) <= 0.5 * beatPeriod { return b }
+        return t
+    }
+
+    // Levels in 50 ms blocks: the level, the 400 ms level ending there, the bass.
+    let bf = max(1, Int((M_BLOCK_S * fps).rounded()))
+    let NB = F / bf
+    let blockS = Double(bf * s.hop) / s.rate
+    var bms = [Double](repeating: 0, count: NB), bbass = [Double](repeating: 0, count: NB)
+    for i in 0..<NB {
+        for f in (i * bf)..<((i + 1) * bf) { bms[i] += Double(s.ms[f]); bbass[i] += Double(s.bass[f]) }
+        bms[i] /= Double(bf)
+        bbass[i] /= Double(bf)
+    }
+    let lev = bms.map(db)
+    func mean(_ a: Int, _ b: Int, _ x: [Double]) -> Double {
+        if b <= a { return 0 }
+        var sum = 0.0
+        for k in a..<b { sum += x[k] }
+        return sum / Double(b - a)
+    }
+    let lev400 = (0..<NB).map { i -> Double in db(mean(max(0, i - 7), i + 1, bms)) }
+    let look = Int(M_LOOK_S / blockS)
+    var marks = [[String: Any]]()
+
+    // Stops and silences.
+    let minStop = max(M_STOP_S, M_STOP_BEATS * beatPeriod)
+    var i = 1
+    while i < NB {
+        let ref = lev400[max(0, i - look)..<i].max() ?? -120
+        guard ref > -50, lev[i] < ref - M_STOP_DB else { i += 1; continue }
+        var j = i
+        while j < NB && lev[j] < ref - M_STOP_DB { j += 1 }
+        let back = j < NB && (lev[j..<min(NB, j + look / 2)].max() ?? -120) >= ref - 15
+        if back && Double(j - i) * blockS >= minStop {
+            let silent = lev[i..<j].filter { $0 < M_SILENT_DB }.count * 2 >= j - i
+            let depth = min(120, ref - db(mean(i, j, bms)))
+            marks.append(["kind": silent ? "silence" : "stop", "t": round3(Double(i) * blockS), "t_end": round3(Double(j) * blockS),
+                          "depth_db": round1(depth), "confidence": round3(min(1, depth / 40))])
+        }
+        i = j
+    }
+
+    // Lifts and drops.
+    let musicBlocks = (0..<NB).filter { lev[$0] > M_SILENT_DB }
+    let usualBass = median(musicBlocks.map { db(bbass[$0]) }) ?? -120
+    if NB > 2 * look {
+        var rise = [Double](repeating: -120, count: NB)
+        for k in look...(NB - look) where k < NB {
+            let before = mean(k - look, k, bms)
+            if db(before) > M_SILENT_DB { rise[k] = db(mean(k, k + look, bms)) - db(before) }
+        }
+        let gap = Int(M_LIFT_GAP_S / blockS)
+        for k in look..<NB where rise[k] >= M_LIFT_DB {
+            let lo = max(0, k - gap), hi = min(NB, k + gap + 1)
+            guard !(lo..<hi).contains(where: { rise[$0] > rise[k] || (rise[$0] == rise[k] && $0 < k) }) else { continue }
+            let bassBefore = db(mean(k - look, k, bbass))
+            let bassRise = db(mean(k, min(NB, k + look), bbass)) - bassBefore
+            let earlier = (0..<(k - look)).contains { db(bbass[$0]) >= usualBass - 6 }
+            let drop = bassRise >= M_DROP_DB && bassBefore <= usualBass - M_DROP_DB && earlier
+            let t = snap(Double(k) * blockS)
+            var m: [String: Any] = ["kind": drop ? "drop" : "lift", "t": round3(t), "t_end": round3(t + (beatPeriod > 0 ? beatPeriod : 0.5)),
+                                    "rise_db": round1(rise[k]), "confidence": round3(min(1, rise[k] / 12))]
+            if drop { m["bass_rise_db"] = round1(bassRise) }
+            marks.append(m)
+        }
+    }
+    out["marks"] = marks.sorted { ($0["t"] as! Double) < ($1["t"] as! Double) }
+
+    let sb = max(1, Int((M_SECTION_BLOCK_S * fps).rounded()))
+    let NS = F / sb
+    let half = Int(M_SECTION_HALF_S / M_SECTION_BLOCK_S), edge = Int(M_SECTION_EDGE_S / M_SECTION_BLOCK_S)
+    var bounds = [(Double, Double)]()
+    if NS > 2 * edge {
+        var v = [[Double]](repeating: [Double](repeating: 0, count: M_BANDS), count: NS)
+        for i in 0..<NS { for f in (i * sb)..<((i + 1) * sb) { for b in 0..<M_BANDS { v[i][b] += Double(logMel[f * M_BANDS + b]) / Double(sb) } } }
+        for b in 0..<M_BANDS {
+            let m = v.reduce(0.0) { $0 + $1[b] } / Double(NS)
+            let sd = max(1e-6, sqrt(v.reduce(0.0) { $0 + ($1[b] - m) * ($1[b] - m) } / Double(NS)))
+            for i in 0..<NS { v[i][b] = (v[i][b] - m) / sd }
+        }
+        for i in 0..<NS { let norm = sqrt(v[i].reduce(0) { $0 + $1 * $1 }); if norm > 0 { v[i] = v[i].map { $0 / norm } } }
+        var sim = [[Double]](repeating: [Double](repeating: 0, count: 2 * half + 1), count: NS)
+        for i in 0..<NS { for d in 0...(2 * half) where i + d < NS { sim[i][d] = zip(v[i], v[i + d]).reduce(0) { $0 + $1.0 * $1.1 } } }
+        let taper = (0...half).map { k in exp(-pow(sqrt(0.5) / (Double(half) * 0.5), 2) * Double(k * k)) }
+        // Novelty only where the kernel fits inside the music: silence before and after belongs to
+        // the first and the last section.
+        let loud = (0..<NS).filter { i in db((i * sb..<(i + 1) * sb).reduce(0.0) { $0 + Double(s.ms[$1]) } / Double(sb)) > M_SILENT_DB }
+        let (first, last) = (loud.first ?? 0, loud.last ?? 0)
+        var nov = [Double](repeating: 0, count: NS)
+        for i in first...max(first, last) {
+            let r = min(half, i - first, last - i)
+            if r < edge { continue }
+            var sum = 0.0, norm = 0.0
+            for k in -r...r where k != 0 {
+                for l in -r...r where l != 0 {
+                    let w = Double(k.signum() * l.signum()) * taper[abs(k)] * taper[abs(l)]
+                    let (x, y) = (i + k, i + l)
+                    sum += w * sim[min(x, y)][abs(x - y)]
+                    norm += abs(w)
+                }
+            }
+            nov[i] = sum / norm
+        }
+        // A boundary: a peak of novelty, the highest within half the least gap either side, at least
+        // M_SECTION_FLOOR (the blocks on each side more like each other than like the other side)
+        // and twice the median novelty; kept highest first, at least the least gap apart.
+        let floor = max(M_SECTION_FLOOR, 2 * (median(nov.filter { $0 != 0 }) ?? 0))
+        let top = nov.max() ?? 0
+        let reach = Int(M_SECTION_GAP_S / 2 / M_SECTION_BLOCK_S), gap = Int(M_SECTION_GAP_S / M_SECTION_BLOCK_S)
+        var peaks = (0..<NS).filter { i in nov[i] >= floor && !(max(0, i - reach)..<min(NS, i + reach + 1)).contains { nov[$0] > nov[i] } }
+        peaks.sort { nov[$0] > nov[$1] }
+        var kept = [Int]()
+        for p in peaks where kept.allSatisfy({ abs($0 - p) >= gap }) { kept.append(p) }
+        // At a stop the section changes where the music stops; elsewhere on the downbeat.
+        // A stop's own novelty spreads either side of it, so a peak within the least gap of a stop
+        // is the stop's.
+        let stops = marks.filter { ["stop", "silence"].contains($0["kind"] as! String) }.map { ($0["t"] as! Double, $0["t_end"] as! Double) }
+        for i in kept {
+            let t = (Double(i) + 0.5) * Double(sb * s.hop) / s.rate
+            let at = stops.first { t >= $0.0 - M_SECTION_GAP_S && t <= $0.1 + M_SECTION_GAP_S }?.0 ?? snap(t)
+            if !bounds.contains(where: { $0.0 == at }) { bounds.append((at, top > 0 ? nov[i] / top : 0)) }
+        }
+        bounds.sort { $0.0 < $1.0 }
+    }
+    if seconds > 0 {
+        let starts = [(0.0, 1.0)] + bounds.filter { $0.0 > 0.5 && $0.0 < seconds - 0.5 }
+        out["sections"] = starts.indices.map { k -> [String: Any] in
+            let (t, c) = starts[k]
+            let end = k + 1 < starts.count ? starts[k + 1].0 : seconds
+            let a = min(F, Int(t * s.rate) / s.hop), b = max(a + 1, min(F, Int(end * s.rate) / s.hop))
+            let level = db((a..<min(F, b)).reduce(0.0) { $0 + Double(s.ms[$1]) } / Double(max(1, min(F, b) - a)))
+            return ["t": round3(t), "t_end": round3(end), "confidence": round3(c), "level_db": round1(level)]
+        }
+    }
+    finish()
+}
+
 // ---------- main ----------
 
 // Top-level code: build with `swiftc -O cut0-extract.swift` (no @main, no -parse-as-library).
 let mainArgs = CommandLine.arguments
-guard mainArgs.count >= 2 else { fail("usage: cut0-extract version | sound <file> | speech [--locale x] | vision [...] <file> | prints [...] <file> | lookup") }
+guard mainArgs.count >= 2 else { fail("usage: cut0-extract version | sound <file> | speech [--locale x] | vision [...] <file> | prints [...] <file> | lookup | music <file>") }
 switch mainArgs[1] {
 case "version":
     emit(["tool": "cut0-extract", "version": TOOL_VERSION,
@@ -909,6 +1628,9 @@ case "prints":
     await printsCommand(mainArgs)
 case "lookup":
     await lookupCommand()
+case "music":
+    guard mainArgs.count >= 3 else { fail("usage: cut0-extract music <file>") }
+    musicCommand(mainArgs[2])
 case "fdpath":
     for a in mainArgs.dropFirst(2) {
         guard let fd = Int32(a) else { fail("usage: cut0-extract fdpath <fd>...") }

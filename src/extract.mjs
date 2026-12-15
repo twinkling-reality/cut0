@@ -1,6 +1,7 @@
 // MediaExtractor: the local tools that measure media. ffmpeg measures loudness and motion; a small
 // Swift tool (native/cut0-extract.swift, built on first use with swiftc) runs Apple's SoundAnalysis,
-// SpeechTranscriber and Vision. Every tool runs niced, reads only local files and reports progress.
+// SpeechTranscriber and Vision, and measures the shape of songs with Accelerate. Every tool runs
+// niced, reads only local files and reports progress.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ffmpeg, run, nicedCmd, inputOf, toolVersion } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6 } from './media.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -16,6 +17,35 @@ export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift'
 const K_WEIGHT = 'biquad=b0=1.53512485958697:b1=-2.69169618940638:b2=1.19839281085285:a0=1:a1=-1.69065929318241:a2=0.73248077421585,'
   + 'biquad=b0=1:b1=-2:b2=1:a0=1:a1=-1.99004745483398:a2=0.99007225036621';
 const BLOCK = 0.05; // seconds per loudness block (2400 samples at 48 kHz)
+export const MUSIC_RATE = 22050; // a song is decoded to this rate (mono) for the music analysis
+export const MUSIC_MAX_S = 1800; // and at most this much of it: a sound longer than this is a recording, not a song
+const MUSIC_TIMEOUT_MS = 10 * 60 * 1000; // the music analysis of one song is stopped after this long
+const MUTE_FRAME = 128; // samples per frame of a decode with ranges muted (see wav)
+const RESAMPLE_PAD_S = 0.01;
+
+// The ranges to silence in the decode the music analysis reads, and the ranges then silent in it.
+// over its priming and a decoded frame (pad, as the held copy pads it: padOf in media.mjs). So each
+// range is silenced widened by both (mute), in frames of MUTE_FRAME samples at `rate` (see wav):
+// muted is every sample time silent in the decode, from the first silent frame to the last, closed.
+export function muteSpan(ranges, { pad = 0, rate = MUSIC_RATE } = {}) {
+  const join = (list) => list.slice().sort((x, y) => x[0] - y[0]).reduce((out, [a, b]) => {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+    return out;
+  }, []);
+  const w = pad + RESAMPLE_PAD_S;
+  const mute = join((ranges ?? []).map(([a, b]) => [Math.max(0, down6(a - w)), up6(b + w)]));
+  const d = MUTE_FRAME / rate;
+  // The frames whose start is within [a - d, b], as whileIn writes the bounds; counted so as to say
+  // no more is silent than is.
+  const muted = join(mute.map(([a, b]) => {
+    const first = Math.ceil((down6(a - d) * rate) / MUTE_FRAME + 1e-9);
+    const last = Math.floor((up6(b) * rate) / MUTE_FRAME - 1e-9);
+    return [up6(Math.max(0, first) * d), down6(((last + 1) * MUTE_FRAME - 1) / rate)];
+  }));
+  return { mute, muted };
+}
 
 // A path inside a filter graph option: quote the characters the graph parser treats as syntax.
 const graphPath = (p) => p.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/:/g, '\\:').replace(/,/g, '\\,');
@@ -108,8 +138,9 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     return versions;
   }
 
-  // Decode the first sound track to 16 kHz mono WAV in the work folder (for SoundAnalysis and Speech).
-  async function wav(file, key, { start, duration, stream = 0 } = {}) {
+  // Decode a sound stream to mono WAV in the work folder: 16 kHz for SoundAnalysis and Speech. The
+  // [t, t_end] ranges in `mute` (seconds from the first sample) are silent in it.
+  async function wav(file, key, { start, duration, stream = 0, rate = 16000, mute = [] } = {}) {
     fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const out = path.join(workDir, `${key}.wav`);
     if (fs.existsSync(out)) return out;
@@ -118,7 +149,13 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     if (start !== undefined) args.push('-ss', String(start));
     args.push(...inputOf(file));
     if (duration !== undefined) args.push('-t', String(duration));
-    args.push('-map', `0:a:${stream}`, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
+    args.push('-map', `0:a:${stream}`);
+    // Muted after the resampling, in frames of MUTE_FRAME samples timed from the first sample: a
+    // frame is silent when any of it is in a range, so nothing of a range is heard, and the silence
+    // begins and ends at most one frame (under 6 ms at MUSIC_RATE) outside it. In fixed point, so the
+    // downmix after it is the one an unmuted decode gets: outside the ranges the two are the same.
+    if (mute.length) args.push('-af', `aresample=${rate},asetpts=N/SR/TB,asetnsamples=n=${MUTE_FRAME}:p=0,volume=0:precision=fixed:enable='${whileIn(mute, { before: MUTE_FRAME / rate })}'`);
+    args.push('-ac', '1', '-ar', String(rate), '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
     await ffmpeg(args);
     await fsp.rename(tmp, out);
     return out;
@@ -249,6 +286,25 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       const input = pieces.map((p) => `${p.file}\t${p.offset}`).join('\n') + '\n';
       const { done, items, head } = await runLines(bin, ['speech', '--locale', locale], { input, onProgress });
       return { locale: head?.locale ?? done.locale, installed: head?.installed ?? [], files: items, audio_s: done.audio_s, wall_s: done.wall_s };
+    },
+
+    // The shape of a song (cut0-extract music): tempo, beats, downbeats, sections, stops, lifts
+    // and drops. The sound stream is decoded to MUSIC_RATE mono first (any format ffmpeg reads), at
+    // most MUSIC_MAX_S of it, with the ranges in `mute` silent, and the sound a decode can carry out
+    // muted. The decoded file is deleted after, and one left from before first (it may have other
+    // ranges silent). The analysis is stopped after MUSIC_TIMEOUT_MS.
+    async music(file, { key, stream = 0, mute = [], pad = 0, onProgress } = {}) {
+      const bin = await tool();
+      await dropWav(`${key}-music`);
+      const span = muteSpan(mute, { pad, rate: MUSIC_RATE });
+      const decoded = await wav(file, `${key}-music`, { stream, rate: MUSIC_RATE, duration: MUSIC_MAX_S, mute: span.mute });
+      try {
+        const { done } = await runLines(bin, ['music', decoded], { onProgress, timeoutMs: MUSIC_TIMEOUT_MS });
+        const { done: _d, ...out } = done;
+        return { ...out, muted: span.muted };
+      } finally {
+        await dropWav(`${key}-music`);
+      }
     },
 
     // What a still says about itself (ImageIO): make, model, software, lens, when and where it was taken.

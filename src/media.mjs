@@ -126,6 +126,18 @@ async function withInputs(args) {
     close: () => Promise.all(handles.map((h) => h.close().catch(() => {}))),
   };
 }
+
+// An ffmpeg expression that is not 0 while t is in any of the [t, t_end] ranges, each begun
+// `before` seconds early, its bounds rounded outward to the microsecond. The terms are summed as a
+// balanced tree: a flat sum of more than about a hundred is deeper than ffmpeg's expression parser
+// allows.
+export const down6 = (x) => Math.floor(x * 1e6) / 1e6;
+export const up6 = (x) => Math.ceil(x * 1e6) / 1e6;
+export function whileIn(ranges, { before = 0 } = {}) {
+  const sum = (x) => (x.length === 1 ? x[0] : `(${sum(x.slice(0, x.length >> 1))}+${sum(x.slice(x.length >> 1))})`);
+  return sum(ranges.map(([a, b]) => `between(t,${down6(Number(a) - before).toFixed(6)},${up6(Number(b)).toFixed(6)})`));
+}
+
 const CHUNK = 1024 * 1024;
 const SAMPLE = 64 * 1024;
 
