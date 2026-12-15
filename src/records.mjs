@@ -18,8 +18,8 @@ export const BASES = ['measured', 'judged'];
 // share.speech lets class P transcript lines reach agents; share.private lets the other class P
 // records (decisions, precedents and the rest of the story records marked P) reach them.
 // A setting's type, or the list of its values. run.provider: whether a run may use a model provider
-// other than Anthropic (any), or must not start when it would (anthropic).
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'] };
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'] };
+const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
 export const STEP_REQUIRED = Object.freeze({
@@ -191,6 +191,16 @@ export function validateSetting(input) {
     if (!kind.includes(input.value)) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind.map((v) => JSON.stringify(v)).join(' or ')}.` });
   } else if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
   return { name: input.name, value: input.value };
+}
+
+// Settings that cannot hold together: run.route "fireworks" with share.speech or share.private on,
+// since class P never goes to Fireworks. settings: the project's settings with the change in them;
+// name: the setting being changed. The fix for the change, or null when they hold together.
+export function settingsClash(settings, project, name) {
+  const on = SHARING.filter((k) => settings[k] === true);
+  if (settings['run.route'] !== 'fireworks' || !on.length) return null;
+  if (name === 'run.route') return `${on.join(' and ')} ${on.length > 1 ? 'are' : 'is'} on for ${project}, and its transcript lines and private records never go to Fireworks. Turn ${on.join(' and ')} off, or keep run.route "anthropic".`;
+  return `run.route is "fireworks" for ${project}, and transcript lines and private records never go to Fireworks. Set run.route to "anthropic" first, or keep ${name} off.`;
 }
 
 // A hold on a file: true (never shown or served) or ranges in seconds that are blacked out and silenced.

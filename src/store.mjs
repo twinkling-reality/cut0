@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
-  SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
+  SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
   mergeHolds, checkHold, checkRanges, round6,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
@@ -681,7 +681,14 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     setting(input, request) {
       needProject(input?.project);
       const s = validateSetting(input || {});
-      return { kind: 'setting', project: input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
+      const clash = (earlier = []) => {
+        const set = { ...settingsOf(input.project) };
+        for (const e of earlier) if (e.kind === 'setting' && e.project === input.project) set[e.payload.name] = e.payload.value;
+        const fix = settingsClash({ ...set, [s.name]: s.value }, input.project, s.name);
+        if (fix) throw new Refusal({ field: 'value', fix }, 409);
+      };
+      clash();
+      return { kind: 'setting', project: input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) }, check: clash };
     },
     answer(input, request) {
       const post = getPost(input?.post);
