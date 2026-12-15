@@ -27,14 +27,18 @@ const WORKER = new URL('./guide-worker.mjs', import.meta.url);
 
 // At most 30 subgoals of at most 60 steps each (the guide record's limits): neighbouring edits
 // share a subgoal when there are more, in order.
+// The steps left out: how many, and the times of those that say which connected items share time.
+const SHARES = /share time in lane|shares time with/;
 function packed(subgoals) {
   const size = Math.ceil(subgoals.length / MAX_SUBGOALS);
   const out = [];
-  let left = 0;
+  const left = { n: 0, shares: [] };
   for (let i = 0; i < subgoals.length; i += size) {
     const group = subgoals.slice(i, i + size);
     const steps = group.flatMap((sg) => sg.steps);
-    left += Math.max(0, steps.length - MAX_STEPS);
+    const cut = steps.slice(MAX_STEPS);
+    left.n += cut.length;
+    left.shares.push(...cut.filter((st) => SHARES.test(st.check ?? '')).map((st) => st.at));
     out.push({
       label: (group.length === 1 ? group[0].label : `${group[0].label}, then ${group.length - 1} more edit${group.length === 2 ? '' : 's'}`).slice(0, 300),
       why_source: [...new Set(group.flatMap((sg) => sg.why_source))].slice(0, MAX_PAGES),
@@ -44,11 +48,16 @@ function packed(subgoals) {
   return { subgoals: out, left };
 }
 
+// The pitfalls: the steps left out first, so that line is always kept, then what cut0 could not
+// turn into steps.
 function pitfallsOf(unsupported, left, evidence) {
+  const at = [...new Set(left.shares)];
+  const shares = at.length ? ` ${left.shares.length} of them ${left.shares.length === 1 ? 'says' : 'say'} which connected items share time, at ${at.slice(0, 5).join(', ')}${at.length > 5 ? ' and later' : ''}: look at where Final Cut Pro puts them there.` : '';
+  const head = left.n ? [`${left.n} step${left.n === 1 ? ' is' : 's are'} left out: a subgoal holds at most ${MAX_STEPS} steps.${shares}`] : [];
   const lines = unsupported.map((u) => (u.at ? `At ${u.at}: ${u.text}` : u.text));
-  if (left) lines.push(`${left} step${left === 1 ? ' is' : 's are'} left out: a subgoal holds at most ${MAX_STEPS} steps.`);
-  const kept = lines.length > MAX_PITFALLS ? [...lines.slice(0, MAX_PITFALLS - 1), `${lines.length - MAX_PITFALLS + 1} more changes cut0 could not turn into steps.`] : lines;
-  return kept.map((text) => ({ text: text.slice(0, 1000), evidence }));
+  const room = MAX_PITFALLS - head.length;
+  const kept = lines.length > room ? [...lines.slice(0, room - 1), `${lines.length - room + 1} more changes cut0 could not turn into steps.`] : lines;
+  return [...head, ...kept].map((text) => ({ text: text.slice(0, 1000), evidence }));
 }
 
 // Why a guide is worth following, then notes: what holds for every time and lane in it, which

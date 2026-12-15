@@ -418,15 +418,23 @@ test('a clip inserted after one whose connected clip is left past its end moves 
   assert.match(ins.check, /the clip of a0000000000000003 at 00:00:01:17 and the clip of a0000000000000002 at 00:00:01:20 share time in lane 1: look at where Final Cut Pro puts them/);
 });
 
-test('an edit that puts a connected clip over many others names every pair, each whole, in checks no longer than a check holds', () => {
+test('an edit that puts a connected clip over many others says so in one line, with how many and when', () => {
   const bed = Array.from({ length: 24 }, (_, i) => k(2, 10 * i, 10, 20 * i, -1));
   const long = k(3, 0, 480, 0, -2);
   const s = exact(model([c(1, 0, 500, { conn: [...bed, long] })]), model([c(1, 0, 500, { conn: [...bed, { ...long, lane: -1 }] })]));
-  const lines = s.flatMap((x) => x.check.split('; ')).filter((x) => /share time/.test(x));
-  assert.equal(lines.length, 24);
-  assert.ok(lines.every((x) => x.endsWith('as it draws connected clips that share time in rows of its own')));
+  assert.deepEqual(s.map((x) => x.action.op), ['moveConnected']);
+  assert.ok(s[0].check.endsWith('; the clip of a0000000000000003 at 00:00:00:00 shares time with 24 connected items in lane -1 from 00:00:00:00 to 00:00:18:20: look at where Final Cut Pro puts them, as it draws connected clips that share time in rows of its own'), s[0].check);
+});
+
+test('an edit that makes more pairs than a few checks hold names them in at most three steps of their own, the last counting the rest', () => {
+  // long clips on the first clip reach past it; the gap after it goes, and the clip after the gap
+  // comes under them with its short clips
+  const longs = Array.from({ length: 40 }, (_, i) => k(4, i, 1100, 0, -1));
+  const beds = Array.from({ length: 60 }, (_, i) => k(2, 10 * i, 8, 10 * i, -1));
+  const s = exact(model([c(1, 0, 600, { conn: longs }), g(600), c(3, 0, 600, { conn: beds })]), model([c(1, 0, 600, { conn: longs }), c(3, 0, 600, { conn: beds })]));
+  assert.deepEqual(s.map((x) => x.action.op), ['delete', 'look', 'look', 'look']);
+  assert.match(s.at(-1).check, /; \d+ more pairs of connected items share time in lane -1 between \S+ and \S+: look at where Final Cut Pro puts them/);
   assert.ok(s.every((x) => x.check.length <= 2000));
-  assert.deepEqual(s.map((x) => x.action.op), ['moveConnected', 'look', 'look']);
 });
 
 test('two connected clips of one medium that start together in one lane are told apart by their length', () => {

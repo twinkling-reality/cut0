@@ -65,6 +65,12 @@ const UNREAD = {
   'multicam angles': 'the multicam angles', 'audio channels': 'the audio channel settings', 'audio roles of its parts': 'the audio roles of its parts',
   'text styles': 'the text style (font, size, colour)', 'compound clip contents': 'what is inside the compound clip', 'multicam clip contents': 'what is inside the multicam clip',
 };
+// Lines on connected items that share time: an item over this many others or more is said in one
+// line; past what the last step's check holds, at most MOST_LOOKS steps of their own, the last of
+// them counting the rest.
+const MOST_PAIRS = 3;
+const MOST_LOOKS = 3;
+const ROWS = 'look at where Final Cut Pro puts them, as it draws connected clips that share time in rows of its own';
 const NEAR = 0.0015;
 const LIMITS = { do: 2000, why: 2000, check: 2000, panel: 300, control: 300, value: 300, at: 300 };
 const REORDERED = 'new place in its storyline';
@@ -304,26 +310,61 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     const shared = sharing();
     if (shared.length && list.length) {
       const last = list.at(-1); const more = [];
-      for (const line of shared) { if (more.length || `${last.check}; ${line}`.length > LIMITS.check) more.push(line); else last.check = `${last.check}; ${line}`; }
-      for (let i = 0; i < more.length;) {
-        let check = more[i++];
-        while (i < more.length && `${check}; ${more[i]}`.length <= LIMITS.check) check = `${check}; ${more[i++]}`;
-        list.push({ do: 'Look in the timeline at the connected clips this check names.', why: 'the step before puts more connected clips over others than one check holds', check, panel: 'timeline', control: 'Timeline', at: last.at, action: { op: 'look' } });
+      for (const x of shared) { if (more.length || `${last.check}; ${x.text}`.length > LIMITS.check) more.push(x); else last.check = `${last.check}; ${x.text}`; }
+      const look = (check) => list.push({ do: 'Look in the timeline at the connected clips this check names.', why: 'the step before puts more connected clips over others than one check holds', check, panel: 'timeline', control: 'Timeline', at: last.at, action: { op: 'look' } });
+      const joined = (xs) => xs.map((x) => x.text).join('; ');
+      const looks = [];
+      let i = 0;
+      while (looks.length < MOST_LOOKS && i < more.length) {
+        const one = [more[i++]];
+        while (i < more.length && `${joined(one)}; ${more[i].text}`.length <= LIMITS.check) one.push(more[i++]);
+        looks.push(one);
       }
+      const rest = more.slice(i);
+      const counted = () => {
+        const lanes = [...new Set(rest.map((x) => x.lane))].sort((a, b) => a - b);
+        const from = rest.map((x) => x.from).reduce((a, b) => (b.cmp(a) < 0 ? b : a)); const to = rest.map((x) => x.to).reduce((a, b) => (b.cmp(a) > 0 ? b : a));
+        return { text: `${plural(rest.reduce((n, x) => n + x.pairs, 0), 'more pair')} of connected items share time in lane${lanes.length > 1 ? 's' : ''} ${lanes.join(', ')} between ${tc(from)} and ${tc(to)}: ${ROWS}` };
+      };
+      if (rest.length) {
+        const end = looks.at(-1);
+        while (end.length && `${joined(end)}; ${counted().text}`.length > LIMITS.check) rest.unshift(end.pop());
+        end.push(counted());
+      }
+      for (const one of looks) look(joined(one));
     }
     edits.push({ label: label.slice(0, 300), why_source: [...new Set(pages.map((k) => GUIDE_PAGES[k]))], steps: list.map(step) });
     for (const k of back.splice(0)) if (W.has(k)) { const r = settle(k); if (r !== true) { if (ended) blocked(k, r); else late.set(k, r); } }
   };
   const back = [];
   const said = new Set();
+  const pairKey = (p, q) => [p, q].sort().join('\n');
   function sharing() {
-    const out = []; const now = new Set();
+    const pairs = []; const now = new Set();
     for (const [p, q, made] of W.noted.splice(0)) {
-      const key = [p, q].sort().join('\n');
+      const key = pairKey(p, q);
       if (now.has(key) || (!made && said.has(key)) || !W.has(p) || !W.has(q) || !W.over(p, q)) continue;
-      now.add(key); said.add(key);
-      const [a, b] = W.start(p).cmp(W.start(q)) <= 0 ? [p, q] : [q, p];
-      out.push(`${here(a)} and ${here(b)} share time in lane ${W.get(a).lane}: look at where Final Cut Pro puts them, as it draws connected clips that share time in rows of its own`);
+      now.add(key);
+      pairs.push(W.start(p).cmp(W.start(q)) <= 0 ? [p, q] : [q, p]);
+    }
+    const count = new Map();
+    for (const pq of pairs) for (const k of pq) count.set(k, (count.get(k) ?? 0) + 1);
+    const out = []; const done = new Set();
+    const least = (xs) => xs.reduce((a, b) => (b.cmp(a) < 0 ? b : a)); const most = (xs) => xs.reduce((a, b) => (b.cmp(a) > 0 ? b : a));
+    for (const [p] of [...count].filter(([, n]) => n >= MOST_PAIRS).sort((x, y) => y[1] - x[1] || W.start(x[0]).cmp(W.start(y[0])))) {
+      if (pairs.filter((pq) => pq.includes(p) && !done.has(pairKey(...pq))).length < MOST_PAIRS) continue;
+      const lane = W.get(p).lane;
+      const with_ = W.holding(lane, W.start(p), W.end(p), [p]).filter((k) => W.over(p, k));
+      const from = least(with_.map((k) => most([W.start(p), W.start(k)]))); const to = most(with_.map((k) => least([W.end(p), W.end(k)])));
+      for (const k of with_) { done.add(pairKey(p, k)); said.add(pairKey(p, k)); }
+      out.push({ text: `${here(p)} shares time with ${with_.length} connected items in lane ${lane} from ${tc(from)} to ${tc(to)}: ${ROWS}`, lane, from, to, pairs: with_.length });
+    }
+    for (const [a, b] of pairs) {
+      const key = pairKey(a, b);
+      if (done.has(key)) continue;
+      said.add(key);
+      const lane = W.get(a).lane;
+      out.push({ text: `${here(a)} and ${here(b)} share time in lane ${lane}: ${ROWS}`, lane, from: W.start(b), to: least([W.end(a), W.end(b)]), pairs: 1 });
     }
     return out;
   }

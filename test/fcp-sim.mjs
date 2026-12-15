@@ -454,7 +454,13 @@ export function perform(old, how) {
   };
   // The pairs a subgoal's checks name: "X and Y share time in lane L:", each item by what the
   // owner sees of it (its medium or kind, start, and the length or source in-point that tells it
+  // from another like it), found in the state the subgoal leaves; "X shares time with N connected
+  // items in lane L from T1 to T2:", every item X is over, as many as it says, over that time; and
+  // "N more pairs of connected items share time in lanes L, M between T1 and T2:", pairs in those
+  // lanes over each other only in that time, at least as many as it says.
   const SHARE = /^(the .+?) and (the .+?) share time in lane (-?\d+):/;
+  const GROUP = /^(the .+?) shares time with (\d+) connected items in lane (-?\d+) from (\S+) to (\S+):/;
+  const REST = /^(\d+) more pairs? of connected items share time in lanes? ([-\d, ]+) between (\S+) and (\S+):/;
   const ITEM = /^the (?:connected )?(?:clip of (a\d+)|(\w+)) at (\S+)(?: in lane -?\d+| in the primary storyline)?(?: \(the one (?:(\S+) \(\d+ frames?\) long|that opens on (\S+) of its source)\)| \((the [a-z ]+? one|the one with[A-Za-z ]+)\)| \(one of (\d+) alike here: see the pitfalls\))?$/;
   // the words of a clip told by what the owner sees, as a target gives them
   const TOLD = { 'the disabled one': 'disabled', 'the enabled one': 'enabled', 'the audio only one': 'audio only', 'the video only one': 'video only', 'the one with both video and audio': 'video and audio' };
@@ -474,8 +480,26 @@ export function perform(old, how) {
       return alike ? fits.map((x) => x.node.uid) : [];
     };
     const out = new Set();
-    for (const [, d1, d2, l] of text.split('; ').map((x) => SHARE.exec(x)).filter(Boolean)) {
-      for (const p of one(d1, Number(l))) for (const q of one(d2, Number(l))) out.add(`${[p, q].sort().join(' and ')} in lane ${l}`);
+    const pair = (p, q, l) => out.add(`${[p, q].sort().join(' and ')} in lane ${l}`);
+    const lines = text.split('; ');
+    for (const [, d1, d2, l] of lines.map((x) => SHARE.exec(x)).filter(Boolean)) {
+      for (const p of one(d1, Number(l))) for (const q of one(d2, Number(l))) pair(p, q, l);
+    }
+    for (const [, d, n, l, t1, t2] of lines.map((x) => GROUP.exec(x)).filter(Boolean)) {
+      for (const p of one(d, Number(l))) {
+        const x = L.find((y) => y.node.uid === p);
+        const over = L.filter((y) => y !== x && y.node.lane === x.node.lane && y.abs < x.end && x.abs < y.end);
+        const from = Math.min(...over.map((y) => Math.max(x.abs, y.abs))); const to = Math.max(...over.map((y) => Math.min(x.end, y.end)));
+        if (over.length === Number(n) && from === frameOf(t1) && to === frameOf(t2)) for (const y of over) pair(p, y.node.uid, l);
+      }
+    }
+    for (const [, n, ls, t1, t2] of lines.map((x) => REST.exec(x)).filter(Boolean)) {
+      const lanes = ls.split(', ').map(Number); const lo = frameOf(t1); const hi = frameOf(t2);
+      const found = [...overlaps()].filter(([, l]) => lanes.includes(l)).map(([k]) => k).filter((k) => {
+        const [p, q] = k.split(' in lane ')[0].split(' and ').map((u) => L.find((y) => y.node.uid === u));
+        return Math.max(p.abs, q.abs) >= lo && Math.min(p.end, q.end) <= hi;
+      });
+      if (found.length >= Number(n)) for (const k of found) out.add(k);
     }
     return out;
   };

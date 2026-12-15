@@ -9,7 +9,7 @@ import { tmpDir } from './helpers.mjs';
 import { grid, doc, clipOf, el } from './fcpxml-fixtures.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { seedConcepts } from '../src/seed.mjs';
-import { guideForVersion, createGuideViews } from '../src/fcp/guides.mjs';
+import { guideForVersion, guideForRead, createGuideViews } from '../src/fcp/guides.mjs';
 
 const lane = agentActor('run-1', { tool: 'test-model' });
 const ids = [1, 2, 3].map((n) => `a${String(n).padStart(16, '0')}`);
@@ -152,4 +152,18 @@ test('the owner reads the guides of a project, or of one version', async () => {
   const jump = next.subgoals.flatMap((sg) => sg.steps).filter((x) => x.technique === 'jump-cut');
   assert.ok(jump.length && jump.every((x) => x.fade === 'hint'), JSON.stringify(next.subgoals.map((sg) => sg.steps.map((x) => [x.control, x.fade]))));
   s.close();
+});
+
+test('a stored guide that leaves out steps past what a subgoal holds says how many, and which of them name connected items that share time', () => {
+  const s = fresh('guide-left');
+  const read = s.version(one, [1, 2]);
+  const st = (i, check) => ({ do: `Step ${i}.`, why: 'to test', check, panel: 'timeline', control: 'Timeline', at: `00:00:${String(i % 60).padStart(2, '0')}:00`, who: 'owner', action: { op: 'look' } });
+  const steps = Array.from({ length: 70 }, (_, i) => st(i, i === 64 ? 'the clip of a1 at 00:00:04:00 and the clip of a2 at 00:00:04:10 share time in lane 1: look' : 'it is done'));
+  const guide = s.getGuide(guideForRead(s, { project: 'demo', sequence: ids[0], run: read, how: { subgoals: [{ label: 'Many', why_source: [], steps }], unsupported: [], notes: [] } }));
+  assert.equal(guide.subgoals[0].steps.length, 60);
+  assert.deepEqual(guide.pitfalls.map((p) => p.text), ['10 steps are left out: a subgoal holds at most 60 steps. 1 of them says which connected items share time, at 00:00:04:00: look at where Final Cut Pro puts them there.']);
+  // the line is kept when there are more pitfalls than a guide holds
+  const many = Array.from({ length: 30 }, (_, i) => ({ step: 'clip.added', text: `cut0 cannot turn this change into Final Cut steps: change ${i}` }));
+  const full = s.getGuide(guideForRead(s, { project: 'demo', sequence: ids[0], run: read, how: { subgoals: [{ label: 'Many', why_source: [], steps }], unsupported: many, notes: [] } }));
+  assert.match(full.pitfalls[0].text, /^10 steps are left out/);
 });

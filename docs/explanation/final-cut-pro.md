@@ -132,8 +132,12 @@ Two items share time when they do for at least one frame of the project; less th
 A pair that shares time in either version is left as it is. A step that puts an item over another in
 its lane, or works on one of such a pair, is still given, and its check names the two and says to
 look at where Final Cut Pro puts them: each time a step makes the pair, and once for steps that
-work on it while it stays so. Every pair is named whole; past what one check holds, the list goes on
-in a step of its own that only looks. A guide whose steps name a lane says, beside why it is worth
+work on it while it stays so. An item a step leaves over three others or more is named once, with
+how many items it shares time with in its lane and from when to when. Past what one check holds,
+the list goes on in at most three steps of their own that only look, the last of which counts the
+pairs left and says in which lanes and between which times they are. A stored guide that leaves out
+steps past what a subgoal holds says how many, and when those that name items sharing time are, in
+its first pitfall. A guide whose steps name a lane says, beside why it is worth
 following, that a lane is the number Final Cut Pro keeps for where a connected clip sits: lane 1 and
 up are above the primary storyline, lane -1 and down below it. Apple does not say that a lane number
 is a row on screen, so cut0 counts lane 1 as the first row above the primary storyline and lane -1
