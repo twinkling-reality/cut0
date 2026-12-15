@@ -51,6 +51,13 @@ function pitfallsOf(unsupported, left, evidence) {
   return kept.map((text) => ({ text: text.slice(0, 1000), evidence }));
 }
 
+// Why a guide is worth following, then notes: what holds for every time and lane in it, which
+// take no place from the pitfalls.
+const whyOf = (notes = []) => ['To make the change yourself, in Final Cut Pro\'s own commands, and see which techniques it uses.', ...notes].join(' ');
+
+// A guide whose every change is one cut0 cannot turn into steps still says what to do.
+const NOTHING = Object.freeze({ label: 'Nothing cut0 can turn into steps', steps: [{ do: 'Compare the two versions by eye: the pitfalls list each change cut0 could not turn into steps.', why: 'cut0 could not turn these changes into steps', check: 'your timeline matches the new version', who: 'owner' }] });
+
 // The text of an export, as cut0 wrote it.
 function exportText(x) {
   let text;
@@ -114,13 +121,34 @@ export async function guideForVersion(store, { project, version, run, made = [],
     goal: base ? `Turn ${base.id} ("${base.name}") into ${x.id} ("${x.name}") by hand in Final Cut Pro, ${how.duration.from} long to ${how.duration.to}.`
       : `Build ${x.id} ("${x.name}") by hand in Final Cut Pro from an empty project, ${how.duration.to} long.`,
     why: 'To make the change yourself, in Final Cut Pro\'s own commands, and see which techniques it uses.',
-    subgoals: subgoals.length ? subgoals : [{ label: 'Nothing cut0 can turn into steps', steps: [{ do: 'Compare the two versions by eye: the pitfalls list each change cut0 could not turn into steps.', why: 'cut0 could not turn these changes into steps', check: 'your timeline matches the new version', who: 'owner' }] }],
+    subgoals: subgoals.length ? subgoals : [NOTHING],
     app: APP,
     ...(pitfalls.length ? { pitfalls } : {}),
     source_runs: [{ run, ...(base ? { from: base.id } : {}), to: x.id }],
     class: 'D',
   };
   return store.addGuide(DAEMON, project, guide).id;
+}
+
+// The guide of one project's changes between two library reads (steps.mjs finalCutStepsOfRead).
+// sequence: the project's asset id; run: the read's run; from, to: the two backups' dates.
+export function guideForRead(store, { project, sequence, run, from = null, to = null, how }) {
+  if (!how || (!how.subgoals.length && !how.unsupported.length)) return null;
+  const evidence = [sequence, run];
+  const withEvidence = how.subgoals.map((sg) => ({ ...sg, steps: sg.steps.map((st) => ({ ...st, evidence })) }));
+  const { subgoals, left } = packed(withEvidence);
+  const pitfalls = pitfallsOf(how.unsupported, left, evidence);
+  const span = from && to ? `the backup of ${from} to the backup of ${to}` : 'the read before to this one';
+  return store.addGuide(DAEMON, project, {
+    title: `Make the library's latest edits to ${sequence} in Final Cut Pro`,
+    goal: `Make the changes to project ${sequence} from ${span} by hand in Final Cut Pro.`,
+    why: whyOf(how.notes),
+    subgoals: subgoals.length ? subgoals : [NOTHING],
+    app: APP,
+    ...(pitfalls.length ? { pitfalls } : {}),
+    source_runs: [{ run, ...(from ? { from: String(from) } : {}), ...(to ? { to: String(to) } : {}) }],
+    class: 'D',
+  }).id;
 }
 
 export function createGuideViews({ store }) {

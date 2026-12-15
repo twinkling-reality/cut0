@@ -32,6 +32,8 @@ import { readLibrary, toJson, isUnder, MOVIES, PORT_VERSION } from './reader.mjs
 import { copyLibrary, removeCopy } from './copy.mjs';
 import { pickNewestBackup, DEFAULT_ROOT } from './backups.mjs';
 import { diffCopies } from './diff.mjs';
+import { finalCutStepsOfRead } from './steps.mjs';
+import { guideForRead } from './guides.mjs';
 import { mediaIdsOf, liveLibraryOf } from './media-files.mjs';
 import { nicedCmd } from '../media.mjs';
 import { extractorActor, DAEMON } from '../store.mjs';
@@ -289,7 +291,7 @@ function stepOf(s, { sequence, observed, app }) {
 // The reading half of an import, which touches only files: copy the library, read the copy, find
 // the content ids of its media files, and the steps since the copy read before. prevs: the newest
 // run of each library (from lastRuns). Returns plain values with no media paths in them.
-export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, log = () => {} }) {
+export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], log = () => {} }) {
   const got = await copyOf(source, root, { log, wait });
   let doc;
   try {
@@ -315,8 +317,14 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
   let diff = null;
   const prevFolder = prev?.copy ? path.join(root, prev.copy) : null;
   if (prevFolder && got.ours && fs.existsSync(prevFolder)) {
-    const d = diffCopies(prevFolder, got.folder, { keepNames: false });
-    diff = { from: d.old.backupDate ?? null, to: d.new.backupDate ?? null, library: d.library || [], projects: d.projects.map((p) => ({ id: p.project.new.id, steps: p.steps })) };
+    const d = diffCopies(prevFolder, got.folder, { keepNames: false, models: true });
+    const known = new Set(concepts);
+    // The Final Cut steps of a project are extra: a project they cannot be made for still has its
+    // read, and the read counts it (importFcp).
+    const howOf = (p) => {
+      try { return finalCutStepsOfRead(p, { concepts: known }); } catch { return null; }
+    };
+    diff = { from: d.old.backupDate ?? null, to: d.new.backupDate ?? null, library: d.library || [], projects: d.projects.map((p) => ({ id: p.project.new.id, steps: p.steps, how: howOf(p) })) };
   }
   if (got.ours) prune(root, keep, libraryID);
   return { unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, copy: got.ours ? path.basename(got.folder) : null, diff };
@@ -354,12 +362,12 @@ export async function importFcp({ store, project, source = {}, dataDir, log = ()
   const root = copiesRoot(dataDir);
   const keepNames = !!store.settingsOf(project)['share.private'];
   const prevs = lastRuns(store, project);
-  const input = { source, root, wait, keepNames, keep, prevs };
+  const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id) };
   const r = child ? await readInChild(input, log) : await readSide({ ...input, log });
   const prev = prevs[r.libraryID] ?? null;
   const { catalog, backup } = r.library;
   const out = { project, library: hex('fcp-library', r.libraryID).slice(0, 16), catalog, backup, names: keepNames, unchanged: false,
-    assets: { added: 0, known: 0 }, sequences: 0, observations: 0, steps: 0, copy: r.report,
+    assets: { added: 0, known: 0 }, sequences: 0, observations: 0, steps: 0, guides: 0, guides_not_made: 0, copy: r.report,
     files: { found: r.counts.found, missing: r.counts.missing, read: r.counts.hashed, ingested: 0 } };
   if (r.unchanged) {
     return { ...out, unchanged: true, run: prev.id, line: `The library is as it was at run ${prev.id}: nothing written.` };
@@ -392,7 +400,18 @@ export async function importFcp({ store, project, source = {}, dataDir, log = ()
       ...r.diff.projects.flatMap((p) => p.steps.map((s) => stepOf(s, { sequence: sequenceAssetId(p.id), observed, app }))),
     ];
     if (steps.length) out.steps = store.addObservedSteps(env, project, steps).length;
+    // A guide is made after the read is stored, and a guide that cannot be made (no steps could be
+    // worked out for a project with changes, or the guide was not stored) leaves the read as it is,
+    // counted: the log says how many, never which.
+    for (const p of r.diff.projects) {
+      let made = null;
+      try { made = p.how ? guideForRead(store, { project, sequence: sequenceAssetId(p.id), run, from: r.diff.from, to: r.diff.to, how: p.how }) : null; } catch { made = null; }
+      if (made) out.guides++;
+      else if (!p.how ? p.steps.length : p.how.subgoals.length || p.how.unsupported.length) out.guides_not_made++;
+    }
+    if (out.guides_not_made) log(`fcp: run ${run}: no guide for ${out.guides_not_made} project${out.guides_not_made === 1 ? '' : 's'} with changes`);
   }
+  const unmade = out.guides_not_made ? ` cut0 could not make the guide of ${out.guides_not_made} project${out.guides_not_made === 1 ? '' : 's'} with changes.` : '';
   log(`fcp: run ${run}, ${out.sequences} projects, ${out.assets.added + out.assets.known} media (${out.files.found} files found, ${out.files.ingested} ingested), ${out.observations} observations, ${out.steps} steps`);
-  return { ...out, run, line: `Read the library into ${project} as run ${run}: ${out.sequences} projects, ${out.assets.added} new media, ${out.files.found} files found (${out.files.ingested} of them ingested), ${out.observations} observations, ${out.steps} steps since the last read.` };
+  return { ...out, run, line: `Read the library into ${project} as run ${run}: ${out.sequences} projects, ${out.assets.added} new media, ${out.files.found} files found (${out.files.ingested} of them ingested), ${out.observations} observations, ${out.steps} steps since the last read.${unmade}` };
 }

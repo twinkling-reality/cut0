@@ -1,7 +1,7 @@
 //
 //
 
-import { Q, seconds, timecodeOf, nearestFrame, onGrid, ratSeconds } from '../time.mjs';
+import { Q, seconds, timecodeOf, nearestFrame, onGrid, ratSeconds, rateOf } from '../time.mjs';
 import { diffFcpxml, settingsOf, walkItems } from './diff.mjs';
 
 const PAGE = (slug) => `https://support.apple.com/guide/final-cut-pro/${slug}/13.0/mac/27`;
@@ -89,7 +89,9 @@ export function placementsOf(model) {
   return out;
 }
 
-export function finalCutSteps({ changes: found, before, after, frameDuration, drop = false, tcStart = '0s', frameHeight = null, concepts = new Set(), evidence = [] }) {
+// library: the changes come from two library reads, whose effect keyframes are in project time
+// and whose volume keyframes are in the clip's own time (FCPXML gives both from the item's start).
+export function finalCutSteps({ changes: found, before, after, frameDuration, drop = false, tcStart = '0s', frameHeight = null, concepts = new Set(), evidence = [], library = false }) {
   const R = new Q(1n).div(ratSeconds(frameDuration));
   const T0 = ratSeconds(tcStart);
   const onFrame = (t, rate) => onGrid(nearestFrame(t, rate), rate);
@@ -167,6 +169,12 @@ export function finalCutSteps({ changes: found, before, after, frameDuration, dr
   const cannot = (c, what) => { used.add(c); unsupported.push({ step: c.step, ...(c.tc ? { at: c.tc } : {}), text: `cut0 cannot turn this change into Final Cut steps: ${what}` }); };
   const of = (name, kinds = null) => changes.filter((c) => !used.has(c) && (typeof name === 'string' ? c.step === name : name.test(c.step)) && (!kinds || kinds.has(c.kind)));
   const frameKey = (p, t) => `${p}|${nearestFrame(t, R)}`;
+  const keyAt = (n, t) => (library ? seconds(t) : n.start.add(seconds(t)));
+  const volumeAt = (n, t) => n.start.add(seconds(t)).sub(library ? n.sourceIn : 0);
+  const partial = (c, n, k, what) => {
+    const kept = k.times?.length ?? 0;
+    if (Number.isInteger(k.keyframes) && k.keyframes > kept) unsupported.push({ step: c.step, at: tc(n.start), text: `cut0 reads the first ${kept} of the ${k.keyframes} keyframes of ${what} on ${named(n)} at ${tc(n.start)}: set the other ${k.keyframes - kept} as the new version has them.` });
+  };
 
   const kidsOf = new Map();
   for (const p of before.values()) if (p.parent) { if (!kidsOf.has(p.parent)) kidsOf.set(p.parent, []); kidsOf.get(p.parent).push(p); }
@@ -322,7 +330,7 @@ export function finalCutSteps({ changes: found, before, after, frameDuration, dr
 
   for (const c of of('parameter.changed').filter((x) => /retim/i.test(x.effect ?? ''))) {
     const n = after.get(c.id);
-    if (!n) { cannot(c, `the speed of an item at ${c.tc}`); continue; }
+    if (!n || library) { cannot(c, `the speed of ${n ? named(n) : 'an item'} at ${c.tc}${library ? ': cut0 does not read the speed of a clip from a library read' : ''}`); continue; }
     const trimmed = others(c).find((x) => /\.trimmed$/.test(x.step) && before.get(x.id) && near(before.get(x.id).sourceIn, n.sourceIn));
     const go = goto(n.start);
     const done = (list, label, pages) => edit(n.start, label, pages, list, c, ...(trimmed ? [trimmed] : []));
@@ -736,13 +744,15 @@ export function finalCutSteps({ changes: found, before, after, frameDuration, dr
     const to = c.to;
     const go = `Select ${named(n)} at ${tc(n.start)}`;
     if (to && typeof to === 'object' && 'keyframes' in to) {
+      if (library && n.sourceIn === null) { cannot(c, `the volume keyframes of the ${n.kind} at ${tc(n.start)}: cut0 does not know where its own time starts`); return; }
       // FCPXML gives the levels in dB; a library, as the gain it stores
       const db = Array.isArray(to.db);
       const vals = (db ? to.db : to.gain) ?? [];
       if (vals.some((v) => !Number.isFinite(Number(v)))) { cannot(c, `the volume keyframes of the ${n.kind} at ${tc(n.start)}: not every level is a number (${JSON.stringify(vals)})`); return; }
       const unit = db ? ' dB' : ' (gain as the library stores it)';
+      partial(c, n, to, 'the volume');
       edit(n.start, `Animate the volume of ${named(n)}`, ['volumeKeys'], (to.times ?? []).map((t, i) => {
-        const at = n.start.add(seconds(t));
+        const at = volumeAt(n, t);
         return { do: `${go}, Option-click its volume line at ${tc(at)} to add a keyframe, and drag the keyframe to ${vals[i]}${unit}.`, why: 'to change the level over time', check: `a keyframe at ${tc(at)} reads ${vals[i]}${unit}`, panel: 'timeline', control: 'Volume keyframe', value: `${vals[i]}${unit}`, at };
       }), c);
       return;
@@ -814,7 +824,7 @@ export function finalCutSteps({ changes: found, before, after, frameDuration, dr
     const grade = c.action === 'c2pa.adjustedColor' && (graded.get(name)?.size ?? 0) > 1;
     const list = [{ do: `Open the Effects browser (Command-5), find ${shown(p, name)}, and drag it onto ${named(n)} at ${tc(n.start)}.`, why: `to apply ${label} to the clip`, check: `${label} shows in the ${where}`, panel: 'Effects browser', control: 'Effects browser', value: ownEffect(p, name) ? undefined : name, at: n.start, technique: grade ? 'color-grade' : undefined }];
     for (const s of c.set ?? []) {
-      if ('keyframes' in s) { list.push(...keyframeSteps(n, `${where} > ${label} > ${s.param}`, s, where)); continue; }
+      if ('keyframes' in s) { partial(c, n, s, `${label} > ${s.param}`); list.push(...keyframeSteps(n, `${where} > ${label} > ${s.param}`, s, where)); continue; }
       if (/(^|\/)Enabled$/.test(s.param)) continue;
       list.push({ do: `In the ${where}, set ${label} > ${s.param} to ${s.value} (the value as cut0 read it; how Final Cut shows it is not documented).`, why: 'to match the new version\'s setting', check: `${s.param} reads ${s.value}`, panel: where, control: `${where} > ${label} > ${s.param}`, value: s.value, at: n.start });
     }
@@ -823,7 +833,7 @@ export function finalCutSteps({ changes: found, before, after, frameDuration, dr
 
   function keyframeSteps(n, control, p, panel, show = (v) => v) {
     return (p.times ?? []).map((t, i) => {
-      const at = n.start.add(seconds(t));
+      const at = keyAt(n, t);
       return { do: `${goto(at)}, click the Keyframe button beside ${control.split(' > ').slice(1).join(' > ')} in the ${panel} (or press Option-K), and set it to ${show(p.values[i])}.`, why: 'to change the setting over time', check: `a keyframe at ${tc(at)} reads ${show(p.values[i])}`, panel, control, value: show(p.values[i]), at };
     });
   }
@@ -880,6 +890,8 @@ export function finalCutSteps({ changes: found, before, after, frameDuration, dr
       return;
     }
     if (to !== 'default' && 'keyframes' in to) {
+      if (library && e === n.item?.template) { cannot(c, `the keyframes of ${label} > ${p} on the ${n.kind} at ${tc(n.start)}: cut0 does not know where a template's keyframes fall in a library read`); return; }
+      partial(c, n, to, control.split(' > ').slice(1).join(' > '));
       const vals = to.values.map(Number);
       const rising = vals.every((v, i) => i === 0 || v >= vals[i - 1]) && vals.at(-1) > vals[0];
       const falling = vals.every((v, i) => i === 0 || v <= vals[i - 1]) && vals.at(-1) < vals[0];
@@ -931,3 +943,21 @@ export function finalCutHow(oldText, newText, { label, concepts, evidence = [] }
   };
 }
 
+const READ_NOTES = Object.freeze([
+  'Times count from 00:00:00:00, non-drop frame: cut0 does not read the project\'s start timecode or drop frame setting from a library. If the project starts at another timecode, add it to each time.',
+  'Source timecodes are at each medium\'s own frame rate, non-drop frame: cut0 does not read a medium\'s timecode format from a library.',
+]);
+export function finalCutStepsOfRead(p, { concepts } = {}) {
+  const fd = p.models.new.frameDuration;
+  if (!/^[1-9]\d*(\/[1-9]\d*)?s$/.test(fd ?? '')) return null;
+  const [before, after] = [placementsOf(p.models.old), placementsOf(p.models.new)];
+  if (Math.max(before.size, after.size) > MOST_ITEMS) return { ...tooMany(Math.max(before.size, after.size)), notes: READ_NOTES };
+  for (const x of [...before.values(), ...after.values()]) x.sourceRate ??= rateOf(p.models.media?.get(x.item.assetUIDs?.[0]) ?? null);
+  return {
+    ...finalCutSteps({
+      changes: p.steps, before, after, frameDuration: fd,
+      frameHeight: p.models.new.frameSize?.[1] ?? null, concepts, library: true,
+    }),
+    notes: READ_NOTES,
+  };
+}

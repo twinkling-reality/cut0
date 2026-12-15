@@ -528,3 +528,38 @@ test('past what anyone would follow, the steps say so: more clips changing place
   assert.match(t.unsupported[0].text, new RegExp(`a version holds ${MOST_ITEMS + 1} items, and cut0 gives the steps for timelines of up to ${MOST_ITEMS}`));
 });
 
+// ---- from two library reads: the reader's own times ----
+
+test('from two library reads: effect keyframes are project times, volume keyframes the clip\'s own, speed and a 12-keyframe cut are named', async () => {
+  const { diffProjects } = await import('../src/fcp/diff.mjs');
+  const { finalCutStepsOfRead } = await import('../src/fcp/steps.mjs');
+  // A clip at 10 s whose own time starts at 100 s; the reader gives keyframe times in that own time
+  // and, for effects, in project time too.
+  const clip = (extra = {}) => ({ kind: 'clip', id: 'c1', lane: 0, start: 10, tc: '00:00:10:00', duration: 5, sourceStart: 100, startR: '10s', durationR: '5s', sourceStartR: '100s', assets: ['asset-1'], assetUIDs: ['u1'], ...extra });
+  const first = { kind: 'clip', id: 'c0', lane: 0, start: 0, duration: 10, sourceStart: 0, startR: '0s', durationR: '10s', sourceStartR: '0s', assets: ['asset-0'], assetUIDs: ['u0'] };
+  const model = (c, ...more) => ({ id: 'p', frameDuration: '100/2500s', frameSize: [1920, 1080], timeline: [first, c, ...more], markers: [] });
+  const media = new Map([['u0', 25], ['u1', 25], ['u2', 29.97]]);
+  const read = (before, after) => {
+    const d = diffProjects(before, after);
+    return finalCutStepsOfRead(Object.defineProperty({ ...d }, 'models', { value: { old: before, new: after, media } }), { concepts: ALL });
+  };
+  const blur = { id: 'FFGaussianBlur', name: 'Gaussian Blur', type: 'effect.video.filter', key: 'e1', params: [{ param: 'Amount', keyframes: 2, times: [100, 101], projectTimes: [10, 11], values: [0, 50] }] };
+  const r = read(model(clip()), model(clip({ effects: [blur], volume: { keyframes: 2, times: [100, 101], values: [1, 0.5] } })));
+  const s = r.subgoals.flatMap((sg) => sg.steps);
+  assert.deepEqual(s.filter((x) => x.control === 'Video inspector > Gaussian Blur > Amount').map((x) => x.at), ['00:00:10:00', '00:00:11:00']);
+  assert.deepEqual(s.filter((x) => x.control === 'Volume keyframe').map((x) => x.at), ['00:00:10:00', '00:00:11:00']);
+  assert.match(r.notes.join(' '), /Times count from 00:00:00:00, non-drop frame: cut0 does not read the project's start timecode/);
+  // A medium at 29.97 in a 25p project: its source timecodes are at its own rate.
+  const other = { ...clip(), id: 'c2', start: 15, startR: '15s', durationR: '2s', duration: 2, sourceStart: 3600, sourceStartR: '3600s', assets: ['asset-2'], assetUIDs: ['u2'] };
+  const added = read(model(clip()), model(clip(), other)).subgoals.flatMap((sg) => sg.steps).filter((x) => x.panel === 'browser');
+  assert.deepEqual(added.map((x) => /starts on frame (\S+) and ends with frame (\S+) of its source/.exec(x.do).slice(1)), [['00:59:56:12', '00:59:58:11']]);
+  // A retimed clip's speed from a library read is named, never turned into a sampling or keyframe step.
+  const retime = (values) => clip({ retimed: true, adjusted: [{ effect: 'Retime', params: [{ param: 'Time Map', keyframes: 2, times: [100, 105], projectTimes: [10, 15], values }] }] });
+  const sp = read(model(retime([100, 105])), model(retime([100, 102.5])));
+  assert.deepEqual(sp.subgoals, []);
+  assert.match(sp.unsupported[0].text, /cut0 does not read the speed of a clip from a library read/);
+  // 15 keyframes, of which the reader keeps 12.
+  const many = { ...blur, params: [{ param: 'Amount', keyframes: 15, times: Array.from({ length: 12 }, (_, i) => 100 + i / 4), projectTimes: Array.from({ length: 12 }, (_, i) => 10 + i / 4), values: Array.from({ length: 12 }, (_, i) => i) }] };
+  const cut = read(model(clip()), model(clip({ effects: [many] })));
+  assert.match(cut.unsupported.map((u) => u.text).join(' '), /cut0 reads the first 12 of the 15 keyframes of Gaussian Blur > Amount on the clip at 00:00:10:00: set the other 3/);
+});

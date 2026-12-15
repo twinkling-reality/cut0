@@ -92,6 +92,16 @@ test('a later version: a new run, the edit\'s new length, and the steps between 
   assert.equal(steps[0].observed.run, res.json.run);
   assert.equal(steps[0].about.asset, seq);
   assert.ok(steps.every((s) => !s.why && !s.check), 'nobody said why: no why is made up');
+  // The same changes as the steps to make them in Final Cut Pro, in a guide of the project.
+  const guides = d.store.listGuides({ project: 'film' });
+  assert.deepEqual([res.json.guides, guides.length, guides[0].author], [1, 1, DAEMON.actor]);
+  assert.deepEqual(guides[0].source_runs.map((r) => r.run), [res.json.run]);
+  const how = guides[0].subgoals.flatMap((sg) => sg.steps);
+  assert.ok(how.some((s) => /^Trim > Trim (Start|End)$|^Clip edge/.test(s.control)), JSON.stringify(how.map((s) => s.control)));
+  assert.deepEqual(how.filter((s) => s.control === 'Video inspector > Gaussian Blur > Amount').map((s) => s.value), ['20']);
+  assert.ok(how.every((s) => s.evidence.includes(seq) && s.evidence.includes(res.json.run)));
+  assert.deepEqual(leaks(JSON.stringify(guides)), [], 'no names in the guide');
+  assert.match(guides[0].why, / Times count from 00:00:00:00, non-drop frame: cut0 does not read the project's start timecode/, 'what a library read does not give is said');
   const a = d.store.getAsset(seq);
   assert.equal(a.media.duration_exact, '9009/2000', 'the edit is 4.504 s now');
   assert.throws(() => toRange(a, 4, 4.9), /past the end/);
@@ -223,4 +233,18 @@ test('a watch reads each new finished backup once, as a background job on the li
     assert.equal((await watch({ project: 'watched', backups: { root, library: name }, on: false })).json.off, true);
     assert.deepEqual((await watch()).json.watches, []);
   } finally { await d3.stop(); }
+});
+
+test('a guide that cannot be made leaves the read and its steps as they are, counted in the read and in one log line', async () => {
+  const { importFcp: read } = await import('../src/fcp/connector.mjs');
+  const lines = [];
+  const store = Object.assign(Object.create(d.store), { addGuide() { throw new Error('the guide does not fit'); } });
+  const opts = { store, project: 'unguided', dataDir: fs.realpathSync(d.dataDir), log: (l) => lines.push(l), child: false };
+  await read({ ...opts, source: { bundle: v1 } });
+  const out = await read({ ...opts, source: { bundle: v2 } });
+  assert.deepEqual([out.unchanged, out.steps, out.guides, out.guides_not_made], [false, 2, 0, 1]);
+  assert.ok(out.observations > 0);
+  assert.match(out.line, / cut0 could not make the guide of 1 project with changes\.$/);
+  assert.deepEqual(lines.filter((l) => /guide/.test(l)).map((l) => l.replace(/run \S+:/, 'run R:')), ['fcp: run R: no guide for 1 project with changes'], 'a count, no names');
+  assert.deepEqual(d.store.listGuides({ project: 'unguided' }), []);
 });

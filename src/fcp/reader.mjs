@@ -562,6 +562,7 @@ export class Library {
     const ent = { class: st.type(pk), id: short, name: get(m, 'displayName'), type: get(m, 'effectType'), params };
     if (typeof eid === 'string' && (this.keep || builtInEffect(eid))) ent.uid = eid;
     else ent.uid = 'user-template';
+    Object.defineProperty(ent, '_own', { value: !builtInEffect(eid), enumerable: false });
     if (parts.length) ent.parts = parts;
     if (st.type(pk) === 'FFMotionEffect') {
       const vals = st.rel(pk, 'effectValues');
@@ -683,6 +684,7 @@ export class Library {
           if (e._values && e._values.length && !this.brief) o.values = e._values;
         }
         if (e._digest) Object.defineProperty(o, '_digest', { value: e._digest, enumerable: false });
+        if (e._own) Object.defineProperty(o, '_own', { value: true, enumerable: false });
         return o;
       });
       for (const e of user) this.noteEffect(e, false);
@@ -714,6 +716,7 @@ export class Library {
       if (ce) {
         const ent = this.effectEntry(st, ce);
         item.template = ent.id;
+        if (ent._own) Object.defineProperty(item, '_ownTemplate', { value: true, enumerable: false });
         item.templateType = ent.type;
         // title text lives in these values; only the count is reported, never the text
         item.textValues = ent.valueCount ?? 0;
@@ -867,7 +870,7 @@ export class Library {
         for (const s of [...st.rel(c, 'videoEffects'), ...st.rel(c, 'audioEffects')]) {
           for (const e of [...st.rel(s, 'customEffect'), ...st.rel(s, 'effects')]) {
             const ent = this.effectEntry(st, e);
-            fx.push({ id: ent.id, name: ent.name, type: ent.type });
+            fx.push(Object.defineProperty({ id: ent.id, name: ent.name, type: ent.type }, '_own', { value: ent._own, enumerable: false }));
             this.noteEffect(ent, false);
           }
         }

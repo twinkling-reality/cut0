@@ -379,24 +379,31 @@ export function diffProjects(pa, pb, opts = {}) {
   };
 }
 
-// Read two copies and diff every project they share by id (or one named pair).
+// Read two copies and diff every project they share by id (or one named pair). opts.models keeps
+// the two project models on each project's diff, with the frame rate of each medium of the newer
+// copy by its id, as a property that is not serialised.
 export function diffCopies(oldFolder, newFolder, opts = {}) {
   for (const f of [oldFolder, newFolder]) if (isUnder(f, MOVIES)) throw new Error('refusing: copy the library first; folders under ~/Movies are not read');
   const names = new Names(!!opts.keepNames);
   const textDigestKey = crypto.randomBytes(32);
   const read = (folder) => new Library(folder, { keepNames: opts.keepNames, names, textDigestKey }).read();
   const A = read(oldFolder); const B = read(newFolder);
+  const media = new Map((B.assets ?? []).map((a) => [a.uid, a.fps]));
   const pick = (doc, id) => doc.projects.filter((p) => !id || String(p.id).startsWith(id));
+  const diffOf = (pa, pb) => {
+    const r = diffProjects(pa, pb);
+    return opts.models ? Object.defineProperty(r, 'models', { value: { old: pa, new: pb, media } }) : r;
+  };
   const out = { old: { catalogVersion: A.library.catalogVersion, backupDate: A.library.backupDate }, new: { catalogVersion: B.library.catalogVersion, backupDate: B.library.backupDate }, projects: [] };
   if (opts.project && opts.newProject) {
     const [pa] = pick(A, opts.project); const [pb] = pick(B, opts.newProject);
     if (!pa || !pb) throw new Error('project not found');
-    out.projects.push(diffProjects(pa, pb));
+    out.projects.push(diffOf(pa, pb));
   } else {
     const bIds = new Map(B.projects.map((p) => [p.id, p]));
     for (const pa of pick(A, opts.project)) {
       const pb = bIds.get(pa.id);
-      if (pb) out.projects.push(diffProjects(pa, pb));
+      if (pb) out.projects.push(diffOf(pa, pb));
     }
     out.onlyOld = A.projects.filter((p) => !bIds.has(p.id)).map((p) => p.id);
     const aIds = new Set(A.projects.map((p) => p.id));
