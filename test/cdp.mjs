@@ -86,8 +86,10 @@ export async function launchChrome() {
   await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
   let id = 0;
   const waiting = new Map();
+  const listeners = new Map();
   ws.addEventListener('message', (ev) => {
     const m = JSON.parse(ev.data);
+    if (m.method) for (const f of listeners.get(`${m.sessionId}\u0000${m.method}`) ?? []) f(m.params);
     if (!m.id || !waiting.has(m.id)) return;
     const { resolve, reject, method } = waiting.get(m.id);
     waiting.delete(m.id);
@@ -128,7 +130,12 @@ export async function launchChrome() {
       throw new Error(`timed out loading ${url}`);
     };
     const credentials = async () => (await s('WebAuthn.getCredentials', { authenticatorId })).credentials;
-    return { targetId, authenticatorId, send: s, evaluate, navigate, credentials };
+    // A tab can listen for the protocol's events.
+    const on = (method, f) => {
+      const k = `${sessionId}\u0000${method}`;
+      listeners.set(k, [...(listeners.get(k) ?? []), f]);
+    };
+    return { targetId, authenticatorId, send: s, evaluate, navigate, credentials, on };
   }
 
   async function close() {

@@ -25,9 +25,12 @@ a model.
 | `CUT0_CHROME=<binary>` | The Chrome binary for the tests in a real browser. |
 | `CUT0_TEST_CHROME=0` | Skips those tests. |
 
-The tests in Chrome run when Google Chrome is installed. `test/cdp.mjs` starts Chrome headless with
+The tests in Chrome (passkeys, and the board's canvas) run when Google Chrome is installed. `test/cdp.mjs` starts Chrome headless with
 a throwaway profile and a mock keychain, and gives every tab Chrome's virtual authenticator before
 it loads a page, so no real passkey, Touch ID or keychain item is used.
+
+The canvas tests answer the story read, its media and the owner's acts from a synthetic fixture
+(pictures and tones made by ffmpeg), and take their session and live stream from a real daemon.
 
 ## Chrome cannot connect outside this Mac
 

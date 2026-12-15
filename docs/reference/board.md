@@ -1,0 +1,49 @@
+# The board
+
+The board is one screen, the canvas, served by the daemon on `http://localhost:<port>`. It shows
+one project's film (the first project, or the one named by `?project=` in the page's address) and
+changes in place with what the owner looks at: there are no pages, tabs or sidebars. It reads the
+story (`/api/board/story`, see [HTTP API](http-api.md#board-routes-get-board-origin-session)) and
+the owner's live stream, and writes through the owner's begin and finish (a passkey signs when one
+is enrolled).
+
+## Levels
+
+| Level | What it shows |
+| --- | --- |
+| The film | The selected scene playing with sound, with its film time and a ruler of the scenes inside it. Beside it: the scene's name, the agents working on it (what each is doing, each call as one plain line, and what a call read and changed), changes agents propose, and the notes. Under it, the film: section names, a tile per scene (its first frame and its name, its width by its length), and one lane per thread, its name at the left and a line over where it plays. |
+| A scene opened in place | Its versions, 2 to 4 side by side on one clock; only the version heard has sound. Under each: who made it, its length, and Choose. A small graph shows the versions, each joined to the one it came from; a mark shows that version side by side. Past eight, the graph keeps the one playing and the newest, and Show All draws the rest. The notes and the agents working on the scene sit under the versions. In the film below, the opened scene takes 40% of the width and its scenes are named. |
+
+Selecting a thread shows its purpose, what it does in each scene it spans, the agents working on it
+and its notes. An agent's mark (a shape, in ink) sits on the scene or thread it works on, and breathes
+while one of its calls is in flight.
+
+## What the owner can do
+
+| Act | How | Owner op |
+| --- | --- | --- |
+| Open a scene's versions | Compare, Return, or double-click its tile | none |
+| Choose a version | Choose under it, or Return on the version heard | `story_pick` |
+| Split a scene | Split, or Command-B, at the playhead | `scene` with `action: "split"` |
+| Merge with the scene before | Merge | `scene` with `action: "merge"` |
+| Reorder | Option-Left or Option-Right, or drag the tile along its section | `scene` with `action: "order"` |
+| Accept or decline a proposed change | Accept, Decline | `scene_answer` |
+| Add a note to a scene or thread | Type in Add a note, then Return | `precedent` with `kind: "note"` |
+
+Each act shows at once and is put back, with cut0's own line, if the daemon refuses it; the story is then read again. An act on a
+scene cut0 is still saving waits; an act that cannot apply (a merge of a section's first scene, a split
+off the scene) is never sent.
+
+## Keys
+
+| Key | The film | A scene opened in place |
+| --- | --- | --- |
+| Space | Play or pause | Play or pause every version, on one clock |
+| Left, Right | Previous or next scene | Hear the previous or next version |
+| Home, End | First or last scene | |
+| Return | Open the scene's versions | Choose the version heard |
+| Escape | | Back to the film (Done) |
+
+The ruler takes Left and Right (a tenth of a second, a second with Shift) when it has focus. Every
+control is reached with Tab and shows its focus. With Reduce motion on, nothing breathes, the levels
+change at once, and nothing plays by itself.

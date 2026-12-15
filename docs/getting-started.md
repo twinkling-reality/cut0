@@ -25,8 +25,9 @@ node bin/cut0.mjs board-link
 ```
 
 This prints a one-time link. Open it in your browser. The page trades the link's code for the
-owner's session, which it keeps in memory only, and lists your projects and open decisions. A
-reload needs a fresh link: run `board-link` again.
+owner's session, which it keeps in memory only, and shows your film: its scenes left to right, the
+threads under them and the agents working on them (see [The board](reference/board.md)). A reload
+needs a fresh link: run `board-link` again.
 
 ## 3. Ingest a folder
 

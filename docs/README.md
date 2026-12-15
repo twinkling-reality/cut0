@@ -28,6 +28,7 @@ a design.
 
 - [Command line](reference/cli.md): every `cut0` command and option, and the exit codes.
 - [MCP server](reference/mcp.md): protocol revisions, tools, scopes and `cut0://` addresses.
+- [The board](reference/board.md): the one screen, its levels, the owner's acts and keys.
 - [HTTP API](reference/http-api.md): the board, owner, lead and media routes.
 - [Owner actions and settings](reference/owner-actions.md): what the owner can write, and the
   settings that change what agents see.
