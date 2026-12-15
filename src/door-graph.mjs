@@ -18,6 +18,7 @@ import { inside } from './media.mjs';
 import { partKey, WHOLE_FILM } from './graph.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
+import { roleViews } from './roles.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -489,6 +490,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
 
   // A story-record address as an object, or null when the address is not one of these.
   function read(uri) {
+    const role = roleView.read(uri);
+    if (role) return role;
     let m;
     const found = (v, what, id) => {
       if (!v) throw new Refusal({ field: 'uri', fix: `no ${what} ${id}.` }, 404);
@@ -556,5 +559,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x }) {
     return out.join('\n');
   }
 
-  return { line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel };
+  // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
+  const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
+  return { line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

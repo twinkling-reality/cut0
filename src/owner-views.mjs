@@ -15,6 +15,10 @@
 //   /api/board/identities          the identities, each with its outlets, works, arc, series and rules
 //   /api/board/skills              the owner's skill per concept: met, guided, unaided, explained
 //   /api/board/suggestions?project precedents that agree, offered as a rule or a check to confirm
+//   /api/board/agents              the agents by role: mark, role, current title, state, what it is
+//                                  doing, team and recent titles (roles.mjs)
+//   /api/board/agents/<role>       one role whole: its works, the records it changed, the precedents
+//                                  pushed to it, and its merges
 //   /api/board/search?project&q    moments matching words: speech lines, sound events, Vision labels,
 //                                  moments, the owner's words, claims and notes, per asset, ranked
 //                                  (see moment-search.mjs)
@@ -199,6 +203,15 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/search') return search(q);
       if (p === '/api/board/identities') return { identities: store.listIdentities().map((i) => store.identityView(i.id)) };
       if (p === '/api/board/skills') return { skills: store.skills() };
+      if (p === '/api/board/agents') return store.roleRoster();
+      m = /^\/api\/board\/agents\/([^/]{1,400})$/.exec(p);
+      if (m) {
+        let name;
+        try { name = decodeURIComponent(m[1]); } catch { throw new Refusal({ field: 'role', fix: 'the role is its name or key, URL-encoded.' }); }
+        const h = store.roleHistory(name);
+        if (!h) throw new Refusal({ field: 'role', fix: `no role ${JSON.stringify(name)}.` }, 404);
+        return h;
+      }
       if (p === '/api/board/levels') {
         const project = q.get('project');
         checkProjectId(project, 'project');

@@ -18,8 +18,11 @@
 // the output's size and hash, how it ended (an exit code, declined, interrupted), its time and
 // duration, the model, its turn, who made it (the session as its team, and a subagent's id, type,
 // description, model, spawn depth and whether it finished as its agent, from the subagent's
-// meta.json when there is one, else from its parent's call), and the plain line from activity-lines.mjs. With full text on for
-// a session, text is kept instead of its hash, still with secrets and paths taken out. The prompts,
+// meta.json when there is one, else from its parent's call), and the plain line from activity-lines.mjs.
+// A subagent joins as its role (roles.mjs) the first time one of its calls is kept: its type, else
+// its description, with the description as the title of its work and the session as its team.
+// With full text on for a session, text is kept instead of its hash, still with secrets and paths
+// taken out. The prompts,
 // the agent's own text and its thinking are never read into the log. A call to cut0's own tools is
 // linked to the door's row of the same call. Calls still waiting for their result are shown as
 // running in the activity log's "now" view.
@@ -243,6 +246,22 @@ export function createClaudeCode({
   // A tool of cut0's own MCP server, as Claude Code names it (mcp__<server>__<tool>).
   const isDoorTool = (name) => { const { server } = splitTool(name); return server !== null && /cut0/i.test(server); };
 
+  function joinAgent(p) {
+    if (typeof store.joinRole !== 'function' || store.roleOfLane(p.lane)) return;
+    const a = agentOf(p.session, p.agent);
+    const role = a?.type ?? a?.description;
+    if (!role) return;
+    try {
+      store.joinRole({
+        role, lane: p.lane, source: 'claude-code', agent: p.agent, team: { id: p.session, title: null }, title: a.type ? a.description ?? null : null,
+        project: p.project ?? null, cls: 'P', nameCls: a.type ? 'D' : 'P', at: p.time,
+      });
+    } catch (e) {
+      state.stats.errors++;
+      log(`claude-code: ${p.lane} did not join as its role: ${e.message}`);
+    }
+  }
+
   function keep(p, ending, output) {
     const t0 = Date.parse(p.time);
     const t1 = Date.parse(ending.time ?? '');
@@ -255,6 +274,7 @@ export function createClaudeCode({
       model: p.model, client: { name: 'claude-code', version: p.version ?? null }, cls: 'P',
     });
     if (id) {
+      if (p.agent) joinAgent(p);
       state.stats.calls++;
       if (state.files[p.file]) state.files[p.file].calls = (state.files[p.file].calls ?? 0) + 1;
       linkDoor(id, p, ending.time);

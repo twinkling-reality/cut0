@@ -115,6 +115,16 @@ conflicts. Each pushed precedent says its `level`: work, outlet, identity or per
   owner has met, been guided through, done unaided and explained. Learned means done unaided in a
   later work. There are no scores.
 
+## Roles
+
+Your lane has a role: the job you were given, such as Sound or Picks. `brief` returns `roles`:
+the roles known so far with their recent work titles, and `you`, your role with the titles of
+its earlier work and the precedents pushed to it before. Read them before you start.
+
+- When you mint a lane or start a run for a job a known role already does, give that role's name.
+  Do not make a new name for the same job.
+- `cut0://role/<role>` is one role's history.
+
 ## Export
 
 `export_fcpxml` writes ranges in order as an FCPXML 1.14 file for Final Cut Pro. The owner opens

@@ -24,7 +24,7 @@ const USAGE = `usage: cut0 <command> [options]
   passkeys   verify [--data <dir>] [--pin "<fingerprint>"]...
                                             (checks every owner event against the passkeys in the log, and
                                              with pins, each passkey against the fingerprint kept at enrolment)
-  token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] | revoke --lane <name>
+  token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
              --project <id> --retry-failed [all]   (queue failed jobs again: those whose cause is now handled, or all)
   status     [--project <id>]
@@ -201,7 +201,7 @@ async function main(argv) {
     case 'passkeys': return passkeys(a, rest);
     case 'token':
       a.lead = true;
-      if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}) });
+      if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}), ...Object.fromEntries(['role', 'title', 'goal'].filter((k) => typeof a[k] === 'string').map((k) => [k, a[k]])) });
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       break;
     case 'ingest':

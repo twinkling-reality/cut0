@@ -83,6 +83,7 @@ export const TOOLS = [
       + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
+      + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
       + 'cut0://arc/<id>, cut0://series/<id>, cut0://setup/<id>, cut0://payoff/<id>, cut0://fact/<id>, cut0://override/<id>, cut0://reference/<id>, cut0://lift/<id>, cut0://conflict/<id>, '
       + 'and Markdown views cut0://md/<project>/brief, /precedents, /decisions, /bible and cut0://md/glossary.',
     inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
@@ -141,7 +142,8 @@ export const TOOLS = [
   {
     name: 'brief', title: 'Brief for a part of the film',
     description: 'What to know before working on a part: the owner\'s standing precedents for that part and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
-      + 'the open decisions, the versions of the part, and the parts named so far. Without part or topics: every precedent that reaches past one item, and those about the whole film.',
+      + 'the open decisions, the versions of the part, and the parts named so far. Without part or topics: every precedent that reaches past one item, and those about the whole film. '
+      + 'roles: the agent roles known so far with their recent work titles (give a known role\'s name when the job is the same), and your own role with what it did and was told before.',
     inputSchema: { type: 'object', properties: { project: { type: 'string' }, ...declareProps }, required: ['project'], additionalProperties: false },
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
@@ -230,6 +232,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },
   { uriTemplate: 'cut0://bible/{identity}', name: 'bible', description: 'An identity\'s bible as read-only Markdown', mimeType: 'text/markdown' },
+  { uriTemplate: 'cut0://role/{role}', name: 'role', description: 'An agent role: its mark, its works, the precedents pushed to it and the records it changed', mimeType: 'application/json' },
   { uriTemplate: 'cut0://checks/{project}', name: 'checks', description: 'The owner\'s checks for a project: measurable rules run on proposals of ranges and on exports', mimeType: 'application/json' },
   { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a part of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
   { uriTemplate: 'cut0://concept/{id}', name: 'concept', description: 'An editing concept: definition, aliases, broader and related ones, Final Cut steps, examples', mimeType: 'application/json' },

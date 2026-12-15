@@ -22,6 +22,7 @@ import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { withEvents } from './activity.mjs';
 import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
+import { checkRole, checkTitle } from './roles.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -291,7 +292,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
     brief(ctx, a = {}) {
       need(ctx, 'read');
-      return graph.brief(a);
+      return { ...graph.brief(a), ...graph.roles(ctx.lane) };
     },
 
     read(ctx, a = {}) {
@@ -683,8 +684,10 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   };
 
   // Lane tokens: only a caller with the tokens scope mints or revokes them. A mint may declare the
-  // model the lane runs on; it is kept in the activity log, for the lane's profile.
-  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model } = {}) {
+  // model the lane runs on; it is kept in the activity log, for the lane's profile. The lane joins
+  // as its role (the lane's name unless one is given), with the title of its work and the minter's
+  // team, whose goal a mint may give (roles.mjs).
+  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal } = {}) {
     need(ctx, 'tokens');
     if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
     checkLane(lane);
@@ -695,7 +698,13 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {
       throw new Refusal({ field: 'budget', fix: `budget is an object of counts: ${Object.keys(DEFAULT_BUDGET).join(', ')}. A count that is not a whole number counts as 0.` });
     }
-    return store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: budgetOf(budget), note: note ?? `minted by ${ctx.lane}` });
+    const joining = { role: checkRole(role ?? lane), title: checkTitle(title), goal: checkTitle(goal, 'goal') };
+    for (const [k, v] of Object.entries(joining)) checkShape(v, k);
+    return store.atomic(() => {
+      const minted = store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: budgetOf(budget), note: note ?? `minted by ${ctx.lane}` });
+      const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: ctx.lane, team: { id: ctx.lane, title: joining.goal }, title: joining.title });
+      return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}) };
+    });
   }
   function revokeTokens(ctx, { lane, token } = {}) {
     need(ctx, 'tokens');

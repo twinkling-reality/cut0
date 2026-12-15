@@ -27,16 +27,17 @@ import { validateConnector } from './claude-code/settings.mjs';
 import { MOMENT_SEARCH, momentRows, cleanText } from './moment-search.mjs';
 import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mjs';
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, levelStore } from './levels.mjs';
+import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './roles.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
 // run_decision: the owner's yes to a run's plan, or pick of one of its two versions (runner.mjs).
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision'];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', ...ROLE_KINDS.owner];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
-const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon];
+const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon];
 const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
@@ -144,6 +145,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type U
 ${MOMENT_SEARCH}
 ${CHECK_VIEWS}
 ${LEVEL_VIEWS}
+${ROLE_VIEWS}
 ${GRAPH_VIEWS}`;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -195,7 +197,7 @@ function migrateJobs(db) {
   }
 }
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...GRAPH_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 // The owner's level ops and the kind of event each writes.
@@ -492,6 +494,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       default:
         applyGraph({ db, index }, ev, p);
         applyLevels(db, ev, p);
+        applyRoles(db, ev, p);
         break;
     }
   }
@@ -741,6 +744,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const d = store.levelDraft(OWNER, kind, input ?? {});
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
     }])),
+    // One agent role merged into another (roles.mjs).
+    role_merge(input, request) {
+      const d = store.roleMergeDraft(input ?? {});
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
   };
   const external = new Set();
   // The event as it is signed: what will be stored, without its id and chain hashes.
@@ -1337,6 +1345,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     close() { db.close(); },
   };
   store.activity = createActivity(db, store);
+  Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

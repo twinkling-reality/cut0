@@ -20,9 +20,10 @@
 //
 // Each run is its own lane, run-<n>, and so a stable agent id, with a display name ("Agent 4")
 // and a title from the owner's words. Runs for one request share a team (team-<n>): a run joins
-// one with "team" when it starts. The lane has a token minted for each phase alone: short-lived,
-// scoped to the phase (Ask and plan: read; make: read, propose, export), revoked when the phase
-// ends. The agent is the installed Claude Code CLI in headless mode (claude -p, stream-json out),
+// one with "team" when it starts. A run started with a role joins as that role (roles.mjs), with
+// its title as the title of its work and its team's first title as the team's goal. The lane has
+// a token minted for each phase alone: short-lived, scoped to the phase (Ask and plan: read;
+// make: read, propose, export), revoked when the phase ends. The agent is the installed Claude Code CLI in headless mode (claude -p, stream-json out),
 // with an MCP config that names only cut0's door and that token, no built-in tools and an
 // allowlist of cut0's tools. The request goes in on stdin, never on the command line. The child
 // gets a small environment (home, path, locale, the API key if one is set), not the daemon's.
@@ -44,6 +45,7 @@ import { DAEMON } from './store.mjs';
 import { parseSubject } from './records.mjs';
 import { lineFor, word } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
+import { checkRole } from './roles.mjs';
 
 export const MODES = { ask: 'Ask', agent: 'Agent' };
 // What each phase may do. Ask and plan only look; make proposes and exports.
@@ -117,10 +119,10 @@ const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
 // The prompt on stdin: the mode and phase, the project, the range if one was given, the owner's
 // words and, in the make phase, the plan the owner agreed to.
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null }) {
   const ph = phaseOf(mode, phase);
   return [
-    `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), `Project: ${project}`, ...(range ? [`Range: ${range}`] : []), 'Request:', text,
+    `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`, ...(range ? [`Range: ${range}`] : []), 'Request:', text,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
   ].join('\n');
 }
@@ -622,7 +624,12 @@ export function createRunner({
     // The agent never gets a file path or a media file's name, even from the owner's own words:
     // each is replaced with <file> or <path>, in what the agent reads and in the log alike.
     const text = door.scrub(b.text);
-    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team };
+    let role = null;
+    if (b.role !== undefined && b.role !== null) {
+      role = checkRole(b.role);
+      if (door.scrub(role) !== role) throw new Refusal({ field: 'role', fix: 'role is the job in plain words, never a file path or a media file\'s name.' });
+    }
+    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role };
   }
 
   function busy() {
@@ -689,6 +696,17 @@ export function createRunner({
     run.timer.unref?.();
   }
 
+  // A run joins as its role, if it has one. A join that fails leaves the run as it is.
+  function join(r, lane, team, title) {
+    if (!r.role) return null;
+    try {
+      return store.joinRole({ role: r.role, lane, source: 'run', team: team ? { id: team.id, title: team.name ?? null } : null, title, project: r.project, cls: 'P' }).role;
+    } catch (e) {
+      log(`${lane} did not join as its role: ${e.message}`);
+      return null;
+    }
+  }
+
   function start(body) {
     const r = check(body);
     busy();
@@ -701,13 +719,14 @@ export function createRunner({
     const name = `${MODES[r.mode]} ${n}`;
     const { run, args, shown } = launch({ ...r, id, team, name }, phase);
     note(run, 'run_start', {
-      run: id, project: r.project, mode: r.mode, agent: { id, name, program: path.basename(command[0]), flags: shown },
+      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), program: path.basename(command[0]), flags: shown },
       team, title, range: r.range, request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
     }, { cls: 'P', model: r.model });
+    const role = join(r, id, team, title);
     spawnAgent(run, args, promptFor({ ...r, phase }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     return {
-      run: id, lane: id, agent: { id, name }, team, title, mode: r.mode, phase, project: r.project, status: 'running', expires: run.expires,
+      run: id, lane: id, agent: { id, name, ...(role ? { role } : {}) }, team, title, mode: r.mode, phase, project: r.project, status: 'running', expires: run.expires,
       ...(r.withheld ? { withheld: true } : {}),
       line: `Started ${id}: an ${MODES[r.mode]} run in ${r.project}${phase === 'plan' ? ', planning first' : ''}.${r.withheld ? ' File paths and names in the request were withheld from the agent.' : ''} Read its steps at /api/board/runs/${id}.`,
     };
@@ -796,12 +815,14 @@ export function createRunner({
     const a = argsOf(start);
     const r = {
       id, mode: 'agent', project: start.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      provider: providerFor(start.project),
+      role: a.agent?.role ?? null, provider: providerFor(start.project),
     };
     const { run, args, shown } = launch(r, 'make');
     note(run, 'run_go', {
       run: id, project: start.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), provider: r.provider, flags: shown, expires: run.expires,
     }, { cls: 'P' });
+    // A plan the owner changed is the work's new title.
+    if (changed) join(r, id, r.team, titleOf(plan));
     spawnAgent(run, args, promptFor({ ...r, phase: 'make' }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
   }
@@ -868,7 +889,7 @@ export function createRunner({
     const teamName = team ? argsOf(q.teamFirst.get(team.id)).title ?? team.name ?? null : null;
     const e = s.end ?? {};
     return {
-      run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane }, team: team ? { id: team.id, name: teamName } : null,
+      run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane, ...(a.agent?.role ? { role: a.agent.role } : {}) }, team: team ? { id: team.id, name: teamName } : null,
       title: q.title.get(row.lane)?.title ?? a.title ?? null,
       doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
       time: row.time, mode: a.mode, project: row.project, range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
