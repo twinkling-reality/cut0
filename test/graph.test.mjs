@@ -275,14 +275,18 @@ test('a technique the owner did unaided in another guide starts at a hint, until
   s.close();
 });
 
-test('a read of guides works out the owner\'s skills once', () => {
+test('a read of guides works out the owner\'s skills once; the guide of a version is found without reading guides', () => {
   const s = fresh('skills-once');
   const sg = { label: 'cut', steps: [{ do: 'Cut', why: 'w', check: 'c' }] };
-  for (let i = 0; i < 5; i++) s.addGuide(lane, 'demo', { title: `G${i}`, goal: 'g', why: 'w', subgoals: [sg], source_runs: [{ run: 'r1', from: 'x0', to: `x${i + 1}` }] });
+  const ids = Array.from({ length: 5 }, (_, i) => s.addGuide(lane, 'demo', { title: `G${i}`, goal: 'g', why: 'w', subgoals: [sg], source_runs: [{ run: 'r1', from: 'x0', to: `x${i + 1}` }] }).id);
   const skills = s.skills;
   let calls = 0;
   s.skills = () => { calls++; return skills(); };
   assert.equal(s.listGuides({ project: 'demo' }).length, 5);
+  assert.equal(calls, 1);
+  assert.equal(s.guideIdTo({ project: 'demo', author: lane.actor, to: 'x4' }), ids[3]);
+  assert.equal(s.guideIdTo({ project: 'demo', author: lane.actor, to: 'x0' }), null, 'a version a guide starts from is not the one it makes');
+  assert.equal(s.guideIdTo({ project: 'demo', author: 'someone-else', to: 'x4' }), null);
   assert.equal(calls, 1);
   s.close();
 });

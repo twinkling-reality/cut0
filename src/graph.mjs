@@ -19,7 +19,7 @@ import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link', 'reveal'],
   agent: ['decision', 'branch', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
-  daemon: ['concept'],
+  daemon: ['concept', 'guide'],
   relayed: ['precedent', 'practice'],
 });
 export const PRECEDENT_KINDS = ['pick', 'rejection', 'rule', 'delegation', 'reversal', 'ask', 'correction', 'note', 'question'];
@@ -1105,6 +1105,10 @@ export function graphStore(ctx) {
     listGuides({ project, live = true } = {}) {
       const skills = ctx.skills?.() ?? [];
       return all(`SELECT * FROM guides WHERE project = ? ${live ? 'AND superseded_by IS NULL' : ''} ORDER BY event`, project).map((r) => guideOut(r, skills));
+    },
+    // The id of the first guide an author wrote whose source runs end at `to`, without reading it.
+    guideIdTo({ project, author, to }) {
+      return get("SELECT g.id FROM guides g, json_each(g.data, '$.source_runs') r WHERE g.project = ? AND g.author = ? AND json_extract(r.value, '$.to') = ? ORDER BY g.event LIMIT 1", project, author, to)?.id ?? null;
     },
     // The words agents can borrow to phrase a search in the owner's terms: feeling words, topic
     // names, and the glossary's names and aliases. No record text.
