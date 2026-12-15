@@ -71,7 +71,7 @@ test('one post per key; supersede folds the old version under the new one', asyn
   assert.deepEqual(d.store.getPost(v2.json.id).older, [a.json.id]);
   const state = (await boardGet(d, '/api/board/state?project=demo')).json;
   assert.ok(!state.posts.some((p) => p.id === a.json.id), 'the board lists the newest version');
-  for (const p of state.posts) for (const m of p.media) assert.match(m.url, /^\/media\/post\/p\d+\/\d+\?sig=[\w-]+$/);
+  for (const p of state.posts) for (const m of p.media) assert.match(m.url, /^\/media\/post\/p\d+\/\d+\?exp=\d+&sig=[\w-]+$/);
   assert.ok(!JSON.stringify(state).includes(media['clip30.mp4']), 'the board gets media by URL, not by path');
 });
 

@@ -42,6 +42,7 @@ function writeSecret(file, text) {
   fs.writeFileSync(tmp, text, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
+const MEDIA_TTL_S = 3600;
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const BODY_LIMIT = 1024 * 1024;
 // Tools whose call adds a record: answered 201 Created.
@@ -231,8 +232,14 @@ export async function startDaemon(opts = {}) {
   };
   const firstLink = newCode();
   const hasSession = (req) => same(req.headers[SESSION_HEADER], session);
-  const sign = (p) => crypto.createHmac('sha256', session).update(`media\n${p}`).digest('base64url');
-  const signed = (p) => `${p}?sig=${sign(p)}`;
+  // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
+  const sign = (p, exp) => crypto.createHmac('sha256', session).update(`media\n${p}\n${exp}`).digest('base64url');
+  const signed = (p) => { const exp = Math.floor(Date.now() / 1000) + MEDIA_TTL_S; return `${p}?exp=${exp}&sig=${sign(p, exp)}`; };
+  const signedNow = (p, url) => {
+    const exp = Number(url.searchParams.get('exp'));
+    const now = Math.floor(Date.now() / 1000);
+    return Number.isSafeInteger(exp) && exp >= now && exp <= now + MEDIA_TTL_S && same(url.searchParams.get('sig'), sign(p, exp));
+  };
   const noSession = (res) => sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session. Open the board from the link cut0 printed when it started (cut0 board-link prints a fresh one).' });
   const boardDir = opts.boardDir ? fs.realpathSync(opts.boardDir) : null;
   // The kernel's path of each file the media server opens, cached by device and inode for a minute,
@@ -342,7 +349,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (p.startsWith('/media/preview/')) return await previews.serve(req, res, url, { session: hasSession(req), pathOf });
-        if (!hasSession(req) && !same(url.searchParams.get('sig'), sign(p))) return noSession(res);
+        if (!hasSession(req) && !signedNow(p, url)) return noSession(res);
         let m = /^\/media\/post\/(p\d+)\/(\d+)(\/poster)?$/.exec(p);
         if (m) {
           const post = store.getPost(m[1]);

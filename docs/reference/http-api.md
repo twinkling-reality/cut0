@@ -116,8 +116,9 @@ is disconnected. Class N never goes out.
 | `/media/post/<id>/<n>`, `/media/post/<id>/<n>/poster` | A post's media item. |
 | `/media/preview/...` | Preview files. |
 
-Media URLs carry a signature made with the owner's session (`?sig=`), or the request carries the
-session. Files are served with Range support, only from the folders cut0 serves, and only after the
+Media URLs carry an expiry an hour on and a signature of the path and the expiry made with the
+owner's session (`?exp=&sig=`), or the request carries the session. A URL past its expiry is
+refused with 401; the board's state gives fresh ones. Files are served with Range support, only from the folders cut0 serves, and only after the
 opened file is checked to be inside them. Held media is never served.
 
 ## Board page

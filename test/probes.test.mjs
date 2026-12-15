@@ -80,6 +80,14 @@ test('2: board reads and media need the session or a URL it signed; the page lis
   assert.equal((await request(`http://127.0.0.1:${d.port}${bad}`, { headers: { ...forged(d), range: 'bytes=0-1' } })).status, 401);
   const other = card.url.replace(id, await idOf(media['tone.wav']));
   assert.equal((await request(`http://127.0.0.1:${d.port}${other}`, { headers: { ...forged(d), range: 'bytes=0-1' } })).status, 401, 'a signature covers one path');
+  // A signature covers an expiry an hour on: one without it, one past it, or one too far on is refused.
+  const p = `/media/asset/${id}/file`;
+  assert.match(card.url, new RegExp(`^${p}\\?exp=\\d+&sig=[\\w-]+$`));
+  const hmac = (text) => crypto.createHmac('sha256', d.ownerSession).update(text).digest('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  for (const [query, why] of [[`sig=${hmac(`media\n${p}`)}`, 'no expiry'], [`exp=${now - 60}&sig=${hmac(`media\n${p}\n${now - 60}`)}`, 'expired'], [`exp=${now + 3 * 3600}&sig=${hmac(`media\n${p}\n${now + 3 * 3600}`)}`, 'too far on']]) {
+    assert.equal((await request(`http://127.0.0.1:${d.port}${p}?${query}`, { headers: { ...forged(d), range: 'bytes=0-1' } })).status, 401, why);
+  }
 });
 
 // ---------- 3: holds cover derived data ----------
