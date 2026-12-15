@@ -107,6 +107,7 @@ is disconnected. Class N never goes out.
 | `/api/board/story?project=&part=&film=` | The story as parts in film order (`film`: the sequence whose times order them), each with its choices and their options, who made each, its preview and a grid to compare them. See [Story records](../explanation/story-records.md#the-story-as-parts). |
 | `/api/board/passkeys` | The enrolled passkeys, never their fingerprints or codes. |
 | `/api/board/identities`, `/api/board/levels?project=`, `/api/board/skills` | Identities, a work's levels, the owner's skills. |
+| `/api/board/guides?project=&version=` | A project's guides, or those of one version (`x<n>`), each step with its fade. |
 | `/api/board/checks?project=`, `/api/board/suggestions?project=` | The owner's checks; rules or checks the board may offer the owner. |
 | `/api/board/preview/<id>`, `/api/board/previews?project=` | One preview with a URL on the board's origin, signed with the owner session, that expires in an hour; a project's newest previews. |
 

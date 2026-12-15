@@ -38,3 +38,11 @@ takes `--library` and `--backups-root`, not `--bundle` or `--copy`.
 
 A read of an unchanged library writes nothing. See [Final Cut Pro](../explanation/final-cut-pro.md)
 for what a read records.
+
+## See how to make the changes by hand
+
+Each read after the first writes, for each project that changed, a guide with the steps to make
+those changes in Final Cut Pro. The command's result counts them as `guides`, and a project with
+changes whose guide cannot be made as `guides_not_made`, which the daemon log counts too; the read
+is stored either way. The board reads them from `/api/board/guides?project=demo`, and agents read
+them as `cut0://guide/<id>`. See [Show me how](../explanation/final-cut-pro.md#show-me-how).

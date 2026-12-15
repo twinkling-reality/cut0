@@ -71,6 +71,13 @@ A phase keeps its first 500 tool calls as steps, each with its stated intent; pa
 counts them (the end's `phase_steps`), drops the words before them, and one line says so. A tool call named like one of the runner's own rows
 (`run_...`) is kept as `agent:<name>`.
 
+A run that ends with a new version also gets a guide: the steps to make that version by hand in
+Final Cut Pro, from the newest version before the run (or from an empty project), in its commands
+and inspector controls with their guide pages. The end's line names it, as in "Finished with a new
+version x5 after 7 steps; how to make it in Final Cut Pro: guide g3", and its arguments carry it
+as `guide`. A version whose file changed since cut0 wrote it gets no guide. See
+[Final Cut Pro](../explanation/final-cut-pro.md#show-me-how).
+
 ## What leaves the Mac
 
 A run sends the request and whatever the door gives the agent to the model's provider, as any
