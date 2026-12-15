@@ -84,6 +84,19 @@ test('a clip whose start trim lands between two frames of its source is found by
   const at = (primary) => ({ ...model(primary), media: m });
   const s = exact(at([c(1, 100, 40), { ...c(6, 0, 50) }]), at([c(1, 100, 40), { ...c(6, 0, 40), src: new Q(21n, 200n) }]));
   assert.deepEqual(s.map((x) => x.control), ['Trim > Trim Start', 'Trim > Trim End']);
+  // the check names the frame of its source the clip starts in after the guide's own trim, not
+  // the one nearest the new version's in-point: 3.4 and 3.55 frames both land on 3.6, in frame 3
+  for (const [n, d] of [[17n, 150n], [71n, 600n]]) {
+    const t = exact(at([c(1, 100, 40), { ...c(6, 0, 50) }]), at([c(1, 100, 40), { ...c(6, 0, 40), src: new Q(n, d) }]));
+    assert.equal(t[0].check, 'the clip starts at 00:00:01:15 in frame 00:00:00:03 of its source');
+  }
+  // 18 frames of a 23.976 source earlier on a 29.97 timeline, 22.5 frames of it: the trim of 23
+  // leaves the clip 72 frames long, so the end runs 17 frames longer to 89, not 18
+  const m24 = { ...media, 3: { rate: RATES['23.976'], start: new Q(0n), drop: false } };
+  const on = (primary) => ({ R: RATES['29.97'], drop: false, tc0: 0, media: m24, primary, trans: [] });
+  const at24 = (from, dur) => ({ kind: 'clip', m: 3, src: onGrid(from, RATES['23.976']), dur, uid: 'y', conn: [], marks: [] });
+  const e = exact(on([c(1, 0, 30), at24(919, 49)]), on([c(1, 0, 30), at24(901, 89)]));
+  assert.deepEqual(e.map((x) => x.action.frames), [-23, 17]);
 });
 
 test('a connected clip moved on a parent whose start is trimmed lands where the trim leaves its parent', () => {

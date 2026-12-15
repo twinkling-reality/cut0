@@ -5,7 +5,7 @@
 // exact seconds; a clip's volume, when it has one set, is vol in dB. Where Apple's guide does not
 // say what an edit does, the model follows ASSUME.
 
-import { Q, onGrid, tv, conformName, timecodeSeconds, timecodeOf, nearestFrame, frameAtOrBefore } from '../src/time.mjs';
+import { Q, onGrid, tv, conformName, timecodeSeconds, timecodeOf, nearestFrame } from '../src/time.mjs';
 import { el } from './fcpxml-fixtures.mjs';
 
 export const ASSUME = Object.freeze({
@@ -18,7 +18,7 @@ export const ASSUME = Object.freeze({
   reattach: 'a connected clip moved by drag or by typing a duration connects to the primary clip under its first frame',
   told: 'two connected clips of one medium that start on one frame of one lane, alike in length and source, are told apart by what the owner sees: disabled or not, audio or video only, a standard role',
   range_len: 'a marked source range at another rate becomes the nearest whole number of project frames',
-  source_frame: 'a clip whose first frame starts between two frames of its source shows either of them as where it opens: a step may name it by the one it starts in or by the nearer',
+  source_frame: 'a step names a clip whose first frame starts between two frames of its source by the nearer one, and only by that one, as where it opens',
   marker_owner: 'Add Marker with nothing selected puts the marker on the primary clip under the playhead; with a clip selected, on that clip',
   selection: 'a step that names a clip leaves it selected, a new clip comes in selected, and a delete leaves nothing selected; choosing a range in the browser keeps the timeline\'s selection',
   replace_conn: 'Replace keeps the clips connected to the replaced clip, as far from its start as they were, and drops its markers',
@@ -254,10 +254,8 @@ export function perform(old, how) {
   const KIND = { clip: 'clip', gap: 'gap', title: 'title', storyline: 'story' };
   // the item a step names, which it leaves selected
   const find = (t) => { const x = locate(t); selected = x.node; return x; };
-  const shownSrc = (n) => {
-    const md = s.media[n.m];
-    return new Set([frameAtOrBefore(n.src, md.rate), nearestFrame(n.src, md.rate)].map((k) => timecodeOf(onGrid(k, md.rate), md.rate, { drop: md.drop })));
-  };
+  // the source timecode a step names a clip by, at its medium's rate (ASSUME.source_frame)
+  const shownSrc = (n) => { const md = s.media[n.m]; return timecodeOf(onGrid(nearestFrame(n.src, md.rate), md.rate), md.rate, { drop: md.drop }); };
   // the words a step tells one of two alike clips by (ASSUME.told): what the owner sees of it
   const shows = (n, w) => ({ disabled: !!n.dis, enabled: !n.dis, 'audio only': n.only === 'audio', 'video only': n.only === 'video', 'video and audio': !n.only }[w]
     ?? (/^role (\w+)$/.test(w) ? n.role === w.slice(5) : /^not role (\w+)$/.test(w) ? n.role !== w.slice(9) : false));
@@ -268,7 +266,7 @@ export function perform(old, how) {
     const rel = { primary: 'primary', connected: 'conn', storyline: 'story' }[t.place];
     const all = layout(s).filter((x) => x.abs === f && x.rel === rel && x.node.kind === KIND[t.kind] && (x.node.m ?? null) === m
       && (rel === 'primary' || (rel === 'conn' ? x.node.lane : x.parent.lane) === t.lane));
-    const fits = (t.source && m ? all.filter((x) => x.node.src && shownSrc(x.node).has(t.source)) : all).filter((x) => !t.length || x.end - x.abs === framesOf(t.length)).filter((x) => !t.shown || shows(x.node, t.shown));
+    const fits = (t.source && m ? all.filter((x) => x.node.src && shownSrc(x.node) === t.source) : all).filter((x) => !t.length || x.end - x.abs === framesOf(t.length)).filter((x) => !t.shown || shows(x.node, t.shown));
     if (!fits.length) throw new Error(`no ${t.kind}${m ? ` of m${m}` : ''} at ${t.at} in the ${t.place}${t.lane ? ` lane ${t.lane}` : ''}`);
     const same = fits.every((x) => x.node.kind === fits[0].node.kind && x.node.m === fits[0].node.m && x.rel === fits[0].rel && x.end === fits[0].end);
     if (!same) throw new Error(`${fits.length} items fit ${t.kind} at ${t.at}`);
@@ -468,7 +466,7 @@ export function perform(old, how) {
       if (!m) return null;
       const f = frameOf(m[3]); const md = mediumOf(m[1]);
       const fits = L.filter((x) => x.node.lane === lane && x.abs === f && (md ? x.node.m === md : x.node.kind === KIND[m[2]])
-        && (!m[4] || x.end - x.abs === framesOf(m[4])) && (!m[5] || shownSrc(x.node).has(m[5])) && (!m[6] || shows(x.node, toldOf(m[6]))));
+        && (!m[4] || x.end - x.abs === framesOf(m[4])) && (!m[5] || shownSrc(x.node) === m[5]) && (!m[6] || shows(x.node, toldOf(m[6]))));
       // items alike in length, source and how they look are alike in all the owner sees: it names each
       // (or, where the step says how many are alike but for a name or role of the owner's own, in all cut0 shows)
       const alike = fits.every((x) => x.end === fits[0].end && String(x.node.src) === String(fits[0].node.src)

@@ -1,7 +1,7 @@
 //
 //
 
-import { Q, seconds, timecodeOf, nearestFrame, onGrid, ratSeconds, rateOf } from '../time.mjs';
+import { Q, seconds, timecodeOf, nearestFrame, frameAtOrBefore, onGrid, ratSeconds, rateOf } from '../time.mjs';
 import { diffFcpxml, settingsOf, walkItems } from './diff.mjs';
 import { Timeline, PRIMARY, Spent } from './timeline.mjs';
 
@@ -121,6 +121,13 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     // a medium at the project's rate whose timecode format the version does not give has the project's
     return own ? timecodeOf(onFrame(t, own), own, { drop: p.sourceDrop ?? (own.eq(R) && drop) }) : timecodeOf(onFrame(t, R), R, { drop });
   };
+  // Where a clip that starts at t of its source starts, as a check says it: at another rate than
+  // the project's, the frame of its source it starts in, which a start between two frames does not
+  // round up from.
+  const startsWith = (t, p) => {
+    const own = p?.sourceRate ?? null;
+    return own && !own.eq(R) ? `in frame ${timecodeOf(onGrid(frameAtOrBefore(t, own), own), own, { drop: p.sourceDrop ?? false })}` : `with ${srcTc(t, p)}`;
+  };
   const nFrames = (d) => Number(nearestFrame(d, R));
   const fr = (d) => plural(nFrames(d), 'frame');
   const lengthTc = (d) => timecodeOf(onFrame(d, R), R, { drop }); // a length as a timecode from zero
@@ -156,12 +163,16 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const markAfter = new Map(marks.after.map((m) => [m.id, m]));
   const placeOf = (id) => { const x = W.get(id); return x.line === PRIMARY ? 'primary' : x.line !== null ? 'storyline' : 'connected'; };
   const laneOf = (id) => { const x = W.get(id); return x.line === null ? x.lane : x.line === PRIMARY ? 0 : W.get(x.line).lane; };
+  const landedAt = new Map();
+  const landing = (id) => { const x = W.get(id); const l = landedAt.get(id); return l && has(x.src) && l.src.eq(x.src) ? l : null; };
+  const opensAt = (id) => landing(id)?.from ?? W.get(id).src;
+  const ownLength = (id) => W.duration(id).sub(landing(id)?.by ?? ZERO);
   // An item of the working copy as an action points at it: what the owner sees of it in the timeline.
   const target = (id) => {
     const x = W.get(id);
     const told = twins(id).some((k) => laneOf(k) === laneOf(id) && !near(W.duration(k), W.duration(id)));
     const by = tellOf(id);
-    return { kind: x.kind, asset: x.assets?.[0] ?? null, at: tc(W.start(id)), place: placeOf(id), lane: laneOf(id), source: has(x.src) ? srcTc(x.src, x) : null, ...(told ? { length: lengthTc(W.duration(id)) } : {}),
+    return { kind: x.kind, asset: x.assets?.[0] ?? null, at: tc(W.start(id)), place: placeOf(id), lane: laneOf(id), source: has(x.src) ? srcTc(opensAt(id), x) : null, ...(told ? { length: lengthTc(W.duration(id)) } : {}),
       ...(by?.shown ? { shown: by.shown } : by?.alike ? { alike: by.alike } : {}) };
   };
   // The other items of the same kind and media that start with an item.
@@ -190,12 +201,12 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const tellOf = (id) => {
     const by = twins(id).filter((k) => laneOf(k) === laneOf(id));
     if (!by.length || by.every((k) => alikeAll(k, id))) return null;
-    const x = W.get(id); const d = W.duration(id); const src = has(x.src) ? srcTc(x.src, x) : null;
+    const x = W.get(id); const d = W.duration(id); const src = has(x.src) ? srcTc(opensAt(id), x) : null;
     const L = lookOf(id); const mine = standard(id);
     const theirs = [...new Set(by.flatMap(standard))].filter((r) => !mine.includes(r));
     const ways = [
       { is: (k) => near(W.duration(k), d), words: `the one ${len(d)} long` },
-      ...(src ? [{ is: (k) => { const y = W.get(k); return has(y.src) && srcTc(y.src, y) === src; }, words: `the one that opens on ${src} of its source` }] : []),
+      ...(src ? [{ is: (k) => { const y = W.get(k); return has(y.src) && srcTc(opensAt(k), y) === src; }, words: `the one that opens on ${src} of its source` }] : []),
       { is: (k) => lookOf(k).off === L.off, words: L.off ? 'the disabled one' : 'the enabled one', shown: L.off ? 'disabled' : 'enabled' },
       { is: (k) => lookOf(k).only === L.only, words: L.only ? `the ${L.only} only one` : 'the one with both video and audio', shown: L.only ? `${L.only} only` : 'video and audio' },
       ...mine.map((r) => ({ is: (k) => standard(k).includes(r), words: `the one with the ${ROLE_NAMES[r][0]} role`, shown: `role ${r}` })),
@@ -419,14 +430,14 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
         const pred = i ? order[i - 1] : null;
         // past the drags cut0 gives, the working copy is put in order with no step
         if (many) { takes(W.moveAfter(id, pred, k)); used.add(moving.get(id)); return; }
-        const o = W.get(id);
+        const o = W.get(id); const opens = has(o.src) ? srcTc(opensAt(id), o) : null;
         const from = W.start(id); const tg = target(id);
         const onto = pred ? `to just after ${here(pred)}` : `to the start of the ${where}`;
         const action = { op: 'moveAfter', target: tg, after: pred ? target(pred) : null, line: k === PRIMARY ? null : tc(W.start(k)) };
         takes(ripple((t) => t.moveAfter(id, pred, k), id));
         const at = W.start(id);
         edit(`Move ${named(o)} to ${tc(at)}`, ['arrange'], [{
-          do: `Drag ${named(o)}${has(o.src) ? ` (the one that opens on ${srcTc(o.src, o)} of its source)` : ''} at ${tc(from)} ${onto}, so it starts at ${tc(at)}.`,
+          do: `Drag ${named(o)}${opens ? ` (the one that opens on ${opens} of its source)` : ''} at ${tc(from)} ${onto}, so it starts at ${tc(at)}.`,
           why: 'the new version plays it in another place in its storyline; clips that change places are moved first', check: `${named(o)} starts at ${tc(at)}`,
           panel: 'timeline', control: 'Drag in the timeline', at, action: { ...action, to: tc(at) },
         }], moving.get(id));
@@ -611,11 +622,11 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     const pred = i < 0 ? null : order[i];
     const index = pred === null ? 0 : L.indexOf(pred) + 1;
     const t = pred === null ? W.base : W.end(pred);
-    const x = W.get(id); const what = x.line === null ? connectedHere(id, { lane: true }) : here(id); const tg = target(id);
+    const x = W.get(id); const what = x.line === null ? connectedHere(id, { lane: true }) : here(id); const tg = target(id); const opens = has(x.src) ? srcTc(opensAt(id), x) : null;
     const onto = pred === null ? 'at the start of the primary storyline' : `just after ${here(pred)}`;
     takes(ripple((t) => t.moveIn(id, k, index), id, k));
     edit(`Move ${named(x)} into the primary storyline at ${tc(t)}`, ['arrange'], [{
-      do: `Drag ${what}${has(x.src) ? ` (the one that opens on ${srcTc(x.src, x)} of its source)` : ''} into the primary storyline, to the edit point at ${tc(t)} ${onto}.`,
+      do: `Drag ${what}${opens ? ` (the one that opens on ${opens} of its source)` : ''} into the primary storyline, to the edit point at ${tc(t)} ${onto}.`,
       why: 'the new version plays it in the primary storyline; dragged to an edit point there, it is inserted', check: `${named(x)} starts at ${tc(t)} in the primary storyline, and what came after it there starts ${fr(x.dur)} later`,
       panel: 'timeline', control: 'Drag in the timeline', at: t, action: { op: 'dragIn', target: tg, at: tc(t) },
     }], ...moves);
@@ -759,6 +770,9 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     const give = () => { if (list.length) edit(`Trim ${named(n)} at ${tc(W.start(id))}`, ['trim', 'timecode'], list.splice(0), c); };
     if (!near(dIn, 0)) {
       const s0 = W.start(id); const tg = target(id); const what = here(id);
+      const whole = dIn.n < 0n ? onGrid(nFrames(dIn.mul(-1)), R).mul(-1) : onGrid(nFrames(dIn), R);
+      const from = x.src.add(whole);
+      const lands = startsWith(from, n);
       let one;
       if (dIn.n > 0n) {
         // what is connected to its content moves back with it: one the trim would take before the
@@ -766,23 +780,24 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
         if (!connected) for (const k of [...W.get(id).kids]) if (W.start(k).sub(dIn).cmp(W.base) < 0) nudgeConnected(k, dIn, 'so the trim, which takes it back with the clip\'s content, leaves it where it is');
         const at = s0.add(dIn);
         one = { do: `${goto(at)} (the frame that now opens the clip), select ${what}, and choose Trim > Trim Start (Option-[).`, why: `to start the clip ${fr(dIn)} later in its source, at ${srcTc(n.sourceIn, n)}`,
-          check: `the clip ${connected ? `starts at ${tc(at)}` : `starts at ${tc(s0)}`} with ${srcTc(n.sourceIn, n)} of its source`, panel: 'timeline', control: 'Trim > Trim Start', at, action: { op: 'trimStart', target: tg, at: tc(at) } };
+          check: `the clip ${connected ? `starts at ${tc(at)}` : `starts at ${tc(s0)}`} ${lands} of its source`, panel: 'timeline', control: 'Trim > Trim Start', at, action: { op: 'trimStart', target: tg, at: tc(at) } };
       } else {
         one = { do: `Click the start edge of ${what} so it highlights, type -${typed(dIn.mul(-1))} (${fr(dIn.mul(-1))}), and press Return.`, why: `to start the clip ${fr(dIn.mul(-1))} earlier in its source, at ${srcTc(n.sourceIn, n)}`,
-          check: `the clip starts${connected ? ` at ${tc(s0.add(dIn))}` : ''} with ${srcTc(n.sourceIn, n)} of its source`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: s0, action: { op: 'trimEdge', target: tg, edge: 'start', frames: -nFrames(dIn.mul(-1)) } };
+          check: `the clip starts${connected ? ` at ${tc(s0.add(dIn))}` : ''} ${lands} of its source`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: s0, action: { op: 'trimEdge', target: tg, edge: 'start', frames: -nFrames(dIn.mul(-1)) } };
       }
-      staged(give, () => along(id, (t) => t.trimStart(id, dIn)));
+      staged(give, () => { along(id, (t) => t.trimStart(id, dIn)); if (!from.eq(W.get(id).src)) landedAt.set(id, { from, src: W.get(id).src, by: whole.sub(dIn) }); });
       list.push(one);
     }
     const dOut = n.sourceIn.add(n.duration).sub(W.get(id).src.add(W.get(id).dur));
     if (!near(dOut, 0)) {
       const tg = target(id); const e = W.end(id); const what = here(id);
-      const at = W.start(id).add(n.duration);
-      const two = dOut.n < 0n
-        ? { do: `${goto(at)}, select ${what}, and choose Trim > Trim End (Option-]).`, why: `to end the clip ${fr(dOut.mul(-1))} sooner`, check: `the clip ends at ${tc(at)}, ${len(n.duration)} long`, panel: 'timeline', control: 'Trim > Trim End', at, action: { op: 'trimEnd', target: tg, at: tc(at) } }
-        : { do: `Click the end edge of ${what} (at ${tc(e)}) so it highlights, type +${typed(dOut)} (${fr(dOut)}), and press Return.`, why: `to let the clip run ${fr(dOut)} longer`, check: `the clip ends at ${tc(at)}, ${len(n.duration)} long`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: e, action: { op: 'trimEdge', target: tg, edge: 'end', frames: nFrames(dOut) } };
+      // from the length the owner has, which a start trim between frames of the source leaves
+      const at = W.start(id).add(n.duration); const more = n.duration.sub(ownLength(id));
+      const two = more.n < 0n
+        ? { do: `${goto(at)}, select ${what}, and choose Trim > Trim End (Option-]).`, why: `to end the clip ${fr(more.mul(-1))} sooner`, check: `the clip ends at ${tc(at)}, ${len(n.duration)} long`, panel: 'timeline', control: 'Trim > Trim End', at, action: { op: 'trimEnd', target: tg, at: tc(at) } }
+        : { do: `Click the end edge of ${what} (at ${tc(e)}) so it highlights, type +${typed(more)} (${fr(more)}), and press Return.`, why: `to let the clip run ${fr(more)} longer`, check: `the clip ends at ${tc(at)}, ${len(n.duration)} long`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: e, action: { op: 'trimEdge', target: tg, edge: 'end', frames: nFrames(more) } };
       staged(give, () => along(id, (t) => t.setDuration(id, n.duration)));
-      list.push(two);
+      if (nFrames(more) !== 0) list.push(two);
     }
     give();
     used.add(c);
@@ -1049,7 +1064,7 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   function dragOut(m) {
     const id = m.id; const n = after.get(id);
     if (W.get(id).kids.length) { cannot(m, `${named(n)} at ${tc(W.start(id))} goes out of its storyline with clips still connected to it`); return true; }
-    const w = W.start(id); const what = here(id); const tg = target(id); const x = W.get(id);
+    const w = W.start(id); const what = here(id); const tg = target(id); const x = W.get(id); const opens = has(x.src) ? srcTc(opensAt(id), x) : null;
     const r = reach(id);
     const { node, gone } = ripple((t) => t.takeOut(id), id);
     takes(gone);
@@ -1062,7 +1077,7 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     W.connect({ ...node, kids: [] }, e, lane);
     const why = lane !== n.lane ? 'to make its changes in a lane no other clip is in; it goes to its place next' : near(e, at) ? 'the new version plays it here' : `its start, trimmed ${fr(r.at.n < 0n ? r.at.mul(-1) : r.at)} ${r.at.n < 0n ? 'earlier' : 'later'} next, is then where the new version plays it`;
     edit(`Move ${named(x)} out of the storyline to ${tc(e)}`, ['arrange'], [
-      { do: `Drag ${what}${has(x.src) ? ` (the one that opens on ${srcTc(x.src, x)} of its source)` : ''} ${lane > 0 ? 'up' : 'down'} out of its storyline, into lane ${lane}.`, why: 'the new version plays it over the storyline, not in it', check: `${named(x)} is out of its storyline, in lane ${lane}, and the clips that came after it in the storyline close up behind it`, panel: 'timeline', control: 'Drag in the timeline', at: w, action: { op: 'dragOut', target: tg, lane } },
+      { do: `Drag ${what}${opens ? ` (the one that opens on ${opens} of its source)` : ''} ${lane > 0 ? 'up' : 'down'} out of its storyline, into lane ${lane}.`, why: 'the new version plays it over the storyline, not in it', check: `${named(x)} is out of its storyline, in lane ${lane}, and the clips that came after it in the storyline close up behind it`, panel: 'timeline', control: 'Drag in the timeline', at: w, action: { op: 'dragOut', target: tg, lane } },
       { do: `Drag it to ${tc(e)} in lane ${lane}, so it connects to ${host}.`, why, check: `${named(n)} starts at ${tc(e)} in lane ${lane}, connected to ${host}`, panel: 'timeline', control: 'Drag in the timeline', at: e, action: { op: 'dragTo', at: tc(e), lane } },
     ], m);
     return finish(id);
