@@ -106,7 +106,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
   }
 
   // Decode the first sound track to 16 kHz mono WAV in the work folder (for SoundAnalysis and Speech).
-  async function wav(file, key, { start, duration } = {}) {
+  async function wav(file, key, { start, duration, stream = 0 } = {}) {
     fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const out = path.join(workDir, `${key}.wav`);
     if (fs.existsSync(out)) return out;
@@ -115,7 +115,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     if (start !== undefined) args.push('-ss', String(start));
     args.push(...SAFE_INPUT, '-i', file);
     if (duration !== undefined) args.push('-t', String(duration));
-    args.push('-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
+    args.push('-map', `0:a:${stream}`, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
     await ffmpeg(args);
     await fsp.rename(tmp, out);
     return out;
@@ -153,10 +153,10 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
 
     // Loudness: momentary loudness (400 ms) every 50 ms from K-weighted block powers, plus
     // integrated loudness, loudness range and true peak from ffmpeg's ebur128 on the same pass.
-    async loudness(file, { duration, key, onProgress }) {
+    async loudness(file, { duration, key, onProgress, stream = 0 }) {
       fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
       const blocksFile = path.join(workDir, `${key}.k50`);
-      const graph = `[0:a:0]aresample=48000,asplit=2[k][e];[k]${K_WEIGHT},asetnsamples=n=2400:p=0,`
+      const graph = `[0:a:${stream}]aresample=48000,asplit=2[k][e];[k]${K_WEIGHT},asetnsamples=n=2400:p=0,`
         + `astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=mode=print:file='${graphPath(blocksFile)}'[ko];`
         + '[e]ebur128=peak=true:framelog=quiet[eo]';
       const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'info', ...SAFE_INPUT, '-i', file, '-filter_complex', graph,
@@ -246,6 +246,14 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       const input = pieces.map((p) => `${p.file}\t${p.offset}`).join('\n') + '\n';
       const { done, items, head } = await runLines(bin, ['speech', '--locale', locale], { input, onProgress });
       return { locale: head?.locale ?? done.locale, installed: head?.installed ?? [], files: items, audio_s: done.audio_s, wall_s: done.wall_s };
+    },
+
+    // What a still says about itself (ImageIO): make, model, software, lens, when and where it was taken.
+    async meta(file) {
+      const bin = await tool();
+      const { done } = await runLines(bin, ['meta', file]);
+      const { done: _d, ...fields } = done;
+      return fields;
     },
 
     // Vision on one frame a second (a still is one frame). With a tolerance, each sample is the

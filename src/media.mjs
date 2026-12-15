@@ -324,6 +324,48 @@ function rotationOf(stream) {
 }
 
 // Probe one file and decide how it will be served. Refuses with a fix when it cannot be used.
+// A sound stream ffmpeg can decode. Some cameras write an audio-typed stream with no codec, and
+// mapping that stream fails the whole command.
+export const decodableSound = (s) => s?.codec_type === 'audio' && typeof s.codec_name === 'string' && !['', 'none', 'unknown'].includes(s.codec_name);
+// The sound stream to read, as its index among the file's audio streams (for -map 0:a:<index>):
+// the first one ffmpeg can decode, or null when there is none.
+export async function soundStreamOf(file) {
+  const { stdout } = await run('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-select_streams', 'a', '-show_entries', 'stream=index,codec_type,codec_name', '-print_format', 'json', file], { timeoutMs: 30000 });
+  const list = JSON.parse(stdout).streams ?? [];
+  const k = list.findIndex(decodableSound);
+  return { index: k < 0 ? null : k, streams: list.length };
+}
+// The sound stream of a media item: as probed at ingest, or asked of the file now.
+async function streamOf(m) {
+  if (m.soundStream !== undefined) return m.soundStream;
+  if (Number.isInteger(m.sound?.stream)) return m.sound.stream;
+  return (await soundStreamOf(m.path)).index;
+}
+const soundMap = (k) => (Number.isInteger(k) ? ['-map', `0:a:${k}`] : []);
+
+// What a movie or sound file says about itself, from ffprobe's format tags: the camera's make and
+// model and the software (QuickTime keys, or the plain make and model tags), when it was taken,
+// and where (ISO 6709 location). Returns { camera, taken, place }, each null when not there.
+export function metaOfTags(tags = {}) {
+  const t = Object.fromEntries(Object.entries(tags).map(([k, v]) => [k.toLowerCase(), typeof v === 'string' ? v.trim() : v]));
+  const pick = (...keys) => { for (const k of keys) if (typeof t[k] === 'string' && t[k]) return t[k].slice(0, 120); return null; };
+  const camera = {
+    make: pick('com.apple.quicktime.make', 'make', 'com.android.manufacturer'),
+    model: pick('com.apple.quicktime.model', 'model', 'com.android.model'),
+    software: pick('com.apple.quicktime.software', 'software'),
+  };
+  const taken = pick('com.apple.quicktime.creationdate');
+  return { camera, taken, place: iso6709(pick('com.apple.quicktime.location.iso6709', 'location', 'location-eng')) };
+}
+// "+12.3456-045.6789+010.000/" to { lat, lon, alt }.
+export function iso6709(s) {
+  const m = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?/.exec(String(s ?? ''));
+  if (!m) return null;
+  const [lat, lon] = [Number(m[1]), Number(m[2])];
+  if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return null;
+  return { lat, lon, ...(m[3] ? { alt: Number(m[3]) } : {}) };
+}
+
 export async function inspect(file, field = 'path', { id } = {}) {
   let st;
   try {
@@ -347,14 +389,16 @@ export async function inspect(file, field = 'path', { id } = {}) {
   const fmt = probe.format || {};
   const streams = probe.streams || [];
   const v = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
-  const a = streams.find((s) => s.codec_type === 'audio');
+  const audios = streams.filter((s) => s.codec_type === 'audio');
+  const soundAt = audios.findIndex(decodableSound);
+  const a = soundAt < 0 ? null : audios[soundAt];
   const hash = id ?? (await contentId(file)).id;
   const base = { hash, bytes: st.size };
   const isImage = IMAGE_OK.has(ext) || STILL_EXT.has(ext) || /(_pipe|image2)/.test(fmt.format_name || '');
   const tags = { ...(fmt.tags || {}) };
   const taken = tags['com.apple.quicktime.creationdate'] ?? null;
   const created = tags.creation_time ?? null;
-  const sound = a ? { codec: a.codec_name, channels: a.channels ?? null, rate: Number(a.sample_rate) || null } : null;
+  const sound = a ? { codec: a.codec_name, channels: a.channels ?? null, rate: Number(a.sample_rate) || null, stream: soundAt } : null;
 
   if (isImage && v) {
     const proxy = !IMAGE_OK.has(ext);
@@ -405,6 +449,7 @@ export async function inspect(file, field = 'path', { id } = {}) {
       status: proxy ? 'pending' : 'ready', poster_status: 'none',
     };
   }
+  if (audios.length) throw new Refusal({ field, fix: `${path.basename(file)} has sound, but no sound stream with a codec ffmpeg can decode.` });
   throw new Refusal({ field, fix: `${path.basename(file)} has no picture or sound that ffprobe can read.` });
 }
 
@@ -444,21 +489,21 @@ function videoArgs(src, out, m, { hardware }) {
     if (scale < 1) vf.push(`scale=${outW}:${outH}`);
     vf.push('format=yuv420p');
   }
-  args.push(...SAFE_INPUT, '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf.join(','),
+  args.push(...SAFE_INPUT, '-i', src, '-map', '0:v:0', ...soundMap(m.soundStream), '-vf', vf.join(','),
     '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', '-f', 'mp4', out);
   return args;
 }
 
 // Black and silence the held ranges of a playable file. The source is never served for held media.
-async function makeHeld(m, base, proxyDir) {
+async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?']) {
   const tag = holdTag(m.hold);
   const ext = m.type === 'audio' ? '.m4a' : '.mp4';
   const out = path.join(proxyDir, `${m.hash}-held-${tag}${ext}`);
   if (fs.existsSync(out)) return out;
   const tmp = `${out}.part-${process.pid}${ext}`;
   const when = m.hold.map(([a, b]) => `between(t,${a},${b})`).join('+');
-  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', base, '-map', '0:v:0?', '-map', '0:a:0?'];
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', base, '-map', '0:v:0?', ...sound];
   if (m.type === 'video') {
     const fps = m.fps || 30;
     args.push('-vf', `drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='${when}',format=yuv420p`,
@@ -489,7 +534,7 @@ export async function makeRemux(m, { proxyDir, onProgress } = {}) {
   if (fs.existsSync(out)) return { out, note: 'HEVC as it is, in MP4' };
   const tmp = `${out}.part-${process.pid}.mp4`;
   const sound = m.audio === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2'];
-  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', '0:v:0', '-map', '0:a:0?',
+  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', '0:v:0', ...soundMap(await streamOf(m)),
     '-c:v', 'copy', '-tag:v', 'hvc1', ...sound, '-movflags', '+faststart', '-f', 'mp4', tmp], { onProgress, duration: m.duration });
   await fsp.rename(tmp, out);
   return { out, note: 'HEVC as it is, in MP4' };
@@ -501,7 +546,8 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
   if (Array.isArray(m.hold)) {
     const own = m.reasons.filter((r) => r !== HELD_REASON);
     const base = own.length ? (await makeProxy({ ...m, hold: undefined, reasons: own }, { proxyDir, log, onProgress })).out : m.path;
-    return { out: await makeHeld(m, base, proxyDir), note: null, held_tag: holdTag(m.hold) };
+    const sound = base === m.path ? soundMap(m.type === 'image' ? null : await streamOf(m)) : ['-map', '0:a:0?'];
+    return { out: await makeHeld(m, base, proxyDir, sound), note: null, held_tag: holdTag(m.hold) };
   }
   const ext = m.type === 'image' ? '.jpg' : m.type === 'audio' ? '.m4a' : '.mp4';
   const out = path.join(proxyDir, m.hash + ext);
@@ -512,10 +558,13 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
     await checkInput(m.path, 'image');
     await run(...nicedCmd('sips', ['-s', 'format', 'jpeg', m.path, '--out', tmp]));
   } else if (m.type === 'audio') {
-    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
+    const k = await streamOf(m);
+    if (k === null) throw new Error('no sound stream ffmpeg can decode: each audio stream lacks a codec');
+    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE_INPUT, '-i', m.path, '-map', `0:a:${k}`, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', tmp],
       { onProgress, duration: m.duration });
   } else {
     const hardware = m.plan.hdr || m.plan.deep;
+    m = { ...m, soundStream: await streamOf(m) };
     try {
       await ffmpeg(videoArgs(m.path, tmp, m, { hardware }), { onProgress, duration: m.duration });
     } catch (e) {

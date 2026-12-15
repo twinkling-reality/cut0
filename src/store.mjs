@@ -22,6 +22,7 @@ import {
 import { ownerChallenge, eventHash as signedHash, challengeStore } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
+import { CALLS, eventList, createActivity } from './activity.mjs';
 
 export const VERSION = '0.1.0';
 export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', ...GRAPH_KINDS.owner];
@@ -155,11 +156,12 @@ CREATE INDEX IF NOT EXISTS job_deps_dep ON job_deps (dep);
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2],
-  segment: ['cpu', 3], hash: ['cpu', 3], 'fcp-read': ['library', 2],
+  segment: ['cpu', 3], hash: ['cpu', 3], 'fcp-read': ['light', 2], meta: ['light', 2],
 };
-export const RESOURCES = ['encode', 'decode', 'cpu', 'library'];
-// Resources whose jobs read no footage, so they need not wait for the media first.
-const UNGATED = new Set(['library']);
+export const RESOURCES = ['encode', 'decode', 'cpu', 'light'];
+// Jobs that read only file headers and library databases, and decode no footage: they need not
+// wait for the media first.
+const UNGATED = new Set(['light']);
 // Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
 export const FIRST_ANALYSIS_TIER = 2;
 const planOf = (kind) => JOB_PLAN[kind] ?? ['cpu', 2];
@@ -242,6 +244,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
   db.exec('BEGIN');
   try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
   db.exec(JOB_INDEXES);
+  db.exec(CALLS);
 
   const q = {
     head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
@@ -308,6 +311,9 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       head = q.head.get() ?? { id: 0, hash: ZERO };
       moved = false;
       loadAuth();
+      // The events that were rolled back were never written by the call.
+      const seen = eventList();
+      if (seen) for (let i = seen.length - 1; i >= 0; i--) if (seen[i].id > head.id) seen.splice(i, 1);
       throw e;
     } finally {
       depth--;
@@ -476,6 +482,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     moved = true;
     apply(row);
     authApply(row);
+    eventList()?.push({ id, ref, kind, class: row.class, supersedes: typeof payload?.supersedes === 'string' ? payload.supersedes : null });
     return { id, time, ref };
   }
 
@@ -1128,7 +1135,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
       });
     },
     // The next job for one of these resources: nothing it waits on unfinished; board media and
-    // proxies first (no analysis starts while one is queued or running, though a library read
+    // proxies first (no analysis starts while one is queued or running, though a light job
     // may); then by tier and age.
     nextJob(resources = RESOURCES) {
       const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
@@ -1233,6 +1240,7 @@ export function openStore(file, { key = null, onHead = null } = {}) {
     atomic(fn) { return tx(fn); },
     close() { db.close(); },
   };
+  store.activity = createActivity(db, store);
   Object.assign(store, graphStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

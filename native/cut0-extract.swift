@@ -12,6 +12,11 @@
 //            Vision on frames taken every <every> seconds (a still is one frame): labels, an
 //            aesthetics score, counts of people and faces (never who), the change from the frame
 //            before (feature print distance), and how the picture moved over the next <pair> seconds.
+//        cut0-extract meta <still>
+//            What a picture says about itself (ImageIO): the camera's make and model, the software
+//            and lens, when it was taken, and where (latitude, longitude, altitude) when it holds a
+//            location. One line {"done": true, ...} with the fields found. Movies and sound are
+//            read with ffprobe instead.
 //        cut0-extract fdpath <fd>...
 //            The path the kernel has now for each open file descriptor given, inherited from the
 //            caller (fcntl F_GETPATH): which file was opened, however the path to it was resolved.
@@ -29,7 +34,7 @@ import UniformTypeIdentifiers
 import Vision
 import simd
 
-let TOOL_VERSION = "2"
+let TOOL_VERSION = "3"
 let SOUND_FLOOR = 0.3       // a sound class is reported from this confidence up
 let LABEL_FLOOR: Float = 0.3
 
@@ -278,6 +283,44 @@ func vision(_ args: [String]) async {
           "ms_per_frame": round3(frames > 0 ? wall * 1000 / Double(frames) : 0)])
 }
 
+// ---------- what a file says about itself ----------
+
+// EXIF "2026:12:03 14:22:05" and "+13:00" to "2026-12-03T14:22:05+13:00".
+func exifTime(_ s: String, _ offset: String?) -> String? {
+    let p = s.split(separator: " ")
+    guard p.count == 2 else { return nil }
+    return p[0].replacingOccurrences(of: ":", with: "-") + "T" + p[1] + (offset ?? "")
+}
+
+func meta(_ path: String) {
+    let url = URL(fileURLWithPath: path)
+    var out: [String: Any] = [:]
+    guard stillTypes.contains(url.pathExtension.lowercased()) else { fail("meta reads stills; movies and sound are read with ffprobe") }
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { fail("not a picture this Mac can read") }
+    let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]
+    let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
+    let gps = props[kCGImagePropertyGPSDictionary as String] as? [String: Any] ?? [:]
+    if let v = tiff[kCGImagePropertyTIFFMake as String] as? String { out["make"] = v }
+    if let v = tiff[kCGImagePropertyTIFFModel as String] as? String { out["model"] = v }
+    if let v = tiff[kCGImagePropertyTIFFSoftware as String] as? String { out["software"] = v }
+    if let v = exif[kCGImagePropertyExifLensModel as String] as? String { out["lens"] = v }
+    if let v = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String,
+       let t = exifTime(v, exif[kCGImagePropertyExifOffsetTimeOriginal as String] as? String) { out["taken"] = t }
+    if let lat = (gps[kCGImagePropertyGPSLatitude as String] as? NSNumber)?.doubleValue,
+       let lon = (gps[kCGImagePropertyGPSLongitude as String] as? NSNumber)?.doubleValue {
+        let south = (gps[kCGImagePropertyGPSLatitudeRef as String] as? String) == "S"
+        let west = (gps[kCGImagePropertyGPSLongitudeRef as String] as? String) == "W"
+        var place: [String: Any] = ["lat": south ? -lat : lat, "lon": west ? -lon : lon]
+        if let alt = (gps[kCGImagePropertyGPSAltitude as String] as? NSNumber)?.doubleValue {
+            place["alt"] = (gps[kCGImagePropertyGPSAltitudeRef as String] as? NSNumber)?.intValue == 1 ? -alt : alt
+        }
+        out["place"] = place
+    }
+    out["done"] = true
+    emit(out)
+}
+
 // ---------- main ----------
 
 // Top-level code: build with `swiftc -O cut0-extract.swift` (no @main, no -parse-as-library).
@@ -295,6 +338,9 @@ case "speech":
     await speech(mainArgs)
 case "vision":
     await vision(mainArgs)
+case "meta":
+    guard mainArgs.count >= 3 else { fail("usage: cut0-extract meta <file>") }
+    meta(mainArgs[2])
 case "fdpath":
     for a in mainArgs.dropFirst(2) {
         guard let fd = Int32(a) else { fail("usage: cut0-extract fdpath <fd>...") }

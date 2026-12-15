@@ -1,0 +1,127 @@
+// The activity log: every door and MCP call kept outside the hash chain, with its lane, tool,
+// arguments (paths, tokens and class N records blanked), result summary, refusal, the records it
+// wrote or changed, its duration and time; only ever added to; read by the owner alone, by lane,
+// time and record, as a "now" view, and as lane profiles with the model each lane declared.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { startTestDaemon, request, bearer, mint, tool, boardGet } from './helpers.mjs';
+import { MODERN } from '../src/mcp.mjs';
+import { DAEMON } from '../src/store.mjs';
+
+const P = 'io.modelcontextprotocol/';
+let d;
+let lane;
+let nextId = 1;
+const mcp = (token, method, params = {}) => request(`${d.api}/mcp`, {
+  method: 'POST',
+  body: { jsonrpc: '2.0', id: nextId++, method, params: { ...params, _meta: { [`${P}protocolVersion`]: MODERN, [`${P}clientCapabilities`]: {}, [`${P}clientInfo`]: { name: 'test-client', version: '2.1' } } } },
+  headers: { ...bearer(token), accept: 'application/json, text/event-stream', 'mcp-protocol-version': MODERN, 'mcp-method': method, ...(method === 'tools/call' ? { 'mcp-name': params.name } : {}) },
+});
+const calls = (q = '') => boardGet(d, `/api/board/activity${q}`);
+const claim = (value, extra = {}) => ({ subject: 'project', predicate: 'pace.note', value, confidence: 0.5, basis: 'judged', ...extra });
+
+before(async () => {
+  d = await startTestDaemon('activity');
+  d.store.createProject(DAEMON, { id: 'act', title: 'Act' });
+  lane = await mint(d, 'lane-act', ['read', 'propose', 'post']);
+});
+after(async () => { await d?.stop(); });
+
+test('a call is kept with its lane, tool, arguments, result summary, records, duration and time', async () => {
+  const head = d.store.head().id;
+  const r = await tool(d, lane, 'propose', { project: 'act', claims: [claim('the middle drags')] });
+  assert.equal(r.status, 201, r.text);
+  const [id] = r.json.ids;
+  const call = d.store.activity.list({ lane: 'lane-act', tool: 'propose' }).items[0];
+  assert.deepEqual([call.lane, call.via, call.tool, call.project, call.status, call.class], ['lane-act', 'http', 'propose', 'act', 200, 'D']);
+  assert.equal(call.args.claims[0].value, 'the middle drags');
+  assert.ok(call.ms >= 0 && Date.parse(call.time) > 0);
+  assert.ok(call.result.bytes > 0);
+  const created = call.records.list.filter((x) => x.change === 'created');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].record, id);
+  assert.equal(created[0].kind, 'claim');
+  assert.equal(d.store.head().id, head + 1, 'the log has the claim and nothing for the call itself');
+  assert.equal(d.store.verifyChain().ok, true);
+  // A supersede changes the claim it replaces.
+  const c1 = created[0].record;
+  const r2 = await tool(d, lane, 'propose', { project: 'act', claims: [claim('the middle drags a little', { supersedes: c1 })] });
+  assert.equal(r2.status, 201, r2.text);
+  const touched = d.store.activity.list({ record: c1 }).items;
+  assert.deepEqual(touched.map((c) => c.records.list.find((x) => x.record === c1).change), ['changed', 'created']);
+});
+
+test('refusals are kept; paths, tokens and class N records are not', async () => {
+  const folder = path.join(os.homedir(), 'Footage that is not there');
+  const r = await tool(d, lane, 'ingest', { project: 'act', folder });
+  assert.equal(r.status, 403, 'this lane has no ingest scope');
+  const refused = d.store.activity.list({ lane: 'lane-act', tool: 'ingest' }).items[0];
+  assert.equal(refused.status, 403);
+  assert.match(refused.refusal.problems[0].fix, /ingest/);
+  assert.equal(refused.args.folder, '[withheld: path]');
+  const minted = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'lane-tmp', model: 'model-from-mint' }, headers: bearer(d.leadToken) });
+  assert.equal(minted.status, 201);
+  await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { token: minted.json.token }, headers: bearer(d.leadToken) });
+  const text = d.store.db.prepare('SELECT group_concat(args) || group_concat(coalesce(result, \'\')) AS t FROM calls').get().t;
+  assert.ok(!text.includes(minted.json.token), 'no token in the activity log');
+  assert.ok(!text.includes(folder) && !text.includes(os.homedir()), 'no path in the activity log');
+  const n = await tool(d, lane, 'propose', { project: 'act', claims: [claim('a private aside', { class: 'N' })] });
+  assert.equal(n.status, 201, n.text);
+  const p = await tool(d, lane, 'propose', { project: 'act', claims: [claim('a shared aside', { class: 'P' })] });
+  assert.equal(p.status, 201, p.text);
+  const [pCall, nCall] = d.store.activity.list({ lane: 'lane-act', tool: 'propose', limit: 2 }).items;
+  assert.deepEqual(nCall.args.claims[0], { class: 'N', withheld: 'class N' });
+  assert.equal(nCall.class, 'D');
+  assert.deepEqual([pCall.class, pCall.args.claims[0].value], ['P', 'a shared aside']);
+});
+
+test('only ever added to', () => {
+  assert.throws(() => d.store.db.exec('UPDATE calls SET tool = \'x\''), /append-only/);
+  assert.throws(() => d.store.db.exec('DELETE FROM calls'), /append-only/);
+  assert.throws(() => d.store.db.exec('DELETE FROM call_records'), /append-only/);
+});
+
+test('MCP calls carry their client, and a model declared at lane_resume or at mint is the lane profile\'s', async () => {
+  const resumed = await mcp(lane, 'tools/call', { name: 'lane_resume', arguments: { model: 'model-from-resume' } });
+  assert.equal(resumed.status, 200, resumed.text);
+  assert.ok(!resumed.json.result.isError, resumed.text);
+  const call = d.store.activity.list({ lane: 'lane-act', tool: 'lane_resume' }).items[0];
+  assert.deepEqual([call.via, call.client, call.model], ['mcp', { name: 'test-client', version: '2.1' }, 'model-from-resume']);
+  const profile = d.store.activity.profile('lane-act');
+  assert.deepEqual([profile.model, profile.client.name, profile.scopes, profile.tokens.live], ['model-from-resume', 'test-client', ['read', 'propose', 'post'], 1]);
+  assert.equal(profile.budget.posts_per_hour, 120);
+  assert.ok(profile.calls >= 6 && profile.refused >= 1 && profile.records_created >= 4);
+  const tmp = d.store.activity.profile('lane-tmp');
+  assert.deepEqual([tmp.model, tmp.tokens.live, tmp.tokens.revoked], ['model-from-mint', 0, 1]);
+});
+
+test('the owner reads it on the board: by lane, time and record, one call, now, and lane profiles', async () => {
+  const cp = await tool(d, lane, 'lane_checkpoint', { done: 'read the edit', next: 'propose pace notes', open_questions: ['is the middle too long?'] });
+  assert.equal(cp.status, 201, cp.text);
+  const byLane = await calls('?lane=lane-act&limit=2');
+  assert.equal(byLane.status, 200, byLane.text);
+  assert.equal(byLane.json.items.length, 2);
+  assert.equal(byLane.json.more, true);
+  const older = await calls(`?lane=lane-act&before=${byLane.json.before}&limit=500`);
+  assert.ok(older.json.items.every((c) => c.id < byLane.json.before));
+  const future = await calls(`?since=${encodeURIComponent(new Date(Date.now() + 60000).toISOString())}`);
+  assert.deepEqual(future.json.items, []);
+  const one = await boardGet(d, `/api/board/activity/${byLane.json.items[0].id}`);
+  assert.equal(one.json.tool, 'lane_checkpoint');
+  assert.equal(one.json.records.list[0].kind, 'checkpoint');
+  const now = await boardGet(d, '/api/board/activity/now');
+  const me = now.json.lanes.find((l) => l.lane === 'lane-act');
+  assert.deepEqual([me.active, me.last_call.tool, me.checkpoint.next, me.checkpoint.open_questions, me.model],
+    [true, 'lane_checkpoint', 'propose pace notes', ['is the middle too long?'], 'model-from-resume']);
+  const lanes = await boardGet(d, '/api/board/lanes');
+  assert.ok(lanes.json.lanes.some((l) => l.lane === 'lane-act') && lanes.json.lanes.some((l) => l.lane === 'lane-tmp'));
+  const profile = await boardGet(d, '/api/board/lanes/lane-act');
+  assert.equal(profile.json.recent[0].tool, 'lane_checkpoint');
+  assert.equal((await boardGet(d, '/api/board/lanes/nobody-here')).status, 404);
+  assert.equal((await calls('?since=yesterday')).status, 422);
+  // Not for agents, and not without the owner session.
+  assert.equal((await request(`${d.api}/api/board/activity`, { headers: bearer(lane) })).status, 403);
+  assert.equal((await boardGet(d, '/api/board/activity', { 'x-cut0-session': 'wrong' })).status, 401);
+});

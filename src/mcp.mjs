@@ -166,8 +166,8 @@ export const TOOLS = [
   },
   {
     name: 'lane_resume', title: 'Pick up a lane',
-    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, and the owner\'s answers, comments and verdicts since your stored cursor.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, and the owner\'s answers, comments and verdicts since your stored cursor. Name the model you run on, and the owner sees it in your lane\'s profile.',
+    inputSchema: { type: 'object', properties: { model: { type: 'string', maxLength: 120, description: 'the model you run on, as you know it' } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {

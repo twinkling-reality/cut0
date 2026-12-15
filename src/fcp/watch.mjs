@@ -1,7 +1,7 @@
 // Reading a library again after each finished automatic backup. A watch names a project and the
 // backups to read (the backups folder and a library's folder name in it, both optional: the same
 // picker as one import). Each tick compares the newest finished backup with the one seen last; a
-// new one queues an fcp-read job, which the library loop runs at background QoS, and which writes
+// new one queues an fcp-read job, which the light loop runs at background QoS, and which writes
 // the steps since the read before. Watches are kept in the data folder (mode 600), and only their
 // ids go in the jobs table.
 import fs from 'node:fs';

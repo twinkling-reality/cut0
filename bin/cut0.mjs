@@ -18,7 +18,7 @@ const USAGE = `usage: cut0 <command> [options]
                                             (a Final Cut library, from its newest finished backup by default)
              --watch [--off]                (read again after each new finished backup, at background QoS)
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
-  token      mint --lane <name> [--scopes read,propose,post,export] | revoke --lane <name>
+  token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
   status     [--project <id>]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
@@ -166,7 +166,7 @@ async function main(argv) {
     }
     case 'token':
       a.lead = true;
-      if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}) });
+      if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}) });
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       break;
     case 'ingest': return tool('ingest', {

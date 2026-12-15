@@ -16,7 +16,7 @@ import { underHold, overlaps, spansOutside } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
-import { remuxable, makeRemux, run, withQos, qosNow } from './media.mjs';
+import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 
 const SKIP_DIRS = /\.(fcpbundle|photoslibrary|app|bundle|lrlibrary|cocatalog|imovielibrary|tvlibrary)$/i;
@@ -29,6 +29,8 @@ const SPEECH_GATE = 0.5; // SoundAnalysis speech confidence from which a window 
 const SPEECH_PAD = 0.3;
 const SEGMENT = { min: 1, loudness_jump: 8, moving: 2.0, still: 0.5 };
 const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation opens directly
+// The stills cut0-extract meta reads with ImageIO (its stillTypes); other files go to ffprobe.
+const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp']);
 
 export const mediaType = (file) => {
   const ext = path.extname(file).toLowerCase();
@@ -156,6 +158,7 @@ export function createIngest({
 
   function queueAsset(project, asset, after) {
     const ref = asset.id;
+    store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
     const proxy = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
     const ids = [proxy.id];
     const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound);
@@ -173,7 +176,16 @@ export function createIngest({
     store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
   }
 
-  const sourceOf = (project, id) => store.assetPaths(id, project)[0]?.path ?? store.assetPaths(id)[0]?.path;
+  // The file a job reads: a local file of the asset, this project's first; an address (a board
+  // or library one) only when the asset has no file on this Mac.
+  const sourceOf = (project, id) => {
+    const all = [...store.assetPaths(id, project), ...store.assetPaths(id)];
+    return all.find((p) => p.path.startsWith('/') && fs.existsSync(p.path))?.path ?? all[0]?.path;
+  };
+  const localFile = (project, id) => { const f = sourceOf(project, id); return f && f.startsWith('/') && fs.existsSync(f) ? f : null; };
+  // The sound stream the analysis reads (its index among the audio streams), or null when none decodes.
+  const streamFor = async (asset, file) => (Number.isInteger(asset.sound?.stream) ? asset.sound.stream : (await soundStreamOf(file)).index);
+  const NO_SOUND = { status: 'skipped', note: 'no sound stream ffmpeg can decode' };
 
   async function proxy(job) {
     const asset = store.getAsset(job.ref);
@@ -222,7 +234,9 @@ export function createIngest({
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const file = sourceOf(job.project, asset.id);
-    const out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job) });
+    const stream = await streamFor(asset, file);
+    if (stream === null) return NO_SOUND;
+    const out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job), stream });
     const env = await actor('loudness', 'ffmpeg ebur128 and BS.1770 K-weighted 50 ms blocks');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { block_s: 0.05, window_s: 0.4, ebur128: 'peak=true' } });
     store.observe(run, [
@@ -257,7 +271,9 @@ export function createIngest({
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const file = sourceOf(job.project, asset.id);
-    const wav = await extractor.wav(file, `${asset.id}-16k`);
+    const stream = await streamFor(asset, file);
+    if (stream === null) return NO_SOUND;
+    const wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
     const out = await extractor.sound(wav);
     out.windows = clip('sound.windows', { windows: out.windows }, hold).windows;
     const env = await actor('sound', 'SoundAnalysis');
@@ -292,7 +308,7 @@ export function createIngest({
     const v = await extractor.info();
     if (!v.speech_available) return { status: 'skipped', note: 'SpeechTranscriber is not available on this Mac' };
     const file = sourceOf(job.project, asset.id);
-    const wav = await extractor.wav(file, `${asset.id}-16k`);
+    const wav = await extractor.wav(file, `${asset.id}-16k`, { stream: (await streamFor(asset, file)) ?? 0 });
     const pieces = [];
     // Padded spans with the held ranges cut out: held speech is never transcribed.
     const padded = spansOutside(spans.map(([s, e]) => [Math.max(0, s - SPEECH_PAD), Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD)]), hold);
@@ -432,6 +448,37 @@ export function createIngest({
     return { note: item.proxy ? 'proxy made' : 'plays as it is' };
   }
 
+  // What the file says about itself: the camera and software and when it was taken (class D), and
+  // where (class N: never through the door; the owner's own views show it). A still is read with
+  // ImageIO, a movie or sound file from ffprobe's format tags.
+  async function meta(job) {
+    const asset = store.getAsset(job.ref);
+    const file = asset && localFile(job.project, asset.id);
+    if (!file) return { status: 'skipped', note: 'no file on this Mac to read (an asset by reference to a board or library)' };
+    if (store.holdOf(asset.id, file) === true) return HELD;
+    const v = await extractor.info();
+    let m;
+    let env;
+    if (IMAGEIO_STILLS.has(path.extname(file).toLowerCase())) {
+      const s = await extractor.meta(file);
+      m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
+      env = extractorActor('meta', 'ImageIO', `${v.extract}; macOS ${v.os}`);
+    } else {
+      const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', file]), { timeoutMs: 30000 });
+      m = metaOfTags(JSON.parse(stdout).format?.tags ?? {});
+      env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${v.ffmpeg}`);
+    }
+    const run1 = store.startRun(env, job.project, { asset: asset.id });
+    const day = typeof m.taken === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.taken) ? m.taken.slice(0, 10) : null;
+    store.observe(run1, [
+      { name: 'meta.camera', value: m.camera },
+      ...(m.taken ? [{ name: 'meta.taken', value: { time: m.taken, day } }] : []),
+      ...(m.place ? [{ name: 'meta.place', value: m.place, class: 'N' }] : []),
+    ]);
+    const device = [m.camera.make, m.camera.model].filter(Boolean).join(' ');
+    return { note: `${device || 'no camera named'}${m.taken ? `, taken ${day ?? m.taken}` : ''}${m.place ? ', with a place' : ''}` };
+  }
+
   // A read of the newest finished backup of a watched library (see fcp/watch.mjs).
   async function fcpRead(job) {
     const w = watchOf(dataDir, job.data.watch);
@@ -441,7 +488,15 @@ export function createIngest({
     return { note: r.line, data: { run: r.run, unchanged: r.unchanged, observations: r.observations, steps: r.steps, files: r.files } };
   }
 
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, meta, 'post-media': postMedia, 'fcp-read': fcpRead };
+
+  // Files ingested before the meta job existed: read what they say about themselves too.
+  function backfillMeta() {
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p WHERE p.path LIKE '/%'
+      AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera')`).all();
+    for (const r of rows) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
+    return rows.length;
+  }
 
   // ---------- the worker: one loop per resource ----------
 
@@ -501,9 +556,12 @@ export function createIngest({
     dirs,
     paused,
     start() {
+      stopping = false;
       fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
       const n = store.requeueRunning();
       if (n) log(`requeued ${n} jobs that were running when the daemon stopped`);
+      const m = backfillMeta();
+      if (m) log(`queued the file details of ${m} files ingested before`);
       if (!loops) for (const r of resources) loop(r);
     },
     kick() { wakeAll(); },

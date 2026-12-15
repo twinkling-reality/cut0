@@ -19,6 +19,7 @@ import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.m
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
+import { withEvents } from './activity.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -139,6 +140,26 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     const vals = nValues();
     e.problems = e.problems.map((p) => ({ ...p, fix: vals.reduce((s, v) => s.split(v).join('<file>'), p.fix) }));
     return e;
+  }
+
+  // ---------- the activity log ----------
+
+  // Run one call and add it to the activity log (see activity.mjs): the events it writes, its
+  // result or refusal, and how long it took. Works for calls that return a value or a promise.
+  function track(ctx, tool, args, fn) {
+    const t0 = performance.now();
+    const time = new Date().toISOString();
+    const events = [];
+    const done = (result, error) => {
+      try {
+        store.activity.record({ time, ctx: ctx ?? {}, tool, args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
+      } catch (e) { log(`activity log: ${e.message}`); }
+    };
+    let out;
+    try { out = withEvents(events, fn); } catch (e) { done(undefined, e); throw e; }
+    if (out && typeof out.then === 'function') return out.then((r) => { done(r, null); return r; }, (e) => { done(undefined, e); throw e; });
+    done(out, null);
+    return out;
   }
   const classes = (project) => (store.settingsOf(project)['share.speech'] ? ['D', 'P'] : ['D']);
   const allowed = (cls, project) => cls === 'D' || (cls === 'P' && classes(project).includes('P'));
@@ -375,6 +396,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     lane_resume(ctx, a = {}) {
       need(ctx, 'read');
       sameLane(ctx, a);
+      // The model a lane names here is kept in the activity log, for its profile.
+      if (a.model !== undefined && !(typeof a.model === 'string' && a.model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model you run on, up to 120 characters.' });
       const lane = ctx.lane;
       const row = store.lane(lane);
       const cursor = row?.cursor ?? 0;
@@ -593,38 +616,48 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   return {
     tools,
     // Run one tool for a caller. Results pass the output filter; refusals have file paths blanked.
-    async call(name, ctx, args) {
-      if (!tools[name]) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
-      if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
-      try {
-        return guard(await tools[name](ctx, args ?? {}));
-      } catch (e) {
-        throw redact(e);
-      }
+    call(name, ctx, args) {
+      return track(ctx, typeof name === 'string' ? name.slice(0, 64) : 'unknown', args, async () => {
+        if (!tools[name]) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
+        if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
+        try {
+          return guard(await tools[name](ctx, args ?? {}));
+        } catch (e) {
+          throw redact(e);
+        }
+      });
     },
-    read: (ctx, uri) => { need(ctx, 'read'); try { return guard(readUri(uri)); } catch (e) { throw redact(e); } },
+    read: (ctx, uri) => track(ctx, 'read', { uri }, () => { need(ctx, 'read'); try { return guard(readUri(uri)); } catch (e) { throw redact(e); } }),
+    // A call that is not a door tool (an import, a backup), added to the activity log the same way.
+    track,
     toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t])),
     guard,
     // Error text with every file path and name blanked, for replies to unexpected failures.
     scrub: (text) => nValues().reduce((s, v) => s.split(v).join('<file>'), String(text)).replace(LOCAL_PATH_ALL, '$1<path>'),
     nValues,
     // Lane tokens: only a caller with the tokens scope mints or revokes them.
-    mint(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note } = {}) {
-      need(ctx, 'tokens');
-      checkLane(lane);
-      const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
-      if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });
-      if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {
-        throw new Refusal({ field: 'budget', fix: `budget is an object of counts: ${Object.keys(DEFAULT_BUDGET).join(', ')}. A count that is not a whole number counts as 0.` });
-      }
-      return store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: budgetOf(budget), note: note ?? `minted by ${ctx.lane}` });
-    },
-    revoke(ctx, { lane, token } = {}) {
-      need(ctx, 'tokens');
-      store.revokeTokens(env(ctx), { lane, token });
-      return { line: token ? 'Revoked that token.' : `Revoked every token of ${lane}.` };
-    },
+    mint(ctx, a = {}) { return track(ctx, 'token_mint', a, () => mintToken(ctx, a)); },
+    revoke(ctx, a = {}) { return track(ctx, 'token_revoke', a, () => revokeTokens(ctx, a)); },
   };
+
+  // Lane tokens: only a caller with the tokens scope mints or revokes them. A mint may declare the
+  // model the lane runs on; it is kept in the activity log, for the lane's profile.
+  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model } = {}) {
+    need(ctx, 'tokens');
+    if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
+    checkLane(lane);
+    const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
+    if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });
+    if (budget !== undefined && (!budget || typeof budget !== 'object' || Array.isArray(budget) || Object.keys(budget).some((k) => !Object.hasOwn(DEFAULT_BUDGET, k)))) {
+      throw new Refusal({ field: 'budget', fix: `budget is an object of counts: ${Object.keys(DEFAULT_BUDGET).join(', ')}. A count that is not a whole number counts as 0.` });
+    }
+    return store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: budgetOf(budget), note: note ?? `minted by ${ctx.lane}` });
+  }
+  function revokeTokens(ctx, { lane, token } = {}) {
+    need(ctx, 'tokens');
+    store.revokeTokens(env(ctx), { lane, token });
+    return { line: token ? 'Revoked that token.' : `Revoked every token of ${lane}.` };
+  }
 }
 
 export { DAEMON };

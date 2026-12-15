@@ -1,0 +1,196 @@
+// What the owner's workspace reads, on the board's own origin with the owner session (the daemon
+// checks both before it asks here). Read only.
+//
+//   /api/board/activity            calls newest first: ?lane, tool, project, since, until, record, before, limit
+//   /api/board/activity/now        each lane's last call, whether it is active, its newest checkpoint
+//   /api/board/activity/<id>       one call with every record it touched
+//   /api/board/lanes               each lane's profile: scopes, budget, declared model, client, counts
+//   /api/board/lanes/<lane>        one profile with its recent calls
+//   /api/board/media?project       a project's media with facets: day, device, place, kind, held,
+//                                  used in the film, sequence, observation types; each also a filter
+//   /api/board/asset/<id>/record   one asset whole: its details, observations, claims, the owner's
+//                                  words, steps, links, posts, timeline uses and jobs
+//
+// These are the owner's views, so they show class N and P too: a file's place and paths, and names.
+import { Refusal, checkProjectId } from './refusal.mjs';
+import { lastRuns, usesOf } from './fcp/connector.mjs';
+
+const LANE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const RECORD = /^([a-z]\d+|a[0-9a-f]{16}|e\d+)$/;
+
+function activityQuery(q) {
+  const out = {};
+  const bad = (field, fix) => { throw new Refusal({ field, fix }); };
+  for (const k of ['lane', 'tool', 'project']) {
+    const v = q.get(k);
+    if (v === null) continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/.test(v)) bad(k, `${k} is a name of up to 64 letters, digits, dots, dashes and slashes.`);
+    out[k] = v;
+  }
+  for (const k of ['since', 'until']) {
+    const v = q.get(k);
+    if (v === null) continue;
+    if (!Number.isFinite(Date.parse(v))) bad(k, `${k} is a time, e.g. 2026-12-14T09:00:00Z.`);
+    out[k] = new Date(Date.parse(v)).toISOString();
+  }
+  const record = q.get('record');
+  if (record !== null) {
+    if (!RECORD.test(record)) bad('record', 'record is a record id, e.g. c12, p3, s40, r7 or an asset id.');
+    out.record = record;
+  }
+  for (const k of ['before', 'limit']) {
+    const v = q.get(k);
+    if (v === null) continue;
+    if (!/^\d{1,12}$/.test(v)) bad(k, `${k} is a whole number.`);
+    out[k] = Number(v);
+  }
+  return out;
+}
+
+const FACETS = ['day', 'device', 'place', 'kind', 'held', 'used', 'sequence', 'has'];
+const SOURCES = new Set(['files', 'library', 'all']);
+const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
+// A place to a cell of a tenth of a degree (about 11 km), the facet's value.
+const cellOf = (p) => (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? `${p.lat.toFixed(1)},${p.lon.toFixed(1)}` : null);
+
+export function createOwnerViews({ store, card = (a) => a }) {
+  const db = store.db;
+
+  // Every media item of a project with what the facets need, from a few queries.
+  function mediaRows(project, sources) {
+    const firstPath = new Map();
+    for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) if (!firstPath.has(r.asset)) firstPath.set(r.asset, r.path);
+    const details = new Map();
+    for (const r of db.prepare("SELECT asset, name, value FROM observations WHERE project = ? AND name IN ('meta.camera', 'meta.taken', 'meta.place') ORDER BY event").all(project)) {
+      if (!details.has(r.asset)) details.set(r.asset, {});
+      details.get(r.asset)[r.name.slice(5)] = JSON.parse(r.value);
+    }
+    const names = new Map();
+    for (const r of db.prepare('SELECT DISTINCT asset, name FROM observations WHERE project = ? AND asset IS NOT NULL').all(project)) {
+      if (!names.has(r.asset)) names.set(r.asset, []);
+      names.get(r.asset).push(r.name);
+    }
+    const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
+    const uses = new Map();
+    if (runs.length) {
+      const rows = db.prepare(`SELECT asset, json_extract(value, '$.sequence') AS seq, count(*) AS n FROM observations
+        WHERE project = ? AND name = 'fcp.use' AND run IN (${runs.map(() => '?').join(',')}) GROUP BY asset, seq`).all(project, ...runs);
+      for (const r of rows) {
+        if (!uses.has(r.asset)) uses.set(r.asset, { n: 0, sequences: [] });
+        uses.get(r.asset).n += r.n;
+        uses.get(r.asset).sequences.push(r.seq);
+      }
+    }
+    return store.listAssets(project).filter((a) => a.type !== 'sequence').flatMap((a) => {
+      const p = firstPath.get(a.id) ?? '';
+      const library = p.startsWith('fcp://');
+      if ((sources === 'files' && library) || (sources === 'library' && !library)) return [];
+      const d = details.get(a.id) ?? {};
+      const hold = store.holdOf(a.id, p || null);
+      const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
+      const u = uses.get(a.id) ?? { n: 0, sequences: [] };
+      return [{
+        asset: a, library, day: d.taken?.day ?? dayOf(d.taken?.time) ?? dayOf(a.taken) ?? dayOf(a.created), device,
+        place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open',
+        used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: names.get(a.id) ?? [],
+      }];
+    });
+  }
+  // One facet's values for a row (some facets have several).
+  const valuesOf = (row, f) => (f === 'sequence' ? row.sequences : f === 'has' ? row.has : f === 'place' ? [row.cell ?? 'none'] : [row[f] ?? 'unknown']);
+
+  function media(q) {
+    const project = q.get('project');
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    const sources = q.get('sources') ?? 'files';
+    if (!SOURCES.has(sources)) throw new Refusal({ field: 'sources', fix: 'sources is files (the default), library or all.' });
+    const filters = {};
+    for (const f of FACETS) {
+      const v = q.getAll(f).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
+      if (v.length) filters[f] = new Set(v);
+    }
+    const limit = Math.min(1000, Math.max(1, Number(q.get('limit') ?? 200) || 200));
+    const offset = Math.max(0, Number(q.get('offset') ?? 0) || 0);
+    const rows = mediaRows(project, sources);
+    const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(v)));
+    // Each facet's counts with every other filter applied, so a choice shows what else it could be.
+    const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
+    const facets = {};
+    for (const f of FACETS) {
+      const counts = new Map();
+      for (const row of rows) if (keep(row, f)) for (const v of new Set(valuesOf(row, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
+      facets[f] = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).map(([value, count]) => {
+        const out = { value, count };
+        if (f === 'place' && value !== 'none') { const [lat, lon] = value.split(',').map(Number); Object.assign(out, { lat, lon }); }
+        if (f === 'sequence' && labels.has(value)) out.label = labels.get(value);
+        return out;
+      });
+    }
+    const hits = rows.filter((row) => keep(row, null)).sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
+    return {
+      project, sources, total: rows.length, matching: hits.length, offset, limit, filters: Object.fromEntries(Object.entries(filters).map(([k, v]) => [k, [...v]])), facets,
+      assets: hits.slice(offset, offset + limit).map((row) => ({
+        ...card(row.asset, project), day: row.day, device: row.device, place: row.place, held: row.held, uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
+      })),
+    };
+  }
+
+  // One asset with everything found in it and every note on it.
+  function record(id, q) {
+    const asset = store.getAsset(id);
+    const project = q.get('project') ?? store.assetPaths(id)[0]?.project ?? null;
+    if (!asset || !project || !store.inProject(project, id)) throw new Refusal({ field: 'asset', fix: `no asset ${id}${q.get('project') ? ` in project ${q.get('project')}` : ''}.` }, 404);
+    const paths = store.assetPaths(id, project);
+    const at = `cut0://asset/${id}`;
+    const inRange = `cut0://range/${id}/`;
+    const observations = store.listObservations({ project, asset: id, full: true, limit: 5000 });
+    const detail = (n) => observations.find((o) => o.name === `meta.${n}`)?.value ?? null;
+    const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
+    const library = runs.length ? db.prepare(`SELECT asset FROM observations WHERE project = ? AND name = 'fcp.file' AND json_extract(value, '$.asset') = ?
+      AND run IN (${runs.map(() => '?').join(',')})`).all(project, id, ...runs).map((r) => r.asset) : [];
+    const posts = db.prepare("SELECT DISTINCT post FROM media WHERE json_extract(data, '$.asset') = ?").all(id).map((r) => store.getPost(r.post)).filter((p) => p && p.project === project)
+      .map((p) => ({ id: p.id, kind: p.kind, title: p.title, lane: p.lane, status: p.status, time: p.time }));
+    return {
+      project, asset: { ...card(asset, project), details: asset },
+      paths, hold: store.holdOf(id, paths[0]?.path ?? null),
+      camera: detail('camera'), taken: detail('taken'), place: detail('place'),
+      observations,
+      claims: store.listClaims({ project, asset: id }),
+      owner_words: store.listOwnerWords({ project, asset: id }),
+      steps: db.prepare("SELECT id, time, author, data FROM steps WHERE project = ? AND (json_extract(data, '$.about.asset') = ? OR instr(data, ?) > 0 OR instr(data, ?) > 0) ORDER BY event")
+        .all(project, id, at, inRange).map((r) => ({ id: r.id, time: r.time, author: r.author, ...JSON.parse(r.data) })),
+      links: db.prepare('SELECT id, time, author, from_uri, concept, relation FROM concept_links WHERE retracted_by IS NULL AND (from_uri = ? OR from_uri LIKE ?) ORDER BY event').all(at, `${inRange}%`),
+      posts,
+      uses: usesOf(store, project, id),
+      library,
+      jobs: store.listJobs({ project, ref: id, limit: 100 }).map((j) => ({ id: j.id, kind: j.kind, status: j.status, note: j.note, ended: j.ended })),
+    };
+  }
+
+  return {
+    // The answer for one path, or undefined when the path is not one of these.
+    route(p, q) {
+      if (p === '/api/board/activity') return store.activity.list(activityQuery(q));
+      if (p === '/api/board/activity/now') return store.activity.now();
+      let m = /^\/api\/board\/activity\/(\d{1,12})$/.exec(p);
+      if (m) {
+        const call = store.activity.get(Number(m[1]));
+        if (!call) throw new Refusal({ field: 'call', fix: `no call ${m[1]}.` }, 404);
+        return call;
+      }
+      if (p === '/api/board/lanes') return { lanes: store.activity.profiles() };
+      if (p === '/api/board/media') return media(q);
+      m = /^\/api\/board\/asset\/(a[0-9a-f]{16})\/record$/.exec(p);
+      if (m) return record(m[1], q);
+      m = /^\/api\/board\/lanes\/([^/]+)$/.exec(p);
+      if (m) {
+        if (!LANE.test(m[1])) throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes.' });
+        const profile = store.activity.profile(m[1]);
+        if (!profile.calls && !profile.tokens.live && !profile.tokens.revoked) throw new Refusal({ field: 'lane', fix: `no lane ${m[1]}.` }, 404);
+        return { ...profile, recent: store.activity.list({ lane: m[1], limit: 20 }).items };
+      }
+      return undefined;
+    },
+  };
+}

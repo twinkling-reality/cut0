@@ -188,7 +188,7 @@ test('each media file is joined to the asset of the same bytes, which then knows
   assert.equal(usesOf(d.store, 'joined', ids.m1).length, 1);
 });
 
-test('a watch reads each new finished backup once, as a background job on the library loop', async () => {
+test('a watch reads each new finished backup once, as a background job on the light loop', async () => {
   const { live, files } = await liveLibrary(path.join(dir, 'Watched live', 'Library.fcpbundle'));
   const root = path.join(dir, 'Watched backups');
   const name = 'Trip Library 7';
@@ -207,7 +207,7 @@ test('a watch reads each new finished backup once, as a background job on the li
     const reads = () => d3.store.listJobs({ project: 'watched', limit: 50 }).filter((j) => j.kind === 'fcp-read');
     const [first] = reads();
     assert.equal(first.status, 'done', JSON.stringify(first));
-    assert.deepEqual([first.resource, first.data.qos, first.data.unchanged, first.data.files.found], ['library', 'background', false, 3]);
+    assert.deepEqual([first.resource, first.data.qos, first.data.unchanged, first.data.files.found], ['light', 'background', false, 3]);
     assert.deepEqual(d3.fcpWatch.tick(), [], 'the same backup is not read twice');
     backup('20250302_1015', '2025-03-02T15:15:00Z', true);
     assert.equal(d3.fcpWatch.tick().length, 1);

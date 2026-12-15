@@ -1,11 +1,14 @@
 // Media: content ids, the input whitelist, proxies a browser can play (HLG to SDR, camcorder 60i to
-// 59.94p with square pixels, faststart), the content-addressed store, byte ranges.
+// 59.94p with square pixels, faststart, only sound streams ffmpeg can decode), the
+// content-addressed store, byte ranges.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpDir, makeMedia, probe } from './helpers.mjs';
-import { contentId, fullHash, inspect, makeProxy, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold } from '../src/media.mjs';
+import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf } from '../src/media.mjs';
 
 let dir;
 let media;
@@ -115,4 +118,55 @@ test('files from outside the roots are copied into the content-addressed store',
   assert.ok(inside(out, [store]));
   assert.ok(!inside(media['tone.wav'], [store]));
   assert.ok(!inside(`${store}-other/x.wav`, [store]), 'a sibling folder with the same prefix is not inside');
+});
+
+// A movie whose first audio-typed stream has no codec (the tag is one ffmpeg has no decoder for),
+// as some cameras write, with or without a second sound stream that decodes.
+async function codecless(file, { second = true, video = true, hevc = false } = {}) {
+  const lavfi = (s) => ['-f', 'lavfi', '-i', s];
+  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+  if (video) args.push(...lavfi('testsrc=size=320x180:rate=30:duration=2'));
+  args.push(...lavfi('sine=frequency=440:duration=2'));
+  if (second) args.push(...lavfi('sine=frequency=660:duration=2'));
+  const n = video ? 1 : 0;
+  if (video) args.push('-map', '0:v', '-c:v', hevc ? 'libx265' : 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', ...(hevc ? ['-x265-params', 'log-level=error'] : []));
+  args.push('-map', `${n}:a`, '-c:a:0', 'pcm_s16le', '-tag:a:0', 'zzzz', '-strict', 'experimental');
+  if (second) args.push('-map', `${n + 1}:a`, '-c:a:1', 'aac');
+  await promisify(execFile)('ffmpeg', [...args, file]);
+  return file;
+}
+
+test('a sound stream with no codec is never mapped: the first one that decodes is used, or none', async () => {
+  const both = await codecless(path.join(dir, 'codecless-two.mov'));
+  const s = (await probe(both)).streams;
+  assert.equal(s.filter((x) => x.codec_type === 'audio').length, 2);
+  assert.ok(!s.find((x) => x.codec_type === 'audio').codec_name, 'the first sound stream has no codec');
+  assert.deepEqual(await soundStreamOf(both), { index: 1, streams: 2 });
+  const m = await inspect(both);
+  assert.equal(m.audio, 'aac');
+  assert.equal(m.sound.stream, 1);
+  assert.ok(!m.reasons.some((r) => /undefined/.test(r)), m.reasons.join(', '));
+  const made = await makeProxy({ ...m, proxy: true, path: both, hash: 'codecless-two' }, { proxyDir: path.join(dir, 'proxies') });
+  const out = (await probe(made.out)).streams;
+  assert.deepEqual(out.map((x) => x.codec_type), ['video', 'audio']);
+  assert.equal(out[1].codec_name, 'aac');
+  // An asset probed before the stream was kept: the file is asked again.
+  const { sound, ...older } = m;
+  const hevc = await codecless(path.join(dir, 'codecless-hevc.mov'), { hevc: true });
+  const remux = await makeRemux({ ...older, audio: undefined, path: hevc, hash: 'codecless-older' }, { proxyDir: path.join(dir, 'proxies') });
+  assert.deepEqual((await probe(remux.out)).streams.map((x) => x.codec_type), ['video', 'audio']);
+  const held = await makeProxy({ ...withHold({ ...older, path: both, hash: 'codecless-held', hold: [[0.5, 1]], reasons: [] }), plan: m.plan }, { proxyDir: path.join(dir, 'proxies') });
+  assert.equal((await probe(held.out)).streams.filter((x) => x.codec_type === 'audio').length, 1);
+
+  // Only the stream with no codec: the picture gets a proxy without sound.
+  const one = await codecless(path.join(dir, 'codecless-one.mov'), { second: false });
+  const m1 = await inspect(one);
+  assert.equal(m1.audio, null);
+  assert.equal(m1.plan.hasAudio, false);
+  const silent = await makeProxy({ ...m1, proxy: true, path: one, hash: 'codecless-one' }, { proxyDir: path.join(dir, 'proxies') });
+  assert.deepEqual((await probe(silent.out)).streams.map((x) => x.codec_type), ['video']);
+  // A sound file with no stream that decodes is refused at ingest, and fails its proxy with why.
+  const mute = await codecless(path.join(dir, 'codecless-sound.mov'), { second: false, video: false });
+  await assert.rejects(inspect(mute), (e) => e.name === 'Refusal' && /no sound stream with a codec ffmpeg can decode/.test(e.problems[0].fix));
+  await assert.rejects(makeProxy({ type: 'audio', path: mute, hash: 'codecless-sound', reasons: [] }, { proxyDir: path.join(dir, 'proxies') }), /no sound stream ffmpeg can decode/);
 });

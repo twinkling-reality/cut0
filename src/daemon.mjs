@@ -24,6 +24,7 @@ import { backupNow, scheduleBackups } from './backup.mjs';
 import { importBoard } from './board-import.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
+import { createOwnerViews } from './owner-views.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 
 export const DEFAULT_PORT = 4756;
@@ -166,6 +167,7 @@ export async function startDaemon(opts = {}) {
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
   });
+  const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project) });
   // Final Cut libraries read again after each finished automatic backup.
   const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
 
@@ -283,7 +285,7 @@ export async function startDaemon(opts = {}) {
 
       if (p === '/mcp') {
         if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); return res.end(); }
-        const ctx = needToken(req);
+        const ctx = { ...needToken(req), via: 'mcp' };
         const text = await readBody(req);
         let msg;
         try { msg = JSON.parse(text); } catch { return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not JSON.' } }); }
@@ -354,6 +356,8 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
+        const view = ownerViews.route(p, url.searchParams);
+        if (view !== undefined) return sendJson(res, 200, view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
@@ -385,7 +389,7 @@ export async function startDaemon(opts = {}) {
       }
 
       if (p.startsWith('/api/')) {
-        const ctx = needToken(req);
+        const ctx = { ...needToken(req), via: 'http' };
         let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
         if (m && req.method === 'POST') {
           const out = await door.call(m[1], ctx, await readJson(req));
@@ -398,14 +402,14 @@ export async function startDaemon(opts = {}) {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
           const a = await readJson(req);
           checkProjectId(a.project, 'project');
-          return sendJson(res, 201, await importBoard({ store, project: a.project, from: a.from, lane: ctx.lane, log }));
+          return sendJson(res, 201, await door.track(ctx, 'import_board', a, () => importBoard({ store, project: a.project, from: a.from, lane: ctx.lane, log })));
         }
         if (p === '/api/import/fcp' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
           const a = await readJson(req);
           checkProjectId(a.project, 'project');
           // The lead waits for this one: utility QoS, like the media the owner waits for.
-          return sendJson(res, 201, await withQos('utility', () => importFcp({ store, project: a.project, source: fcpSource(a), dataDir: realData, log, wait: opts.fcpWait })));
+          return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => withQos('utility', () => importFcp({ store, project: a.project, source: fcpSource(a), dataDir: realData, log, wait: opts.fcpWait }))));
         }
         if (p === '/api/import/fcp/watch') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a library watch is the lead\'s: send the lead token.' }, 403);
@@ -415,16 +419,20 @@ export async function startDaemon(opts = {}) {
             checkProjectId(a.project, 'project');
             if (a.bundle !== undefined || a.copy !== undefined) throw new Refusal({ field: a.bundle !== undefined ? 'bundle' : 'copy', fix: 'a watch reads the automatic backups: give backups {"root", "library"}, both optional.' });
             if (a.on !== undefined && typeof a.on !== 'boolean') throw new Refusal({ field: 'on', fix: 'on is true or false.' });
-            const { backups } = fcpSource(a);
-            const w = fcpWatch.set({ project: a.project, library: backups.library ?? null, root: backups.root ?? null, on: a.on !== false });
-            const queued = a.on === false ? [] : fcpWatch.tick();
-            return sendJson(res, 201, { ...w, queued: queued.length, line: a.on === false ? 'The watch is off.' : `Watching the backups for ${a.project}: each new finished backup is read at background QoS.` });
+            return sendJson(res, 201, door.track(ctx, 'import_fcp_watch', a, () => {
+              const { backups } = fcpSource(a);
+              const w = fcpWatch.set({ project: a.project, library: backups.library ?? null, root: backups.root ?? null, on: a.on !== false });
+              const queued = a.on === false ? [] : fcpWatch.tick();
+              return { ...w, queued: queued.length, line: a.on === false ? 'The watch is off.' : `Watching the backups for ${a.project}: each new finished backup is read at background QoS.` };
+            }));
           }
         }
         if (p === '/api/backup' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
-          const b = backupNow(store.db, backupDir, { force: true });
-          return sendJson(res, 201, { name: b.name, bytes: b.bytes, head: b.head, pruned: b.pruned.length, line: `Backed up ${b.head} events as ${b.name} (${b.bytes} bytes) in the backups folder.` });
+          return sendJson(res, 201, door.track(ctx, 'backup', {}, () => {
+            const b = backupNow(store.db, backupDir, { force: true });
+            return { name: b.name, bytes: b.bytes, head: b.head, pruned: b.pruned.length, line: `Backed up ${b.head} events as ${b.name} (${b.bytes} bytes) in the backups folder.` };
+          }));
         }
         if (p === '/api/status' && req.method === 'GET') {
           if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
