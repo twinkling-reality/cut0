@@ -52,7 +52,7 @@ export const BODY_LIMIT = 1024 * 1024;
 // Tools whose call adds a record: answered 201 Created.
 const WRITES = new Set(['propose', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay']);
 const SECURITY_HEADERS = {
-  'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'",
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
   'cross-origin-resource-policy': 'same-origin',
@@ -134,6 +134,15 @@ export async function startDaemon(opts = {}) {
   fs.chmodSync(keyDir, 0o700);
   const realKeys = fs.realpathSync(keyDir);
   if (inside(realKeys, [realData]) || inside(realData, [realKeys])) throw new Error('cut0 will not start: the key folder must be outside the data folder, and the data folder outside it.');
+  const boardDir = opts.boardDir ? fs.realpathSync(opts.boardDir) : null;
+  if (boardDir) {
+    const own = [realData, realKeys, ...footage, ...notes];
+    let home = os.homedir();
+    try { home = fs.realpathSync(home); } catch { /* the home folder as given */ }
+    if (own.some((r) => inside(boardDir, [r]) || inside(r, [boardDir])) || inside(home, [boardDir])) {
+      throw new Error(`cut0 will not start: --board ${boardDir} is, holds or sits in a folder cut0 keeps private (its data, keys, footage or notes) or holds the home folder. Name a folder of page files only.`);
+    }
+  }
   const keyFile = path.join(realKeys, 'log.key');
   const headFile = path.join(realKeys, 'head.json');
   const fresh = !fs.existsSync(keyFile);
@@ -256,7 +265,6 @@ export async function startDaemon(opts = {}) {
     return Number.isSafeInteger(exp) && exp >= now && exp <= now + MEDIA_TTL_S && same(url.searchParams.get('sig'), sign(p, exp));
   };
   const noSession = (res) => sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session. Open the board from the link cut0 printed when it started (cut0 board-link prints a fresh one).' });
-  const boardDir = opts.boardDir ? fs.realpathSync(opts.boardDir) : null;
   // The kernel's path of each file the media server opens, cached by device and inode for a minute,
   // so repeated range requests for one file cost one lookup.
   const opened = new Map();
@@ -319,12 +327,20 @@ export async function startDaemon(opts = {}) {
     }
   };
 
-  // The page holds no data itself: board.js trades the link's one-time code for the session and
-  // then reads the board's state with it.
-  const page = () => '<!doctype html><html lang="en"><meta charset="utf-8"><title>cut0</title>'
-    + '<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:3rem auto;max-width:40rem;color:#222}small{color:#888}</style>'
-    + '<h1>cut0</h1><main id="board"><p>Opening the board.</p></main><script src="/board.js"></script></html>';
-  const boardScript = fs.readFileSync(new URL('./board.js', import.meta.url));
+  // The board's files: the folder --board names, else the page in src/board. The page holds no data
+  // itself; it trades the link's one-time code for the session and reads the board with it.
+  const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
+  // A file of the page: a kind a page is made of, inside the folder where its links lead, with no
+  // dot at the start of any name on the way, asked for or resolved.
+  const dotted = (parts) => parts.some((x) => x.startsWith('.'));
+  const boardFile = (rel) => {
+    if (dotted(rel.split('/')) || !STATIC_TYPES[path.extname(rel).toLowerCase()]) return null;
+    let real;
+    try { real = fs.realpathSync(path.join(boardFiles, rel)); } catch { return null; }
+    const type = STATIC_TYPES[path.extname(real).toLowerCase()];
+    if (!type || !inside(real, [boardFiles]) || real === boardFiles || dotted(path.relative(boardFiles, real).split(path.sep))) return null;
+    return { real, type };
+  };
 
   const handler = async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
@@ -541,24 +557,19 @@ export async function startDaemon(opts = {}) {
       if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
       // The board lives on http://localhost, the origin a passkey can be bound to.
       if (req.headers.host !== `localhost:${port}`) { res.writeHead(302, { location: `${boardOrigin}${p}` }); return res.end(); }
-      if (boardDir) {
-        const rel = p === '/' ? 'index.html' : p.slice(1);
-        const file = path.join(boardDir, rel);
-        if (!rel.split('/').some((s) => s.startsWith('.')) && fs.existsSync(file) && inside(fs.realpathSync(file), [boardDir]) && fs.statSync(file).isFile()) {
-          const data = fs.readFileSync(file);
-          res.writeHead(200, { 'content-type': STATIC_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'content-length': data.length, 'cache-control': 'no-cache' });
-          return res.end(req.method === 'HEAD' ? undefined : data);
-        }
-        if (p !== '/') return sendJson(res, 404, { error: 'not found' });
-      }
-      if (p === '/board.js') {
-        res.writeHead(200, { 'content-type': STATIC_TYPES['.js'], 'content-length': boardScript.length, 'cache-control': 'no-cache' });
-        return res.end(req.method === 'HEAD' ? undefined : boardScript);
-      }
-      if (p === '/' || p === '/index.html') {
-        const html = page();
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end(req.method === 'HEAD' ? undefined : html);
+      const rel = p === '/' ? 'index.html' : p.slice(1);
+      const file = boardFile(rel);
+      if (file) {
+        let fd = null;
+        try {
+          // The very file checked: its resolved path, opened without following a link put there since.
+          fd = fs.openSync(file.real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          if (fs.fstatSync(fd).isFile()) {
+            const data = fs.readFileSync(fd);
+            res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
+            return res.end(req.method === 'HEAD' ? undefined : data);
+          }
+        } catch { /* gone or swapped since: not found */ } finally { if (fd !== null) fs.closeSync(fd); }
       }
       return sendJson(res, 404, { error: 'not found' });
     } catch (e) {

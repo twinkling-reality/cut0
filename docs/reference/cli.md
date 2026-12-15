@@ -31,7 +31,7 @@ Starts the daemon.
 | `--keys <dir>` | Key folder; by default a folder under `~/Library/Application Support/cut0/`. |
 | `--footage <dir>` | A folder whose media the board may post and serve. Repeat for more. |
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
-| `--board <dir>` | Serve the board page's files from this folder instead of the built-in page. |
+| `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
 | `--load-limit <n>` | One-minute load average above which ingest jobs and preview renders wait. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |

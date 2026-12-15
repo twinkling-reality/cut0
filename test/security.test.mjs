@@ -15,7 +15,7 @@ let media;
 let tokA;
 let tokB;
 const made = { how: 'script', basis: 'judged', rough: true, silent: false, unseen: 'a test pattern' };
-const CSP = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'";
 
 before(async () => {
   dir = tmpDir('security');
@@ -52,16 +52,17 @@ test('T1: every response sends CSP, frame-ancestors none, X-Frame-Options DENY, 
   }
 });
 
-test('T12: agent-written text never becomes markup: the page holds no data and the board script sets text only', async () => {
+test('T12: agent-written text never becomes markup: the page holds no data and the board\'s scripts set text only', async () => {
   const probeTitle = '<b data-probe>bold</b><img src=x onerror=alert(1)>';
   await tool(d, d.leadToken, 'ingest', { project: 'probe-project', folder, title: probeTitle });
   await tool(d, tokA, 'board_post', { project: 'demo', kind: 'decision', title: probeTitle, made: { how: 'written', basis: 'judged' }, key: 't12',
     detail: { type: 'taste', question: 'which?', options: [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }], answer: 'pick' } });
   const page = (await boardGet(d, '/')).text;
   assert.ok(!page.includes('data-probe'), 'the page carries no agent text');
-  const script = fs.readFileSync(path.join(ROOT, 'src', 'board.js'), 'utf8');
-  assert.match(script, /textContent/);
-  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(script), 'no HTML parsing in the board script');
+  const dir = path.join(ROOT, 'src', 'board');
+  const scripts = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
+  assert.ok(scripts.some((s) => /textContent/.test(s)));
+  for (const script of scripts) assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment/.test(script), 'no HTML parsing in the board\'s scripts');
   const state = await boardGet(d, '/api/board/state');
   assert.match(state.headers['content-type'], /^application\/json/);
   assert.ok(state.json.queue.some((p) => p.title === probeTitle), 'kept verbatim as data');

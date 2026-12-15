@@ -128,7 +128,11 @@ opened file is checked to be inside them. Held media is never served.
 
 ## Board page
 
-`GET /` and `GET /index.html` serve the built-in board page, and `GET /board.js` its script. The
-page trades the link's code for the session and lists projects and open decisions.
-`cut0 serve --board <dir>` serves another page's files from a folder instead. A request for the
+`GET /` serves the board page, and `GET /<file>` its other files, from the folder `src/board`. The
+page trades the link's code for the session and reads the board with it. Only the kinds of file a
+page is made of (`.html`, `.css`, `.js`, `.mjs`, `.json`, `.svg`, `.png`, `.woff2`, `.ico`) are
+served, only from inside the folder after links are followed, and never a dotfile or a file in a dot
+folder, as asked for or as a link resolves; anything else is 404. `cut0 serve --board <dir>` serves
+another page's files from a folder instead; cut0 will not start when that folder is, holds or sits in
+its data, key, footage or notes folders, or holds the home folder. A request for the
 board on `127.0.0.1` or `[::1]` is redirected to `localhost`, the origin a passkey is bound to.

@@ -58,9 +58,9 @@ activity log of every call. See [The owner, agents and privacy](security.md) and
 
 The owner works on a review board in the browser, on `http://localhost:<port>`. The board's API
 serves the queue of decisions, posts with their media, the activity log, media views, search and
-runs, and takes the owner's actions. The daemon serves a built-in page that opens the owner's
-session and lists projects and open decisions; `--board <dir>` serves another page's files from a
-folder.
+runs, and takes the owner's actions. The daemon serves the board page from the folder `src/board`
+(plain files: HTML, CSS and JavaScript modules); the page opens the owner's session and reads the
+board with it. `--board <dir>` serves another page's files from a folder.
 
 ## Built-in modules only
 
