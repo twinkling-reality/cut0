@@ -661,7 +661,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     call(name, ctx, args) {
       // A looked-up picture is kept in the activity log as its size and hash, never its bytes.
       return track(ctx, typeof name === 'string' ? name.slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : args, async () => {
-        if (!tools[name]) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
+        if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
         try {
           return guard(await tools[name](ctx, args ?? {}));
