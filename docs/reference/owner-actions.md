@@ -18,7 +18,7 @@ A refused action says which field to fix.
 | `confirm` | Confirm an answer a lane relayed from chat, as the owner's own answer with the same words. |
 | `setting` | A project setting (below). |
 | `hold`, `release` | Hold a file or a range, or release it. A release by asset clears every hold on that file. |
-| `precedent` | A pick, a no, a rule and the rest, in the owner's words, with its scope and status. |
+| `precedent` | A pick, a no, a rule and the rest, in the owner's words, with its scope and status: on a `decision`, or on 2 to 200 versions of one part compared without one (`branches`). |
 | `practice` | How a guide's step went for the owner. |
 | `link` | A link from a record or a range to a concept. |
 | `check` | A measurable rule made from a precedent, or a change to one. |

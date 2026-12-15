@@ -25,6 +25,7 @@ export const GRAPH_KINDS = Object.freeze({
 export const PRECEDENT_KINDS = ['pick', 'rejection', 'rule', 'delegation', 'reversal', 'ask', 'correction', 'note', 'question'];
 // Kinds that settle a decision. A newer one on the same decision supersedes the older.
 const RULINGS = new Set(['pick', 'rejection', 'delegation']);
+export const MAX_COMPARED = 200;
 // How far a no reaches: this one item, a kind of item, or a standing rule.
 export const REACH = ['item', 'kind', 'rule'];
 export const PRECEDENT_STATUS = ['standing', 'open', 'superseded', 'reversed'];
@@ -179,6 +180,12 @@ function timeOn(asset, v, field, c) {
 
 // ---------- the views: applying events ----------
 
+// The labels of the branches a precedent compared, by id; null when it compared none.
+function branchLabels(db, ids) {
+  if (!Array.isArray(ids)) return null;
+  return new Map(ids.map((id) => [id, db.prepare('SELECT label FROM branches WHERE id = ?').get(id)?.label ?? null]));
+}
+
 // Apply one story event to its views. `ctx` gives the database and the main search index.
 export function applyGraph(ctx, ev, p) {
   const { db, index } = ctx;
@@ -219,10 +226,15 @@ export function applyGraph(ctx, ev, p) {
           if (row) run('DELETE FROM precedent_search WHERE rowid = ?', row.event);
         }
       }
-      const label = (id) => d?.options.find((o) => o.id === id)?.label ?? id;
+      const versions = branchLabels(db, p.branches);
+      if (versions && RULINGS.has(p.kind)) {
+        run(`UPDATE precedents SET status = 'superseded', superseded_by = ? WHERE project = ? AND part IS ? AND decision IS NULL AND id <> ? AND status IN ('standing', 'open')
+          AND kind IN ('pick', 'rejection', 'delegation') AND json_extract(data, '$.branches') IS NOT NULL`, ev.ref, ev.project, p.part ?? null, ev.ref);
+      }
+      const label = (id) => d?.options.find((o) => o.id === id)?.label ?? versions?.get(id) ?? id;
       ftsPrecedent(ev.id, {
         words: [p.text, ...(p.feeling ?? []), ...(p.source ?? []).map((s) => s.quote)].filter(Boolean).join('\n'),
-        question: d?.question ?? p.question, options: (d ? d.options.map((o) => o.label) : p.options ?? []).join(' | '),
+        question: d?.question ?? p.question, options: (d ? d.options.map((o) => o.label) : versions ? [...versions.values()] : p.options ?? []).join(' | '),
         pick: p.pick ? label(p.pick) : '', rejected: (p.rejected ?? []).map((r) => `${label(r.option)} ${r.reason ?? ''}`).join(' | ') + (p.kind_of ? ` ${p.kind_of}` : ''),
         context: p.context, part: p.part, topics: p.topics,
       });
@@ -380,26 +392,42 @@ export function graphStore(ctx) {
     const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
     let d = null;
     if (input.decision !== undefined && input.decision !== null) d = liveDecision(project, input.decision, 'decision', c);
-    const partLabel = c.text(input.part, 'part', { max: 200 }) ?? d?.data.part_label;
-    const part = input.part ? partKey(input.part) : d?.data.part ?? null;
+    let versions = null;
+    if (input.branches !== undefined && input.branches !== null) {
+      if (d) c.fail('branches', 'give decision or branches, not both: branches are versions of a part compared without a decision.');
+      const list = c.list(input.branches, 'branches', { max: MAX_COMPARED });
+      if (list.length < 2) c.fail('branches', 'branches lists at least two versions of one part that the owner compared.');
+      if (new Set(list).size !== list.length) c.fail('branches', 'a branch is listed twice.');
+      versions = list.map((id, i) => {
+        const row = typeof id === 'string' ? get('SELECT id, project, part, label, data FROM branches WHERE id = ?', id) : null;
+        return row && row.project === project ? row : c.fail(`branches[${i}]`, `${JSON.stringify(id)} is not a branch of project ${project}.`);
+      }).filter(Boolean);
+      if (new Set(versions.map((r) => r.part)).size > 1) c.fail('branches', 'branches are versions of one part; these are of several.');
+      if (versions.length && input.part && partKey(input.part) !== versions[0].part) c.fail('part', `the branches are versions of ${versions[0].part}: leave part out.`);
+    }
+    const asked = d ?? (versions?.length ? { ids: versions.map((r) => r.id) } : null);
+    const partLabel = c.text(input.part, 'part', { max: 200 }) ?? d?.data.part_label ?? (versions?.length ? JSON.parse(versions[0].data).part_label : undefined);
+    const part = input.part ? partKey(input.part) : d?.data.part ?? versions?.[0]?.part ?? null;
     const topics = input.topics !== undefined ? c.topics(input.topics) : d?.data.topics ?? [];
     const question = d ? undefined : c.text(input.question, 'question', { max: 1000 });
-    const options = d ? undefined : c.list(input.options, 'options', { max: 20 }).map((o, i) => c.text(o, `options[${i}]`, { required: true, max: 300 })).filter(Boolean);
-    const ids = d ? d.data.options.map((o) => o.id) : null;
+    if (versions && input.options !== undefined) c.fail('options', 'the options are the branches compared: leave options out.');
+    const options = d || versions ? undefined : c.list(input.options, 'options', { max: 20 }).map((o, i) => c.text(o, `options[${i}]`, { required: true, max: 300 })).filter(Boolean);
+    const ids = d ? d.data.options.map((o) => o.id) : asked?.ids ?? null;
+    const among = d ? `one of decision ${d.id}'s option ids: ${ids?.join(', ')}` : `one of ${ids?.join(', ')}, the versions compared`;
     let pick;
     if (input.pick !== undefined && input.pick !== null) {
-      if (d) {
-        if (!ids.includes(input.pick)) c.fail('pick', `pick is one of decision ${d.id}'s option ids: ${ids.join(', ')}.`);
+      if (asked) {
+        if (!ids.includes(input.pick)) c.fail('pick', `pick is ${among}.`);
         else pick = input.pick;
       } else pick = c.text(input.pick, 'pick', { max: 300 });
     }
-    if (kind === 'pick' && !pick) c.fail('pick', d ? `a pick names the option the owner chose: one of ${ids.join(', ')}.` : 'a pick names what the owner chose.');
+    if (kind === 'pick' && !pick) c.fail('pick', asked ? `a pick names the ${d ? 'option' : 'version'} the owner chose: ${among}.` : 'a pick names what the owner chose.');
     const rejected = c.list(input.rejected, 'rejected', { max: 20 }).map((r, i) => {
       const f = `rejected[${i}]`;
       if (!r || typeof r !== 'object' || Array.isArray(r)) return c.fail(f, 'each turned-down option is {"option", "reason"}: the reason in the owner\'s words, or left out.');
-      if (d && !ids.includes(r.option)) return c.fail(`${f}.option`, `option is one of ${ids.join(', ')}.`);
-      if (d && r.option === pick) return c.fail(`${f}.option`, `${r.option} is the pick; it cannot also be turned down.`);
-      const option = d ? r.option : c.text(r.option, `${f}.option`, { required: true, max: 300 });
+      if (asked && !ids.includes(r.option)) return c.fail(`${f}.option`, `option is one of ${ids.join(', ')}.`);
+      if (asked && r.option === pick) return c.fail(`${f}.option`, `${r.option} is the pick; it cannot also be turned down.`);
+      const option = asked ? r.option : c.text(r.option, `${f}.option`, { required: true, max: 300 });
       const reason = c.text(r.reason, `${f}.reason`, { max: 2000 });
       return option ? { option, ...(reason ? { reason } : {}) } : null;
     }).filter(Boolean);
@@ -447,7 +475,7 @@ export function graphStore(ctx) {
     return {
       class: cls, decision: d,
       payload: {
-        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), part, ...(partLabel ? { part_label: partLabel } : {}), topics,
+        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), part, ...(partLabel ? { part_label: partLabel } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
         ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
@@ -735,15 +763,19 @@ export function graphStore(ctx) {
     if (!row) return null;
     const p = JSON.parse(row.data);
     const d = p.decision ? JSON.parse(decisionRow(p.decision)?.data ?? 'null') : null;
-    const label = (id) => d?.options.find((o) => o.id === id)?.label ?? null;
+    const versions = branchLabels(db, p.branches);
+    const label = (id) => d?.options.find((o) => o.id === id)?.label ?? versions?.get(id) ?? null;
+    const named = d || versions;
     return {
       id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
       ...precedentLevelOf(db, row.id),
       voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}), class: row.class,
       decision: p.decision ?? null, part: p.part, part_label: p.part_label ?? null, topics: p.topics ?? [],
-      question: d?.question ?? p.question ?? null, options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : (p.options ?? []).map((o) => ({ label: o })),
-      pick: p.pick ? (d ? { id: p.pick, label: label(p.pick) } : { label: p.pick }) : null,
-      rejected: (p.rejected ?? []).map((r) => (d ? { id: r.option, label: label(r.option), reason: r.reason ?? null } : { label: r.option, reason: r.reason ?? null })),
+      question: d?.question ?? p.question ?? null,
+      options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : versions ? [...versions].map(([id, l]) => ({ id, label: l })) : (p.options ?? []).map((o) => ({ label: o })),
+      ...(versions ? { branches: p.branches } : {}),
+      pick: p.pick ? (named ? { id: p.pick, label: label(p.pick) } : { label: p.pick }) : null,
+      rejected: (p.rejected ?? []).map((r) => (named ? { id: r.option, label: label(r.option), reason: r.reason ?? null } : { label: r.option, reason: r.reason ?? null })),
       scope: p.scope, kind_of: p.kind_of ?? null,
       words: p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null, feeling: p.feeling ?? [],
       source: p.source ?? [], origin: p.origin ?? null, said_at: p.said_at ?? null, supersedes: p.supersedes ?? [], context: p.context ?? null,

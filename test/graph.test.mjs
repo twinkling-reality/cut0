@@ -141,6 +141,44 @@ test('branches are versions of a part: ordered ranges on each asset\'s grid, a p
   s.close();
 });
 
+test('a pick among versions of a part names the branches compared, without a decision; a newer one on the part supersedes it', () => {
+  const s = fresh('versions');
+  const branch = (who, part, label, at) => s.addBranch(who, 'demo', { part, label, rationale: `why ${label}`, ranges: [{ asset: ID, in: at, out: at + 1 }] }).id;
+  const b1 = branch(lane, 'Intro: the opening', 'warm', 0);
+  const b2 = branch(other, 'Intro: the opening', 'cool', 2);
+  const b3 = branch(other, 'Ending', 'last', 4);
+  const d = s.addDecision(lane, 'demo', decision()).id;
+  const no = (input, re) => assert.throws(() => s.addPrecedent(OWNER, 'demo', { kind: 'pick', ...input }), refusal(re));
+  no({ branches: [b1], pick: b1 }, /branches: branches lists at least two versions/);
+  no({ branches: [b1, b1], pick: b1 }, /is listed twice/);
+  no({ branches: [b1, 'b999999'], pick: b1 }, /"b999999" is not a branch of project demo/);
+  no({ branches: [b1, b3], pick: b1 }, /versions of one part/);
+  no({ branches: [b1, b2], pick: b3 }, new RegExp(`pick is one of ${b1}, ${b2}, the versions compared`));
+  no({ branches: [b1, b2], pick: b1, rejected: [{ option: b3 }] }, new RegExp(`option is one of ${b1}, ${b2}`));
+  no({ branches: [b1, b2], pick: b1, decision: d }, /give decision or branches, not both/);
+  no({ branches: [b1, b2], pick: b1, part: 'Ending' }, /the branches are versions of intro-the-opening/);
+  const t1 = s.addPrecedent(OWNER, 'demo', { kind: 'pick', branches: [b1, b2], pick: b2, rejected: [{ option: b1, reason: 'too warm' }] }, { sec_fetch_site: 'same-origin' }).id;
+  const p = s.getPrecedent(t1);
+  assert.deepEqual([p.kind, p.decision, p.part, p.part_label, p.scope, p.status], ['pick', null, partKey('Intro: the opening'), 'Intro: the opening', 'item', 'standing']);
+  assert.deepEqual(p.branches, [b1, b2]);
+  assert.deepEqual(p.pick, { id: b2, label: 'cool' });
+  assert.deepEqual(p.options, [{ id: b1, label: 'warm' }, { id: b2, label: 'cool' }]);
+  assert.deepEqual(p.rejected, [{ id: b1, label: 'warm', reason: 'too warm' }]);
+  assert.deepEqual(s.searchPrecedents({ phrasings: ['cool'], project: 'demo' }).map((x) => x.id), [t1], 'found by the label of the version picked');
+  const b4 = branch(lane, 'Ending', 'first', 5);
+  s.addPrecedent(OWNER, 'demo', { kind: 'pick', branches: [b3, b4], pick: b4 });
+  s.addPrecedent(OWNER, 'demo', { kind: 'pick', decision: d, pick: 'A' });
+  assert.equal(s.getPrecedent(t1).status, 'standing');
+  const t2 = s.addPrecedent(OWNER, 'demo', { kind: 'pick', branches: [b1, b2], pick: b1 }).id;
+  assert.deepEqual([s.getPrecedent(t1).status, s.getPrecedent(t1).superseded_by], ['superseded', t2]);
+  // Up to 200 versions are compared in one ruling.
+  const many = Array.from({ length: 201 }, (_, i) => branch(i % 2 ? lane : other, 'Credits', `v${i}`, 0));
+  no({ branches: many, pick: many[0] }, /branches has at most 200 items; this has 201/);
+  const t3 = s.addPrecedent(OWNER, 'demo', { kind: 'pick', branches: many.slice(1), pick: many[13] }).id;
+  assert.deepEqual([s.getPrecedent(t3).branches.length, s.getPrecedent(t3).pick.label], [200, 'v13']);
+  s.close();
+});
+
 test('concepts follow SKOS; only their author changes them; links tie ranges and records to them', () => {
   const s = fresh('concepts');
   const seed = conceptsFromGlossary({ techniques: [
