@@ -181,3 +181,20 @@ test('guides are worked out on at most two threads at once, each with a heap of 
   await assert.rejects(guideForVersion(s, { project: 'demo', version: x, run: 'run-2', made: [x], heapMb: 1 }), /took more than 1 MB to work out|stopped with code/);
   s.close();
 });
+
+test('a guide whose thread cannot start gives its place back, and the guides around it are made', async () => {
+  const s = fresh('guide-thread-start');
+  s.version(one, [1, 2]);
+  const xs = Array.from({ length: MOST_GUIDING + 1 }, () => s.version(two, [1, 2, 3]));
+  // what the thread is given cannot be sent to it, so it does not start
+  const broken = new Proxy(s, { get: (t, k) => (k === 'listConcepts' ? () => [{ id: Symbol('not sent') }] : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
+  const ask = (store, x) => guideForVersion(store, { project: 'demo', version: x, run: 'run-1', made: xs }).then((id) => id, (e) => e.name);
+  // the third waits for a place, and gets one when the first is made
+  const got = await Promise.all([ask(s, xs[0]), ask(s, xs[1]), ask(broken, xs[2])]);
+  assert.deepEqual([/^g\d+$/.test(got[0]), /^g\d+$/.test(got[1]), got[2]], [true, true, 'DataCloneError']);
+  // every place is free again: as many guides as may run and wait are all made
+  const more = Array.from({ length: MOST_GUIDING + MOST_WAITING }, () => s.version(two, [1, 2, 3]));
+  const made = await Promise.all(more.map((x) => guideForVersion(s, { project: 'demo', version: x, run: 'run-2', made: [...xs, ...more] })));
+  assert.ok(made.every((id) => /^g\d+$/.test(id)));
+  s.close();
+});

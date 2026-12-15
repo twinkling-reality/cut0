@@ -99,18 +99,25 @@ function howOf(input, { ms, signal, heapMb = GUIDE_HEAP_MB }) {
       signal?.removeEventListener('abort', aborted);
       const i = waiting.indexOf(start);
       if (i >= 0) waiting.splice(i, 1);
+      f(v);
+      // its thread's place goes to the next guide waiting, once this one is settled
       if (w) {
         w.removeAllListeners();
         w.on('error', () => {});
         w.terminate();
         next();
       }
-      f(v);
     };
     const aborted = () => end(reject, new Error('the daemon stopped before its steps were made'));
     function start() {
       working++;
-      w = new Worker(WORKER, { workerData: input, resourceLimits: { maxOldGenerationSizeMb: heapMb } });
+      try {
+        w = new Worker(WORKER, { workerData: input, resourceLimits: { maxOldGenerationSizeMb: heapMb } });
+      } catch (e) {
+        next();
+        end(reject, e);
+        return;
+      }
       w.once('message', (how) => end(resolve, how));
       w.once('error', (e) => end(reject, e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? new Error(`its steps took more than ${heapMb} MB to work out`) : e));
       w.once('exit', (code) => end(reject, new Error(`its steps stopped with code ${code}`)));
