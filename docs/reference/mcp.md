@@ -69,6 +69,7 @@ the minute or hour is spent.
 | `cut0://skill` | How agents work with cut0 (the text of `skills/cut0/SKILL.md`). |
 
 Ranges are exact seconds on an asset's own timebase.
+A range read of a song also gives the beats, downbeats (a guess at the bar, to check before cutting on one), sections and music marks inside it.
 
 ## What an agent never receives
 

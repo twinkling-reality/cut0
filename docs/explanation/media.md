@@ -16,6 +16,8 @@ Ingest runs as background jobs, in this order:
    - speech to text (SpeechTranscriber), only where speech was heard;
    - Vision labels once a second, read from the proxy for sources above 2560 px;
    - Vision feature prints for frame lookup;
+   - the shape of each song (sound files): tempo, beats, sections, stops, lifts and drops (see
+     [Music](#music));
    - moments: each asset cut where speech, sound, loudness or motion changes.
 3. **File details**: what each file says about itself, such as the camera's make and model, when it
    was taken, and where. The place is class N: only the owner's own views show it. When a camera
@@ -36,11 +38,93 @@ queue.
 ## Search
 
 The owner's search matches words, and other phrasings of the same question, by stem in speech
-lines, sound events and Vision labels at their own times, moments, the owner's words, claims and
-notes. Answers are moments (asset, time range, kind, and the text with the matched words as
-offsets), grouped per asset with a count, and paged. They rank by the words matched, then the
-owner's words and notes, speech, moments and claims, Vision labels, and sound events. Unsure sound
-events are left out, and so are held media and held ranges.
+lines, sound events and Vision labels at their own times, moments, a song's sections and marks
+(kind `music`: "music section", "music stop", "music stop silence", "music lift", "music drop
+lift"), the owner's words, claims and notes. Answers are moments (asset, time range, kind, and the
+text with the matched words as offsets), grouped per asset with a count, and paged. They rank by the
+words matched, then the owner's words and notes, speech, moments, music and claims, Vision labels,
+and sound events. Unsure sound events are left out, and so are held media and held ranges.
+
+## Music
+
+Each sound file ingested (a song under the film) is measured locally by `cut0-extract music`, with
+Accelerate and no trained model, after SoundAnalysis has listened to it. The sound is decoded to
+22050 Hz mono first, at most its first 30 minutes, with any held range silent. What it measures:
+
+| Observation | What it holds |
+| --- | --- |
+| `music.tempo` | The tempo in BPM, its confidence (0 to 1), the tempo curve `[[t, bpm], ...]` where it changes and the meter (3 or 4), or why there is no tempo (`no_beat`). A summary of the whole file: not kept while any part of the file is held. |
+| `music.beats` | Beats and downbeats in seconds, and the meter; the downbeats are a guess at the bar. Under a held range, the beats inside it are dropped, and so is the meter. |
+| `music.section` | One range per section, covering the music, each with a confidence and its level in dBFS. |
+| `music.mark` | Ranges where the music stops (`stop`, or `silence` under -60 dBFS), lifts (`lift`: the next 4 s at least 6 dB above the 4 s before) or drops (`drop`: a lift where the bass comes back), each with a confidence and the depth or rise in dB. |
+
+Sections and marks belong to the run that measured the beats: when a newer run finds none, the
+older ones are no longer given out.
+
+How:
+
+- **Input**: the channels averaged, samples that are not numbers taken as silence, samples past full
+  scale clipped to it, and a DC offset removed (a high-pass at 10 Hz).
+- **Onsets**: spectral flux over 40 Mel bands, in frames of about 46 ms every 5.8 ms.
+- **Tempo**: the flux's autocorrelation in 8 s windows every second, weighted toward 120 BPM, and a
+  path through them that changes tempo only where the music does (40 to 300 BPM); then the path
+  again, weighted toward the tempo the first one holds longest. The second is taken where the two
+  differ for 12 windows or fewer (a riff accented every dotted quarter keeps the beat), or where it
+  is half the first's tempo and every other beat of the first has little of the sound under 2 kHz
+  (the first counted the hats between the beats); elsewhere the first, so a song that moves from
+  120 to 180 BPM is followed. The confidence is
+  how well the flux repeats one, two, three and four beats on along that path; under 0.3, nothing
+  is claimed ("no steady beat"), and under 4 s nothing is measured ("too short").
+- **Beats**: Ellis's dynamic programming (2007), following the tempo path, each beat then placed
+  where its sound starts (the steepest rise of the flux just before it).
+- **Tempo curve**: the tempo of the beats themselves; another tempo starts where three beat
+  intervals in a row agree with each other and differ from the tempo before by more than 4 percent.
+- **Downbeats**: the beat of the bar where the chords or bass change, after Goto (2001) and Davies
+  and Plumbley (2006); with nothing held between the beats, the accented beat. A path through each
+  beat's place in a bar of 3 or 4 lets the bar move (a bar of two beats, an edit). The song's meter
+  is the one that path holds longest; a stretch in the other meter keeps it when it lasts 8 of the
+  song's bars or more and its downbeats are clearly stronger in it (a waltz with a bridge in four),
+  and a shorter one is read in the song's meter (a riff that repeats every three beats). Each
+  stretch is as sure as its downbeat place leads the runner-up: the chance of a lead at all (a
+  Bayes factor at even odds, against the noise of the cue within a place), times how much likelier
+  that lead is its own place's. Where nothing marks the bar (drums with no chords or bass, the kick
+  on one and three alike), it falls the longer the song. Downbeats are given only where it is 0.1
+  or more, and the value itself is not given out: it says how clearly the cue picks a place, not
+  that the cue is right (chords pushed ahead of the bar give sure and wrong downbeats). So the
+  downbeats are a guess at the bar, to check against a stop, a section start or the owner's own
+  bar grid before a cut is placed on one.
+- **Sections**: Foote's novelty (2000) on the self-similarity of 0.25 s blocks, boundaries at least
+  4 s apart, placed on a downbeat, or where the music stops.
+- **Stops**: the level 25 dB under the music of the 4 s before, for at least 0.5 s and 1.5 beats.
+- **Drops**: a lift where the bass, at least 10 dB under its usual level, comes back. This is a
+  simple rule, inspired by Yadati et al. (2014) but not their trained classifier.
+
+With no steady beat there are no beats, sections or marks. A sound file SoundAnalysis hears as
+speech in at least half of its windows and as music in fewer than half, or as music in under a
+quarter of them, is not analysed as a song, and nor is a file over 30 minutes or footage; for such
+a sound file, a run with no beats says why. A held file is not analysed. A held range is silent in
+what the analysis hears, with the sound a decode can carry out of it: 10 ms more on each side, and
+for a lossy file at least a quarter second, as the copy cut0 serves pads it. Outside that the
+decode is the one an unheld song gets, sample for sample. A run records what was silent, and
+nothing told from a silent second is kept, its ends included, so nothing it reports depends on what
+is held: a hold added, changed or
+released after a song was measured has it measured again with what is held then silent, and
+nothing of the earlier measurement is given out under a hold it did not have silent. Nothing
+inside a held range is kept, nor a mark whose 4.5 s
+on either side touch one, nor a section whose bounds' 6 s do. A
+range read (`cut0://range/...`) gives the beats, downbeats, sections and marks inside the range,
+and each part of a preview lists the beats, downbeats and marks of the songs heard in it, on the
+preview's clock, as the preview's project measured them.
+
+On synthetic songs with known beats (`scripts/music-eval.mjs`), beats are found within 70 ms (the
+mir_eval F-measure) for click tracks from 60 to 180 BPM, a band, a tempo change, a stop, swing, a
+waltz, a sparse intro, a riff accented every dotted quarter, a bar of two beats, a DC offset and
+noise as loud as the music. On average a beat sits within 1 ms of a click's start and about 3 ms
+after a drum's, at 22.05, 44.1, 48 and 96 kHz. Speech-like syllables, a steady tone and noise give
+no steady beat. It fails where the beat is ambiguous: half or double tempo (a beat with sixteenth
+notes over it, chords only on the off-beats), downbeats in drums with no chords or bass, and
+compound meters such as 6/8; under noise 12 dB louder than the music it finds no steady beat. Real
+music is harder than any of these.
 
 ## Media views
 
@@ -94,6 +178,9 @@ on a tie), at most 640 px on its longer edge; a cell of another shape fits insid
 around. So a pair is at most 1280 px wide, and a grid at most 1280 by 1280. A grid is heard from
 the first cell with sound unless another, or none, is asked for, and the preview says when the
 cell heard is silent.
+
+Each part lists the beats, downbeats and music marks of the songs heard in it, on the preview's
+clock, so a cut can be placed on them; a downbeat is a guess at the bar, to check first.
 
 A teaching clip (`loop`) plays in 3 to 10 s and starts and ends on a cut, so it repeats cleanly,
 with fades at the ends only when asked. An A and B choice names the technique each side shows

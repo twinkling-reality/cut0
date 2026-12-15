@@ -9,6 +9,9 @@ make their own media with ffmpeg (test patterns and tones) in a temporary folder
 on a free port, with its keys beside its temporary data folder. The Swift extractor is built once
 for the whole run.
 
+The music tests make songs from sine tones and seeded noise, with known beats, downbeats, sections
+and stops (`src/music-eval.mjs`). No real audio is used.
+
 Runs are tested with a stub agent (`test/fixtures/stub-agent.mjs`) that takes the CLI's flags,
 replays recorded stream-json and makes its tool calls against the door for real, so no test calls
 a model.

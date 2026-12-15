@@ -15,6 +15,8 @@ footage, frames or file paths.
 - **Media ingest.** Proxies a browser can play, then loudness, motion, held frames, sound events,
   speech to text, Vision labels and moments, in background jobs.
 - **Search.** The owner's search over moments in the footage, ranked and grouped per asset.
+- **Music analysis.** A song's tempo, beats, downbeats, sections, stops, lifts and drops, measured
+  on the Mac, for cuts to land on.
 - **Frame lookup.** A screenshot or one frame to the clip, the source time and where the film uses
   it.
 - **Previews.** Short MP4 clips of a range, a before and after, two ranges side by side, or 2 to 4

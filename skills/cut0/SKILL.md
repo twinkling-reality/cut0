@@ -50,6 +50,21 @@ from. Fix the range or ask the owner. Only the owner makes or changes a check.
   read "hidden until you pick" until the owner rules on the choice or looks, and `find` does not
   match words in them. Your own always show. Make your option from the brief, not from theirs.
 
+## Music
+
+A song's tempo, beats, downbeats, sections and marks (stops, lifts, drops) come from a local
+analysis. `read` on `cut0://range/<asset>/<in>-<out>` gives those inside the range, and each part of
+a `preview` lists those of the songs heard in it.
+
+- Beats and stops are dependable on steady music. A tempo confidence under 0.3 means no steady
+  beat, and no beats are given. The tempo can be off by an octave (half or double), most often near
+  60 or 200 BPM, and 7/8 or sparse acoustic music gives no beats.
+- Downbeats are a guess at the bar: on songs the analysis was not built on they are right about 40
+  percent of the time, and nothing says when. Before you cut on a downbeat, check it against a
+  stop, the start of a section or the owner's own bar grid. If they disagree, or there is nothing
+  to check against, cut on the beat and say so.
+- Meter changes and tempo jumps within a song are often missed.
+
 ## Add what you conclude
 
 `propose` takes claims and story records together. They land together or not at all.
