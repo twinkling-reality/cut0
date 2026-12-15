@@ -498,6 +498,24 @@ test('a clip\'s sub-roles, the owner\'s own names, are compared but never shown:
   assert.ok(!/Boom|Lav/.test(JSON.stringify(how)));
 });
 
+test('two clips of one medium and range that trade how they look: paired by what the owner sees, unless pairing by their neighbours takes fewer steps', () => {
+  const ctl = (old, nu) => exact(old, nu).map((x) => x.control);
+  // disabled one and enabled one trade places: two drags, or disable one and enable the other;
+  // as many steps either way, so they pair by look
+  const swap = (x, y, kids = [[], []]) => [model([c(1, 0, 50), { ...c(3, 10, 40, { conn: kids[0] }), ...x }, c(2, 0, 50), { ...c(3, 10, 40), ...y }, c(4, 0, 50)]),
+    model([c(1, 0, 50), { ...c(3, 10, 40, { conn: kids[1] }), ...y }, c(2, 0, 50), { ...c(3, 10, 40), ...x }, c(4, 0, 50)])];
+  assert.deepEqual(ctl(...swap({}, { dis: true })), ['Drag in the timeline', 'Drag in the timeline']);
+  // a connected clip stays where it is: the drags would take it along and need a third step, so
+  // the clips pair by their neighbours
+  const kid = k(5, 0, 20, 5);
+  assert.deepEqual(ctl(...swap({}, { dis: true }, [[kid], [kid]])), ['Clip > Disable', 'Clip > Enable']);
+  // which of video and audio a clip plays is not a step cut0 gives: it is a pitfall, so the drags
+  assert.deepEqual(ctl(...swap({ only: 'audio' }, {})), ['Drag in the timeline', 'Drag in the timeline']);
+  const { how } = check(model([c(1, 0, 50), c(3, 10, 40)]), model([c(1, 0, 50), { ...c(3, 10, 40), only: 'audio' }]));
+  assert.deepEqual(how.unsupported.map((u) => u.step), ['clip.playsChanged']);
+  assert.match(how.unsupported[0].text, /the clip at 00:00:02:00 plays its audio only in the new version, and its video and audio before/);
+});
+
 test('a disabled clip enabled, beside one like it: the step says which, and the checker sees it done', () => {
   const a = k(2, 0, 30, 10); const b = { ...k(2, 0, 30, 10), dis: true };
   const s = exact(model([c(1, 0, 100, { conn: [a, b] })]), model([c(1, 0, 100, { conn: [a, { ...b, dis: false }] })]));

@@ -49,7 +49,11 @@ come from the same diff: FCPXML versions are read into the library reader's proj
 their items are matched by media, source range, template and place, since FCPXML has no stable
 item ids: an item in the same storyline and lane first, then the one with the most source in
 common, then the one that looks the same (enabled, roles, audio or video only, name), then the one
-between the same neighbours, then the nearest in storyline order, counted from both ends. An item left over in another's place
+between the same neighbours, then the nearest in storyline order, counted from both ends. Clips
+alike in place and source pair by how they look because a step names a clip by what the owner sees
+of it; where pairing them by their neighbours first gives a guide of fewer steps (a pitfall counts
+as one), that guide is the one given. A clip that comes to play only its audio or only its video,
+or both again, is a pitfall, since cut0 does not give the steps for it. An item left over in another's place
 (of the same kind and lane, on the same frame of the same parent, of the new parent that replaces
 that parent, or of the gap Edit > Replace with Gap leaves of it, on its start and of its length,
 which keeps the clip's connected clips) replaces it, so a connected storyline whose clips all

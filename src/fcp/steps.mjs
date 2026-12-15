@@ -1342,6 +1342,11 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
       return;
     }
     if (c.step === 'role.changed') { roleStep(c, n); return; }
+    if (c.step === 'clip.playsChanged') {
+      const plays = { all: 'its video and audio', video: 'its video only', audio: 'its audio only' };
+      cannot(c, `the clip at ${tc(n.start)} plays ${plays[c.to]} in the new version, and ${plays[c.from]} before: cut0 does not give the steps for that; make it play as the new version has it`);
+      return;
+    }
     if (c.step === 'volume.changed') { volumeStep(c, n); return; }
     if (c.step === 'audio.fadeChanged') { fadeStep(c, n); return; }
     if (c.step === 'audio.splitChanged') { splitStep(c, n); return; }
@@ -1826,14 +1831,18 @@ export function marksOf(model, placements) {
 export function finalCutHow(oldText, newText, { label, concepts, evidence = [], work } = {}) {
   const d = diffFcpxml(oldText, newText, { label, most: MOST_ITEMS });
   if (!d.diff) return { ...tooMany(d.items), counts: {}, duration: { from: d.old.durationTC ?? null, to: d.new.durationTC } };
-  const [before, after] = [placementsOf(d.old), placementsOf(d.new)];
-  return {
-    ...finalCutSteps({
-      changes: d.diff.steps, before, after, marks: { before: marksOf(d.old, before), after: marksOf(d.new, after) }, frameDuration: d.new.frameDuration, drop: d.new.drop, tcStart: d.new.tcStart,
-      frameHeight: d.new.frameSize?.[1] ?? null, concepts, evidence, work,
-    }),
-    counts: d.diff.counts, duration: { from: d.old.durationTC ?? null, to: d.new.durationTC },
+  const howOf = (x) => {
+    const [before, after] = [placementsOf(x.old), placementsOf(x.new)];
+    return finalCutSteps({
+      changes: x.diff.steps, before, after, marks: { before: marksOf(x.old, before), after: marksOf(x.new, after) }, frameDuration: x.new.frameDuration, drop: x.new.drop, tcStart: x.new.tcStart,
+      frameHeight: x.new.frameSize?.[1] ?? null, concepts, evidence, work,
+    });
   };
+  const size = (how) => (how === tooMuch ? Infinity : how.subgoals.reduce((n, sg) => n + sg.steps.length, 0) + how.unsupported.length);
+  let [x, how] = [d, howOf(d)];
+  const e = diffFcpxml(oldText, newText, { label, most: MOST_ITEMS, byLook: false });
+  if (e.pairs !== d.pairs) { const other = howOf(e); if (size(other) < size(how)) [x, how] = [e, other]; }
+  return { ...how, counts: x.diff.counts, duration: { from: d.old.durationTC ?? null, to: d.new.durationTC } };
 }
 
 const READ_NOTES = Object.freeze([

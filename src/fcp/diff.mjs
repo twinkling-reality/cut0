@@ -176,6 +176,9 @@ function compareItem(steps, a, b, ctx) {
   }
   if (!same(a.assetUIDs, b.assetUIDs)) steps.push({ ...base, step: 'clip.sourceChanged', action: 'c2pa.placed', from: { assets: a.assets }, to: { assets: b.assets } });
   if ((a.enabled ?? true) !== (b.enabled ?? true)) steps.push({ ...base, step: b.enabled === false ? 'clip.disabled' : 'clip.enabled', action: 'c2pa.edited' });
+  // which of its source's video and audio a clip plays (FCPXML srcEnable): both, or one of them
+  const plays = (x) => x._look?.only ?? 'all';
+  if (plays(a) !== plays(b)) steps.push({ ...base, step: 'clip.playsChanged', action: 'c2pa.edited', from: plays(a), to: plays(b) });
   if (!same(a.roles, b.roles)) steps.push({ ...base, step: 'role.changed', action: 'c2pa.edited.metadata', from: a.roles ?? null, to: b.roles ?? null });
   if (a.template !== b.template) steps.push({ ...base, step: 'template.changed', action: 'c2pa.edited', from: a.template ?? null, to: b.template ?? null });
   if (a._textDigest && b._textDigest && a._textDigest !== b._textDigest) steps.push({ ...base, step: 'title.textChanged', action: 'c2pa.edited', note: 'text not read; detected by a keyed digest that never leaves the process' });
@@ -534,7 +537,10 @@ function groupsOf(A, B, keyOf) {
   return [...m.values()];
 }
 
-export function matchFcpxml(pa, pb) {
+// byLook: clips alike in place and source pair by what the owner sees of them before their
+// neighbours (false: after them, as the last tie-break). Gives pairs, the pairing as a string: two
+// matches with the same pairs gave the same ids.
+export function matchFcpxml(pa, pb, { byLook = true } = {}) {
   const A = flatItems(pa); const B = flatItems(pb);
   const pairOf = new Map(); // A item -> B item, and B item -> A item
   const pair = (a, b) => { pairOf.set(a.it, b.it); pairOf.set(b.it, a.it); };
@@ -595,7 +601,8 @@ export function matchFcpxml(pa, pb) {
     + (a.it._look?.only === b.it._look?.only ? 1 : 0) + (a.it._look?.name === b.it._look?.name ? 1 : 0);
   pairUp(media, (a, b) => {
     const overlap = Math.round((Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0)) * 1e6);
-    return overlap > 0 ? [place(a, b), overlap, look(a, b), around(a, b), near(a, b)] : null;
+    if (overlap <= 0) return null;
+    return byLook ? [place(a, b), overlap, look(a, b), around(a, b), near(a, b)] : [place(a, b), overlap, around(a, b), near(a, b), look(a, b)];
   }, pair, free);
   // Titles, generators and captions: the same template, the same text first.
   const titles = groupsOf(A, B, (x) => (['title', 'generator', 'caption'].includes(x.it.kind) ? `${x.it.kind}|${x.it.template ?? ''}` : null));
@@ -639,7 +646,8 @@ export function matchFcpxml(pa, pb) {
     left.forEach((k, j) => { k.id = `k${++n}`; if (lb[j]) lb[j].id = k.id; });
   }
   for (const p of [pa, pb]) for (const k of p.markers) k.id ??= `k${++n}`;
-  return { pa, pb };
+  const index = new Map(B.map((x, i) => [x.it, i]));
+  return { pa, pb, pairs: A.map((a) => index.get(pairOf.get(a.it)) ?? -1).join() };
 }
 
 // Two FCPXML files: the steps between them, with the two models whose items carry shared ids.
@@ -647,13 +655,13 @@ export function matchFcpxml(pa, pb) {
 // With no old text, the new version is compared with an empty timeline. most: the most items a
 // version may hold; past it the two are not compared (diff is null) and items says how many the
 // larger holds.
-export function diffFcpxml(oldText, newText, { label, most = Infinity } = {}) {
+export function diffFcpxml(oldText, newText, { label, most = Infinity, byLook = true } = {}) {
   const key = crypto.randomBytes(32);
   const names = new Names(false);
   const pa = oldText === null || oldText === undefined ? { id: null, name: null, timeline: [], markers: [] } : readFcpxml(oldText, { key, names, label });
   const pb = readFcpxml(newText, { key, names, label });
   const items = Math.max(...[pa, pb].map((p) => { let k = 0; walkItems(p.timeline, () => { k++; }); return k; }));
   if (items > most) return { diff: null, items, old: pa, new: pb };
-  matchFcpxml(pa, pb);
-  return { diff: diffProjects(pa, pb), old: pa, new: pb };
+  const { pairs } = matchFcpxml(pa, pb, { byLook });
+  return { diff: diffProjects(pa, pb), old: pa, new: pb, pairs };
 }
