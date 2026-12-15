@@ -31,6 +31,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { lastRuns, usesOf } from './fcp/connector.mjs';
 import { createMomentSearch } from './moment-search.mjs';
 import { createChecks, suggestionsOf } from './learning.mjs';
+import { boardCall, boardStep } from './reasons.mjs';
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -178,7 +179,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
       claims: store.listClaims({ project, asset: id }),
       owner_words: store.listOwnerWords({ project, asset: id }),
       steps: db.prepare("SELECT id, time, author, data FROM steps WHERE project = ? AND (json_extract(data, '$.about.asset') = ? OR instr(data, ?) > 0 OR instr(data, ?) > 0) ORDER BY event")
-        .all(project, id, at, inRange).map((r) => ({ id: r.id, time: r.time, author: r.author, ...JSON.parse(r.data) })),
+        .all(project, id, at, inRange).map((r) => boardStep(store, project, { id: r.id, time: r.time, author: r.author, ...JSON.parse(r.data) })),
       links: db.prepare('SELECT id, time, author, from_uri, concept, relation FROM concept_links WHERE retracted_by IS NULL AND (from_uri = ? OR from_uri LIKE ?) ORDER BY event').all(at, `${inRange}%`),
       posts,
       uses: usesOf(store, project, id),
@@ -190,13 +191,13 @@ export function createOwnerViews({ store, card = (a) => a }) {
   return {
     // The answer for one path, or undefined when the path is not one of these.
     route(p, q) {
-      if (p === '/api/board/activity') return store.activity.list(activityQuery(q));
+      if (p === '/api/board/activity') { const l = store.activity.list(activityQuery(q)); return { ...l, items: l.items.map((c) => boardCall(store, c)) }; }
       if (p === '/api/board/activity/now') return store.activity.now();
       let m = /^\/api\/board\/activity\/(\d{1,12})$/.exec(p);
       if (m) {
         const call = store.activity.get(Number(m[1]));
         if (!call) throw new Refusal({ field: 'call', fix: `no call ${m[1]}.` }, 404);
-        return call;
+        return boardCall(store, call);
       }
       if (p === '/api/board/lanes') return { lanes: store.activity.profiles() };
       if (p === '/api/board/media') return media(q);
@@ -232,7 +233,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
         if (!LANE.test(m[1])) throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes.' });
         const profile = store.activity.profile(m[1]);
         if (!profile.calls && !profile.tokens.live && !profile.tokens.revoked) throw new Refusal({ field: 'lane', fix: `no lane ${m[1]}.` }, 404);
-        return { ...profile, recent: store.activity.list({ lane: m[1], limit: 20 }).items };
+        return { ...profile, recent: store.activity.list({ lane: m[1], limit: 20 }).items.map((c) => boardCall(store, c)) };
       }
       return undefined;
     },

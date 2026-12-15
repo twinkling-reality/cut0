@@ -81,7 +81,7 @@ export const TOOLS = [
       + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>, '
       + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
       + 'cut0://precedents/<project> or cut0://precedents/<project>/<part> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
-      + 'cut0://story/<project> or cut0://story/<project>/<part> (the parts in film order, each with its choices, their options, who made each and its preview; reasons hidden until the owner picks), '
+      + 'cut0://story/<project> or cut0://story/<project>/<part> (the parts in film order, each with its choices, their options, who made each and its preview; reasons withheld until the owner picks or looks first), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '

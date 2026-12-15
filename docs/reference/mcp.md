@@ -52,7 +52,7 @@ the minute or hour is spent.
 | `cut0://decision/<id>` | A decision put to the owner, its options and status. |
 | `cut0://precedent/<id>` | One precedent, with its scope, words and sources. |
 | `cut0://precedents/<project>`, `cut0://precedents/<project>/<part>` | The owner's precedents, live ones first, with how often each was pushed, followed, edited and overridden. |
-| `cut0://story/<project>`, `cut0://story/<project>/<part>` | The parts in film order, each with its choices and their options, who made each and its preview. Reasons stay hidden until the owner picks. |
+| `cut0://story/<project>`, `cut0://story/<project>/<part>` | The parts in film order, each with its choices and their options, who made each and its preview. Reasons are withheld until the owner picks or looks first. |
 | `cut0://checks/<project>` | The owner's checks: measurable rules run on proposals of ranges and on exports. |
 | `cut0://branch/<id>` | A version of a part: its ranges in order, parent and rationale. |
 | `cut0://concept/<id>`, `cut0://concepts` | Editing concepts: definition, aliases, broader and related ones, Final Cut Pro steps, examples. |

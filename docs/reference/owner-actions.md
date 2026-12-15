@@ -20,6 +20,7 @@ A refused action says which field to fix.
 | `hold`, `release` | Hold a file or a range, or release it. A release by asset clears every hold on that file. |
 | `precedent` | A pick, a no, a rule and the rest, in the owner's words, with its scope and status: on a `decision`, or on 2 to 200 versions of one part compared without one (`branches`). |
 | `story_pick` | Pick one option of a choice in the story, for example `{"op": "story_pick", "project": "film", "choice": "versions:opening", "option": "b12"}`, with optional `text`, `rejected`, `level`, `lock` and `class`. It writes one precedent of kind `pick`, class P when asked for or when the decision, or a version compared, is class P. A choice picked already is refused until its pick is reversed, checked again as the pick is written, so a second pick of one choice in another begin is refused too. One batch picks a choice once, with `story_pick` or `precedent`. A pick among more than 200 versions is refused with the `precedent` op to use instead; a run's versions are picked with `run_pick`. |
+| `reveal` | See the reasons of a choice in the story before picking, for example `{"op": "reveal", "project": "film", "choice": "versions:opening"}`. It records the choice and the options it holds, and those options' reasons show on the board. It needs the session alone, even once a passkey is enrolled. |
 | `practice` | How a guide's step went for the owner. |
 | `link` | A link from a record or a range to a concept. |
 | `check` | A measurable rule made from a precedent, or a change to one. |
@@ -40,7 +41,7 @@ Each owner event records its proof:
   enrolled.
 - `"passkey"`: signed by an enrolled passkey, with the credential and the assertion, so it can be
   checked against the enrolled key later. Once one passkey is enrolled, every owner action needs
-  this.
+  this, except `reveal`, which changes nothing agents act on.
 
 ## Settings
 

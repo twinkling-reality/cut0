@@ -4,6 +4,10 @@
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
 //
+// Reasons wait for the owner's pick, for any number of options (reasons.mjs): an option's note,
+// its branch's rationale, the why of the steps made for it and the maker's recommendation show once
+// the owner rules on a choice that holds the option, or reveals its reasons first (owner op
+// reveal). A run's reasons stay with the run (runner.mjs), under the same rule.
 //
 //
 // The owner picks one option with the owner op story_pick, through begin and finish (the passkey
@@ -15,11 +19,13 @@ import { OWNER, requestMeta } from './store.mjs';
 import { partKey, partCovers, MAX_COMPARED, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
 import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from './preview-plan.mjs';
 import { CELLS, LABEL } from './previews.mjs';
+import { HIDDEN, shownIn } from './reasons.mjs';
 import { round6 } from './records.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
-const HIDDEN = 'until the owner picks: an option\'s note, its branch\'s rationale, its steps\' why and the maker\'s recommendation; then the picked option\'s show';
+// What an option's reasons are while they wait.
+const WAITING = Object.freeze({ withheld: HIDDEN });
 // The owner reads everything; an agent's reader says which records and media it may see.
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const num = (id) => Number(String(id).slice(1));
@@ -33,6 +39,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
   const decisions = store.listDecisions({ project });
   const branches = store.listBranches({ project });
   const branchById = new Map(branches.map((b) => [b.id, b]));
+  const revealed = shownIn(store, project);
   // Each record is read once a story: assets, roles, steps by branch, standing rulings on versions.
   const once = (fn) => { const m = new Map(); return (k) => { if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
   const sequence = once((asset) => typeof asset === 'string' && store.getAsset(asset)?.type === 'sequence');
@@ -84,17 +91,18 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       reasons: o.reasons(steps),
     };
   }
+  // A choice's options with their status and reasons, and a grid of 2 to 4 of them. A ruling this
+  // reader may not see is withheld, and with it what it would show.
   function choiceOut(base, raw, found, given) {
     const hidden = found && !reader.seen(found.project, found.class);
     const ruling = hidden ? null : found;
     const status = hidden ? 'withheld' : given;
-    const picked = status === 'picked' ? ruling?.pick?.id : null;
     // A pick among versions leaves the ones it did not compare open.
     const compared = (o) => !ruling?.branches || ruling.branches.includes(o.id);
     const options = raw.map((o) => {
       const out = optionOut(o);
       const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : ruling?.rejected.some((x) => x.id === o.id) ? 'rejected' : ruling?.kind === 'pick' && compared(o) ? 'not picked' : 'open';
-      return { ...out, status: st, reasons: o.id === picked ? out.reasons : null };
+      return { ...out, status: st, reasons: !hidden && o.shown ? out.reasons : WAITING };
     });
     const cells = options.filter((o) => o.side && !o.side.withheld);
     let compare = null;
@@ -102,7 +110,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       const labels = cells.map((o) => o.label.trim());
       compare = { options: cells.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells: cells.map((o) => o.side), ...(labels.every((l) => LABEL.test(l)) ? { labels } : {}) }) };
     }
-    return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, options, compare, reasons_hidden: HIDDEN };
+    return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, options, compare };
   }
   const reasonsOf = (o, b) => (steps) => ({
     recommended: o?.recommended === true, note: o?.note ?? null, rationale: b?.rationale ?? null, steps: steps.map((s) => ({ id: s.id, why: s.why ?? null })),
@@ -125,7 +133,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       return {
         id: o.id, label: o.label, maker: shown?.author ?? x.author, branch: shown,
         list: shown ? shown.ranges : b ? [] : o.media ?? [], record: shown ? { branch: shown.id } : { decision: x.id, option: o.id },
-        reasons: reasonsOf(o, shown),
+        reasons: reasonsOf(o, shown), shown: revealed.decision(x.id) && (!shown || revealed.branch(shown.id)),
       };
     });
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;
@@ -135,7 +143,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
   // was made before it.
   function versionsChoice(key, list) {
     const shown = list.filter((b) => reader.seen(b.project, b.class));
-    const raw = shown.map((b) => ({ id: b.id, label: b.label, maker: b.author, branch: b, list: b.ranges, record: { branch: b.id }, reasons: reasonsOf(null, b) }));
+    const raw = shown.map((b) => ({ id: b.id, label: b.label, maker: b.author, branch: b, list: b.ranges, record: { branch: b.id }, reasons: reasonsOf(null, b), shown: revealed.branch(b.id) }));
     const many = list.length > MAX_COMPARED;
     const covers = (p) => list.every((b) => p.branches.includes(b.id) || (many && p.branches.length === MAX_COMPARED && num(b.id) < num(p.id)));
     const ruling = onVersions.filter((p) => p.part === key && covers(p)).at(-1) ?? null;
@@ -159,7 +167,7 @@ export function storyOf(store, project, { previews = null, runner = null, part =
       const cells = options.map((o) => o.side);
       return {
         id: `${RUN}${x.run}`, kind: 'run', run: x.run, question: x.title ?? x.request ?? null, context: null, status: done ? 'picked' : 'open', ruling: null, options,
-        compare: { options: options.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells }) }, reasons_hidden: 'with the run: its view shows them once the owner picks',
+        compare: { options: options.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells }) }, reasons: `with the run: /api/board/runs/${x.run}`,
       };
     });
   }
@@ -249,9 +257,23 @@ export function createStory({ store, previews, runner = null }) {
       ...(text !== undefined ? { text } : {}), ...(rejected !== undefined ? { rejected } : {}), ...(level !== undefined ? { level } : {}), ...(lock !== undefined ? { lock } : {}),
       ...(input.class !== undefined ? { class: input.class } : {}),
     });
-    return { ...d, payload: { ...d.payload, request: requestMeta(request) }, check: (earlier) => { d.check(earlier); once(now()); } };
+    // A pick after a look at the reasons names the look, for the learning record.
+    const look = store.listReveals(project).filter((r) => r.choice === choice).at(-1);
+    return { ...d, payload: { ...d.payload, ...(look ? { revealed: look.event } : {}), request: requestMeta(request) }, check: (earlier) => { d.check(earlier); once(now()); } };
   }
   store.ownerOp('story_pick', pickDraft);
+  // The owner looks at a choice's reasons before picking: the choice and the options it holds now.
+  // The session alone writes it (SESSION_KINDS).
+  function revealDraft(input, request) {
+    const { project, choice } = input ?? {};
+    if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, "versions:<part>" or "run:<run>".' });
+    const s = storyOf(store, project, { runner, reader: OWNER_READER });
+    const c = [...s.parts.flatMap((p) => p.choices), ...s.unplaced].find((x) => x.id === choice);
+    if (!c) throw new Refusal({ field: 'choice', fix: `no choice ${JSON.stringify(choice)} in project ${project}: read the story (/api/board/story?project=${project}) for its choices.` }, 404);
+    const branches = c.kind === 'decision' ? c.options.map((o) => o.branch).filter(Boolean) : [];
+    return { kind: 'reveal', project, ref: null, about: null, class: 'D', payload: { choice, options: c.options.map((o) => o.id), ...(branches.length ? { branches } : {}), request: requestMeta(request) } };
+  }
+  store.ownerOp('reveal', revealDraft);
   return {
     // The answer for one path, or undefined when the path is not this one.
     route(p, q) {

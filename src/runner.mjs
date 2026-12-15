@@ -45,6 +45,7 @@ import { parseSubject } from './records.mjs';
 import { lineFor, word } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
+import { HIDDEN, answerHidden, runWaits } from './reasons.mjs';
 
 export const MODES = { ask: 'Ask', agent: 'Agent' };
 // What each phase may do. Ask and plan only look; make proposes and exports.
@@ -905,7 +906,7 @@ export function createRunner({
   // (with the records the door says it read), what it changed, on which media and time ranges,
   // and the reasons it gave. Reasons of two
   // versions wait for the owner's pick.
-  function work(lane, sum) {
+  function work(lane, sum, hide) {
     const out = {
       agent: { ...sum.agent, model: null, client: null, provider: sum.provider }, team: sum.team, title: sum.title,
       task: { mode: sum.mode, project: sum.project, request: sum.request, range: sum.range, plan: null, plan_changed: false },
@@ -919,7 +920,7 @@ export function createRunner({
       else if (c.tool === 'run_plan') out.task.plan = c.args?.plan?.join('\n') ?? null;
       else if (c.tool === 'run_go') { out.task.plan = c.args?.plan ?? out.task.plan; out.task.plan_changed = c.args?.changed === true; }
       else if (c.tool === 'run_intent') { intent = { kind: 'intent', id, text: c.args?.intent ?? null, before: null }; out.reasons.push(intent); }
-      else if (c.tool === 'run_answer' && c.args?.reply?.why) out.reasons.push({ kind: 'why', id, text: c.args.reply.why });
+      else if (c.tool === 'run_answer' && c.args?.reply?.why) out.reasons.push({ kind: 'why', id, text: hide ? HIDDEN : c.args.reply.why });
       else if (c.tool === 'run_pick') { if (c.args?.why) out.reasons.push({ kind: 'why', id, version: c.args.version, label: c.args.label, text: c.args.why }); }
       else if (!c.tool.startsWith('run_')) {
         if (intent && intent.before === null) intent.before = id;
@@ -962,7 +963,7 @@ export function createRunner({
     const after = params.get('after');
     if (after !== null && !/^\d{1,12}$/.test(after)) throw new Refusal({ field: 'after', fix: 'after is the next number from the last read of this run, or 0.' });
     const sum = summary(start);
-    const hide = sum.status === 'choose';
+    const hide = runWaits(store, start.project, lane, argsOf(q.newest.get(lane, 'run_answer'))?.reply);
     // While a phase goes, the door's rows after the runner's newest wait for the next read, so a
     // call is shown once, with its step.
     const cutoff = live.has(lane) ? q.lastRunnerRow.get(lane)?.id ?? 0 : Infinity;
@@ -980,7 +981,7 @@ export function createRunner({
         continue;
       }
       const kind = c.tool.startsWith('run_') ? c.tool.slice(4) : 'tool';
-      if (kind === 'answer' && hide) c.args = { ...c.args, answer: null, reply: { ...c.args.reply, options: (c.args.reply?.options ?? []).map(({ why, ...o }) => o) }, withheld: 'until the owner picks a version' };
+      if (kind === 'answer' && hide) c.args = answerHidden(c.args);
       const call = Number.isInteger(c.result?.call) ? store.activity.get(c.result.call) : null;
       steps.push({ kind, ...c, line: lineOf(c), ...(kind === 'tool' ? { door: call } : {}) });
     }
@@ -994,12 +995,12 @@ export function createRunner({
       ...sum,
       plan: pa ? { lines: pa.plan, estimate: pa.estimate } : null,
       reply: aa ? {
-        line: aa.reply?.line ?? null, why: aa.reply?.why ?? null, clip: aa.clip ?? null,
+        line: aa.reply?.line ?? null, why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
         ...(version ? { version: { id: version.id, name: version.name } } : {}),
         ...(s.end?.options ? { options: s.end.options.map((o) => ({ ...o, ...(s.pick?.version === o.version ? { picked: true, why: s.pick.why ?? null } : {}) })) } : {}),
       } : null,
-      answer: aa ? { text: hide ? null : aa.answer ?? null, clip: aa.clip ?? null } : null,
-      work: work(lane, sum),
+      answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null } : null,
+      work: work(lane, sum, hide),
       steps, next: ids.at(-1) ?? Number(after ?? 0), more: ids.length === STEP_PAGE,
     };
   }

@@ -52,10 +52,21 @@ them until the owner shares class P, and so are the statuses and reasons it woul
 on a class P decision, or among versions one of which is class P, is class P itself, as it carries
 their words and labels. The owner makes any pick private by asking for class P.
 
-Until the owner picks, every option's reasons stay hidden: its note, its branch's rationale, the
-why of the steps made for it and the maker's recommendation, so the owner compares what each shows
-first. After the pick, the picked option's reasons show and the others stay hidden. A version added
-after a pick among versions opens the choice again.
+Until the owner picks, every option's reasons wait, marked "hidden until you pick": its note, its
+branch's rationale, the why of the steps made for it and the maker's recommendation, so the owner
+compares what each shows first. People learn more when they decide before they see the answer, so
+the owner decides first by default, and is never made to: the `reveal` op shows a choice's reasons
+before the pick, with the session alone, and is recorded as its own event, and a pick after it
+names it (`revealed`), so the record shows that the owner looked first. Once the owner rules on a
+choice (a pick, a no or a delegation), its options' reasons show; a reveal shows the options the
+choice holds as the owner looks, and a version made after the look waits. A version added after a
+pick among versions opens the choice again, and its own reasons wait.
+
+The same rule holds wherever the board shows what agents said: the activity log, a lane's recent
+calls, the live stream and a file's record withhold the same fields of a `propose` call and of a
+step, and a run's view and its calls withhold its answer and its reasons while its two versions
+wait. A call that wrote no record, such as a refused one, has its reasons withheld while any choice
+in the project waits.
 
 The owner picks with the `story_pick` op, signed like any owner action. One pick compares at most
 200 versions: past that, the owner picks among 200 of them with the `precedent` op, and the choice

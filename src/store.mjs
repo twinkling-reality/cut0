@@ -32,6 +32,9 @@ import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './ro
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
 // run_decision: the owner's yes to a run's plan, or pick of one of its two versions (runner.mjs).
+// Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
+// on (a look at reasons before a pick, reasons.mjs).
+export const SESSION_KINDS = ['reveal'];
 export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', ...ROLE_KINDS.owner];
 const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
@@ -762,7 +765,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   function writeOwner(drafts, proofFor = () => null) {
     return tx(() => drafts.map((d, i) => {
       const proof = proofFor(i);
-      if (auth.passkey && proof?.type !== 'passkey' && !(d.kind === 'passkey' && proof?.type === 'registration')) throw passkeyOnly();
+      if (auth.passkey && proof?.type !== 'passkey' && !(d.kind === 'passkey' && proof?.type === 'registration') && !SESSION_KINDS.includes(d.kind)) throw passkeyOnly();
       d.check?.(drafts.slice(0, i));
       return append({
         ...OWNER, time: d.time, project: d.project ?? null, ref: d.ref_prefix ? (id) => `${d.ref_prefix}${id}` : d.ref ?? null,

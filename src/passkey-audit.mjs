@@ -10,6 +10,7 @@ import { relyingParty } from './owner/webauthn.mjs';
 import { ownerChallenge, eventHash } from './owner/owner.mjs';
 import { fromB64u, canonicalJSON } from './owner/util.mjs';
 import { applyOwnerEvent, emptyState, fingerprint, registrationChallenge, ticketHash, codeHash } from './passkeys.mjs';
+import { SESSION_KINDS } from './store.mjs';
 
 export const normalisePin = (s) => String(s ?? '').toLowerCase().replace(/[^0-9a-f]/g, '');
 
@@ -79,7 +80,7 @@ export function auditPasskeys(db, { pins = null } = {}) {
         const expectedChallenge = registrationChallenge({ purpose: proof.purpose, head: proof.head, nonce: proof.nonce, user: proof.user, grant: proof.grant });
         const rec = rpFor(proof.response.clientDataJSON).verifyRegistration({ response: { type: 'public-key', id: p.credential.id, rawId: p.credential.id, response: proof.response }, expectedChallenge, isRegistered: (id) => st.credentials.has(id) });
         if (rec.publicKey !== p.credential.publicKey) bad('the public key differs from the one in the registration');
-      } else if (enrolled()) {
+      } else if (enrolled() && !SESSION_KINDS.includes(row.kind)) {
         if (proof?.type !== 'passkey') bad(`an owner event with proof ${JSON.stringify(proof?.type ?? 'none')} after a passkey was enrolled`);
         else {
           if (!signedForms(row, payload).some((f) => eventHash(f) === proof.batch?.[proof.index])) bad('the event differs from the one that was signed');

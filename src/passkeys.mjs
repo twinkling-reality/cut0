@@ -16,7 +16,7 @@
 // recovery codes are in one reply only; the log keeps the codes as salted SHA-256 hashes.
 import crypto from 'node:crypto';
 import { Refusal } from './refusal.mjs';
-import { requestMeta } from './store.mjs';
+import { requestMeta, SESSION_KINDS } from './store.mjs';
 import { relyingParty, WebAuthnError } from './owner/webauthn.mjs';
 import { challengeStore, challengeFromClientData, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u, fromB64u, sha256, sha256hex, canonicalJSON } from './owner/util.mjs';
@@ -75,6 +75,8 @@ export function registrationChallenge({ purpose, head, nonce, user, grant }) {
   return sha256(`${PASSKEY_DOMAIN}\n${purpose}\n${head}\n${nonce}\n${canonicalJSON({ user, grant: grant ?? null })}`);
 }
 
+// Events the session alone signs (store.mjs checks each one again as it writes it).
+const sessionOnly = (events) => Array.isArray(events) && events.length > 0 && events.every((e) => SESSION_KINDS.includes(e?.kind));
 const credentialOf = (r) => ({ id: r.id, publicKey: r.publicKey, alg: r.alg, aaguid: r.aaguid, backupEligible: r.backupEligible, backupState: r.backupState, transports: r.transports, signCount: r.signCount });
 
 // A WebAuthn refusal as the daemon answers it: 401, with the check that failed and the spec step.
@@ -263,14 +265,14 @@ export function createPasskeys({ store, origin, now = () => Date.now(), ttlMs = 
 
     // The begin reply of an owner action, with the assertion request when a passkey is enrolled.
     begun(out) {
-      if (!enrolled()) return { ...out, sign: 'session' };
+      if (!enrolled() || sessionOnly(out.events)) return { ...out, sign: 'session' };
       return { ...out, sign: 'passkey', publicKey: rp.assertionOptions({ challenge: fromB64u(out.challenge), allow: active() }) };
     },
 
     // What store.ownerFinish writes as each event's proof. Once a passkey is enrolled, an assertion
     // over the challenge from begin, by an enrolled passkey, or nothing is written.
     proof(body = {}) {
-      if (!enrolled()) return { type: 'session' };
+      if (!enrolled() || sessionOnly(body.events)) return { type: 'session' };
       const response = body.assertion;
       if (!response || typeof response !== 'object') {
         throw new Refusal({ field: 'assertion', code: 'passkey-required', fix: 'a passkey is enrolled: sign the challenge from begin with it (navigator.credentials.get with publicKey) and send the result as assertion. The session alone is refused.' }, 401);

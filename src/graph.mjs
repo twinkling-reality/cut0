@@ -17,7 +17,7 @@ import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6 }
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
-  owner: ['precedent', 'practice', 'concept_link'],
+  owner: ['precedent', 'practice', 'concept_link', 'reveal'],
   agent: ['decision', 'branch', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
   daemon: ['concept'],
   relayed: ['precedent', 'practice'],
@@ -65,6 +65,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS precedent_search USING fts5(words, question, 
 CREATE TABLE IF NOT EXISTS branches (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   part TEXT NOT NULL, label TEXT NOT NULL, parent TEXT, class TEXT NOT NULL, src TEXT, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS branches_author ON branches (author);
+CREATE INDEX IF NOT EXISTS branches_parent ON branches (parent);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
   digest TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS concept_links (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT, author TEXT NOT NULL,
@@ -80,8 +81,9 @@ CREATE TABLE IF NOT EXISTS guides (id TEXT PRIMARY KEY, event INTEGER NOT NULL, 
   title TEXT NOT NULL, supersedes TEXT, superseded_by TEXT, class TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS practice (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL, guide TEXT NOT NULL,
   step INTEGER NOT NULL, state TEXT NOT NULL, fade TEXT, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reveals (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, choice TEXT NOT NULL, options TEXT NOT NULL, branches TEXT NOT NULL);
 `;
-export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_search', 'branches', 'concepts', 'concept_links', 'steps', 'actions', 'guides', 'practice'];
+export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_search', 'branches', 'concepts', 'concept_links', 'steps', 'actions', 'guides', 'practice', 'reveals'];
 
 // ---------- small helpers ----------
 
@@ -285,6 +287,10 @@ export function applyGraph(ctx, ev, p) {
     case 'practice':
       run('INSERT INTO practice (event, time, project, author, guide, step, state, fade, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.id, ev.time, ev.project, ev.actor, p.guide, p.step, p.state, p.fade ?? null, JSON.stringify(p));
+      break;
+    // The owner looked at a choice's reasons before picking (reasons.mjs).
+    case 'reveal':
+      run('INSERT INTO reveals (event, time, project, choice, options, branches) VALUES (?, ?, ?, ?, ?, ?)', ev.id, ev.time, ev.project, p.choice, JSON.stringify(p.options), JSON.stringify(p.branches ?? []));
       break;
     default:
       return false;
@@ -1066,6 +1072,8 @@ export function graphStore(ctx) {
     searchPrecedents,
     standingFor,
     getBranch: (id) => branchOut(get('SELECT * FROM branches WHERE id = ?', id)),
+    listReveals: (project) => all('SELECT * FROM reveals WHERE project = ? ORDER BY event', project)
+      .map((r) => ({ event: r.event, time: r.time, choice: r.choice, options: JSON.parse(r.options), branches: JSON.parse(r.branches) })),
     listBranches({ project, part } = {}) {
       return all(`SELECT * FROM branches WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : [])).filter((r) => partCovers(part, r.part)).map(branchOut);
     },

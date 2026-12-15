@@ -161,7 +161,7 @@ export function createPreviews({
   }
   let laid = { head: null, versions: new Map(), files: new Map() };
   const now = () => {
-    const head = store.head().id;
+    const head = store.head().hash;
     if (laid.head !== head) laid = { head, versions: new Map(), files: new Map() };
     return laid;
   };
@@ -381,7 +381,7 @@ export function createPreviews({
   }
 
   function planOf(rec) {
-    const head = store.head().id;
+    const head = store.head().hash;
     const memo = plans.get(rec.id);
     if (memo && memo.head === head) return memo.plan;
     const { spec } = rec;

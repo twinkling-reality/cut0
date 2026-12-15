@@ -9,6 +9,7 @@ import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, request, board, forged, boardGet, ownerPost, tool, mint, bearer, waitFor, ROOT } from './helpers.mjs';
 import { createRunner, ENV_KEEP } from '../src/runner.mjs';
 import { DAEMON } from '../src/store.mjs';
+import { HIDDEN } from '../src/reasons.mjs';
 
 const STUB = path.join(ROOT, 'test', 'fixtures', 'stub-agent.mjs');
 const RECORDED = path.join(ROOT, 'test', 'fixtures', 'runner');
@@ -236,7 +237,7 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
     init(),
     say('I will export the J-cut version.', [['c1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'J-cut', ranges: [{ asset, in: 0, out: 1 }] }]]),
     say('And the hard cut version.', [['c2', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'hard cut', ranges: [{ asset, in: 1, out: 2 }] }]]),
-    result('Made two versions of the cut at 1 s.\nA: J-cut\nB: hard cut\nWhy A: the sound leads the picture in.\nWhy B: the cut lands on the change in tone.'),
+    result('Made two versions of the cut at 1 s.\nA: J-cut\nB: hard cut\nWhy A: the sound leads the picture in.\nWhy B: the cut lands on the change in tone.\nWhy: both keep the beat.'),
   ]);
   const { run } = await planned({ mode: 'agent', project: 'demo', text: `Cut into the second half sooner. ${marker}` });
   const waits = () => d.runner.waiting().filter((x) => x.run === run).map((x) => x.needs);
@@ -254,11 +255,16 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
   assert.equal(d.store.getExport(a.version).name, 'J-cut');
   assert.equal(d.store.getExport(b.version).name, 'hard cut');
   assert.equal(v.steps.at(-1).line, `Finished with two versions to choose from: ${a.version} and ${b.version} after 2 steps`);
-  // No reason before the pick: not in the reply, the answer, its step, or the work record.
+  // No reason before the pick: not in the reply, the answer, its step, the work record, or the
+  // activity log the board reads.
   assert.ok(v.reply.options.every((o) => o.why === undefined));
-  assert.equal(v.answer.text, null);
-  const shown = JSON.stringify({ reply: v.reply, steps: v.steps, work: v.work });
-  assert.ok(!shown.includes('leads the picture') && !shown.includes('change in tone'), shown);
+  assert.deepEqual([v.answer.text, v.reply.why], [HIDDEN, HIDDEN]);
+  const log = (await boardGet(d, `/api/board/activity?lane=${run}`)).json.items;
+  const answered = log.find((c) => c.tool === 'run_answer');
+  const one = (await boardGet(d, `/api/board/activity/${answered.id}`)).json;
+  assert.deepEqual([one.args.answer, one.args.reply.why, one.args.reply.options.map((o) => o.why)], [HIDDEN, HIDDEN, [HIDDEN, HIDDEN]]);
+  const shown = JSON.stringify({ reply: v.reply, steps: v.steps, work: v.work, log, lane: (await boardGet(d, `/api/board/lanes/${run}`)).json });
+  for (const why of ['leads the picture', 'change in tone', 'keep the beat']) assert.ok(!shown.includes(why), why);
   assert.equal((await owner('run/pick', { run, version: 'x999999' })).status, 422);
   const r = await owner('run/pick', { run, version: b.version });
   assert.equal(r.status, 200, r.text);
@@ -266,7 +272,8 @@ test('two versions labelled by technique wait for the owner\'s pick, and each re
   assert.equal((await owner('run/pick', { run, version: a.version })).status, 409, 'picked once');
   assert.deepEqual(waits(), []);
   const after = await ended(run);
-  assert.deepEqual([after.status, after.needs, after.version], ['done', null, b.version]);
+  assert.deepEqual([after.status, after.needs, after.version, after.reply.why], ['done', null, b.version, 'both keep the beat.']);
+  assert.match(JSON.stringify((await boardGet(d, `/api/board/activity/${answered.id}`)).json.args), /leads the picture/, 'the log shows it all once picked');
   assert.deepEqual(after.reply.options.map((o) => [o.key, o.picked ?? false, o.why ?? null]), [['A', false, null], ['B', true, 'the cut lands on the change in tone.']]);
   assert.equal(after.steps.at(-1).line, `The owner picked ${b.version} ("hard cut")`);
   assert.ok(after.work.reasons.some((x) => x.kind === 'why' && x.version === b.version));

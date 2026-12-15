@@ -38,7 +38,9 @@ changes until the owner answers:
 The change arrives as a new timeline version: an FCPXML file that opens as a new project in Final
 Cut Pro, never an edit to the open one. It ends in one done line naming the control and the
 value, with its reason kept behind it. When the change needs the owner's call, the agent exports
-two versions named by technique, and the reason of each comes only after the owner picks one.
+two versions named by technique, and its answer and the reason of each are marked "hidden until
+you pick" until the owner picks one, or sees them first with `{"op": "reveal", "project":
+"<project>", "choice": "run:<run>"}` (an owner op, with the session alone).
 
 ## With a passkey enrolled
 

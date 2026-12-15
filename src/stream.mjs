@@ -28,6 +28,7 @@
 // its fields, and every message made from the logs or the views passes the door's output filter
 // (guard), once a message until the next commit.
 import { Refusal } from './refusal.mjs';
+import { boardCall } from './reasons.mjs';
 
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4 });
 const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision'];
@@ -217,7 +218,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
         if (it.ev) c.event = it.ev.id;
         else c.call = it.row.id;
         const text = it.ev ? frame({ id: idOf(c), event: 'event', data: once(`e${it.ev.id}`, () => eventOut(it.ev)) })
-          : frame({ id: idOf(c), event: 'call', data: once(`c${it.row.id}`, () => ({ ...it.row, role: roleOf(it.row.lane) })) });
+          : frame({ id: idOf(c), event: 'call', data: once(`c${it.row.id}`, () => ({ ...boardCall(store, it.row), role: roleOf(it.row.lane) })) });
         if (!send(c, text)) return;
       }
       // Every event up to the head that goes out has gone out.
