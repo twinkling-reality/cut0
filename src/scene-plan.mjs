@@ -1,0 +1,320 @@
+// The owner's changes to the film's tree of scenes (owner op scene), worked out against the film as
+// it plays now (scene-tree.mjs). A change's patch is worked out when the owner asks for it and is
+// signed with it; it is worked out again as it is written, and refused when the film changed in
+// between, so the views rebuild from the log alone (scenes.mjs).
+//
+// A change of boundaries (split, divide, merge, boundary, nest, unnest) never changes what the film
+// plays: what each scene played (its pick or its cut) is carried into the cuts of the scenes that
+// take its place, and a pick a divide or a boundary move carries stops playing over them. order
+// changes the order of a scene's scenes and nothing else; add makes an empty scene; remove takes
+// out a scene that plays nothing. A scene with a cut has no scenes inside it: divide it to make some.
+//
+//   {"op": "scene", "project", "action": "add", "name", "parent"?, "after"?, "class"?}
+//   {"op": "scene", "project", "action": "rename", "scene", "name", "class"?}
+//   {"op": "scene", "project", "action": "split", "scene", "at_s", "names"?: [first, second]}
+//   {"op": "scene", "project", "action": "divide", "scene", "at_s": [...], "names"?}
+//   {"op": "scene", "project", "action": "merge", "scenes": [a, b, ...], "name"?}
+//   {"op": "scene", "project", "action": "boundary", "scenes": [a, b], "at_s"}
+//   {"op": "scene", "project", "action": "order", "scene", "children": [...]}
+//   {"op": "scene", "project", "action": "nest", "scenes": [...], "name"}
+//   {"op": "scene", "project", "action": "unnest", "scene"}
+//   {"op": "scene", "project", "action": "remove", "scene"}
+//
+// A scene is named by its id or its key; at_s is seconds into what the scene plays (into both
+// scenes, for boundary), a number or exact ("1001/30000"), moved to the nearest frame of the
+// material there.
+import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { requestMeta } from './store.mjs';
+import { readTime, round6 } from './records.mjs';
+import { FILM, MAX_DEPTH, NAME_MAX, SCENE_ACTIONS, sceneKey, cleanName } from './scenes.mjs';
+import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
+
+export const MAX_SCENES = 200;
+const secs = (q) => round6(q.toNumber());
+const cutOf = (segs) => {
+  const pieces = piecesOf(segs);
+  return pieces.length ? { pieces } : null;
+};
+const heightOf = (n) => (n.children.length ? 1 + Math.max(...n.children.map(heightOf)) : 0);
+const under = (n) => [n, ...n.children.flatMap(under)];
+const fail = (field, fix, status = 422) => { throw new Refusal({ field, fix }, status); };
+
+// The patch a change makes to the film as it plays now: { action, fields, patch, class }.
+export function planScene(store, project, input) {
+  checkProjectId(project, 'project');
+  store.needProject(project);
+  const action = input.action;
+  if (!SCENE_ACTIONS.includes(action)) fail('action', `action is one of ${SCENE_ACTIONS.join(', ')}.`);
+  const film = filmOf(store, project);
+  const { root, nodes } = film;
+  const story = `read the story (/api/board/story?project=${project}) for its scenes`;
+  // A live scene of the film, by id or key.
+  function node(field, v, { film: wholeOk = false } = {}) {
+    if (v === undefined || v === null) fail(field, `add ${field}: a scene's id ("sc12") or key; ${story}.`);
+    const s = store.sceneFor(project, v, field);
+    if (!s.id) fail(field, `no scene named ${JSON.stringify(v)} in project ${project}: ${story}.`, 404);
+    if (s.id === FILM && !wholeOk) fail(field, `the film itself cannot be changed this way: name a scene inside it.`);
+    return s.id === FILM ? root : nodes.get(s.id);
+  }
+  function list(field, v, { min = 1 } = {}) {
+    if (!Array.isArray(v) || v.length < min || v.length > MAX_SCENES) fail(field, `${field} lists ${min} to ${MAX_SCENES} scenes, by id or key.`);
+    const out = v.map((x, i) => node(`${field}[${i}]`, x));
+    if (new Set(out.map((n) => n.id)).size !== out.length) fail(field, 'a scene is listed twice.');
+    return out;
+  }
+  // A name no other live scene has (by key), but for the scenes the change ends.
+  const ending = new Set();
+  // A reader that may not read class P names never meets one: to it they are no scene's (the
+  // owner's accept works the change out again as the owner, and refuses a clash there).
+  const seesP = store.seesPrivateNames(project);
+  const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
+  const named = [];
+  // What makes a name no scene's to have, or null.
+  function badName(field, name) {
+    const key = sceneKey(name);
+    if (!key) return `${field} has no letters or digits to name a scene by.`;
+    if (key === FILM || key === 'whole-film') return `"${name}" names the film itself: give the scene another name.`;
+    return null;
+  }
+  function nameOf(field, v, cls) {
+    if (!isStr(v) || v.length > NAME_MAX) fail(field, `${field} is a name of up to ${NAME_MAX} characters.`);
+    const name = cleanName(v);
+    const key = sceneKey(name);
+    const bad = badName(field, name);
+    if (bad) fail(field, bad);
+    const other = taken(key);
+    if (other) fail(field, `${other.id} is named ${key} already: give another name, or rename ${other.id} first.`, 409);
+    if (named.some((x) => sceneKey(x.name) === key)) fail(field, `two scenes of this change would be named ${key}: give each its own name.`);
+    named.push({ name, cls });
+    return name;
+  }
+  function classOf(v, dflt) {
+    if (v === undefined || v === null) return dflt;
+    if (v !== 'D' && v !== 'P') fail('class', 'class is "D", or "P" for a name that stays with the owner.');
+    return v;
+  }
+  // Names for the scenes a change makes: the ones given, or free ones made from a name (itself
+  // first when plain, then with a number).
+  function namesFor(field, given, base, count, cls, { plain = false } = {}) {
+    if (given !== undefined && given !== null) {
+      if (!Array.isArray(given) || given.length !== count) fail(field, `${field} lists ${count} names, one for each scene this makes.`);
+      return given.map((x, i) => nameOf(`${field}[${i}]`, x, cls));
+    }
+    // The stem leaves room for a number, so each numbered name is a name of its own; a stem none of
+    // whose names can be had gives way to "Scene".
+    const free = (name) => !badName(field, name) && !taken(sceneKey(name)) && !named.some((x) => sceneKey(x.name) === sceneKey(name));
+    const out = [];
+    for (const stem of [...new Set([cleanName(base, NAME_MAX - 8), 'Scene'])].filter(Boolean)) {
+      if (plain && free(stem)) out.push(nameOf(field, stem, cls));
+      for (let i = plain ? 2 : 1; out.length < count && i < count + 1000; i++) if (free(`${stem} ${i}`)) out.push(nameOf(field, `${stem} ${i}`, cls));
+      if (out.length === count) return out;
+    }
+    fail(field, `no free names are left to give ${count === 1 ? 'this scene' : `these ${count} scenes`}: give ${field} yourself.`, 409);
+  }
+  // A time into what scenes play, on the frame of the material there, strictly inside them.
+  function timeIn(field, v, segs, label) {
+    const t = readTime(v);
+    const length = sumOf(segs);
+    if (!t) fail(field, `${field} is seconds into ${label}: a number, or exact as "1001/30000".`);
+    const at = snapInto(store, segs, t);
+    if (at.cmp(ZERO) <= 0 || at.cmp(length) >= 0) fail(field, `${field} is inside ${label}: more than 0 and less than ${secs(length)} s, on a frame.`);
+    return at;
+  }
+  const leaf = (n, what) => {
+    if (n.children.length) fail('scene', `${n.id} has scenes inside it: ${what} one of them, or unnest ${n.id} first.`, 409);
+    if (n.length.cmp(ZERO) <= 0) fail('scene', `${n.id} plays nothing: there is nothing to ${what}. Add scenes beside it, or remove it.`, 409);
+  };
+  // The places of a scene's scenes, after a change: [{ id, parent, position }].
+  const placed = (parent, ids) => ids.map((id, position) => ({ id, parent, position }));
+  const carried = (n) => (n.pick ? { carried: [...n.row.carried, n.pick.ruling] } : {});
+  const sameClass = (n) => (n.row.class === 'P' ? 'P' : 'D');
+  const fields = {};
+  const patch = { create: [], move: [], set: [], end: [] };
+
+  switch (action) {
+    case 'add': {
+      const parent = input.parent === undefined || input.parent === null ? root : node('parent', input.parent, { film: true });
+      if (parent.row.cut) fail('parent', `${parent.id} plays its cut: divide it to make scenes inside it, or add the scene beside it (parent: "${parent.parent?.id ?? FILM}").`, 409);
+      if (parent.depth + 1 > MAX_DEPTH) fail('parent', `${parent.id} is ${MAX_DEPTH} levels down already, as deep as scenes go: add the scene beside it.`, 409);
+      const ids = parent.children.map((c) => c.id);
+      let at = ids.length;
+      if (input.after === 'start') at = 0;
+      else if (input.after !== undefined && input.after !== null) {
+        const a = node('after', input.after);
+        at = ids.indexOf(a.id) + 1;
+        if (at === 0) fail('after', `${a.id} is not inside ${parent.id}: name a scene of ${parent.id}, or "start".`);
+      }
+      const cls = classOf(input.class, 'D');
+      const name = nameOf('name', input.name, cls);
+      ids.splice(at, 0, 'new:1');
+      patch.create.push({ n: 1, parent: parent.id, position: at, name, class: cls, cut: null, made: 'empty', from: [] });
+      patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'));
+      Object.assign(fields, { parent: parent.id, name });
+      break;
+    }
+    case 'rename': {
+      const n = node('scene', input.scene);
+      ending.add(n.id);
+      const cls = classOf(input.class, sameClass(n));
+      const name = nameOf('name', input.name, cls);
+      if (name === n.row.name && cls === n.row.class) fail('name', `${n.id} is named that already.`, 409);
+      patch.set.push({ id: n.id, name, class: cls });
+      Object.assign(fields, { scene: n.id, name });
+      break;
+    }
+    case 'split': {
+      const n = node('scene', input.scene);
+      leaf(n, 'split');
+      const at = timeIn('at_s', input.at_s, n.segs, n.id);
+      ending.add(n.id);
+      const names = namesFor('names', input.names, n.row.name, 2, sameClass(n));
+      const [left, right] = splitAt(film.fc, n.segs, at);
+      const ids = n.parent.children.map((c) => c.id);
+      const i = ids.indexOf(n.id);
+      ids.splice(i, 1, 'new:1', 'new:2');
+      [left, right].forEach((segs, k) => patch.create.push({ n: k + 1, parent: n.parent.id, position: i + k, name: names[k], class: sameClass(n), cut: cutOf(segs), made: 'split', from: [n.id] }));
+      patch.move.push(...placed(n.parent.id, ids).filter((m) => !m.id.startsWith('new:')));
+      patch.end.push({ id: n.id, into: ['new:1', 'new:2'] });
+      Object.assign(fields, { scene: n.id, at_s: secs(at), names });
+      break;
+    }
+    case 'divide': {
+      const n = node('scene', input.scene, { film: true });
+      leaf(n, 'divide');
+      if (n.depth + 1 > MAX_DEPTH) fail('scene', `${n.id} is ${MAX_DEPTH} levels down, as deep as scenes go: split it instead.`, 409);
+      if (!Array.isArray(input.at_s) || input.at_s.length < 1 || input.at_s.length > MAX_SCENES - 1) fail('at_s', `at_s lists 1 to ${MAX_SCENES - 1} times into ${n.id}, in order.`);
+      const times = input.at_s.map((t, i) => timeIn(`at_s[${i}]`, t, n.segs, n.id));
+      times.forEach((t, i) => { if (i && t.cmp(times[i - 1]) <= 0) fail(`at_s[${i}]`, 'the times are in order, each on a later frame than the one before.'); });
+      const names = namesFor('names', input.names, n.row.name, times.length + 1, sameClass(n));
+      let rest = n.segs;
+      let done = ZERO;
+      const parts = [];
+      for (const t of times) {
+        const [a, b] = splitAt(film.fc, rest, t.sub(done));
+        parts.push(a);
+        [rest, done] = [b, t];
+      }
+      parts.push(rest);
+      parts.forEach((segs, k) => patch.create.push({ n: k + 1, parent: n.id, position: k, name: names[k], class: sameClass(n), cut: cutOf(segs), made: 'divide', from: [] }));
+      patch.set.push({ id: n.id, cut: null, ...carried(n) });
+      Object.assign(fields, { scene: n.id, at_s: times.map(secs), names });
+      break;
+    }
+    case 'merge': {
+      const group = adjacent('scenes', list('scenes', input.scenes, { min: 2 }));
+      const parent = group[0].parent;
+      const leaves = group.every((n) => !n.children.length);
+      if (!leaves && group.some((n) => !n.children.length)) fail('scenes', 'merge scenes that each play a cut, or scenes that each have scenes inside them, not both: divide or unnest first.', 409);
+      if (!leaves) for (const n of group) if (n.pick) fail('scenes', `${n.id}'s pick (${n.pick.ruling}) plays in place of the scenes inside it: reverse that pick first, or merge the scenes inside it.`, 409);
+      group.forEach((n) => ending.add(n.id));
+      const cls = classOf(input.class, group.some((n) => n.row.class === 'P') ? 'P' : 'D');
+      const name = input.name === undefined || input.name === null
+        ? namesFor('name', null, group.map((n) => n.row.name).join(' and '), 1, cls, { plain: true })[0]
+        : nameOf('name', input.name, cls);
+      const ids = parent.children.map((c) => c.id);
+      const i = ids.indexOf(group[0].id);
+      ids.splice(i, group.length, 'new:1');
+      patch.create.push({ n: 1, parent: parent.id, position: i, name, class: cls, cut: leaves ? cutOf(group.flatMap((n) => n.segs)) : null, made: 'merge', from: group.map((n) => n.id) });
+      patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'));
+      if (!leaves) patch.move.push(...placed('new:1', group.flatMap((n) => n.children.map((c) => c.id))));
+      patch.end.push(...group.map((n) => ({ id: n.id, into: ['new:1'] })));
+      Object.assign(fields, { scenes: group.map((n) => n.id), name });
+      break;
+    }
+    case 'boundary': {
+      const pair = list('scenes', input.scenes, { min: 2 });
+      if (pair.length !== 2) fail('scenes', 'scenes names the two scenes the boundary is between, in film order.');
+      const [a, b] = adjacent('scenes', pair, { ordered: true });
+      for (const n of [a, b]) if (n.children.length) fail('scenes', `${n.id} has scenes inside it, and a boundary never moves past them: move a boundary of the scenes inside it.`, 409);
+      const both = [...a.segs, ...b.segs];
+      const at = timeIn('at_s', input.at_s, both, `${a.id} and ${b.id}`);
+      if (at.eq(a.length)) fail('at_s', `the boundary is at ${secs(at)} s already.`, 409);
+      const [left, right] = splitAt(film.fc, both, at);
+      patch.set.push({ id: a.id, cut: cutOf(left), made: 'boundary', ...carried(a) }, { id: b.id, cut: cutOf(right), made: 'boundary', ...carried(b) });
+      Object.assign(fields, { scenes: [a.id, b.id], at_s: secs(at) });
+      break;
+    }
+    case 'order': {
+      const n = node('scene', input.scene, { film: true });
+      const now = n.children.map((c) => c.id);
+      if (now.length < 2) fail('scene', `${n.id} has ${now.length} scene${now.length === 1 ? '' : 's'} inside it: nothing to order.`, 409);
+      const given = list('children', input.children, { min: 2 }).map((c) => c.id);
+      if (given.length !== now.length || given.some((id) => !now.includes(id))) fail('children', `children lists every scene inside ${n.id}, each once, in the new order: ${now.join(', ')}.`);
+      if (given.every((id, i) => id === now[i])) fail('children', `${n.id}'s scenes are in this order already.`, 409);
+      patch.move.push(...placed(n.id, given));
+      Object.assign(fields, { scene: n.id, children: given });
+      break;
+    }
+    case 'nest': {
+      const group = adjacent('scenes', list('scenes', input.scenes));
+      const parent = group[0].parent;
+      const deepest = Math.max(...group.map(heightOf));
+      if (parent.depth + 2 + deepest > MAX_DEPTH) fail('scenes', `nesting these would put scenes ${parent.depth + 2 + deepest} levels down, deeper than ${MAX_DEPTH}: unnest some first.`, 409);
+      const cls = classOf(input.class, 'D');
+      const name = nameOf('name', input.name, cls);
+      const ids = parent.children.map((c) => c.id);
+      const i = ids.indexOf(group[0].id);
+      ids.splice(i, group.length, 'new:1');
+      patch.create.push({ n: 1, parent: parent.id, position: i, name, class: cls, cut: null, made: 'nest', from: [] });
+      patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'), ...placed('new:1', group.map((n) => n.id)));
+      Object.assign(fields, { scenes: group.map((n) => n.id), name });
+      break;
+    }
+    case 'unnest': {
+      const n = node('scene', input.scene);
+      if (!n.children.length) fail('scene', `${n.id} has no scenes inside it: nothing to unnest.`, 409);
+      if (n.pick) fail('scene', `${n.id}'s pick (${n.pick.ruling}) plays in place of the scenes inside it: reverse that pick first.`, 409);
+      const ids = n.parent.children.map((c) => c.id);
+      const kids = n.children.map((c) => c.id);
+      ids.splice(ids.indexOf(n.id), 1, ...kids);
+      patch.move.push(...placed(n.parent.id, ids));
+      // Its scenes came from it too: what reached it reaches them.
+      patch.set.push(...n.children.map((c) => ({ id: c.id, from: [...c.row.from, n.id] })));
+      patch.end.push({ id: n.id, into: kids });
+      fields.scene = n.id;
+      break;
+    }
+    case 'remove': {
+      const n = node('scene', input.scene);
+      if (n.length.cmp(ZERO) > 0) fail('scene', `${n.id} plays ${secs(n.length)} s: merge it with a scene beside it instead, so nothing the film plays is lost.`, 409);
+      const ids = n.parent.children.map((c) => c.id).filter((id) => id !== n.id);
+      patch.move.push(...placed(n.parent.id, ids));
+      patch.end.push(...under(n).map((x) => ({ id: x.id, into: [] })));
+      fields.scene = n.id;
+      break;
+    }
+  }
+  // Scenes side by side in their parent's order, as that order has them.
+  function adjacent(field, group, { ordered = false } = {}) {
+    const parent = group[0].parent;
+    if (group.some((n) => n.parent !== parent)) fail(field, `the scenes are side by side in one scene: these are in ${[...new Set(group.map((n) => n.parent.id))].join(' and ')}.`, 409);
+    const ids = parent.children.map((c) => c.id);
+    const at = group.map((n) => ids.indexOf(n.id));
+    const sorted = [...at].sort((x, y) => x - y);
+    if (sorted.some((x, i) => i && x !== sorted[i - 1] + 1)) fail(field, `the scenes are side by side, with nothing between them: in ${parent.id} the order is ${ids.join(', ')}.`, 409);
+    if (ordered && at.some((x, i) => x !== sorted[i])) fail(field, `name them in film order: ${sorted.map((x) => ids[x]).join(', ')}.`);
+    return sorted.map((x) => parent.children[x]);
+  }
+  for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
+  return { action, fields, patch, class: named.some((x) => x.cls === 'P') ? 'P' : 'D' };
+}
+
+export function createScenePlans({ store }) {
+  function sceneDraft(input, request) {
+    const { project, ...rest } = input ?? {};
+    const plan = () => planScene(store, project, rest);
+    const p = plan();
+    const signed = JSON.stringify(p.patch);
+    return {
+      kind: 'scene', project, ref: null, about: null, class: p.class,
+      payload: { action: p.action, ...p.fields, patch: p.patch, request: requestMeta(request) },
+      check(earlier) {
+        if (earlier.some((e) => e.kind === 'scene' && e.project === project)) {
+          throw new Refusal({ field: 'ops', fix: 'send one scene change at a time: each is worked out on the film as the one before it left it.' }, 409);
+        }
+        if (JSON.stringify(plan().patch) !== signed) throw new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409);
+      },
+    };
+  }
+  store.ownerOp('scene', sceneDraft);
+}

@@ -29,7 +29,7 @@ import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mj
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, levelStore } from './levels.mjs';
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
-import { SCENE_VIEWS, SCENE_TABLES, sceneStore } from './scenes.mjs';
+import { SCENE_KINDS, SCENE_VIEWS, SCENE_TABLES, applyScenes, sceneStore } from './scenes.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
@@ -37,7 +37,7 @@ export const VERSION = '0.1.0';
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner];
 export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -541,6 +541,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         applyGraph({ db, index }, ev, p);
         applyLevels(db, ev, p);
         applyRoles(db, ev, p);
+        applyScenes(db, ev, p);
         break;
     }
   }

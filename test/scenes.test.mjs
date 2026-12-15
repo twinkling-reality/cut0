@@ -8,6 +8,8 @@ import { tmpDir } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { sceneKey, MAX_DEPTH } from '../src/scenes.mjs';
 import { storyOf, createStory } from '../src/story.mjs';
+import { createScenePlans } from '../src/scene-plan.mjs';
+import { filmOf } from '../src/scene-tree.mjs';
 
 const lane = agentActor('lane-a', { tool: 'test-model' });
 const ID = 'a0123456789abcdef';
@@ -24,6 +26,21 @@ function fresh(name) {
 const branch = (s, scene, label, a, b, extra = {}) => s.addBranch(lane, 'demo', { scene, label, rationale: `why ${label}`, ranges: [{ asset: ID, in: a, out: b }], ...extra }).id;
 const eventOf = (s, ref) => s.db.prepare('SELECT id FROM events WHERE ref = ? ORDER BY id LIMIT 1').get(ref).id;
 const owner = (s, op) => { const b = s.ownerBegin([op]); return s.ownerFinish({ challenge: b.challenge, events: b.events })[0]; };
+// Media on other grids: 29.97 video and 48 kHz sound.
+const NTSC = 'a1111111111111111';
+const WAV = 'a2222222222222222';
+const ntsc = { type: 'video', width: 320, height: 180, duration: 30, rate: '30000/1001', fps: 29.97, sound: { codec: 'aac', channels: 2, rate: 48000 } };
+const wav = { type: 'audio', duration: 60, sound: { codec: 'pcm_s16le', channels: 2, rate: 48000 } };
+// What the film plays, as runs of one file joined where they meet: what no boundary change may change.
+function plays(s) {
+  const out = [];
+  for (const g of filmOf(s, 'demo').root.segs) {
+    const last = out.at(-1);
+    if (last && last[0] === g.asset && last[2].eq(g.in)) last[2] = g.out;
+    else out.push([g.asset, g.in, g.out]);
+  }
+  return out.map(([a, i, o]) => `${a} ${i}-${o}`);
+}
 // Each scene of the tree as [id, depth, plays, film_in_s, duration_s], depth first.
 const flat = (n) => [[n.id, n.depth, n.plays.from, n.film_in_s, n.duration_s], ...n.children.flatMap(flat)];
 
@@ -177,5 +194,240 @@ test('each scene lists its standing notes; a class P note\'s text is withheld fr
   const agent = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
   const theirs = storyOf(s, 'demo', { reader: agent }).film.children[0].notes;
   assert.deepEqual(theirs[1], { id: n2, withheld: 'class P: shared with agents only when the owner turns on share.private for this project', time: notes[1].time, by: { relayed: true, lane: 'lead' } });
+  s.close();
+});
+
+// A film of picked versions on three grids, a scene inside a picked one, and one that plays nothing.
+function changing(name) {
+  const s = fresh(name);
+  const probe = extractorActor('probe', 'ffprobe', 'test');
+  s.recordAsset(probe, 'demo', { id: NTSC, path: '/media/folder/ntsc.mov', type: 'video', probe: ntsc });
+  s.recordAsset(probe, 'demo', { id: WAV, path: '/media/folder/room.wav', type: 'audio', probe: wav });
+  createStory({ store: s, previews: null });
+  createScenePlans({ store: s });
+  const picked = (scene, ...lists) => {
+    const ids = lists.map((ranges, i) => s.addBranch(lane, 'demo', { scene, label: `${scene} ${i}`, rationale: 'x', ranges }).id);
+    owner(s, { op: 'story_pick', project: 'demo', choice: `versions:${s.getBranch(ids[0]).scene}`, option: ids[0] });
+    return s.getBranch(ids[0]).scene;
+  };
+  const alpha = picked('Alpha', [{ asset: ID, in: 0, out: 3 }, { asset: NTSC, in: 1, out: 2.5 }], [{ asset: ID, in: 0, out: 1 }]);
+  const detail = s.getBranch(branch(s, 'Alpha detail', 'd', 0, 1)).scene;
+  const beta = picked('Beta', [{ asset: WAV, in: 10, out: 14 }], [{ asset: WAV, in: 0, out: 1 }]);
+  const gamma = picked('Gamma', [{ asset: ID, in: 5, out: 9 }, { asset: ID, in: 9, out: 12 }], [{ asset: ID, in: 0, out: 2 }]);
+  const quiet = s.getDecision(s.addDecision(lane, 'demo', { choice: 'quiet.q', scene: 'Quiet', question: 'Which?', options: [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }] }).id).scene;
+  return { s, alpha, detail, beta, gamma, quiet };
+}
+const change = (s, input) => owner(s, { op: 'scene', project: 'demo', ...input });
+const kids = (s, id = 'film') => storyOf(s, 'demo', { reader: OWNER_READER, ...(id === 'film' ? {} : { scene: id }) }).film.children;
+const sceneOf = (s, id) => {
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  return all(storyOf(s, 'demo', { reader: OWNER_READER }).film).find((n) => n.id === id);
+};
+
+test('split, boundary, divide, merge, nest and unnest change the scenes and never what the film plays; picks carry into cuts', () => {
+  const { s, alpha, detail, beta, gamma, quiet } = changing('scenes-changes');
+  const before = plays(s);
+  assert.equal(before.length, 4, 'four runs of three files');
+  assert.deepEqual(kids(s).map((n) => n.id), [alpha, beta, gamma, quiet]);
+  // Split: two scenes in its place, each with a cut of what it played; it ends, into them.
+  const e1 = change(s, { action: 'split', scene: 'beta', at_s: 1.5 }).id;
+  const [b1, b2] = [`sc${e1}`, `sc${e1}-2`];
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual(kids(s).map((n) => [n.id, n.name, n.plays.from, n.duration_s]), [
+    [alpha, 'Alpha', 'pick', 4.5015], [b1, 'Beta 1', 'cut', 1.5], [b2, 'Beta 2', 'cut', 2.5], [gamma, 'Gamma', 'pick', 7], [quiet, 'Quiet', 'nothing', 0]]);
+  assert.deepEqual(sceneOf(s, b1).cut, { pieces: [{ kind: 'ranges', ranges: [`cut0://range/${WAV}/10-23/2`] }], duration_s: 1.5, made: 'split' });
+  assert.deepEqual([s.sceneRow('demo', beta).status, s.sceneRow('demo', beta).ended.into], ['ended', [b1, b2]]);
+  // A record that names the ended scene is told where its material went.
+  assert.throws(() => branch(s, beta, 'late', 0, 1), refusal(new RegExp(`${beta} was ended by a split change; its material is in ${b1}, ${b2}: name one of those`)));
+  // Boundary: the shared boundary moves, on the 48 kHz grid, exactly.
+  change(s, { action: 'boundary', scenes: [b1, 'beta-2'], at_s: '1001/1000' });
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual([sceneOf(s, b1).duration_s, sceneOf(s, b2).duration_s, sceneOf(s, b2).cut.made], [1.001, 2.999, 'boundary']);
+  // Divide: a picked scene gets scenes inside it, cut from its pick, which no longer plays over them.
+  const ruling = sceneOf(s, gamma).plays.ruling;
+  const e3 = change(s, { action: 'divide', scene: gamma, at_s: [1, 2.04] }).id;
+  assert.deepEqual(plays(s), before);
+  const g = sceneOf(s, gamma);
+  assert.deepEqual([g.plays.from, g.cut, g.children.map((n) => [n.id, n.name, n.depth, n.duration_s, n.film_in_s])], ['scenes', null, [
+    [`sc${e3}`, 'Gamma 1', 2, 1, 8.5015], [`sc${e3}-2`, 'Gamma 2', 2, 1.04, 9.5015], [`sc${e3}-3`, 'Gamma 3', 2, 4.96, 10.5415]]]);
+  assert.deepEqual(g.children[2].cut.pieces, [{ kind: 'ranges', ranges: [`cut0://range/${ID}/176/25-12`] }], 'joined where the pick\'s ranges met');
+  assert.deepEqual(s.sceneRow('demo', gamma).carried, [ruling]);
+  // Merge: side by side into one, which plays both.
+  const e4 = change(s, { action: 'merge', scenes: [b2, b1] }).id;
+  const merged = `sc${e4}`;
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual([sceneOf(s, merged).name, sceneOf(s, merged).cut.pieces], ['Beta 1 and Beta 2', [{ kind: 'ranges', ranges: [`cut0://range/${WAV}/10-14`] }]]);
+  assert.deepEqual(s.sceneRow('demo', merged).from, [b1, b2]);
+  // Nest and unnest: a scene around side-by-side scenes, and taken away again.
+  const e5 = change(s, { action: 'nest', scenes: [merged, gamma], name: 'Late' }).id;
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual(kids(s).map((n) => n.id), [alpha, `sc${e5}`, quiet]);
+  assert.deepEqual([sceneOf(s, `sc${e5}`).children.map((n) => n.id), sceneOf(s, `sc${e3}`).depth], [[merged, gamma], 3]);
+  change(s, { action: 'unnest', scene: 'late' });
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual(kids(s).map((n) => n.id), [alpha, merged, gamma, quiet]);
+  // Remove takes out a scene that plays nothing and holds nothing; add makes an empty one; rename
+  // names it again.
+  const gone = `sc${change(s, { action: 'add', name: 'Gone' }).id}`;
+  change(s, { action: 'remove', scene: gone });
+  const e8 = change(s, { action: 'add', name: 'Coda', after: gamma }).id;
+  change(s, { action: 'rename', scene: 'coda', name: 'Ending' });
+  assert.deepEqual(plays(s), before);
+  assert.deepEqual(kids(s).map((n) => [n.id, n.name]), [[alpha, 'Alpha'], [merged, 'Beta 1 and Beta 2'], [gamma, 'Gamma'], [`sc${e8}`, 'Ending'], [quiet, 'Quiet']]);
+  assert.equal(s.sceneFor('demo', 'ending').id, `sc${e8}`);
+  // Order changes what plays in order only.
+  change(s, { action: 'order', scene: 'film', children: [merged, alpha, gamma, `sc${e8}`, quiet] });
+  assert.deepEqual(plays(s), [before[2], before[0], before[1], before[3]]);
+  // Nothing is lost: the ended scenes stay, with their versions and where their material went.
+  const earlier = storyOf(s, 'demo', { reader: OWNER_READER }).earlier;
+  assert.deepEqual(earlier.map((e) => [e.id, e.ended.action, e.ended.into]), [[beta, 'split', [b1, b2]], [b1, 'merge', [merged]], [b2, 'merge', [merged]], [`sc${e5}`, 'unnest', [merged, gamma]], [gone, 'remove', []]]);
+  assert.deepEqual(earlier[0].choices.map((c) => [c.id, c.status]), [[`versions:${beta}`, 'picked']]);
+  assert.deepEqual(sceneOf(s, alpha).children.map((n) => [n.id, n.plays.covered_by]), [[detail, alpha]], 'untouched');
+  // The views rebuild from the log alone.
+  const snap = s.snapshot();
+  s.rebuild();
+  assert.deepEqual(s.snapshot(), snap);
+  s.close();
+});
+
+test('a note on a scene a change ended reaches the scenes its material went to', () => {
+  const { s, beta } = changing('scenes-notes-carried');
+  const note = owner(s, { op: 'precedent', project: 'demo', kind: 'note', text: 'let the room breathe', scene: beta }).ref;
+  const e = change(s, { action: 'split', scene: beta, at_s: 2 }).id;
+  for (const id of [`sc${e}`, `sc${e}-2`]) assert.ok(s.standingFor({ project: 'demo', scene: id, projects: () => true }).some((p) => p.id === note), id);
+  s.close();
+});
+
+// A name of any length, in any script, never breaks a scene change: each one lands with every scene
+// named and every key its own, or is refused in words. Keys are whole: names that differ past the
+// 64th character keep apart, and names that are the same text once normalised meet.
+test('scenes of any name, of any length and script, split, divide, merge, nest and reorder, or are refused in words; every key stays its own', () => {
+  const { s, alpha, beta, gamma } = changing('scenes-any-name');
+  const before = plays(s);
+  // The keys themselves.
+  assert.notEqual(sceneKey(`${'a'.repeat(100)} x`), sceneKey(`${'a'.repeat(100)} y`), 'apart past the 64th character');
+  assert.notEqual(sceneKey(`${'x'.repeat(63)} 1`), sceneKey(`${'x'.repeat(63)} 2`));
+  assert.equal(sceneKey('ﬁle one'), sceneKey('file one'), 'a ligature is its letters');
+  assert.equal(sceneKey('Ｂｅｔａ'), sceneKey('beta'), 'full width is its letters');
+  assert.equal(sceneKey('Café'), sceneKey('Café'));
+  for (const [a, b] of [['東京', '大阪'], ['Привет', 'Пока'], ['한국', '일본'], ['नमस्ते', 'नमस्कार'], ['مرحبا', 'شكرا']]) {
+    assert.ok(sceneKey(a) && sceneKey(b), `${a} has a key`);
+    assert.notEqual(sceneKey(a), sceneKey(b), `${a} and ${b} keep apart`);
+  }
+  // Names that differ past the 64th character are two scenes; the same text once normalised is one.
+  change(s, { action: 'rename', scene: alpha, name: `${'a'.repeat(100)} x` });
+  change(s, { action: 'rename', scene: gamma, name: `${'a'.repeat(100)} y` });
+  assert.throws(() => change(s, { action: 'rename', scene: gamma, name: `${'A'.repeat(100)} X` }), refusal(new RegExp(`${alpha} is named`), 409));
+  change(s, { action: 'rename', scene: gamma, name: 'ﬁle one' });
+  assert.throws(() => change(s, { action: 'rename', scene: alpha, name: 'file one' }), refusal(new RegExp(`${gamma} is named`), 409));
+
+  const scripts = ['Lorem ipsum ', 'Καλημέρα κόσμε ', 'Привет мир ', '東京の夜 ', '한국어 이름 ', 'مرحبا بالعالم ', 'नमस्ते दुनिया ', 'สวัสดีชาวโลก ', 'שלום עולם ',
+    '🎬🎞️👩‍👩‍👧 ', 'Ｆｕｌｌ ', 'ﬁﬂ ', 'ǅemal İı ß ', 'é́ ', '​‎\u0007 x ', '-!? '];
+  const lengths = [1, 63, 64, 65, 200, 201, 500];
+  const names = ['', ' ', 'film', 'Film', 'whole film', 'sc12', 'th12', 'sp3', '\ud800 lone', 'Grandmas ninetieth birthday weekend by the lake with all the cousins'];
+  for (const script of scripts) for (const n of lengths) names.push(script.repeat(Math.ceil(n / script.length) + 1).slice(0, n));
+  names.push(names.at(-1), names.at(-8));
+  const live = () => s.db.prepare("SELECT id, name, key, name_key FROM scenes WHERE project = 'demo' AND status = 'live' AND id != 'film'").all();
+  const holds = (what) => {
+    const rows = live();
+    for (const r of rows) assert.ok(typeof r.name === 'string' && r.name && r.key && r.name_key, `${what}: ${r.id} is named, with a key`);
+    assert.equal(new Set(rows.map((r) => r.name_key)).size, rows.length, `${what}: every key is its own`);
+    assert.deepEqual(plays(s), before, `${what}: the film plays what it played`);
+  };
+  // An act lands, or is refused in words with a status below 500.
+  const tryIt = (input) => {
+    try {
+      return change(s, input);
+    } catch (e) {
+      if (e?.name !== 'Refusal' || !(e.status < 500) || !/[a-z]/.test(e.message)) assert.fail(`${JSON.stringify(input).slice(0, 160)} threw ${e?.stack ?? e}`);
+      return null;
+    }
+  };
+  const must = (input) => {
+    const out = tryIt(input);
+    assert.ok(out, `${JSON.stringify(input).slice(0, 160)} lands`);
+    return out.id;
+  };
+  let target = beta;
+  const order = () => s.db.prepare("SELECT id FROM scenes WHERE project = 'demo' AND status = 'live' AND parent = 'film' ORDER BY position").all().map((r) => r.id);
+  for (const name of names) {
+    const what = JSON.stringify(name.slice(0, 40));
+    tryIt({ action: 'rename', scene: target, name });
+    const e1 = must({ action: 'split', scene: target, at_s: 2 });
+    holds(`${what} split`);
+    target = `sc${must({ action: 'merge', scenes: [`sc${e1}`, `sc${e1}-2`] })}`;
+    const e2 = must({ action: 'divide', scene: target, at_s: [1, 3] });
+    holds(`${what} divide`);
+    const three = [`sc${e2}`, `sc${e2}-2`, `sc${e2}-3`];
+    const e3 = tryIt({ action: 'merge', scenes: three, name }) ?? tryIt({ action: 'merge', scenes: three });
+    assert.ok(e3, `${what} the three merge back`);
+    must({ action: 'unnest', scene: target });
+    target = `sc${e3.id}`;
+    const nest = tryIt({ action: 'nest', scenes: [target], name }) ?? tryIt({ action: 'nest', scenes: [target], name: `${name} holder` });
+    if (nest) must({ action: 'unnest', scene: `sc${nest.id}` });
+    const was = order();
+    must({ action: 'order', scene: 'film', children: [...was].reverse() });
+    must({ action: 'order', scene: 'film', children: was });
+    holds(`${what} order`);
+  }
+  s.close();
+});
+
+test('each scene change is refused, with the fix, when it would lose material, go too deep, or name what is not there', () => {
+  const { s, alpha, detail, beta, gamma, quiet } = changing('scenes-refusals');
+  const no = (input, re, status) => assert.throws(() => change(s, input), refusal(re, status), JSON.stringify(input));
+  no({ action: 'cut' }, /action is one of add, rename, split, divide, merge, boundary, order, nest, unnest, remove/);
+  no({ action: 'split' }, /add scene: a scene's id/);
+  no({ action: 'split', scene: 'Omega', at_s: 1 }, /no scene named "Omega" in project demo/, 404);
+  no({ action: 'split', scene: 'sc999999', at_s: 1 }, /no scene sc999999/, 404);
+  no({ action: 'split', scene: 'film', at_s: 1 }, /the film itself cannot be changed this way/);
+  no({ action: 'split', scene: alpha, at_s: 1 }, new RegExp(`${alpha} has scenes inside it: split one of them, or unnest ${alpha} first`), 409);
+  no({ action: 'split', scene: quiet, at_s: 1 }, new RegExp(`${quiet} plays nothing: there is nothing to split`), 409);
+  for (const at of [0, 4, 9, -1, 'soon', null]) no({ action: 'split', scene: beta, at_s: at }, /at_s (is inside .* more than 0 and less than 4 s|is seconds into)/);
+  no({ action: 'split', scene: beta, at_s: 0.00001 }, /more than 0 and less than 4 s, on a frame/);
+  no({ action: 'split', scene: beta, at_s: 2, names: ['One'] }, /names lists 2 names/);
+  no({ action: 'split', scene: beta, at_s: 2, names: ['Gamma', 'Two'] }, new RegExp(`${gamma} is named gamma already`), 409);
+  no({ action: 'split', scene: beta, at_s: 2, names: ['Same', 'same'] }, /two scenes of this change would be named same/);
+  no({ action: 'divide', scene: gamma, at_s: [3, 2] }, /the times are in order/);
+  no({ action: 'divide', scene: gamma, at_s: [] }, /at_s lists 1 to 199 times/);
+  no({ action: 'merge', scenes: [alpha] }, /scenes lists 2 to 200 scenes/);
+  no({ action: 'merge', scenes: [beta, beta] }, /a scene is listed twice/);
+  no({ action: 'merge', scenes: [alpha, gamma] }, /side by side, with nothing between them: in film the order is/, 409);
+  no({ action: 'merge', scenes: [alpha, beta] }, /merge scenes that each play a cut, or scenes that each have scenes inside them, not both/, 409);
+  no({ action: 'merge', scenes: [detail, beta] }, /the scenes are side by side in one scene/, 409);
+  no({ action: 'boundary', scenes: [gamma, beta], at_s: 1 }, new RegExp(`name them in film order: ${beta}, ${gamma}`));
+  no({ action: 'boundary', scenes: [alpha, beta], at_s: 5 }, new RegExp(`${alpha} has scenes inside it, and a boundary never moves past them`), 409);
+  no({ action: 'boundary', scenes: [beta, gamma], at_s: 4 }, /the boundary is at 4 s already/, 409);
+  no({ action: 'boundary', scenes: [beta, gamma, quiet], at_s: 4 }, /the two scenes the boundary is between/);
+  no({ action: 'order', scene: 'film', children: [alpha, beta, gamma] }, /children lists every scene inside film/);
+  no({ action: 'order', scene: 'film', children: [alpha, beta, gamma, quiet] }, /in this order already/, 409);
+  no({ action: 'order', scene: beta, children: [alpha, gamma] }, new RegExp(`${beta} has 0 scenes inside it: nothing to order`), 409);
+  no({ action: 'unnest', scene: beta }, /has no scenes inside it: nothing to unnest/, 409);
+  no({ action: 'unnest', scene: alpha }, /pick \(t\d+\) plays in place of the scenes inside it: reverse that pick first/, 409);
+  no({ action: 'remove', scene: beta }, /plays 4 s: merge it with a scene beside it instead/, 409);
+  no({ action: 'add', name: 'Alpha' }, new RegExp(`${alpha} is named alpha already`), 409);
+  no({ action: 'add', name: '???' }, /no letters or digits/);
+  no({ action: 'add', name: 'Whole film' }, /names the film itself/);
+  no({ action: 'add', name: 'Coda', after: detail }, new RegExp(`${detail} is not inside film`));
+  no({ action: 'add', name: 'Coda', class: 'secret' }, /class is "D", or "P"/);
+  no({ action: 'rename', scene: beta, name: 'Beta' }, /is named that already/, 409);
+  // A scene with a cut has none inside it until it is divided.
+  const e = change(s, { action: 'split', scene: beta, at_s: 2 }).id;
+  no({ action: 'add', parent: `sc${e}`, name: 'Inside' }, new RegExp(`sc${e} plays its cut: divide it to make scenes inside it, or add the scene beside it \\(parent: "film"\\)`), 409);
+  // Four levels down at most.
+  let inner = `sc${e}`;
+  for (const at of [1, 0.5, 0.25]) inner = `sc${change(s, { action: 'divide', scene: inner, at_s: [at] }).id}`;
+  assert.equal(sceneOf(s, inner).depth, 4);
+  no({ action: 'divide', scene: inner, at_s: [0.1] }, /4 levels down, as deep as scenes go: split it instead/, 409);
+  no({ action: 'nest', scenes: [inner], name: 'Deeper' }, /deeper than 4: unnest some first/, 409);
+  // One scene change at a time, and on the film as it is when written.
+  const both = s.ownerBegin([{ op: 'scene', project: 'demo', action: 'rename', scene: gamma, name: 'G' }, { op: 'scene', project: 'demo', action: 'rename', scene: quiet, name: 'Q' }]);
+  assert.throws(() => s.ownerFinish({ challenge: both.challenge, events: both.events }), refusal(/send one scene change at a time/, 409));
+  const late = s.ownerBegin([{ op: 'scene', project: 'demo', action: 'split', scene: gamma, at_s: 2 }]);
+  change(s, { action: 'boundary', scenes: [`sc${e}-2`, gamma], at_s: 1 });
+  assert.throws(() => s.ownerFinish({ challenge: late.challenge, events: late.events }), refusal(/the film changed since this change was asked for: ask for it again/, 409));
+  // An agent cannot write one.
+  assert.throws(() => s.db.prepare(`INSERT INTO events (time, schema, kind, project, actor, actor_type, derived_from, class, payload, prev, hash)
+    VALUES ('t', 1, 'scene', 'demo', 'lane-a', 'agent', '[]', 'D', '{}', '', '')`).run(), /this actor may not write this kind of event/);
   s.close();
 });

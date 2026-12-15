@@ -55,7 +55,7 @@ export const RELAY_WRITES = Object.freeze({
   folder: { reach: false, why: 'a footage folder of a work' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
-export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal']);
+export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene']);
 // What the relay tool takes, and the kind it writes.
 export const RELAY_TOOL = Object.freeze({
   precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',

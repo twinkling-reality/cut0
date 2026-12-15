@@ -373,7 +373,8 @@ test('agents read the story through the door: class P only when shared, nothing 
   // A pick of a class P decision, or among versions one of which is class P, is class P too.
   const [hush] = (await propose(cut, { decisions: [{ choice: 'hush.q', scene: 'Hush', question: 'PRIVATE-QUESTION?', class: 'P', options: [{ id: 'A', label: 'PRIVATE-A' }, { id: 'B', label: 'b' }] }] })).decisions;
   const [h1] = (await propose(cut, { branches: [{ scene: 'Hush', label: 'PRIVATE-LABEL', rationale: 'x', class: 'P', ranges: [range(c30, 0, 1)] }] })).branches;
-  const [h2] = (await propose(sound, { branches: [{ scene: 'Hush', label: 'plain', rationale: 'x', ranges: [range(c30, 1, 2)] }] })).branches;
+  // A scene a class P record made has a private name: another agent names it by its id.
+  const [h2] = (await propose(sound, { branches: [{ scene: d.store.getDecision(hush).scene, label: 'plain', rationale: 'x', ranges: [range(c30, 1, 2)] }] })).branches;
   // Asked for class D, it stays class P.
   const p1 = ok(await ownerPost(d, 'story_pick', { project: 'film', choice: hush, option: 'A', class: 'D' })).ref;
   const p2 = ok(await ownerPost(d, 'story_pick', { project: 'film', choice: vs('hush'), option: h1 })).ref;
@@ -641,6 +642,23 @@ test('each scene has a preview of what it plays: the owner\'s read of that scene
   assert.deepEqual([theirs.id, theirs.status, theirs.url], [again.id, 'ready', undefined]);
 });
 
+
+test('the owner changes the scenes through begin and finish: a split shows as two scenes that play what the one did, and the one it ended', async () => {
+  const before = ok(await story());
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const first = all(before.film).find((x) => x.id === sid('preview, first'));
+  const res = ok(await ownerPost(d, 'scene', { project: 'film', action: 'split', scene: first.id, at_s: 0.5 }));
+  const e = res.id;
+  const after = ok(await story());
+  const parent = all(after.film).find((x) => x.id === first.parent);
+  assert.deepEqual(parent.children.map((x) => [x.id, x.name, x.plays.from, x.duration_s]), [
+    [`sc${e}`, 'Preview, first 1', 'cut', 0.5], [`sc${e}-2`, 'Preview, first 2', 'cut', 0.5], [sid('preview, second'), 'Preview, second', 'pick', 1]]);
+  assert.deepEqual(after.film.duration_s, before.film.duration_s);
+  assert.deepEqual(after.earlier.find((x) => x.id === first.id).ended.into, [`sc${e}`, `sc${e}-2`]);
+  const bad = await ownerPost(d, 'scene', { project: 'film', action: 'split', scene: first.id, at_s: 0.5 });
+  assert.equal(bad.status, 409);
+  assert.match(bad.json.line, new RegExp(`${first.id} was ended by a split change`));
+});
 
 test('once a passkey is enrolled, a pick is signed with it; the session alone is refused', async () => {
   const auth = softAuthenticator();

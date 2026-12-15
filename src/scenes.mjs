@@ -5,17 +5,31 @@
 //   scene           a node: its parent and place, its name, and its cut (what it plays when nothing
 //                   is picked: pieces of a Final Cut project's timeline, or fixed ranges). Its key
 //                   is its name as a slug, or its id when the name is class P; a record that names
+//                   it by name finds it by its name's slug either way, as parts were found. A
+//                   class P name is found by name only by a reader who may read class P: to
+//                   anyone else it is no scene's name, and naming it gets the same answer as a name
+//                   no scene has (a new scene, or the same refusal).
+//   scene event     the owner's change to the tree (add, rename, split, divide, merge, boundary,
+//                   order, nest, unnest, remove). Its payload carries the patch the change makes,
+//                   worked out when it was asked for (scene-plan.mjs), so the views rebuild from
+//                   the log alone. A scene a change ends stays, with where its material went.
 //
 // A decision, branch or precedent names its scene. One that names a scene no live scene has (by
 // id, or by its name's key) makes it: an empty scene under the film, after the others, read inside
 // part before scenes existed are read the same way, so the first record to name a part makes its
 // scene, sc<that event>, and a rebuild gives the same ids. No event is rewritten.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr } from './refusal.mjs';
 
 export const FILM = 'film';
 export const WHOLE_FILM = 'whole-film';
 export const MAX_DEPTH = 4;
 export const SCENE_ID = /^(?:film|sc\d{1,12}(?:-\d{1,3})?)$/;
+// Who is naming scenes, while an agent's call runs (door-graph.mjs): a function of a project,
+// whether the caller may read class P names in it. Outside an agent's call, every name is found.
+const nameReader = new AsyncLocalStorage();
+export const SCENE_ACTIONS = ['add', 'rename', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
+export const SCENE_KINDS = Object.freeze({ owner: ['scene'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
@@ -24,8 +38,10 @@ CREATE TABLE IF NOT EXISTS scenes (project TEXT NOT NULL, id TEXT NOT NULL, even
   ended TEXT, carried TEXT NOT NULL DEFAULT '[]', came_from TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (project, id));
 CREATE INDEX IF NOT EXISTS scenes_parent ON scenes (project, parent, status);
 CREATE INDEX IF NOT EXISTS scenes_key ON scenes (project, name_key, status);
+CREATE TABLE IF NOT EXISTS scene_changes (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL, action TEXT NOT NULL,
+  class TEXT NOT NULL, data TEXT NOT NULL);
 `;
-export const SCENE_TABLES = ['scenes'];
+export const SCENE_TABLES = ['scenes', 'scene_changes'];
 
 // whole name, in any script: letters, digits and the marks of a script are kept, the accents of the
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
@@ -38,7 +54,8 @@ export const cleanName = (s, max = NAME_MAX) => (typeof s === 'string' ? s.norma
 // The key a scene is shown by: its id when its name is class P.
 const keyFor = (id, name, cls) => (cls === 'P' ? id : sceneKey(name) || id);
 const nameKey = (id, name) => sceneKey(name) || id;
-const newSceneId = (event) => `sc${event}`;
+// The id of the nth scene one event makes.
+export const newSceneId = (event, n = 1) => (n === 1 ? `sc${event}` : `sc${event}-${n}`);
 const json = (s, dflt = null) => (s === null || s === undefined ? dflt : JSON.parse(s));
 
 function rowsOf(db, project, where = '', ...args) {
@@ -72,12 +89,14 @@ export function placeScene(db, project, ev, given) {
   const key = sceneKey(name);
   if (!key) return null;
   if (key === FILM || key === WHOLE_FILM) return FILM;
-  const hit = db.prepare("SELECT id FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' ORDER BY event LIMIT 1").get(project, key);
+  // A record of class D finds only scenes of class D by name: a private name is not its to find.
+  const hit = db.prepare("SELECT id FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' AND (class = 'D' OR ?) ORDER BY event LIMIT 1").get(project, key, ev.class === 'P' ? 1 : 0);
   if (hit) return hit.id;
   ensureFilm(db, project, ev);
   const sid = newSceneId(ev.id);
   const cls = ev.class === 'P' ? 'P' : 'D';
-  const around = rowsOf(db, project, "AND status = 'live' AND id <> 'film'").filter((r) => key.startsWith(`${r.name_key}-`)).sort((a, b) => b.name_key.length - a.name_key.length);
+  // Inside the live scene whose key its own extends the most, as deep as the tree allows; never
+  const around = rowsOf(db, project, "AND status = 'live' AND id <> 'film' AND cut IS NULL").filter((r) => key.startsWith(`${r.name_key}-`)).sort((a, b) => b.name_key.length - a.name_key.length);
   const parent = around.find((r) => depthOf(db, project, r.id) < MAX_DEPTH)?.id ?? FILM;
   db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, name, key, name_key, class, status, cut, made)
     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'live', NULL, 'named')`).run(project, sid, ev.id, ev.time, ev.actor, parent, name, keyFor(sid, name, cls), key, cls);
@@ -87,6 +106,45 @@ export function placeScene(db, project, ev, given) {
     if (r.name_key.startsWith(`${key}-`) && depth + 1 + heightOf(db, project, r.id) <= MAX_DEPTH) db.prepare('UPDATE scenes SET parent = ? WHERE project = ? AND id = ?').run(sid, project, r.id);
   }
   return sid;
+}
+
+// One change to the tree: the patch its payload carries, with "new:<n>" for the scenes it makes.
+function applyChange(db, ev, p) {
+  const project = ev.project;
+  ensureFilm(db, project, ev);
+  const idOf = (ref) => (typeof ref === 'string' && ref.startsWith('new:') ? newSceneId(ev.id, Number(ref.slice(4))) : ref);
+  const patch = p.patch ?? {};
+  for (const c of patch.create ?? []) {
+    const id = idOf(`new:${c.n}`);
+    const cls = c.class === 'P' ? 'P' : 'D';
+    db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, name, key, name_key, class, status, cut, made, came_from)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?)`).run(project, id, ev.id, ev.time, ev.actor, idOf(c.parent), c.position ?? null, c.name, keyFor(id, c.name, cls), nameKey(id, c.name), cls,
+      c.cut ? JSON.stringify(c.cut) : null, c.made, JSON.stringify(c.from ?? []));
+  }
+  for (const m of patch.move ?? []) db.prepare('UPDATE scenes SET parent = ?, position = ? WHERE project = ? AND id = ?').run(idOf(m.parent), m.position, project, idOf(m.id));
+  for (const s of patch.set ?? []) {
+    const id = idOf(s.id);
+    if (Object.hasOwn(s, 'cut')) db.prepare('UPDATE scenes SET cut = ? WHERE project = ? AND id = ?').run(s.cut ? JSON.stringify(s.cut) : null, project, id);
+    if (Object.hasOwn(s, 'made')) db.prepare('UPDATE scenes SET made = ? WHERE project = ? AND id = ?').run(s.made, project, id);
+    if (Object.hasOwn(s, 'carried')) db.prepare('UPDATE scenes SET carried = ? WHERE project = ? AND id = ?').run(JSON.stringify(s.carried), project, id);
+    if (Object.hasOwn(s, 'from')) db.prepare('UPDATE scenes SET came_from = ? WHERE project = ? AND id = ?').run(JSON.stringify(s.from), project, id);
+    if (Object.hasOwn(s, 'name')) {
+      const cls = s.class === 'P' ? 'P' : 'D';
+      db.prepare('UPDATE scenes SET name = ?, key = ?, name_key = ?, class = ? WHERE project = ? AND id = ?').run(s.name, keyFor(id, s.name, cls), nameKey(id, s.name), cls, project, id);
+    }
+  }
+  for (const e of patch.end ?? []) {
+    db.prepare("UPDATE scenes SET status = 'ended', ended = ? WHERE project = ? AND id = ?")
+      .run(JSON.stringify({ action: p.action, event: ev.id, time: ev.time, into: (e.into ?? []).map(idOf) }), project, idOf(e.id));
+  }
+  db.prepare('INSERT INTO scene_changes (event, time, project, author, action, class, data) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(ev.id, ev.time, project, ev.actor, p.action, ev.class, JSON.stringify(p));
+}
+
+export function applyScenes(db, ev, p) {
+  if (ev.kind !== 'scene') return false;
+  applyChange(db, ev, p);
+  return true;
 }
 
 // What a record's payload names as its scene: an id, the name of the scene it makes, or the part
@@ -115,9 +173,15 @@ export function sceneStore({ db }) {
     return out;
   }
   // The scenes a precedent on which reaches a lane on this scene: it, the scenes around it up to
+  // the film, the scenes inside it, and the scenes they came from (ended by a change).
   function around(project, id) {
     const out = under(project, id);
     for (let r = get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, id ?? FILM), n = 0; r && n < 8; r = r.parent ? get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, r.parent) : null, n++) out.add(r.id);
+    const from = [...out];
+    for (let i = 0; i < from.length && i < 500; i++) {
+      const r = get('SELECT came_from FROM scenes WHERE project = ? AND id = ?', project, from[i]);
+      for (const f of json(r?.came_from, [])) if (!out.has(f)) { out.add(f); from.push(f); }
+    }
     return out;
   }
   return {
@@ -125,6 +189,10 @@ export function sceneStore({ db }) {
     sceneRow: (project, id) => sceneOut(get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, id)),
     scenesUnder: under,
     scenesAround: around,
+    // Runs fn as a reader that may read class P names where seesPrivate(project) says so.
+    namedBy: (seesPrivate, fn) => nameReader.run(seesPrivate, fn),
+    // Whether the reader naming scenes now may read class P names in a project.
+    seesPrivateNames: (project) => { const names = nameReader.getStore(); return !names || !!names(project); },
     // The scene a record names, before it is written: { id } of a live scene (by id or key), or
     // { name } for one the record makes. An ended scene is refused with where its material went.
     sceneFor(project, value, field = 'scene') {
@@ -136,16 +204,18 @@ export function sceneStore({ db }) {
         if (!r) throw new Refusal({ field, fix: `no scene ${v} in project ${project}: read cut0://story/${project} for its scenes.` }, 404);
         if (r.status !== 'live') {
           const into = json(r.ended)?.into ?? [];
-          throw new Refusal({ field, fix: `${v} was ended by a ${json(r.ended)?.action} change${into.length ? `; its material is in ${into.join(', ')} now` : ''}: name one of those.` }, 409);
+          throw new Refusal({ field, fix: `${v} was ended by a ${json(r.ended)?.action} change${into.length ? `; its material is in ${into.join(', ')}: name one of those.` : ': name a live scene.'}` }, 409);
         }
         return { id: v };
       }
       const key = sceneKey(v);
       if (!key) throw new Refusal({ field, fix: `${field} has no letters or digits to name a scene by.` });
       if (key === FILM || key === WHOLE_FILM) return { id: FILM };
-      const hits = all("SELECT id FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' ORDER BY event", project, key);
+      const names = nameReader.getStore();
+      const hits = all("SELECT id FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' AND (class = 'D' OR ?) ORDER BY event", project, key, !names || names(project) ? 1 : 0);
       if (hits.length > 1) throw new Refusal({ field, fix: `${hits.length} scenes are named ${key}: name one by its id (${hits.map((h) => h.id).join(', ')}).` }, 409);
       return hits.length ? { id: hits[0].id } : { name: cleanName(v) };
     },
+    sceneChanges: (project) => all('SELECT * FROM scene_changes WHERE project = ? ORDER BY event', project).map((r) => ({ ...r, data: json(r.data) })),
   };
 }

@@ -12,6 +12,7 @@
 // the start of the next clip of the read it was set on that is still there, else to the end, and
 // says so. Times are exact seconds on the material's own grid.
 import { seconds } from './time.mjs';
+import { gridOf, snap, rangeUri } from './records.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { FILM } from './scenes.mjs';
 
@@ -101,6 +102,19 @@ export function cutOf(store, fc, cut) {
   return { segs, pieces };
 }
 
+// A time into segments, moved to the nearest frame (or sample) of the material it falls in.
+export function snapInto(store, segs, t) {
+  let acc = ZERO;
+  for (const s of segs) {
+    const end = acc.add(s.out.sub(s.in));
+    if (t.cmp(end) < 0) {
+      const at = snap(s.in.add(t.sub(acc)), gridOf(store.getAsset(s.asset)));
+      return acc.add(at.sub(s.in));
+    }
+    acc = end;
+  }
+  return t;
+}
 // Segments cut in two at a time into them; a cut in a piece of a Final Cut project is anchored to
 // the clip it falls in.
 export function splitAt(fc, segs, t) {
@@ -121,6 +135,22 @@ export function splitAt(fc, segs, t) {
   }
   return [left, right];
 }
+// Segments as a cut's pieces, joined where they meet.
+export function piecesOf(segs) {
+  const out = [];
+  let last = null;
+  for (const s of segs) {
+    const p = out.at(-1);
+    if (s.fc && p?.kind === 'final-cut' && p.sequence === s.asset && last.out.eq(s.in)) p.out = s.fc.out;
+    else if (s.fc) out.push({ kind: 'final-cut', sequence: s.asset, in: s.fc.in, out: s.fc.out });
+    else if (p?.kind === 'ranges' && !last.fc && last.asset === s.asset && last.out.eq(s.in)) p.ranges[p.ranges.length - 1] = rangeUri(s.asset, rangeOf(p.ranges.at(-1)).in, s.out);
+    else if (p?.kind === 'ranges') p.ranges.push(rangeUri(s.asset, s.in, s.out));
+    else out.push({ kind: 'ranges', ranges: [rangeUri(s.asset, s.in, s.out)] });
+    last = s;
+  }
+  return out;
+}
+
 // Where a scene no owner has placed sits among others like it: the earliest film time of a board
 // post its records link to (its newest version), or of a range of the film (the sequence most of
 // the records' ranges are on). Null when there is none.

@@ -621,5 +621,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, fn)), allows, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }
