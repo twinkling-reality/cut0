@@ -117,14 +117,35 @@ and each part of a preview lists the beats, downbeats and marks of the songs hea
 preview's clock, as the preview's project measured them.
 
 On synthetic songs with known beats (`scripts/music-eval.mjs`), beats are found within 70 ms (the
-mir_eval F-measure) for click tracks from 60 to 180 BPM, a band, a tempo change, a stop, swing, a
-waltz, a sparse intro, a riff accented every dotted quarter, a bar of two beats, a DC offset and
-noise as loud as the music. On average a beat sits within 1 ms of a click's start and about 3 ms
+mir_eval F-measure) for click tracks from 60 to 180 BPM, a band, tempo changes (one of 3:2), a
+stop, swing, a waltz, a waltz with a bridge in four, four then three, a sparse intro, a riff
+accented every dotted quarter, a bar of two beats, a DC offset and noise as loud as the music. On
+average a beat sits within 1 ms of a click's start and about 3 ms
 after a drum's, at 22.05, 44.1, 48 and 96 kHz. Speech-like syllables, a steady tone and noise give
 no steady beat. It fails where the beat is ambiguous: half or double tempo (a beat with sixteenth
-notes over it, chords only on the off-beats), downbeats in drums with no chords or bass, and
-compound meters such as 6/8; under noise 12 dB louder than the music it finds no steady beat. Real
-music is harder than any of these.
+notes over it, chords only on the off-beats, a one-drop or double-time feel, a slower part after a
+faster one), downbeats in drums with no chords or bass (none are given) or with a bell playing
+three against four, downbeats when the chords are pushed ahead of the bar, compound meters such as
+6/8, bars of five, and a stretch in another meter shorter than 8 bars. Under noise 12 dB louder
+than the music it finds no steady beat, nor in a band 10 dB or more under a voice.
+
+These sets were written with the analysis and used to check changes to it. An independent
+held-out set of 16 songs, written by someone who did not build the analysis and never used while it
+was designed, shows how it does on songs it has not met:
+
+| Set | Songs | Beat F | Tempo within 4 percent | Allowing octaves | Downbeat F | Meter right |
+| --- | --- | --- | --- | --- | --- | --- |
+| core, own set | 21 | 0.997 | 0.999 | 0.999 | 0.94 | 1.00 |
+| stress, own set | 8 | 0.71 to 0.73 | 0.46 to 0.50 | 0.87 | 0.52 to 0.62 | 0.75 |
+| stress-2, own set | 9 | 0.93 | 0.78 | 1.00 | 0.68 to 0.71 | 0.89 |
+| held-out, independent set | 16 | 0.80 | 0.78 | 0.97 | 0.40 | 0.87 |
+
+(Own sets: the songs with a beat, written at 22.05 and 44.1 kHz; a range spans the two rates.)
+Beats and stops are dependable on steady music. Downbeats are right about 40 percent of the time on
+songs it has not met, and how clearly the cue picks a place in the bar does not tell when (its
+correlation with downbeat F is 0.28, and the songs where it is clearest average about half
+right), so no number for it is given out. The tempo is off by an octave at 60 and 200 BPM, 7/8
+and sparse acoustic music give no beats, and meter changes and tempo jumps are often missed.
 
 ## Media views
 
