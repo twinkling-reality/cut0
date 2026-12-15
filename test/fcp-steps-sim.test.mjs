@@ -465,7 +465,7 @@ test('two connected clips of one medium that start together in one lane are told
 });
 
 test('two connected clips of one medium alike in length and source that start together in one lane are told apart by what the owner sees of them, never by a name of their own', () => {
-  const twin = (look) => { const a = k(2, 0, 30, 10); const b = { ...k(2, 0, 30, 10), ...look }; return [model([c(1, 0, 100, { conn: [a, b] })]), model([c(1, 0, 100, { conn: [a, { ...b, off: 40 }] })])]; };
+  const twin = (look, mine = {}) => { const a = { ...k(2, 0, 30, 10), ...mine }; const b = { ...k(2, 0, 30, 10), ...look }; return [model([c(1, 0, 100, { conn: [a, b] })]), model([c(1, 0, 100, { conn: [a, { ...b, off: 40 }] })])]; };
   const said = (look) => exact(...twin(look))[0];
   const at = 'Select the connected clip of a0000000000000002 at 00:00:00:10 in lane 1';
   assert.equal(said({ dis: true }).do, `${at} (the disabled one), type +105 (30 frames), and press Return.`);
@@ -478,14 +478,24 @@ test('two connected clips of one medium alike in length and source that start to
   assert.equal(exact(o, model([c(1, 0, 100, { conn: [{ ...plain, off: 40 }, music] })]))[0].do, `${at} (the one without the Music role), type +105 (30 frames), and press Return.`);
   // alike in all the owner sees: the same words as ever
   assert.equal(said({}).do, `${at}, type +105 (30 frames), and press Return.`);
-  for (const look of [{ name: 'Interview take 2' }, { role: 'ownrole' }]) {
-    const { how } = check(...twin(look));
+  // told apart only by a name, a role or sub-role of the owner's own, or a setting such as the
+  // volume: the step says there are two, and the pitfalls say how to pick, with no name shown
+  for (const [look, mine] of [[{ name: 'Interview take 2' }], [{ role: 'ownrole' }], [{ vol: -6 }], [{ role: 'dialogue.Zebra-Boom' }, { role: 'dialogue.Mango-Lav' }]]) {
+    const { how } = check(...twin(look, mine));
     const step = edits(how).flatMap((sg) => sg.steps)[0];
     assert.equal(step.do, `${at} (one of 2 alike here: see the pitfalls), type +105 (30 frames), and press Return.`);
     assert.deepEqual(how.unsupported.map((u) => [u.step, u.at]), [['clip.alike', '00:00:00:10']]);
-    assert.match(how.unsupported[0].text, /^the clip of a0000000000000002 at 00:00:00:10 in lane 1 is one of 2 there alike in all cut0 shows: only a name or a role of your own/);
-    assert.ok(!JSON.stringify(how).includes('Interview') && !JSON.stringify(how).includes('ownrole'));
+    assert.match(how.unsupported[0].text, /^the clip of a0000000000000002 at 00:00:00:10 in lane 1 is one of 2 there alike in all cut0 shows: only a name, a role or sub-role of your own, or a setting such as its volume, an effect or a transform, tells them apart/);
+    assert.ok(!/Interview|ownrole|Zebra|Mango/.test(JSON.stringify(how)));
   }
+});
+
+test('a clip\'s sub-roles, the owner\'s own names, are compared but never shown: a change to them is a pitfall', () => {
+  const a = { ...k(2, 0, 30, 10), role: 'dialogue.Boom-Left' };
+  const { how } = check(model([c(1, 0, 100, { conn: [a] })]), model([c(1, 0, 100, { conn: [{ ...a, role: 'dialogue.Lav-Right' }] })]));
+  assert.deepEqual(how.unsupported.map((u) => u.step), ['unread.changed']);
+  assert.match(how.unsupported[0].text, /the sub-roles of the clip at 00:00:00:10, which cut0 does not read/);
+  assert.ok(!/Boom|Lav/.test(JSON.stringify(how)));
 });
 
 test('a disabled clip enabled, beside one like it: the step says which, and the checker sees it done', () => {

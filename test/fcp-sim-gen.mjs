@@ -24,7 +24,7 @@ const MEDIA_RATES = ['25', '23.976', '29.97', '24', '50', '30'];
 // read may hold them, with long ones in lane -1 under many others; twins (with share) gives some
 // of those a clip alike in medium, place and length, which the owner may tell from it by what
 // they see (disabled, audio or video only, a standard role) or only by a name or role of their own.
-const LOOKS = [{}, { dis: true }, { only: 'audio' }, { only: 'video' }, { role: 'music' }, { role: 'effects' }, { name: 'take 2' }, { role: 'own' }];
+const LOOKS = [{}, { dis: true }, { only: 'audio' }, { only: 'video' }, { role: 'music' }, { role: 'effects' }, { name: 'take 2' }, { role: 'own' }, { vol: -6 }, { role: 'dialogue.boom' }];
 export function makeOld(r, { mixed = true, features = {} } = {}) {
   resetUid();
   const p = r.pick(PROJECTS);

@@ -198,10 +198,12 @@ export function toFcpxml(s) {
 export const label = (src) => { const m = /shot-(\d+)\.mov/.exec(src); return m ? `a${m[1].padStart(16, '0')}` : null; };
 
 // ---- two models compared: what one has that the other does not ----
+// the roles a step may name, without a sub-role; any other is the owner's own
 const STANDARD = new Set(['video', 'titles', 'dialogue', 'music', 'effects']);
+const standardOf = (role) => (role && STANDARD.has(role.split('.')[0]) ? role.split('.')[0] : null);
 // what a piece of a clip keeps of how the clip looks
 const looks = (it) => ({ ...(it.dis ? { dis: true } : {}), ...(it.only ? { only: it.only } : {}), ...(it.role ? { role: it.role } : {}), ...(it.name ? { name: it.name } : {}) });
-export const lookKey = (it) => `${it.dis ? 'disabled' : ''}|${it.only ?? ''}|${it.role ?? ''}|${it.name ?? ''}`;
+export const lookKey = (it) => `${it.dis ? 'disabled' : ''}|${it.only ?? ''}|${it.role ?? ''}|${it.name ?? ''}|${it.vol ?? 0}`;
 export function canon(s) {
   const lay = layout(s);
   const pIdx = new Map(s.primary.map((x, i) => [x, i]));
@@ -258,8 +260,8 @@ export function perform(old, how) {
   const shownSrc = (n) => { const md = s.media[n.m]; return timecodeOf(onGrid(nearestFrame(n.src, md.rate), md.rate), md.rate, { drop: md.drop }); };
   // the words a step tells one of two alike clips by (ASSUME.told): what the owner sees of it
   const shows = (n, w) => ({ disabled: !!n.dis, enabled: !n.dis, 'audio only': n.only === 'audio', 'video only': n.only === 'video', 'video and audio': !n.only }[w]
-    ?? (/^role (\w+)$/.test(w) ? n.role === w.slice(5) : /^not role (\w+)$/.test(w) ? n.role !== w.slice(9) : false));
-  const seenAlike = (a, b) => !a.dis === !b.dis && (a.only ?? null) === (b.only ?? null) && (STANDARD.has(a.role) ? a.role : null) === (STANDARD.has(b.role) ? b.role : null);
+    ?? (/^role (\w+)$/.test(w) ? standardOf(n.role) === w.slice(5) : /^not role (\w+)$/.test(w) ? standardOf(n.role) !== w.slice(9) : false));
+  const seenAlike = (a, b) => !a.dis === !b.dis && (a.only ?? null) === (b.only ?? null) && standardOf(a.role) === standardOf(b.role);
   const locate = (t) => {
     const f = frameOf(t.at);
     const m = mediumOf(t.asset);

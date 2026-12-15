@@ -63,7 +63,7 @@ const CROP_TYPES = { trim: 'Trim', crop: 'Crop', pan: 'Ken Burns' };
 const SPATIAL = { fit: 'Fit', fill: 'Fill', none: 'None' };
 const UNREAD = {
   'multicam angles': 'the multicam angles', 'audio channels': 'the audio channel settings', 'audio roles of its parts': 'the audio roles of its parts',
-  'text styles': 'the text style (font, size, colour)', 'compound clip contents': 'what is inside the compound clip', 'multicam clip contents': 'what is inside the multicam clip',
+  'text styles': 'the text style (font, size, colour)', 'sub-roles': 'the sub-roles', 'compound clip contents': 'what is inside the compound clip', 'multicam clip contents': 'what is inside the multicam clip',
 };
 // Lines on connected items that share time: an item over this many others or more is said in one
 // line; past what the last step's check holds, at most MOST_LOOKS steps of their own, the last of
@@ -81,6 +81,10 @@ const NEW_LANE = 'new lane';
 export const MOST_ITEMS = 5000;
 export const MOST_DRAGS = 100;
 const MOST_LEFT = 10;
+// An item's own settings, as the inspector shows them (diff.mjs compares the same), with the
+// parts cut0 does not read (sub-roles among them): one string, equal for two items whose settings are.
+const OWN = ['effects', 'adjusted', 'volume', 'audioFades', 'audio', 'rateConform', 'templateParams', 'templateValues', 'spatialConformType', 'template'];
+const ownOf = (it) => JSON.stringify([...OWN.map((k) => it[k] ?? null), it._unread ?? null], (k, v) => (k === 'key' ? undefined : v));
 const MOST_SPEED = 100000;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const tooMany = (n) => ({ subgoals: [], unsupported: [{ step: 'timeline', text: `cut0 cannot turn this change into Final Cut steps: a version holds ${n} items, and cut0 gives the steps for timelines of up to ${MOST_ITEMS}.` }] });
@@ -194,10 +198,12 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const looks = new Map();
   const lookOf = (id) => {
     if (looks.has(id)) return looks.get(id);
-    const o = before.get(id)?.item ?? before.get(replaced.get(id))?.item ?? cameFrom.get(id);
-    if (o) return { off: o.enabled === false, only: o._look?.only ?? null, roles: o.roles ?? [], name: o._look?.name ?? null };
+    const o = before.get(id)?.item ?? cameFrom.get(id);
+    if (o) return { off: o.enabled === false, only: o._look?.only ?? null, roles: o.roles ?? [], name: o._look?.name ?? null, own: ownOf(o) };
+    const r = before.get(replaced.get(id))?.item;
+    if (r) return { off: r.enabled === false, only: r._look?.only ?? null, roles: r.roles ?? [], name: r._look?.name ?? null, own: id };
     const n = after.get(id)?.item;
-    return { off: false, only: null, roles: (n?.roles ?? []).filter((r) => (n.kind === 'title' ? r === 'titles' : r === 'video' || r === 'dialogue')), name: n?._look?.name ?? null };
+    return { off: false, only: null, roles: (n?.roles ?? []).filter((x) => (n.kind === 'title' ? x === 'titles' : x === 'video' || x === 'dialogue')), name: n?._look?.name ?? null, own: ownOf({}) };
   };
   const relook = (id, change) => looks.set(id, { ...lookOf(id), ...change });
   const standard = (id) => lookOf(id).roles.map((r) => r.split('.')[0]).filter((r) => ROLE_NAMES[r]);
@@ -205,7 +211,7 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   const alikeAll = (a, b) => {
     const x = W.get(a); const y = W.get(b); const la = lookOf(a); const lb = lookOf(b);
     return near(W.duration(a), W.duration(b)) && (has(x.src) ? has(y.src) && near(x.src, y.src) : !has(y.src))
-      && la.off === lb.off && la.only === lb.only && la.roles.join() === lb.roles.join() && la.name === lb.name;
+      && la.off === lb.off && la.only === lb.only && la.roles.join() === lb.roles.join() && la.name === lb.name && la.own === lb.own;
   };
   const tellOf = (id) => {
     const by = twins(id).filter((k) => laneOf(k) === laneOf(id));
@@ -235,7 +241,7 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     const key = `${tc(t)}|${laneOf(id)}|${x.assets?.[0]}`;
     if (!toldAlike.has(key)) {
       toldAlike.add(key);
-      unsupported.push({ step: 'clip.alike', at: tc(t), text: `${named(x)} at ${tc(t)} in lane ${laneOf(id)} is one of ${by.alike} there alike in all cut0 shows: only a name or a role of your own, which cut0 does not show, tells them apart. Where a step names one of them, pick it by its name or role in the Info inspector, as the new version has the clip the step is for.` });
+      unsupported.push({ step: 'clip.alike', at: tc(t), text: `${named(x)} at ${tc(t)} in lane ${laneOf(id)} is one of ${by.alike} there alike in all cut0 shows: only a name, a role or sub-role of your own, or a setting such as its volume, an effect or a transform, tells them apart. Where a step names one of them, pick it by those in the inspector, as the new version has the clip the step is for.` });
     }
     return `${at} (one of ${by.alike} alike here: see the pitfalls)`;
   };
@@ -1313,7 +1319,13 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
   }
 
   // ---- 8. settings, one change at a time, where each item now is ----
+  // A setting changed: the item's own settings are then unlike any other's (lookOf).
   function setting(c) {
+    const was = used.has(c);
+    settingOf(c);
+    if (!was && W.has(c.id) && !['clip.disabled', 'clip.enabled', 'role.changed'].includes(c.step)) relook(c.id, { own: c.id });
+  }
+  function settingOf(c) {
     if (used.has(c)) return;
     const kind = c.kind;
     const n = now(c.id); const o = before.get(c.id);

@@ -195,6 +195,7 @@ export function buildFcpxml({ title, event, clips, rate }) {
 // followed frame by frame.
 //
 // What the model leaves out is still compared: a clip's multicam angles, audio channel and role
+// settings, its sub-roles, a title's or caption's text styles and a compound or multicam clip's contents are kept
 // as keyed digests (`_unread`, not enumerable), so a change to them is named, if not turned into
 // steps. A file that breaks the DTD where cut0 reads it (a keyframe or time point without its time
 // or value, time points out of order, a frame duration of 0) is refused.
@@ -428,8 +429,12 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
     }
     if (effect) owned(Object.assign(it, { template: effect.name }), effect.own, '_ownTemplate');
     if (attrOf(el, 'enabled') === '0') it.enabled = false;
-    const roles = [attrOf(el, 'videoRole'), attrOf(el, 'audioRole'), attrOf(el, 'role')].map(roleName).filter(Boolean);
+    const given = [attrOf(el, 'videoRole'), attrOf(el, 'audioRole'), attrOf(el, 'role')].filter(Boolean);
+    const roles = given.map(roleName).filter(Boolean);
     if (roles.length) it.roles = [...new Set(roles)].sort();
+    // sub-roles are the owner's own names: kept only as a keyed digest, with the parts not read
+    const subs = given.filter((r) => String(r).includes('.')).sort();
+    if (subs.length) unread['sub-roles'] = subs;
     // How the owner tells it from a clip like it, for this process only: audio or video only, and
     // its name as a keyed digest.
     const only = ['audio', 'video'].includes(attrOf(el, 'srcEnable')) ? attrOf(el, 'srcEnable') : null;

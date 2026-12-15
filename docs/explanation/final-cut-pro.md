@@ -73,8 +73,9 @@ that step runs, not where they were before the steps or will be after them. A cl
 media and time, with its lane too when another item of the same media starts with it, and with its
 length, or else where it opens in its source, or else what the owner sees of it (disabled, audio or
 video only, a standard role), when that other is in the same lane. A clip's name and a role of the
-owner's own never tell it apart: where only those do, the step says how many are alike there and a
-pitfall says to pick the one by its name or role in the Info inspector, as the new version has it.
+owner's own never tell it apart, nor do its own settings (volume, effects, a transform, sub-roles):
+where only those do, the step says how many are alike there and a pitfall says to pick the one by
+them in the inspector, as the new version has it.
 Clips alike in all of these are named alike, since either one gives the same timeline. Connected
 clips and markers are anchored in their item's own time, as FCPXML has them, so a trim of a clip's
 start leaves them on the same frame of it. A blade or a jump cut of a retimed clip works out the
@@ -192,7 +193,8 @@ What the guide does not cover is said in the step that needs it, for example whi
 choice an FCPXML value is. A change cut0 cannot turn into steps, such as an adjustment with no known
 inspector control, a trim of a retimed clip or a caption, is listed as a pitfall of the guide, never
 guessed. So is a change to a part cut0 does not read: multicam angles, the audio channels and roles
-of a clip's parts, the text style of a title and what is inside a compound or multicam clip are
+of a clip's parts, a clip's sub-roles, the text style of a title and what is inside a compound or
+multicam clip are
 compared by a keyed digest that never leaves the process, one that does not change when Final Cut
 Pro numbers its resources again. A setting whose value is not a number where Final Cut Pro shows a
 number is a pitfall too, and so is a version of more than 5000 items, or more than 100 clips
