@@ -35,6 +35,10 @@ const MEDIA = {
   'tone.wav': [...sine(660), '-c:a', 'pcm_s16le'],
   'long.mp4': ['-f', 'lavfi', '-i', 'color=c=gray:s=64x36:r=5:d=70', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'],
   'still.jpg': [...colour('yellow', 1), '-frames:v', '1'],
+  // 30 frames a second, where the others are at 25.
+  'white30.mp4': [...colour('white', 6, 30), ...sine(660, 6), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart'],
+  // Upright, at 60 frames a second, silent.
+  'tall60.mp4': ['-f', 'lavfi', '-i', 'color=c=yellow:s=180x320:r=60:d=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'],
 };
 const files = {};
 const ids = {};
@@ -42,17 +46,33 @@ let d;
 let lead;
 let agent;
 
-// The colour of one frame at time t (in the middle of the frame size, or of one half of it).
-async function colourAt(file, t, half = null) {
-  const crop = half === 'left' ? 'crop=iw/2:ih:0:0,' : half === 'right' ? 'crop=iw/2:ih:iw/2:0,' : '';
-  const { stdout } = await ff(['-ss', String(t), '-i', file, '-frames:v', '1', '-vf', `${crop}scale=1:1:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
-  const [r, g, b] = stdout;
+// The colour of one frame at time t (over the whole frame, one half of it, or one quarter).
+const CROPS = {
+  left: 'crop=iw/2:ih:0:0,', right: 'crop=iw/2:ih:iw/2:0,',
+  tl: 'crop=iw/2:ih/2:0:0,', tr: 'crop=iw/2:ih/2:iw/2:0,', bl: 'crop=iw/2:ih/2:0:ih/2,', br: 'crop=iw/2:ih/2:iw/2:ih/2,',
+  'tl-edge': 'crop=iw/8:ih/2:0:0,', 'tl-mid': 'crop=iw/8:ih/4:3*iw/16:ih/8,',
+};
+function nameOf([r, g, b]) {
   if (Math.max(r, g, b) < 40) return 'black';
+  if (Math.min(r, g, b) > 200) return 'white';
   if (r > 150 && g > 150 && b < 90) return 'yellow';
   if (r > 150 && g < 90 && b < 90) return 'red';
   if (b > 150 && r < 90 && g < 90) return 'blue';
   if (g > 90 && r < 90 && b < 90) return 'green';
   return `rgb(${r},${g},${b})`;
+}
+// The colour of the first frame at or after t.
+async function colourAt(file, t, part = null) {
+  const crop = CROPS[part] ?? '';
+  const { stdout } = await ff(['-ss', String(t), '-i', file, '-frames:v', '1', '-vf', `${crop}scale=1:1:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  return nameOf(stdout);
+}
+// The colour of the frame shown at t, in a file at fps frames a second: frame floor(t * fps).
+async function shownAt(file, t, part = null, fps = 30) {
+  const crop = CROPS[part] ?? '';
+  const n = Math.floor(t * fps + 1e-9);
+  const { stdout } = await ff(['-i', file, '-vf', `select=eq(n\\,${n}),${crop}scale=1:1:flags=area`, '-fps_mode', 'passthrough', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  return nameOf(stdout);
 }
 // The sound of a file, mono at 8 kHz: power at a frequency over a short window, by Goertzel.
 async function soundOf(file) {
@@ -368,6 +388,9 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   }).id;
   const tuned = await agentPreview({ project: 'film', recipe: 'range', of: { decision: songOption, option: 'A' } });
   assert.ok(tuned.json.not_shown.includes(`the song under it, ${blue} from 2 s (preview the song on its own)`), tuned.text);
+  const both = await agentPreview({ project: 'film', recipe: 'grid', cells: [{ decision: songOption, option: 'A' }, { decision: songOption, option: 'B' }] });
+  assert.ok(both.json.not_shown.includes(`A: the song under it, ${blue} from 2 s (preview the song on its own)`), both.text);
+  assert.ok(!both.json.not_shown.some((l) => l.startsWith('B: the song')));
   const long = d.store.addBranch(maker, 'film', { part: 'Middle', label: 'long', rationale: 'x', ranges: [{ asset: ids['long.mp4'], in: 0, out: 70 }] }).id;
   assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { branch: long } })).json.duration_s, 60);
   const bad = async (of, status, re) => {
@@ -390,9 +413,85 @@ test('a pair side by side, with the sound of one side', async () => {
   await d.previews.idle();
   const file = fileOfPreview(res.json.id);
   const v = (await probe(file)).streams.find((s) => s.codec_type === 'video');
-  assert.deepEqual([v.width, v.height], [640, 180]);
+  assert.deepEqual([v.width, v.height, Number(v.nb_frames)], [640, 180, 75], 'as long as the longer side, frame for frame');
   assert.deepEqual([await colourAt(file, 1, 'left'), await colourAt(file, 1, 'right'), await colourAt(file, 2.5, 'left')], ['red', 'blue', 'red']);
   assert.equal(toneAt(await soundOf(file), 1), 880);
+});
+
+test('a grid of 2 to 4 options at the same moment: one clock and one rate, the shorter ones hold, one sound', async () => {
+  const red = ids['red.mov'];
+  const blue = ids['blue.mp4'];
+  const A = { asset: red, in: 0, out: 2 };
+  const B = { asset: blue, in: 0, out: 3 };
+  const C = { asset: ids['white30.mp4'], in: 0, out: 4 };
+  const cut = d.store.addBranch(agentActor('maker'), 'film', { part: 'Grid', label: 'a cut at 1 s', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 0, out: 1 }] }).id;
+  const three = await agentPreview({ project: 'film', recipe: 'grid', cells: [A, B, C], sound: 'B' });
+  assert.equal(three.status, 200, three.text);
+  const g = three.json;
+  assert.deepEqual([g.recipe, g.sound, g.duration_s, g.fps, g.size], ['grid', 'B', 4, 30, '640x360']);
+  assert.deepEqual(g.parts.map((p) => [p.label, p.cell, p.from_s, p.to_s]), [
+    ['A', { x: 0, y: 0, w: 320, h: 180 }, 0, 2], ['B', { x: 320, y: 0, w: 320, h: 180 }, 0, 3], ['C', { x: 0, y: 180, w: 320, h: 180 }, 0, 4],
+  ]);
+  for (const want of ['the sound of A and C (only B is heard)', 'A: made at 25 frames a second, shown at 30 (frames repeated or dropped to fit)',
+    'B: made at 25 frames a second, shown at 30 (frames repeated or dropped to fit)', 'motion after a cell ends (it holds its last frame): A ends at 2 s, B at 3 s']) {
+    assert.ok(g.not_shown.includes(want), `${want}\n${g.not_shown.join('\n')}`);
+  }
+  assert.match(g.line, /a grid of 3 played together/);
+  const four = await agentPreview({ project: 'film', recipe: 'grid', cells: [A, B, C, { branch: cut }], labels: ['warm', 'cool', 'bright', 'cut'], sound: 'none' });
+  assert.equal(four.status, 200, four.text);
+  assert.deepEqual(four.json.parts.map((p) => p.label), ['A: warm', 'B: cool', 'C: bright', 'D: cut']);
+  assert.deepEqual(four.json.parts[3].cell, { x: 320, y: 180, w: 320, h: 180 });
+  assert.ok(four.json.not_shown.includes('sound (none is played)'));
+  const two = await agentPreview({ project: 'film', recipe: 'grid', cells: [A, C] });
+  assert.deepEqual([two.json.size, two.json.sound], ['640x180', 'A']);
+  await d.previews.idle();
+  const f3 = fileOfPreview(g.id);
+  const v3 = (await probe(f3)).streams.find((s) => s.codec_type === 'video');
+  assert.deepEqual([v3.width, v3.height, v3.avg_frame_rate, Number(v3.nb_frames)], [640, 360, '30/1', 120]);
+  assert.deepEqual(await Promise.all(['tl', 'tr', 'bl', 'br'].map((q) => colourAt(f3, 1, q))), ['red', 'blue', 'white', 'black']);
+  assert.deepEqual(await Promise.all(['tl', 'tr', 'bl'].map((q) => colourAt(f3, 3.5, q))), ['red', 'blue', 'white'], 'the shorter cells hold their last frame');
+  const hear3 = await soundOf(f3);
+  assert.deepEqual([toneAt(hear3, 1), toneAt(hear3, 2.5), toneAt(hear3, 3.5)], [880, 880, null], 'only B is heard, and only while it plays');
+  const f4 = fileOfPreview(four.json.id);
+  assert.deepEqual([await shownAt(f4, 29.5 / 30, 'br'), await shownAt(f4, 30.5 / 30, 'br')], ['red', 'blue'], 'the cut at 1 s lands on frame 30 of 30 a second');
+  assert.equal(toneAt(await soundOf(f4), 1), null);
+  const f2 = fileOfPreview(two.json.id);
+  assert.deepEqual([await colourAt(f2, 1, 'left'), await colourAt(f2, 1, 'right')], ['red', 'white']);
+  assert.equal(toneAt(await soundOf(f2), 1), 440);
+  const bad = async (args, re) => {
+    const r = await agentPreview({ project: 'film', recipe: 'grid', ...args });
+    assert.equal(r.status, 422, r.text);
+    assert.match(r.text, re);
+  };
+  await bad({ cells: [A] }, /cells is 2 to 4/);
+  await bad({ cells: [A, B, C, A, B] }, /cells is 2 to 4/);
+  await bad({ cells: [A, B], labels: ['one'] }, /labels is one short name per cell/);
+  await bad({ cells: [A, B], sound: 'C' }, /sound is A or B, or none/);
+  await bad({ cells: [A, { asset: ids['long.mp4'], in: 0, out: 31 }] }, /cells\[1\][\s\S]*at most 30 s/);
+  await bad({ cells: [A, B], left: A }, /"field":"left","fix":"a grid takes cells/);
+  assert.match((await agentPreview({ project: 'film', recipe: 'pair', left: A, right: B, cells: [A, B] })).text, /cells are for recipe grid/);
+});
+
+test('a grid of cells of mixed shapes and rates: the shape most cells have, or the widest; the first cell with sound is heard', async () => {
+  const tall = { asset: ids['tall60.mp4'], in: 0, out: 2 };
+  const red = { asset: ids['red.mov'], in: 0, out: 2 };
+  const blue = { asset: ids['blue.mp4'], in: 0, out: 2 };
+  const green = { asset: ids['green.mp4'], in: 0, out: 2 };
+  const mixed = await agentPreview({ project: 'film', recipe: 'grid', cells: [tall, red, blue] });
+  assert.equal(mixed.status, 200, mixed.text);
+  assert.deepEqual([mixed.json.size, mixed.json.parts[0].cell, mixed.json.sound], ['640x360', { x: 0, y: 0, w: 320, h: 180 }, 'B'], 'two cells of 16:9 to one upright; A is silent');
+  assert.ok(mixed.json.not_shown.includes('A: made at 60 frames a second, shown at 30 (frames repeated or dropped to fit)'), mixed.json.not_shown.join('\n'));
+  const tie = await agentPreview({ project: 'film', recipe: 'grid', cells: [tall, red] });
+  assert.equal(tie.json.size, '640x180', 'one each: the widest');
+  const silent = await agentPreview({ project: 'film', recipe: 'grid', cells: [green, red], sound: 'A' });
+  assert.ok(silent.json.not_shown.includes('the sound of B (only A is heard, and it is silent)'), silent.json.not_shown.join('\n'));
+  const none = await agentPreview({ project: 'film', recipe: 'grid', cells: [green, tall] });
+  assert.deepEqual([none.json.sound, none.json.not_shown.includes('sound (none is played)')], ['none', true], 'no cell has sound');
+  await d.previews.idle();
+  const f = fileOfPreview(mixed.json.id);
+  assert.deepEqual(await Promise.all(['tl-mid', 'tr', 'bl'].map((q) => colourAt(f, 1, q))), ['yellow', 'red', 'blue'], 'the upright cell fits inside its box');
+  assert.equal(await colourAt(f, 1, 'tl-edge'), 'black', 'beside it, black');
+  assert.equal(toneAt(await soundOf(f), 1), 440, 'B is heard');
 });
 
 test('a teaching clip plays in 3 to 10 s and starts and ends on a cut, unless a fade is asked for', async () => {

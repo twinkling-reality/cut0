@@ -66,14 +66,28 @@ deleted after the lookup, and the activity log keeps only its size and hash.
 
 Previews are short MP4 clips for the owner, made with ffmpeg on demand from the files cut0 serves
 (the proxies, or a source a browser plays as it is), at most 640 px and 30 frames a second. There
-are three recipes:
+are four recipes:
 
 - **range**: a range of an asset, of a Final Cut sequence as one read of the library places it, of
   an export, or of a version of a part (a branch's ranges in order, or a decision option's branch
   or media in order);
 - **change**: before and after of a change (an observed step between two reads, or two ranges),
   joined by half a second of black;
-- **pair**: two ranges side by side, with the sound of one.
+- **pair**: two ranges side by side, with the sound of one;
+- **grid**: 2 to 4 options of the same moment played together, two side by side, three or four in
+  a 2x2 grid, with the sound of one cell or none.
+
+A grid is one file on one clock, so its cells cannot drift apart: every cell starts on the first
+frame, and a cut in any cell lands within half a frame of its time. The grid plays at the highest
+frame rate among its cells (at most 30), and a cell made at another rate, above 30 too, says so. It
+lasts as long as its longest cell; a shorter one holds its last frame, and the preview says when
+each ends. Each cell's place in the frame comes with its parts, so the board can label it.
+
+The sides of a pair and the cells of a grid share one box: the shape most of them have (the widest
+on a tie), at most 640 px on its longer edge; a cell of another shape fits inside it with black
+around. So a pair is at most 1280 px wide, and a grid at most 1280 by 1280. A grid is heard from
+the first cell with sound unless another, or none, is asked for, and the preview says when the
+cell heard is silent.
 
 A teaching clip (`loop`) plays in 3 to 10 s and starts and ends on a cut, so it repeats cleanly,
 with fades at the ends only when asked. An A and B choice names the technique each side shows

@@ -17,7 +17,8 @@ footage, frames or file paths.
 - **Search.** The owner's search over moments in the footage, ranked and grouped per asset.
 - **Frame lookup.** A screenshot or one frame to the clip, the source time and where the film uses
   it.
-- **Previews.** Short MP4 clips of a range, a before and after, or two ranges side by side.
+- **Previews.** Short MP4 clips of a range, a before and after, two ranges side by side, or 2 to 4
+  options of the same moment played together in a grid.
 - **FCPXML export.** Ranges in order as FCPXML 1.14, on each media's own frame grid.
 - **Final Cut library connector.** Reads a copy of a library's newest backup and turns the changes
   between reads into observed steps.

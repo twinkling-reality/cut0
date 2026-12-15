@@ -14,6 +14,7 @@ const LINE_MAX = 200;
 const QUOTE_MAX = 80;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const count = (v) => (Array.isArray(v) ? v.length : 0);
+const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
 
 // A word from the arguments: a name, kept to letters, digits and a few marks.
 export const word = (v, n = 40) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N} _.:-]/gu, '').trim().slice(0, n) : '');
@@ -30,6 +31,11 @@ export function quote(v, n = QUOTE_MAX) {
 function fileWord(p, noun = 'file') {
   const ext = p && typeof p === 'object' ? p.ext : typeof p === 'string' ? path.extname(p).toLowerCase() : '';
   return /^\.[a-z0-9]{1,8}$/.test(ext ?? '') ? `a ${ext} ${noun}` : `a ${noun}`;
+}
+function gridWords(a) {
+  if (!count(a.cells)) return '';
+  const cell = (c, i) => word(a.labels?.[i]) || (c && typeof c === 'object' && (word(c.branch) || (word(c.decision) && `${word(c.decision)} option ${word(c.option, 4)}`) || word(c.export))) || 'a range';
+  return ` of ${plural(count(a.cells), 'option')} played together (${andList(a.cells.map(cell))})`;
 }
 function host(u) {
   if (typeof u !== 'string') return 'the web';
@@ -98,7 +104,7 @@ const CUT0 = {
   brief: (a) => `Read the brief${word(a.part) ? ` for ${word(a.part)}` : ''}${inProject(a)}`,
   propose: (a) => {
     const parts = RECORD_LISTS.filter((k) => count(a[k])).map((k) => plural(count(a[k]), ONE[k], MANY[k]));
-    const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? 'nothing';
+    const list = andList(parts) ?? 'nothing';
     return `Proposed ${list}${inProject(a)}`;
   },
   board_post: (a) => `Posted ${word(a.kind) ? `a ${word(a.kind)}` : 'a note'} to the board${inProject(a)}`,
@@ -108,7 +114,7 @@ const CUT0 = {
   ingest: (a) => `Ingested a folder${inProject(a)}`,
   export_fcpxml: (a) => `Exported a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}${count(a.ranges) ? ` (${plural(count(a.ranges), 'range')})` : ''}${inProject(a)}`,
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
-    : `Made a preview${{ range: ' of a range', change: ' of a change', pair: ' of two ranges side by side' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}${inProject(a)}`),
+    : `Made a preview${{ range: ' of a range', change: ' of a change', pair: ' of two ranges side by side', grid: gridWords(a) }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}${inProject(a)}`),
   frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}${inProject(a)}`,
   relay: () => 'Relayed the owner\'s words',
   token_mint: (a) => `Minted a token${word(a.lane) ? ` for ${word(a.lane)}` : ''}`,

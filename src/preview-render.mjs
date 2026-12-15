@@ -4,11 +4,13 @@
 // ffmpeg command: each picture piece and each sound read with input seeking from the file cut0
 // serves for that content id, scaled into one frame size, laid end to end; sounds delayed to their
 // place, faded and summed over silence; parts of a change joined by a short black gap; the two
-// sides of a pair side by side. No metadata of the sources is copied into the output.
+// sides of a pair side by side, and the cells of a grid in a 2x2 grid (two side by side), each
+// held on its last frame until the longest ends. No metadata of the sources is copied into the output.
 import { Q, seconds, nearestFrame } from './time.mjs';
 import { SAFE_INPUT, even } from './media.mjs';
 
-export const RENDER_VERSION = 1;
+// Part of every cache key: a change to how the same plan is rendered makes new files.
+export const RENDER_VERSION = 2;
 export const SAMPLE_RATE = 48000;
 export const MAX_EDGE = 640;
 export const MAX_FPS = 30;
@@ -127,23 +129,28 @@ export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', c
     graph.push(a.length === 1 ? `[${a[0]}]anull[${tag}a]` : `${a.map((l) => `[${l}]`).join('')}amix=inputs=${a.length}:duration=first:normalize=0:dropout_transition=0[${tag}a]`);
   };
 
-  if (job.layout === 'pair') {
-    const [left, right] = job.parts;
-    const pick = job.sound === 'right' ? 1 : job.sound === 'none' ? -1 : 0;
-    chain(left, 'l', { sound: pick === 0 });
-    chain(right, 'r', { sound: pick === 1 });
-    // The shorter side holds its last frame until the longer one ends.
-    const most = Math.max(left.frames, right.frames);
-    const pad = (seg, tag) => {
-      if (seg.frames >= most) return `${tag}v`;
-      graph.push(`[${tag}v]tpad=stop_mode=clone:stop=${most - seg.frames}[${tag}w]`);
-      return `${tag}w`;
-    };
-    graph.push(`[${pad(left, 'l')}][${pad(right, 'r')}]hstack=inputs=2[vout]`);
+  // Pieces played together: two side by side, three or four in a 2x2 grid (black where there is
+  // no fourth). The shorter ones hold their last frame until the longest ends; one is heard, or none.
+  // Each piece is put on the preview's own frame grid (its time base, a timestamp per frame) before
+  // the stack, which otherwise emits a frame whenever any input has one.
+  const together = (segs, tags, pick) => {
+    segs.forEach((seg, i) => chain(seg, tags[i], { sound: i === pick }));
+    const most = Math.max(...segs.map((x) => x.frames));
+    const pieces = segs.map((seg, i) => ({ tag: tags[i], frames: seg.frames }));
+    if (pieces.length === 3) { black(most, 'emptyv'); pieces.push({ tag: 'empty', frames: most }); }
+    const v = pieces.map(({ tag, frames: n }) => {
+      graph.push(`[${tag}v]${n < most ? `tpad=stop_mode=clone:stop=${most - n},` : ''}settb=${rate.d}/${rate.n},setpts=N[${tag}w]`);
+      return `[${tag}w]`;
+    });
+    graph.push(`${v.join('')}${v.length === 2 ? 'hstack=inputs=2' : 'xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0'}[vout]`);
     const total = Math.round((most / rate.toNumber()) * SAMPLE_RATE);
     if (pick < 0) silence(total, 'aout');
-    else graph.push(`[${pick === 0 ? 'l' : 'r'}a]apad=whole_len=${total},atrim=end_sample=${total}[aout]`);
-  } else {
+    else graph.push(`[${tags[pick]}a]apad=whole_len=${total},atrim=end_sample=${total}[aout]`);
+  };
+
+  if (job.layout === 'pair') together(job.parts, ['l', 'r'], job.sound === 'right' ? 1 : job.sound === 'none' ? -1 : 0);
+  else if (job.layout === 'grid') together(job.parts, job.parts.map((_, i) => `c${i}`), job.sound);
+  else {
     job.parts.forEach((seg, i) => chain(seg, `q${i}`));
     if (job.parts.length === 1) graph.push('[q0v]null[vout]', '[q0a]anull[aout]');
     else graph.push(`${job.parts.map((_, i) => `[q${i}v][q${i}a]`).join('')}concat=n=${job.parts.length}:v=1:a=1[vout][aout]`);
@@ -153,7 +160,7 @@ export function renderArgs(job, resolve, out, { bps, encoder = 'videotoolbox', c
   // Fades at the two ends only when asked: by default a clip starts and ends on a cut, so it loops.
   let maps = ['[vout]', '[aout]'];
   if (job.fade) {
-    const total = (job.layout === 'pair' ? Math.max(...job.parts.map((p) => p.frames)) : job.parts.reduce((s, p) => s + p.frames, 0)) / fps;
+    const total = (job.layout === 'line' ? job.parts.reduce((s, p) => s + p.frames, 0) : Math.max(...job.parts.map((p) => p.frames))) / fps;
     const d = Math.min(END_FADE_S, total / 10).toFixed(3);
     const late = Math.max(0, total - Number(d)).toFixed(3);
     graph.push(`[vout]fade=t=in:st=0:d=${d},fade=t=out:st=${late}:d=${d}[vend]`, `[aout]afade=t=in:st=0:d=${d},afade=t=out:st=${late}:d=${d}[aend]`);
@@ -178,6 +185,12 @@ export function timingOf(job) {
   if (job.layout === 'pair') {
     const most = Math.max(...job.parts.map((p) => p.frames));
     return { seconds: r6(most / fps), parts: job.parts.map((p, i) => ({ side: i === 0 ? 'left' : 'right', from_s: 0, to_s: r6(p.frames / fps) })) };
+  }
+  // Each cell's place in the frame: left to right, then top to bottom.
+  if (job.layout === 'grid') {
+    const most = Math.max(...job.parts.map((p) => p.frames));
+    const { w, h } = job.box;
+    return { seconds: r6(most / fps), parts: job.parts.map((p, i) => ({ cell: { x: (i % 2) * w, y: Math.floor(i / 2) * h, w, h }, from_s: 0, to_s: r6(p.frames / fps) })) };
   }
   let at = 0;
   const parts = job.parts.map((p) => {

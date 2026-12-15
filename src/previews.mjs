@@ -7,6 +7,9 @@
 //   change   before, then a short black gap, then after: two windows of a sequence around one
 //            change (an observed step between two reads, or two windows given)
 //   pair     two windows side by side, the sound of one side (or none)
+//   grid     2 to 4 windows played together on one clock (two side by side, three or four in a
+//            2x2 grid) at one frame rate, the shorter ones held on their last frame, the sound of
+//            one cell (or none)
 // A window is of an asset, a sequence, an export, a branch (its ranges in order) or a decision's
 // option (its branch, or its media in order).
 //
@@ -30,7 +33,13 @@ import {
 } from './preview-plan.mjs';
 import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
 
-export const RECIPES = ['range', 'change', 'pair'];
+export const RECIPES = ['range', 'change', 'pair', 'grid'];
+// The cells of a grid, in order: left to right, then top to bottom.
+export const CELLS = ['A', 'B', 'C', 'D'];
+const LABEL = /^[\p{L}\p{N} .,'&+/()-]{1,40}$/u;
+const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
+const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0]);
+const fpsText = (rate) => round6(rate.toNumber()).toFixed(3).replace(/\.?0+$/, '');
 export const PREVIEW_ID = /^v[0-9a-f]{16}$/;
 const MIB = 1024 * 1024;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -51,7 +60,8 @@ export const PREVIEW_TOOL = {
   name: 'preview', title: 'Make a short clip for the owner',
   description: 'Make a short MP4 the owner watches on the board, from the proxies on this Mac. recipe "range": one range (of an asset, of a Final Cut sequence as a read of the library places it, of an export, or of a version of a part: a branch or a decision\'s option) in of. '
     + 'recipe "change": before, then after, of a timeline change: step (an observed step id from the Final Cut connector) or before and after. recipe "pair": two ranges side by side (left and right, or step), with the sound of one side. '
-    + `A range is at most ${MAX_RANGE_S} s, each side of a change or pair at most ${MAX_SIDE_S} s. Returns the preview's id, its parts, and not_shown: what it does not show (effects, titles, transitions, speed changes, held media and the like). `
+    + 'recipe "grid": 2 to 4 options of the same moment played together (cells, in order A to D; three or four in a 2x2 grid), at one frame rate, the shorter ones held on their last frame, with the sound of one cell. '
+    + `A range is at most ${MAX_RANGE_S} s, each side of a change or pair and each cell of a grid at most ${MAX_SIDE_S} s. Returns the preview's id, its parts, and not_shown: what it does not show (effects, titles, transitions, speed changes, held media and the like). `
     + `For teaching, set loop: a short clip (${LOOP_MIN_S} to ${LOOP_MAX_S} s) that repeats cleanly; for a choice between two techniques, give labels. `
     + 'You never get the clip, a frame, the sound or a URL: show it to the owner in a board_post with media [{"preview": "<id>", "label": "A"}]. The same request gives the same id. With id alone, returns that preview\'s status.',
   inputSchema: {
@@ -59,12 +69,13 @@ export const PREVIEW_TOOL = {
     properties: {
       project: { type: 'string' }, recipe: { type: 'string', enum: RECIPES }, of: sideSchema, step: { type: 'string', description: 'an observed step id, e.g. "s12"' },
       before: sideSchema, after: sideSchema, left: sideSchema, right: sideSchema,
-      sound: { type: 'string', enum: ['left', 'right', 'none'], description: 'pair: whose sound plays (left by default)' },
+      cells: { type: 'array', items: sideSchema, minItems: 2, maxItems: CELLS.length, description: 'grid: the options to show at once, A to D in order' },
+      sound: { type: 'string', enum: ['left', 'right', ...CELLS, 'none'], description: 'pair: whose sound plays, left (the default) or right; grid: the cell whose sound plays, A to D (by default the first with sound); or none' },
       loop: { type: 'boolean', description: `a teaching clip the board repeats: the whole clip plays in ${LOOP_MIN_S} to ${LOOP_MAX_S} s, and starts and ends on a cut (no fade) so it loops cleanly` },
       fade: { type: 'boolean', description: 'fade in from and out to black and silence at the two ends (off by default)' },
       labels: {
-        type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2,
-        description: 'change or pair: an A and B choice, the technique each side shows, e.g. ["J cut", "straight cut"]. With change, A plays and then B (both heard); with pair, side by side.',
+        type: 'array', items: { type: 'string' }, minItems: 2, maxItems: CELLS.length,
+        description: 'change or pair: an A and B choice, the technique each side shows, e.g. ["J cut", "straight cut"]. With change, A plays and then B (both heard); with pair, side by side. grid: one short name per cell.',
       },
       id: { type: 'string', description: 'a preview id, to read its status' },
     },
@@ -74,6 +85,18 @@ export const PREVIEW_TOOL = {
 };
 
 const numRun = (r) => Number(String(r).slice(1));
+// Of sizes [w, h]: the shape most of them have (the widest on a tie), at the largest size of that
+// shape; null for none.
+function sharedSize(sizes) {
+  const shapes = new Map();
+  for (const s of sizes) {
+    const k = Math.round((s[0] / s[1]) * 100) / 100;
+    shapes.set(k, [...(shapes.get(k) ?? []), s]);
+  }
+  let best = null;
+  for (const [k, list] of shapes) if (!best || list.length > best.list.length || (list.length === best.list.length && k > best.k)) best = { k, list };
+  return best ? best.list.reduce((m, s) => (s[0] * s[1] > m[0] * m[1] ? s : m)) : null;
+}
 
 export function createPreviews({
   store, dataDir, log = () => {}, secret, roots = () => [], capBytes = 32 * MIB, cacheBytes = 1024 * MIB, keepRecords = 2000,
@@ -240,7 +263,7 @@ export function createPreviews({
     store.needProject(a.project);
     const project = a.project;
     if (!RECIPES.includes(a.recipe)) throw new Refusal({ field: 'recipe', fix: `recipe is one of ${RECIPES.join(', ')}.` });
-    const extra = Object.keys(a).filter((k) => !['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'sound', 'loop', 'fade', 'labels', 'id'].includes(k));
+    const extra = Object.keys(a).filter((k) => !['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'cells', 'sound', 'loop', 'fade', 'labels', 'id'].includes(k));
     if (extra.length) throw new Refusal({ field: extra[0], fix: `${extra[0]} is not an option of preview.` });
     for (const k of ['loop', 'fade']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
     const loop = a.loop === true;
@@ -248,6 +271,8 @@ export function createPreviews({
     const opts = { ...(loop ? { loop: true } : {}), ...(a.fade === true ? { fade: true } : {}) };
     // A teaching clip plays in LOOP_MIN_S to LOOP_MAX_S; a change in it is two sides and the gap.
     const sideMax = loop ? (a.recipe === 'change' ? (LOOP_MAX_S - 0.5) / 2 : LOOP_MAX_S) : MAX_SIDE_S;
+    if (a.recipe === 'grid') return gridSpec(project, a, { opts, sideMax });
+    if (a.cells !== undefined) throw new Refusal({ field: 'cells', fix: 'cells are for recipe grid.' });
     if (a.recipe === 'range') {
       if (a.labels !== undefined) throw new Refusal({ field: 'labels', fix: 'labels name the two sides of a change or a pair.' });
       if (a.of === undefined) throw new Refusal({ field: 'of', fix: `of is ${SIDE_HELP}` });
@@ -256,7 +281,7 @@ export function createPreviews({
     }
     let labels = null;
     if (a.labels !== undefined) {
-      const ok = Array.isArray(a.labels) && a.labels.length === 2 && a.labels.every((l) => typeof l === 'string' && /^[\p{L}\p{N} .,'&+/()-]{1,40}$/u.test(l.trim()) && l.trim());
+      const ok = Array.isArray(a.labels) && a.labels.length === 2 && a.labels.every((l) => typeof l === 'string' && LABEL.test(l.trim()) && l.trim());
       if (!ok) throw new Refusal({ field: 'labels', fix: 'labels is two short technique names, 1 to 40 letters, digits, spaces or simple punctuation each, e.g. ["J cut", "straight cut"].' });
       labels = a.labels.map((l) => l.trim());
     }
@@ -276,11 +301,32 @@ export function createPreviews({
     if (a.sound !== undefined && !['left', 'right', 'none'].includes(a.sound)) throw new Refusal({ field: 'sound', fix: 'sound is "left", "right" or "none".' });
     return loopChecked({ v: PLAN_VERSION, project, recipe: 'pair', sides, sound: a.sound ?? 'left', step, change, ...more });
   }
+  // 2 to 4 cells played together, each a side; the sound of one, A by default.
+  function gridSpec(project, a, { opts, sideMax }) {
+    for (const k of ['of', 'step', 'before', 'after', 'left', 'right']) {
+      if (a[k] !== undefined) throw new Refusal({ field: k, fix: 'a grid takes cells: a list of 2 to 4 options to show at once.' });
+    }
+    if (!Array.isArray(a.cells) || a.cells.length < 2 || a.cells.length > CELLS.length) {
+      throw new Refusal({ field: 'cells', fix: `cells is 2 to ${CELLS.length} options to show at once, A to D in order, each ${SIDE_HELP}` });
+    }
+    const names = CELLS.slice(0, a.cells.length);
+    let labels = null;
+    if (a.labels !== undefined) {
+      const ok = Array.isArray(a.labels) && a.labels.length === names.length && a.labels.every((l) => typeof l === 'string' && LABEL.test(l.trim()) && l.trim());
+      if (!ok) throw new Refusal({ field: 'labels', fix: `labels is one short name per cell (${names.length} here), 1 to 40 letters, digits, spaces or simple punctuation each.` });
+      labels = a.labels.map((l) => l.trim());
+    }
+    if (a.sound !== undefined && ![...names, 'none'].includes(a.sound)) throw new Refusal({ field: 'sound', fix: `sound is ${orList(names)}, or none.` });
+    const sides = a.cells.map((c, i) => sideOf(project, c, `cells[${i}]`, sideMax));
+    // Heard by default: the first cell with sound in its window, or none.
+    const heard = a.sound ?? names[sides.findIndex((side) => cutWindow(versionOf(project, side), seconds(side.in), seconds(side.out), { holdOf }).sounds.length)] ?? 'none';
+    return loopChecked({ v: PLAN_VERSION, project, recipe: 'grid', sides, sound: heard, ...opts, ...(labels ? { labels } : {}) });
+  }
   // A teaching clip plays for at least LOOP_MIN_S before it repeats.
   function loopChecked(spec) {
     if (!spec.loop) return spec;
     const len = spec.sides.map((s) => seconds(s.out).sub(seconds(s.in)).toNumber());
-    const total = spec.recipe === 'pair' ? Math.max(...len) : len.reduce((x, y) => x + y, 0) + (spec.recipe === 'change' ? 0.5 : 0);
+    const total = spec.recipe === 'pair' || spec.recipe === 'grid' ? Math.max(...len) : len.reduce((x, y) => x + y, 0) + (spec.recipe === 'change' ? 0.5 : 0);
     if (total < LOOP_MIN_S - 1e-6) {
       throw new Refusal({ field: 'loop', fix: `a teaching clip plays for ${LOOP_MIN_S} to ${LOOP_MAX_S} s; this one is ${total.toFixed(3).replace(/\.?0+$/, '')} s. Pick a longer range.` });
     }
@@ -289,8 +335,8 @@ export function createPreviews({
 
   // ---------- plans ----------
 
-  const sideLabels = (spec) => (spec.recipe === 'range' ? ['range'] : spec.labels ? [`A: ${spec.labels[0]}`, `B: ${spec.labels[1]}`]
-    : spec.recipe === 'change' ? ['before', 'after'] : ['left', 'right']);
+  const sideLabels = (spec) => (spec.recipe === 'range' ? ['range'] : spec.labels ? spec.labels.map((l, i) => `${CELLS[i]}: ${l}`)
+    : spec.recipe === 'grid' ? CELLS.slice(0, spec.sides.length) : spec.recipe === 'change' ? ['before', 'after'] : ['left', 'right']);
   function describe(side) {
     const span = { in_s: round6(seconds(side.in).toNumber()), out_s: round6(seconds(side.out).toNumber()) };
     if (side.kind === 'export') return { export: side.export, ...span };
@@ -309,33 +355,50 @@ export function createPreviews({
     if (versions.some((v) => !v)) throw new Refusal({ field: 'id', fix: 'what this preview showed is no longer there.' }, 410);
     const wins = spec.sides.map((s, i) => cutWindow(versions[i], seconds(s.in), seconds(s.out), { holdOf }));
     const lead = versions.find((v) => v.kind !== 'export' || v.size) ?? versions[0];
-    const rate = previewRate(versions.find((v) => v.rate)?.rate ?? null);
-    const box = frameBox(lead.size ?? versions.find((v) => v.size)?.size);
+    const grid = spec.recipe === 'grid';
+    const sizes = versions.map((v) => v.size).filter(Boolean);
+    // A grid plays at the highest of its cells' rates, so no cell is shown slower than its own.
+    const rates = versions.filter((v) => v.rate).map((v) => previewRate(v.rate));
+    const rate = grid && rates.length ? rates.reduce((m, r) => (r.cmp(m) > 0 ? r : m)) : previewRate(versions.find((v) => v.rate)?.rate ?? null);
+    // Sides played together share one box: the shape most of them have, the widest on a tie.
+    const box = frameBox(spec.recipe === 'pair' || grid ? sharedSize(sizes) : lead.size ?? sizes[0]);
     const parts = wins.map((w) => quantize(w, rate));
     const ends = spec.fade ? { fade: true } : {};
-    const job = spec.recipe === 'pair'
-      ? { layout: 'pair', box, rate: rate.toString(), parts, sound: spec.sound, ...ends }
-      : { layout: 'line', box, rate: rate.toString(), parts: spec.recipe === 'change' ? [parts[0], gapPart(rate), parts[1]] : parts, ...ends };
+    const job = spec.recipe === 'pair' ? { layout: 'pair', box, rate: rate.toString(), parts, sound: spec.sound, ...ends }
+      : grid ? { layout: 'grid', box, rate: rate.toString(), parts, sound: CELLS.indexOf(spec.sound), ...ends }
+        : { layout: 'line', box, rate: rate.toString(), parts: spec.recipe === 'change' ? [parts[0], gapPart(rate), parts[1]] : parts, ...ends };
     const fps = rate.toNumber();
-    const bps = bitRate(box.w * (spec.recipe === 'pair' ? 2 : 1), box.h, fps);
+    // The whole frame: one box, two side by side, or a 2x2 grid.
+    const frame = { w: box.w * (spec.recipe === 'pair' || grid ? 2 : 1), h: box.h * (grid && parts.length > 2 ? 2 : 1) };
+    const bps = bitRate(frame.w, frame.h, fps);
     const key = sha(JSON.stringify({ v: [PLAN_VERSION, RENDER_VERSION], job, bps })).slice(0, 32);
     const timing = timingOf(job);
     const labels = sideLabels(spec);
     let k = 0;
     const shown = timing.parts.map((p) => (p.gap ? { label: 'gap', from_s: p.from_s, to_s: p.to_s } : { label: labels[k], ...p, of: describe(spec.sides[k++]) }));
-    const fpsText = round6(fps).toFixed(3).replace(/\.?0+$/, '');
-    const notShown = [`full picture and sound: this is a small copy, ${box.w}x${box.h} at ${fpsText} frames a second, H.264 with stereo AAC`];
+    const notShown = [`full picture and sound: this is a small copy, ${box.w}x${box.h} at ${fpsText(rate)} frames a second, H.264 with stereo AAC`];
     if (spec.recipe === 'pair') {
       const other = spec.sound === 'left' ? 1 : 0;
       notShown.push(spec.sound === 'none' ? 'sound (none is played)' : spec.labels ? `the sound of ${labels[other]} (only ${labels[1 - other]} is heard)` : `the ${other ? 'right' : 'left'} side's sound`);
       if (parts[0].frames !== parts[1].frames) notShown.push('motion after the shorter side ends (it holds its last frame)');
+    }
+    if (grid) {
+      const heard = CELLS.indexOf(spec.sound);
+      const silent = heard >= 0 && !wins[heard].sounds.length ? ', and it is silent' : '';
+      notShown.push(heard < 0 ? 'sound (none is played)' : `the sound of ${andList(labels.filter((_, i) => i !== heard))} (only ${labels[heard]} is heard${silent})`);
+      versions.forEach((v, i) => {
+        if (v.rate && !v.rate.eq(rate)) notShown.push(`${labels[i]}: made at ${fpsText(v.rate)} frames a second, shown at ${fpsText(rate)} (frames repeated or dropped to fit)`);
+      });
+      const most = Math.max(...parts.map((p) => p.frames));
+      const ended = parts.map((p, i) => ({ p, i })).filter(({ p }) => p.frames < most);
+      if (ended.length) notShown.push(`motion after a cell ends (it holds its last frame): ${ended.map(({ p, i }, k) => `${labels[i]}${k ? '' : ' ends'} at ${secondsText(seconds(p.frames).div(rate))} s`).join(', ')}`);
     }
     wins.forEach((w, i) => { for (const l of [...(versions[i].notes ?? []), ...w.lines]) notShown.push(wins.length > 1 ? `${labels[i]}: ${l}` : l); });
     const read = [];
     if (wins.some((w) => w.split)) read.push('a split edit inside a clip (a J or an L cut) plays its sound over the range of the clip\'s audio components, as the library stores it');
     if (wins.some((w) => w.detached)) read.push('sound detached from a clip plays from the detached part only (found as the same file at the same sync, connected below the clip)');
     if (wins.some((w) => w.connected)) read.push('the clip on the highest lane is seen; sound from every lane is summed');
-    const plan = { key, job, bps, seconds: timing.seconds, parts: shown, not_shown: [...new Set(notShown)], read, box, fps: round6(fps) };
+    const plan = { key, job, bps, seconds: timing.seconds, parts: shown, not_shown: [...new Set(notShown)], read, box, frame, fps: round6(fps) };
     plans.set(rec.id, { head, plan });
     return plan;
   }
@@ -488,15 +551,16 @@ export function createPreviews({
     const parts = plan.parts.map((p) => `${p.label} ${p.from_s}-${p.to_s} s`).join(', ');
     const more = plan.not_shown.length > 3 ? `; and ${plan.not_shown.length - 3} more` : '';
     const { spec } = rec;
-    const how = spec.labels ? `an A and B choice${spec.recipe === 'pair' ? ' side by side' : ', A then B'}`
-      : spec.recipe === 'change' ? 'before and after' : 'side by side';
+    const how = spec.recipe === 'grid' ? `a grid of ${spec.sides.length} played together`
+      : spec.labels ? `an A and B choice${spec.recipe === 'pair' ? ' side by side' : ', A then B'}`
+        : spec.recipe === 'change' ? 'before and after' : 'side by side';
     const what = `${spec.loop ? 'a teaching clip, ' : ''}${spec.recipe === 'range' ? 'a range' : `${how}${spec.step ? ` of step ${spec.step}` : ''}`}`;
     return {
       id: rec.id, uri: `cut0://preview/${rec.id}`, project: spec.project, recipe: spec.recipe, ...(spec.step ? { step: spec.step, change: spec.change } : {}),
-      ...(spec.recipe === 'pair' ? { sound: spec.sound } : {}), ...(spec.labels ? { labels: spec.labels } : {}),
+      ...(spec.recipe === 'pair' || spec.recipe === 'grid' ? { sound: spec.sound } : {}), ...(spec.labels ? { labels: spec.labels } : {}),
       loop: !!spec.loop, fade: !!spec.fade,
       status: st.status, ...(st.waiting ? { waiting: st.waiting } : {}), ...(st.error ? { error: st.error } : {}),
-      duration_s: plan.seconds, size: `${plan.box.w}x${plan.box.h}`, fps: plan.fps, parts: plan.parts, not_shown: plan.not_shown, read: plan.read, made: rec.made,
+      duration_s: plan.seconds, size: `${plan.frame.w}x${plan.frame.h}`, fps: plan.fps, parts: plan.parts, not_shown: plan.not_shown, read: plan.read, made: rec.made,
       ...(owner ? { url: signedUrl(rec.id), ...(st.bytes ? { bytes: st.bytes } : {}) } : {}),
       line: `Preview ${rec.id}, ${what}: ${parts}; ${st.status}. It does not show: ${plan.not_shown.slice(0, 3).join('; ')}${more}.${owner ? '' : ` The owner watches it on the board: post it with board_post, media [{"preview": "${rec.id}"}]. You get no picture or sound.`}`,
     };

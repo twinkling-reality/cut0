@@ -135,8 +135,9 @@ it from the board.
 `preview` makes a short MP4 on the owner's Mac for the board: `range` (a range of an asset, of a
 Final Cut sequence as a read of the library places it, of an export, or of a version of a part:
 `{"branch"}` plays a branch's ranges in order, `{"decision", "option"}` an option's branch or its
-media in order), `change` (before, then
-after, of an observed step) or `pair` (two ranges side by side). You get its id, its parts and
+media in order), `change` (before, then after, of an observed step), `pair` (two ranges side by
+side) or `grid` (2 to 4 options of the same moment played together, in `cells`, with the sound of
+one: by default the first with sound). You get its id, its parts and
 `not_shown`: what it does not show, such as effects, titles, transitions or held media. You never
 get the clip, its frames, its sound or a URL. To show it, post it with `board_post`, giving the id
 in place of a path: `"media": [{"preview": "<id>", "label": "A"}]`. Put the `not_shown` lines in
