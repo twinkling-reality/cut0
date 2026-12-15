@@ -257,21 +257,40 @@ test('steps and guide steps say why and how to check; actions are evidence, once
   s.close();
 });
 
-test('a technique the owner did unaided in another guide starts at a hint, until they get stuck on it', () => {
+test('a technique the owner has learned starts at a hint, ahead of new steps, until they get stuck on it', () => {
   const s = fresh('skills');
+  s.createProject(DAEMON, { id: 'later', title: 'Later' });
   s.putConcept({ ...DAEMON }, { id: 'jump-cut', prefLabel: 'Jump cut', definition: 'Two moments of the same shot meet.' });
   const sg = (label, technique) => ({ label, steps: [{ do: `Do ${label}`, why: 'w', check: 'c', ...(technique ? { technique } : {}) }] });
-  const first = s.addGuide(lane, 'demo', { title: 'One', goal: 'g', why: 'w', subgoals: [sg('cut', 'jump-cut')] }).id;
-  const fresh2 = { title: 'Two', goal: 'g', why: 'w', subgoals: [sg('trim'), sg('cut', 'jump-cut')] };
-  assert.deepEqual(s.getGuide(s.addGuide(lane, 'demo', fresh2).id).subgoals.map((x) => x.steps[0].fade), ['full', 'full'], 'nothing done unaided yet');
-  s.addPractice(OWNER, 'demo', { guide: first, step: 1, state: 'done' });
-  const g2 = s.addGuide(lane, 'demo', fresh2).id;
-  assert.deepEqual(s.getGuide(g2).subgoals.map((x) => x.steps[0].fade), ['full', 'full'], 'done with help is not unaided');
+  const guide = (title, ...subgoals) => ({ title, goal: 'g', why: 'w', subgoals });
+  const fades = (id) => s.getGuide(id).subgoals.map((x) => x.steps[0].fade);
+  const first = s.addGuide(lane, 'demo', guide('One', sg('cut', 'jump-cut'))).id;
+  const g2 = s.addGuide(lane, 'demo', guide('Two', sg('trim'), sg('cut', 'jump-cut'))).id;
+  assert.deepEqual(fades(g2), ['full', 'full'], 'nothing done unaided yet');
   s.addPractice(OWNER, 'demo', { guide: first, step: 1, state: 'done-unaided' });
-  assert.deepEqual(s.getGuide(g2).subgoals.map((x) => x.steps[0].fade), ['full', 'hint'], 'done unaided elsewhere: a hint here');
-  assert.deepEqual(s.getGuide(first).subgoals.map((x) => x.steps[0].fade), ['hint'], 'in its own guide the practice counts once');
+  assert.deepEqual(fades(first), ['hint'], 'in its own guide the practice counts once');
+  assert.deepEqual(fades(g2), ['full', 'full'], 'unaided only in the work where it was first met: not learned');
+  const there = s.addGuide(lane, 'later', guide('There', sg('cut', 'jump-cut'))).id;
+  s.addPractice(OWNER, 'later', { guide: there, step: 1, state: 'done' });
+  assert.deepEqual(fades(g2), ['full', 'full'], 'done with help in a later work is not unaided');
+  s.addPractice(OWNER, 'later', { guide: there, step: 1, state: 'done-unaided' });
+  assert.equal(s.skills().find((k) => k.concept === 'jump-cut').learned, true);
+  assert.deepEqual(fades(g2), ['full', 'hint'], 'learned, as the owner\'s skills say: a hint');
   s.addPractice(OWNER, 'demo', { guide: g2, step: 2, state: 'stuck' });
-  assert.deepEqual(s.getGuide(g2).subgoals.map((x) => x.steps[0].fade), ['full', 'full'], 'stuck here puts the full help back');
+  assert.deepEqual(fades(g2), ['full', 'full'], 'stuck here puts the full help back');
+  // A learned skill keeps its hint even with a new step after it: backward fading alone would show
+  // it in full (the expertise reversal effect). Every other subgoal still fades backward.
+  const early = s.addGuide(lane, 'demo', guide('Three', sg('cut', 'jump-cut'), sg('trim'), sg('end'))).id;
+  assert.deepEqual(fades(early), ['hint', 'full', 'full']);
+  s.addPractice(OWNER, 'demo', { guide: early, step: 3, state: 'done-unaided' });
+  assert.deepEqual(fades(early), ['hint', 'full', 'hint'], 'the subgoal after it is held back by the new one only');
+  s.addPractice(OWNER, 'demo', { guide: early, step: 1, state: 'stuck' });
+  assert.deepEqual(fades(early), ['full', 'full', 'hint'], 'stuck on it here: backward fading again');
+  // A subgoal is a learned skill only when every technique in it is.
+  s.putConcept({ ...DAEMON }, { id: 'dissolve', prefLabel: 'Dissolve', definition: 'One shot fades into the next.' });
+  const mixed = { label: 'cut and dissolve', steps: [{ do: 'Cut', why: 'w', check: 'c', technique: 'jump-cut' }, { do: 'Dissolve', why: 'w', check: 'c', technique: 'dissolve' }] };
+  const both = s.addGuide(lane, 'demo', guide('Four', mixed, sg('trim'))).id;
+  assert.deepEqual(s.getGuide(both).subgoals[0].steps.map((x) => x.fade), ['full', 'full']);
   s.close();
 });
 

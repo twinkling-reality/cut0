@@ -84,10 +84,12 @@ template or effect of the owner's own is never shown.
 
 The steps are stored as a guide of the project, written by cut0 and linked to the versions it goes
 between. A step links to a technique (a concept) only when the edit is that technique by its
-definition, such as a speed change below 100% and slow motion. A technique the owner has done
-unaided in another guide shows as a hint, until the owner gets stuck on it; the last subgoal fades
-first, as in every guide. Media are named by their cut0 asset id, never by path, file or project
-name.
+definition, such as a speed change below 100% and slow motion. A subgoal whose techniques the
+owner has learned, as the owner's skills show them (done unaided in a later work than the one where
+the technique was first met), shows as a hint wherever it falls in the guide, until the owner gets
+stuck on it there, since full help on a skill the owner has slows them down. Every other subgoal
+fades from the last one first, as in every guide. Media are named by their cut0 asset id,
+never by path, file or project name.
 
 cut0 does not read a project's start timecode or drop frame setting, or a medium's timecode
 format, from a library, so the times of a library read's guide count from 00:00:00:00, non-drop

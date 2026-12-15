@@ -127,7 +127,11 @@ test('the owner reads the guides of a project, or of one version', async () => {
   assert.deepEqual(views.route('/api/board/guides', new URLSearchParams({ project: 'demo', version: 'x1' })).guides, []);
   assert.throws(() => views.route('/api/board/guides', new URLSearchParams({ project: 'demo', version: 'nope' })), (e) => e.name === 'Refusal' && /version/.test(e.message));
   assert.throws(() => views.route('/api/board/guides', new URLSearchParams()), (e) => e.name === 'Refusal');
-  s.addPractice(OWNER, 'demo', { guide: id, step: 3, state: 'done-unaided' });
+  // The owner met the jump cut in this guide and did it unaided in a later work: learned, so in
+  // the next version's guide it is a hint.
+  s.createProject(DAEMON, { id: 'later', title: 'Later' });
+  const there = s.addGuide(lane, 'later', { title: 'Cut', goal: 'g', why: 'w', subgoals: [{ label: 'cut', steps: [{ do: 'Cut', why: 'w', check: 'c', technique: 'jump-cut' }] }] }).id;
+  s.addPractice(OWNER, 'later', { guide: there, step: 1, state: 'done-unaided' });
   const x3 = s.version(doc(g, [clipOf(g, 1, { at: 0, frames: 30 }), clipOf(g, 1, { at: 30, from: 60, frames: 10 }), clipOf(g, 1, { at: 40, from: 90, frames: 10 }), clipOf(g, 2, { at: 50, frames: 50 }),
     clipOf(g, 3, { at: 100, frames: 25, children: [el('adjust-stabilization', { type: 'smoothCam' })] })]), [1, 2, 3]);
   const next = s.getGuide(await guideForVersion(s, { project: 'demo', version: x3, run: 'run-2', made: [x3] }));
