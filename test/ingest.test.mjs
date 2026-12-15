@@ -1,11 +1,14 @@
 // Ingest end to end: a folder of synthetic media becomes assets with content ids, extractor runs
 // and observations, moments, proxies and full hashes; jobs report progress, survive a restart and
-// are not repeated; an export of moments downloads from the board.
+// are not repeated; failed jobs are queued again by the lead; an export of moments downloads from
+// the board.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir, makeMedia, startTestDaemon, request, boardGet, tool, mint, bearer, waitFor, probe } from './helpers.mjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpDir, makeMedia, startTestDaemon, request, boardGet, tool, mint, bearer, waitFor, probe, ROOT } from './helpers.mjs';
 
 let d;
 let dir;
@@ -143,6 +146,45 @@ test('budgets: a lane over its calls per minute gets 429', async () => {
   assert.deepEqual(codes, [200, 200, 200, 429, 429]);
   await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane: 'lane-tight' }, headers: bearer(d.leadToken) });
   assert.equal((await tool(d, tight, 'find', { project: 'demo', type: 'asset' })).status, 401);
+});
+
+test('the lead queues failed jobs again: those whose cause is now handled, or all, and what uses their results', async () => {
+  const tone = byType('audio')[0];
+  const clip = byType('video')[0];
+  const last = (kind, ref) => d.store.jobFor(kind, ref, 'demo');
+  const fail = (job, error) => d.store.db.prepare("UPDATE jobs SET status = 'failed', error = ? WHERE id = ?").run(error, job.id);
+  const segmentBefore = last('segment', tone.id).id;
+  fail(last('sound', tone.id), 'ffmpeg exited 234\n[aist#0:1/none] Decoding requested, but no decoder found for: none');
+  fail(last('meta', clip.id), "Protocol 'http' not on whitelist 'file'!");
+  fail(last('motion', clip.id), 'something this version does not handle');
+  // An older failure, already followed by a newer job of the same kind, stays as it is.
+  fail(last('loudness', tone.id), 'no decoder found for: none');
+  d.ingest.remake('loudness', 'demo', tone.id);
+  await idle(d);
+
+  assert.equal((await tool(d, tok, 'ingest', { project: 'demo', retry_failed: true })).status, 403, 'only the lead');
+  assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'demo', retry_failed: 'some' })).status, 422);
+  const r = await tool(d, d.leadToken, 'ingest', { project: 'demo', retry_failed: true });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.requeued, 2);
+  assert.deepEqual(r.json.by_kind, { sound: 1, meta: 1 });
+  assert.deepEqual(r.json.left, { motion: 1, loudness: 1 });
+  assert.ok(r.json.then >= 1, 'the moments are made again after the sound');
+  assert.match(r.json.line, /Queued 2 failed jobs of demo again/);
+  await idle(d);
+  assert.equal(last('sound', tone.id).status, 'done');
+  assert.equal(last('meta', clip.id).status, 'done');
+  const seg = last('segment', tone.id);
+  assert.ok(seg.id > segmentBefore && seg.status === 'done', 'segment ran again after the sound');
+  assert.deepEqual(d.store.listJobs({ project: 'demo', status: 'failed' }).map((j) => j.kind).sort(), ['loudness', 'motion']);
+
+  // All of them, from the command line.
+  const out = await promisify(execFile)(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'ingest', '--project', 'demo', '--retry-failed', 'all'],
+    { env: { PATH: process.env.PATH, CUT0_API: d.api, CUT0_LANE_TOKEN: d.leadToken } });
+  assert.match(out.stdout, /Queued 1 failed jobs of demo again/);
+  await idle(d);
+  assert.equal(last('motion', clip.id).status, 'done');
+  assert.deepEqual(d.store.listJobs({ project: 'demo', status: 'failed' }).map((j) => j.kind), ['loudness'], 'the older failure stays');
 });
 
 test('a restart requeues the job that was running, keeps the log intact and rebuilds the same views', async () => {

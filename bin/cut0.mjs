@@ -20,6 +20,7 @@ const USAGE = `usage: cut0 <command> [options]
   board-link [--data <dir>] [--keys <dir>]       (prints the one-time link that opens the board)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] | revoke --lane <name>
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
+             --project <id> --retry-failed [all]   (queue failed jobs again: those whose cause is now handled, or all)
   status     [--project <id>]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
              [--phrasing <text>]... [--part <part>] [--topics song,pace]
@@ -169,7 +170,9 @@ async function main(argv) {
       if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}) });
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       break;
-    case 'ingest': return tool('ingest', {
+    case 'ingest':
+      if (a['retry-failed'] !== undefined) return tool('ingest', { project: a.project, retry_failed: a['retry-failed'] === 'all' ? 'all' : true });
+      return tool('ingest', {
       project: a.project, folder: a.folder && path.resolve(a.folder), title: a.title, reference: !!a.reference,
       ...(typeof a.skip === 'string' ? { skip: a.skip.split(',').filter(Boolean) } : {}), ...(a.derived === true ? { derived: true } : {}),
     });

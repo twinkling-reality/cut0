@@ -1169,6 +1169,18 @@ export function openStore(file, { key = null, onHead = null } = {}) {
         return jobOut(q.job.get(id));
       });
     },
+    // A failed job queued again in place, so the failure is no longer counted.
+    retryJob(id, note) {
+      return db.prepare(`UPDATE jobs SET status = 'queued', error = NULL, note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0
+        WHERE id = ? AND status = 'failed'`).run(note ?? null, id).changes === 1;
+    },
+    // Make a queued job wait on another one too, while that one is unfinished.
+    waitOn(job, dep) {
+      if (job === dep || FINISHED.has(q.job.get(dep)?.status ?? 'done') || q.job.get(job)?.status !== 'queued') return false;
+      if (!db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)').run(job, dep).changes) return false;
+      db.prepare('UPDATE jobs SET waiting = waiting + 1 WHERE id = ?').run(job);
+      return true;
+    },
     requeueRunning() {
       return db.prepare("UPDATE jobs SET status = 'queued', note = 'restarted after the daemon stopped' WHERE status = 'running'").run().changes;
     },

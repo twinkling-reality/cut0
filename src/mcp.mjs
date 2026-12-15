@@ -172,8 +172,8 @@ export const TOOLS = [
   },
   {
     name: 'ingest', title: 'Ingest a folder',
-    description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress: read cut0://project/<id>.',
-    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'folder names or paths inside the folder to leave out' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' } }, required: ['project', 'folder'] },
+    description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress: read cut0://project/<id>. With retry_failed instead of a folder, queue the project\'s failed jobs again.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'folder names or paths inside the folder to leave out' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to queue again the failed jobs whose cause is now handled, or "all" for every failed job', type: ['boolean', 'string'], enum: [true, 'all'] } }, required: ['project'] },
   },
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',

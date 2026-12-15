@@ -418,6 +418,14 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     async ingest(ctx, a = {}) {
       need(ctx, 'ingest');
       checkProjectId(a.project);
+      if (a.retry_failed !== undefined) {
+        if (a.retry_failed !== true && a.retry_failed !== 'all') throw new Refusal({ field: 'retry_failed', fix: 'retry_failed is true for the failed jobs whose cause cut0 now handles, or "all" for every failed job.' });
+        if (a.folder !== undefined) throw new Refusal({ field: 'folder', fix: 'give a folder or retry_failed, not both.' });
+        store.needProject(a.project);
+        const r = ingest.retryFailed(a.project, { all: a.retry_failed === 'all' });
+        const left = Object.values(r.left).reduce((x, y) => x + y, 0);
+        return { ...r, line: `Queued ${r.requeued} failed jobs of ${a.project} again${r.then ? ` and ${r.then} that use their results` : ''}; ${left} failed jobs left as they are.` };
+      }
       if (!isStr(a.folder) || !path.isAbsolute(a.folder)) throw new Refusal({ field: 'folder', fix: 'folder is the absolute path of a folder of footage, stills or sound on this Mac.' });
       let real;
       try { real = await fsp.realpath(a.folder); } catch { throw new Refusal({ field: 'folder', fix: 'that folder does not exist on this Mac.' }); }

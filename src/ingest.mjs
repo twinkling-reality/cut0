@@ -28,6 +28,16 @@ const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read f
 const SPEECH_GATE = 0.5; // SoundAnalysis speech confidence from which a window counts as speech
 const SPEECH_PAD = 0.3;
 const SEGMENT = { min: 1, loudness_jump: 8, moving: 2.0, still: 0.5 };
+// Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
+export const HANDLED = [
+  { re: /no decoder found for: none|Decoding requested, but no decoder found/, why: 'a sound stream with no codec is no longer mapped' },
+  { re: /meta reads stills/, kinds: ['meta'], why: 'file details choose the reader by the file type' },
+  { re: /not on whitelist/, kinds: ['meta'], why: 'file details skip assets with no file on this Mac' },
+];
+const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
+// What each kind's result feeds. After a retry these run again when they did not finish well;
+// segment always runs again, as its inputs changed.
+const DOWNSTREAM = { proxy: ['vision', 'segment'], loudness: ['segment'], sound: ['speech', 'segment'], speech: ['segment'], motion: ['segment'], vision: ['segment'] };
 const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation opens directly
 // The stills cut0-extract meta reads with ImageIO (its stillTypes); other files go to ffprobe.
 const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp']);
@@ -588,6 +598,49 @@ export function createIngest({
         if (m.status === 'pending' || m.poster_status === 'pending') store.enqueueJob({ project: post.project, ref: post.id, kind: 'post-media', data: { n: m.n } });
       }
       wakeAll();
+    },
+    // Queue a project's failed jobs again: those whose cause is now handled, or all of them. The
+    // jobs that use their results run again after them. Only the newest job of a kind for an
+    // asset is retried.
+    retryFailed(project, { all = false } = {}) {
+      const failed = store.listJobs({ project, status: 'failed', limit: 1e6 });
+      const out = { project, all, requeued: 0, by_kind: {}, then: 0, left: {}, causes: {} };
+      const picked = [];
+      for (const j of failed) {
+        const h = all ? null : handledBy(j);
+        const newest = store.jobFor(j.kind, j.ref, j.project);
+        if ((!all && !h) || newest?.id !== j.id) { out.left[j.kind] = (out.left[j.kind] ?? 0) + 1; continue; }
+        picked.push({ job: j, why: h?.why ?? 'retried with every failed job' });
+      }
+      store.atomic(() => {
+        const queued = new Set();
+        for (const { job, why } of picked) {
+          if (!store.retryJob(job.id, `queued again: ${why}`)) continue;
+          queued.add(job.id);
+          out.requeued++;
+          out.by_kind[job.kind] = (out.by_kind[job.kind] ?? 0) + 1;
+          out.causes[why] = (out.causes[why] ?? 0) + 1;
+        }
+        const todo = picked.filter((p) => queued.has(p.job.id)).map((p) => p.job);
+        const seen = new Set(todo.map((j) => j.id));
+        while (todo.length) {
+          const j = todo.shift();
+          for (const kind of DOWNSTREAM[j.kind] ?? []) {
+            const last = store.jobFor(kind, j.ref, j.project);
+            if (!last || last.status === 'running') continue;
+            let next = last;
+            if (last.status !== 'queued') {
+              if (kind !== 'segment' && last.status === 'done') continue;
+              next = store.enqueueJob({ project: j.project, ref: j.ref, kind, data: last.data });
+              if (next.id !== last.id) out.then++;
+            }
+            store.waitOn(next.id, j.id);
+            if (!seen.has(next.id)) { seen.add(next.id); todo.push(next); }
+          }
+        }
+      });
+      wakeAll();
+      return out;
     },
     remake(kind, project, ref, data = {}) {
       store.enqueueJob({ project, ref, kind, data });
