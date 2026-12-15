@@ -15,7 +15,7 @@ import { agentActor, DAEMON } from './store.mjs';
 import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
-import { underHold, recordUnderHold } from './holds.mjs';
+import { underHold, recordUnderHold, mutedBy } from './holds.mjs';
 import { parseSubject, checkHold, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
@@ -213,6 +213,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
   // The owner's hold on an asset now, from the log.
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
+  const muted = mutedBy(store);
   const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
 
   // ---------- views an agent sees ----------
@@ -230,7 +231,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   function observationView(o, { full = false } = {}) {
     if (!o || o.class === 'N') return null;
     if (o.about?.asset) {
-      o = underHold(o, heldOf(o.about.asset));
+      o = underHold(o, heldOf(o.about.asset), muted);
       if (!o) return null;
     }
     const out = { id: o.id, name: o.name, about: o.about, run: o.run, extractor: o.extractor, class: o.class, uri: `cut0://observation/${o.id}` };
@@ -246,6 +247,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (o.name === 'motion.ydif') return { frames: v.values.length };
     if (o.name === 'sound.windows') return { windows: v.windows.length };
     if (o.name === 'vision.frames') return { frames: v.frames.length };
+    if (o.name === 'music.beats') return { beats: v.beats.length, downbeats: v.downbeats.length, meter: v.meter };
     return v;
   }
   const claimView = (c) => (c && c.class !== 'N' && allowed(c.class, c.project) && visible(c.about) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
@@ -621,7 +623,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
       const project = store.assetPaths(a.id)[0]?.project;
       const hold = heldOf(a.id);
-      const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold)).filter(Boolean);
+      const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
@@ -639,7 +641,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const lo = seconds(s.about.in).toNumber();
       const hi = seconds(s.about.out).toNumber();
       const hold = heldOf(a.id);
-      const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold)).filter(Boolean);
+      const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const within = (t) => t >= lo && t < hi;
       const loud = obs.find((o) => o.name === 'loudness.momentary')?.value;
       const lv = loud ? loud.values.filter((v, k) => within(loud.t0 + k * loud.step - 0.2) && v > -120) : [];
@@ -649,6 +651,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const frames = obs.find((o) => o.name === 'vision.frames')?.value?.frames?.filter((f) => within(f.t)) ?? [];
       const sound = obs.find((o) => o.name === 'sound.windows')?.value?.windows?.filter((w) => within(w.t + w.d / 2)) ?? [];
       const overlap = (o) => o.about?.in_s < hi && o.about?.out_s > lo;
+      const beats = obs.find((o) => o.name === 'music.beats')?.value;
+      const spans = (name) => obs.filter((o) => o.name === name && overlap(o)).map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, ...o.value }));
       return {
         uri: s.subject, asset: a.id, in: s.about.in, out: s.about.out, in_s: round6(lo), out_s: round6(hi),
         loudness: lv.length ? { max: Math.max(...lv), mean: round6(10 * Math.log10(lv.reduce((x, v) => x + 10 ** (v / 10), 0) / lv.length)), unit: 'LUFS momentary' } : null,
@@ -656,6 +660,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         sound: sound.length ? { speech: round6(sound.filter((w) => w.speech >= 0.5).length / sound.length), labels: [...new Set(sound.flatMap((w) => w.top.map((t) => t[0])))].slice(0, 8) } : null,
         vision: frames.length ? { people_max: Math.max(...frames.map((f) => f.people ?? 0)), labels: [...new Set(frames.flatMap((f) => (f.labels ?? []).map((l) => l[0])))].slice(0, 8) } : null,
         moments: obs.filter((o) => o.name === 'segment.moment' && overlap(o)).map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why })),
+        music: beats ? { beats: beats.beats.filter(within), downbeats: beats.downbeats.filter(within), sections: spans('music.section'), marks: spans('music.mark') } : null,
         speech: obs.filter((o) => o.name === 'speech.text' && overlap(o)).map((o) => observationView(o, { full: true })).filter(Boolean)
           .map((v) => (v.withheld ? { id: v.id, about: v.about, withheld: v.withheld } : { id: v.id, about: v.about, text: v.value.text })),
         claims: store.listClaims({ project, asset: a.id, overlap: [lo, hi] }).map(claimView).filter(Boolean),

@@ -307,6 +307,7 @@ export async function startDaemon(opts = {}) {
         ingest.remake('proxy', p.project, asset);
         // Frame prints are made again without what is held, or removed.
         if (['video', 'image'].includes(store.getAsset(asset)?.type)) ingest.remake('prints', p.project, asset);
+        if (store.jobFor('music', asset, p.project)) ingest.remake('music', p.project, asset);
       }
     }
     for (const r of store.db.prepare('SELECT post, n FROM media WHERE json_extract(data, \'$.asset\') = ?').all(asset)) {

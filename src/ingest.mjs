@@ -2,8 +2,6 @@
 // while the Mac is busy or short of memory: probe every media file (scan), make a proxy and poster
 // (proxy), measure loudness and motion (ffmpeg), hear sound events (SoundAnalysis), transcribe
 // speech only where speech was heard (SpeechTranscriber), look at one frame a second (Vision), print
-// frames for frame lookup (prints), cut each asset into moments where its content changes
-// (segment), and hash the whole file (hash).
 // One job at a time per resource: the video encoder, video decoding, and the CPU. Every proxy is
 // made before any analysis starts, so the board plays everything early. Each extractor run is
 // registered; what it measured goes in as observations of that run.
@@ -12,9 +10,10 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, inputOf, holdTag, checkInput } from './media.mjs';
-import { underHold, overlaps, spansOutside } from './holds.mjs';
+import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, inputOf, holdTag, checkInput, padOf } from './media.mjs';
+import { underHold, overlaps, spansOutside, heardRange, heardHeld } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
+import { MUSIC_RATE, MUSIC_MAX_S } from './extract.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
 import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf, withReadCheck } from './media.mjs';
@@ -27,6 +26,8 @@ const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read f
 const SPEECH_GATE = 0.5; // SoundAnalysis speech confidence from which a window counts as speech
 const SPEECH_PAD = 0.3;
 const SEGMENT = { min: 1, loudness_jump: 8, moving: 2.0, still: 0.5 };
+const SONG_GATE = 0.5;
+const MUSIC_GATE = 0.25;
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
 export const HANDLED = [
   { re: /no decoder found for: none|Decoding requested, but no decoder found/, why: 'a sound stream with no codec is no longer mapped' },
@@ -123,7 +124,7 @@ export function createIngest({
 
   const actor = async (name, tool) => {
     const v = await extractor.info();
-    const isApple = ['sound', 'speech', 'vision', 'prints'].includes(name);
+    const isApple = ['sound', 'speech', 'vision', 'prints', 'music'].includes(name);
     return extractorActor(name, tool, isApple ? `${v.extract}; macOS ${v.os}` : name === 'segment' ? VERSION : `ffmpeg ${v.ffmpeg}`);
   };
   const progress = (job) => {
@@ -181,6 +182,7 @@ export function createIngest({
       ids.push(sound.id);
       ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
     }
+    if (asset.type === 'audio') store.enqueueJob({ project, ref, kind: 'music', after: [sound.id] });
     if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
     if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxy.id] }).id);
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
@@ -403,6 +405,52 @@ export function createIngest({
     return { note: `${frames.length} frames, ${out.ms_per_frame ?? '?'} ms a frame` };
   }
 
+  async function music(job) {
+    const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
+    const [sound] = store.listObservations({ project: job.project, asset: asset.id, name: 'sound.windows', full: true });
+    const { windows } = clip('sound.windows', sound?.value ?? { windows: [] }, hold);
+    const heard = heardShares(windows);
+    const pct = (x) => `${Math.round(x * 100)} percent`;
+    const why = (asset.duration ?? 0) > MUSIC_MAX_S ? `longer than ${MUSIC_MAX_S / 60} minutes: not analysed as a song`
+      : heard.speech >= SONG_GATE && heard.music < SONG_GATE ? `SoundAnalysis heard speech in ${pct(heard.speech)} of the windows and music in ${pct(heard.music)}: not analysed as a song`
+        : windows.length && heard.music < MUSIC_GATE ? `SoundAnalysis heard music in ${pct(heard.music)} of the windows: not analysed as a song` : null;
+    const file = sourceOf(job.project, asset.id);
+    const stream = why ? null : await streamFor(asset, file);
+    if (!why && stream === null) return NO_SOUND;
+    const out = why ? { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null }
+      : await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad: padOf({ ...asset, path: file }, file), onProgress: progress(job) });
+    const held = Array.isArray(hold) ? hold : [];
+    const silent = Array.isArray(hold) ? out.muted ?? hold : null;
+    const env = await actor('music', 'cut0 music (Accelerate): spectral flux, Ellis 2007 beats, Foote 2000 novelty');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { rate: MUSIC_RATE, hop_s: out.hop_s, beat_window_s: 0.07, heard_music: round6(heard.music), heard_speech: round6(heard.speech), gate: SONG_GATE, music_gate: MUSIC_GATE, muted: silent ?? [], held } });
+    const items = [];
+    const range = (t, tEnd, item) => {
+      const [a, b] = heardRange(item.name, t, tEnd);
+      if (silent && silent.some(([s, e]) => a <= e && b >= s)) return;
+      try {
+        const r = toRange(asset, t, Math.min(tEnd, asset.duration ?? tEnd));
+        items.push({ ...item, about: { asset: asset.id, in: r.in.toString(), out: r.out.toString() } });
+      } catch { /* a range past the end of the file is not kept */ }
+    };
+    if (!hold) {
+      const t = out.tempo;
+      items.push({
+        name: 'music.tempo', text: t ? `music tempo ${Math.round(t.bpm)} bpm` : '',
+        value: { bpm: t?.bpm ?? null, confidence: t?.confidence ?? null, curve: t?.curve ?? [], meter: out.meter, no_beat: out.no_beat, silent: out.silent },
+      });
+    }
+    items.push({ name: 'music.beats', value: clip('music.beats', { beats: out.beats, downbeats: out.downbeats, meter: out.meter, unit: 's' }, silent) });
+    for (const [i, x] of out.sections.entries()) range(x.t, x.t_end, { name: 'music.section', value: { n: i + 1, confidence: x.confidence, level_db: x.level_db }, text: 'music section' });
+    const TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift' };
+    for (const { t, t_end: tEnd, ...m } of out.marks) range(t, tEnd, { name: 'music.mark', value: m, text: TEXT[m.kind] });
+    store.observe(run, items);
+    if (why) return { status: 'skipped', note: why };
+    const marks = out.marks.length ? `; ${out.marks.map((m) => m.kind).join(', ')}` : '';
+    return { note: out.tempo ? `${Math.round(out.tempo.bpm)} BPM, ${out.beats.length} beats, ${out.sections.length} sections${marks}` : `no beat: ${out.no_beat}` };
+  }
+
   async function segment(job) {
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
@@ -518,7 +566,7 @@ export function createIngest({
   }
 
   const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   // read what they say about themselves (again).
@@ -541,6 +589,33 @@ export function createIngest({
     }
     return rows.length;
   }
+
+  // Songs ingested before music analysis existed: measure them too, once.
+  function backfillMusic() {
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type = 'audio'
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'music' AND j.ref = p.asset AND j.project = p.project)`).all();
+    for (const r of rows) {
+      const sound = store.jobFor('sound', r.asset, r.project);
+      store.enqueueJob({ project: r.project, ref: r.asset, kind: 'music', after: sound ? [sound.id] : [] });
+    }
+    return rows.length;
+  }
+
+  function remeasureHeard() {
+    let n = 0;
+    for (const r of store.db.prepare("SELECT DISTINCT project, ref FROM jobs WHERE kind = 'music'").all()) {
+      const hold = store.heldOf(r.ref);
+      const [beats] = store.listObservations({ project: r.project, asset: r.ref, name: 'music.beats' });
+      if (hold === true || !beats) continue;
+      const { muted = [], held = muted } = store.getRun(beats.run)?.params ?? {};
+      if (!heardHeld(hold, muted) && !heardHeld(held, hold)) continue;
+      store.enqueueJob({ project: r.project, ref: r.ref, kind: 'music' });
+      n++;
+    }
+    return n;
+  }
+  const changedWhileMeasured = new Set();
 
   // ---------- the worker: one loop per resource ----------
 
@@ -589,6 +664,7 @@ export function createIngest({
         store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000), qos } });
       }
       running.delete(job.id);
+      if (job.kind === 'music' && changedWhileMeasured.delete(`${job.project}\u0000${job.ref}`)) store.enqueueJob({ project: job.project, ref: job.ref, kind: 'music' });
       // A finished job can free jobs on the other loops.
       wakeAll();
       settle();
@@ -610,6 +686,10 @@ export function createIngest({
       if (m) log(`queued the file details of ${m} files ingested before`);
       const fp = backfillPrints();
       if (fp) log(`queued the frame prints of ${fp} files ingested before`);
+      const mu = backfillMusic();
+      if (mu) log(`queued the music analysis of ${mu} songs ingested before`);
+      const mh = remeasureHeard();
+      if (mh) log(`queued the music analysis of ${mh} songs measured with other ranges silent than are held now`);
       if (!loops) for (const r of resources) loop(r);
     },
     kick() { wakeAll(); },
@@ -681,7 +761,8 @@ export function createIngest({
       return out;
     },
     remake(kind, project, ref, data = {}) {
-      store.enqueueJob({ project, ref, kind, data });
+      const job = store.enqueueJob({ project, ref, kind, data });
+      if (kind === 'music' && job.status === 'running') changedWhileMeasured.add(`${project}\u0000${ref}`);
       wakeAll();
     },
     // Measure an asset again, after the owner released or changed a hold on it.
@@ -689,6 +770,7 @@ export function createIngest({
       const asset = store.getAsset(id);
       if (!asset) return;
       queueAsset(project, asset, null);
+      if (store.jobFor('music', id, project)?.status === 'running') changedWhileMeasured.add(`${project}\u0000${id}`);
       wakeAll();
     },
     servedRoots,
@@ -700,6 +782,16 @@ export function probeOf(info) {
   const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'transfer', 'color',
     'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
   return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
+}
+
+// What SoundAnalysis heard over a file's windows: the share with music among the classes heard, and
+// the share with speech at or over the gate.
+export function heardShares(windows) {
+  const n = windows.length || 1;
+  return {
+    music: windows.filter((w) => (w.top ?? []).some(([label]) => label === 'music')).length / n,
+    speech: windows.filter((w) => (w.speech ?? 0) >= SPEECH_GATE).length / n,
+  };
 }
 
 // Spans of speech from SoundAnalysis windows: windows at or over the gate, joined when under a second apart.

@@ -1,13 +1,41 @@
 // What a hold covers. A hold is true (the whole file) or a list of [t, t_end] ranges in seconds.
 // It covers the media and everything derived from it: an observation, moment, transcript line,
 // claim or owner words about a held range is never given out, and a series measured over the
-// whole file (loudness, motion, sound windows, Vision frames) loses its samples inside held ranges.
+// whole file (loudness, motion, sound windows, Vision frames, beats) loses its samples inside held ranges
+// and what it says of the whole file (a song's meter).
 // A summary of the whole file is given out only while no part of the file is held.
+
+import { mergeHolds } from './records.mjs';
 
 export const overlaps = (a, b, ranges) => ranges.some(([s, e]) => a < e && b > s);
 const within = (t, ranges) => ranges.some(([s, e]) => t >= s && t < e);
+const upTo = (t, ranges) => ranges.some(([s, e]) => t >= s && t <= e);
 // Momentary loudness is measured over the 400 ms before each sample.
 const LOUDNESS_WINDOW = 0.4;
+// A song's stop, lift or drop is told from the 4 s on either side of it (4.5 s with the blocks and
+// windows it is measured in), a section's bounds from the 6 s on either side of them: a hold on
+// those seconds covers the mark or the section too. The music analysis never hears a held range (it
+// is silent in what the analysis reads, with the sound a decode can carry out of it), so nothing it
+// reports depends on one: a music run keeps the ranges it had silent (`muted` in its params) and the
+// ranges held when it was made (`held`), and none of a run is given out under
+// a hold on any other range, until the song is measured again with it silent: once more after a job
+// that ran while the hold changed or was released, and at start for a run that heard part of what is
+// held or had silent what is no longer held.
+const HEARD_AROUND = { 'music.mark': 4.5, 'music.section': 6 };
+export const heardRange = (name, a, b) => [a - (HEARD_AROUND[name] ?? 0), b + (HEARD_AROUND[name] ?? 0)];
+export function heardHeld(hold, muted) {
+  if (!Array.isArray(hold)) return false;
+  const silent = mergeHolds(null, muted ?? []) ?? [];
+  return hold.some(([s, e]) => !silent.some(([a, b]) => a <= s && b >= e));
+}
+// The ranges each music run had silent, read once per run.
+export function mutedBy(store) {
+  const seen = new Map();
+  return (run) => {
+    if (!seen.has(run)) seen.set(run, store.getRun(run)?.params?.muted ?? []);
+    return seen.get(run);
+  };
+}
 
 const SERIES = {
   'loudness.momentary': (v, r) => ({ ...v, values: v.values.map((x, k) => (overlaps(v.t0 + k * v.step - LOUDNESS_WINDOW, v.t0 + k * v.step, r) ? null : x)) }),
@@ -19,6 +47,8 @@ const SERIES = {
   'motion.held': (v, r) => { const frames = (v.frames ?? []).filter((f) => !within(f.t, r)); return { ...v, count: frames.length, frames }; },
   'vision.frames': (v, r) => ({ ...v, frames: (v.frames ?? []).filter((f) => !within(f.t, r)) }),
   'sound.windows': (v, r) => ({ ...v, windows: (v.windows ?? []).filter((w) => !overlaps(w.t, w.t + w.d, r)) }),
+  // A beat at a range's very end is the sound coming back, which the silence made: none is kept.
+  'music.beats': (v, r) => ({ ...v, beats: (v.beats ?? []).filter((t) => !upTo(t, r)), downbeats: (v.downbeats ?? []).filter((t) => !upTo(t, r)), meter: null }),
   'sound.speech': (v, r) => {
     const spans = (v.spans ?? []).filter(([s, e]) => !overlaps(s, e, r));
     return { ...v, spans, seconds: Math.round(spans.reduce((a, [s, e]) => a + e - s, 0) * 1e6) / 1e6 };
@@ -27,11 +57,13 @@ const SERIES = {
 export const isSeries = (name) => Object.hasOwn(SERIES, name);
 
 // An observation as it may be given out under a hold, or null when the hold covers it.
-// `o` has name, about ({ in_s, out_s } for a range) and value.
-export function underHold(o, hold) {
+// `o` has name, about ({ in_s, out_s } for a range) and value; `mutedOf` (from mutedBy) gives the
+// ranges a music run had silent, for an observation read back with its run.
+export function underHold(o, hold, mutedOf = null) {
   if (!hold) return o;
   if (hold === true) return null;
-  if (o.about && o.about.in_s !== null && o.about.in_s !== undefined) return overlaps(o.about.in_s, o.about.out_s, hold) ? null : o;
+  if (mutedOf && o.name.startsWith('music.') && heardHeld(hold, mutedOf(o.run))) return null;
+  if (o.about && o.about.in_s !== null && o.about.in_s !== undefined) return overlaps(...heardRange(o.name, o.about.in_s, o.about.out_s), hold) ? null : o;
   if (!isSeries(o.name)) return null;
   return o.value === undefined ? o : { ...o, value: SERIES[o.name](o.value, hold) };
 }

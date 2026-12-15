@@ -1,21 +1,25 @@
 // The owner's search over what is in the media: speech lines, sound events, Vision labels, moments,
-// the owner's words, claims and notes, each kept with the asset and the time range it is about.
+// a song's sections and marks, the owner's words, claims and notes, each kept with the asset and the
+// time range it is about.
 //
 // The index is a view of the log like the others: rows are written as events are applied and made
 // again when the views are rebuilt. A sound event or a Vision label is one row per run of windows
 // or frames that carry it, so a bark two seconds long in a long clip is found at its own time.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { terms } from './graph.mjs';
-import { overlaps } from './holds.mjs';
+import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 
 export const MOMENT_SEARCH = `CREATE VIRTUAL TABLE IF NOT EXISTS moment_search USING fts5(text, kind UNINDEXED, ref UNINDEXED,
   project UNINDEXED, asset UNINDEXED, in_s UNINDEXED, out_s UNINDEXED, post UNINDEXED, n UNINDEXED,
   tokenize = 'porter unicode61 remove_diacritics 2');`;
 
-export const KINDS = ['speech', 'sound', 'vision', 'moment', 'owner_words', 'claim', 'note'];
+export const KINDS = ['speech', 'sound', 'vision', 'moment', 'music', 'owner_words', 'claim', 'note'];
+// Names that are the newest only with the newest run of another: a song's sections and marks go
+// with its beats, which every music run records, so a run that finds none retires the old ones.
+export const LATEST_WITH = { 'music.section': 'music.beats', 'music.mark': 'music.beats' };
 // Kinds by how much a match says, for ranking after the number of words matched: the owner's own
 // words first, sound classifier labels (the noisiest) last.
-export const TIER = { owner_words: 0, note: 0, speech: 1, moment: 2, claim: 2, vision: 3, sound: 4 };
+export const TIER = { owner_words: 0, note: 0, speech: 1, moment: 2, music: 2, claim: 2, vision: 3, sound: 4 };
 // A sound event is indexed from this SoundAnalysis confidence up: the confidence from which cut0
 // counts a window as speech (ingest's SPEECH_GATE). The extractor reports classes from 0.3, and
 // between the two the classifier often names a similar sound instead.
@@ -58,6 +62,7 @@ export function momentRows(kind, p, about) {
   if (kind === 'observation') {
     if (p.name === 'speech.text') return [{ kind: 'speech', text: p.text, ...at }];
     if (p.name === 'segment.moment') return [{ kind: 'moment', text: p.text, ...at }];
+    if (p.name === 'music.section' || p.name === 'music.mark') return [{ kind: 'music', text: p.text, ...at }];
     if (p.name === 'sound.windows') {
       const sure = (w) => (w.top ?? []).filter((x) => Number(x[1]) >= SOUND_MIN).map((x) => x[0]);
       return runsOf(p.value?.windows ?? [], sure, 0.5).map(([l, a, b]) => ({ kind: 'sound', text: label(l), in_s: a, out_s: b }));
@@ -122,6 +127,7 @@ const SCAN = 20000;
 export function createMomentSearch({ store, card = (a) => a }) {
   const db = store.db;
   const obsRow = db.prepare('SELECT run, name, asset FROM observations WHERE id = ?');
+  const muted = mutedBy(store);
   const latestRun = db.prepare('SELECT max(CAST(substr(run, 2) AS INTEGER)) AS n FROM observations WHERE project = ? AND asset IS ? AND name = ?');
   const claimRow = db.prepare('SELECT status, superseded_by FROM claims WHERE id = ?');
   const mediaRow = db.prepare('SELECT data FROM media WHERE post = ? AND n = ?');
@@ -151,7 +157,7 @@ export function createMomentSearch({ store, card = (a) => a }) {
       const o = obsRow.get(ref);
       if (!o) return false;
       const k = `${o.asset}\u0000${o.name}`;
-      if (!latest.has(k)) latest.set(k, latestRun.get(project, o.asset, o.name)?.n ?? null);
+      if (!latest.has(k)) latest.set(k, latestRun.get(project, o.asset, LATEST_WITH[o.name] ?? o.name)?.n ?? null);
       return Number(o.run.slice(1)) === latest.get(k);
     };
     const holds = new Map();
@@ -190,12 +196,14 @@ export function createMomentSearch({ store, card = (a) => a }) {
         const c = claimRow.get(r.ref);
         if (!c || c.superseded_by) continue;
         status = c.status;
-      } else if (['speech', 'sound', 'vision', 'moment'].includes(r.kind) && !isLatest(r.ref)) continue;
+      } else if (['speech', 'sound', 'vision', 'moment', 'music'].includes(r.kind) && !isLatest(r.ref)) continue;
       let at = r.in_s === null ? null : { in_s: r.in_s, out_s: r.out_s ?? r.in_s };
       if (asset.type === 'image') at = null;
       else if (at && Number.isFinite(asset.duration)) at = { in_s: Math.min(at.in_s, asset.duration), out_s: Math.min(at.out_s, asset.duration) };
       const hold = holdOf(id);
-      if (hold === true || (Array.isArray(hold) && at && overlaps(at.in_s, Math.max(at.out_s, at.in_s + 0.001), hold))) { held++; continue; }
+      const song = r.kind === 'music' ? obsRow.get(r.ref) : null;
+      if (hold === true || (song && heardHeld(hold, muted(song.run)))
+        || (Array.isArray(hold) && at && overlaps(...heardRange(song?.name ?? null, at.in_s, Math.max(at.out_s, at.in_s + 0.001)), hold))) { held++; continue; }
       const { text, marks } = marksOf(r.marked);
       const matched = new Set(marks.map(([s, e]) => text.slice(s, e).toLowerCase())).size;
       const m = { kind: r.kind, ref: r.ref, at, text, marks, matched, score: Math.round(-r.score * 1000) / 1000, ...(status ? { status } : {}), ...(r.kind === 'note' ? { post: r.post } : {}) };

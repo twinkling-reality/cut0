@@ -636,7 +636,7 @@ function videoArgs(src, out, m, { hardware }) {
 const LOSSY_PAD_S = 0.25;
 const PAD_SAMPLES = 12000;
 const LOSSLESS = /^(pcm_|flac$|alac$)/;
-const padOf = (m, base) => (base === m.path && LOSSLESS.test(m.audio ?? '') ? 0 : Math.max(LOSSY_PAD_S, PAD_SAMPLES / (m.sound?.rate > 0 ? m.sound.rate : 8000)));
+export const padOf = (m, base) => (base === m.path && LOSSLESS.test(m.audio ?? '') ? 0 : Math.max(LOSSY_PAD_S, PAD_SAMPLES / (m.sound?.rate > 0 ? m.sound.rate : 8000)));
 
 // Black and silence the held ranges of a playable file. The source is never served for held media.
 async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture = '0:v:0?') {

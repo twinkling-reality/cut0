@@ -24,7 +24,7 @@ import { b64u } from './owner/util.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES, applyGraph, graphStore } from './graph.mjs';
 import { CALLS, eventList, createActivity } from './activity.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
-import { MOMENT_SEARCH, momentRows, cleanText } from './moment-search.mjs';
+import { MOMENT_SEARCH, momentRows, cleanText, LATEST_WITH } from './moment-search.mjs';
 import { CHECK_VIEWS, CHECK_TABLES, applyCheck, checkDraft } from './learning.mjs';
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, levelStore } from './levels.mjs';
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './roles.mjs';
@@ -970,6 +970,8 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       if (latest) {
         where.push(`CAST(substr(o.run, 2) AS INTEGER) = (SELECT max(CAST(substr(o2.run, 2) AS INTEGER)) FROM observations o2
           WHERE o2.project = o.project AND o2.asset IS o.asset AND o2.name = o.name)`);
+        for (const [name, of] of Object.entries(LATEST_WITH)) where.push(`(o.name <> '${name}' OR CAST(substr(o.run, 2) AS INTEGER) = (SELECT max(CAST(substr(o3.run, 2) AS INTEGER))
+          FROM observations o3 WHERE o3.project = o.project AND o3.asset IS o.asset AND o3.name = '${of}'))`);
       }
       const rows = db.prepare(`SELECT o.* FROM observations o ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY o.asset, o.in_s, o.event LIMIT ?`)
         .all(...args, limit);
