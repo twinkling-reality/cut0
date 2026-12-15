@@ -62,9 +62,11 @@ five minutes. See [Owner actions and settings](owner-actions.md) for the ops.
 (`text/event-stream`, `Cache-Control: no-store`, `X-Accel-Buffering: no`). Like the owner routes it
 needs the board page and the session: 401 without the session, 403 from anywhere else or with
 another `Origin` (a same-origin `GET` carries none), 405 for another method (`OPTIONS` gets 204, as
-on every route), 429 past four open streams, 503 while cut0 is stopping. `EventSource` cannot send
-the session header, so the page reads the stream with `fetch()`, and reconnects itself when it
-drops, sending the id of the last message it read as `Last-Event-ID`. Browsers keep six
+on every route), 503 while cut0 is stopping. A stream opens whenever fewer than four are open;
+past four, the oldest gets `close` and ends and the one asking is served, at most 12 times a minute:
+past that, 429, and the stream refused ends none. `EventSource` cannot send the session header, so the page reads
+the stream with `fetch()`, and reconnects itself when it drops, sending the id of the last message
+it read as `Last-Event-ID`. Browsers keep six
 connections to one host, so a board shares one stream across its tabs. See
 [Live activity](../explanation/live-activity.md).
 

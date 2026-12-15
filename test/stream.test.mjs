@@ -424,17 +424,42 @@ test('heartbeats are comments, and shutdown sends close and ends each response',
   } finally { close(); }
 });
 
-test('past the most open streams, one more is refused until one closes', async () => {
+test('past the most open streams, the oldest gets close and ends, and the new one is served', async () => {
   const { s, close } = hub({ maxClients: 2 });
   try {
-    const a = sink();
+    const [a, b, c] = [sink(), sink(), sink()];
     s.attach(a);
-    s.attach(sink());
-    assert.throws(() => s.attach(sink()), (e) => e.name === 'Refusal' && e.status === 429 && /close one/.test(e.problems[0].fix));
-    a.destroy();
-    await settle();
-    s.attach(sink());
+    s.attach(b);
+    s.attach(c);
     assert.equal(s.clients().length, 2);
+    const bye = a.messages().at(-1);
+    assert.deepEqual([bye.event, bye.id, a.writableEnded], ['close', undefined, true]);
+    assert.match(bye.json.line, /a newer stream took this one's place/);
+    assert.deepEqual([b.writableEnded, c.writableEnded, c.messages()[0].event], [false, false, 'hello']);
+  } finally { close(); }
+});
+
+test('a stream opens whenever fewer than the most are open; past them, at most so many a minute end another, and one more is refused', async () => {
+  let t = 0;
+  const { s, close } = hub({ maxClients: 2, opensPerMinute: 3, now: () => t });
+  try {
+    // A board reloaded again and again: each stream ends before the next opens, and each opens.
+    for (let i = 0; i < 20; i++) {
+      const x = sink();
+      s.attach(x);
+      assert.equal(x.messages()[0].event, 'hello', `reload ${i + 1}`);
+      t += 1000;
+      x.destroy();
+      await new Promise((r) => x.on('close', r));
+    }
+    const opened = [sink(), sink(), sink(), sink(), sink()].map((x) => { s.attach(x); t += 1000; return x; });
+    assert.deepEqual(opened.map((x) => x.writableEnded), [true, true, true, false, false], 'the third, fourth and fifth each ended the oldest');
+    assert.throws(() => s.attach(sink()), (e) => e.status === 429 && /3 streams opened in the last minute in place of another: open it again in 57 s/.test(e.problems[0].fix));
+    assert.deepEqual(opened.map((x) => x.writableEnded), [true, true, true, false, false], 'a stream refused ends none');
+    t += 60000;
+    const later = sink();
+    s.attach(later);
+    assert.deepEqual([later.messages()[0].event, opened[3].writableEnded], ['hello', true]);
   } finally { close(); }
 });
 
@@ -472,7 +497,7 @@ before(async () => {
   scripts = path.join(dir, 'scripts');
   fs.mkdirSync(scripts, { mode: 0o700 });
   d = await startTestDaemon('stream', {
-    dataDir: path.join(dir, 'data'), stream: { heartbeatMs: 200, stateMs: 100, backlogMax: 20 },
+    dataDir: path.join(dir, 'data'), stream: { heartbeatMs: 200, stateMs: 100, backlogMax: 20, opensPerMinute: 1000 },
     agent: { command: [process.execPath, STUB, scripts], limits: { ask: 20, plan: 20, agent: 20 } },
   });
   d.store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
@@ -614,14 +639,22 @@ test('the output filter runs on the stream: a row and a call in flight that name
   } finally { d.store.activity.dropRunning(flying); shut(s); }
 });
 
-test('at most four streams are open at once: one more is refused, with how to share one', async () => {
+test('at most four streams are open at once: a fifth ends the oldest, which can come back with its last id', async () => {
   await waitFor(() => d.stream.clients().length === 0);
   const streams = [];
   try {
     for (let i = 0; i < 5; i++) streams.push(await open());
-    assert.deepEqual(streams.map((x) => x.status), [200, 200, 200, 200, 429]);
-    await waitFor(() => streams[4].ended);
-    assert.match(JSON.parse(streams[4].raw).problems[0].fix, /share one stream across the board's tabs/);
+    assert.deepEqual(streams.map((x) => x.status), [200, 200, 200, 200, 200]);
+    await waitFor(() => streams[0].ended);
+    assert.equal(streams[0].messages().at(-1).event, 'close');
+    assert.deepEqual(streams.slice(1).map((x) => x.ended), [false, false, false, false]);
+    assert.equal(d.stream.clients().length, 4);
+    const last = streams[0].messages().filter((m) => m.id).at(-1).id;
+    const back = await open({ ...board(d), 'last-event-id': last });
+    streams.push(back);
+    await waitFor(() => back.messages().length > 0);
+    assert.equal(back.messages()[0].json.resumed, true);
+    await waitFor(() => streams[1].ended);
   } finally {
     streams.forEach(shut);
     await waitFor(() => d.stream.clients().length === 0);

@@ -30,7 +30,9 @@
 import { Refusal } from './refusal.mjs';
 import { boardCall } from './reasons.mjs';
 
-const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4 });
+// opensPerMinute: the streams the owner's session opens in a minute in place of another (with
+// maxClients open); past them one more is refused.
+const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
 const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision'];
 const STATES = ['running', 'agents', 'waiting', 'jobs'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
@@ -265,9 +267,25 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
     if (!c.more) pump(c);
   }
 
+  // A stream opens whenever fewer than the most are open. Past them, the oldest gets close and
+  // ends, so the newest is served and the one ended can come back with its last id; at most
+  // opensPerMinute opens a minute end another: one more is refused (429), and ends none.
+  const opens = [];
   function admit() {
     if (stopped) throw new Refusal({ field: 'stream', fix: 'cut0 is stopping: open the stream again once it has started.' }, 503);
-    if (clients.size >= o.maxClients) throw new Refusal({ field: 'stream', fix: `${clients.size} streams are open, the most cut0 keeps: share one stream across the board's tabs, or close one and open this one again.` }, 429);
+    if (clients.size >= o.maxClients) {
+      const t = o.now();
+      while (opens.length && t - opens[0] >= 60000) opens.shift();
+      if (opens.length >= o.opensPerMinute) {
+        throw new Refusal({ field: 'stream', fix: `${opens.length} streams opened in the last minute in place of another: open it again in ${Math.ceil((opens[0] + 60000 - t) / 1000)} s, and share one stream across the board's tabs.` }, 429);
+      }
+      opens.push(t);
+    }
+    const bye = frame({ event: 'close', data: JSON.stringify({ line: `a newer stream took this one's place (cut0 keeps ${o.maxClients} open): share one stream across the board's tabs, or open it again with the last id read.` }) });
+    for (const c of [...clients].slice(0, Math.max(0, clients.size - o.maxClients + 1))) {
+      safely(c, () => c.out.end(bye));
+      drop(c);
+    }
   }
   // hello, a resync when the client's id cannot be resumed, the state, then what it missed.
   function open(c, after) {
@@ -289,8 +307,8 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
     pump(c);
   }
   // One client on a writable (the owner's response).
-  function attach(out, { after = null } = {}) {
-    admit();
+  function attach(out, { after = null, admitted = false } = {}) {
+    if (!admitted) admit();
     const c = { out, event: 0, call: 0, blocked: false, more: false, closed: false, sent: {}, pause: null };
     clients.add(c);
     out.on('drain', () => safely(c, () => drained(c)));
@@ -315,7 +333,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], log 
       res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
       res.flushHeaders();
       // The headers are sent: an error from here ends this response, never the daemon's error reply.
-      try { attach(res, { after }); } catch (e) { log(`stream: ${e.message}`); res.destroy(); }
+      try { attach(res, { after, admitted: true }); } catch (e) { log(`stream: ${e.message}`); res.destroy(); }
     },
     // Each open stream: its cursor, whether it is paused, and what its connection holds.
     clients: () => [...clients].map((c) => ({ event: c.event, call: c.call, blocked: c.blocked, buffered: c.out.writableLength, hwm: c.out.writableHighWaterMark })),

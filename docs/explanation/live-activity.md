@@ -53,7 +53,11 @@ before a restore from a backup that is ahead of the restored log; once the log h
 again, it cannot be told apart, and the stream goes on from it.
 
 An error while serving one client disconnects that client alone. cut0 keeps at most four streams
-open; browsers keep six connections to one host, so a board shares one stream across its tabs.
+open, and a stream opens whenever fewer are open, so a board reloaded again and again is always
+served. A fifth ends the oldest, which gets `close` first and can come back with its last id; at
+most 12 streams a minute open in place of another, and one more is refused with 429 and ends no
+other. Browsers keep six connections to one host, so a board
+shares one stream across its tabs.
 
 ## Proxies and heartbeats
 
