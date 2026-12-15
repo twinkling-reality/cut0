@@ -45,6 +45,18 @@ test('secrets are taken out of text, whatever their shape', () => {
   assert.equal(plain, `git show ${'a1b2c3d4'.repeat(5)} max_tokens=4096 TOKEN=$TOKEN Basic authentication`);
 });
 
+test('a Fireworks key is taken out of text, in its header and bare', () => {
+  const key = ['fw', 'TESTONLY0a1B2c3D4e5F6g7'].join('_');
+  const out = redactText([
+    `ANTHROPIC_CUSTOM_HEADERS=X-Fireworks-Api-Key: ${key}`,
+    `request failed with header x-fireworks-api-key:${key}`,
+    `the key ${key} was refused`,
+  ].join('\n'));
+  assert.ok(!out.includes(key) && !out.includes('TESTONLY0a1B2c3D4e5F6g7'), out);
+  assert.match(out, /X-Fireworks-Api-Key: \[secret\]/);
+  assert.match(out, /the key \[secret\] was refused/);
+});
+
 test('paths and media file names are taken out of text; plain words with slashes stay', () => {
   const abs = path.join(home, 'Projects', 'film', 'notes.md');
   const cases = [

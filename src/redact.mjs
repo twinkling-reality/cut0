@@ -31,6 +31,7 @@ const SECRET_SHAPES = [
   /\b[rsp]k_(?:live|test)_[A-Za-z0-9]{10,}/g,
   /\bnpm_[A-Za-z0-9]{30,}/g,
   /\bcut0_[A-Za-z0-9_-]{16,}/g,
+  /\bfw_[A-Za-z0-9]{20,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
 // A run of 40 or more letters, digits and token marks with upper case, lower case and digits in
