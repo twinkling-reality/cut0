@@ -101,7 +101,9 @@ Each step has a plain line made by a fixed template from the tool and its argume
 (`src/activity-lines.mjs`), never by a model. The same templates serve door calls, Claude Code
 sessions and Ask and Agent runs, so one call reads the same wherever it came from. A line is written
 for the owner: it counts nothing, names no project and no id, and calls what cut0 keeps by the
-owner's words (Proposed a finding, Read a version, Read a stretch of a clip).
+owner's words (Proposed a finding, Read a version, Read a stretch of a clip). A line is one line of
+at most 200 characters; text quoted from the arguments has no control, direction or zero-width
+characters, and no cut leaves half of a character.
 
 ## Redaction
 

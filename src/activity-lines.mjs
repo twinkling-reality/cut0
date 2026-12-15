@@ -19,13 +19,24 @@ const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs
 
 // A word from the arguments: a name, kept to letters, digits and a few marks.
 export const word = (v, n = 40) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N} _.:-]/gu, '').trim().slice(0, n) : '');
+// A line cut to `n` characters, never between the two halves of a pair.
+export function cut(s, n) {
+  if (s.length <= n) return s;
+  let end = n - 3;
+  if (/[\uD800-\uDBFF]/.test(s[end - 1])) end -= 1;
+  return `${s.slice(0, end).trimEnd()}...`;
+}
+// Control, direction and zero-width characters, which would reorder or hide what the owner reads.
+const UNSEEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g;
+// One line to show: breaks and tabs as spaces, every other control and unseen character gone.
+const shown = (s) => s.replace(/[\t\n\v\f\r\u0085]+/g, ' ').replace(UNSEEN, '').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim();
 // Text from the arguments, quoted: redacted, on one line, cut short.
 export function quote(v, n = QUOTE_MAX) {
   if (typeof v !== 'string' || !v.trim()) return null;
-  const lines = redactText(v).split('\n').map((l) => l.trim()).filter(Boolean);
-  let s = (lines[0] ?? '').replace(/\s+/g, ' ');
-  if (s.length > n) s = `${s.slice(0, n - 3).trimEnd()}...`;
-  else if (lines.length > 1) s += ' ...';
+  const lines = redactText(v).split('\n').map(shown).filter(Boolean);
+  if (!lines.length) return null;
+  const first = lines[0];
+  const s = first.length > n ? cut(first, n) : lines.length > 1 ? `${first} ...` : first;
   return `"${s.replace(/"/g, "'")}"`;
 }
 // "a .mjs file" from a path (or from a withheld path, which keeps its extension).
@@ -225,19 +236,8 @@ export function lineFor(tool, args = {}, outcome = {}) {
   } catch {
     line = `Used ${word(name) || 'a tool'}`;
   }
-  const out = `${line}${ending(outcome)}`;
-  return out.length > LINE_MAX ? `${out.slice(0, LINE_MAX - 3)}...` : out;
+  return cut(`${line}${ending(outcome)}`, LINE_MAX);
 }
-
-// A line cut to `n` characters, never between the two halves of a pair.
-export function cut(s, n) {
-  if (s.length <= n) return s;
-  let end = n - 3;
-  if (/[\uD800-\uDBFF]/.test(s[end - 1])) end -= 1;
-  return `${s.slice(0, end)}...`;
-}
-// Control, direction and zero-width characters, which would reorder or hide what the owner reads.
-const UNSEEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g;
 
 // The plain line of one kept call (a row as the activity log lists it): the line a connector or a
 // run wrote for its own call, on one line and cut short; for a call through the door, whose reply
@@ -248,7 +248,7 @@ export function callLine(row) {
   const own = row?.result?.line;
   const outcome = { status: row?.status };
   if (!DOOR.has(row?.via)) {
-    return typeof own === 'string' ? cut(own.replace(/[\t\n\v\f\r\u0085]+/g, ' ').replace(UNSEEN, '').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim(), LINE_MAX) : lineFor(row?.tool, row?.args ?? {}, outcome);
+    return typeof own === 'string' ? cut(shown(own), LINE_MAX) : lineFor(row?.tool, row?.args ?? {}, outcome);
   }
   const { server, tool } = splitTool(row?.tool);
   if ((server === null || server === 'cut0') && Object.hasOwn(CUT0, tool)) return lineFor(row.tool, row?.args ?? {}, outcome);

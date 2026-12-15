@@ -201,3 +201,20 @@ test('plain lines: a verb and its object from the tool and arguments', () => {
   assert.equal(lineFor('Bash', null), 'Ran a command');
   assert.ok(!/\u2014/.test(JSON.stringify(cases)));
 });
+
+test('quoted text keeps no control, direction or zero-width characters, and no cut leaves half of a pair', () => {
+  assert.equal(quote('‮SDROW‬\u0007\u001b[2J'), '"SDROW[2J"');
+  assert.equal(lineFor('find', { text: 'slow⁦ walk​﻿\u0000' }), lineFor('find', { text: 'slow walk' }));
+  assert.equal(lineFor('Bash', { command: 'echo\tone' }), 'Ran "echo one"');
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  for (let at = 60; at < 90; at++) {
+    const q = quote(`${'a'.repeat(at)}${'\u{1F3AC}'.repeat(40)}`);
+    assert.ok(!lone.test(q), `quote cut at ${at}`);
+  }
+  for (let at = 150; at < 200; at++) {
+    const line = lineFor('mcp__x__y'.replace('y', 'z'.repeat(at)), {});
+    assert.ok(!lone.test(line) && line.length <= 200);
+    const said = lineFor('relay', { text: `${'a'.repeat(at % 70)}${'\u{1F3AC}'.repeat(60)}` });
+    assert.ok(!lone.test(said), `line cut at ${at}`);
+  }
+});
