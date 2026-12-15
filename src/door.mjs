@@ -15,7 +15,7 @@ import { agentActor, DAEMON } from './store.mjs';
 import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
-import { underHold, recordUnderHold, mutedBy } from './holds.mjs';
+import { underHold, recordUnderHold, mutedBy, heardHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID } from './records.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
@@ -251,6 +251,19 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     return v;
   }
   const claimView = (c) => (c && c.class !== 'N' && allowed(c.class, c.project) && visible(c.about) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
+  const refusedRecord = (rec) => {
+    if (!rec) return 404;
+    if (rec.id.startsWith('r')) {
+      const hold = heldOf(rec.asset);
+      if (!hold) return null;
+      if (hold === true) return 403;
+      const p = rec.params ?? {};
+      return ('heard_music' in p || 'pieces' in p) && heardHeld(hold, p.muted) ? 403 : null;
+    }
+    if (rec.class === 'N') return 404;
+    if (rec.id.startsWith('c')) return !allowed(rec.class, rec.project) ? 404 : visible(rec.about) ? null : 403;
+    return observationView(rec) ? null : 403;
+  };
   const postView = (p) => p && {
     id: p.id, time: p.time, project: p.project, lane: p.lane, kind: p.kind, title: p.title, body: p.body, made: p.made, detail: p.detail,
     where: p.where, status: p.status, supersedes: p.supersedes, superseded_by: p.superseded_by, older: p.older, url: `${origin}/#/p/${p.id}`,
@@ -534,7 +547,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         let note = null;
         if (typeof r === 'string' && /^[co]\d+$/.test(r)) {
           const rec = r.startsWith('c') ? store.getClaim(r) : store.getObservation(r);
-          if (!rec || rec.project !== a.project || rec.class === 'N') throw new Refusal({ field, fix: `${r} is not a record of project ${a.project}.` }, 404);
+          const refused = rec?.project === a.project ? refusedRecord(rec) : 404;
+          if (refused === 403) throw new Refusal({ field, fix: `${r} is about media the owner holds; it is not exported.` }, 403);
+          if (refused) throw new Refusal({ field, fix: `${r} is not a record of project ${a.project}.` }, 404);
           if (!rec.about?.in) throw new Refusal({ field, fix: `${r} is not about a range of an asset.` });
           about = rec.about;
           note = `cut0 ${r}`;
@@ -677,14 +692,16 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     }
     if ((m = /^cut0:\/\/observation\/(o\d+)$/.exec(uri))) {
       const o = store.getObservation(m[1]);
-      const v = observationView(o, { full: true });
-      if (!v && o && o.class !== 'N' && heldOf(o.about?.asset)) throw new Refusal({ field: 'uri', fix: `${m[1]} is about media the owner holds; it is not shared.` }, 403);
-      if (!v) throw new Refusal({ field: 'uri', fix: `no observation ${m[1]}.` }, 404);
-      return { uri, observation: v };
+      const refused = refusedRecord(o);
+      if (refused === 403) throw new Refusal({ field: 'uri', fix: `${m[1]} is about media the owner holds; it is not shared.` }, 403);
+      if (refused) throw new Refusal({ field: 'uri', fix: `no observation ${m[1]}.` }, 404);
+      return { uri, observation: observationView(o, { full: true }) };
     }
     if ((m = /^cut0:\/\/claim\/(c\d+)$/.exec(uri))) {
+      const refused = refusedRecord(store.getClaim(m[1]));
+      if (refused === 403) throw new Refusal({ field: 'uri', fix: `${m[1]} is about media the owner holds; it is not shared.` }, 403);
+      if (refused) throw new Refusal({ field: 'uri', fix: `no claim ${m[1]}.` }, 404);
       const c = claimView(store.getClaim(m[1]));
-      if (!c) throw new Refusal({ field: 'uri', fix: `no claim ${m[1]}.` }, 404);
       // What counts on the subject, for each predicate, as far as this reader may see: class N never,
       // class P only when shared, nothing about held media.
       const current = {};
@@ -701,7 +718,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     }
     if ((m = /^cut0:\/\/run\/(r\d+)$/.exec(uri))) {
       const r = store.getRun(m[1]);
-      if (!r) throw new Refusal({ field: 'uri', fix: `no run ${m[1]}.` }, 404);
+      const refused = refusedRecord(r);
+      if (refused === 403) throw new Refusal({ field: 'uri', fix: `${m[1]} measured media the owner holds; it is not shared.` }, 403);
+      if (refused) throw new Refusal({ field: 'uri', fix: `no run ${m[1]}.` }, 404);
       return { uri, run: r };
     }
     if ((m = /^cut0:\/\/export\/(x\d+)$/.exec(uri))) {

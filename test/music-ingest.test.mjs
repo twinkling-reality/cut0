@@ -430,3 +430,45 @@ test('a hold an agent\'s post puts on a song has it measured again with the held
     assert.ok(b.some((t) => t < 20) && b.some((t) => t >= 22) && b.every((t) => t < 20 || t >= 22), p);
   }
 });
+
+test('an export by a record\'s id answers as a read of it does: held for a mark of a run that heard a held range, a record inside one or a claim about one, of any lane; not there for a class the reader may not see, held or not', async () => {
+  const claim = (a, b, extra = {}) => ({ subject: { asset: ids.song, in: a, out: b }, predicate: 'pick', value: true, confidence: 0.6, basis: 'judged', ...extra });
+  const proposed = await tool(d, lane, 'propose', { project: P, claims: [claim(40, 40.5), claim(2, 4), claim(5, 6, { class: 'P' }), claim(40, 40.2, { class: 'P' })] });
+  const other = await tool(d, await mint(d, 'lane-other'), 'propose', { project: P, claims: [claim(40.1, 40.4)] });
+  assert.equal(proposed.status, 201, proposed.text);
+  assert.equal(other.status, 201, other.text);
+  proposed.json.ids.push(...other.json.ids);
+  const [mark] = obs(ids.song, 'music.mark');
+  const [inside] = d.store.listObservations({ project: P, asset: ids.song, overlap: [40, 40.5], latest: false }).filter((o) => o.class !== 'N');
+  assert.ok(mark && inside);
+  await d.ingest.stop();
+  const posted = (await ownerPost(d, 'hold', { asset: ids.song, hold: [[40, 40.5]] })).status;
+  const tries = [];
+  for (const id of [mark.id, inside.id, ...proposed.json.ids]) {
+    const read = await tool(d, lane, 'read', { uri: `cut0://${id.startsWith('c') ? 'claim' : 'observation'}/${id}` });
+    const exported = await tool(d, lane, 'export_fcpxml', { project: P, name: `one record ${id}`, ranges: [id] });
+    tries.push([read.status, exported.status, exported.json?.duration_s ?? null]);
+  }
+  const speech = d.store.startRun(extractorActor('speech', 'SpeechTranscriber', 'test'), P, { asset: ids.song, params: { pieces: 3 } });
+  const lines = d.store.observe(speech, [[40.1, 40.3], [2, 3]].map(([a, b]) => ({ name: 'speech.text', class: 'P', value: { text: 'words' }, about: { asset: ids.song, in: String(a), out: String(b) } })));
+  for (const id of lines) {
+    const read = await tool(d, lane, 'read', { uri: `cut0://observation/${id}` });
+    const exported = await tool(d, lane, 'export_fcpxml', { project: P, name: `one line ${id}`, ranges: [id] });
+    tries.push([read.status, exported.status, read.json?.observation?.withheld ? 'withheld' : null]);
+  }
+  d.ingest.start();
+  await idle();
+  await idle(P2);
+  assert.equal(posted, 201);
+  assert.deepEqual(tries, [[403, 403, null], [403, 403, null], [403, 403, null], [200, 201, 2], [404, 404, null], [404, 404, null], [403, 403, null], [403, 403, null], [200, 201, 'withheld']],
+    'a claim about the held range is held, of this lane or another; a class P claim is not there while speech is not shared, held or not; an unshared transcript line inside the hold is held; the others are exported');
+  // A run read by its id: one that heard what is held now, or any run of a file held whole, is held.
+  const run = (id) => tool(d, lane, 'read', { uri: `cut0://run/${id}` });
+  const [beats] = obs(ids.song, 'music.beats');
+  const band = d.store.listObservations({ project: P, asset: ids.band, name: 'music.beats', full: true })[0].run;
+  const heard = [mark.run, beats.run, speech, band];
+  assert.notEqual(mark.run, beats.run);
+  assert.deepEqual(await Promise.all(heard.map(async (id) => (await run(id)).status)), [403, 200, 403, 403],
+    'the run that heard the held range and a speech run that says nothing of what it had silent are held; the run with it silent is read; a run of a file held whole is held');
+  assert.ok((await run(beats.run)).json.run.params.heard_music > 0);
+});

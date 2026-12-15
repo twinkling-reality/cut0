@@ -78,8 +78,9 @@ only the owner's own views show it.
 
 A hold covers the file and everything made from it. A held file, or a held range, is not analysed,
 and no observation, moment, transcript line or claim about it reaches an agent, including
-transcript lines made before the hold. A series over the whole file loses its samples inside a
-held range and any sample measured from one, such as the motion of the first frame after it. The
+transcript lines made before the hold, nor goes into an export by its id. A series over the whole
+file loses its samples inside a held range and any sample measured from one, such as the motion of
+the first frame after it. The
 copy cut0 serves of a file with held ranges is black over them, and silent sample by sample; sound
 from a lossy codec, which can come late by its encoder's priming and spreads over a decoded frame,
 is silent from 12,000 samples at its rate before each range to as many after it, and never less

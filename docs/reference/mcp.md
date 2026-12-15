@@ -77,3 +77,12 @@ File paths, file names and held material never appear in anything an agent recei
 that would carry one comes as `[withheld: path]`. Class P records, such as transcript lines and
 private story records, come only when the owner shares them. See
 [The owner, agents and privacy](../explanation/security.md#data-classes).
+
+A claim or observation asked for by its id, with `read` or in `export_fcpxml`, gets the same
+answer from both. Class N is not found (404). A claim of a class the reader may not see is not
+found, held or not; any other claim is refused as held (403) when it is about held media. An
+observation is refused as held when the hold covers it. Outside a hold, an observation of an
+unshared class P reads as withheld, with its id and range, and exports as that range with only its
+id as the clip's note; inside a hold it is refused as held. A run (`cut0://run/<id>`) is refused as
+held when its file is held whole, or when it measured what is held now: a music run whose silent
+ranges do not cover the hold, or a speech run under any hold.
