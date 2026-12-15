@@ -10,7 +10,7 @@ import { Q, seconds, nearestFrame } from './time.mjs';
 import { SAFE_INPUT, even } from './media.mjs';
 
 // Part of every cache key: a change to how the same plan is rendered makes new files.
-export const RENDER_VERSION = 2;
+export const RENDER_VERSION = 3;
 export const SAMPLE_RATE = 48000;
 export const MAX_EDGE = 640;
 export const MAX_FPS = 30;

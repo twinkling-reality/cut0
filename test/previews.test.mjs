@@ -235,7 +235,7 @@ test('a plain range of a file: made from its proxy, cached, small, with no metad
   assert.ok(Math.abs(Number(info.format.duration) - 2) < 0.05, info.format.duration);
   assert.equal(await colourAt(file, 1), 'red');
   assert.equal(toneAt(await soundOf(file), 1), 440);
-  assert.match(info.format.tags.comment, /^cut0 preview v[0-9a-f]{16}\. Not shown: full picture/);
+  assert.equal(info.format.tags.comment, 'cut0 preview: a small copy for the owner\'s board, which lists what it does not show');
   assert.equal(d.previews.state.encoder, process.platform === 'darwin' ? 'videotoolbox' : 'x264', 'the hardware encoder on a Mac, libx264 elsewhere');
   const renders = d.previews.state.renders;
   const again = await agentPreview({ project: 'film', recipe: 'range', of: { asset: ids['red.mov'], in: 1, out: 3 } });
@@ -558,7 +558,11 @@ test('an A and B choice of two techniques: labelled parts, A then B with both he
   assert.deepEqual([await colourAt(file, 1), await colourAt(file, 3.5)], ['red', 'blue']);
   const hear = await soundOf(file);
   assert.deepEqual([toneAt(hear, 1), toneAt(hear, 3.5)], [440, 880]);
-  assert.match((await probe(file)).format.tags.comment, /A: J cut, B: straight cut\. Not shown:/);
+  // The same clip without labels is the same file, so the file names neither preview nor their labels.
+  const bare = await agentPreview({ project: 'film', recipe: 'change', before: A, after: B, loop: true });
+  assert.notEqual(bare.json.id, ab.json.id);
+  assert.equal(d.previews.status(bare.json.id).file, file);
+  assert.ok(!/J cut|v[0-9a-f]{16}/.test((await probe(file)).format.tags.comment));
   const side = await agentPreview({ project: 'film', recipe: 'pair', left: A, right: B, labels: ['J cut', 'straight cut'], sound: 'right' });
   assert.ok(side.json.not_shown.includes('the sound of A: J cut (only B: straight cut is heard)'));
   assert.match(side.json.line, /an A and B choice side by side/);

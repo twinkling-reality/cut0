@@ -42,6 +42,8 @@ const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.a
 const fpsText = (rate) => round6(rate.toNumber()).toFixed(3).replace(/\.?0+$/, '');
 export const PREVIEW_ID = /^v[0-9a-f]{16}$/;
 const MIB = 1024 * 1024;
+// Every preview that shows the same is one file, so the file names none of them.
+const COMMENT = 'cut0 preview: a small copy for the owner\'s board, which lists what it does not show';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), {"export", "in", "out"}, {"branch", "in", "out"} (a branch\'s ranges in order) or {"decision", "option", "in", "out"} (the option\'s branch, or its media in order).';
 
@@ -474,14 +476,12 @@ export function createPreviews({
       if (holdOf(id) === true) throw new Error(`${id} is held`);
       return f;
     };
-    const named = rec.spec.labels ? ` ${plan.parts.filter((p) => p.label !== 'gap').map((p) => p.label).join(', ')}.` : '';
-    const comment = `cut0 preview ${rec.id}.${named} Not shown: ${plan.not_shown.join('; ')}`.slice(0, 2000);
     let bps = plan.bps;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         abort = new AbortController();
         const run = async (encoder) => {
-          await withQos('utility', () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment }), { signal: abort.signal }));
+          await withQos('utility', () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment: COMMENT }), { signal: abort.signal }));
           state.encoder = encoder;
         };
         try { await run('videotoolbox'); } catch (e) {

@@ -102,5 +102,6 @@ added later is never served from an older file).
 
 Agents call `preview` and get the id, the parts and those lines, never the clip. A `board_post` can
 carry it as media by its id. Files are cached by what they show, each kept under a size cap
-(32 MiB), and past the cache cap (1 GiB) the least recently watched are evicted. No metadata of the
-sources, such as camera or place, is copied into a preview.
+(32 MiB), and past the cache cap (1 GiB) the least recently watched are evicted. Previews that show
+the same share one file, so a file names no preview and no label. No metadata of the sources, such
+as camera or place, is copied into a preview.
