@@ -1,8 +1,9 @@
 // Ingest: point at a folder, then background jobs, niced under a background QoS clamp, paused
 // while the Mac is busy or short of memory: probe every media file (scan), make a proxy and poster
 // (proxy), measure loudness and motion (ffmpeg), hear sound events (SoundAnalysis), transcribe
-// speech only where speech was heard (SpeechTranscriber), look at one frame a second (Vision), cut
-// each asset into moments where its content changes (segment), and hash the whole file (hash).
+// speech only where speech was heard (SpeechTranscriber), look at one frame a second (Vision), print
+// frames for frame lookup (prints), cut each asset into moments where its content changes
+// (segment), and hash the whole file (hash).
 // One job at a time per resource: the video encoder, video decoding, and the CPU. Every proxy is
 // made before any analysis starts, so the board plays everything early. Each extractor run is
 // registered; what it measured goes in as observations of that run.
@@ -18,6 +19,7 @@ import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
 import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
+import { createFrameLookup } from './frame-lookup.mjs';
 
 const SKIP_DIRS = /\.(fcpbundle|photoslibrary|app|bundle|lrlibrary|cocatalog|imovielibrary|tvlibrary)$/i;
 // Folders of media made from other media: frames and thumbnails, and editors' render, proxy,
@@ -37,7 +39,7 @@ export const HANDLED = [
 const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
 // What each kind's result feeds. After a retry these run again when they did not finish well;
 // segment always runs again, as its inputs changed.
-const DOWNSTREAM = { proxy: ['vision', 'segment'], loudness: ['segment'], sound: ['speech', 'segment'], speech: ['segment'], motion: ['segment'], vision: ['segment'] };
+const DOWNSTREAM = { proxy: ['vision', 'prints', 'segment'], loudness: ['segment'], sound: ['speech', 'segment'], speech: ['segment'], motion: ['segment'], vision: ['segment'] };
 const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation opens directly
 // The version of the file details reader. Files read by an older one that found no camera are read
 // again at start (2: cameras named only in their encoder tag or stream handlers).
@@ -124,7 +126,7 @@ export function createIngest({
 
   const actor = async (name, tool) => {
     const v = await extractor.info();
-    const isApple = ['sound', 'speech', 'vision'].includes(name);
+    const isApple = ['sound', 'speech', 'vision', 'prints'].includes(name);
     return extractorActor(name, tool, isApple ? `${v.extract}; macOS ${v.os}` : name === 'segment' ? VERSION : `ffmpeg ${v.ffmpeg}`);
   };
   const progress = (job) => {
@@ -184,6 +186,8 @@ export function createIngest({
     }
     if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
     if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxy.id] }).id);
+    // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
+    if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxy.id] });
     let seg = null;
     if (asset.type !== 'image') seg = store.enqueueJob({ project, ref, kind: 'segment', after: ids });
     store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
@@ -199,6 +203,7 @@ export function createIngest({
   // The sound stream the analysis reads (its index among the audio streams), or null when none decodes.
   const streamFor = async (asset, file) => (Number.isInteger(asset.sound?.stream) ? asset.sound.stream : (await soundStreamOf(file)).index);
   const NO_SOUND = { status: 'skipped', note: 'no sound stream ffmpeg can decode' };
+  const frames = createFrameLookup({ store, extractor, dataDir, sourceOf, log });
 
   async function proxy(job) {
     const asset = store.getAsset(job.ref);
@@ -502,7 +507,8 @@ export function createIngest({
     return { note: r.line, data: { run: r.run, unchanged: r.unchanged, observations: r.observations, steps: r.steps, files: r.files } };
   }
 
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, meta, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   // read what they say about themselves (again).
@@ -511,6 +517,18 @@ export function createIngest({
       AND NOT EXISTS (SELECT 1 FROM observations o JOIN runs r ON r.id = o.run WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera'
         AND (json_extract(o.value, '$.make') IS NOT NULL OR json_extract(o.value, '$.model') IS NOT NULL OR coalesce(json_extract(r.params, '$.reader'), 1) >= ?))`).all(META_READER);
     for (const r of rows) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
+    return rows.length;
+  }
+  // Videos and stills ingested before frame prints existed: print them too, once.
+  function backfillPrints() {
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type IN ('video', 'image')
+      AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'frame.prints')
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'prints' AND j.ref = p.asset AND j.project = p.project)`).all();
+    for (const r of rows) {
+      const proxy = store.jobFor('proxy', r.asset, r.project);
+      store.enqueueJob({ project: r.project, ref: r.asset, kind: 'prints', after: proxy ? [proxy.id] : [] });
+    }
     return rows.length;
   }
 
@@ -571,6 +589,7 @@ export function createIngest({
   return {
     dirs,
     paused,
+    frames,
     start() {
       stopping = false;
       fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
@@ -578,6 +597,8 @@ export function createIngest({
       if (n) log(`requeued ${n} jobs that were running when the daemon stopped`);
       const m = backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before`);
+      const fp = backfillPrints();
+      if (fp) log(`queued the frame prints of ${fp} files ingested before`);
       if (!loops) for (const r of resources) loop(r);
     },
     kick() { wakeAll(); },

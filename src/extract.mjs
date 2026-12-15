@@ -25,9 +25,12 @@ const log10 = (x) => Math.log10(x);
 const lufs = (ms) => (ms > 0 ? -0.691 + 10 * log10(ms) : -Infinity);
 
 // Run the Swift tool: JSON lines on stdout, {"progress": x} lines reported, the {"done": true} line returned.
-function runLines(bin, args, { input, onProgress, onItem } = {}) {
+// With timeoutMs, the tool is stopped after that long.
+function runLines(bin, args, { input, onProgress, onItem, timeoutMs } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd(bin, args), { stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = timeoutMs ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : null;
+    child.on('close', () => { if (timer) clearTimeout(timer); });
     let buf = '';
     let err = '';
     const items = [];
@@ -262,6 +265,24 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       const bin = await tool();
       const { done, items } = await runLines(bin, ['vision', '--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
       return { frames: items, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
+    },
+
+    // Frame prints of a movie (every `every` seconds, each the nearest frame within the
+    // tolerance) or a still, written to `out`; none inside the skip ranges ([[t, t_end], ...]).
+    async prints(file, { every = 1, tolerance = 0, size = 512, bands = true, skip = [], out, onProgress } = {}) {
+      const bin = await tool();
+      const args = ['prints', '--every', String(every || 1), '--tolerance', String(tolerance), '--size', String(size), '--out', out];
+      if (bands) args.push('--bands');
+      if (skip.length) args.push('--skip', skip.map(([a, b]) => `${a}:${b}`).join(','));
+      const { done } = await runLines(bin, [...args, file], { onProgress });
+      return done;
+    },
+
+    // One frame lookup (see frame-lookup.mjs for the request): the tool's answer line.
+    async lookup(request, { timeoutMs = 5 * 60 * 1000 } = {}) {
+      const bin = await tool();
+      const { done } = await runLines(bin, ['lookup'], { input: JSON.stringify(request), timeoutMs });
+      return done;
     },
   };
 }

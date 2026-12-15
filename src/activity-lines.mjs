@@ -107,6 +107,7 @@ const CUT0 = {
   export_fcpxml: (a) => `Exported a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}${count(a.ranges) ? ` (${plural(count(a.ranges), 'range')})` : ''}${inProject(a)}`,
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
     : `Made a preview${{ range: ' of a range', change: ' of a change', pair: ' of two ranges side by side' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}${inProject(a)}`),
+  frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}${inProject(a)}`,
   relay: () => 'Relayed the owner\'s words',
   token_mint: (a) => `Minted a token${word(a.lane) ? ` for ${word(a.lane)}` : ''}`,
   token_revoke: (a) => `Revoked ${word(a.lane) ? `the tokens of ${word(a.lane)}` : 'a token'}`,

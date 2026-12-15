@@ -162,7 +162,7 @@ CREATE INDEX IF NOT EXISTS job_deps_dep ON job_deps (dep);
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2],
-  segment: ['cpu', 3], hash: ['cpu', 3], 'fcp-read': ['light', 2], meta: ['light', 2],
+  segment: ['cpu', 3], hash: ['cpu', 3], 'fcp-read': ['light', 2], meta: ['light', 2], prints: ['decode', 2],
 };
 export const RESOURCES = ['encode', 'decode', 'cpu', 'light'];
 // Jobs that read only file headers and library databases, and decode no footage: they need not

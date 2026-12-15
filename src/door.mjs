@@ -20,6 +20,7 @@ import { buildFcpxml } from './fcpxml.mjs';
 import { seconds } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { withEvents } from './activity.mjs';
+import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'replay', 'tokens'];
@@ -63,7 +64,7 @@ export function checkShape(value, field) {
 }
 // Which scope each tool needs.
 export const TOOL_SCOPES = {
-  find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read',
+  find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
   propose: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
   preview: 'read',
@@ -509,6 +510,12 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       };
     },
 
+    // A screenshot or frame to the clip and time it came from (frame-lookup.mjs).
+    async frame_lookup(ctx, a = {}) {
+      need(ctx, 'read');
+      return ingest.frames.forAgent(a, { footage });
+    },
+
     // A short clip for the owner (previews.mjs): the agent gets its id and what it does not show.
     preview(ctx, a = {}) {
       need(ctx, 'read');
@@ -648,7 +655,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     tools,
     // Run one tool for a caller. Results pass the output filter; refusals have file paths blanked.
     call(name, ctx, args) {
-      return track(ctx, typeof name === 'string' ? name.slice(0, 64) : 'unknown', args, async () => {
+      // A looked-up picture is kept in the activity log as its size and hash, never its bytes.
+      return track(ctx, typeof name === 'string' ? name.slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : args, async () => {
         if (!tools[name]) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
         try {

@@ -57,7 +57,7 @@ test('each extractor run is registered with its tool, version and parameters; ob
   assert.equal(run.params.block_s, 0.05);
   assert.ok(Math.abs(o.value.integrated - -23) <= 0.2, String(o.value.integrated));
   const sound = d.store.getRun(obs(tone.id, 'sound.windows').run);
-  assert.match(sound.version, /cut0-extract 3; macOS/);
+  assert.match(sound.version, /cut0-extract 4; macOS/);
 });
 
 test('measurements: a held frame is found, speech is skipped where none is heard, Vision looks once a second', () => {

@@ -275,7 +275,11 @@ export async function startDaemon(opts = {}) {
   const remakeFor = (asset, { released = false } = {}) => {
     for (const p of store.assetPaths(asset)) {
       if (released) ingest.reanalyse(p.project, asset);
-      else ingest.remake('proxy', p.project, asset);
+      else {
+        ingest.remake('proxy', p.project, asset);
+        // Frame prints are made again without what is held, or removed.
+        if (['video', 'image'].includes(store.getAsset(asset)?.type)) ingest.remake('prints', p.project, asset);
+      }
     }
     for (const r of store.db.prepare('SELECT post, n FROM media WHERE json_extract(data, \'$.asset\') = ?').all(asset)) {
       ingest.remake('post-media', store.getPost(r.post)?.project ?? null, r.post, { n: r.n });
@@ -359,6 +363,8 @@ export async function startDaemon(opts = {}) {
           return sendJson(res, 403, { error: 'owner only', line: `The owner's answers, verdicts and words are accepted only from the board page at ${boardOrigin}. Agents read them with board_inbox; they cannot write them.` });
         }
         if (!hasSession(req)) return noSession(res);
+        // A picture to look up (frame-lookup.mjs), sent as its own bytes or as JSON; nothing is written.
+        if (p === '/api/owner/frame-lookup') return sendJson(res, 200, await ingest.frames.forOwner(req, url.searchParams, { card: assetCard, footage }));
         const body = await readJson(req);
         const what = p.slice('/api/owner/'.length);
         // Begin builds the owner's events and a challenge over them; finish writes them.

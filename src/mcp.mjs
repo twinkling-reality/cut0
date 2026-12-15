@@ -6,6 +6,7 @@
 import { KINDS, HOW, BASIS } from './posts.mjs';
 import { Refusal } from './refusal.mjs';
 import { VERSION } from './store.mjs';
+import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 
 export const MODERN = '2026-07-28';
@@ -22,6 +23,7 @@ export const INSTRUCTIONS = [
   'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
   'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
   'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml. The lead starts ingest of a folder with ingest.',
+  'When the owner shows you a screenshot or a photo of the screen, frame_lookup finds the clip, the source time and where the film uses it, with a confidence.',
   'Show the owner a short clip (a range, before and after of a change, or two side by side) with preview: you get its id and what it does not show, never the clip.',
   'You never see footage, frames or file paths through this door: you get measurements and ids. How to work with cut0: read cut0://skill.',
 ].join(' ');
@@ -85,6 +87,7 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
   },
+  LOOKUP_TOOL,
   {
     name: 'propose', title: 'Propose claims and story records',
     description: 'Add claims to a project: what you conclude about the project, an asset or a range. Each claim: subject, predicate (dotted lowercase, e.g. "pick", "story.role", "shot.type"), value, confidence 0 to 1, '

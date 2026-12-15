@@ -21,7 +21,7 @@ before(async () => {
 test('the Swift tool builds from source and names its version and the OS', { timeout: 300000 }, async () => {
   const v = await ex.info();
   assert.match(v.ffmpeg, /^\d+\.\d+/);
-  assert.equal(v.extract, 'cut0-extract 3');
+  assert.equal(v.extract, 'cut0-extract 4');
   assert.match(v.os, /\d+\.\d+/);
   assert.equal(typeof v.speech_available, 'boolean');
 });
