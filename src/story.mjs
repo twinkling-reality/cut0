@@ -8,6 +8,8 @@
 //   choice   a live decision on the scene and its options; the versions of the scene that no
 //            decision's option shows ("versions:<scene>"); the order of the scenes inside it while
 //            an agent proposes another ("order:<scene>", answered with scene_answer); a run's two
+//            versions ("run:<run>", for the owner only, on the scene the run was started on).
+//            Choices on no scene are listed apart, as unplaced.
 //   proposal an agent's change to the scenes, waiting for the owner (scene-plan.mjs)
 //   thread   what runs across scenes (threads.mjs): its spans as the scenes are now, where they
 //            play in the film, and its notes; each scene lists the threads that span it
@@ -286,6 +288,17 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     for (const id of new Set(liveFrom(r.id))) carried.set(id, [...(carried.get(id) ?? []), ...notesOf.get(r.id).map((x) => ({ ...x, from: r.id }))]);
   }
 
+  // A run's choice is on the scene the owner started it on (its first work, given at its start); one
+  // started on no scene, on a thread, or on a scene no longer in the film or ended is unplaced.
+  const runScene = new Map();
+  for (const w of store.listWork(project)) if (w.run && !runScene.has(w.run)) runScene.set(w.run, w.scene ?? null);
+  const runsUnplaced = [];
+  for (const c of runChoices()) {
+    const at = runScene.get(c.run) ?? null;
+    if (at && at !== FILM && (film.nodes.has(at) || endedById.has(at))) add(at, c);
+    else runsUnplaced.push(c);
+  }
+
   // ---------- scenes ----------
 
   // What a scene plays, as a preview side (its first MAX_RANGE_S seconds): the version its pick
@@ -372,7 +385,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const earlier = whole ? film.ended.map((r) => ({
     id: r.id, name: reader.seen(project, r.class) ? r.name : PRIVATE, ended: r.ended, choices: choicesOf.get(r.id) ?? [], notes: notesOn(r.id),
   })) : [];
-  const rest = whole ? [...unplaced, ...runChoices()] : [];
+  const rest = whole ? [...unplaced, ...runsUnplaced] : [];
   const all = [...walk(tree).map((x) => x.choice), ...rest];
   const waiting = all.filter((c) => c.status === 'open' && c.options?.length >= 2).length;
   const everyScene = (x) => [x, ...x.children.flatMap(everyScene)];
