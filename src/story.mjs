@@ -408,15 +408,15 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         }
       }
     }
-    if (ownerBest && ownerBest.text !== null) {
+    if (ownerBest) {
+      if (ownerBest.text === null) return null;
       return reader.seen(project, ownerBest.cls)
         ? { text: ownerBest.text, by: ownerBest.by, time: ownerBest.time }
         : { ...PRIVATE, by: ownerBest.by, time: ownerBest.time };
     }
-    const clearedAt = ownerBest && ownerBest.text === null ? ownerBest.event : 0;
     let agentBest = null;
     for (const c of claims) {
-      if (c.status !== 'proposed' || c.event <= clearedAt) continue;
+      if (c.status !== 'proposed') continue;
       if (!reader.owner && c.class === 'N') continue;
       const text = JSON.parse(c.value);
       if (typeof text === 'string' && (!agentBest || c.event > agentBest.event)) {

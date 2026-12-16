@@ -12,6 +12,7 @@
 import { Refusal } from './refusal.mjs';
 import { createChecks } from './learning.mjs';
 import { createRulings } from './rulings.mjs';
+import { ownerSceneLock } from './scenes.mjs';
 
 const one = (p) => (p ? [p] : []);
 export const RELAY_WRITES = Object.freeze({
@@ -96,10 +97,11 @@ export function relayGuard(store) {
     if (kind === 'placement' && by('SELECT author FROM placements WHERE project = ?', p.project)) return `the placement of work ${p.project}`;
     if (kind === 'film_parts') {
       const proj = p.project ?? env?.project;
-      if (typeof proj === 'string' && (
-        get("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' LIMIT 1", proj)
-        || get("SELECT 1 FROM scenes WHERE project = ? AND id <> 'film' AND author = 'owner' LIMIT 1", proj)
-      )) return `the scenes of work ${proj}`;
+      const endIds = Array.isArray(p.patch?.end) ? p.patch.end.map((e) => e?.id).filter(Boolean) : [];
+      if (typeof proj === 'string') {
+        const locked = ownerSceneLock(db, proj, endIds);
+        if (locked) return locked;
+      }
     }
     for (const id of [p.retire, ...[].concat(p.supersedes ?? [])]) {
       if (by('SELECT author FROM level_records WHERE id = ?', id) || by('SELECT author FROM precedents WHERE id = ?', id)) return id;

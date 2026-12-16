@@ -222,6 +222,55 @@ export function sceneGiven(p) {
   return name ? { name } : null;
 }
 
+// Whether owner authority has locked the scenes of `project` against an agent's film_parts write:
+// true (returning a plain description) whenever the owner has written any scene event, owns a
+// non-root scene, or has attached an owner precedent (pick, note, rejection, rule, delegation),
+// claim verdict, owner_words, or live owner thread to any live final-cut scene (or any scene in
+// `extraIds`) that film_parts would end or replace.
+export function ownerSceneLock(db, project, extraIds = []) {
+  if (typeof project !== 'string' || !project) return null;
+  if (
+    db.prepare("SELECT 1 FROM events WHERE project = ? AND actor_type = 'owner' AND kind = 'scene' LIMIT 1").get(project)
+    || db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' LIMIT 1").get(project)
+    || db.prepare("SELECT 1 FROM scenes WHERE project = ? AND id <> 'film' AND author = 'owner' LIMIT 1").get(project)
+  ) {
+    return `the scenes of work ${project}`;
+  }
+  const liveRows = db.prepare("SELECT id, parent, made, cut FROM scenes WHERE project = ? AND status = 'live' AND id <> 'film'").all(project);
+  const kids = new Map();
+  for (const r of liveRows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r.id]);
+  const target = new Set();
+  const addSub = (id, d = 0) => {
+    if (d > 8 || typeof id !== 'string' || !id || id === FILM || target.has(id)) return;
+    target.add(id);
+    for (const k of kids.get(id) ?? []) addSub(k, d + 1);
+  };
+  for (const id of extraIds) addSub(id);
+  for (const r of liveRows) {
+    let hasFc = r.made === 'final-cut';
+    if (!hasFc && r.cut) {
+      try { hasFc = JSON.parse(r.cut)?.pieces?.some((x) => x.kind === 'final-cut'); } catch { /* ignore */ }
+    }
+    if (hasFc) addSub(r.id);
+  }
+  if (!target.size) return null;
+  const ids = [...target];
+  const ph = ids.map(() => '?').join(',');
+  const subjects = ids.map((id) => `cut0://scene/${project}/${id}`);
+  if (
+    db.prepare(`SELECT 1 FROM precedents WHERE project = ? AND author = 'owner' AND (scene IN (${ph}) OR decision IN (SELECT id FROM decisions WHERE project = ? AND scene IN (${ph}))) LIMIT 1`).get(project, ...ids, project, ...ids)
+    || db.prepare(`SELECT 1 FROM claims WHERE project = ? AND verdict_event IS NOT NULL AND subject IN (${ph}) LIMIT 1`).get(project, ...subjects)
+    || db.prepare(`SELECT 1 FROM owner_words WHERE project = ? AND author = 'owner' AND subject IN (${ph}) LIMIT 1`).get(project, ...subjects)
+  ) {
+    return `the scenes of work ${project}`;
+  }
+  for (const t of db.prepare("SELECT spans FROM threads WHERE project = ? AND author = 'owner' AND status = 'live'").all(project)) {
+    const spans = json(t.spans, []);
+    if (Array.isArray(spans) && spans.some((sp) => target.has(sp?.scene))) return `the scenes of work ${project}`;
+  }
+  return null;
+}
+
 const sceneOut = (r) => r && {
   project: r.project, id: r.id, event: r.event, time: r.time, author: r.author, parent: r.parent, position: r.position, name: r.name, key: r.key,
   class: r.class, status: r.status, cut: json(r.cut), made: r.made, ended: json(r.ended), carried: json(r.carried, []), from: json(r.came_from, []),

@@ -40,7 +40,7 @@
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
 import { readTime, round6, checkSceneRole, checkDirection, rangeUri } from './records.mjs';
-import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName } from './scenes.mjs';
+import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
 
 export const MAX_SCENES = 200;
@@ -422,11 +422,18 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   const { root, nodes } = film;
   const known = new Map(film.fc.projects().map((x) => [x.sequence, x]));
   const fcScenes = [...nodes.values()].filter((n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut'));
+  const ending = new Set();
+  const patch = { create: [], move: [], set: [], end: [] };
+  const keptKids = [];
+  for (const c of root.children) {
+    const sub = under(c);
+    if (sub.some((x) => x.row.cut?.pieces?.some((p) => p.kind === 'final-cut') || x.row.made === 'final-cut')) {
+      for (const x of sub) { ending.add(x.id); patch.end.push({ id: x.id, into: [] }); }
+    } else keptKids.push(c.id);
+  }
   if (!owner) {
-    const ownerScene = store.db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' LIMIT 1").get(project)
-      || store.db.prepare("SELECT 1 FROM scenes WHERE project = ? AND id <> 'film' AND author = 'owner' LIMIT 1").get(project);
-    if (ownerScene) {
-      fail('project', 'the owner has already arranged the scenes of this project: propose scene changes or versions instead.', 409);
+    if (ownerSceneLock(store.db, project, [...ending])) {
+      fail('project', 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.', 409);
     }
     if (fcScenes.length && input.replace !== true) {
       fail('parts', `the film parts are already grouped (${fcScenes[0].id} plays a Final Cut project): pass replace: true to regroup them, or propose scene changes.`, 409);
@@ -440,15 +447,6 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   }
 
   const seesP = owner ? true : store.seesPrivateNames(project);
-  const ending = new Set();
-  const patch = { create: [], move: [], set: [], end: [] };
-  const keptKids = [];
-  for (const c of root.children) {
-    const sub = under(c);
-    if (sub.some((x) => x.row.cut?.pieces?.some((p) => p.kind === 'final-cut') || x.row.made === 'final-cut')) {
-      for (const x of sub) { ending.add(x.id); patch.end.push({ id: x.id, into: [] }); }
-    } else keptKids.push(c.id);
-  }
   const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
   const named = [];
   function badName(field, name) {

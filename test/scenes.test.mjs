@@ -671,6 +671,22 @@ test('scene role: owner op and scene.role claims, 1 to 3 arbitrary words, owner 
   change(s, { action: 'role', scene: a1, role: null });
   assert.equal(find(a1).role, null);
 
+  // An un-verdicted agent scene.role claim proposed AFTER an owner role: null clear must NOT override it!
+  const [postClear] = s.propose(other, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.role', value: 'sneaky hook' }]);
+  assert.equal(find(a1).role, null, 'agent claim after owner clear must not override role: null');
+
+  // Owner can still set a role later by verdicting that claim or by a later owner scene role action.
+  owner(s, { op: 'verdict', target: postClear, verdict: 'accept' });
+  assert.equal(find(a1).role.text, 'sneaky hook');
+  assert.deepEqual(find(a1).role.by, { owner: true });
+  change(s, { action: 'role', scene: a1, role: null });
+  assert.equal(find(a1).role, null);
+  s.propose(lane, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.role', value: 'still blocked' }]);
+  assert.equal(find(a1).role, null);
+  change(s, { action: 'role', scene: a1, role: 'true open' });
+  assert.equal(find(a1).role.text, 'true open');
+  assert.deepEqual(find(a1).role.by, { owner: true });
+
   // Rebuild matches snapshot and story read identically.
   const snap = s.snapshot();
   const beforeRebuild = read();
