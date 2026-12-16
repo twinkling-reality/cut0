@@ -53,6 +53,26 @@ function writeSecret(file, text) {
 const MEDIA_TTL_S = 3600;
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const BODY_LIMIT = 1024 * 1024;
+export const MAX_JSON_DEPTH = 64;
+// Linear stack-free scan for JSON container nesting depth before JSON.parse so deep inputs fail
+export function jsonDepthOver(text, max = MAX_JSON_DEPTH) {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === 0x5c) esc = true;
+      else if (c === 0x22) inStr = false;
+      continue;
+    }
+    if (c === 0x22) inStr = true;
+    else if (c === 0x7b || c === 0x5b) { if (++depth > max) return true; }
+    else if (c === 0x7d || c === 0x5d) { if (depth > 0) depth--; }
+  }
+  return false;
+}
 // Tools whose call adds a record: answered 201 Created.
 const WRITES = new Set(['propose', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
 const SECURITY_HEADERS = {
@@ -93,6 +113,7 @@ async function readJson(req) {
   if (!/^application\/json\b/i.test(ct)) throw new Refusal({ field: 'content-type', fix: 'send JSON with Content-Type: application/json.' }, 415);
   const text = await readBody(req);
   if (!text.trim()) return {};
+  if (jsonDepthOver(text)) throw new Refusal({ field: 'body', fix: `the JSON body is nested more than ${MAX_JSON_DEPTH} levels deep.` }, 400);
   try { return JSON.parse(text); } catch { throw new Refusal({ field: 'body', fix: 'the body is not valid JSON.' }, 400); }
 }
 const refusalBody = (e) => ({ error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`.slice(0, 2000), problems: e.problems });
@@ -369,6 +390,7 @@ export async function startDaemon(opts = {}) {
         const ctx = { ...needToken(req), via: 'mcp' };
         door.gate.route(req.method, p, door.boundOf(ctx));
         const text = await readBody(req);
+        if (jsonDepthOver(text)) return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: the JSON body is nested more than ${MAX_JSON_DEPTH} levels deep.` } });
         let msg;
         try { msg = JSON.parse(text); } catch { return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not JSON.' } }); }
         const out = await handleMcp({ msg, headers: req.headers, door, ctx });

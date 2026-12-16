@@ -149,3 +149,60 @@ test('an arguments cut reads the sizes of a lane\'s oldest rows, then the argume
   assert.ok(read <= cuts() * 8000, `the cut of ${cuts()} rows read ${read} bytes of arguments`);
   db.close();
 });
+
+test('summaryOf blanks class instances before slicing and deep objects stay stack-safe without dropping activity rows', () => {
+  const db = new DatabaseSync(path.join(tmpDir('activity-deep'), 'calls.db'));
+  db.exec(CALLS);
+  const activity = createActivity(db, { tokens: () => [] });
+  const SECRET = 'fw_secret_straddle_token_9876543210';
+  const SECRET_PATH = '/Volumes/SecretDrive/private-clip.mp4';
+  activity.secret(SECRET);
+  const blankPath = (v) => (typeof v === 'string' && v.includes(SECRET_PATH) ? '[withheld: path]' : v);
+
+  // 1. Class instance result whose line has a secret straddling char 500 and a path straddling char 500.
+  class CustomResult {
+    constructor(line) { this.line = line; }
+  }
+  const secretHead = SECRET.slice(0, 8);
+  const pathHead = SECRET_PATH.slice(0, 12);
+  const r1 = activity.record({
+    time: new Date().toISOString(), ctx: { lane: 'cls-1' }, tool: 'find', args: {},
+    result: new CustomResult(`${'a'.repeat(492)}${SECRET}`), ms: 1, blank: blankPath,
+  });
+  const row1 = activity.get(r1);
+  assert.ok(!JSON.stringify(row1.result).includes(secretHead), `leaked secret prefix from class instance: ${JSON.stringify(row1.result)}`);
+  assert.ok(row1.result.line.includes('[secret]'), JSON.stringify(row1.result));
+
+  const r2 = activity.record({
+    time: new Date().toISOString(), ctx: { lane: 'cls-1' }, tool: 'find', args: {},
+    result: new CustomResult(`${'b'.repeat(492)}${SECRET_PATH}`), ms: 1, blank: blankPath,
+  });
+  const row2 = activity.get(r2);
+  assert.ok(!JSON.stringify(row2.result).includes(pathHead), `leaked path prefix from class instance: ${JSON.stringify(row2.result)}`);
+  assert.equal(row2.result.line, '[withheld: path]');
+
+  // 2. String result straddling char 200 and refusal straddling char 1000.
+  const r3 = activity.record({
+    time: new Date().toISOString(), ctx: { lane: 'cls-1' }, tool: 'find', args: {},
+    result: `${'c'.repeat(192)}${SECRET_PATH}`, ms: 1, blank: blankPath,
+  });
+  assert.equal(activity.get(r3).result.value, '[withheld: path]');
+
+  const r4 = activity.record({
+    time: new Date().toISOString(), ctx: { lane: 'cls-1' }, tool: 'find', args: {},
+    error: { name: 'Refusal', status: 422, problems: [{ field: 'x', fix: `${'d'.repeat(992)}${SECRET_PATH}` }] },
+    ms: 1, blank: blankPath,
+  });
+  assert.equal(activity.get(r4).refusal.problems[0].fix, '[withheld: path]');
+
+  // 3. 2,000-deep nested object passed directly to activity.record never stack-overflows or drops the row.
+  let deepObj = { leaf: SECRET };
+  for (let i = 0; i < 2000; i++) deepObj = { n: deepObj };
+  const r5 = activity.record({
+    time: new Date().toISOString(), ctx: { lane: 'deep-1' }, tool: 'find', args: deepObj, result: { line: 'ok' }, ms: 1, blank: blankPath,
+  });
+  const row5 = activity.get(r5);
+  assert.ok(row5 && row5.lane === 'deep-1', '2000-deep call kept its row');
+  assert.ok(!JSON.stringify(row5).includes(secretHead), 'secret blanked even at depth 2000');
+  db.close();
+});

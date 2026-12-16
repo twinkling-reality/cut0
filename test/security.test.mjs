@@ -234,3 +234,33 @@ test('owner routes: board page only; without browser fetch metadata, refused; T3
   const plain = await ownerPost(d, 'words', { project: 'demo', text: 'x' }, { 'content-type': 'text/plain' });
   assert.equal(plain.status, 415);
 });
+
+test('deeply nested JSON bodies (2000 and 9000 deep) return 400 instead of 500 across HTTP and MCP', async () => {
+  const nested = (depth) => `${'{"a":'.repeat(depth)}1${'}'.repeat(depth)}`;
+  for (const depth of [2000, 9000]) {
+    const raw = Buffer.from(nested(depth));
+    const toolRes = await request(`${d.api}/api/tools/find`, {
+      method: 'POST', raw, headers: { ...bearer(tokA), 'content-type': 'application/json' },
+    });
+    assert.equal(toolRes.status, 400, `tool depth ${depth}: ${toolRes.status} ${toolRes.text}`);
+    assert.equal(toolRes.json.problems[0].field, 'body');
+
+    const ownerRes = await request(`http://127.0.0.1:${d.port}/api/owner/begin`, {
+      method: 'POST', raw, headers: { ...board(d), 'content-type': 'application/json' },
+    });
+    assert.equal(ownerRes.status, 400, `owner depth ${depth}: ${ownerRes.status} ${ownerRes.text}`);
+
+    const mcpRes = await request(`${d.api}/mcp`, {
+      method: 'POST', raw, headers: { ...bearer(tokA), 'content-type': 'application/json' },
+    });
+    assert.equal(mcpRes.status, 400, `mcp depth ${depth}: ${mcpRes.status} ${mcpRes.text}`);
+    assert.equal(mcpRes.json.error?.code, -32700);
+  }
+  // Direct door.guard on a 2000-deep object also stays stack-safe.
+  let deepObj = { leaf: media['clip30.mp4'] };
+  for (let i = 0; i < 2000; i++) deepObj = { n: deepObj };
+  const guarded = d.door.guard(deepObj);
+  let cur = guarded;
+  for (let i = 0; i < 2000; i++) cur = cur.n;
+  assert.equal(cur.leaf, '[withheld: path]');
+});

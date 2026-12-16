@@ -89,12 +89,20 @@ const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offse
 export const SPLIT_EDIT_LINE = 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) is given on a range as audioStart (where its sound starts, seconds on the asset) and audioDuration (how long the sound runs), and no other way.';
 // Refuses the first string (or key) in what an agent writes that looks like a file path or name.
 export function checkShape(value, field) {
-  const walk = (v, f) => {
-    if (typeof v === 'string') { if (looksLikeFile(v)) throw new Refusal({ field: f, fix: SHAPE_FIX }); return; }
-    if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${f}[${i}]`)); return; }
-    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (looksLikeFile(k)) throw new Refusal({ field: f, fix: SHAPE_FIX }); walk(x, `${f}.${k}`); }
-  };
-  walk(value, field);
+  const stack = [[value, field]];
+  while (stack.length) {
+    const [v, f] = stack.pop();
+    if (typeof v === 'string') { if (looksLikeFile(v)) throw new Refusal({ field: f, fix: SHAPE_FIX }); continue; }
+    if (Array.isArray(v)) { for (let i = v.length - 1; i >= 0; i--) stack.push([v[i], `${f}[${i}]`]); continue; }
+    if (v && typeof v === 'object') {
+      const entries = Object.entries(v);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [k, x] = entries[i];
+        if (looksLikeFile(k)) throw new Refusal({ field: f, fix: SHAPE_FIX });
+        stack.push([x, `${f}.${k}`]);
+      }
+    }
+  }
 }
 // Which scope each tool needs.
 export const TOOL_SCOPES = {
@@ -424,11 +432,48 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   // Each text field of a result that would carry class N data (a path, or a file's name) is replaced
   // with "[withheld: path]"; the rest of the result still goes out.
   const carries = (text) => LOCAL_PATH.test(text) || findsAny(nValues())(text);
-  function blank(v, count) {
-    if (typeof v === 'string') { if (carries(v)) { count.n++; return WITHHELD; } return v; }
-    if (Array.isArray(v)) return v.map((x) => blank(x, count));
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blank(x, count)]));
-    return v;
+  function blank(root, count) {
+    if (typeof root === 'string') { if (carries(root)) { count.n++; return WITHHELD; } return root; }
+    if (!root || typeof root !== 'object' || ArrayBuffer.isView(root)) return root;
+    const active = new WeakSet();
+    const done = new WeakMap();
+    const first = Array.isArray(root) ? new Array(root.length) : {};
+    done.set(root, first);
+    const stack = [{ src: root, dst: first }];
+    while (stack.length) {
+      const frame = stack.pop();
+      if (frame.exit) { active.delete(frame.exit); continue; }
+      const { src, dst } = frame;
+      active.add(src);
+      stack.push({ exit: src });
+      if (Array.isArray(src)) {
+        for (let i = 0; i < src.length; i++) {
+          const x = src[i];
+          if (typeof x === 'string') { if (carries(x)) { count.n++; dst[i] = WITHHELD; } else dst[i] = x; }
+          else if (x && typeof x === 'object' && !ArrayBuffer.isView(x)) {
+            if (active.has(x)) { dst[i] = '[circular]'; continue; }
+            if (done.has(x)) { dst[i] = done.get(x); continue; }
+            const sub = Array.isArray(x) ? new Array(x.length) : {};
+            done.set(x, sub);
+            dst[i] = sub;
+            stack.push({ src: x, dst: sub });
+          } else dst[i] = x;
+        }
+      } else {
+        for (const [k, x] of Object.entries(src)) {
+          if (typeof x === 'string') { if (carries(x)) { count.n++; dst[k] = WITHHELD; } else dst[k] = x; }
+          else if (x && typeof x === 'object' && !ArrayBuffer.isView(x)) {
+            if (active.has(x)) { dst[k] = '[circular]'; continue; }
+            if (done.has(x)) { dst[k] = done.get(x); continue; }
+            const sub = Array.isArray(x) ? new Array(x.length) : {};
+            done.set(x, sub);
+            dst[k] = sub;
+            stack.push({ src: x, dst: sub });
+          } else dst[k] = x;
+        }
+      }
+    }
+    return first;
   }
   function guard(result) {
     if (!carries(JSON.stringify(result) ?? '')) return result;

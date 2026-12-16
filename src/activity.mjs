@@ -176,30 +176,97 @@ const ACTIVE_MS = 10 * 60 * 1000;
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 const short = (s, n) => (typeof s === 'string' ? s.slice(0, n) : null);
 
+// Iterative deep transform over arrays and objects (plain or class instances), stack-safe at any
+// nesting depth and cycle-safe so deep inputs never blow the call stack or drop an activity row.
+function mapTree(root, { onString, onKey, onObject, onProp } = {}) {
+  const leaf = (v) => (typeof v === 'string' ? (onString ? onString(v) : v) : v);
+  if (!root || typeof root !== 'object' || ArrayBuffer.isView(root)) return leaf(root);
+  const active = new WeakSet();
+  const done = new WeakMap();
+  const prep = (v) => {
+    if (Array.isArray(v)) return { dst: new Array(v.length), walk: true };
+    if (typeof v.toJSON === 'function') {
+      try {
+        const j = v.toJSON();
+        if (!j || typeof j !== 'object' || ArrayBuffer.isView(j)) return { dst: leaf(j), walk: false };
+      } catch { /* fall through to own properties */ }
+    }
+    if (onObject) {
+      const hit = onObject(v);
+      if (hit !== undefined) return { dst: hit, walk: false };
+    }
+    return { dst: {}, walk: true };
+  };
+  const first = prep(root);
+  if (!first.walk) return first.dst;
+  done.set(root, first.dst);
+  const stack = [{ src: root, dst: first.dst }];
+  while (stack.length) {
+    const frame = stack.pop();
+    if (frame.exit) { active.delete(frame.exit); continue; }
+    const { src, dst } = frame;
+    active.add(src);
+    stack.push({ exit: src });
+    if (Array.isArray(src)) {
+      for (let i = 0; i < src.length; i++) {
+        const v = src[i];
+        if (v && typeof v === 'object' && !ArrayBuffer.isView(v)) {
+          if (active.has(v)) { dst[i] = '[circular]'; continue; }
+          if (done.has(v)) { dst[i] = done.get(v); continue; }
+          const sub = prep(v);
+          dst[i] = sub.dst;
+          if (sub.walk) { done.set(v, sub.dst); stack.push({ src: v, dst: sub.dst }); }
+        } else dst[i] = leaf(v);
+      }
+    } else {
+      for (const [k, v] of Object.entries(src)) {
+        const nk = onKey ? onKey(k) : k;
+        if (onProp) {
+          const hit = onProp(k, v);
+          if (hit !== undefined) { dst[nk] = hit; continue; }
+        }
+        if (v && typeof v === 'object' && !ArrayBuffer.isView(v)) {
+          if (active.has(v)) { dst[nk] = '[circular]'; continue; }
+          if (done.has(v)) { dst[nk] = done.get(v); continue; }
+          const sub = prep(v);
+          dst[nk] = sub.dst;
+          if (sub.walk) { done.set(v, sub.dst); stack.push({ src: v, dst: sub.dst }); }
+        } else dst[nk] = leaf(v);
+      }
+    }
+  }
+  return first.dst;
+}
+
 function noTokens(v) {
-  if (typeof v === 'string') return TOKEN.test(v) ? '[token]' : v;
-  if (Array.isArray(v)) return v.map(noTokens);
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'token' ? '[token]' : noTokens(x)]));
-  return v;
+  return mapTree(v, {
+    onString: (s) => (TOKEN.test(s) ? '[token]' : s),
+    onProp: (k) => (k === 'token' ? '[token]' : undefined),
+  });
 }
 
 // Arguments as kept: every object marked class N reduced to its class. Returns [args, has class P].
-function classed(v, seen = { p: false }) {
-  if (Array.isArray(v)) return [v.map((x) => classed(x, seen)[0]), seen.p];
-  if (v && typeof v === 'object') {
-    if (v.class === 'N') return [{ class: 'N', withheld: 'class N' }, seen.p];
-    if (v.class === 'P') seen.p = true;
-    return [Object.fromEntries(Object.entries(v).map(([k, x]) => [k, classed(x, seen)[0]])), seen.p];
-  }
-  return [v, seen.p];
+function classed(v) {
+  let hasP = false;
+  const kept = mapTree(v, {
+    onObject: (o) => {
+      if (o.class === 'N') return { class: 'N', withheld: 'class N' };
+      if (o.class === 'P') hasP = true;
+      return undefined;
+    },
+  });
+  return [kept, hasP];
 }
 
 // What a result was, without its content: its line, the sizes of its lists, and its ids.
-export function summaryOf(result) {
+// Strings are blanked/unsecreted before slicing so a secret or path straddling a cut never leaks.
+export function summaryOf(result, { clean = (s) => s } = {}) {
   if (result === undefined || result === null) return null;
-  if (typeof result !== 'object') return { value: typeof result === 'string' ? result.slice(0, 200) : result };
-  const s = { bytes: Buffer.byteLength(JSON.stringify(result) ?? '') };
-  if (typeof result.line === 'string') s.line = result.line.slice(0, 500);
+  if (typeof result !== 'object') return { value: typeof result === 'string' ? clean(result).slice(0, 200) : result };
+  let bytes = 0;
+  try { bytes = Buffer.byteLength(JSON.stringify(result) ?? ''); } catch { bytes = 0; }
+  const s = { bytes };
+  if (typeof result.line === 'string') s.line = clean(result.line).slice(0, 500);
   const counts = {};
   for (const [k, v] of Object.entries(result)) {
     if (Array.isArray(v)) counts[k] = v.length;
@@ -207,7 +274,8 @@ export function summaryOf(result) {
   }
   if (Object.keys(counts).length) s.counts = counts;
   for (const k of ['id', 'ref', 'run', 'uri', 'duplicate', 'unchanged', 'lane']) {
-    if (['string', 'number', 'boolean'].includes(typeof result[k])) s[k] = result[k];
+    if (typeof result[k] === 'string') s[k] = clean(result[k]);
+    else if (typeof result[k] === 'number' || typeof result[k] === 'boolean') s[k] = result[k];
   }
   return s;
 }
@@ -295,10 +363,10 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   // letters, digits and _ . -, so it is the same in JSON text as in the value. Every statement of
   const secrets = new Set();
   const unsecret = (text) => { let s = text; for (const k of secrets) s = s.split(k).join('[secret]'); return s; };
-  const deep = (v) => (typeof v === 'string' ? unsecret(v) : Array.isArray(v) ? v.map(deep)
-    : v && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v)) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [unsecret(k), deep(x)])) : v);
-  const sealed = (v) => (typeof v === 'string' ? unsecret(v)
-    : v && typeof v === 'object' && !ArrayBuffer.isView(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sealed(x)])) : v);
+  // Every string in a value (plain or class instance), blanked before anything cuts, sums up or
+  // joins it: a key cut short would no longer be found.
+  const deep = (v) => mapTree(v, { onString: unsecret, onKey: unsecret });
+  const sealed = (v) => mapTree(v, { onString: unsecret });
   const db = {
     exec: (sql) => base.exec(sql),
     prepare(sql) {
@@ -692,25 +760,38 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         ({ ctx, tool, args, result } = deep({ ctx: { lane: ctx.lane, via: ctx.via, client: ctx.client }, tool, args, result }));
         if (error) error = { name: error.name, status: error.status, problems: deep(error.problems), message: unsecret(String(error.message ?? error)) };
       }
+      const cleanText = (s) => {
+        if (typeof s !== 'string') return null;
+        const u = unsecret(s);
+        const b = blank(u);
+        return typeof b === 'string' ? unsecret(b) : String(b);
+      };
       const [kept, hasP] = classed(args ?? {});
       let argsText = unsecret(JSON.stringify(noTokens(blank(kept))) ?? '{}');
       const size = Buffer.byteLength(argsText);
       if (size > ARGS_MAX) argsText = JSON.stringify({ truncated: true, bytes: size, sha256: sha256(argsText), head: argsText.slice(0, HEAD) });
-      const summary = error ? null : blank(noTokens(summaryOf(result)));
+      const summary = error ? null : blank(noTokens(summaryOf(result, { clean: cleanText })));
       const problems = error?.problems ?? [];
-      const refusal = !error ? null : blank(error.name === 'Refusal'
-        ? { status: error.status, problems: problems.slice(0, PROBLEMS_MAX).map((p) => ({ field: short(p.field, 200), fix: short(p.fix, 1000) })), ...(problems.length > PROBLEMS_MAX ? { more: problems.length - PROBLEMS_MAX } : {}) }
-        : { status: 500, error: short(String(error.message ?? error).split('\n')[0], 500) });
+      const refusal = !error ? null : (error.name === 'Refusal'
+        ? {
+          status: error.status,
+          problems: problems.slice(0, PROBLEMS_MAX).map((p) => ({ field: short(cleanText(p.field), 200), fix: short(cleanText(p.fix), 1000) })),
+          ...(problems.length > PROBLEMS_MAX ? { more: problems.length - PROBLEMS_MAX } : {}),
+        }
+        : { status: 500, error: short(cleanText(String(error.message ?? error).split('\n')[0]), 500) });
       const records = recordsOf(events, tool, error ? null : result);
       const cls = hasP ? 'P' : 'D';
-      const client = ctx.client && typeof ctx.client === 'object' ? JSON.stringify({ name: short(ctx.client.name, 120), version: short(ctx.client.version, 60) }) : null;
+      const client = ctx.client && typeof ctx.client === 'object' ? JSON.stringify({
+        name: typeof ctx.client.name === 'string' ? unsecret(ctx.client.name).slice(0, 120) : null,
+        version: typeof ctx.client.version === 'string' ? unsecret(ctx.client.version).slice(0, 60) : null,
+      }) : null;
       const summaryText = summary === null ? null : unsecret(JSON.stringify(summary));
       const refusalText = refusal ? unsecret(JSON.stringify(refusal)) : null;
       let id;
       db.exec('BEGIN');
       try {
-        const r = insert.run(time, ctx.lane ?? null, ctx.via ?? 'http', tool, typeof args?.project === 'string' ? args.project.slice(0, 64) : null,
-          argsText, summaryText, error ? (error.status ?? 500) : 200, refusalText, records.length, Math.round(ms * 1000) / 1000, cls, short(args?.model, 120), client);
+        const r = insert.run(time, ctx.lane ?? null, ctx.via ?? 'http', tool, typeof args?.project === 'string' ? unsecret(args.project).slice(0, 64) : null,
+          argsText, summaryText, error ? (error.status ?? 500) : 200, refusalText, records.length, Math.round(ms * 1000) / 1000, cls, short(typeof args?.model === 'string' ? unsecret(args.model) : null, 120), client);
         id = Number(r.lastInsertRowid);
         for (const x of records) insertRecord.run(id, x.record, x.change, x.kind ?? null);
         db.exec('COMMIT');
