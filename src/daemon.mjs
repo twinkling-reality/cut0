@@ -536,7 +536,7 @@ export async function startDaemon(opts = {}) {
             assets: project ? store.listAssets(project).map((a) => assetCard(a, project)) : [],
             claims: project ? store.listClaims({ project, limit: 1000 }) : [],
             jobs: store.jobSummary(project), exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
-            since_seen: project ? store.sinceSeen(project) : Object.fromEntries(projects.map((x) => [x.id, store.sinceSeen(x.id)])),
+            since_seen: project ? store.sinceSeen(project) : store.sinceSeenAll(),
           });
         }
         let m = /^\/api\/board\/post\/(p\d+)$/.exec(p);

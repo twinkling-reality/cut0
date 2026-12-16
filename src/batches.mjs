@@ -51,6 +51,7 @@ export const BATCH_VIEWS = `
 CREATE TABLE IF NOT EXISTS batches (
   id TEXT PRIMARY KEY,
   event INTEGER NOT NULL,
+  last_event INTEGER NOT NULL DEFAULT 0,
   time TEXT NOT NULL,
   project TEXT NOT NULL,
   actor TEXT NOT NULL,
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS batches (
   consecutive_failures INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS batches_project ON batches (project, event);
+CREATE INDEX IF NOT EXISTS batches_project_last ON batches (project, last_event);
 CREATE INDEX IF NOT EXISTS batches_status ON batches (status, event);
 CREATE TABLE IF NOT EXISTS batch_tasks (
   batch TEXT NOT NULL,
@@ -99,6 +101,7 @@ CREATE TABLE IF NOT EXISTS batch_tasks (
   PRIMARY KEY (batch, key)
 );
 CREATE INDEX IF NOT EXISTS batch_tasks_order ON batch_tasks (batch, idx);
+CREATE INDEX IF NOT EXISTS batch_tasks_blocked ON batch_tasks (status, batch, updated_at) WHERE status = 'blocked';
 `;
 
 export const BATCH_TABLES = ['batches', 'batch_tasks'];
@@ -114,6 +117,12 @@ CREATE TABLE IF NOT EXISTS owner_seen (
 
 const json = (s, dflt = null) => (s === null || s === undefined ? dflt : JSON.parse(s));
 const fail = (field, fix, status = 422) => { throw new Refusal({ field, fix }, status); };
+const MACHINE_REASON_RE = /^(?:owner_stopped|stopped|declined|interrupted(?:-with-exports)?|standing-noes|ruling-conflict|plan-waiting|held|missing-input|versions|timeout|failed|turn|finished|max_runs|max_minutes|stop_at|max_cost_usd|max_versions|max_consecutive_failures|min_free_gb|battery|owner)(?: \(\d{3}\)| \d{3})?$/;
+
+function clampLimit(raw, dflt = 50, max = 200) {
+  const n = Math.floor(Number(raw));
+  return Number.isSafeInteger(n) && n >= 1 ? Math.min(max, n) : dflt;
+}
 
 export function defaultRetryDelayMs(attempt) {
   if (attempt <= 1) return 30000;
@@ -147,10 +156,10 @@ export function applyBatches(db, ev, p) {
     const action = p.action;
     if (action === 'start') {
       db.prepare(`INSERT OR REPLACE INTO batches (
-        id, event, time, project, actor, title, stop_at, limits, policy, status, stop_reason, pause_reason,
+        id, event, last_event, time, project, actor, title, stop_at, limits, policy, status, stop_reason, pause_reason,
         started_at, ended_at, updated_at, runs_count, versions_count, reported_cost_usd, consecutive_failures
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, NULL, ?, NULL, ?, 0, 0, 0, 0)`).run(
-        ev.ref, ev.id, ev.time, ev.project, ev.actor, p.title, p.stop_at ?? null,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, NULL, ?, NULL, ?, 0, 0, 0, 0)`).run(
+        ev.ref, ev.id, ev.id, ev.time, ev.project, ev.actor, p.title, p.stop_at ?? null,
         JSON.stringify(p.limits), JSON.stringify(p.policy), ev.time, ev.time,
       );
       const ins = db.prepare(`INSERT OR REPLACE INTO batch_tasks (
@@ -167,11 +176,11 @@ export function applyBatches(db, ev, p) {
     }
     const id = p.batch ?? ev.ref;
     if (action === 'pause') {
-      db.prepare("UPDATE batches SET status = 'paused', pause_reason = 'owner', updated_at = ? WHERE id = ? AND status = 'running'").run(ev.time, id);
+      db.prepare("UPDATE batches SET status = 'paused', pause_reason = 'owner', updated_at = ?, last_event = ? WHERE id = ? AND status = 'running'").run(ev.time, ev.id, id);
     } else if (action === 'resume') {
-      db.prepare("UPDATE batches SET status = 'running', pause_reason = NULL, updated_at = ? WHERE id = ? AND status = 'paused'").run(ev.time, id);
+      db.prepare("UPDATE batches SET status = 'running', pause_reason = NULL, updated_at = ?, last_event = ? WHERE id = ? AND status = 'paused'").run(ev.time, ev.id, id);
     } else if (action === 'stop') {
-      db.prepare("UPDATE batches SET status = 'stopped', stop_reason = 'owner_stopped', pause_reason = NULL, ended_at = coalesce(ended_at, ?), updated_at = ? WHERE id = ? AND status IN ('running', 'paused')").run(ev.time, ev.time, id);
+      db.prepare("UPDATE batches SET status = 'stopped', stop_reason = 'owner_stopped', pause_reason = NULL, ended_at = coalesce(ended_at, ?), updated_at = ?, last_event = ? WHERE id = ? AND status IN ('running', 'paused')").run(ev.time, ev.time, ev.id, id);
       db.prepare("UPDATE batch_tasks SET status = 'stopped', reason = 'owner_stopped', ended_at = coalesce(ended_at, ?), updated_at = ? WHERE batch = ? AND status IN ('queued', 'retrying')").run(ev.time, ev.time, id);
     }
     return;
@@ -206,21 +215,30 @@ export function applyBatches(db, ev, p) {
     if (bRow) {
       const nextRunsCount = bRow.runs_count + (p.run_started ? 1 : 0);
       const nextFails = Number.isInteger(p.consecutive_failures) ? p.consecutive_failures : bRow.consecutive_failures;
-      db.prepare('UPDATE batches SET runs_count = ?, versions_count = ?, reported_cost_usd = ?, consecutive_failures = ?, updated_at = ? WHERE id = ?').run(
-        nextRunsCount, agg.versions, round6(agg.cost), nextFails, ev.time, id,
+      db.prepare('UPDATE batches SET runs_count = ?, versions_count = ?, reported_cost_usd = ?, consecutive_failures = ?, updated_at = ?, last_event = ? WHERE id = ?').run(
+        nextRunsCount, agg.versions, round6(agg.cost), nextFails, ev.time, ev.id, id,
       );
     }
     return;
   }
 
   if (p.op === 'batch') {
-    const sets = ['status = ?', 'updated_at = ?'];
-    const args = [p.status, ev.time];
+    const cur = db.prepare('SELECT status, pause_reason FROM batches WHERE id = ?').get(id);
+    if (!cur || cur.status === 'stopped' || cur.status === 'done') return;
+    // Daemon battery pause only applies while running (never overrides an owner pause or stop).
+    if (p.status === 'paused' && cur.status !== 'running') return;
+    // Daemon auto-resume only applies to a battery-paused batch (never resumes an owner pause).
+    if (p.status === 'running' && (cur.status !== 'paused' || cur.pause_reason !== 'battery')) return;
+    const sets = ['status = ?', 'updated_at = ?', 'last_event = ?'];
+    const args = [p.status, ev.time, ev.id];
     if (p.stop_reason !== undefined) { sets.push('stop_reason = ?'); args.push(p.stop_reason); }
     if (p.pause_reason !== undefined) { sets.push('pause_reason = ?'); args.push(p.pause_reason); }
     if (p.ended === true || p.status === 'done' || p.status === 'stopped') { sets.push('ended_at = coalesce(ended_at, ?)'); args.push(ev.time); }
-    db.prepare(`UPDATE batches SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
-    if (p.skip_remaining === true) {
+    const guard = p.status === 'paused'
+      ? "WHERE id = ? AND status = 'running'"
+      : "WHERE id = ? AND status NOT IN ('stopped', 'done')";
+    const res = db.prepare(`UPDATE batches SET ${sets.join(', ')} ${guard}`).run(...args, id);
+    if (res.changes && p.skip_remaining === true) {
       db.prepare("UPDATE batch_tasks SET status = 'skipped', reason = ?, ended_at = coalesce(ended_at, ?), updated_at = ? WHERE batch = ? AND status IN ('queued', 'retrying')").run(
         p.stop_reason ?? 'stopped', ev.time, ev.time, id,
       );
@@ -231,7 +249,7 @@ export function applyBatches(db, ev, p) {
 // Store-level read/write helpers attached to openStore().
 export function batchStore({ db, tx, append, needProject, head, daemon }) {
   const batchOut = (r) => r && ({
-    id: r.id, event: r.event, time: r.time, project: r.project, actor: r.actor, title: r.title,
+    id: r.id, event: r.event, last_event: r.last_event ?? r.event, time: r.time, project: r.project, actor: r.actor, title: r.title,
     stop_at: r.stop_at, limits: json(r.limits, {}), policy: json(r.policy, {}),
     status: r.status, stop_reason: r.stop_reason, pause_reason: r.pause_reason,
     started_at: r.started_at, ended_at: r.ended_at, updated_at: r.updated_at,
@@ -269,32 +287,61 @@ export function batchStore({ db, tx, append, needProject, head, daemon }) {
     return { event_id: id, time };
   }
 
+  const seenRowOut = (r) => ({
+    event_id: r.event_id ?? 0,
+    time: r.time ?? null,
+    events: r.events ?? 0,
+    exports: r.exports ?? 0,
+    runs: r.runs ?? 0,
+    batches: r.batches ?? 0,
+    blocked: r.blocked ?? 0,
+    decisions: r.decisions ?? 0,
+    scene_proposals: r.scene_proposals ?? 0,
+  });
+
+  const qSinceOne = db.prepare(`
+    SELECT
+      coalesce(s.event_id, 0) AS event_id,
+      s.time AS time,
+      (SELECT count(*) FROM events e WHERE e.project = p.id AND e.id > coalesce(s.event_id, 0) AND e.class <> 'N') AS events,
+      (SELECT count(*) FROM exports x WHERE x.project = p.id AND x.event > coalesce(s.event_id, 0)) AS exports,
+      (SELECT count(*) FROM batches b WHERE b.project = p.id AND b.last_event > coalesce(s.event_id, 0)) AS batches,
+      (SELECT count(*) FROM calls c WHERE c.via = 'runner' AND c.tool = 'run_start' AND c.project = p.id AND c.time > coalesce(s.time, '')) AS runs,
+      (SELECT count(*) FROM batch_tasks t JOIN batches b ON b.id = t.batch WHERE b.project = p.id AND t.status = 'blocked' AND t.updated_at > coalesce(s.time, '')) AS blocked,
+      (SELECT count(*) FROM posts po WHERE po.project = p.id AND po.kind = 'decision' AND po.superseded_by IS NULL AND po.event > coalesce(s.event_id, 0) AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.post = po.id AND a.author = 'owner')) AS decisions,
+      (SELECT count(*) FROM scene_proposals sp WHERE sp.project = p.id AND sp.status = 'open' AND sp.event > coalesce(s.event_id, 0)) AS scene_proposals
+    FROM projects p
+    LEFT JOIN owner_seen s ON s.project = p.id
+    WHERE p.id = ?
+  `);
+
+  const qSinceAll = db.prepare(`
+    SELECT
+      p.id AS project,
+      coalesce(s.event_id, 0) AS event_id,
+      s.time AS time,
+      (SELECT count(*) FROM events e WHERE e.project = p.id AND e.id > coalesce(s.event_id, 0) AND e.class <> 'N') AS events,
+      (SELECT count(*) FROM exports x WHERE x.project = p.id AND x.event > coalesce(s.event_id, 0)) AS exports,
+      (SELECT count(*) FROM batches b WHERE b.project = p.id AND b.last_event > coalesce(s.event_id, 0)) AS batches,
+      (SELECT count(*) FROM calls c WHERE c.via = 'runner' AND c.tool = 'run_start' AND c.project = p.id AND c.time > coalesce(s.time, '')) AS runs,
+      (SELECT count(*) FROM batch_tasks t JOIN batches b ON b.id = t.batch WHERE b.project = p.id AND t.status = 'blocked' AND t.updated_at > coalesce(s.time, '')) AS blocked,
+      (SELECT count(*) FROM posts po WHERE po.project = p.id AND po.kind = 'decision' AND po.superseded_by IS NULL AND po.event > coalesce(s.event_id, 0) AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.post = po.id AND a.author = 'owner')) AS decisions,
+      (SELECT count(*) FROM scene_proposals sp WHERE sp.project = p.id AND sp.status = 'open' AND sp.event > coalesce(s.event_id, 0)) AS scene_proposals
+    FROM projects p
+    LEFT JOIN owner_seen s ON s.project = p.id
+    ORDER BY p.id
+  `);
+
   function sinceSeen(project) {
     checkProjectId(project, 'project');
     needProject(project);
-    const seen = getSeen(project);
-    const events = db.prepare("SELECT count(*) AS n FROM events WHERE project = ? AND id > ? AND class <> 'N'").get(project, seen.event_id).n;
-    const exportsCount = db.prepare('SELECT count(*) AS n FROM exports WHERE project = ? AND event > ?').get(project, seen.event_id).n;
-    const batches = db.prepare("SELECT count(DISTINCT ref) AS n FROM events WHERE project = ? AND id > ? AND kind IN ('batch', 'batch_state') AND ref IS NOT NULL").get(project, seen.event_id).n;
-    const runs = seen.time
-      ? db.prepare("SELECT count(*) AS n FROM calls WHERE via = 'runner' AND tool = 'run_start' AND project = ? AND time > ?").get(project, seen.time).n
-      : db.prepare("SELECT count(*) AS n FROM calls WHERE via = 'runner' AND tool = 'run_start' AND project = ?").get(project).n;
-    const blocked = seen.time
-      ? db.prepare("SELECT count(*) AS n FROM batch_tasks t JOIN batches b ON b.id = t.batch WHERE b.project = ? AND t.status = 'blocked' AND t.updated_at > ?").get(project, seen.time).n
-      : db.prepare("SELECT count(*) AS n FROM batch_tasks t JOIN batches b ON b.id = t.batch WHERE b.project = ? AND t.status = 'blocked'").get(project).n;
-    const decisions = db.prepare("SELECT count(*) AS n FROM posts WHERE project = ? AND kind = 'decision' AND superseded_by IS NULL AND event > ? AND NOT EXISTS (SELECT 1 FROM answers WHERE answers.post = posts.id AND answers.author = 'owner')").get(project, seen.event_id).n;
-    const sceneProposals = db.prepare("SELECT count(*) AS n FROM scene_proposals WHERE project = ? AND status = 'open' AND event > ?").get(project, seen.event_id).n;
-    return {
-      event_id: seen.event_id,
-      time: seen.time,
-      events,
-      exports: exportsCount,
-      runs,
-      batches,
-      blocked,
-      decisions,
-      scene_proposals: sceneProposals,
-    };
+    return seenRowOut(qSinceOne.get(project) ?? {});
+  }
+
+  function sinceSeenAll() {
+    const out = {};
+    for (const r of qSinceAll.all()) out[r.project] = seenRowOut(r);
+    return out;
   }
 
   return {
@@ -312,20 +359,36 @@ export function batchStore({ db, tx, append, needProject, head, daemon }) {
         args.push(...list);
       }
       const order = status ? 'ORDER BY event ASC' : 'ORDER BY event DESC';
-      return db.prepare(`SELECT * FROM batches ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ${order} LIMIT ?`).all(...args, limit).map(batchOut);
+      const safeLimit = clampLimit(limit, 50, 200);
+      return db.prepare(`SELECT * FROM batches ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ${order} LIMIT ?`).all(...args, safeLimit).map(batchOut);
     },
     listBatchTasks(batchId) {
       return db.prepare('SELECT * FROM batch_tasks WHERE batch = ? ORDER BY idx').all(batchId).map(taskOut);
     },
+    listBatchTasksFor(batchIds) {
+      const map = new Map();
+      if (!Array.isArray(batchIds) || !batchIds.length) return map;
+      for (const id of batchIds) map.set(id, []);
+      const rows = db.prepare(`SELECT * FROM batch_tasks WHERE batch IN (${batchIds.map(() => '?').join(', ')}) ORDER BY batch, idx`).all(...batchIds);
+      for (const r of rows) map.get(r.batch)?.push(taskOut(r));
+      return map;
+    },
     getBatchTask(batchId, key) {
       return taskOut(db.prepare('SELECT * FROM batch_tasks WHERE batch = ? AND key = ?').get(batchId, key));
     },
-    recordBatchState(project, batchId, payload, { cls = 'D' } = {}) {
-      return tx(() => append({ ...daemon, project, ref: batchId, class: cls }, 'batch_state', { ...payload, batch: batchId }));
+    recordBatchState(project, batchId, payload, { cls } = {}) {
+      const hasFreeText = Boolean(
+        (Array.isArray(payload?.milestone?.plan_lines) && payload.milestone.plan_lines.length > 0)
+        || (typeof payload?.held === 'string' && payload.held.length > 0)
+        || (typeof payload?.reason === 'string' && payload.reason.length > 0 && !MACHINE_REASON_RE.test(payload.reason)),
+      );
+      const evClass = (cls === 'P' || hasFreeText) ? 'P' : (cls ?? 'D');
+      return tx(() => append({ ...daemon, project, ref: batchId, class: evClass }, 'batch_state', { ...payload, batch: batchId }));
     },
     getSeen,
     markSeen,
     sinceSeen,
+    sinceSeenAll,
   };
 }
 
@@ -783,11 +846,12 @@ export function createBatches({
     }
     if (policy.on_battery === 'pause') {
       const pwr = await powerStatus().catch(() => ({ onBattery: false }));
-      if (stopping) return { ok: false };
+      const again = store.getBatch(b.id);
+      if (stopping || !again || again.status !== 'running') return { ok: false };
       if (pwr?.onBattery) {
-        store.recordBatchState(b.project, b.id, { op: 'batch', status: 'paused', pause_reason: 'battery' });
+        store.recordBatchState(again.project, again.id, { op: 'batch', status: 'paused', pause_reason: 'battery' });
         notifyActive();
-        scheduleBatteryRecheck(b.id);
+        scheduleBatteryRecheck(again.id);
         return { ok: false, paused: true };
       }
     }
@@ -1235,10 +1299,10 @@ export function createBatches({
     return c;
   }
 
-  function batchSummary(b) {
-    const tasks = store.listBatchTasks(b.id);
-    const seen = store.getSeen(b.project);
-    const updatedSince = db.prepare("SELECT 1 FROM events WHERE project = ? AND ref = ? AND id > ? AND kind IN ('batch', 'batch_state') LIMIT 1").get(b.project, b.id, seen.event_id);
+  function batchSummary(b, { tasks = null, seen = null } = {}) {
+    const list = tasks ?? store.listBatchTasks(b.id);
+    const curSeen = seen ?? store.getSeen(b.project);
+    const lastEv = b.last_event ?? b.event ?? 0;
     return {
       id: b.id,
       project: b.project,
@@ -1254,8 +1318,8 @@ export function createBatches({
       reported_cost_usd: b.reported_cost_usd,
       limits: b.limits,
       policy: b.policy,
-      counts: taskCounts(tasks, b),
-      updated_since_seen: !!updatedSince,
+      counts: taskCounts(list, b),
+      updated_since_seen: lastEv > curSeen.event_id,
     };
   }
 
@@ -1484,15 +1548,20 @@ export function createBatches({
   function view(p, params) {
     if (p === '/api/board/batches') {
       const project = params.get('project');
-      const limit = Math.max(1, Math.min(200, Number(params.get('limit')) || 50));
+      const limit = clampLimit(params.get('limit'), 50, 200);
       if (project !== null && project !== '') {
         checkProjectId(project, 'project');
         store.needProject(project);
-        const list = store.listBatches({ project, limit }).map(batchSummary);
-        return door.guard({ project, since_seen: store.sinceSeen(project), batches: list });
+        const rows = store.listBatches({ project, limit });
+        const tasksByBatch = store.listBatchTasksFor(rows.map((b) => b.id));
+        const since = store.sinceSeen(project);
+        const list = rows.map((b) => batchSummary(b, { tasks: tasksByBatch.get(b.id) ?? [], seen: since }));
+        return door.guard({ project, since_seen: since, batches: list });
       }
-      const list = store.listBatches({ limit }).map(batchSummary);
-      const since = Object.fromEntries(store.listProjects().map((x) => [x.id, store.sinceSeen(x.id)]));
+      const rows = store.listBatches({ limit });
+      const tasksByBatch = store.listBatchTasksFor(rows.map((b) => b.id));
+      const since = store.sinceSeenAll();
+      const list = rows.map((b) => batchSummary(b, { tasks: tasksByBatch.get(b.id) ?? [], seen: since[b.project] ?? { event_id: 0, time: null } }));
       return door.guard({ batches: list, since_seen: since });
     }
     const m = /^\/api\/board\/batches\/(bt[1-9]\d{0,11})$/.exec(p);

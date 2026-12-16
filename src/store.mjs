@@ -142,9 +142,10 @@ CREATE TABLE IF NOT EXISTS lanes (name TEXT PRIMARY KEY, first_time TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS checkpoints (event INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, data TEXT NOT NULL, downloaded TEXT);
--- The allows of a no for a run, and auth-bearing events, found without reading every event.
+-- The allows of a no for a run, auth-bearing events, and per-project non-N counts, found without reading every event.
 CREATE INDEX IF NOT EXISTS events_allow ON events (id) WHERE kind = 'allow';
 CREATE INDEX IF NOT EXISTS events_auth ON events (id) WHERE kind IN ('token', 'revoke', 'setting', 'hold', 'passkey');
+CREATE INDEX IF NOT EXISTS events_proj_id ON events (project, id, class) WHERE class <> 'N';
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
@@ -161,6 +162,10 @@ const VIEW_INDEXES = `
 CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
 CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
 CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
+CREATE INDEX IF NOT EXISTS exports_proj_event ON exports (project, event);
+CREATE INDEX IF NOT EXISTS posts_proj_kind_event ON posts (project, kind, superseded_by, event, id);
+CREATE INDEX IF NOT EXISTS answers_post_author ON answers (post, author);
+CREATE INDEX IF NOT EXISTS scene_proposals_proj_status_event ON scene_proposals (project, status, event);
 `;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -323,7 +328,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hadBatches = hasTable('batches');
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches))) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
@@ -343,6 +348,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   db.exec(SEEN_TABLE);
   db.exec(CALLS);
   syncTriggers(db, CALLS);
+  db.exec("CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start'");
 
   const q = {
     head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
