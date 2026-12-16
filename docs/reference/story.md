@@ -63,14 +63,20 @@ A piece an agent may not see reads as held media. `made` says how the cut came t
 
 ### A suggested boundary
 
-`{"at_s", "film_s", "basis": [...], "op": {...}}`: a time into the scene, the same time in the
-film, what it rests on (`gap`, `chapter`, `marker`, `transition`, `song section`, `song stop`, and
-`edit` when it was moved to the nearest edit within half a second), and the owner op that accepts
-it: `divide` for a section as the `film` op made it, `split` for a scene cut from one. Song sections
-and stops come from observations `music.section` and `music.mark` on the media the scene plays.
-Gaps, chapter markers, transitions and song sections and stops suggest a boundary. An ordinary
-marker suggests none by itself (an edit may carry hundreds); one where something else suggests a
-boundary is listed in its `basis`. Nothing is applied until the owner sends the op.
+`{"at_s", "film_s", "at", "film", "basis": [...], "op": {...}, "still": {...}}`: a time into the
+scene (`at_s` in seconds and `at` as an exact fraction string), the same time in the film (`film_s`
+in seconds and `film` as an exact fraction string, both null when covered by a pick), what it rests
+on (`gap`, `chapter`, `marker`, `transition`, `song section`, `song stop`, and `edit` when it was
+moved to the nearest edit within half a second), the owner op that accepts it (`divide` for a
+section as the `film` op made it, `split` for a scene cut from one), and `still`: a ready preview
+and stills request (`{"project", "recipe": "range", "of": ...}`) with exact fraction times for the
+part starting at this boundary up to the next suggested boundary (or the end of the scene), capped
+to 60 seconds on the first video or project segment's frame grid, or null for an agent when that
+part contains held media. Song sections and stops come from observations `music.section` and
+`music.mark` on the media the scene plays. Gaps, chapter markers, transitions and song sections and
+stops suggest a boundary. An ordinary marker suggests none by itself (an edit may carry hundreds);
+one where something else suggests a boundary is listed in its `basis`. Nothing is applied until the
+owner sends the op.
 
 ## A choice
 

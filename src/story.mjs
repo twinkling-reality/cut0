@@ -385,7 +385,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       notes: [...notesOn(n.id), ...(carried.get(n.id) ?? [])],
       threads: threadsOf.get(n.id) ?? [],
       working: working.filter((w) => w.scenes.has(n.id)).map(workOut),
-      suggested: suggestionsFor(store, project, film, n),
+      suggested: suggestionsFor(store, project, film, n, reader),
       children: n.children.map(sceneOut),
     };
   }

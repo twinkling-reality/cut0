@@ -19,10 +19,10 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
 import { round6, rangeUri } from './records.mjs';
-import { rangeOf } from './preview-plan.mjs';
-import { seconds } from './time.mjs';
+import { rangeOf, MAX_RANGE_S } from './preview-plan.mjs';
+import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
 import { FILM } from './scenes.mjs';
-import { ZERO, filmOf } from './scene-tree.mjs';
+import { ZERO, filmOf, splitAt, sumOf } from './scene-tree.mjs';
 
 const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
 const numRun = (r) => Number(String(r).slice(1));
@@ -117,7 +117,8 @@ export function sceneRanges(store, project, scene, reader) {
 }
 
 // The boundaries cut0 suggests inside a scene that plays its cut from a Final Cut project:
-export function suggestionsFor(store, project, film, n) {
+// [{ at_s, film_s, at, film, basis, op, still }], in scene order.
+export function suggestionsFor(store, project, film, n, reader = { owner: false, seen: () => false, shown: () => false }) {
   if (n.plays !== 'cut' || n.children.length || !n.segs.some((s) => s.fc)) return [];
   const found = new Map();
   let at = ZERO;
@@ -158,11 +159,35 @@ export function suggestionsFor(store, project, film, n) {
   const action = n.row.made === 'final-cut' ? 'divide' : 'split';
   // An ordinary marker only adds to a boundary something else suggests.
   const alone = (f) => [...f.basis].every((b) => b === 'marker' || b === 'edit');
-  return [...found.values()].filter((f) => !alone(f)).sort((a, b) => a.t.cmp(b.t)).map((f) => {
+  const list = [...found.values()].filter((f) => !alone(f)).sort((a, b) => a.t.cmp(b.t));
+  // Ready stills/preview request for the part starting at one boundary, capped to MAX_RANGE_S on
+  // the first video or project segment's frame grid. Null when empty or held for a non-owner reader.
+  function stillForPart(part) {
+    if (!part.length) return null;
+    if (!reader.owner && part.some((s) => !reader.shown({ asset: s.asset, in_s: s.in.toNumber(), out_s: s.out.toNumber() }))) return null;
+    const rate = part.find((x) => x.rate)?.rate ?? null;
+    const limit = rate ? onGrid(frameAtOrBefore(seconds(MAX_RANGE_S), rate), rate) : seconds(MAX_RANGE_S);
+    const [first] = splitAt(film.fc, part, limit);
+    if (!first.length) return null;
+    if (first.length === 1) {
+      const s = first[0];
+      if (s.rate && onGrid(nearestFrame(s.out, s.rate), s.rate).cmp(onGrid(nearestFrame(s.in, s.rate), s.rate)) <= 0) return null;
+      return { project, recipe: 'range', of: { asset: s.asset, in: s.in.toString(), out: s.out.toString() } };
+    }
+    if (rate && onGrid(nearestFrame(sumOf(first), rate), rate).cmp(ZERO) <= 0) return null;
+    return { project, recipe: 'range', of: { ranges: first.map((s) => rangeUri(s.asset, s.in, s.out)) } };
+  }
+  return list.map((f, i) => {
     const at_s = secs(f.t);
+    const end = i + 1 < list.length ? list[i + 1].t : n.length;
+    const [, afterStart] = splitAt(film.fc, n.segs, f.t);
+    const [part] = splitAt(film.fc, afterStart, end.sub(f.t));
     return {
-      at_s, film_s: n.film_in === null ? null : secs(n.film_in.add(f.t)), basis: BASES.filter((b) => f.basis.has(b)),
+      at_s, film_s: n.film_in === null ? null : secs(n.film_in.add(f.t)),
+      at: f.t.toString(), film: n.film_in === null ? null : n.film_in.add(f.t).toString(),
+      basis: BASES.filter((b) => f.basis.has(b)),
       op: { op: 'scene', project, action, scene: n.id, at_s: action === 'divide' ? [at_s] : at_s },
+      still: stillForPart(part),
     };
   });
 }

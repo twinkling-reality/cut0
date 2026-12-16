@@ -374,6 +374,7 @@ export function createPreviews({
   }
 
   function specOf(a) {
+    if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: 'request', fix: 'a preview request is an object: {"project", "recipe", ...}.' });
     checkProjectId(a.project, 'project');
     store.needProject(a.project);
     const project = a.project;
@@ -943,21 +944,29 @@ export function createPreviews({
     if (p === '/api/board/preview' && req.method === 'POST') return sendJson(res, 201, request(body ?? {}, { owner: true }));
     if (p === '/api/board/stills') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-      const list = body?.stills;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Refusal({ field: 'stills', fix: `stills is a list of 0 to ${STILLS_ASKED} preview requests, as the story read gives them.` });
+      const list = body.stills;
       if (!Array.isArray(list) || list.length > STILLS_ASKED) throw new Refusal({ field: 'stills', fix: `stills is a list of 0 to ${STILLS_ASKED} preview requests, as the story read gives them.` });
       const extra = Object.keys(body).find((k) => k !== 'stills' && k !== 'focus');
       if (extra !== undefined) throw new Refusal({ field: extra.slice(0, 40), fix: 'a stills call takes stills and focus only.' });
       if (body.focus !== undefined && typeof body.focus !== 'boolean') throw new Refusal({ field: 'focus', fix: 'focus is true or false: true when the first still is the one in focus.' });
-      const specs = list.map((a, i) => {
+      // Per-item refusals answer refused for that item alone so valid items in the batch still run.
+      // A request naming what is not there (404, 410) is none, not in cut0.
+      const specs = list.map((a) => {
         try { return { spec: specOf(a) }; } catch (e) {
           if (!(e instanceof Refusal)) throw e;
-          if (e.status === 404 || e.status === 410) return { gone: true };
-          throw new Refusal(e.problems.map((p) => ({ ...p, field: `stills[${i}].${p.field}` })), 422);
+          if (e.status === 404 || e.status === 410) return { answer: { id: null, status: 'none', why: 'not in cut0' } };
+          return {
+            answer: {
+              id: null, status: 'refused', field: e.problems[0]?.field ?? null, fix: e.problems[0]?.fix ?? null,
+              problems: e.problems, line: e.problems.map((p) => `${p.field}: ${p.fix}`).join(' '),
+            },
+          };
         }
       });
       const by = Date.now() + STILLS_ANSWER_MS;
       const focus = body.focus === true;
-      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => (specs[i].gone ? { id: null, status: 'none', why: 'not in cut0' } : stillFor(a, { by, first: focus && i === 0, spec: specs[i].spec })))) });
+      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => (specs[i].answer ?? stillFor(a, { by, first: focus && i === 0, spec: specs[i].spec })))) });
     }
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);

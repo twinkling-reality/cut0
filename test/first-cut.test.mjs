@@ -183,6 +183,85 @@ test('suggested boundaries rest on gaps, chapters, transitions and song sections
   s.close();
 });
 
+test('each suggested boundary carries exact fraction times and a ready still request capped to 60 s, withheld when held for an agent', () => {
+  const s = fresh('first-cut-suggest-still');
+  const env = extractorActor('song', 'test', '1');
+  const run = s.startRun(env, 'demo', { params: {} });
+  s.observe(run, [{ name: 'music.section', about: { asset: mediaAssetId('U-S'), in: '22', out: '22' }, value: { label: 'chorus' } }]);
+  owner(s, { op: 'film', project: 'demo', sequences: [MID, INTRO] });
+  const intro = tree(s).film.children[1];
+  // Exact fraction strings for at and film (MID is 60 s before INTRO).
+  assert.deepEqual(intro.suggested.map((x) => [x.at, x.film]), [
+    ['1001/400', '25001/400'],
+    ['7007/1000', '67007/1000'],
+    ['1251/125', '8751/125'],
+    ['17017/1000', '77017/1000'],
+  ]);
+  // Each still request spans from this boundary to the next (or end of scene) with exact fractions.
+  assert.deepEqual(intro.suggested.map((x) => x.still), [
+    { project: 'demo', recipe: 'range', of: { asset: INTRO, in: '1001/400', out: '7007/1000' } },
+    { project: 'demo', recipe: 'range', of: { asset: INTRO, in: '7007/1000', out: '1251/125' } },
+    { project: 'demo', recipe: 'range', of: { asset: INTRO, in: '1251/125', out: '17017/1000' } },
+    { project: 'demo', recipe: 'range', of: { asset: INTRO, in: '17017/1000', out: '11011/500' } },
+  ]);
+  // For an agent when part of the sequence is held: still is null for held parts and kept for unheld parts.
+  const holdingReader = {
+    owner: false,
+    seen: (_p, c) => c !== 'P',
+    shown: ({ asset, in_s, out_s }) => !(asset === INTRO && in_s < 8 && out_s > 6),
+    lane: 'lane-a',
+  };
+  const agentIntro = tree(s, holdingReader).film.children[1];
+  assert.equal(agentIntro.suggested[0].still, null, 'span [2.5025, 7.007] overlaps held [6, 8]');
+  assert.equal(agentIntro.suggested[1].still, null, 'span [7.007, 10.008] overlaps held [6, 8]');
+  assert.deepEqual(agentIntro.suggested[2].still, { project: 'demo', recipe: 'range', of: { asset: INTRO, in: '1251/125', out: '17017/1000' } });
+  assert.deepEqual(agentIntro.suggested[3].still, { project: 'demo', recipe: 'range', of: { asset: INTRO, in: '17017/1000', out: '11011/500' } });
+  // A long project (> 60 s) at 23.976, 25 and 29.97 caps each suggested boundary's still to <= 60 s on the frame grid.
+  const doc = library();
+  const longProjects = [
+    ['P-L24', F24, 23.976, 2400],
+    ['P-L25', F25, 25, 2500],
+    ['P-L30', F30, 29.97, 3000],
+  ];
+  for (const [id, frame, fps, total] of longProjects) {
+    doc.projects.push({
+      id, name: id, event: id, durationR: at(total, frame), duration: total, frameDuration: `${frame}s`, fps, frameSize: [320, 180], modDate: '2026-01-05T10:00:00Z',
+      timeline: [
+        { kind: 'clip', id: `${id}-1`, lane: 0, startR: at(0, frame), durationR: at(100, frame), sourceStartR: '0s', assetUIDs: ['U-A'], tc: '00:00:00:00' },
+        { kind: 'gap', id: `${id}-g`, lane: 0, startR: at(100, frame), durationR: at(50, frame), tc: '00:00:04:00' },
+        { kind: 'clip', id: `${id}-2`, lane: 0, startR: at(150, frame), durationR: at(total - 150, frame), sourceStartR: '0s', assetUIDs: ['U-B'], tc: '00:00:06:00' },
+      ],
+      markers: [{ id: `${id}-ch`, kind: 'chapter', tR: at(50, frame) }],
+    });
+  }
+  const s2 = openStore(path.join(tmpDir('first-cut-suggest-long'), 'cut0.db'));
+  s2.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  const previews = createPreviews({ store: s2, dataDir: tmpDir('first-cut-suggest-long-data'), secret: () => 'x', loadLimit: -1, pollMs: 5 });
+  createStory({ store: s2, previews });
+  createScenePlans({ store: s2 });
+  read(s2, doc, 1);
+  owner(s2, { op: 'film', project: 'demo', sequences: longProjects.map(([id]) => sequenceAssetId(id)) });
+  const secs2 = storyOf(s2, 'demo', { reader: OWNER_READER, previews }).film.children;
+  for (const [i, sc] of secs2.entries()) {
+    const [id, frame] = longProjects[i];
+    assert.equal(sc.suggested.length, 2, id);
+    for (const b of sc.suggested) {
+      assert.ok(b.still && typeof b.still.of.in === 'string' && typeof b.still.of.out === 'string', `${id}: ${JSON.stringify(b)}`);
+      assert.ok(!b.still.of.in.includes('.') && !b.still.of.out.includes('.'), `${id}: exact fractions, never decimals: ${JSON.stringify(b.still.of)}`);
+      const len = seconds(b.still.of.out).sub(seconds(b.still.of.in));
+      assert.ok(len.cmp(seconds(0)) > 0 && len.cmp(seconds(60)) <= 0, `${id}: length ${len.toNumber()} s`);
+      // Accepted directly by previews.lookup without throwing Refusal 422.
+      const looked = previews.lookup(b.still, { owner: true });
+      assert.ok(looked.id && looked.status !== 'none', `${id}: ${JSON.stringify(looked)}`);
+    }
+    // Second boundary has > 60 s remaining, so its still is within one frame of 60 s.
+    const lastLen = seconds(sc.suggested[1].still.of.out).sub(seconds(sc.suggested[1].still.of.in));
+    assert.ok(lastLen.cmp(seconds(60).sub(seconds(frame))) > 0, `${id}: ${lastLen.toNumber()} s`);
+  }
+  s2.close();
+  s.close();
+});
+
 test('hundreds of ordinary markers suggest no boundary by themselves: a few chapters do, with the markers on them beside', () => {
   const doc = library();
   const mid = doc.projects.find((x) => x.id === 'P-MID');
