@@ -271,6 +271,9 @@ test('nothing told from a held range, or from the sound around it a decode can c
     const [beats] = all.filter((o) => o.name === 'music.beats');
     const { params } = d.store.getRun(beats.run);
     assert.deepEqual(params.held, hold, name);
+    // A lossy file was encoded with what is held in it: the run says so, and which codec it was.
+    assert.equal(params.source_lossy, pad > 0, name);
+    assert.equal(params.source_codec, { 'song.wav': 'pcm_s16le', 'song.flac': 'flac', 'song.mp3': 'mp3', 'song.m4a': 'aac' }[name], name);
     assert.ok(params.muted.some(([a, b]) => a <= 30 - pad && b >= 31 + pad), `${name}: ${JSON.stringify(params.muted)} is silent past the hold by ${pad} s`);
     const near = (t) => t >= 30 - pad - 0.01 && t <= 31 + pad + 0.01;
     for (const o of all.filter((x) => x.run === beats.run)) {

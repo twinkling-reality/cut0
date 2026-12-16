@@ -107,8 +107,24 @@ what the analysis hears, with the sound a decode can carry out of it: 10 ms more
 samples of the file, if that is longer, for a file under 2 kHz), and for a lossy file at least a
 quarter second, as the copy cut0 serves pads it. Outside that the decode is the one an unheld song
 gets, sample for sample. A run records what was silent, and nothing told from a silent second is
-kept, its ends included, so nothing it reports depends on what
-is held: a hold added, changed or
+kept, its ends included.
+
+What a run reports never depends on what is inside a held range for a lossless file (PCM, FLAC,
+ALAC), and the same holds for a lossy one whose encoder coded each frame on its own. A lossy file
+was encoded with what is held in it, though, and an encoder with a bit reservoir or rate control
+across the file (AAC, Opus, MP3 with its reservoir) can let it shape the rest faintly: in tests,
+traces 36 to 63 dB under the song, up to the whole file away. That is in the file before cut0 reads
+it, the copy cut0 serves carries it too, and no pad removes it. A run records the source's codec and
+whether it is lossy (`source_codec`, `source_lossy`); for a lossy file the only complete hold is the
+whole file.
+
+Where a hold sits can still change what is reported outside it, though not what is in it: a lift is
+weighed against rises in the 8 s around it, a drop against the bass earlier in the song, and
+sections and tempo against the whole song, all of which hear a held range as silence. In tests a
+50 ms hold moved a section boundary 20 s away by half a second, and a held verse turned the drop
+after it into a lift.
+
+A hold added, changed or
 released after a song was measured, by the owner or by an agent's post, has it measured again with
 what is held then silent, and nothing of the earlier measurement is given out under a hold it did
 not have silent. A post whose hold the song already has, or a post that is refused, changes no hold

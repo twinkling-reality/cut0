@@ -419,12 +419,13 @@ export function createIngest({
     const file = sourceOf(job.project, asset.id);
     const stream = why ? null : await streamFor(asset, file);
     if (!why && stream === null) return NO_SOUND;
+    const pad = padOf({ ...asset, path: file }, file);
     const out = why ? { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null }
-      : await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad: padOf({ ...asset, path: file }, file), sourceRate: asset.sound?.rate, onProgress: progress(job) });
+      : await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: asset.sound?.rate, onProgress: progress(job) });
     const held = Array.isArray(hold) ? hold : [];
     const silent = Array.isArray(hold) ? out.muted ?? hold : null;
     const env = await actor('music', 'cut0 music (Accelerate): spectral flux, Ellis 2007 beats, Foote 2000 novelty');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { rate: MUSIC_RATE, hop_s: out.hop_s, beat_window_s: 0.07, heard_music: round6(heard.music), heard_speech: round6(heard.speech), gate: SONG_GATE, music_gate: MUSIC_GATE, muted: silent ?? [], held } });
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { rate: MUSIC_RATE, hop_s: out.hop_s, beat_window_s: 0.07, heard_music: round6(heard.music), heard_speech: round6(heard.speech), gate: SONG_GATE, music_gate: MUSIC_GATE, muted: silent ?? [], held, source_codec: asset.audio ?? asset.sound?.codec ?? null, source_lossy: pad > 0 } });
     const items = [];
     const range = (t, tEnd, item) => {
       const [a, b] = heardRange(item.name, t, tEnd);
