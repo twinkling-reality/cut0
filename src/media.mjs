@@ -31,6 +31,8 @@ export const MIME = {
 // or "tier" (the default) to leave it to each job. niced() is the command prefix now.
 const TASKPOLICY = '/usr/sbin/taskpolicy';
 const HAS_TASKPOLICY = fs.existsSync(TASKPOLICY);
+// Work the owner is looking at now (a scene's first frame, the preview of the scene in focus) runs
+// at "owner": no clamp and no nice, whatever setQos set, since the owner waits on it.
 const QOS = ['background', 'utility'];
 const jobQos = new AsyncLocalStorage();
 let qosAll;
@@ -40,16 +42,23 @@ export function setQos(level = 'tier') {
   return niced();
 }
 export function withQos(level, fn) {
-  if (!QOS.includes(level)) throw new Error(`QoS is "background" or "utility", not ${level}`);
+  if (!QOS.includes(level) && level !== 'owner') throw new Error(`QoS is "background", "utility" or "owner", not ${level}`);
   return jobQos.run(level, fn);
 }
-export const qosNow = () => (qosAll !== undefined ? qosAll : jobQos.getStore() ?? 'background');
+export const qosNow = () => {
+  const job = jobQos.getStore();
+  return job === 'owner' ? 'owner' : qosAll !== undefined ? qosAll : job ?? 'background';
+};
 export function niced() {
   const level = qosNow();
+  if (level === 'owner') return [];
   return [...(level && HAS_TASKPOLICY ? [TASKPOLICY, '-c', level] : []), 'nice', '-n', '10'];
 }
 // Spawn a media tool under niced(): [command, args].
-export const nicedCmd = (cmd, args) => { const [first, ...rest] = niced(); return [first, [...rest, cmd, ...args]]; };
+export const nicedCmd = (cmd, args) => {
+  const prefix = niced();
+  return prefix.length ? [prefix[0], [...prefix.slice(1), cmd, ...args]] : [cmd, args];
+};
 
 // ffprobe and ffmpeg read only local files in these containers: no playlists, no network, no
 // concat lists and no image sequences, so a file inside a root cannot make them read anything

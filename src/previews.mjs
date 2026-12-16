@@ -144,9 +144,11 @@ export function createPreviews({
   // scene read): each joins the queue by itself once one of the owner's is made. At most LATER_MAX.
   const later = [];
   const waiters = [];
-  let running = null;
+  // The preview being made in each turn: the owner's (what the owner looks at, made at once at
+  // owner QoS and never held by the load limit) and the agents' (at utility QoS, waiting while the
+  const runs = { owner: null, agents: null };
+  const aborts = new Set();
   let stopping = false;
-  let abort = null;
   const state = { renders: 0, waiting: null, encoder: null };
 
   // ---------- records: one small file per preview id ----------
@@ -512,13 +514,13 @@ export function createPreviews({
     return plan;
   }
 
-  // ---------- the render queue: one at a time, niced, at utility QoS, waiting while the Mac is busy ----------
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
-  const queued = (key) => running?.key === key || queue.some((q) => q.plan.key === key);
+  const queued = (key) => runs.owner?.key === key || runs.agents?.key === key || queue.some((q) => q.plan.key === key);
   const isLater = (key) => later.some((q) => q.plan.key === key);
   // wait: the owner's read that waits past the cap; true when the preview waits in later.
-  function enqueue(plan, rec, lane, { wait = false } = {}) {
+  // owner: the owner looking at it (the owner's board or a URL it signed), made in the owner's turn.
+  function enqueue(plan, rec, lane, { wait = false, owner = false } = {}) {
     if (queued(plan.key)) return false;
     const again = 'ask again once one of them is ready (preview {"id": "<id>"} says).';
     const mine = queue.filter((q) => q.lane === lane).length;
@@ -527,7 +529,7 @@ export function createPreviews({
     if (!lane && mine >= RENDERS_ALL && wait) {
       if (!isLater(plan.key)) {
         if (later.length >= LATER_MAX) later.shift();
-        later.push({ plan, rec, lane: null });
+        later.push({ plan, rec, lane: null, owner });
       }
       return true;
     }
@@ -535,7 +537,7 @@ export function createPreviews({
     if (lane && mine >= LANE_RENDERS) throw new Refusal({ field: 'preview', fix: `lane ${lane} has ${mine} previews waiting to be made, the most for one lane: ${again}` }, 429);
     const agents = queue.filter((q) => q.lane).length;
     if (lane && agents >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `agents have ${agents} previews waiting to be made, the most in all: ${again}` }, 429);
-    queue.push({ plan, rec, lane });
+    queue.push({ plan, rec, lane, owner: owner && !lane });
     pump();
     return false;
   }
@@ -546,29 +548,32 @@ export function createPreviews({
       if (!queued(next.plan.key)) queue.push(next);
     }
   }
-  function settle() { if (!running && !queue.length && !later.length) for (const w of waiters.splice(0)) w(); }
-  async function pump() {
+  function settle() { if (!runs.owner && !runs.agents && !queue.length && !later.length) for (const w of waiters.splice(0)) w(); }
+  function pump() {
     fromLater();
-    if (running || stopping) return settle();
-    const next = queue.shift();
-    if (!next) return settle();
-    running = next.plan;
+    if (stopping) return settle();
+    const take = (mine) => { const i = queue.findIndex(mine); return i < 0 ? null : queue.splice(i, 1)[0]; };
+    if (!runs.owner) { const next = take((q) => q.owner); if (next) make('owner', next); }
+    if (!runs.agents) { const next = take((q) => !q.owner); if (next) make('agents', next); }
+    return settle();
+  }
+  async function make(turn, next) {
+    runs[turn] = next.plan;
     try {
-      while (!stopping && os.loadavg()[0] > loadLimit) { state.waiting = 'load'; await sleep(pollMs); }
-      state.waiting = null;
-      if (!stopping) await render(next.plan, next.rec);
+      while (turn === 'agents' && !stopping && os.loadavg()[0] > loadLimit) { state.waiting = 'load'; await sleep(pollMs); }
+      if (turn === 'agents') state.waiting = null;
+      if (!stopping) await render(next.plan, next.rec, turn === 'owner' ? 'owner' : 'utility');
     } catch (e) {
       const line = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
       failures.set(next.plan.key, { line, at: Date.now() });
       if (!stopping) log(`preview ${next.rec.id} failed: ${line}`);
     } finally {
-      running = null;
-      abort = null;
+      runs[turn] = null;
       setImmediate(pump);
     }
   }
 
-  async function render(plan, rec) {
+  async function render(plan, rec, qos) {
     const out = fileOf(plan.key);
     if (fs.existsSync(out)) return;
     const tmp = `${out}.part-${process.pid}.mp4`;
@@ -581,10 +586,13 @@ export function createPreviews({
     let bps = plan.bps;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        abort = new AbortController();
+        const abort = new AbortController();
         const run = async (encoder) => {
+          aborts.add(abort);
           const go = () => ffmpeg(renderArgs(plan.job, resolve, tmp, { bps, encoder, comment: COMMENT }), { signal: abort.signal });
-          await withQos('utility', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+          try {
+            await withQos(qos, () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+          } finally { aborts.delete(abort); }
           state.encoder = encoder;
         };
         try { await run('videotoolbox'); } catch (e) {
@@ -647,7 +655,7 @@ export function createPreviews({
 
   // Where a preview is now. queue: false only reads (a listing); otherwise a missing file is queued,
   // for the lane that asks (null: the owner).
-  function statusOf(rec, { queue: q = true, lane = null, wait = false } = {}) {
+  function statusOf(rec, { queue: q = true, lane = null, wait = false, owner = false } = {}) {
     const plan = planOf(rec);
     if (rec.key !== plan.key) {
       // A new plan (a hold changed, a file became playable): the file made for the old one goes.
@@ -661,7 +669,7 @@ export function createPreviews({
     if (failed && Date.now() - failed.at < retryMs) return { rec, plan, status: 'failed', error: failed.line };
     if (isLater(plan.key)) return { rec, plan, status: 'waiting', line: WAITING_LINE };
     if (!q) return queued(plan.key) ? { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) } : { rec, plan, status: 'not made', line: 'made when the owner opens it' };
-    if (enqueue(plan, rec, lane, { wait })) return { rec, plan, status: 'waiting', line: WAITING_LINE };
+    if (enqueue(plan, rec, lane, { wait, owner })) return { rec, plan, status: 'waiting', line: WAITING_LINE };
     return { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) };
   }
 
@@ -721,7 +729,7 @@ export function createPreviews({
       '-map', '0:v:0', '-frames:v', '1', '-vf', fit, '-q:v', '4', '-f', 'image2', tmp];
     try {
       const go = () => ffmpeg(args);
-      await withQos('utility', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+      await withQos('owner', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
       fs.renameSync(tmp, out);
       stillState.made++;
       if (stillState.made % 50 === 0) evictStills();
@@ -837,7 +845,7 @@ export function createPreviews({
     if (a.id !== undefined) {
       const rec = PREVIEW_ID.test(String(a.id)) ? load(a.id) : null;
       if (!rec || (a.project !== undefined && rec.spec.project !== a.project)) throw new Refusal({ field: 'id', fix: `no preview ${said(a.id)}${a.project ? ` in project ${said(a.project, 64)}` : ''}.` }, 404);
-      return view(statusOf(rec, { lane, queue: q }), { owner });
+      return view(statusOf(rec, { lane, queue: q, owner }), { owner });
     }
     const spec = specOf(a);
     const id = idOf(spec);
@@ -848,7 +856,7 @@ export function createPreviews({
     } else {
       try { const now = Date.now() / 1000; fs.utimesSync(recFile(id), now, now); } catch { /* evicted meanwhile */ }
     }
-    return view(statusOf(rec, { lane, wait: wait && !lane }), { owner });
+    return view(statusOf(rec, { lane, wait: wait && !lane, owner }), { owner });
   }
 
   // What a request names, for a caller's work (scene-work.mjs): { project, branches, decisions,
@@ -884,7 +892,7 @@ export function createPreviews({
     const rec = PREVIEW_ID.test(String(id)) ? load(id) : null;
     if (!rec) return sendJson(res, 404, { error: 'no such preview' });
     let st;
-    try { st = statusOf(rec); } catch (e) {
+    try { st = statusOf(rec, { owner: true }); } catch (e) {
       if (e instanceof Refusal && e.status === 429) return sendJson(res, 503, { status: 'waiting', line: 'Other previews are being made first; try again in a few seconds.' }, { 'retry-after': '5' });
       if (e instanceof Refusal) return sendJson(res, e.status === 410 ? 410 : 404, { error: 'gone', line: e.problems.map((p) => p.fix).join(' ') });
       throw e;
@@ -909,7 +917,7 @@ export function createPreviews({
     const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);
     if (m) {
       const rec = load(m[1]);
-      return rec ? sendJson(res, 200, view(statusOf(rec), { owner: true })) : sendJson(res, 404, { error: 'no such preview' });
+      return rec ? sendJson(res, 200, view(statusOf(rec, { owner: true }), { owner: true })) : sendJson(res, 404, { error: 'no such preview' });
     }
     if (p === '/api/board/previews') {
       const project = url.searchParams.get('project');
@@ -944,8 +952,8 @@ export function createPreviews({
       stopping = true;
       queue.length = 0;
       later.length = 0;
-      abort?.abort();
-      while (running) await sleep(20);
+      for (const a of aborts) a.abort();
+      while (runs.owner || runs.agents) await sleep(20);
       settle();
     },
     secondsText,

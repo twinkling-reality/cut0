@@ -44,9 +44,11 @@ These are options of `cut0 serve`:
 
 - `--qos tier|background|utility|off` sets the QoS of ffmpeg and the extractor. With `tier`, the
   default, proxies run at utility QoS and the analysis at background QoS. One value sets one QoS
-  for every job; `off` sets none.
-- `--load-limit <n>` is the one-minute load average above which ingest jobs and preview renders
-  wait: by default the number of cores, at most 20. Jobs also wait while memory pressure is high.
+  for every job; `off` sets none. What the owner is looking at (first frames, and the previews the
+  owner's board asks for) is never clamped or niced, whatever this says.
+- `--load-limit <n>` is the one-minute load average above which ingest jobs and agents' preview
+  renders wait: by default the number of cores, at most 20. Jobs also wait while memory pressure is
+  high. What the owner is looking at never waits for the load.
 - `--remux-hevc` copies HEVC video into an MP4 instead of encoding an H.264 proxy, for files that
   need no other change. It is off by default, as HEVC playback in every browser is not checked.
 

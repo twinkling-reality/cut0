@@ -10,7 +10,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpDir, makeMedia, startTestDaemon, tool, waitFor } from './helpers.mjs';
 import { openStore, DAEMON } from '../src/store.mjs';
-import { proxyRate, remuxable, niced, setQos, withQos, run } from '../src/media.mjs';
+import { proxyRate, remuxable, niced, nicedCmd, setQos, withQos, run } from '../src/media.mjs';
 import { listMedia } from '../src/ingest.mjs';
 
 const ANALYSIS = new Set(['loudness', 'sound', 'speech', 'motion', 'vision', 'segment', 'hash']);
@@ -135,6 +135,14 @@ test('proxy bit rate never above the source; HEVC remux only for what a remux ca
     assert.deepEqual(setQos(null), ['nice', '-n', '10']);
     assert.deepEqual(withQos('utility', niced), ['nice', '-n', '10']);
     assert.throws(() => setQos('fast'), /QoS is/);
+    // What the owner is looking at is never clamped or niced, whatever the daemon's flag.
+    for (const level of ['background', 'utility', null]) {
+      setQos(level);
+      assert.deepEqual(withQos('owner', niced), [], `under ${level}`);
+      assert.deepEqual(withQos('owner', () => nicedCmd('ffmpeg', ['-version'])), ['ffmpeg', ['-version']]);
+    }
+    setQos('background');
+    assert.deepEqual(withQos('owner', () => withQos('utility', niced)), clamp('background'), 'a job inside it at its own level');
   } finally {
     setQos('tier');
   }

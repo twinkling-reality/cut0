@@ -32,10 +32,10 @@ Starts the daemon.
 | `--footage <dir>` | A folder whose media the board may post and serve. Repeat for more. |
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
-| `--load-limit <n>` | One-minute load average above which ingest jobs and preview renders wait. |
+| `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
-| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the extractor. `tier`, the default, runs proxies at utility and analysis at background. |
+| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the extractor. `tier`, the default, runs proxies at utility and analysis at background. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
 | `--remux-hevc` | Copy HEVC video into an MP4 instead of encoding an H.264 proxy, for files that need no other change. Off by default. |
 | `--claude-projects <dir>` | Where Claude Code keeps session transcripts, `~/.claude/projects` by default. |
 | `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |

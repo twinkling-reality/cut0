@@ -712,7 +712,25 @@ test('a refusal echoes only the start of what an agent sent: a long branch, deci
   }
 });
 
+test('what the owner looks at is made while the Mac is over the load limit; an agent\'s waits for the load to fall', async () => {
+  const busy = createPreviews({ store: d.store, dataDir: tmpDir('previews-busy'), secret: () => 'x', roots: () => [path.join(dir, 'footage'), d.ingest.dirs.proxies], loadLimit: -1, pollMs: 5 });
+  try {
+    const of = (k) => ({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: k, out: k + 0.5 } });
+    const agent = busy.request(of(3), { lane: 'busy' });
+    const mine = busy.request(of(3.5), { owner: true });
+    assert.deepEqual([agent.status, mine.status], ['pending', 'pending']);
+    let st;
+    for (let i = 0; i < 600 && (st = busy.request({ id: mine.id }, { owner: true })).status !== 'ready'; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(st.status, 'ready');
+    const theirs = busy.request({ id: agent.id }, { lane: 'busy', queue: false });
+    assert.deepEqual([theirs.status, busy.state.waiting], ['pending', 'load']);
+  } finally {
+    await busy.stop();
+  }
+});
+
 test('a lane has at most a few previews waiting to be made; one more is 429 until one is made, and other lanes and the owner still ask', async () => {
+  // The agents' renders wait on the load (a limit no load is under), so none is made while the test asks.
   const held = createPreviews({ store: d.store, dataDir: tmpDir('previews-lane'), secret: () => 'x', roots: () => [path.join(dir, 'footage'), d.ingest.dirs.proxies], loadLimit: -1, pollMs: 5 });
   const ask = (k, opts) => { try { return held.request({ project: 'film', recipe: 'range', of: { asset: ids['blue.mp4'], in: k, out: k + 0.5 } }, opts).status; } catch (e) { return `${e.status} ${e.problems[0].fix}`; } };
   const flood = [0, 0.5, 1, 1.5].map((k) => ask(k, { lane: 'flood' }));
@@ -726,8 +744,9 @@ test('a lane has at most a few previews waiting to be made; one more is 429 unti
   const lanes = Array.from({ length: RENDERS_ALL - 3 }, (_, i) => short(i, { lane: `l${i}` }));
   assert.deepEqual(lanes, Array(RENDERS_ALL - 3).fill('pending'));
   assert.match(short(10, { lane: 'late' }), new RegExp(`^429 agents have ${RENDERS_ALL} previews waiting to be made, the most in all`));
-  const owner = Array.from({ length: RENDERS_ALL }, (_, i) => short(11 + i, { owner: true }));
-  assert.deepEqual(owner.slice(0, -1), Array(RENDERS_ALL - 1).fill('pending'), 'the agents\' line does not hold the owner back');
+  // The owner's first (2.5) is being made already: the load limit holds only the agents'.
+  const owner = Array.from({ length: RENDERS_ALL + 1 }, (_, i) => short(11 + i, { owner: true }));
+  assert.deepEqual(owner.slice(0, -1), Array(RENDERS_ALL).fill('pending'), 'the agents\' line does not hold the owner back');
   assert.match(owner.at(-1), new RegExp(`^429 the owner has ${RENDERS_ALL} previews waiting`));
   await held.stop();
   // The door says which lane asks.
