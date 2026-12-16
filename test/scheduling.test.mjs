@@ -276,3 +276,40 @@ test('HEVC becomes an H.264 proxy by default, and is remuxed into MP4 as it is o
   assert.equal(sd.media.remux, false);
   assert.equal((await probe(sd.media.serve)).codec_name, 'h264');
 });
+
+test('ingest.stop() aborts an in-flight child process promptly and requeues the job instead of hanging', async () => {
+  const { createIngest } = await import('../src/ingest.mjs');
+  const { openStore, DAEMON, extractorActor } = await import('../src/store.mjs');
+  const dir = tmpDir('ingest-stop-fast');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  const file = path.join(dir, 'clip.wav');
+  fs.writeFileSync(file, Buffer.alloc(64));
+  const id = 'a1234567890abcdef';
+  store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'demo', { id, path: file, type: 'audio', probe: { type: 'audio', duration: 30, sound: { codec: 'pcm_s16le', rate: 48000, stream: 0 } } });
+  let startedJob = false;
+  const stubExtractor = {
+    async info() { return { ffmpeg: 'test', extract: 'cut0-extract test', os: 'macOS', speech_available: false }; },
+    async loudness() {
+      startedJob = true;
+      await run('/bin/sleep', ['4'], { timeoutMs: 30000 });
+      return { integrated: -23, lra: 1, peak: -1, block_s: 0.05, t0: 0, values: [] };
+    },
+    async dropWav() {},
+  };
+  const ingest = createIngest({ store, extractor: stubExtractor, dataDir: dir, pollMs: 20 });
+  ingest.start();
+  try {
+    const job = store.enqueueJob({ project: 'demo', ref: id, kind: 'loudness' });
+    ingest.kick();
+    await waitFor(() => startedJob, { timeoutMs: 5000, everyMs: 20 });
+    const t0 = performance.now();
+    await ingest.stop();
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 2000, `ingest.stop() hung for ${elapsed.toFixed(0)} ms waiting for child`);
+    assert.equal(store.getJob(job.id).status, 'queued', 'aborted job is requeued cleanly, not failed');
+  } finally {
+    await ingest.stop();
+    store.close();
+  }
+});

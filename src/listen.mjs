@@ -275,9 +275,12 @@ export function startSeparator(cmd, { log = () => {} } = {}) {
 }
 
 // One capture: the tool's stdout as float32 chunks to onSamples, its stderr JSON lines to onEvent.
+// Spawned in its own process group so a group SIGKILL to the daemon does not drop the Core Audio
+// tap before Chrome or the player finishes quitting (the tool keeps muting on stdout EOF until
+// every tapped process is gone, up to 2 s). stop() ends it early (SIGTERM, SIGKILL fallback).
 function startCapture(cmd, args, { onSamples, onEvent }) {
   const [bin, ...pre] = nice(cmd);
-  const child = spawn(bin, [...pre, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(bin, [...pre, ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let rest = Buffer.alloc(0);
   let lines = '';
   let error = null;
@@ -303,7 +306,14 @@ function startCapture(cmd, args, { onSamples, onEvent }) {
     child.on('error', (e) => resolve({ code: -1, error: { error: 'spawn', line: `the capture tool could not start: ${e.message}` } }));
     child.on('close', (code) => resolve({ code, error }));
   });
-  return { done, stop: () => { if (child.exitCode === null) child.kill('SIGTERM'); }, pid: child.pid };
+  const stop = () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    try { child.kill('SIGTERM'); } catch { /* gone */ }
+    const t = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) try { child.kill('SIGKILL'); } catch { /* gone */ } }, 2000);
+    t.unref();
+    child.once('close', () => clearTimeout(t));
+  };
+  return { done, stop, pid: child.pid };
 }
 
 const plain = (e) => (e instanceof Refusal ? e.problems.map((p) => p.fix).join(' ') : e.message);

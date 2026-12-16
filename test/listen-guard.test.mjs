@@ -257,3 +257,34 @@ test('random and hostile bytes at the proxy end no process', async () => {
   assert.deepEqual(crashes, []);
   assert.deepEqual(outward.filter((x) => !x.startsWith('93.184.215.14')), []);
 });
+
+test('an unauthenticated local connection flood cannot exhaust proxy slots or stall an authenticated request', async () => {
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise((r) => local.listen(0, '127.0.0.1', r));
+  const lp = local.address().port;
+  const proxy = await startProxy({ lookup: async () => [{ address: '93.184.215.14', family: 4 }], connect: loopbackOnly, testHost: `127.0.0.1:${lp}`, unauthTimeoutMs: 400 });
+  const flood = [];
+  let closed = 0;
+  try {
+    // Open 280 idle unauthenticated sockets (exceeding MAX_CONNECTIONS = 256).
+    for (let i = 0; i < 280; i++) {
+      const s = net.connect(proxy.port, '127.0.0.1');
+      s.on('error', () => {});
+      s.on('close', () => { closed++; });
+      flood.push(s);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    // An authenticated request must still succeed promptly instead of hanging on a full slot table.
+    const status = await Promise.race([
+      viaProxy(proxy, `GET http://127.0.0.1:${lp}/fast HTTP/1.1\r\nHost: 127.0.0.1:${lp}\r\n\r\n`),
+      new Promise((r) => setTimeout(() => r('TIMEOUT'), 1500)),
+    ]);
+    assert.equal(status, 'HTTP/1.1 200 OK', 'authenticated listen request must not stall behind unauth sockets');
+    // Idle unauthenticated sockets are also dropped promptly after unauthTimeoutMs.
+    assert.ok(await until(() => closed >= 250, 2000), `expected unauth sockets to close promptly, closed=${closed}`);
+  } finally {
+    for (const s of flood) s.destroy();
+    await proxy.close();
+    local.close();
+  }
+});

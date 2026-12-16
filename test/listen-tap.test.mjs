@@ -286,12 +286,12 @@ for (const [engine, how, what] of [
   ['player', 'kill-group', 'the daemon\'s whole group killed'],
 ]) {
   const name = engine === 'chrome' ? 'cut0\'s Chrome' : 'cut0\'s player';
-  test(`${what} mid-listen in ${name}: nothing of it is left and nothing is heard${how.endsWith('group') && !how.startsWith('kill') ? ', and the tap ends after the sound does' : ''}`, { skip: engine === 'chrome' ? chromeOff : off }, async () => {
+  test(`${what} mid-listen in ${name}: nothing of it is left and nothing is heard${how.endsWith('group') ? ', and the tap ends after the sound does' : ''}`, { skip: engine === 'chrome' ? chromeOff : off }, async () => {
     const before = new Set(profiles());
     const r = await ended(engine, how);
     assert.deepEqual(r.left, [], 'processes left');
     assert.equal(r.heard, 0, 'a leftover was heard');
-    if (how === 'hup-group' || how === 'int-group') assert.ok(r.capAfter >= 0, `the tap ended ${-r.capAfter} ms before the engine's sound`);
+    if (how.endsWith('group')) assert.ok(r.capAfter >= 0, `the tap ended ${-r.capAfter} ms before the engine's sound`);
     if (engine === 'chrome') {
       const until = Date.now() + 3000;
       while (Date.now() < until && profiles().some((f) => !before.has(f))) await new Promise((res) => { setTimeout(res, 50); });

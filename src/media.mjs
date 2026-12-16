@@ -79,6 +79,25 @@ export const inputOf = (file) => [...SAFE_INPUT, '-i', new Input(file)];
 // caught, whenever the swap.
 const reading = new AsyncLocalStorage();
 export const withReadCheck = (check, fn) => reading.run(check, fn);
+const jobSignal = new AsyncLocalStorage();
+export const withJobSignal = (signal, fn) => jobSignal.run(signal, fn);
+export const jobSignalNow = () => jobSignal.getStore();
+export function killOnAbort(child, sig, onAbort) {
+  if (!sig) return () => {};
+  let fallback = null;
+  const hit = () => {
+    try { child.kill('SIGTERM'); } catch { /* gone */ }
+    fallback = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 500);
+    fallback.unref();
+    onAbort?.();
+  };
+  if (sig.aborted) hit();
+  else sig.addEventListener('abort', hit, { once: true });
+  return () => {
+    if (fallback) clearTimeout(fallback);
+    sig.removeEventListener('abort', hit);
+  };
+}
 
 // A path as its volume stores it: links resolved, in the stored case and Unicode form (realpath(3),
 // which fs.promises.realpath runs); null for a path that is not there.
@@ -224,20 +243,26 @@ export async function copyIntoStore(file, id, storeDir) {
 export const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
 
 const OUT_MAX = 256 * 1024 * 1024;
-export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000 } = {}) {
+export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}) {
+  const sig = signal ?? jobSignalNow();
+  if (sig?.aborted) throw Object.assign(new Error(`${path.basename(cmd)} aborted`), { name: 'AbortError' });
   const io = await withInputs(args);
   try {
     return await new Promise((resolve, reject) => {
       const child = spawn(cmd, io.args, { stdio: ['ignore', 'pipe', 'pipe', ...io.fds], timeout: timeoutMs });
+      let aborted = false;
+      const doneAbort = killOnAbort(child, sig, () => { aborted = true; });
       const out = [];
       let size = 0;
       let err = '';
       child.stdout.on('data', (d) => { size += d.length; if (size > OUT_MAX) child.kill(); else out.push(d); });
       child.stderr.on('data', (d) => { err = (err + d).slice(-1024 * 1024); });
-      child.on('error', (e) => reject(Object.assign(e, { stderr: err })));
-      child.on('close', (code, signal) => {
-        if (code === 0) resolve({ stdout: Buffer.concat(out).toString(), stderr: err });
-        else reject(Object.assign(new Error(`${path.basename(cmd)} ${signal ? `was stopped (${signal})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal, stderr: err }));
+      child.on('error', (e) => { doneAbort(); reject(Object.assign(e, { stderr: err })); });
+      child.on('close', (code, signalName) => {
+        doneAbort();
+        if (aborted) reject(Object.assign(new Error(`${path.basename(cmd)} aborted`), { name: 'AbortError', stderr: err }));
+        else if (code === 0) resolve({ stdout: Buffer.concat(out).toString(), stderr: err });
+        else reject(Object.assign(new Error(`${path.basename(cmd)} ${signalName ? `was stopped (${signalName})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal: signalName, stderr: err }));
       });
     });
   } finally {
@@ -248,9 +273,11 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000 } = {}) {
 // ffmpeg, niced (the Mac is in use). With onProgress and a duration, reports 0 to 1 from -progress.
 // With onLine, every stdout line is handed over (for filters that print to stdout).
 export async function ffmpeg(args, opts = {}) {
+  const sig = opts.signal ?? jobSignalNow();
+  if (sig?.aborted) throw Object.assign(new Error('ffmpeg aborted'), { name: 'AbortError' });
   const io = await withInputs(args);
   try {
-    return await ffmpegRun(io, opts);
+    return await ffmpegRun(io, { ...opts, signal: sig });
   } finally {
     await io.close();
   }
@@ -258,7 +285,9 @@ export async function ffmpeg(args, opts = {}) {
 function ffmpegRun(io, { onProgress, duration, onLine, signal }) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
-    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds], signal });
+    const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds] });
+    let aborted = false;
+    const doneAbort = killOnAbort(child, signal, () => { aborted = true; });
     let err = '';
     let buf = '';
     child.stdout.on('data', (d) => {
@@ -275,10 +304,12 @@ function ffmpegRun(io, { onProgress, duration, onLine, signal }) {
       err += s;
       if (err.length > 40000) err = err.slice(-40000);
     });
-    child.on('error', reject);
+    child.on('error', (e) => { doneAbort(); reject(e); });
     child.on('close', (code) => {
+      doneAbort();
       if (onLine && buf) onLine(buf);
-      if (code === 0) resolve({ stderr: err });
+      if (aborted) reject(Object.assign(new Error('ffmpeg aborted'), { name: 'AbortError', stderr: err }));
+      else if (code === 0) resolve({ stderr: err });
       else reject(Object.assign(new Error(`ffmpeg exited ${code}`), { stderr: err.split('\n').filter((l) => l && !/^\w+=/.test(l)).slice(-6).join('\n') }));
     });
   });

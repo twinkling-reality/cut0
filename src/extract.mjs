@@ -9,7 +9,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort } from './media.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -63,11 +63,15 @@ const lufs = (ms) => (ms > 0 ? -0.691 + 10 * log10(ms) : -Infinity);
 
 // Run the Swift tool: JSON lines on stdout, {"progress": x} lines reported, the {"done": true} line returned.
 // With timeoutMs, the tool is stopped after that long.
-function runLines(bin, args, { input, onProgress, onItem, timeoutMs } = {}) {
+function runLines(bin, args, { input, onProgress, onItem, timeoutMs, signal } = {}) {
+  const sig = signal ?? jobSignalNow();
+  if (sig?.aborted) return Promise.reject(Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' }));
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd(bin, args), { stdio: ['pipe', 'pipe', 'pipe'] });
     const timer = timeoutMs ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : null;
-    child.on('close', () => { if (timer) clearTimeout(timer); });
+    let aborted = false;
+    const doneAbort = killOnAbort(child, sig, () => { aborted = true; });
+    child.on('close', () => { if (timer) clearTimeout(timer); doneAbort(); });
     let buf = '';
     let err = '';
     const items = [];
@@ -90,10 +94,11 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs } = {}) {
       while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); }
     });
     child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
-    child.on('error', reject);
+    child.on('error', (e) => { doneAbort(); reject(e); });
     child.on('close', (code) => {
       if (buf) line(buf);
-      if (code === 0 && done) resolve({ done, items, head });
+      if (aborted) reject(Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' }));
+      else if (code === 0 && done) resolve({ done, items, head });
       else reject(Object.assign(new Error(error ?? `cut0-extract exited ${code}: ${err.split('\n').filter(Boolean).slice(-2).join(' ')}`), { code, head }));
     });
     if (input !== undefined) child.stdin.end(input);

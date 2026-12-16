@@ -16,7 +16,7 @@ import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store
 import { MUSIC_RATE, MUSIC_MAX_S, muteSpan } from './extract.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
-import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundInfoOf, soundRateOf, decodableCodec, isNoDecoderError, NO_DECODER_RE, withReadCheck } from './media.mjs';
+import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundInfoOf, soundRateOf, decodableCodec, isNoDecoderError, NO_DECODER_RE, withReadCheck, withJobSignal } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
@@ -763,6 +763,7 @@ export function createIngest({
   const quiet = () => !running.size && !store.listJobs({ status: 'queued', limit: 1 }).length;
   const settle = () => { if (quiet()) for (const w of waiters.splice(0)) w(); };
 
+  let stopController = null;
   async function loop(resource) {
     loops++;
     while (!stopping) {
@@ -776,13 +777,19 @@ export function createIngest({
       // The media the owner waits to see runs at utility QoS, the analysis at background.
       const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
       const qos = withQos(level, qosNow);
+      const sig = stopController?.signal;
       try {
         const work = () => KINDS[job.kind](started);
-        const out = (await withQos(level, () => (check ? withReadCheck(check, work) : work()))) ?? {};
+        const runWork = () => (check ? withReadCheck(check, work) : work());
+        const out = (await withQos(level, () => (sig ? withJobSignal(sig, runWork) : runWork()))) ?? {};
         store.finishJob(job.id, out.status ?? 'done', { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } });
       } catch (e) {
-        log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
-        store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000), qos } });
+        if (stopping || sig?.aborted || e?.name === 'AbortError') {
+          store.db.prepare("UPDATE jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id);
+        } else {
+          log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
+          store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000), qos } });
+        }
       }
       running.delete(job.id);
       if (HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
@@ -803,6 +810,7 @@ export function createIngest({
     frames,
     start() {
       stopping = false;
+      stopController = new AbortController();
       fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
       const n = store.requeueRunning();
       if (n) log(`requeued ${n} jobs that were running when the daemon stopped`);
@@ -825,6 +833,7 @@ export function createIngest({
     },
     async stop() {
       stopping = true;
+      stopController?.abort();
       wakeAll();
       while (loops) await sleep(20);
     },

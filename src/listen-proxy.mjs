@@ -15,6 +15,8 @@ import net from 'node:net';
 import { publicAddresses } from './listen-address.mjs';
 
 const MAX_CONNECTIONS = 256;
+const MAX_UNAUTH = 32;
+const UNAUTH_TIMEOUT_MS = 2000;
 
 // "host:port" from a CONNECT line, with the port a whole number from 1 to 65535; else null.
 export function hostPort(text) {
@@ -36,13 +38,33 @@ function target(raw) {
 // to: everything else is refused, so a test never reaches past this Mac. connect is the socket
 // layer, for tests that guard it.
 // onRequest({ host, port, authorised, permitted }) hears every request that names a target, for tests.
-export async function startProxy({ lookup, testHost = null, connect = net.connect, log = () => {}, onRefused = () => {}, onRequest = () => {} } = {}) {
+export async function startProxy({ lookup, testHost = null, connect = net.connect, log = () => {}, onRefused = () => {}, onRequest = () => {}, unauthTimeoutMs = UNAUTH_TIMEOUT_MS } = {}) {
   const secret = crypto.randomBytes(24).toString('base64url');
   const expected = `Basic ${Buffer.from(`cut0:${secret}`).toString('base64')}`;
   const sockets = new Set();
+  const unauth = new Map();
+  const dropUnauth = (s) => {
+    const t = unauth.get(s);
+    if (t) { clearTimeout(t); unauth.delete(s); }
+  };
+  const watchUnauth = (s) => {
+    if (unauth.has(s)) return;
+    while (unauth.size >= MAX_UNAUTH) {
+      const oldest = unauth.keys().next().value;
+      dropUnauth(oldest);
+      try { oldest.destroy(); } catch { /* gone */ }
+    }
+    const timer = setTimeout(() => { dropUnauth(s); try { s.destroy(); } catch { /* gone */ } }, unauthTimeoutMs);
+    timer.unref();
+    unauth.set(s, timer);
+  };
   const opts = { ...(lookup ? { lookup } : {}), testHost };
   const heard = (req, t) => { try { onRequest({ host: t?.host ?? null, port: t?.port ?? null, authorised: checkAuth(req), permitted: !permit || (!!t && !!permit(t.host, t.port)) }); } catch { /* a listener's own error */ } };
-  const allowed = (req) => checkAuth(req);
+  const allowed = (req) => {
+    const ok = checkAuth(req);
+    if (ok && req.socket) dropUnauth(req.socket);
+    return ok;
+  };
   const checkAuth = (req) => {
     const got = Buffer.from(String(req.headers['proxy-authorization'] ?? ''));
     const want = Buffer.from(expected);
@@ -58,7 +80,7 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
       return (await publicAddresses(host, port, opts))[0];
     } catch { try { onRefused(host); } catch { /* ignore */ } return null; }
   };
-  const track = (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); s.on('error', () => {}); };
+  const track = (s) => { sockets.add(s); s.on('close', () => { sockets.delete(s); dropUnauth(s); }); s.on('error', () => {}); };
   // A tunnel from a client socket to addr:port, or a refusal; never a throw.
   const tunnel = (client, addr, port, first) => {
     let up;
@@ -69,13 +91,20 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
     up.on('error', () => client.destroy());
     client.on('close', () => up.destroy());
   };
-  const deny = (client, status = '403 Forbidden') => { try { client.end(`HTTP/1.1 ${status}\r\n${status.startsWith('407') ? 'Proxy-Authenticate: Basic realm="cut0"\r\n' : ''}\r\n`); } catch { client.destroy(); } };
+  const deny = (client, status = '403 Forbidden') => {
+    dropUnauth(client);
+    try { client.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n${status.startsWith('407') ? 'Proxy-Authenticate: Basic realm="cut0"\r\n' : ''}\r\n`); } catch { client.destroy(); }
+  };
 
   const server = http.createServer((req, res) => {
     (async () => {
       const t = target(req.url);
       heard(req, t);
-      if (!allowed(req)) { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="cut0"' }).end(); return; }
+      if (!allowed(req)) {
+        dropUnauth(req.socket);
+        res.writeHead(407, { 'proxy-authenticate': 'Basic realm="cut0"', connection: 'close' }).end();
+        return;
+      }
       const addr = t && await resolve(t.host, t.port);
       if (!addr) { res.writeHead(403).end(); return; }
       const headers = { ...req.headers };
@@ -115,7 +144,7 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
       });
     })().catch(() => client.destroy());
   });
-  server.on('connection', track);
+  server.on('connection', (s) => { track(s); watchUnauth(s); });
   server.on('clientError', (e, s) => { try { if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\n\r\n'); else s.destroy(); } catch { /* gone */ } });
   server.on('error', (e) => log(`listen: proxy: ${e.message}`));
   server.maxConnections = MAX_CONNECTIONS;
@@ -131,6 +160,7 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
     // Set by cut0's Chrome: only hosts its page and the page's workers asked for, as DevTools saw.
     set permit(f) { permit = typeof f === 'function' ? f : null; },
     async close() {
+      for (const s of [...unauth.keys()]) dropUnauth(s);
       for (const s of sockets) s.destroy();
       await new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });
     },

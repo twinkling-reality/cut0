@@ -268,3 +268,27 @@ test('the owner\'s browser only from the list, and no web-app shim or call app b
     assert.equal(a.line, APP_UNAVAILABLE(bundle), bundle);
   }
 });
+
+test('capture runs in its own detached process group so a group SIGKILL does not drop the tap before Chrome or the player exits', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const ownPgid = Number(execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).trim());
+  let capPgid = null;
+  const probeCap = [process.execPath, '-e', `
+    const { execFileSync } = require('child_process');
+    const pg = Number(execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).trim());
+    process.stderr.write(JSON.stringify({ event: 'start', line: 'pgid:' + pg, mute: 'mutedWhenTapped', name: 'probe' }) + '\\n');
+    setTimeout(() => process.exit(0), 200);
+  `];
+  const r = await listen({
+    capture: probeCap,
+    source: { pid: process.pid },
+    seconds: 1,
+    onEvent: (e) => {
+      const m = /^pgid:(\d+)$/.exec(e.line ?? '');
+      if (m) capPgid = Number(m[1]);
+    },
+  }).done;
+  assert.ok(r.status === 'done' || r.status === 'failed');
+  assert.ok(Number.isInteger(capPgid) && capPgid > 0, `expected capture pgid, got ${capPgid}`);
+  assert.notEqual(capPgid, ownPgid, 'capture must lead its own process group, separate from the daemon');
+});
