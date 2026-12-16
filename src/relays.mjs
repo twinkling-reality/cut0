@@ -57,7 +57,7 @@ export const RELAY_WRITES = Object.freeze({
   thread: { reach: false, why: 'a thread across scenes, with its notes; a no on a version or a check does not follow threads' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
-export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision']);
+export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect']);
 // What the relay tool takes, and the kind it writes.
 export const RELAY_TOOL = Object.freeze({
   precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',

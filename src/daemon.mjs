@@ -31,6 +31,7 @@ import { createClaudeCode } from './claude-code/connector.mjs';
 import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
+import { createConnect } from './connect.mjs';
 import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
@@ -236,6 +237,8 @@ export async function startDaemon(opts = {}) {
   const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
+  // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.
+  const connect = createConnect({ store, door, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
   const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), ...(opts.agent ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
@@ -442,7 +445,7 @@ export async function startDaemon(opts = {}) {
               : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...(await runner.written(written)), ...listener.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...listener.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;

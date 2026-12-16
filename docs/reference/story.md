@@ -26,6 +26,7 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `proposals` | Agents' scene changes waiting for the owner (below). |
 | `earlier` | Scenes a change ended, with where their material went (below). |
 | `working` | Who works where (below). |
+| `connected` | On a read of the whole film: the chats connected to this work, each lane with a live token that writes only here, as `{lane, by, scene, thread, since}`. Never a token. The owner's `disconnect` action ends one. |
 | `unplaced` | Choices on no scene, decisions the reader may not see, and, for the owner, the two versions of each run started on no scene (`run:<run>`). A run the owner started on a scene has its choice in that scene's `choices`, its options carrying a `preview` as a version's do; agents never read a run's choice. |
 | `line` | One plain line: how many scenes and choices, how many wait for the owner's pick, and how many scene changes wait for an answer. |
 

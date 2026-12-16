@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { claudeAdd, CLAUDE_REMOVE } from '../src/connect.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
@@ -127,7 +128,7 @@ async function connect(a) {
     console.log(JSON.stringify({ mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${out.token}` } } } }, null, 2));
     return 0;
   }
-  console.log(`claude mcp add --transport http --scope local cut0 ${url} --header "Authorization: Bearer ${out.token}"`);
+  console.log(claudeAdd(apiOf(a), out.token));
   console.log('Paste it into a terminal in the agent chat\'s folder: it adds cut0 to Claude Code\'s own settings for that folder and writes nothing into it.');
   console.log('Then restart the chat, or open /mcp in it, to see cut0.');
   return 0;
@@ -137,7 +138,7 @@ async function disconnect(a) {
   a.lead = true;
   const { code } = await send(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
   if (code) return code;
-  console.log('claude mcp remove --scope local cut0');
+  console.log(CLAUDE_REMOVE);
   console.log(`Revoked ${a.lane}'s token. Paste the line into a terminal in the agent chat's folder to take cut0 out of its settings.`);
   return 0;
 }

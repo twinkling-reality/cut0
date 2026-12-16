@@ -41,6 +41,14 @@ node bin/cut0.mjs disconnect --lane editor --data ../cut0-data
 It revokes the lane's token and prints `claude mcp remove --scope local cut0`, to paste in the
 same folder.
 
+## Connect a chat from the board
+
+The board connects a chat in one action, with no command first: the owner's `connect` action
+(see [Owner actions](../reference/owner-actions.md)) names the project, and a scene if the chat
+works on one. cut0 names the lane `chat-1`, `chat-2` and so on, and answers once with the same
+`claude mcp add` line. The story of the whole film lists the connected chats by name under
+`connected`, and the owner's `disconnect` action ends one.
+
 ## Mint a lane token
 
 ```sh

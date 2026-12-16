@@ -14,6 +14,8 @@
 //   thread   what runs across scenes (threads.mjs): its spans as the scenes are now, where they
 //            play in the film, and its notes; each scene lists the threads that span it
 //   working  the lanes with a live token that were given a scene or a thread (scene-work.mjs)
+//   connected  on a read of the whole film: the lanes with a live token that write only in this
+//            work (a chat the owner connected, or one minted with its project), by name
 //   option   who made it (a lane's role and mark, or the owner when it is one range of the owner's
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
@@ -45,7 +47,7 @@ import { round6, rangeUri } from './records.mjs';
 import { FILM, PROPOSAL_ID } from './scenes.mjs';
 import { filmOf, splitAt } from './scene-tree.mjs';
 import { fieldsOf } from './scene-plan.mjs';
-import { scopeOf } from './scene-work.mjs';
+import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 
@@ -358,6 +360,13 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     lane: w.lane, by: byOf(w.lane), scene: w.scene, thread: w.thread, run: w.run, since: w.time, scenes: scopeOf(store, w.lane).scenes,
   }));
   const workOut = ({ scenes: _s, ...w }) => w;
+  // The chats connected to this work: each lane with a live token that writes only here (connect.mjs,
+  // or cut0 connect --project), by name, for the owner to see and disconnect. No token.
+  const connected = [...tokened].filter((lane) => !/^run-/.test(lane) && writeScopeOf(store, lane)?.project === project).sort().map((lane) => {
+    const w = writeScopeOf(store, lane);
+    const t = store.tokens().filter((x) => x.lane === lane && !x.revoked).pop();
+    return { lane, by: byOf(lane), scene: w.scene, thread: w.thread, since: t?.time ?? null };
+  });
   let count = 0;
   function sceneOut(n) {
     count++;
@@ -393,7 +402,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const proposals = waitingProposals.filter((p) => whole || [p.scene, p.parent, ...(p.scenes ?? [])].some((x) => inTree.has(x))).map(proposalOut);
   return {
     project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
-    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), unplaced: rest,
+    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), unplaced: rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };
