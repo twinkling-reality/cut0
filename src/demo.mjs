@@ -1,0 +1,301 @@
+// Synthetic demo film with realistic agent work, for exploring the board without real footage.
+// Generates tiny synthetic clips with ffmpeg lavfi (test patterns and tones only), imports a
+// synthetic Final Cut library with parts and versions, groups them via the film parts op, adds
+// threads, agent versions with directions and craft steps, one completed Agent run (sub-agent,
+// concepts, two versions with directions), and one Agent run still working live.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { Refusal } from './refusal.mjs';
+import { startDaemon } from './daemon.mjs';
+import { extractorActor } from './store.mjs';
+import { recordsOf, sequenceAssetId, EXTRACTOR, TOOL } from './fcp/connector.mjs';
+
+const execFileP = promisify(execFile);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DEMO_AGENT = path.join(HERE, 'demo-agent.mjs');
+
+export const DEMO_DEFAULT_PORT = 4810;
+export const FORBIDDEN_DEMO_PORTS = Object.freeze([4756, 4777, 4793]);
+
+const ff = (args) => execFileP('nice', ['-n', '10', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...args], { maxBuffer: 1 << 24 });
+
+// Four distinct synthetic clips: colored test patterns + pure sine tones, 320x180 at 30 fps.
+const DEMO_CLIPS = [
+  { file: 'dawn.mp4', uid: 'U-DAWN', filter: 'testsrc2=size=320x180:rate=30:duration=4', freq: 440, duration: 4 },
+  { file: 'harbor.mp4', uid: 'U-HARBOR', filter: 'smptebars=size=320x180:rate=30:duration=4', freq: 554, duration: 4 },
+  { file: 'turn.mp4', uid: 'U-TURN', filter: 'rgbtestsrc=size=320x180:rate=30:duration=4', freq: 659, duration: 4 },
+  { file: 'dusk.mp4', uid: 'U-DUSK', filter: 'yuvtestsrc=size=320x180:rate=30:duration=4', freq: 880, duration: 4 },
+];
+
+async function generateClips(footageDir) {
+  fs.mkdirSync(footageDir, { recursive: true, mode: 0o700 });
+  for (const c of DEMO_CLIPS) {
+    const out = path.join(footageDir, c.file);
+    if (fs.existsSync(out)) continue;
+    await ff([
+      '-f', 'lavfi', '-i', c.filter,
+      '-f', 'lavfi', '-i', `aevalsrc=0.1*sin(2*PI*${c.freq}*t):s=48000:d=${c.duration}`,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
+      out,
+    ]);
+  }
+}
+
+async function waitFor(fn, { timeoutMs = 30000, everyMs = 50 } = {}) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > timeoutMs) throw new Error('demo setup timed out waiting for state');
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+}
+
+function ownerCommit(store, ops) {
+  const b = store.ownerBegin(ops);
+  return store.ownerFinish({ challenge: b.challenge, events: b.events });
+}
+
+function buildLibraryDoc() {
+  const f30 = '1/30';
+  const at = (frames) => `${frames}/30s`;
+  const clip = (id, startF, durF, srcF, uid) => ({
+    kind: 'clip', id, lane: 0, startR: at(startF), durationR: at(durF), sourceStartR: at(srcF), assetUIDs: [uid], tc: `00:00:0${Math.floor(startF / 30)}:00`,
+  });
+  const proj = (id, name, event, frames, saved, timeline) => ({
+    id, name, event, durationR: at(frames), duration: frames, frameDuration: `${f30}s`, fps: 30, frameSize: [320, 180], modDate: saved, timeline, markers: [],
+  });
+  return {
+    library: { libraryID: 'DEMO-LIB-1' },
+    assets: DEMO_CLIPS.map((c) => ({ uid: c.uid, startR: '0s', durationR: `${c.duration}s`, uttype: 'public.mpeg-4', fps: 30, video: true, audio: true, ref: c.file })),
+    projects: [
+      proj('P-OPEN-V1', 'Opening v1', '01 Opening', 60, '2026-06-01T10:00:00Z', [clip('o1a', 0, 60, 0, 'U-DAWN')]),
+      proj('P-OPEN-V2', 'Opening v2', '01 Opening', 90, '2026-06-01T11:00:00Z', [clip('o2a', 0, 45, 15, 'U-DAWN'), clip('o2b', 45, 45, 0, 'U-HARBOR')]),
+      proj('P-MID-V1', 'Middle v1', '02 Middle', 90, '2026-06-02T10:00:00Z', [clip('m1a', 0, 90, 0, 'U-HARBOR')]),
+      proj('P-MID-V2', 'Middle v2', '02 Middle', 105, '2026-06-02T11:00:00Z', [clip('m2a', 0, 60, 15, 'U-HARBOR'), clip('m2b', 60, 45, 0, 'U-TURN')]),
+      proj('P-TURN-V1', 'Turn v1', '03 Turn', 75, '2026-06-03T10:00:00Z', [clip('t1a', 0, 75, 0, 'U-TURN')]),
+      proj('P-TURN-V2', 'Turn v2', '03 Turn', 90, '2026-06-03T11:00:00Z', [clip('t2a', 0, 45, 15, 'U-TURN'), clip('t2b', 45, 45, 0, 'U-DUSK')]),
+      proj('P-END-V1', 'Ending v1', '04 Ending', 90, '2026-06-04T10:00:00Z', [clip('e1a', 0, 90, 0, 'U-DUSK')]),
+    ],
+  };
+}
+
+export async function createDemo(opts = {}) {
+  const port = opts.port !== undefined ? Number(opts.port) : DEMO_DEFAULT_PORT;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Refusal({ field: 'port', fix: 'port is a whole number from 0 to 65535 (default 4810).' });
+  }
+  if (FORBIDDEN_DEMO_PORTS.includes(port)) {
+    throw new Refusal({ field: 'port', fix: `port ${port} is reserved: pick another port (default ${DEMO_DEFAULT_PORT}).` });
+  }
+
+  let dataDir;
+  if (opts.dataDir !== undefined && opts.dataDir !== null) {
+    dataDir = path.resolve(opts.dataDir);
+    if (fs.existsSync(dataDir)) {
+      if (!fs.statSync(dataDir).isDirectory()) {
+        throw new Refusal({ field: 'data', fix: `${dataDir} exists and is not a folder: give a fresh folder for the demo.` }, 409);
+      }
+      if (fs.readdirSync(dataDir).length > 0) {
+        throw new Refusal({ field: 'data', fix: 'the demo data folder already exists and is not empty: give a fresh folder so existing data is never overwritten.' }, 409);
+      }
+    } else {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    }
+  } else {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-demo-'));
+    fs.chmodSync(dataDir, 0o700);
+  }
+  const realData = fs.realpathSync(dataDir);
+  const keyDir = opts.keyDir ? path.resolve(opts.keyDir) : `${realData}-keys`;
+  const footageDir = `${realData}-footage`;
+  const project = opts.project ?? 'demo-film';
+  const title = opts.title ?? 'Harbor Morning (Demo)';
+
+  await generateClips(footageDir);
+
+  const daemon = await startDaemon({
+    port,
+    dataDir: realData,
+    keyDir,
+    ...(opts.boardDir ? { boardDir: opts.boardDir } : {}),
+    ...(opts.binDir ? { binDir: opts.binDir } : {}),
+    quiet: opts.quiet ?? true,
+    pollMs: 100,
+    loadLimit: Infinity,
+    agent: { command: [process.execPath, DEMO_AGENT], limits: { ask: 60, plan: 60, agent: 3600 } },
+  });
+
+  try {
+    const store = daemon.store;
+    const leadCtx = { ...store.tokenFor(daemon.leadToken), via: 'demo' };
+
+    // 1. Ingest synthetic footage and wait for probes.
+    await daemon.door.call('ingest', leadCtx, { project, folder: footageDir, title });
+    await waitFor(() => store.listAssets(project).length === DEMO_CLIPS.length, { timeoutMs: 30000 });
+    const byName = {};
+    for (const a of store.listAssets(project)) {
+      const p = store.assetPaths(a.id, project)[0]?.path ?? '';
+      byName[path.basename(p)] = a.id;
+    }
+    const files = Object.fromEntries(DEMO_CLIPS.map((c) => [c.uid, { content_id: byName[c.file] }]));
+
+    // 2. Import synthetic Final Cut library read with linked asset content IDs so sequence previews play.
+    const fcpEnv = extractorActor(EXTRACTOR, TOOL, `${TOOL} demo`);
+    const { assets: fcpAssets, items: fcpItems } = recordsOf(buildLibraryDoc(), { keepNames: true, files });
+    const fcpRun = store.startRun(fcpEnv, project, { params: { library: 'DEMO-LIB-1', digest: 'demo-1', names: true } });
+    for (const a of fcpAssets) store.recordAsset(fcpEnv, project, { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+    store.observe(fcpRun, fcpItems);
+
+    const seq = (id) => sequenceAssetId(id);
+    const OPEN_V1 = seq('P-OPEN-V1');
+    const OPEN_V2 = seq('P-OPEN-V2');
+    const MID_V1 = seq('P-MID-V1');
+    const MID_V2 = seq('P-MID-V2');
+    const TURN_V1 = seq('P-TURN-V1');
+    const TURN_V2 = seq('P-TURN-V2');
+    const END_V1 = seq('P-END-V1');
+
+    ownerCommit(store, [{
+      op: 'film',
+      project,
+      parts: [
+        {
+          name: 'Opening', role: 'hook', current: OPEN_V2,
+          versions: [
+            { sequence: OPEN_V1, label: 'Opening v1', direction: 'Hold wide shot before voice enters', why: 'Builds calm before the first cut.' },
+            { sequence: OPEN_V2, label: 'Opening v2', direction: 'Drop straight into morning motion', why: 'Tighter hook keeps momentum from frame one.' },
+          ],
+        },
+        {
+          name: 'Middle', role: 'build', current: MID_V2,
+          versions: [
+            { sequence: MID_V1, label: 'Middle v1', direction: 'Steady harbor rhythm across frames', why: 'Even pacing gives the middle breathing room.' },
+            { sequence: MID_V2, label: 'Middle v2', direction: 'Accelerate cuts toward the turn', why: 'Builds pace leading into the turn.' },
+          ],
+        },
+        {
+          name: 'Turn', role: 'turn', current: TURN_V2,
+          versions: [
+            { sequence: TURN_V1, label: 'Turn v1', direction: 'Hard cut straight on the turn', why: 'Crisp visual snap marks the shift.' },
+            { sequence: TURN_V2, label: 'Turn v2', direction: 'Lead sound ahead of visual turn', why: 'Audio lead preps the shift half a second early.' },
+          ],
+        },
+        {
+          name: 'Ending', role: 'payoff', current: END_V1,
+          versions: [
+            { sequence: END_V1, label: 'Ending v1', direction: 'Linger on dusk tone to close', why: 'Gives the final frame time to settle.' },
+          ],
+        },
+      ],
+    }]);
+
+    const sceneByName = (name) => store.sceneFor(project, name).id;
+    const scOpen = sceneByName('Opening');
+    const scMid = sceneByName('Middle');
+    const scTurn = sceneByName('Turn');
+    const scEnd = sceneByName('Ending');
+
+    const thLight = ownerCommit(store, [{
+      op: 'thread', project, action: 'add', name: 'Morning light', purpose: 'Track color shift from dawn through dusk',
+      spans: [{ scene: scOpen, line: 'cool dawn bars' }, { scene: scMid, line: 'bright harbor contrast' }, { scene: scEnd, line: 'warm closing frame' }],
+    }])[0].ref;
+    const thSound = ownerCommit(store, [{
+      op: 'thread', project, action: 'add', name: 'Harbor soundscape', purpose: 'Carry continuous tone across cuts',
+      spans: [{ scene: scOpen, line: 'low opening tone' }, { scene: scTurn, line: 'rising pitch shift' }, { scene: scEnd, line: 'settling tail' }],
+    }])[0].ref;
+    ownerCommit(store, [{ op: 'precedent', project, kind: 'note', scene: scOpen, text: 'Keep the opening crisp and let sound carry across the first join.' }]);
+
+    // 5. Mint two agent lanes and propose alternate versions with directions, why, and craft steps.
+    const mintLane = (lane, role, titleText) => {
+      const m = daemon.door.mint(leadCtx, { lane, project, role, title: titleText, scopes: ['read', 'propose', 'post', 'export'] });
+      return { ...store.tokenFor(m.token), via: 'demo' };
+    };
+    const paceCtx = mintLane('pace-editor', 'pacing', 'Tighten scene rhythms');
+    const soundCtx = mintLane('sound-editor', 'sound', 'Bridge audio across scenes');
+
+    const dawn = byName['dawn.mp4'];
+    const harbor = byName['harbor.mp4'];
+    const turn = byName['turn.mp4'];
+    const dusk = byName['dusk.mp4'];
+
+    const openBranch = (await daemon.door.call('propose', paceCtx, {
+      project,
+      branches: [{
+        scene: scOpen, label: 'Snappy opener', direction: 'Cut on first motion peak', why: 'Shaves half a second of stillness off the head.',
+        ranges: [{ asset: dawn, in: '1/2', out: '2' }, { asset: harbor, in: 0, out: '3/2' }],
+      }],
+    })).records.branches[0];
+    await daemon.door.call('propose', paceCtx, {
+      project,
+      steps: [{ branch: openBranch, do: 'Trim opening head and match motion into harbor', why: 'Keeps eye moving across the join', check: 'Cut lands cleanly at 1.5 s', technique: 'match-cut', film_range: { in: '1/2', out: '2' } }],
+    });
+
+    const midBranch = (await daemon.door.call('propose', soundCtx, {
+      project,
+      branches: [{
+        scene: scMid, label: 'Audio bridge middle', direction: 'Lead harbor tone before cut', why: 'Ear anticipates the harbor shot before picture changes.',
+        ranges: [{ asset: harbor, in: '1/2', out: '5/2' }, { asset: turn, in: 0, out: 1 }],
+      }],
+    })).records.branches[0];
+    await daemon.door.call('propose', soundCtx, {
+      project,
+      steps: [{ branch: midBranch, do: 'Pull harbor audio half a second early over dawn', why: 'Softens transition into the middle build', check: 'Sound precedes picture cut by 15 frames', technique: 'j-cut', film_range: { in: '1/2', out: '5/2' } }],
+    });
+
+    const endBranch = (await daemon.door.call('propose', paceCtx, {
+      project,
+      branches: [{
+        scene: scEnd, label: 'Crisp closing cut', direction: 'Snap straight to closing dusk frame', why: 'Clean hard cut gives the ending punctuation.',
+        ranges: [{ asset: turn, in: 2, out: 3 }, { asset: dusk, in: 0, out: 2 }],
+      }],
+    })).records.branches[0];
+    await daemon.door.call('propose', paceCtx, {
+      project,
+      steps: [{ branch: endBranch, do: 'Hard cut from turn directly into closing shot', why: 'Gives a decisive final beat', check: 'Picture and tone switch on the same frame', technique: 'hard-cut', film_range: { in: '0', out: '3' } }],
+    });
+
+    // 6. Run one completed Agent run (sub-agent, step timing, craft concepts, two versions with directions).
+    const completed = daemon.runner.start({
+      mode: 'agent', project, scene: scTurn, role: 'rhythm',
+      text: `Compare two split-edit cuts on the turn [demo:complete project=${project} a=${turn} b=${dusk} scene=${scTurn}]`,
+    }).run;
+    await daemon.runner.live.get(completed)?.done;
+    await daemon.runner.go({ run: completed }, {});
+    await daemon.runner.live.get(completed)?.done;
+
+    // 7. Start one Agent run that stays working live with an active sub-agent and in-flight steps.
+    const liveRun = daemon.runner.start({
+      mode: 'agent', project, scene: scMid, role: 'pacing',
+      text: `Audition tighter L-cut pacing across the middle [demo:live project=${project} a=${harbor} b=${turn} scene=${scMid}]`,
+    }).run;
+    await daemon.runner.live.get(liveRun)?.done;
+    await daemon.runner.go({ run: liveRun }, {});
+    await waitFor(() => {
+      const v = daemon.runner.view(`/api/board/runs/${liveRun}`, new URLSearchParams());
+      return v.status === 'running' && v.running.length > 0 && v.subagents.some((s) => s.status === 'running');
+    }, { timeoutMs: 15000, everyMs: 50 });
+
+    return {
+      daemon,
+      project,
+      dataDir: realData,
+      keyDir,
+      footageDir,
+      boardLink: daemon.bootstrap,
+      url: daemon.origin,
+      scenes: { opening: scOpen, middle: scMid, turn: scTurn, ending: scEnd },
+      threads: [thLight, thSound],
+      runs: { completed, live: liveRun },
+      async stop() { await daemon.stop(); },
+    };
+  } catch (e) {
+    await daemon.stop().catch(() => {});
+    throw e;
+  }
+}

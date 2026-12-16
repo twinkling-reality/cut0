@@ -97,3 +97,19 @@ test('board-link prints the unused one-time link from the key folder; without on
   assert.equal(none.code, 2);
   assert.match(none.stderr, /start cut0 serve/);
 });
+
+test('cut0 demo refuses reserved ports and non-empty folders with exit code 2', async () => {
+  const reserved = await cli(['demo', '--port', '4756', '--no-serve']);
+  assert.equal(reserved.code, 2);
+  assert.match(reserved.stderr, /reserved/);
+  const full = path.join(dir, 'demo-existing');
+  fs.mkdirSync(full, { recursive: true });
+  fs.writeFileSync(path.join(full, 'x.txt'), 'keep');
+  const blocked = await cli(['demo', '--port', '0', '--data', full, '--no-serve']);
+  assert.equal(blocked.code, 2);
+  assert.match(blocked.stderr, /not empty/);
+  const freshDir = path.join(dir, 'demo-fresh');
+  const okDemo = await cli(['demo', '--port', '0', '--data', freshDir, '--no-serve']);
+  assert.equal(okDemo.code, 0, okDemo.stderr);
+  assert.match(okDemo.stdout, /Demo ready in/);
+});

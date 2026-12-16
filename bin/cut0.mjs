@@ -16,6 +16,8 @@ const USAGE = `usage: cut0 <command> [options]
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
              [--agent <program>] [--agent-model <name>]   (the claude CLI that runs Ask and Agent requests)
              [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
+  demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--no-serve]
+                                            (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
   listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] | --app <bundle id> | --pid <pid>
              [--separate <dir>] [--separate-device mps|cpu]
                                             (listens once on this Mac and prints the numbers; nothing is kept)
@@ -237,6 +239,45 @@ async function main(argv) {
       });
       const quit = async () => { await d.stop(); process.exit(0); };
       // Ctrl-C, a stop, or the terminal closing: listens end first, page before tap.
+      process.on('SIGINT', quit);
+      process.on('SIGTERM', quit);
+      process.on('SIGHUP', quit);
+      return null;
+    }
+    case 'demo': {
+      const { createDemo, DEMO_DEFAULT_PORT } = await import('../src/demo.mjs');
+      let demo;
+      try {
+        demo = await createDemo({
+          port: a.port !== undefined ? Number(a.port) : DEMO_DEFAULT_PORT,
+          dataDir: typeof a.data === 'string' ? a.data : undefined,
+          keyDir: typeof a.keys === 'string' ? a.keys : undefined,
+          boardDir: typeof a.board === 'string' ? a.board : undefined,
+          quiet: true,
+        });
+      } catch (e) {
+        if (e?.name === 'Refusal') {
+          console.error(`Refused: ${e.problems.map((p) => p.fix).join(' ')}`);
+          return 2;
+        }
+        throw e;
+      }
+      if (a['no-serve'] === true) {
+        console.log(`Demo ready in ${demo.dataDir} (project ${demo.project}, completed ${demo.runs.completed}, live ${demo.runs.live}).`);
+        await demo.stop();
+        return 0;
+      }
+      console.log(`cut0 demo serving ${demo.project} at ${demo.url}`);
+      console.log(`Board link: ${demo.boardLink}`);
+      console.log(`Data folder: ${demo.dataDir}`);
+      console.log(`Runs: completed ${demo.runs.completed}, live ${demo.runs.live}`);
+      let stopping = false;
+      const quit = async () => {
+        if (stopping) return;
+        stopping = true;
+        await demo.stop();
+        process.exit(0);
+      };
       process.on('SIGINT', quit);
       process.on('SIGTERM', quit);
       process.on('SIGHUP', quit);
