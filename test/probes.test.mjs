@@ -434,4 +434,65 @@ test('18: Vision and sips read only files that pass the same format check, and n
   await assert.rejects(checkInput(ref, 'video'), /points at other files/);
 });
 
+test('19: find and read filter fcp.placement observations by whole, partial, split-audio and path-key holds', async () => {
+  d.store.createProject(DAEMON, { id: 'fcp-hold' });
+  const ext = extractorActor('fcp-library', 'test', '1');
+  const clipA = 'a000000000000001a';
+  const clipB = 'a000000000000001b';
+  const clipC = 'a000000000000001c';
+  const seqId = 'a0000000000000020';
+  const pathC = path.join(dir, 'footage', 'path-held-c.mov');
+  d.store.recordAsset(ext, 'fcp-hold', { id: clipA, path: path.join(dir, 'footage', 'a.mov'), type: 'video', probe: { duration: 10 } });
+  d.store.recordAsset(ext, 'fcp-hold', { id: clipB, path: path.join(dir, 'footage', 'b.mov'), type: 'video', probe: { duration: 10 } });
+  d.store.recordAsset(ext, 'fcp-hold', { id: clipC, path: pathC, type: 'video', probe: { duration: 10 } });
+  d.store.recordAsset(ext, 'fcp-hold', { id: seqId, path: 'fcp://library/test/sequence/1', type: 'sequence', probe: { duration: 30 } });
+  const run = d.store.startRun(ext, 'fcp-hold', { asset: seqId, params: {} });
+  const [pWhole, pOver, pSafe, pSplitAudio, pPathWhole, pPathOver, pPathSafe] = d.store.observe(run, [
+    { name: 'fcp.placement', about: { asset: seqId, in: '0', out: '3' }, value: { item: 'i-whole', kind: 'clip', lane: 0, files: [`cut0://range/${clipA}/0-3`], sources: [`cut0://range/${clipA}/0-3`] }, text: 'placement-marker-whole' },
+    { name: 'fcp.placement', about: { asset: seqId, in: '3', out: '6' }, value: { item: 'i-over', kind: 'clip', lane: 0, files: [`cut0://range/${clipB}/1-4`], sources: [`cut0://range/${clipB}/1-4`] }, text: 'placement-marker-over' },
+    { name: 'fcp.placement', about: { asset: seqId, in: '6', out: '9' }, value: { item: 'i-safe', kind: 'clip', lane: 0, files: [`cut0://range/${clipB}/6-9`], sources: [`cut0://range/${clipB}/6-9`] }, text: 'placement-marker-safe' },
+    { name: 'fcp.placement', about: { asset: seqId, in: '9', out: '10' }, value: { item: 'i-split', kind: 'clip', lane: 0, files: [`cut0://range/${clipB}/0-1`], sources: [`cut0://range/${clipB}/0-1`], audio: { in: '9', out: '12', files: [`cut0://range/${clipB}/2-5`], sources: [`cut0://range/${clipB}/2-5`] } }, text: 'placement-marker-split' },
+    { name: 'fcp.placement', about: { asset: seqId, in: '12', out: '15' }, value: { item: 'i-path-whole', kind: 'clip', lane: 0, files: [`cut0://asset/${clipC}`], sources: [`cut0://asset/${clipC}`] }, text: 'placement-marker-pathwhole' },
+    { name: 'fcp.placement', about: { asset: seqId, in: '15', out: '18' }, value: { item: 'i-path-over', kind: 'clip', lane: 0, files: [`cut0://range/${clipC}/2-5`], sources: [`cut0://range/${clipC}/2-5`] }, text: 'placement-marker-pathover' },
+    { name: 'fcp.placement', about: { asset: seqId, in: '18', out: '21' }, value: { item: 'i-path-safe', kind: 'clip', lane: 0, files: [`cut0://range/${clipC}/7-10`], sources: [`cut0://range/${clipC}/7-10`] }, text: 'placement-marker-pathsafe' },
+  ]);
+
+  // Whole hold on clipA, partial hold [2, 4] on clipB, path-key partial hold [3, 6] on pathC.
+  assert.equal((await ownerPost(d, 'hold', { asset: clipA, hold: true })).status, 201);
+  assert.equal((await ownerPost(d, 'hold', { asset: clipB, hold: [[2, 4]] })).status, 201);
+  d.store.hold(DAEMON, { path: pathC, hold: [[3, 6]] });
+
+  const listed = await tool(d, laneB, 'find', { project: 'fcp-hold', type: 'observation', name: 'fcp.placement' });
+  assert.equal(listed.status, 200, listed.text);
+  const ids = listed.json.items.map((x) => x.id);
+  assert.ok(!ids.includes(pWhole), `whole-held placement leaked: ${listed.text}`);
+  assert.ok(!ids.includes(pOver), `partially held placement leaked: ${listed.text}`);
+  assert.ok(!ids.includes(pSplitAudio), `split-audio held placement leaked: ${listed.text}`);
+  assert.ok(!ids.includes(pPathWhole), `path-held whole-asset ref leaked: ${listed.text}`);
+  assert.ok(!ids.includes(pPathOver), `path-held overlapping placement leaked: ${listed.text}`);
+  assert.ok(ids.includes(pSafe), `unheld range placement should stay visible: ${listed.text}`);
+  assert.ok(ids.includes(pPathSafe), `path-held non-overlapping placement should stay visible: ${listed.text}`);
+
+  // Text search must also omit held placements.
+  const searched = await tool(d, laneB, 'find', { project: 'fcp-hold', text: 'placement-marker' });
+  const sIds = searched.json.items.map((x) => x.id);
+  assert.deepEqual(sIds.sort(), [pSafe, pPathSafe].sort());
+
+  // Direct observation read and sequence asset read must withhold held placements too.
+  assert.equal((await readUri(laneB, `cut0://observation/${pWhole}`)).status, 403);
+  assert.equal((await readUri(laneB, `cut0://observation/${pOver}`)).status, 403);
+  assert.equal((await readUri(laneB, `cut0://observation/${pSplitAudio}`)).status, 403);
+  assert.equal((await readUri(laneB, `cut0://observation/${pPathOver}`)).status, 403);
+  assert.equal((await readUri(laneB, `cut0://observation/${pSafe}`)).status, 200);
+  const seqView = await readUri(laneB, `cut0://asset/${seqId}`);
+  assert.equal(seqView.status, 200);
+  const seqObsIds = seqView.json.observations.map((o) => o.id);
+  assert.deepEqual(seqObsIds.sort(), [pSafe, pPathSafe].sort());
+
+  // Path-key whole hold on pathC omits pPathSafe as well.
+  d.store.hold(DAEMON, { path: pathC, hold: true });
+  const afterWholePath = await tool(d, laneB, 'find', { project: 'fcp-hold', type: 'observation', name: 'fcp.placement' });
+  assert.deepEqual(afterWholePath.json.items.map((x) => x.id), [pSafe]);
+});
+
 test('the test helpers still reach the board', async () => { assert.equal((await boardGet(d, '/api/board/state')).status, 200); assert.ok(board(d)); });

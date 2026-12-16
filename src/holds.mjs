@@ -89,3 +89,42 @@ export function spansOutside(spans, hold) {
   }
   return out;
 }
+
+const PLACEMENT_RANGE = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(-?\d+(?:[./]\d+)?)s?-(-?\d+(?:[./]\d+)?)s?$/;
+const PLACEMENT_ASSET = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
+
+function parsePlacementNum(s) {
+  const i = s.indexOf('/');
+  if (i < 0) return Number(s);
+  const den = Number(s.slice(i + 1));
+  return den ? Number(s.slice(0, i)) / den : NaN;
+}
+
+// Whether an fcp.placement observation's value touches held media: whole hold or a source range
+// overlapping a partial hold, on video or split audio, under either asset-key or path-key holds.
+export function placementHeld(v, heldOf) {
+  if (!v || typeof v !== 'object' || typeof heldOf !== 'function') return false;
+  if (typeof v.ref_sequence === 'string' && heldOf(v.ref_sequence) === true) return true;
+  const uris = [
+    ...(Array.isArray(v.files) ? v.files : []),
+    ...(Array.isArray(v.sources) ? v.sources : []),
+    ...(Array.isArray(v.audio?.files) ? v.audio.files : []),
+    ...(Array.isArray(v.audio?.sources) ? v.audio.sources : []),
+  ];
+  for (const u of uris) {
+    if (typeof u !== 'string') continue;
+    let m = PLACEMENT_RANGE.exec(u);
+    if (m) {
+      const h = heldOf(m[1]);
+      if (!h) continue;
+      if (h === true) return true;
+      const a = parsePlacementNum(m[2]);
+      const b = parsePlacementNum(m[3]);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || overlaps(a, b, h)) return true;
+      continue;
+    }
+    m = PLACEMENT_ASSET.exec(u);
+    if (m && heldOf(m[1])) return true;
+  }
+  return false;
+}

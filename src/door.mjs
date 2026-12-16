@@ -15,7 +15,7 @@ import { agentActor, DAEMON } from './store.mjs';
 import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
-import { underHold, recordUnderHold, mutedBy, heardHeld } from './holds.mjs';
+import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
@@ -556,6 +556,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       o = underHold(o, heldOf(o.about.asset), muted);
       if (!o) return null;
     }
+    if (o.name === 'fcp.placement' && placementHeld(o.value, heldOf)) return null;
+    if (o.name === 'fcp.file' && typeof o.value?.asset === 'string' && heldOf(o.value.asset) === true) return null;
     const out = { id: o.id, name: o.name, about: o.about, run: o.run, extractor: o.extractor, class: o.class, uri: `cut0://observation/${o.id}` };
     if (!allowed(o.class, o.project)) return { ...out, ...withheld(o.class) };
     if (full || o.value !== undefined) out.value = full ? o.value : summarize(o);
