@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { copyLibrary, checkDestination, removeCopy, listBundle } from '../src/fcp/copy.mjs';
+import { copyLibrary, checkDestination, removeCopy, listBundle, MAX_COPY_TOTAL_BYTES, MAX_COPY_FILES } from '../src/fcp/copy.mjs';
 import { readLibrary, MOVIES } from '../src/fcp/reader.mjs';
 import { makeBundle } from './fcp-library.mjs';
 
@@ -61,4 +61,52 @@ test('sources that are not a bundle folder, or are a link, are refused', async (
   await assert.rejects(copyLibrary(path.join(tmp, 'plain'), { scratch: SCRATCH, name: name() }), /not a \.fcpbundle/);
   await assert.rejects(copyLibrary(src, { scratch: tmp, allowedRoots: ROOTS, name: name() }), /outside the allowed/);
   await assert.rejects(copyLibrary(src, { name: name() }), /no copy folder/);
+});
+
+test('sparse files, total byte cap, file count cap, symlinked flexolibrary and partial failures leave zero copies behind', async () => {
+  assert.equal(MAX_COPY_TOTAL_BYTES, 2 * 1024 * 1024 * 1024);
+  assert.equal(MAX_COPY_FILES, 20000);
+
+  // 1) Sparse file with minimal allocated blocks is refused and leaves no copy
+  const sparseSrc = makeBundle(path.join(tmp, 'Sparse.fcpbundle'));
+  const sfd = fs.openSync(path.join(sparseSrc, 's0.plist'), 'w');
+  fs.ftruncateSync(sfd, 1024 * 1024);
+  fs.closeSync(sfd);
+  const sparseName = name();
+  await assert.rejects(copyLibrary(sparseSrc, { scratch: SCRATCH, name: sparseName, retries: 1 }), /sparse/);
+  assert.equal(fs.existsSync(path.join(SCRATCH, sparseName)), false, 'failed sparse copy removed');
+
+  // 2) Total byte cap is refused and leaves no copy
+  const byteSrc = makeBundle(path.join(tmp, 'Bytes.fcpbundle'));
+  fs.writeFileSync(path.join(byteSrc, 'pad.plist'), Buffer.alloc(4096, 0x41));
+  const byteName = name();
+  await assert.rejects(copyLibrary(byteSrc, { scratch: SCRATCH, name: byteName, retries: 1, maxTotalBytes: 2048 }), /byte limit/);
+  assert.equal(fs.existsSync(path.join(SCRATCH, byteName)), false, 'failed over-bytes copy removed');
+
+  // 3) File count cap is refused and leaves no copy
+  const countName = name();
+  await assert.rejects(copyLibrary(byteSrc, { scratch: SCRATCH, name: countName, retries: 1, maxFiles: 2 }), /file limit/);
+  assert.equal(fs.existsSync(path.join(SCRATCH, countName)), false, 'failed over-files copy removed');
+
+  // 4) Unreadable file mid-copy throws and removes partial copy
+  const badSrc = makeBundle(path.join(tmp, 'Unreadable.fcpbundle'));
+  const unrd = path.join(badSrc, 'zz.plist');
+  fs.writeFileSync(unrd, 'x');
+  fs.chmodSync(unrd, 0o000);
+  const badName = name();
+  try {
+    await assert.rejects(copyLibrary(badSrc, { scratch: SCRATCH, name: badName, retries: 1 }));
+    assert.equal(fs.existsSync(path.join(SCRATCH, badName)), false, 'partial copy cleaned up on mid-copy error');
+  } finally {
+    fs.chmodSync(unrd, 0o644);
+  }
+
+  // 5) Symlinked CurrentVersion.flexolibrary inside a bundle is refused
+  const linkSrc = makeBundle(path.join(tmp, 'LinkLib.fcpbundle'));
+  const realDb = path.join(tmp, 'outside.flexolibrary');
+  fs.renameSync(path.join(linkSrc, 'CurrentVersion.flexolibrary'), realDb);
+  fs.symlinkSync(realDb, path.join(linkSrc, 'CurrentVersion.flexolibrary'));
+  const linkName = name();
+  await assert.rejects(copyLibrary(linkSrc, { scratch: SCRATCH, name: linkName, retries: 1 }), /symbolic link/);
+  assert.equal(fs.existsSync(path.join(SCRATCH, linkName)), false);
 });

@@ -88,6 +88,7 @@ test('NSKeyedArchiver: reference cycles and diamond DAG bombs throw NskaError in
     ['$objects', ['$null', new Map([['NS.objects', [new UID(1)]], ['$class', new UID(2)]]), new Map([['$classname', 'NSArray'], ['$classes', ['NSArray']]])]]]));
   assert.throws(() => nskaDecode(cycle1), NskaError);
 
+  // Branching self-referencing NSArray fails immediately on cycle detection
   const cycle2 = bplist(new Map([['$version', 100000], ['$archiver', 'NSKeyedArchiver'], ['$top', new Map([['root', new UID(1)]])],
     ['$objects', ['$null', new Map([['NS.objects', [new UID(1), new UID(1)]], ['$class', new UID(2)]]), new Map([['$classname', 'NSArray'], ['$classes', ['NSArray', 'NSObject']]])]]]));
   const t0 = performance.now();
@@ -145,6 +146,7 @@ function craftedBigIntPlist(K, markerByte = 0x1f, intBytes = 32768, duplicateOff
 
 test('binary plist: refuses L > 4 integer markers, duplicate offsets, oversized input and aliased big-int bomb', () => {
   assert.equal(MAX_PLIST_BYTES, 1024 * 1024);
+  // Crafted 34 KB aliased big-integer plist (K=160, 0x1f marker): refused instantly
   const bomb = craftedBigIntPlist(160, 0x1f, 32768, true);
   assert.ok(bomb.length > 33000 && bomb.length < 36000, `size ${bomb.length}`);
   const t0 = performance.now();

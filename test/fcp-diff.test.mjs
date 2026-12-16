@@ -1,7 +1,7 @@
 // Changes between two versions of a Final Cut project: synthetic cases for each rule.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diffProjects } from '../src/fcp/diff.mjs';
+import { diffProjects, MAX_DIFF_ITEMS } from '../src/fcp/diff.mjs';
 
 const clip = (id, start, duration, extra = {}) => ({ kind: 'clip', id, lane: 0, start, tc: `t${start}`, duration, sourceStart: 0,
   startR: `${Math.round(start * 1000)}/1000s`, durationR: `${Math.round(duration * 1000)}/1000s`, sourceStartR: '0s', ...extra });
@@ -138,4 +138,73 @@ test('FCPXML matching: a marker that keeps its frame of the source has not moved
   assert.deepEqual(diffFcpxml(before, trimmed).diff.steps.map((s) => s.step), ['clip.trimmed']);
   const moved = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, from: 105, frames: 75, children: [mark(140)] })]);
   assert.deepEqual(diffFcpxml(before, moved).diff.steps.map((s) => s.step).sort(), ['clip.trimmed', 'marker.moved']);
+});
+
+test('diffProjects uses linear-space LIS on 16,000 reversed items and enforces MAX_DIFF_ITEMS', () => {
+  assert.equal(MAX_DIFF_ITEMS, 50000);
+  // 16,000 reversed items verify linear-space LIS memory and speed
+  const N = 16000;
+  const items = Array.from({ length: N }, (_, i) => ({ kind: 'gap', id: `I${i}`, lane: 0, start: i, duration: 1, tc: null }));
+  const pa = { id: 'P', timeline: items, markers: [] };
+  const pb = { id: 'P', timeline: [...items].reverse(), markers: [] };
+  const ab0 = process.memoryUsage().arrayBuffers;
+  const t0 = performance.now();
+  const r = diffProjects(pa, pb);
+  const dt = performance.now() - t0;
+  const abDelta = process.memoryUsage().arrayBuffers - ab0;
+  assert.equal(r.steps.length, N - 1, '15,999 items moved in a reversed 16,000-item storyline');
+  assert.ok(dt < 500, `expected linear-space LIS under 500 ms, took ${dt.toFixed(1)} ms`);
+  assert.ok(abDelta < 64 * 1024 * 1024, `expected small ArrayBuffer usage, delta was ${(abDelta / 1048576).toFixed(1)} MiB`);
+
+  // Item cap refuses timelines past maxItems
+  assert.throws(() => diffProjects(pa, pb, { maxItems: 100 }), /items/);
+
+  // Indexed spine gap-heir matching stays fast at scale (4,000 clips replaced with gaps)
+  const M = 4000;
+  const clips = Array.from({ length: M }, (_, i) => clip(`c${i}`, i, 1));
+  const gaps = Array.from({ length: M }, (_, i) => ({ kind: 'gap', id: `g${i}`, lane: 0, start: i, duration: 1, startR: `${i}s`, durationR: '1s', tc: `t${i}` }));
+  const t1 = performance.now();
+  const rg = diffProjects(project(clips), project(gaps));
+  assert.equal(rg.steps.length, 2 * M);
+  assert.ok(performance.now() - t1 < 500, 'indexed spine gap matching runs in linear time');
+});
+
+test('rematchFcpxml re-pairs already-parsed models without re-parsing XML and reports when look breaks no tie', async () => {
+  const { diffFcpxml, rematchFcpxml } = await import('../src/fcp/diff.mjs');
+  const { grid, doc, clipOf } = await import('./fcpxml-fixtures.mjs');
+  const g = grid('25');
+  // Distinct media / no conflicting look ties: _lookMatters is false and rematchFcpxml returns null
+  const plainA = doc(g, [clipOf(g, 1, { at: 0, frames: 50 }), clipOf(g, 2, { at: 50, frames: 50 })]);
+  const plainB = doc(g, [clipOf(g, 1, { at: 0, frames: 40 }), clipOf(g, 2, { at: 40, frames: 50 })]);
+  const dPlain = diffFcpxml(plainA, plainB);
+  assert.equal(dPlain._lookMatters, false);
+  assert.equal(rematchFcpxml(dPlain, { byLook: false }), null);
+
+  // Two clips of the same media and range swap look (enabled vs disabled): _lookMatters is true,
+  // and rematchFcpxml matches diffFcpxml(..., { byLook: false }) without mutating d.old or d.new.
+  const swapA = doc(g, [
+    clipOf(g, 1, { at: 0, frames: 50 }),
+    clipOf(g, 3, { at: 50, from: 10, frames: 40 }),
+    clipOf(g, 2, { at: 90, frames: 50 }),
+    clipOf(g, 3, { at: 140, from: 10, frames: 40, enabled: '0' }),
+    clipOf(g, 4, { at: 180, frames: 50 }),
+  ]);
+  const swapB = doc(g, [
+    clipOf(g, 1, { at: 0, frames: 50 }),
+    clipOf(g, 3, { at: 50, from: 10, frames: 40, enabled: '0' }),
+    clipOf(g, 2, { at: 90, frames: 50 }),
+    clipOf(g, 3, { at: 140, from: 10, frames: 40 }),
+    clipOf(g, 4, { at: 180, frames: 50 }),
+  ]);
+  const dSwap = diffFcpxml(swapA, swapB);
+  const oldIdsBefore = dSwap.old.timeline.map((it) => it.id);
+  const newIdsBefore = dSwap.new.timeline.map((it) => it.id);
+  assert.equal(dSwap._lookMatters, true);
+  const rematched = rematchFcpxml(dSwap, { byLook: false });
+  const freshFalse = diffFcpxml(swapA, swapB, { byLook: false });
+  assert.ok(rematched);
+  assert.equal(rematched.pairs, freshFalse.pairs);
+  assert.deepEqual(rematched.diff.steps, freshFalse.diff.steps);
+  assert.deepEqual(dSwap.old.timeline.map((it) => it.id), oldIdsBefore, 'd.old ids not mutated');
+  assert.deepEqual(dSwap.new.timeline.map((it) => it.id), newIdsBefore, 'd.new ids not mutated');
 });

@@ -10,7 +10,7 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { tmpDir, makeMedia, startTestDaemon, request, ownerPost, tool, mint, bearer, ROOT } from './helpers.mjs';
 import { contentId } from '../src/media.mjs';
-import { boardOrigin } from '../src/board-import.mjs';
+import { boardOrigin, fetchPosts, MAX_POSTS } from '../src/board-import.mjs';
 
 let d;
 let board;
@@ -167,4 +167,54 @@ test('the content id from a stream equals the one from the file, at every size t
     assert.equal((await contentIdOfStream(size, pieces())).id, (await contentId(file)).id, `size ${size}`);
   }
   await assert.rejects(contentIdOfStream(5, [Buffer.alloc(4)]), /4 bytes arrived of the 5 expected/);
+});
+
+test('fetchPosts streams and aborts immediately once the body exceeds the byte cap', async () => {
+  assert.equal(MAX_POSTS, 64 * 1024 * 1024);
+  const chunk = Buffer.alloc(16 * 1024, 0x20);
+  const totalChunks = 6400; // 100 MiB if read to completion
+  let sentBytes = 0;
+  let closedEarly = false;
+  let onClosed = null;
+  let sendHeaderLen = false;
+  const bigServer = http.createServer((req, res) => {
+    if (sendHeaderLen) {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(100 * 1024 * 1024) });
+      res.write(chunk);
+      return;
+    }
+    sentBytes = 0;
+    closedEarly = false;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    let i = 0;
+    res.on('close', () => { if (i < totalChunks) closedEarly = true; onClosed?.(); });
+    const pump = () => {
+      while (i < totalChunks && !res.destroyed && !res.writableEnded) {
+        i++;
+        sentBytes += chunk.length;
+        if (!res.write(chunk)) { res.once('drain', pump); return; }
+      }
+      if (!res.destroyed && !res.writableEnded) res.end();
+    };
+    pump();
+  });
+  await new Promise((r) => bigServer.listen(0, '127.0.0.1', r));
+  const bigOrigin = boardOrigin(`http://127.0.0.1:${bigServer.address().port}`);
+  try {
+    const closed = new Promise((r) => { onClosed = r; });
+    const t0 = performance.now();
+    await assert.rejects(fetchPosts(bigOrigin, { maxBytes: 64 * 1024 }), /too large/);
+    const dt = performance.now() - t0;
+    await closed;
+    assert.ok(dt < 2000, `expected immediate abort, took ${dt.toFixed(0)} ms`);
+    assert.ok(sentBytes < 16 * 1024 * 1024, `server should not stream full 100 MiB, sent ${(sentBytes / 1048576).toFixed(1)} MiB`);
+    assert.equal(closedEarly, true, 'response stream aborted early');
+
+    // Oversized Content-Length header is refused immediately too
+    sendHeaderLen = true;
+    await assert.rejects(fetchPosts(bigOrigin, { maxBytes: 64 * 1024 }), /too large/);
+  } finally {
+    bigServer.closeAllConnections?.();
+    await new Promise((r) => bigServer.close(r));
+  }
 });
