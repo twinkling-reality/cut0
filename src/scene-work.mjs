@@ -5,6 +5,8 @@
 // version, decision or step of a scene outside, a version answering a decision outside, a thread
 // span or a scene change that reaches a scene outside. A scene's work is the scene and every scene
 // inside it; a thread's, every scene it spans and the scenes inside them, so a lane never widens
+// the thread it works on. A lane minted with a project and neither writes only in that project; a
+// lane given no work writes anywhere. Several lanes may work one scene,
 // and none holds it.
 import { Refusal, isStr } from './refusal.mjs';
 import { DAEMON } from './store.mjs';
@@ -51,12 +53,22 @@ export function scopeOf(store, lane) {
   return { project: w.project, scene: w.scene, thread: w.thread, scenes: scenesOfWork(store, w.project, w) };
 }
 
+// Where a lane may write: its scene or thread work (scopeOf), or, for a lane whose newest mint named
+// a project and no scene or thread, that whole project ({ project, scenes: null }). A lane minted
+// with no project writes anywhere (null). Reads are not narrowed.
+export function writeScopeOf(store, lane) {
+  const w = scopeOf(store, lane);
+  if (w) return w;
+  const j = typeof lane === 'string' ? store.workOfLane(lane) : null;
+  return j?.source === 'mint' && isStr(j.project) ? { project: j.project, scene: null, thread: null, scenes: null } : null;
+}
+
 // The places a write of a lane with work lands, each checked against the work: { project, scene?,
 // scenes?, field, what? }, project null for what is no project's; { asset, field } for media,
 // which must be in the work's project; { unknown, field } for a place cut0 cannot tell, refused.
 // The door works the places out (door.mjs landsOf) and calls this for every write.
 export function checkPlaces(store, w, places) {
-  const where = w.scene ? `${w.scene} and the scenes inside it` : `the scenes ${w.thread} spans`;
+  const where = w.scene ? `${w.scene} and the scenes inside it` : w.thread ? `the scenes ${w.thread} spans` : `the whole of project ${w.project}`;
   if (!places.length) throw new Refusal({ field: 'arguments', fix: `cut0 cannot tell where this lands, so a lane with work may not write it: your work is ${where}, in project ${w.project}.` }, 403);
   for (const p of places) {
     const field = p.field ?? 'project';
@@ -67,7 +79,7 @@ export function checkPlaces(store, w, places) {
     }
     if (p.project === null) throw new Refusal({ field, fix: `${p.what ?? 'this'} is no project's: your work is in project ${w.project}, and a lane with work writes only there. Ask the lead.` }, 403);
     if (p.project !== w.project) throw new Refusal({ field, fix: `your work is in project ${w.project}: write there, or ask the lead for work in ${p.project}.` }, 403);
-    const away = [p.scene, ...(p.scenes ?? [])].find((x) => x && !w.scenes.has(x));
+    const away = w.scenes ? [p.scene, ...(p.scenes ?? [])].find((x) => x && !w.scenes.has(x)) : null;
     if (away) throw new Refusal({ field, fix: `${away} is outside your work: you write on ${where}.` }, 403);
   }
 }

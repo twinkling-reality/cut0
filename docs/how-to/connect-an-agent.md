@@ -63,7 +63,9 @@ Options:
 - `--title <work>` is the title of the lane's work. The lane joins the team of the lane that
   minted it, and `--goal <team goal>` gives that team's goal.
 - `--project <id>` is the project the lane's work is on. It must exist. `lane_resume` tells the
-  lane, so it never has to ask for the id. With it, `--scene <scene>` or `--thread <thread>`
+  lane, so it never has to ask for the id. The lane then writes only in that project (a write
+  elsewhere gets 403) and reads every project, as any lane does. A lane minted without a project
+  writes in any project. With it, `--scene <scene>` or `--thread <thread>`
   gives the lane a scene or a thread (below).
 
 Lanes named `run-...` are cut0's own Ask and Agent runs, and `lead` is the lead's: a token for

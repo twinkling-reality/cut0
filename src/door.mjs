@@ -24,7 +24,7 @@ import { createBases, NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv } from './time.mjs';
 import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS, LEVEL_LISTS } from './door-graph.mjs';
 import { withEvents, LANE_BYTES } from './activity.mjs';
-import { workFor, giveWork, scopeOf, scenesOfWork, checkPlaces } from './scene-work.mjs';
+import { workFor, giveWork, scopeOf, writeScopeOf, scenesOfWork, checkPlaces } from './scene-work.mjs';
 import { argsForLog } from './frame-lookup.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
@@ -159,6 +159,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
   // ---------- where a write lands ----------
 
+  // A lane given a scene or a thread writes only inside it, and a lane minted with a project alone only
   const OWN = 'own';
   const at = (path, k) => (path ? (typeof k === 'number' ? `${path}[${k}]` : `${path}.${k}`) : String(k));
   const here = (a, what = 'this') => (isStr(a?.project) ? { project: a.project, field: 'project' } : { unknown: `${what} names no project`, field: 'project' });
@@ -224,9 +225,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (!LEVEL_LISTS[k]) return [];
     return a[k].map((item, i) => levelPlace(agentActor(ctx.lane), LEVEL_LISTS[k], { ...(item && typeof item === 'object' ? item : {}), project: a.project }, `${k}[${i}]`));
   });
-  function mintPlaces(b) {
+  function mintPlaces(b, w) {
     const given = (v) => v !== undefined && v !== null;
-    if (!given(b?.scene) && !given(b?.thread)) return [here(b, 'the mint'), { unknown: 'the lane it mints would work anywhere: give it a scene or a thread of your work', field: 'scene' }];
+    if (!given(b?.scene) && !given(b?.thread)) return w.scenes ? [here(b, 'the mint'), { unknown: 'the lane it mints would work anywhere: give it a scene or a thread of your work', field: 'scene' }] : [here(b, 'the mint')];
     return [here(b, 'the mint'), () => {
       const work = workFor(store, b.project, b);
       return [{ project: b.project, scenes: [...scenesOfWork(store, b.project, work)], field: work.scene ? 'scene' : 'thread' }];
@@ -235,8 +236,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   function revokePlaces(ctx, b) {
     const of = b?.token ? store.tokenFor(b.token)?.lane : b?.lane;
     if (of === ctx.lane) return OWN;
-    const w = isStr(of) ? scopeOf(store, of) : null;
-    return w ? [{ project: w.project, scenes: [...w.scenes], field: 'lane' }] : [{ unknown: `${isStr(of) ? of : 'that lane'} has no work inside yours`, field: 'lane' }];
+    const w = isStr(of) ? writeScopeOf(store, of) : null;
+    return w ? [{ project: w.project, ...(w.scenes ? { scenes: [...w.scenes] } : {}), field: 'lane' }] : [{ unknown: `${isStr(of) ? of : 'that lane'} has no work inside yours`, field: 'lane' }];
   }
   const LANDS = {
     propose: (a, ctx) => [here(a), declaredScene(a), ...lists(a, ctx)],
@@ -257,7 +258,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       return [here(a)];
     },
     preview: (a) => (a.id !== undefined ? [] : [here(a)]),
-    'POST /api/tokens': (b) => mintPlaces(b),
+    'POST /api/tokens': (b, ctx, w) => mintPlaces(b, w),
     'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
     'POST /api/import/board': (b) => [here(b, 'the import')],
     'POST /api/import/fcp': (b) => [here(b, 'the import')],
@@ -266,9 +267,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   };
   for (const [t, k] of [...Object.entries(TOOL_KINDS), ...Object.entries(ROUTE_KINDS)]) if (k === 'write' && !LANDS[t]) throw new Error(`door.mjs: the write ${t} has no place in LANDS`);
   function landsOf(ctx, key, a) {
-    const w = ctx?.lane ? scopeOf(store, ctx.lane) : null;
+    const w = ctx?.lane ? writeScopeOf(store, ctx.lane) : null;
     if (!w) return;
-    const own = LANDS[key](a ?? {}, ctx);
+    const own = LANDS[key](a ?? {}, ctx, w);
     if (own === OWN) return;
     const eager = [...own.filter((x) => typeof x !== 'function'), ...namedIn(a ?? {})];
     checkPlaces(store, w, eager);
@@ -705,7 +706,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const work = { role: w?.name ?? null, title: w?.title ?? null, team_goal: w?.team?.title ?? null, project, scene: on?.scene ?? null, thread: on?.thread ?? null };
       const where = work.scene ? ` You write on scene ${work.scene} and the scenes inside it: call brief with project ${project} and scene ${work.scene} next.`
         : work.thread ? ` You write on the scenes thread ${work.thread} spans: read cut0://story/${project}, then call brief with project ${project} next.`
-          : project ? ` It is on project ${project}: call brief with project ${project} next.` : ' Read cut0://projects for the project ids, then call brief with yours.';
+          : project ? ` It is on project ${project}: call brief with project ${project} next.${writeScopeOf(store, lane) ? ` You write only in project ${project}; you read every project.` : ''}` : ' Read cut0://projects for the project ids, then call brief with yours.';
       const bound = `${work.title ? ` Your work: ${work.title}.` : ''}${where}`;
       return {
         lane, work, checkpoint: store.lastCheckpoint(lane), cursor, posts, inbox,
