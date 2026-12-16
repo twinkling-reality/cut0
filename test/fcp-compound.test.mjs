@@ -1106,3 +1106,150 @@ test('multicam angles containing compound and sync clips preserve angle_id, angl
   assert.ok(!agHeld.text.includes(ids['ramp.mp4']) && !agHeld.text.includes(ids['blue.mp4']), 'inactive angles must not appear in held scene');
   assert.ok(agHeld.json.ranges.length === 1 && agHeld.json.ranges[0].withheld, agHeld.text);
 });
+
+test('songMarks rolls up music.section and music.mark inside trimmed compound clips to exact project times', async () => {
+  // Project P-SONG-COMP plays compound REF-SONG-COMP at 10s..16s starting at source_start 3602s (origin 3600s -> compound 2s..8s).
+  // Inside REF-SONG-COMP, tone.wav is placed at 0s..8s (media 0s..8s), so project 10s..16s plays tone.wav 2s..8s.
+  // Song marks on tone.wav:
+  //   1s (trimmed away -> must NOT appear)
+  //   3.5s music.section -> project time 10 + (3.5 - 2) = 11.5s
+  //   6s music.mark -> project time 10 + (6 - 2) = 14s
+  const projSeq = sequenceAssetId('P-SONG-COMP');
+  const compSeq = refSequenceAssetId('REF-SONG-COMP');
+  const doc = {
+    library: { libraryID: 'LIB-SONG-COMP' },
+    assets: [
+      { uid: 'U-SONG-VIDEO', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: false, ref: 'red.mp4', file: ids['red.mp4'] },
+      { uid: 'U-SONG-AUDIO', startR: '0s', durationR: '20s', uttype: 'com.microsoft.waveform-audio', fps: 25, video: false, audio: true, ref: 'tone.wav', file: ids['tone.wav'] },
+    ],
+    references: [{
+      id: 'REF-SONG-COMP', kind: 'compound', name: 'Song Compound', originR: '3600s', durationR: '8s', frameDuration: '1/25s', fps: 25, frameSize: [320, 180], audioRate: 48000,
+      timeline: [
+        { kind: 'clip', id: 'in-vid', lane: 0, startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-SONG-VIDEO'] },
+        { kind: 'clip', id: 'in-song', lane: -1, connectedTo: 'in-vid', startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-SONG-AUDIO'] },
+      ],
+    }],
+    projects: [{
+      id: 'P-SONG-COMP', name: 'Song Comp Project', event: 'Main', durationR: '16s', duration: 400, frameDuration: '1/25s', fps: 25, frameSize: [320, 180], modDate: '2026-10-01T10:00:00Z',
+      timeline: [
+        { kind: 'clip', id: 'lead-in', lane: 0, startR: '0s', durationR: '10s', sourceStartR: '0s', assetUIDs: ['U-SONG-VIDEO'] },
+        { kind: 'compound', id: 'comp-1', lane: 0, startR: '10s', durationR: '6s', sourceStartR: '3602s', ref: 'REF-SONG-COMP', refKind: 'compound' },
+      ],
+      markers: [],
+    }],
+  };
+  const fcpEnv = extractorActor('fcp', 'cut0 fcp', 'test');
+  const musicEnv = extractorActor('music', 'cut0 music', 'test');
+  d.store.createProject(DAEMON, { id: 'songcomp', title: 'Song Comp' });
+  const { assets: fcpAssets, items: fcpItems } = recordsOf(doc, { keepNames: true });
+  const rFcp = d.store.startRun(fcpEnv, 'songcomp', { params: { library: 'LIB-SONG-COMP', digest: 'sc1', names: true } });
+  for (const a of fcpAssets) d.store.recordAsset(fcpEnv, 'songcomp', { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+  d.store.observe(rFcp, fcpItems);
+  const songAssetId = mediaAssetId('U-SONG-AUDIO');
+  const rMusic = d.store.startRun(musicEnv, 'songcomp', { asset: songAssetId });
+  d.store.observe(rMusic, [
+    { name: 'music.section', about: { asset: songAssetId, in: '1', out: '2' }, value: { label: 'trimmed-away' } },
+    { name: 'music.section', about: { asset: songAssetId, in: '7/2', out: '6' }, value: { label: 'chorus' } },
+    { name: 'music.mark', about: { asset: songAssetId, in: '6', out: '6' }, value: { kind: 'stop' } },
+  ]);
+  assert.equal((await ownerPost(d, 'film', { project: 'songcomp', sequences: [projSeq], names: ['Song Comp Scene'] })).status, 201);
+  const story = (await api('/api/board/story?project=songcomp', { headers: board(d) })).json;
+  const [sec] = story.film.children;
+  const got = sec.suggested.map((b) => [b.at_s, b.basis]);
+  assert.deepEqual(got, [[11.5, ['song section']], [14, ['song stop']]], `expected rolled-up song marks at 11.5s and 14s, got ${JSON.stringify(got)}`);
+  assert.ok(compSeq);
+});
+
+test('missing ref sequences are memoized and depth-8 high-fanout DAGs hit expanded-item ceiling in preview-plan and first-cut', async () => {
+  const { sceneRanges } = await import('../src/first-cut.mjs');
+  const fcpEnv = extractorActor('fcp', 'cut0 fcp', 'test');
+  d.store.createProject(DAEMON, { id: 'dagcap', title: 'DAG Cap' });
+
+  // 1) Missing (null) reference sequence referenced 40 times: queried only once in both sequenceVersion and sceneRanges.
+  const missingRef = refSequenceAssetId('REF-MISSING-40');
+  const projMissing = sequenceAssetId('P-MISSING-40');
+  const docMissing = {
+    library: { libraryID: 'LIB-MISSING-40' },
+    assets: [],
+    references: [],
+    projects: [{
+      id: 'P-MISSING-40', name: 'MissingRefs', event: 'Ev', durationR: '40s', duration: 1000, frameDuration: '1/25s', fps: 25, frameSize: [320, 180],
+      timeline: Array.from({ length: 40 }, (_, i) => ({
+        kind: 'compound', id: `miss-${i}`, lane: 0, startR: `${i}s`, durationR: '1s', sourceStartR: '0s', ref: 'REF-MISSING-40', refKind: 'compound',
+      })),
+    }],
+  };
+  const recMissing = recordsOf(docMissing, { keepNames: true });
+  for (const it of recMissing.items) {
+    if (it.name === 'fcp.placement') it.value.ref_sequence = missingRef;
+  }
+  const runMissing = d.store.startRun(fcpEnv, 'dagcap', { params: { library: 'LIB-MISSING-40', digest: 'm1', names: true } });
+  for (const a of recMissing.assets) d.store.recordAsset(fcpEnv, 'dagcap', { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+  d.store.observe(runMissing, recMissing.items);
+  // Count listObservations calls targeting missingRef during sequenceVersion.
+  let missQueries = 0;
+  const origList = d.store.listObservations;
+  const wrappedStore = Object.create(d.store);
+  wrappedStore.listObservations = function listObservations(opts) {
+    if (opts?.asset === missingRef) missQueries++;
+    return origList.call(d.store, opts);
+  };
+  const vMiss = sequenceVersion(wrappedStore, 'dagcap', projMissing, runMissing);
+  assert.equal(vMiss.items.length, 40);
+  assert.equal(missQueries, 1, `missing ref should be memoized after 1 lookup in preview-plan, saw ${missQueries}`);
+
+  assert.equal((await ownerPost(d, 'film', { project: 'dagcap', sequences: [projMissing], names: ['Missing Scene'] })).status, 201);
+  missQueries = 0;
+  const rMiss = sceneRanges(wrappedStore, 'dagcap', 'missing-scene', { owner: true, seen: () => true, shown: () => true });
+  assert.equal(rMiss.ranges.length, 40);
+  assert.ok(missQueries <= 1, `missing ref should be memoized in first-cut, saw ${missQueries}`);
+
+  // 2) Adversarial depth-8 fanout-6 DAG (6^8 = 1,679,616 overlapping leaf expansions if uncapped!).
+  const FANOUT = 6;
+  const DEPTH = 8;
+  const references = [];
+  for (let lv = 1; lv < DEPTH; lv++) {
+    references.push({
+      id: `REF-DAG-${lv}`, kind: 'compound', name: `Dag ${lv}`, originR: '0s', durationR: '2s', frameDuration: '1/25s', fps: 25, frameSize: [320, 180], audioRate: 48000,
+      timeline: Array.from({ length: FANOUT }, (_, k) => ({
+        kind: 'compound', id: `d${lv}-${k}`, lane: k, startR: '0s', durationR: '2s', sourceStartR: '0s', ref: `REF-DAG-${lv + 1}`, refKind: 'compound',
+      })),
+    });
+  }
+  references.push({
+    id: `REF-DAG-${DEPTH}`, kind: 'compound', name: `Dag Leaf`, originR: '0s', durationR: '2s', frameDuration: '1/25s', fps: 25, frameSize: [320, 180], audioRate: 48000,
+    timeline: Array.from({ length: FANOUT }, (_, k) => ({
+      kind: 'clip', id: `leaf-${k}`, lane: k, startR: '0s', durationR: '2s', sourceStartR: '0s', assetUIDs: ['U-DAG-VID'],
+    })),
+  });
+  const docDag = {
+    library: { libraryID: 'LIB-DAG-8' },
+    assets: [{ uid: 'U-DAG-VID', startR: '0s', durationR: '10s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: false, ref: 'red.mp4', file: ids['red.mp4'] }],
+    references,
+    projects: [{
+      id: 'P-DAG-8', name: 'Adversarial DAG', event: 'Ev', durationR: '2s', duration: 50, frameDuration: '1/25s', fps: 25, frameSize: [320, 180],
+      timeline: Array.from({ length: FANOUT }, (_, k) => ({
+        kind: 'compound', id: `top-${k}`, lane: k, startR: '0s', durationR: '2s', sourceStartR: '0s', ref: 'REF-DAG-1', refKind: 'compound',
+      })),
+    }],
+  };
+  const projDag = sequenceAssetId('P-DAG-8');
+  const recDag = recordsOf(docDag, { keepNames: true });
+  const runDag = d.store.startRun(fcpEnv, 'dagcap', { params: { library: 'LIB-DAG-8', digest: 'dag1', names: true } });
+  for (const a of recDag.assets) d.store.recordAsset(fcpEnv, 'dagcap', { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+  d.store.observe(runDag, recDag.items);
+
+  const tPrev = performance.now();
+  const vDag = sequenceVersion(d.store, 'dagcap', projDag, runDag);
+  const prevMs = performance.now() - tPrev;
+  assert.ok(vDag.items.length <= 50000, `preview-plan expanded items must be bounded <= 50000, got ${vDag.items.length}`);
+  assert.equal(vDag._guarded, true, 'preview-plan marks guarded when expanded-item ceiling is reached');
+  assert.ok(prevMs < 2000, `preview-plan DAG expansion took ${prevMs.toFixed(0)} ms`);
+
+  assert.equal((await ownerPost(d, 'film', { project: 'dagcap', replace: true, sequences: [projDag], names: ['Dag Scene'] })).status, 201);
+  const tFirst = performance.now();
+  const rDag = sceneRanges(d.store, 'dagcap', 'dag-scene', { owner: true, seen: () => true, shown: () => true });
+  const firstMs = performance.now() - tFirst;
+  assert.ok(rDag.ranges.length <= 50000, `first-cut expanded ranges must be bounded <= 50000, got ${rDag.ranges.length}`);
+  assert.ok(firstMs < 2000, `first-cut DAG expansion took ${firstMs.toFixed(0)} ms`);
+});

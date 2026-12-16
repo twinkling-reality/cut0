@@ -289,7 +289,7 @@ export function recordsOf(doc, { keepNames = false, files = {}, maxObservations 
       } else if (e.own) {
         pushItem({ name: 'fcp.effect', about, value: { ...base, effect: e.key ?? null, id: e.ref ?? 'user-effect', name: null, type: e.type, params: redactParams(e.params), values: redactParams(e.values) } });
         const label = e.name ?? e.id;
-        if (keepNames && typeof label === 'string' && label) {
+        if (keepNames && it.kind !== 'transition' && typeof label === 'string' && label) {
           pushItem({ name: 'fcp.name', about, value: { ...base, effect: e.key ?? null, name: label, of: 'effect' }, text: label, class: 'P' });
         }
       } else {

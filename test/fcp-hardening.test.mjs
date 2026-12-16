@@ -170,6 +170,25 @@ test('SQLite views and triggers in library databases are refused before any quer
     db.close();
   }
   assert.throws(() => readLibrary(vtabBundle), /virtual table/);
+
+  // Generated VIRTUAL and STORED columns are refused via pragma_table_xinfo before any query runs
+  const genVirtBundle = makeLibrary(path.join(dir, 'GenVirt.fcpbundle'));
+  {
+    const db = new DatabaseSync(path.join(genVirtBundle, 'CurrentVersion.flexolibrary'));
+    db.exec('CREATE TABLE ZEVIL_GEN (id INTEGER PRIMARY KEY, bomb BLOB GENERATED ALWAYS AS (zeroblob(1000000000)) VIRTUAL);');
+    db.close();
+  }
+  const tGen = performance.now();
+  assert.throws(() => readLibrary(genVirtBundle), /generated column/);
+  assert.ok(performance.now() - tGen < 200, 'generated VIRTUAL column refused immediately');
+
+  const genStoredBundle = makeLibrary(path.join(dir, 'GenStored.fcpbundle'));
+  {
+    const db = new DatabaseSync(path.join(genStoredBundle, 'Event 1', 'CurrentVersion.fcpevent'));
+    db.exec('CREATE TABLE ZEVIL_STORED (id INTEGER PRIMARY KEY, x INT, y INT GENERATED ALWAYS AS (x + 1) STORED);');
+    db.close();
+  }
+  assert.throws(() => readLibrary(genStoredBundle), /generated column/);
 });
 
 test('pair(), frac(), pyFloat() and pyInt() are linear on 480,000-character adversarial strings', () => {
@@ -487,6 +506,25 @@ test('owner-chosen template file names, effect display names and custom paramete
   } finally {
     await d.stop();
   }
+});
+
+test('custom transition emits a single class P fcp.name (of: transition) without duplicate of: effect', () => {
+  const doc = {
+    library: { libraryID: 'LIB-TRANS' },
+    assets: [],
+    projects: [{
+      id: 'P-TR', name: 'TransProj', event: 'Ev', durationR: '4s', duration: 96, frameDuration: '1/24s', fps: 24, frameSize: [320, 180],
+      timeline: [{
+        kind: 'transition', id: 'tr1', lane: 0, startR: '1s', durationR: '1s',
+        effects: [{ key: 'k1', ref: 'user-effect', id: 'id1', name: 'My Custom Whip', type: 'effect.video.transition', own: true }],
+      }],
+    }],
+  };
+  const rec = recordsOf(doc, { keepNames: true });
+  const trNames = rec.items.filter((o) => o.name === 'fcp.name' && o.text === 'My Custom Whip');
+  assert.equal(trNames.length, 1, `expected 1 class P fcp.name for custom transition, got ${JSON.stringify(trNames)}`);
+  assert.equal(trNames[0].value.of, 'transition');
+  assert.equal(trNames[0].class, 'P');
 });
 
 

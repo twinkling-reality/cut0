@@ -34,7 +34,13 @@ test('measured rates snap to camera rates within 1.5 percent', () => {
   assert.equal(rateOf('0/0'), null);
   assert.equal(rateOf(0.5), null);
   assert.equal(conformName(RATES['23.976']), '23.98');
+  assert.equal(conformName(new Q(90n)), '90');
+  assert.equal(conformName(new Q(100n)), '100');
+  assert.ok(rateOf('90').eq(new Q(90n)));
+  assert.ok(rateOf('100').eq(new Q(100n)));
   assert.equal(formatRateName(RATES['59.94']), '5994');
+  assert.equal(formatRateName(new Q(90n)), null);
+  assert.equal(formatRateName(new Q(100n)), null);
 });
 
 test('a time is a whole number, a decimal or a fraction with a positive denominator, nothing else: FCPXML forms end in s', () => {

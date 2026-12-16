@@ -59,10 +59,11 @@ temporary directory under `fcp-copies/` in a `finally` cleanup path.
 
 | Limit | Value | When exceeded | Remedy |
 | --- | --- | --- | --- |
-| SQLite views, triggers and virtual tables | Forbidden in library databases | Read refused | Remove views, triggers or virtual tables from the library database before importing. |
+| SQLite views, triggers, virtual tables and generated columns | Forbidden in library databases | Read refused | Remove views, triggers, virtual tables or generated columns from the library database before importing. |
 | Timeline items per library read (`MAX_ITEMS`) | 50,000 items | Read refused | Split the library into smaller libraries or archive unused projects. |
 | Timeline item nesting depth | 64 levels | Read refused | Flatten excessive nested storylines or anchored items. |
 | Reference clip expansion depth | 8 levels (with cycle detection) | Left unexpanded | Reduce compound, multicam or synchronized clip nesting depth. |
+| Expanded reference items (`MAX_EXPANDED_ITEMS`) | 50,000 items (in `preview-plan` and `first-cut`) | Remaining references left unexpanded | Reduce compound, multicam or synchronized clip fanout before previewing or laying out scenes. |
 | Observations per import (`MAX_OBSERVATIONS`) | 100,000 observations | Import refused before writing | Split the library or import fewer projects at once. |
 | Read-child stdout size (`MAX_CHILD_STDOUT`) | 64 MiB | Child killed; read refused | Split the library so the serialized read fits within 64 MiB. |
 | Read-child heap (`CHILD_HEAP_MB`) | 512 MiB (`--max-old-space-size=512`) | Child exits; read refused | Split large libraries before importing. |

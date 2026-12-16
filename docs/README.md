@@ -39,6 +39,7 @@ a design.
 - [Runs](reference/runs.md): how cut0 starts the agent for Ask and Agent requests.
 - [Listen](reference/listen.md): the `listen` tool, what it measures and what it cannot.
 - [Data and key folders](reference/files.md): what cut0 keeps on disk, and with which modes.
+- [Parser and import limits](reference/limits.md): byte, depth, item and runtime caps across parsers, library imports, previews and guides.
 - [Testing](reference/testing.md): the test suite and its opt-in tests.
 
 ## Explanation

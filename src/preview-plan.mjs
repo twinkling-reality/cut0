@@ -22,6 +22,7 @@ import { ASSET_ID, readTime, round6 } from './records.mjs';
 export const PLAN_VERSION = 3;
 export const CARD_KINDS = new Set(['generator', 'title']);
 const MAX_REF_DEPTH = 8;
+export const MAX_EXPANDED_ITEMS = 50000;
 // The longest window of one side, in seconds: a plain range, and each side of a change or a pair.
 export const MAX_RANGE_S = 60;
 export const MAX_SIDE_S = 30;
@@ -198,9 +199,10 @@ function cutTo(version, from, to, at, prefix) {
 
 // A sequence as one read (run) of a Final Cut library places it. Null when the run has no such sequence.
 export function sequenceVersion(store, project, sequence, run, opts = {}) {
-  const { playable = () => true, _depth = 0, _seen = null, _maxDepth = MAX_REF_DEPTH, _cache = null } = opts;
+  const { playable = () => true, _depth = 0, _seen = null, _maxDepth = MAX_REF_DEPTH, maxExpandedItems = MAX_EXPANDED_ITEMS, _budget = null, _cache = null } = opts;
   const seen = _seen ? new Set(_seen) : new Set([sequence]);
   const cache = _cache ?? new Map();
+  const budget = _budget ?? { count: 0, limit: maxExpandedItems, exceeded: false };
   let hitGuard = false;
   const list = (name) => store.listObservations({ project, asset: sequence, name, run, latest: false, full: true, limit: 200000 });
   const info = list('fcp.sequence')[0]?.value;
@@ -316,20 +318,23 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
     delete it._ref;
     if (!ref) { finalItems.push(it); continue; }
     const fallbackOpaque = (x) => (x.opaque ? x : { ...x, kind: OPAQUE_KINDS.has(x.kind) ? x.kind : 'reference', opaque: true, missing: false });
-    if (_depth >= _maxDepth || seen.has(ref.seq)) {
+    if (_depth >= _maxDepth || seen.has(ref.seq) || budget.exceeded) {
       hitGuard = true;
       finalItems.push(fallbackOpaque(it));
       continue;
     }
-    let inner = cache.get(ref.seq);
-    if (inner === undefined) {
+    let inner;
+    if (cache.has(ref.seq)) {
+      inner = cache.get(ref.seq);
+    } else {
       const nextSeen = new Set(seen);
       nextSeen.add(ref.seq);
-      inner = sequenceVersion(store, project, ref.seq, run, { ...opts, playable, _depth: _depth + 1, _seen: nextSeen, _maxDepth, _cache: cache });
-      if (inner && !inner._guarded) cache.set(ref.seq, inner);
+      inner = sequenceVersion(store, project, ref.seq, run, { ...opts, playable, _depth: _depth + 1, _seen: nextSeen, _maxDepth, maxExpandedItems, _budget: budget, _cache: cache });
+      if (!inner || !inner._guarded) cache.set(ref.seq, inner ?? null);
       if (inner?._guarded) hitGuard = true;
     }
-    if (!inner || !inner.items.length) {
+    if (!inner || !inner.items.length || budget.exceeded) {
+      if (budget.exceeded) hitGuard = true;
       finalItems.push(fallbackOpaque(it));
       continue;
     }
@@ -370,12 +375,15 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
     const prefix = `${it.id}/`;
     const pid = (x) => (typeof x === 'string' ? `${prefix}${x}` : x);
     const outerLanePath = it.lanePath ?? [it.lane];
+    const expanded = [];
+    let over = false;
     for (const x of candidates) {
       const innerOrigin = (x.angle_id && angleOrigins.get(x.angle_id)) ?? inner.origin ?? ZERO;
       const outerSrcStart = ref.sourceStart !== null ? seconds(ref.sourceStart) : innerOrigin;
       const srcStart = outerSrcStart.sub(innerOrigin);
       const srcEnd = srcStart.add(outerDur);
       if (x.at.cmp(srcEnd) >= 0 || x.end.cmp(srcStart) <= 0) continue;
+      if (budget.count + expanded.length + 1 > budget.limit) { over = true; break; }
       const shift = it.at.sub(srcStart);
       const a = qmax(x.at, srcStart);
       const b = qmin(x.end, srcEnd);
@@ -387,7 +395,7 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
       const fades = x.fades ?? it.fades;
       const fadeSpan = x.fades ? innerFadeSpan : (it.fades ? { at: it.at, end: it.end } : innerFadeSpan);
       const effLane = it.lane !== 0 ? it.lane : x.lane;
-      finalItems.push({
+      expanded.push({
         ...x,
         id: pid(x.id),
         connected_to: pid(x.connected_to),
@@ -409,7 +417,17 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
         angle_id: it.angle_id ?? null,
       });
     }
-    if (it.effects.length || it.adjusted.length || it.conform) {
+    const extraCarrier = it.effects.length || it.adjusted.length || it.conform ? 1 : 0;
+    const cost = Math.max(1, expanded.length + extraCarrier);
+    if (over || budget.count + cost > budget.limit) {
+      budget.exceeded = true;
+      hitGuard = true;
+      finalItems.push(fallbackOpaque(it));
+      continue;
+    }
+    budget.count += cost;
+    finalItems.push(...expanded);
+    if (extraCarrier) {
       finalItems.push(blankItem({
         id: it.id, kind: 'expanded', lane: it.lane, at: it.at, end: it.end, tc: it.tc, enabled: it.enabled,
         effects: it.effects, adjusted: it.adjusted, conform: it.conform,

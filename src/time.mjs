@@ -66,14 +66,14 @@ export function seconds(x) {
 export const RATES = {
   '23.976': new Q(24000n, 1001n), 24: new Q(24n), 25: new Q(25n), '29.97': new Q(30000n, 1001n), 30: new Q(30n),
   '47.95': new Q(48000n, 1001n), 48: new Q(48n), 50: new Q(50n), '59.94': new Q(60000n, 1001n), 60: new Q(60n),
-  '119.88': new Q(120000n, 1001n), 120: new Q(120n), 240: new Q(240n),
+  90: new Q(90n), 100: new Q(100n), '119.88': new Q(120000n, 1001n), 120: new Q(120n), 240: new Q(240n),
 };
 // The rates a Final Cut project can have, with their names in a format and in conform-rate.
 const PROJECT = [
   ['23.976', '2398', '23.98'], ['24', '24', '24'], ['25', '25', '25'], ['29.97', '2997', '29.97'], ['30', '30', '30'],
   ['50', '50', '50'], ['59.94', '5994', '59.94'], ['60', '60', '60'],
 ];
-const CONFORM_EXTRA = [['47.95', '47.95'], ['48', '48'], ['119.88', '119.88'], ['120', '120']];
+const CONFORM_EXTRA = [['47.95', '47.95'], ['48', '48'], ['90', '90'], ['100', '100'], ['119.88', '119.88'], ['120', '120']];
 export const PROJECT_RATES = PROJECT.map(([k]) => RATES[k]);
 export function formatRateName(rate) {
   const hit = PROJECT.find(([k]) => RATES[k].eq(rate));

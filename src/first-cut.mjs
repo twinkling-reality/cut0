@@ -24,10 +24,12 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
 import { round6, rangeUri } from './records.mjs';
-import { rangeOf, MAX_RANGE_S } from './preview-plan.mjs';
+import { rangeOf, MAX_RANGE_S, MAX_EXPANDED_ITEMS } from './preview-plan.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO, filmOf, splitAt, sumOf } from './scene-tree.mjs';
+
+export { MAX_EXPANDED_ITEMS };
 
 const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
 const numRun = (r) => Number(String(r).slice(1));
@@ -76,8 +78,64 @@ function partOf(uri, o, from, to, retimed) {
   return rangeUri(r.asset, a, a.add(to.sub(from)));
 }
 
+// Resolve the inner placements of a referenced compound, multicam or synchronized sequence,
+// memoizing missing (null) sequences per read so repeated references never re-query SQLite.
+function resolveRefChildren(film, refCache, o, from, to, ctx, { audioOnly = false } = {}) {
+  const v = o.value;
+  const key = `${v.ref_sequence}/${ctx.run ?? ''}`;
+  let entry;
+  if (refCache.has(key)) {
+    entry = refCache.get(key);
+  } else {
+    const refRead = film.fc.read(v.ref_sequence, ctx.run);
+    entry = refRead && refRead.placements.length
+      ? { refRead, refInfo: film.fc.sequenceInfo(v.ref_sequence, ctx.run) }
+      : null;
+    refCache.set(key, entry);
+  }
+  if (!entry) return null;
+  const { refRead, refInfo } = entry;
+  const isMulticam = refInfo?.ref_kind === 'multicam' || refRead.placements.some((p) => p.value?.angle_id);
+  let innerItems = refRead.placements;
+  if (isMulticam) {
+    const knownAngles = new Set([
+      ...(refInfo?.angles ?? []).map((a) => a.id),
+      ...refRead.placements.map((p) => p.value?.angle_id).filter(Boolean),
+    ]);
+    const activeVideo = v.video_angle && knownAngles.has(v.video_angle)
+      ? v.video_angle
+      : (refInfo?.angles?.find((a) => a.enabled !== false)?.id ?? refInfo?.angles?.[0]?.id ?? refRead.placements.find((p) => p.value?.angle_id)?.value.angle_id ?? null);
+    const givenAudio = Array.isArray(v.audio_angles) ? v.audio_angles.filter((a) => knownAngles.has(a)) : [];
+    const activeAudio = new Set(givenAudio.length ? givenAudio : (activeVideo ? [activeVideo] : []));
+    innerItems = refRead.placements.filter((p) => {
+      const aid = p.value?.angle_id;
+      return !aid || activeAudio.has(aid) || (!audioOnly && aid === activeVideo);
+    });
+  }
+  const baseOrigin = refInfo?.origin !== undefined && refInfo?.origin !== null ? seconds(refInfo.origin) : ZERO;
+  const angleOrigins = new Map();
+  for (const a of refInfo?.angles ?? []) {
+    if (a.origin !== undefined && a.origin !== null) angleOrigins.set(a.id, seconds(a.origin));
+  }
+  const mapped = [];
+  for (const inner of innerItems) {
+    const innerOrigin = (inner.value.angle_id && angleOrigins.get(inner.value.angle_id)) ?? baseOrigin;
+    const outerSrcStart = v.source_start !== undefined && v.source_start !== null ? seconds(v.source_start) : innerOrigin;
+    const srcStartAtOTin = outerSrcStart.sub(innerOrigin);
+    const innerFrom = srcStartAtOTin.add(from.sub(o.tin));
+    const innerTo = srcStartAtOTin.add(to.sub(o.tin));
+    if (inner.tin.cmp(innerTo) >= 0 || inner.tout.cmp(innerFrom) <= 0) continue;
+    const ia = qmax(inner.tin, innerFrom);
+    const ib = qmin(inner.tout, innerTo);
+    const outerShift = o.tin.sub(srcStartAtOTin);
+    mapped.push({ inner, ia, ib, outerShift, projAt: ctx.toProject(ia.add(outerShift)), lane: inner.value.lane ?? 0 });
+  }
+  mapped.sort((a, b) => a.projAt.cmp(b.projAt) || a.lane - b.lane);
+  return mapped;
+}
+
 // One scene's cut laid out as ranges, in scene order: each piece of a Final Cut project as the
-export function sceneRanges(store, project, scene, reader) {
+export function sceneRanges(store, project, scene, reader, { maxExpandedItems = MAX_EXPANDED_ITEMS } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
   const film = filmOf(store, project);
@@ -89,6 +147,8 @@ export function sceneRanges(store, project, scene, reader) {
     return r && !reader.shown({ asset: r.asset, in_s: r.in?.toNumber() ?? null, out_s: r.out?.toNumber() ?? null });
   };
   const ranges = [];
+  const refCache = new Map();
+  const budget = { count: 0, limit: maxExpandedItems, exceeded: false };
   let at = ZERO;
   for (const seg of n.segs) {
     const length = seg.out.sub(seg.in);
@@ -104,55 +164,24 @@ export function sceneRanges(store, project, scene, reader) {
         const effRetimed = ctx.retimed || !!v.retimed;
         const effItem = ctx.prefix ? `${ctx.prefix}${v.item}` : v.item;
         const effConnected = v.connected_to ? (ctx.prefix ? `${ctx.prefix}${v.connected_to}` : v.connected_to) : ctx.connectedTo;
-        if (typeof v.ref_sequence === 'string' && depth < MAX_REF_DEPTH && !seen.has(v.ref_sequence)) {
-          const refRead = film.fc.read(v.ref_sequence, ctx.run);
-          if (refRead && refRead.placements.length) {
-            const refInfo = film.fc.sequenceInfo(v.ref_sequence, ctx.run);
-            const isMulticam = refInfo?.ref_kind === 'multicam' || refRead.placements.some((p) => p.value?.angle_id);
-            let innerItems = refRead.placements;
-            if (isMulticam) {
-              const knownAngles = new Set([
-                ...(refInfo?.angles ?? []).map((a) => a.id),
-                ...refRead.placements.map((p) => p.value?.angle_id).filter(Boolean),
-              ]);
-              const activeVideo = v.video_angle && knownAngles.has(v.video_angle)
-                ? v.video_angle
-                : (refInfo?.angles?.find((a) => a.enabled !== false)?.id ?? refInfo?.angles?.[0]?.id ?? refRead.placements.find((p) => p.value?.angle_id)?.value.angle_id ?? null);
-              const givenAudio = Array.isArray(v.audio_angles) ? v.audio_angles.filter((a) => knownAngles.has(a)) : [];
-              const activeAudio = new Set(givenAudio.length ? givenAudio : (activeVideo ? [activeVideo] : []));
-              innerItems = refRead.placements.filter((p) => {
-                const aid = p.value?.angle_id;
-                return !aid || aid === activeVideo || activeAudio.has(aid);
-              });
+        if (typeof v.ref_sequence === 'string' && depth < MAX_REF_DEPTH && !seen.has(v.ref_sequence) && !budget.exceeded) {
+          const mapped = resolveRefChildren(film, refCache, o, from, to, ctx);
+          if (mapped) {
+            const cost = Math.max(1, mapped.length);
+            if (budget.count + cost > budget.limit) {
+              budget.exceeded = true;
+            } else {
+              budget.count += cost;
+              const nextSeen = new Set(seen);
+              nextSeen.add(v.ref_sequence);
+              for (const m of mapped) {
+                emitPlacement(m.inner, m.ia, m.ib, {
+                  run: ctx.run, toProject: (t) => ctx.toProject(t.add(m.outerShift)),
+                  lane: effLane, connectedTo: effConnected, prefix: `${effItem}/`, retimed: effRetimed,
+                }, depth + 1, nextSeen);
+              }
+              return;
             }
-            const baseOrigin = refInfo?.origin !== undefined && refInfo?.origin !== null ? seconds(refInfo.origin) : ZERO;
-            const angleOrigins = new Map();
-            for (const a of refInfo?.angles ?? []) {
-              if (a.origin !== undefined && a.origin !== null) angleOrigins.set(a.id, seconds(a.origin));
-            }
-            const nextSeen = new Set(seen);
-            nextSeen.add(v.ref_sequence);
-            const mapped = [];
-            for (const inner of innerItems) {
-              const innerOrigin = (inner.value.angle_id && angleOrigins.get(inner.value.angle_id)) ?? baseOrigin;
-              const outerSrcStart = v.source_start !== undefined && v.source_start !== null ? seconds(v.source_start) : innerOrigin;
-              const srcStartAtOTin = outerSrcStart.sub(innerOrigin);
-              const innerFrom = srcStartAtOTin.add(from.sub(o.tin));
-              const innerTo = srcStartAtOTin.add(to.sub(o.tin));
-              if (inner.tin.cmp(innerTo) >= 0 || inner.tout.cmp(innerFrom) <= 0) continue;
-              const ia = qmax(inner.tin, innerFrom);
-              const ib = qmin(inner.tout, innerTo);
-              const outerShift = o.tin.sub(srcStartAtOTin);
-              mapped.push({ inner, ia, ib, outerShift, projAt: ctx.toProject(ia.add(outerShift)), lane: inner.value.lane ?? 0 });
-            }
-            mapped.sort((a, b) => a.projAt.cmp(b.projAt) || a.lane - b.lane);
-            for (const m of mapped) {
-              emitPlacement(m.inner, m.ia, m.ib, {
-                run: ctx.run, toProject: (t) => ctx.toProject(t.add(m.outerShift)),
-                lane: effLane, connectedTo: effConnected, prefix: `${effItem}/`, retimed: effRetimed,
-              }, depth + 1, nextSeen);
-            }
-            return;
           }
         }
         const projFrom = ctx.toProject(from);
@@ -275,19 +304,51 @@ function songMarks(store, project, film) {
   // The marks of each asset, their times read once.
   const onAsset = new Map();
   for (const { o, basis } of list) onAsset.set(o.about.asset, [...(onAsset.get(o.about.asset) ?? []), { t: seconds(o.about.in), basis }]);
+  const refCache = new Map();
   for (const x of film.fc.projects()) {
     const r = film.fc.read(x.sequence);
-    for (const o of r?.placements ?? []) {
-      if (o.value.retimed) continue;
-      for (const uri of [...(o.value.files ?? []), ...(o.value.sources ?? [])]) {
-        const u = rangeOf(uri);
-        if (!u?.in || !u.out) continue;
-        for (const { t, basis } of onAsset.get(u.asset) ?? []) {
-          if (t.cmp(u.in) < 0 || t.cmp(u.out) >= 0) continue;
-          out.set(x.sequence, [...(out.get(x.sequence) ?? []), { t: o.tin.add(t.sub(u.in)), basis }]);
+    if (!r) continue;
+    const budget = { count: 0, limit: MAX_EXPANDED_ITEMS, exceeded: false };
+    const marks = [];
+    const scanPlacement = (o, from, to, ctx, depth, seen) => {
+      const v = o.value;
+      const effRetimed = ctx.retimed || !!v.retimed;
+      if (effRetimed) return;
+      if (typeof v.ref_sequence === 'string' && depth < MAX_REF_DEPTH && !seen.has(v.ref_sequence) && !budget.exceeded) {
+        const mapped = resolveRefChildren(film, refCache, o, from, to, ctx, { audioOnly: true });
+        if (mapped) {
+          const cost = Math.max(1, mapped.length);
+          if (budget.count + cost > budget.limit) {
+            budget.exceeded = true;
+            return;
+          }
+          budget.count += cost;
+          const nextSeen = new Set(seen);
+          nextSeen.add(v.ref_sequence);
+          for (const m of mapped) {
+            scanPlacement(m.inner, m.ia, m.ib, {
+              run: ctx.run, toProject: (t) => ctx.toProject(t.add(m.outerShift)), retimed: effRetimed,
+            }, depth + 1, nextSeen);
+          }
+          return;
         }
       }
-    }
+      for (const uri of [...(v.files ?? []), ...(v.sources ?? [])]) {
+        const u = rangeOf(uri);
+        if (!u?.in || !u.out) continue;
+        const visIn = qmax(u.in, u.in.add(from.sub(o.tin)));
+        const visOut = qmin(u.out, u.in.add(to.sub(o.tin)));
+        if (visOut.cmp(visIn) <= 0) continue;
+        for (const { t, basis } of onAsset.get(u.asset) ?? []) {
+          if (t.cmp(visIn) < 0 || t.cmp(visOut) >= 0) continue;
+          marks.push({ t: ctx.toProject(o.tin.add(t.sub(u.in))), basis });
+        }
+      }
+    };
+    const rootSeen = new Set([x.sequence]);
+    const rootCtx = { run: r.run, toProject: (t) => t, retimed: false };
+    for (const o of r.placements) scanPlacement(o, o.tin, o.tout, rootCtx, 0, rootSeen);
+    if (marks.length) out.set(x.sequence, marks);
   }
   return out;
 }

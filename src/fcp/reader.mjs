@@ -225,6 +225,8 @@ export class Store {
       if (bad) throw new Error(`library database contains a ${bad.type}, which Final Cut Pro databases do not use`);
       const vtab = db.prepare("SELECT 1 FROM pragma_table_list WHERE type = 'virtual' LIMIT 1").get();
       if (vtab) throw new Error('library database contains a virtual table, which Final Cut Pro databases do not use');
+      const gen = db.prepare("SELECT 1 FROM pragma_table_list tl JOIN pragma_table_xinfo(tl.name) ti WHERE tl.type = 'table' AND ti.hidden IN (2, 3) LIMIT 1").get();
+      if (gen) throw new Error('library database contains a generated column, which Final Cut Pro databases do not use');
       this.quickCheck = Object.values(db.prepare('pragma quick_check').get())[0];
       this.rows = new Map();
       for (const r of db.prepare('select Z_PK, ZTYPE, ZNAME, ZIDENTIFIER, ZMETADATA from ZCOLLECTION').all()) {
