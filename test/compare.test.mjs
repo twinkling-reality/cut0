@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, request, boardGet, board, forged, ownerPost, tool, mint, bearer, waitFor } from './helpers.mjs';
 import { openStore, DAEMON, OWNER, agentActor, extractorActor } from '../src/store.mjs';
-import { recordsOf, sequenceAssetId, mediaAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
+import { recordsOf, sequenceAssetId, refSequenceAssetId, mediaAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
 import { createStory } from '../src/story.mjs';
 import { createScenePlans } from '../src/scene-plan.mjs';
 import { compareVersions } from '../src/compare.mjs';
@@ -647,4 +647,593 @@ test('Class P pick reveals why to owner only while share.private is off, and MCP
   assert.equal(expRead.status, 200, expRead.text);
   const expDiff = JSON.parse(expRead.json.result.contents[0].text);
   assert.equal(expDiff.duration_delta, '1');
+});
+
+// ---------- Hold aliasing, nested ref_sequence, split-edit export, URI parsing, Class P pick, and scope regression tests ----------
+
+test('bidirectional fcp.file alias holds gate file clips, loudness, libSong beats, and partial b.song holds', () => {
+  const dir = tmpDir('compare-alias-holds');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const fileClip = 'a6100000000000001';
+    const fileOther = 'a6100000000000002';
+    const fileSong = 'a6100000000000003';
+    const songPath = path.join(dir, 'song.wav');
+    seedMediaAsset(store, 'demo', { id: fileClip, filePath: path.join(dir, 'clip.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: fileOther, filePath: path.join(dir, 'other.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: fileSong, filePath: songPath, type: 'audio', duration: 30, rate: null });
+
+    const doc = {
+      library: { libraryID: 'LIB-ALIAS' },
+      assets: [
+        { uid: 'U-CLIP', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'clip.mov' },
+        { uid: 'U-SONG', startR: '0s', durationR: '30s', uttype: 'public.wav', video: false, audio: true, ref: 'song.wav' },
+      ],
+      projects: [
+        {
+          id: 'P-ALIAS', name: 'Alias Seq', event: '01', durationR: at(100, F25), duration: 4, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-01T00:00:00Z',
+          timeline: [
+            {
+              kind: 'clip', id: 'c1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-CLIP'],
+              connected: [{ kind: 'clip', id: 's1', lane: -1, startR: at(0, F25), durationR: at(100, F25), sourceStartR: '0s', assetUIDs: ['U-SONG'] }],
+            },
+            { kind: 'clip', id: 'c2', lane: 0, startR: at(50, F25), durationR: at(50, F25), sourceStartR: '2s', assetUIDs: ['U-CLIP'] },
+          ],
+        },
+      ],
+    };
+    ingestFcpDoc(store, 'demo', doc, {
+      files: {
+        'U-CLIP': { content_id: fileClip },
+        'U-SONG': { content_id: fileSong },
+      },
+    });
+    const libClip = mediaAssetId('U-CLIP');
+    const libSong = mediaAssetId('U-SONG');
+
+    // Loudness on fileClip and music.beats on libSong.
+    observeLoudness(store, 'demo', fileClip, makeLoudnessSeries(20, -14));
+    observeLoudness(store, 'demo', fileOther, makeLoudnessSeries(20, -24));
+    observeBeats(store, 'demo', libSong, { beats: [1, 2, 3, 4, 5, 6, 7, 8], downbeats: [2, 4, 6, 8], muted: [[2, 4]] });
+
+    // Hold libClip (library alias) -> fileClip in branch must be opaque HELD and its loudness withheld!
+    store.ownerHold({ asset: libClip, hold: true, project: 'demo' });
+    // Path-key hold on fileSong -> music.beats on libSong must be withheld!
+    store.hold(OWNER, { path: songPath, hold: true, project: 'demo' });
+
+    const bBase = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: 'S1', label: 'Base', rationale: 'base', ranges: [{ asset: fileOther, in: 0, out: 2 }],
+    }).id;
+    const bUsesFile = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: 'S1', label: 'Uses File', rationale: 'uses fileClip',
+      song: { asset: libSong, song_in: 0, film_in: 0 },
+      ranges: [{ asset: fileOther, in: 0, out: 2 }, { asset: fileClip, in: 0, out: 2 }],
+    }).id;
+
+    const diff = compareVersions(store, 'demo', bBase, bUsesFile, { reader: agentReader('lane-a') });
+    assert.equal(diff.clips_added.length, 1);
+    assert.deepEqual(diff.clips_added[0], HELD, 'holding libClip must withhold fileClip in clips_added');
+    assert.ok(!JSON.stringify(diff.clips_added).includes(fileClip), 'fileClip id must not leak');
+    assert.equal(diff.beat_alignment.available, false, 'path-key hold on fileSong must withhold beats on libSong');
+    assert.ok(diff.loudness_delta_lu.boundaries.b.every((b) => b.withheld === HELD.withheld), 'loudness boundary touching held fileClip must be withheld');
+
+    // Release whole hold on songPath and add partial hold [[2, 4]] on libSong -> b.song overlapping [2, 4] must be withheld!
+    store.ownerRelease({ path: songPath });
+    store.ownerHold({ asset: libSong, hold: [[2, 4]], project: 'demo' });
+
+    const bSongOverlap = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: 'S1', label: 'Song Overlap', rationale: 'song plays [0, 6] overlapping [2, 4]',
+      song: { asset: fileSong, song_in: 0, film_in: 0 },
+      ranges: [{ asset: fileOther, in: 0, out: 2 }, { asset: fileOther, in: 4, out: 8 }],
+    }).id;
+    const bSongDisjoint = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: 'S1', label: 'Song Disjoint', rationale: 'song plays [5, 8] disjoint from [2, 4]',
+      song: { asset: fileSong, song_in: 5, film_in: 0 },
+      ranges: [{ asset: fileOther, in: 0, out: 1 }, { asset: fileOther, in: 4, out: 6 }],
+    }).id;
+
+    const diffOverlap = compareVersions(store, 'demo', bSongOverlap, bSongOverlap, { reader: agentReader('lane-a') });
+    assert.equal(diffOverlap.beat_alignment.available, false, 'partial hold on libSong overlapping fileSong b.song span must withhold beats');
+
+    const diffDisjoint = compareVersions(store, 'demo', bSongDisjoint, bSongDisjoint, { reader: agentReader('lane-a') });
+    assert.equal(diffDisjoint.beat_alignment.available, true, 'disjoint muted partial hold on song keeps unheld beats');
+  } finally {
+    store.close();
+  }
+});
+
+test('partial hold on compound/multicam ref_sequence, nested compound in audio-only multicam angle, and item ceiling', () => {
+  const dir = tmpDir('compare-refseq-holds');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const fV1 = 'a6200000000000001';
+    const fV2 = 'a6200000000000002';
+    const fAudHeld = 'a6200000000000003';
+    seedMediaAsset(store, 'demo', { id: fV1, filePath: path.join(dir, 'v1.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: fV2, filePath: path.join(dir, 'v2.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: fAudHeld, filePath: path.join(dir, 'aud-held.wav'), type: 'audio', duration: 20, rate: null });
+    store.ownerHold({ asset: fAudHeld, hold: true, project: 'demo' });
+
+    const doc = {
+      library: { libraryID: 'LIB-REFSEQ' },
+      assets: [
+        { uid: 'U-V1', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'v1.mov' },
+        { uid: 'U-V2', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'v2.mov' },
+        { uid: 'U-AUD', startR: '0s', durationR: '20s', uttype: 'public.wav', video: false, audio: true, ref: 'aud-held.wav' },
+      ],
+      references: [
+        {
+          id: 'REF-PARTIAL', kind: 'compound', name: 'Compound Partial Hold', durationR: at(100, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s',
+          timeline: [
+            { kind: 'clip', id: 'ic1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-V1'] },
+            { kind: 'clip', id: 'ic2', lane: 0, startR: at(50, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-V2'] },
+          ],
+        },
+        {
+          id: 'REF-UNEXP', kind: 'compound', name: 'Unexpanded Ref', durationR: at(100, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s',
+          timeline: [],
+        },
+        {
+          id: 'REF-INNER-AUD', kind: 'compound', name: 'Inner Audio Compound', durationR: at(150, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s',
+          timeline: [
+            { kind: 'clip', id: 'ia1', lane: 0, startR: at(75, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-AUD'] },
+          ],
+        },
+        {
+          id: 'REF-MC-NEST', kind: 'multicam', name: 'Multicam Nested Audio', durationR: at(150, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s',
+          angles: [
+            {
+              id: 'ANG-VID', name: 'Cam A', originR: '0s', enabled: true,
+              timeline: [
+                { kind: 'clip', id: 'mv1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-V1'] },
+                { kind: 'clip', id: 'mv2', lane: 0, startR: at(50, F25), durationR: at(100, F25), sourceStartR: '0s', assetUIDs: ['U-V2'] },
+              ],
+            },
+            {
+              id: 'ANG-AUD', name: 'Nested Boom', originR: '0s', enabled: true,
+              timeline: [
+                { kind: 'ref-clip', id: 'ma1', lane: 0, startR: at(0, F25), durationR: at(150, F25), sourceStartR: '0s', ref: 'REF-INNER-AUD', refKind: 'compound' },
+              ],
+            },
+          ],
+        },
+      ],
+      projects: [
+        {
+          id: 'P-EMPTY', name: 'Empty', event: '01', durationR: at(0, F25), duration: 0, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-01T00:00:00Z',
+          timeline: [],
+        },
+        {
+          id: 'P-PARTIAL', name: 'Uses Partial', event: '01', durationR: at(100, F25), duration: 4, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-02T00:00:00Z',
+          timeline: [
+            { kind: 'ref-clip', id: 'rc1', lane: 0, startR: at(0, F25), durationR: at(100, F25), sourceStartR: '0s', ref: 'REF-PARTIAL', refKind: 'compound' },
+          ],
+        },
+        {
+          id: 'P-UNEXP', name: 'Uses Unexpanded', event: '01', durationR: at(50, F25), duration: 2, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-03T00:00:00Z',
+          timeline: [
+            { kind: 'ref-clip', id: 'ru1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '2s', ref: 'REF-UNEXP', refKind: 'compound' },
+          ],
+        },
+        {
+          id: 'P-MC', name: 'Uses Nested MC', event: '01', durationR: at(150, F25), duration: 6, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-04T00:00:00Z',
+          timeline: [
+            { kind: 'mc-clip', id: 'mc1', lane: 0, startR: at(0, F25), durationR: at(150, F25), sourceStartR: '0s', ref: 'REF-MC-NEST', refKind: 'multicam', videoAngle: 'ANG-VID', audioAngles: ['ANG-AUD'] },
+          ],
+        },
+      ],
+    };
+    ingestFcpDoc(store, 'demo', doc, {
+      files: {
+        'U-V1': { content_id: fV1 },
+        'U-V2': { content_id: fV2 },
+        'U-AUD': { content_id: fAudHeld },
+      },
+    });
+
+    // Partial hold [[2, 4]] directly on REF-PARTIAL and REF-UNEXP!
+    store.ownerHold({ asset: refSequenceAssetId('REF-PARTIAL'), hold: [[2, 4]], project: 'demo' });
+    store.ownerHold({ asset: refSequenceAssetId('REF-UNEXP'), hold: [[2, 4]], project: 'demo' });
+
+    const partialDiff = compareVersions(store, 'demo', sequenceAssetId('P-EMPTY'), sequenceAssetId('P-PARTIAL'), { reader: agentReader('lane-a') });
+    assert.equal(partialDiff.clips_added.length, 2);
+    assert.equal(partialDiff.clips_added[0].asset, fV1, 'inner clip [0, 2] outside partial hold stays visible');
+    assert.deepEqual(partialDiff.clips_added[1], HELD, 'inner clip [2, 4] overlapping partial hold on ref_sequence must be HELD');
+    assert.ok(!JSON.stringify(partialDiff.clips_added).includes(fV2));
+
+    const unexpDiff = compareVersions(store, 'demo', sequenceAssetId('P-EMPTY'), sequenceAssetId('P-UNEXP'), { reader: agentReader('lane-a') });
+    assert.equal(unexpDiff.clips_added.length, 1);
+    assert.deepEqual(unexpDiff.clips_added[0], HELD, 'unexpanded ref_sequence with partial hold overlapping innerFrom..innerTo must be HELD');
+
+    const mcDiff = compareVersions(store, 'demo', sequenceAssetId('P-EMPTY'), sequenceAssetId('P-MC'), { reader: agentReader('lane-a') });
+    assert.equal(mcDiff.clips_added.length, 2);
+    assert.equal(mcDiff.clips_added[0].asset, fV1, 'video clip [0, 2] before nested held audio [3, 5] stays visible');
+    assert.deepEqual(mcDiff.clips_added[1], HELD, 'video clip [2, 6] overlapping nested compound held audio [3, 5] in audio-only angle must be HELD');
+    assert.ok(!JSON.stringify(mcDiff).includes(fV2));
+    assert.ok(!JSON.stringify(mcDiff).includes(fAudHeld));
+
+    // Pathological exponential nesting hits expanded-item ceiling cleanly with 413 instead of OOM.
+    const makeFanout = (refID, count) => Array.from({ length: count }, (_, i) => ({
+      kind: 'ref-clip', id: `f-${refID}-${i}`, lane: i, startR: at(0, F25), durationR: at(25, F25), sourceStartR: '0s', ref: refID, refKind: 'compound',
+    }));
+    const bombDoc = {
+      library: { libraryID: 'LIB-BOMB' },
+      assets: [{ uid: 'U-LEAF', startR: '0s', durationR: '10s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: false, ref: 'v1.mov' }],
+      references: [
+        { id: 'B-L0', kind: 'compound', name: 'L0', durationR: at(25, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s', timeline: Array.from({ length: 20 }, (_, i) => ({ kind: 'clip', id: `leaf-${i}`, lane: i, startR: at(0, F25), durationR: at(25, F25), sourceStartR: '0s', assetUIDs: ['U-LEAF'] })) },
+        { id: 'B-L1', kind: 'compound', name: 'L1', durationR: at(25, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s', timeline: makeFanout('B-L0', 20) },
+        { id: 'B-L2', kind: 'compound', name: 'L2', durationR: at(25, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s', timeline: makeFanout('B-L1', 20) },
+        { id: 'B-L3', kind: 'compound', name: 'L3', durationR: at(25, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s', timeline: makeFanout('B-L2', 20) },
+      ],
+      projects: [
+        { id: 'P-BOMB', name: 'Bomb', event: '01', durationR: at(25, F25), duration: 1, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-05T00:00:00Z', timeline: makeFanout('B-L3', 2) },
+      ],
+    };
+    ingestFcpDoc(store, 'demo', bombDoc, { files: { 'U-LEAF': { content_id: fV1 } }, n: 2 });
+    assert.throws(
+      () => compareVersions(store, 'demo', sequenceAssetId('P-EMPTY'), sequenceAssetId('P-BOMB'), { reader: agentReader('lane-a') }),
+      (e) => e.status === 413,
+      'exponential compound nesting must fail with 413 item ceiling',
+    );
+  } finally {
+    store.close();
+  }
+});
+
+test('split-edit export c.audio touching post-export partial hold or missing rate is withheld as HELD', () => {
+  const dir = tmpDir('compare-split-export-holds');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const A = 'a6300000000000001';
+    const B = 'a6300000000000002';
+    const C = 'a6300000000000003';
+    seedMediaAsset(store, 'demo', { id: A, filePath: path.join(dir, 'a.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: B, filePath: path.join(dir, 'b.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: C, filePath: path.join(dir, 'c.wav'), type: 'audio', duration: 20, rate: null });
+    observeLoudness(store, 'demo', A, makeLoudnessSeries(20, -14));
+    observeLoudness(store, 'demo', B, makeLoudnessSeries(20, -24));
+
+    const bBase = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: 'S1', label: 'Base', rationale: 'base', ranges: [{ asset: B, in: 0, out: 2 }],
+    }).id;
+
+    // Export with J-cut (audio lead 25 frames = 1s before video [2..4] -> audio [1..4])
+    // and L-cut (audio trail 25 frames = 1s after video [2..4] -> audio [2..5]).
+    const expSplit = store.recordExport(agentActor('lane-a'), 'demo', {
+      name: 'split-cut', file: 'split-cut.fcpxml', sha256: 'c'.repeat(64),
+      info: {
+        rate: '25', duration: '6s',
+        clips: [
+          { asset: B, in: '0', offset: '0s', duration: '2s', frames: 50 },
+          { asset: A, in: '2', offset: '2s', duration: '2s', frames: 50, audio: { lead: 25, frames: 75 } },
+          { asset: A, in: '2', offset: '4s', duration: '2s', frames: 50, audio: { lead: 0, frames: 75 } },
+        ],
+      },
+    }).ref;
+
+    // Post-export partial holds overlapping ONLY the J-cut lead [1, 1.5] and L-cut trail [4.5, 5.0] (video [2, 4] is NOT held!).
+    store.ownerHold({ asset: A, hold: [[1.0, 1.5], [4.5, 5.0]], project: 'demo' });
+
+    const diff = compareVersions(store, 'demo', bBase, expSplit, { reader: agentReader('lane-a') });
+    assert.equal(diff.clips_added.length, 2);
+    assert.deepEqual(diff.clips_added[0], HELD, 'J-cut audio lead overlapping post-export partial hold must be HELD');
+    assert.deepEqual(diff.clips_added[1], HELD, 'L-cut audio trail overlapping post-export partial hold must be HELD');
+    assert.ok(!JSON.stringify(diff.clips_added).includes(A), 'held split-export asset id must not leak');
+    assert.ok(diff.loudness_delta_lu.boundaries.b.every((x) => x.withheld === HELD.withheld));
+
+    // Malformed / missing-rate export with c.audio on a partially held asset must fail closed as HELD.
+    store.ownerHold({ asset: C, hold: [[9, 10]], project: 'demo' });
+    const expNoRate = store.recordExport(agentActor('lane-a'), 'demo', {
+      name: 'no-rate-split', file: 'no-rate-split.fcpxml', sha256: 'd'.repeat(64),
+      info: {
+        rate: null, duration: '4s',
+        clips: [
+          { asset: B, in: '0', offset: '0s', duration: '2s', frames: 50 },
+          { asset: C, in: '0', offset: '2s', duration: '2s', frames: 50, audio: { lead: 10, frames: 60 } },
+        ],
+      },
+    }).ref;
+    const diffNoRate = compareVersions(store, 'demo', bBase, expNoRate, { reader: agentReader('lane-a') });
+    assert.equal(diffNoRate.clips_added.length, 1);
+    assert.deepEqual(diffNoRate.clips_added[0], HELD, 'missing rate with c.audio on held asset must fail closed');
+  } finally {
+    store.close();
+  }
+});
+
+test('decimal, s-suffixed, negative, reversed, and malformed fcp.placement URIs never fail open under holds', () => {
+  const dir = tmpDir('compare-placement-uris');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const A = 'a6400000000000001';
+    const seqBase = 'a6400000000000010';
+    const seqTest = 'a6400000000000011';
+    seedMediaAsset(store, 'demo', { id: A, filePath: path.join(dir, 'a.mov'), duration: 20, rate: '25' });
+
+    const env = extractorActor(EXTRACTOR, TOOL, `${TOOL} test`);
+    store.recordAsset(env, 'demo', { id: seqBase, path: 'fcp://LIB/P0', reference: true, type: 'sequence', probe: { type: 'sequence', rate: '25' } });
+    store.recordAsset(env, 'demo', { id: seqTest, path: 'fcp://LIB/P1', reference: true, type: 'sequence', probe: { type: 'sequence', rate: '25' } });
+    const run = store.startRun(env, 'demo', { params: { library: 'LIB-URIS', digest: 'd1', names: true } });
+    store.observe(run, [
+      { name: 'fcp.sequence', about: { asset: seqBase }, value: { project: 'P0', frame_duration: '1/25' } },
+      { name: 'fcp.sequence', about: { asset: seqTest }, value: { project: 'P1', frame_duration: '1/25' } },
+      // 5 placements with decimal, s-suffixed, negative, reversed, and unparseable URIs.
+      { name: 'fcp.placement', about: { asset: seqTest, in: '0', out: '2' }, value: { item: 'p1', kind: 'clip', lane: 0, connected_to: null, sources: [`cut0://range/${A}/1.5-3.5`], files: [`cut0://range/${A}/1.5-3.5`] } },
+      { name: 'fcp.placement', about: { asset: seqTest, in: '2', out: '4' }, value: { item: 'p2', kind: 'clip', lane: 0, connected_to: null, sources: [`cut0://range/${A}/1s-4s`], files: [`cut0://range/${A}/1s-4s`] } },
+      { name: 'fcp.placement', about: { asset: seqTest, in: '4', out: '6' }, value: { item: 'p3', kind: 'clip', lane: 0, connected_to: null, sources: [`cut0://range/${A}/-1-2`], files: [`cut0://range/${A}/-1-2`] } },
+      { name: 'fcp.placement', about: { asset: seqTest, in: '6', out: '8' }, value: { item: 'p4', kind: 'clip', lane: 0, connected_to: null, sources: [`cut0://range/${A}/5-2`], files: [`cut0://range/${A}/5-2`] } },
+      { name: 'fcp.placement', about: { asset: seqTest, in: '8', out: '10' }, value: { item: 'p5', kind: 'clip', lane: 0, connected_to: null, sources: [`cut0://range/${A}/bad-range`], files: [`cut0://range/${A}/bad-range`] } },
+    ]);
+
+    // Hold overlapping [1.8, 2.2]: ALL 5 placements must be opaque HELD!
+    store.ownerHold({ asset: A, hold: [[1.8, 2.2]], project: 'demo' });
+    const diff = compareVersions(store, 'demo', seqBase, seqTest, { reader: agentReader('lane-a') });
+    assert.equal(diff.clips_added.length, 5);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(diff.clips_added[i], HELD, `placement ${i + 1} must be HELD`);
+    }
+    assert.ok(!JSON.stringify(diff.clips_added).includes(A), 'held asset id must never leak');
+
+    // Disjoint hold [[8, 9]]: valid disjoint decimal/s-suffixed/negative ranges are unheld, reversed & malformed fail closed!
+    store.ownerRelease({ asset: A });
+    store.ownerHold({ asset: A, hold: [[8, 9]], project: 'demo' });
+    const diffDisjoint = compareVersions(store, 'demo', seqBase, seqTest, { reader: agentReader('lane-a') });
+    assert.equal(diffDisjoint.clips_added[0].withheld, undefined, 'disjoint decimal range is unheld');
+    assert.equal(diffDisjoint.clips_added[1].withheld, undefined, 'disjoint s-suffixed range is unheld');
+    assert.equal(diffDisjoint.clips_added[2].withheld, undefined, 'disjoint negative range is unheld');
+    assert.deepEqual(diffDisjoint.clips_added[3], HELD, 'reversed range on held asset must fail closed');
+    assert.deepEqual(diffDisjoint.clips_added[4], HELD, 'malformed range URI on held asset must fail closed');
+  } finally {
+    store.close();
+  }
+});
+
+test('retimed held song track marks hasExplicitSong and never falls back to another project song', () => {
+  const dir = tmpDir('compare-retimed-song');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const fV = 'a6500000000000001';
+    const fSongHeld = 'a6500000000000002';
+    const fSongOther = 'a6500000000000003';
+    seedMediaAsset(store, 'demo', { id: fV, filePath: path.join(dir, 'v.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: fSongHeld, filePath: path.join(dir, 'song-held.wav'), type: 'audio', duration: 20, rate: null });
+    seedMediaAsset(store, 'demo', { id: fSongOther, filePath: path.join(dir, 'song-other.wav'), type: 'audio', duration: 20, rate: null });
+    observeBeats(store, 'demo', fSongHeld, { beats: [1, 2, 3, 4], downbeats: [2, 4] });
+    observeBeats(store, 'demo', fSongOther, { beats: [1, 2, 3, 4], downbeats: [2, 4] });
+    store.ownerHold({ asset: fSongHeld, hold: true, project: 'demo' });
+
+    const doc = {
+      library: { libraryID: 'LIB-RETIME' },
+      assets: [
+        { uid: 'U-V', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'v.mov' },
+        { uid: 'U-SH', startR: '0s', durationR: '20s', uttype: 'public.wav', video: false, audio: true, ref: 'song-held.wav' },
+      ],
+      projects: [
+        {
+          id: 'P-RETIME', name: 'Retimed Song Seq', event: '01', durationR: at(100, F25), duration: 4, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-01T00:00:00Z',
+          timeline: [
+            {
+              kind: 'clip', id: 'c1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-V'],
+              connected: [{ kind: 'clip', id: 's1', lane: -1, startR: at(0, F25), durationR: at(100, F25), sourceStartR: '0s', retimed: true, assetUIDs: ['U-SH'] }],
+            },
+            { kind: 'clip', id: 'c2', lane: 0, startR: at(50, F25), durationR: at(50, F25), sourceStartR: '2s', assetUIDs: ['U-V'] },
+          ],
+        },
+      ],
+    };
+    ingestFcpDoc(store, 'demo', doc, { files: { 'U-V': { content_id: fV }, 'U-SH': { content_id: fSongHeld } } });
+
+    const diff = compareVersions(store, 'demo', sequenceAssetId('P-RETIME'), sequenceAssetId('P-RETIME'), { reader: agentReader('lane-a') });
+    assert.equal(diff.beat_alignment.available, false, 'retimed held song track must suppress fallback to another unheld project song');
+  } finally {
+    store.close();
+  }
+});
+
+test('Class P picked branch and Class P pick never expand for agents without Class P access', () => {
+  const dir = tmpDir('compare-classp-pick');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const A = 'a6600000000000001';
+    const B = 'a6600000000000002';
+    const SONG = 'a6600000000000003';
+    seedMediaAsset(store, 'demo', { id: A, filePath: path.join(dir, 'a.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: B, filePath: path.join(dir, 'b.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: SONG, filePath: path.join(dir, 's.wav'), type: 'audio', duration: 20, rate: null });
+    observeBeats(store, 'demo', SONG, { beats: [2, 4, 6], downbeats: [4] });
+
+    const sP = ownerOp(store, { op: 'scene', project: 'demo', action: 'add', name: 'Scene With Private Branch' });
+    const scP = `sc${sP.id}`;
+    const sD = ownerOp(store, { op: 'scene', project: 'demo', action: 'add', name: 'Scene With Private Pick' });
+    const scD = `sc${sD.id}`;
+    const sRef = ownerOp(store, { op: 'scene', project: 'demo', action: 'add', name: 'Baseline Scene' });
+    const scRef = `sc${sRef.id}`;
+
+    // Scene scP: Class P branch picked by a Class D pick!
+    const bPriv = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: scP, label: 'Private Cut', rationale: 'private', class: 'P',
+      song: { asset: SONG, song_in: 0, film_in: 0 },
+      ranges: [{ asset: A, in: 0, out: 2 }, { asset: B, in: 0, out: 2 }],
+    }).id;
+    const bAlt1 = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: scP, label: 'Other Cut', rationale: 'other', ranges: [{ asset: B, in: 0, out: 1 }],
+    }).id;
+    ownerOp(store, { op: 'precedent', project: 'demo', kind: 'pick', branches: [bPriv, bAlt1], pick: bPriv, class: 'D', text: 'Pick private branch' });
+
+    // Scene scD: Class D branch picked by a Class P pick!
+    const bPub = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: scD, label: 'Public Cut', rationale: 'public', class: 'D',
+      song: { asset: SONG, song_in: 0, film_in: 0 },
+      ranges: [{ asset: A, in: 0, out: 2 }, { asset: B, in: 0, out: 2 }],
+    }).id;
+    const bAlt2 = store.addBranch(agentActor('lane-a'), 'demo', {
+      scene: scD, label: 'Alt Cut', rationale: 'alt', ranges: [{ asset: B, in: 0, out: 1 }],
+    }).id;
+    ownerOp(store, { op: 'precedent', project: 'demo', kind: 'pick', branches: [bPub, bAlt2], pick: bPub, class: 'P', text: 'Private ruling' });
+
+    // Owner sees both picked branches.
+    const ownP = compareVersions(store, 'demo', scRef, scP, { reader: OWNER_READER });
+    assert.equal(ownP.clips_added.length, 2);
+    assert.equal(ownP.beat_alignment.available, true);
+    const ownD = compareVersions(store, 'demo', scRef, scD, { reader: OWNER_READER });
+    assert.equal(ownD.clips_added.length, 2);
+
+    // Agent without Class P must NOT expand either the Class P branch or the Class P pick!
+    const agP = compareVersions(store, 'demo', scRef, scP, { reader: agentReader('lane-b', { privateOk: false }) });
+    assert.equal(agP.clips_added.length, 0, 'Class P picked branch clips must not expand for agent without Class P');
+    assert.equal(agP.b.duration, '0');
+    assert.ok(!JSON.stringify(agP).includes(A));
+
+    const agD = compareVersions(store, 'demo', scRef, scD, { reader: agentReader('lane-b', { privateOk: false }) });
+    assert.equal(agD.clips_added.length, 0, 'Class P pick precedent must not expand picked branch for agent without Class P');
+    assert.equal(agD.b.duration, '0');
+  } finally {
+    store.close();
+  }
+});
+
+test('scene-scoped token fails closed on unscoped/reminted exports, divided sequences, Class P branch sequences, and ended scenes', async () => {
+  // 1. Export scope: fail closed for unscoped/lead exports and re-minted lanes; allow exports authored inside scope.
+  const sc1Tok = (await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: bearer(lead),
+    body: { lane: 'lane-scope-sc1', scopes: ['read', 'export'], project: 'p1', scene: sc1Id },
+  })).json.token;
+
+  // Unscoped lead export x1Id -> 403 for sc1-scoped token!
+  const leadExp = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${b1Id}/${x1Id}`)}`, { headers: bearer(sc1Tok) });
+  assert.equal(leadExp.status, 403, `unscoped lead export must be 403 for scene-scoped token: ${leadExp.text}`);
+
+  // Export made by lane-scope-sc1 while scoped to sc1 -> 200!
+  const xSc1 = (await tool(d, sc1Tok, 'export_fcpxml', { project: 'p1', name: 'exp-sc1', ranges: [{ asset: clipId, in: 0, out: 1 }] })).json.id;
+  const ownSc1Exp = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${b1Id}/${xSc1}`)}`, { headers: bearer(sc1Tok) });
+  assert.equal(ownSc1Exp.status, 200, ownSc1Exp.text);
+
+  // Re-minted lane: lane-scope-remint exports while scoped to sc2, then is re-minted unscoped AND later to sc1!
+  const remintSc2 = (await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: bearer(lead),
+    body: { lane: 'lane-scope-remint', scopes: ['read', 'export'], project: 'p1', scene: sc2Id },
+  })).json.token;
+  const xFromSc2 = (await tool(d, remintSc2, 'export_fcpxml', { project: 'p1', name: 'exp-from-sc2', ranges: [{ asset: clipBId, in: 0, out: 1 }] })).json.id;
+
+  // Revoke and re-mint lane-scope-remint without scene (unscoped) -> sc1Tok must STILL get 403 on xFromSc2!
+  assert.equal((await request(`${d.api}/api/tokens/revoke`, { method: 'POST', headers: bearer(lead), body: { lane: 'lane-scope-remint' } })).status, 200);
+  const remintUnscoped = await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: bearer(lead),
+    body: { lane: 'lane-scope-remint', scopes: ['read'], project: 'p1' },
+  });
+  assert.equal(remintUnscoped.status, 201, remintUnscoped.text);
+  const remintUnscopedCheck = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${b1Id}/${xFromSc2}`)}`, { headers: bearer(sc1Tok) });
+  assert.equal(remintUnscopedCheck.status, 403, `re-minted unscoped lane export from sc2 must stay 403: ${remintUnscopedCheck.text}`);
+
+  // Revoke and re-mint lane-scope-remint onto sc1 -> even as same lane name, xFromSc2 was authored under sc2 -> 403!
+  assert.equal((await request(`${d.api}/api/tokens/revoke`, { method: 'POST', headers: bearer(lead), body: { lane: 'lane-scope-remint' } })).status, 200);
+  const remintNowSc1Res = await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: bearer(lead),
+    body: { lane: 'lane-scope-remint', scopes: ['read'], project: 'p1', scene: sc1Id },
+  });
+  assert.equal(remintNowSc1Res.status, 201, remintNowSc1Res.text);
+  const remintNowSc1 = remintNowSc1Res.json.token;
+  const remintSelfCheck = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${b1Id}/${xFromSc2}`)}`, { headers: bearer(remintNowSc1) });
+  assert.equal(remintSelfCheck.status, 403, `re-minted lane must not read its own prior sc2 export after moving to sc1: ${remintSelfCheck.text}`);
+
+  // 2. Shared divided FCP sequence vs exclusive FCP sequence vs Class P branch-only sequence.
+  const fcpDoc = {
+    library: { libraryID: 'LIB-SCOPE' },
+    assets: [
+      { uid: 'U-1', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'clip30.mp4' },
+    ],
+    projects: [
+      {
+        id: 'P-SHARED', name: 'Shared Film', event: '01', durationR: at(100, F25), duration: 4, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-01T00:00:00Z',
+        timeline: [
+          { kind: 'clip', id: 's1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-1'] },
+          { kind: 'clip', id: 's2', lane: 0, startR: at(50, F25), durationR: at(50, F25), sourceStartR: '2s', assetUIDs: ['U-1'] },
+        ],
+      },
+      {
+        id: 'P-SOLO', name: 'Solo Scene Seq', event: '01', durationR: at(50, F25), duration: 2, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-02T00:00:00Z',
+        timeline: [
+          { kind: 'clip', id: 'o1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-1'] },
+        ],
+      },
+      {
+        id: 'P-PRIV-SEQ', name: 'Private Branch Seq', event: '01', durationR: at(50, F25), duration: 2, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-03T00:00:00Z',
+        timeline: [
+          { kind: 'clip', id: 'p1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-1'] },
+        ],
+      },
+    ],
+  };
+  ingestFcpDoc(d.store, 'p1', fcpDoc, { files: { 'U-1': { content_id: clipId } } });
+  const seqShared = sequenceAssetId('P-SHARED');
+  const seqSolo = sequenceAssetId('P-SOLO');
+  const seqPriv = sequenceAssetId('P-PRIV-SEQ');
+
+  // Create scenes on P-SHARED and P-SOLO via op: 'film', then split P-SHARED into two live scenes (scDivA, scDivB) + ended scDivOld!
+  const filmRes = await ownerPost(d, 'film', { project: 'p1', sequences: [seqShared, seqSolo] });
+  assert.equal(filmRes.status, 201, filmRes.text);
+  const scDivOld = `sc${filmRes.json.id}`;
+  const scSolo = `sc${filmRes.json.id}-2`;
+  const splitRes = await ownerPost(d, 'scene', { project: 'p1', action: 'split', scene: scDivOld, at_s: 2, names: ['Part A', 'Part B'] });
+  assert.equal(splitRes.status, 201, splitRes.text);
+  const scDivA = `sc${splitRes.json.id}`;
+
+  // Attach P-PRIV-SEQ only to a Class P branch on sc1.
+  await tool(d, laneA, 'propose', {
+    project: 'p1',
+    branches: [{ scene: sc1Id, label: 'Private Seq Ref', rationale: 'private seq', class: 'P', sequence: seqPriv, ranges: [{ asset: seqPriv, in: 0, out: 2 }] }],
+  });
+
+  const tokDivARes = await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: bearer(lead),
+    body: { lane: 'lane-scope-diva', scopes: ['read'], project: 'p1', scene: scDivA },
+  });
+  assert.equal(tokDivARes.status, 201, tokDivARes.text);
+  const tokDivA = tokDivARes.json.token;
+  const tokSoloRes = await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: bearer(lead),
+    body: { lane: 'lane-scope-solo', scopes: ['read'], project: 'p1', scene: scSolo },
+  });
+  assert.equal(tokSoloRes.status, 201, tokSoloRes.text);
+  const tokSolo = tokSoloRes.json.token;
+
+  // Divided sequence seqShared is used by Part B outside tokDivA's scope -> 403!
+  const sharedRes = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${seqShared}/${scDivA}`)}`, { headers: bearer(tokDivA) });
+  assert.equal(sharedRes.status, 403, `shared divided sequence must be 403 for single-slice scene token: ${sharedRes.text}`);
+
+  // Exclusive full sequence seqSolo owned wholly by scSolo -> 200!
+  const soloRes = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${seqSolo}/${scSolo}`)}`, { headers: bearer(tokSolo) });
+  assert.equal(soloRes.status, 200, soloRes.text);
+
+  // Class P branch-only sequence seqPriv while share.private is off -> 403 for sc1Tok!
+  const privSeqRes = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${seqPriv}/${b1Id}`)}`, { headers: bearer(sc1Tok) });
+  assert.equal(privSeqRes.status, 403, `sequence referenced only by hidden Class P branch must be 403: ${privSeqRes.text}`);
+
+  // 3. Ended scene outside scope (scDivOld was ended by split into Part A / Part B): sc1Tok gets 403, NOT 409 leaking ended.into!
+  const endedRes = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://compare/p1/${b1Id}/${scDivOld}`)}`, { headers: bearer(sc1Tok) });
+  assert.equal(endedRes.status, 403, `ended scene outside scope must return 403, not 409: ${endedRes.text}`);
 });

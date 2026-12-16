@@ -4,12 +4,13 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { PRIVATE } from './graph.mjs';
 import { round6 } from './records.mjs';
-import { FILM } from './scenes.mjs';
-import { ZERO, filmOf } from './scene-tree.mjs';
+import { FILM, SCENE_ID } from './scenes.mjs';
+import { ZERO } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { Q, seconds } from './time.mjs';
 import {
   createProjectContext,
+  filmForReader,
   expandSegments,
   clipLoudness,
   collectTimelineBeats,
@@ -85,13 +86,20 @@ export function continuityOf(store, project, { scene = null, loudnessLu = DEFAUL
   store.needProject(project);
 
   const ctx = createProjectContext(store, project, reader);
-  const film = filmOf(ctx.readStore, project);
+  const film = filmForReader(ctx);
 
   let targetSceneId = null;
   let top = film.root;
   let sceneFilter = allowedScenes;
 
   if (scene !== null && scene !== undefined && scene !== '') {
+    const trimmed = typeof scene === 'string' ? scene.trim() : '';
+    if (scope && SCENE_ID.test(trimmed) && trimmed !== FILM) {
+      const row = store.sceneRow(project, trimmed);
+      if (row && !scope.scenes.has(row.id)) {
+        throw new Refusal({ field: 'scene', fix: `${row.id} is outside your scene scope.` }, 403);
+      }
+    }
     const s = store.sceneFor(project, scene, 'scene');
     if (!s?.id) throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(scene)} in project ${project}: read cut0://story/${project} for its scenes.` }, 404);
     if (scope && !scope.scenes.has(s.id)) {
@@ -122,17 +130,18 @@ export function continuityOf(store, project, { scene = null, loudnessLu = DEFAUL
   let rangeStart = null;
   let rangeEnd = ZERO;
   let fallbackCursor = ZERO;
+  const opsCounter = { count: 0 };
 
   for (const n of leaves) {
     const startAt = n.film_in ?? fallbackCursor;
     if (rangeStart === null || startAt.cmp(rangeStart) < 0) rangeStart = startAt;
-    const expanded = expandSegments(ctx, film, n.segs, { startAt, scene: n.id });
+    const expanded = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
     if (!timelineRate && expanded.rate) timelineRate = expanded.rate;
     for (const it of expanded.items) allItems.push(it);
     for (const tr of expanded.audioTracks) allAudio.push(tr);
     if (n.pick?.version?.branch) {
-      const pb = store.getBranch(n.pick.version.branch);
-      if (pb?.song) {
+      const pb = film.branchesById?.get(n.pick.version.branch) ?? store.getBranch(n.pick.version.branch);
+      if (pb && (isOwner || reader.seen(project, pb.class)) && pb.song) {
         allSongs.push({
           asset: pb.song.asset,
           songIn: seconds(pb.song.song_in ?? 0),

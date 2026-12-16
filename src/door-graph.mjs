@@ -489,10 +489,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const briefReader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
     let continuity;
     if (none || (laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))))) {
+      const scopeScene = laneScope?.project === project ? laneScope.scene : null;
       continuity = {
         duplicate_footage: 0, flash_frames: 0, gaps: 0, loudness_jumps: 0,
         beat_sync: { available: false, aligned: 0, off_beat: 0, total: 0, share: null },
-        total_issues: 0, uri: `cut0://continuity/${project}${laneScope?.scene ? `/${laneScope.scene}` : (scene ? `/${scene}` : '')}`,
+        total_issues: 0, uri: `cut0://continuity/${project}${scopeScene ? `/${scopeScene}` : (scene ? `/${scene}` : '')}`,
       };
     } else {
       const allowedScenes = !scene && laneScope && laneScope.project === project ? laneScope.scenes : null;

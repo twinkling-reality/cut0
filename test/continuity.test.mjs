@@ -7,7 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, request, boardGet, forged, ownerPost, tool, mint, bearer, waitFor } from './helpers.mjs';
-import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
+import { openStore, DAEMON, OWNER, agentActor, extractorActor } from '../src/store.mjs';
 import { recordsOf, sequenceAssetId, mediaAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
 import { createStory } from '../src/story.mjs';
 import { createScenePlans } from '../src/scene-plan.mjs';
@@ -524,4 +524,178 @@ test('cut0://continuity, brief, markdown.brief, MCP, bound tokens, scene-scoped 
   assert.equal(customLu.json.counts.loudness_jumps, 0);
   const badParam = await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://continuity/p1?bogus=1')}`, { headers: bearer(lane) });
   assert.equal(badParam.status, 422);
+
+  const crossBrief = await tool(d, scoped, 'brief', { project: 'p2' });
+  assert.equal(crossBrief.status, 200, crossBrief.text);
+  assert.equal(crossBrief.json.continuity.uri, 'cut0://continuity/p2', 'cross-project brief must not append p1 scene id to p2 continuity URI');
+
+  // Ended scene outside scope returns 403 (not 409 leaking ended.into) on cut0://continuity.
+  const toEnd = await ownerPost(d, 'scene', { project: 'p1', action: 'add', name: 'Ephemeral Scene' });
+  assert.equal(toEnd.status, 201, toEnd.text);
+  const endedId = `sc${toEnd.json.id}`;
+  const rmRes = await ownerPost(d, 'scene', { project: 'p1', action: 'remove', scene: endedId });
+  assert.equal(rmRes.status, 201, rmRes.text);
+  const endedCont = await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://continuity/p1/${endedId}`)}`, { headers: bearer(scoped) });
+  assert.equal(endedCont.status, 403, `ended scene outside scope must return 403 on continuity: ${endedCont.text}`);
+});
+
+test('Class P picked branch never leaks continuity issues or beats via continuity, brief, or markdown.brief (and respects token classes)', async () => {
+  // Create a clean third project p3 where the ONLY issues live in a Class P picked branch on a live scene.
+  const dirP3 = tmpDir('cont-classp-p3');
+  await makeMedia(path.join(dirP3, 'm'), ['clip25.mov']);
+  assert.equal((await tool(d, lead, 'ingest', { project: 'p3', folder: path.join(dirP3, 'm') })).status, 200);
+  await waitFor(() => d.store.listAssets('p3').length === 1);
+  const p3Clip = d.store.listAssets('p3')[0].id;
+  const p3Song = 'a6700000000000001';
+  seedMediaAsset(d.store, 'p3', { id: p3Song, filePath: path.join(dirP3, 'song.wav'), type: 'audio', duration: 30, rate: null });
+  observeBeats(d.store, 'p3', p3Song, { beats: [1, 2, 3, 4], downbeats: [2, 4] });
+  observeLoudness(d.store, 'p3', p3Clip, makeLoudnessSeries(10, -14));
+
+  const sRes = await ownerPost(d, 'scene', { project: 'p3', action: 'add', name: 'Act Private' });
+  assert.equal(sRes.status, 201, sRes.text);
+  const scP3 = `sc${sRes.json.id}`;
+
+  // Propose Class P branch with flash frame (2/25s) + duplicate footage ([0, 1] twice) + song beats, and Class D alt.
+  const bPriv = (await tool(d, lead, 'propose', {
+    project: 'p3',
+    branches: [{
+      scene: scP3, label: 'Private Picked Cut', rationale: 'private issues', class: 'P',
+      song: { asset: p3Song, song_in: 0, film_in: 0 },
+      ranges: [
+        { asset: p3Clip, in: 0, out: 1 },
+        { asset: p3Clip, in: '0', out: '2/25' },
+        { asset: p3Clip, in: 0, out: 1 },
+      ],
+    }],
+  })).json.records.branches[0];
+  const bAlt = (await tool(d, lead, 'propose', {
+    project: 'p3',
+    branches: [{ scene: scP3, label: 'Clean Alt', rationale: 'clean', class: 'D', ranges: [{ asset: p3Clip, in: 0, out: 1 }] }],
+  })).json.records.branches[0];
+
+  // Owner picks bPriv with a Class D pick precedent!
+  const pickRes = await ownerPost(d, 'precedent', { project: 'p3', kind: 'pick', branches: [bPriv, bAlt], pick: bPriv, class: 'D', text: 'Pick private branch' });
+  assert.equal(pickRes.status, 201, pickRes.text);
+
+  // Owner sees flash frame, duplicate footage, and beat sync from bPriv!
+  const ownCont = await boardGet(d, '/api/board/continuity?project=p3');
+  assert.equal(ownCont.status, 200, ownCont.text);
+  assert.equal(ownCont.json.counts.flash_frames, 1);
+  assert.ok(ownCont.json.counts.duplicate_footage >= 1);
+  assert.equal(ownCont.json.beat_sync.available, true);
+
+  // Agent while share.private is OFF: ZERO issues and NO beats on continuity, brief, and md/brief!
+  const agCont = await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://continuity/p3')}`, { headers: bearer(lane) });
+  assert.equal(agCont.status, 200, agCont.text);
+  assert.equal(agCont.json.counts.total_issues, 0, 'Class P picked branch issues must not leak on cut0://continuity');
+  assert.equal(agCont.json.counts.flash_frames, 0);
+  assert.equal(agCont.json.counts.duplicate_footage, 0);
+
+  const agBrief = await tool(d, lane, 'brief', { project: 'p3' });
+  assert.equal(agBrief.status, 200, agBrief.text);
+  assert.equal(agBrief.json.continuity.total_issues, 0, 'Class P picked branch issues must not leak in brief');
+  assert.equal(agBrief.json.continuity.flash_frames, 0);
+  assert.equal(agBrief.json.continuity.beat_sync.available, false);
+
+  const agMd = await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://md/p3/brief')}`, { headers: bearer(lane) });
+  assert.equal(agMd.status, 200, agMd.text);
+  assert.match(agMd.json.markdown, /Duplicate footage: 0, flash frames: 0, gaps: 0, loudness jumps: 0\./);
+  assert.match(agMd.json.markdown, /Beat sync: unavailable\./);
+
+  // Even when share.private is ON, a token restricted to classes: ['D'] still sees ZERO Class P picked branch issues!
+  assert.equal((await ownerPost(d, 'setting', { project: 'p3', name: 'share.private', value: true })).status, 201);
+  const dOnlyTok = d.store.mintToken(DAEMON, {
+    lane: 'lane-d-only', scopes: ['read'], classes: ['D'], budget: { calls_per_minute: 600 }, note: 'D-only cap',
+  }).token;
+  const dOnlyCont = await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://continuity/p3')}`, { headers: bearer(dOnlyTok) });
+  assert.equal(dOnlyCont.status, 200, dOnlyCont.text);
+  assert.equal(dOnlyCont.json.counts.total_issues, 0, 'token classes:[D] must not see Class P picked branch even with share.private on');
+
+  // Uncapped lane WITH share.private ON DOES see them.
+  const privOnCont = await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://continuity/p3')}`, { headers: bearer(lane) });
+  assert.equal(privOnCont.status, 200, privOnCont.text);
+  assert.equal(privOnCont.json.counts.flash_frames, 1);
+
+  assert.equal((await ownerPost(d, 'setting', { project: 'p3', name: 'share.private', value: false })).status, 201);
+});
+
+test('continuityOf enforces bidirectional alias holds, nested multicam audio holds, and retimed held song gating', () => {
+  const dir = tmpDir('cont-alias-nested-retimed');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    createStory({ store, previews: null });
+    createScenePlans({ store });
+
+    const fClip = 'a6800000000000001';
+    const fAudHeld = 'a6800000000000002';
+    const fSongHeld = 'a6800000000000003';
+    const fSongOther = 'a6800000000000004';
+    const songPath = path.join(dir, 'song-held.wav');
+    seedMediaAsset(store, 'demo', { id: fClip, filePath: path.join(dir, 'clip.mov'), duration: 20, rate: '25' });
+    seedMediaAsset(store, 'demo', { id: fAudHeld, filePath: path.join(dir, 'aud.wav'), type: 'audio', duration: 20, rate: null });
+    seedMediaAsset(store, 'demo', { id: fSongHeld, filePath: songPath, type: 'audio', duration: 20, rate: null });
+    seedMediaAsset(store, 'demo', { id: fSongOther, filePath: path.join(dir, 'song-other.wav'), type: 'audio', duration: 20, rate: null });
+
+    const doc = {
+      library: { libraryID: 'LIB-CONT-NEST' },
+      assets: [
+        { uid: 'U-C', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: true, ref: 'clip.mov' },
+        { uid: 'U-A', startR: '0s', durationR: '20s', uttype: 'public.wav', video: false, audio: true, ref: 'aud.wav' },
+        { uid: 'U-SH', startR: '0s', durationR: '20s', uttype: 'public.wav', video: false, audio: true, ref: 'song-held.wav' },
+      ],
+      references: [
+        {
+          id: 'R-INNER', kind: 'compound', name: 'Inner Held Audio', durationR: at(50, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s',
+          timeline: [{ kind: 'clip', id: 'ia', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-A'] }],
+        },
+        {
+          id: 'R-MC', kind: 'multicam', name: 'MC Nested Flash', durationR: at(50, F25), frameDuration: `${F25}s`, fps: 25, originR: '0s',
+          angles: [
+            {
+              id: 'AV', name: 'Video', originR: '0s', enabled: true,
+              timeline: [{ kind: 'clip', id: 'fv', lane: 0, startR: at(0, F25), durationR: at(2, F25), sourceStartR: '0s', assetUIDs: ['U-C'] }],
+            },
+            {
+              id: 'AA', name: 'Nested Audio', originR: '0s', enabled: true,
+              timeline: [{ kind: 'ref-clip', id: 'fa', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', ref: 'R-INNER', refKind: 'compound' }],
+            },
+          ],
+        },
+      ],
+      projects: [
+        {
+          id: 'P-C', name: 'Seq C', event: '01', durationR: at(100, F25), duration: 4, frameDuration: `${F25}s`, fps: 25, frameSize: [1920, 1080], modDate: '2026-01-01T00:00:00Z',
+          timeline: [
+            {
+              kind: 'mc-clip', id: 'mc1', lane: 0, startR: at(0, F25), durationR: at(50, F25), sourceStartR: '0s', ref: 'R-MC', refKind: 'multicam', videoAngle: 'AV', audioAngles: ['AA'],
+              connected: [{ kind: 'clip', id: 'sh', lane: -1, startR: at(0, F25), durationR: at(100, F25), sourceStartR: '0s', retimed: true, assetUIDs: ['U-SH'] }],
+            },
+            { kind: 'clip', id: 'c2', lane: 0, startR: at(50, F25), durationR: at(50, F25), sourceStartR: '0s', assetUIDs: ['U-C'] },
+          ],
+        },
+      ],
+    };
+    ingestFcpDoc(store, 'demo', doc, {
+      files: { 'U-C': { content_id: fClip }, 'U-A': { content_id: fAudHeld }, 'U-SH': { content_id: fSongHeld } },
+    });
+    const libSong = mediaAssetId('U-SH');
+    observeBeats(store, 'demo', libSong, { beats: [1, 2, 3, 4], downbeats: [2, 4] });
+    observeBeats(store, 'demo', fSongOther, { beats: [1, 2, 3, 4], downbeats: [2, 4] });
+    store.ownerHold({ asset: fAudHeld, hold: true, project: 'demo' });
+    store.hold(OWNER, { path: songPath, hold: true, project: 'demo' });
+    ownerOp(store, { op: 'film', project: 'demo', sequences: [sequenceAssetId('P-C')] });
+
+    // Owner DOES see the flash frame and duplicate footage!
+    const own = continuityOf(store, 'demo', { reader: OWNER_READER });
+    assert.equal(own.counts.flash_frames, 1, 'owner must see the 2-frame flash clip in R-MC');
+    assert.equal(own.counts.duplicate_footage, 1, 'owner must see duplicate footage reuse');
+
+    const ag = continuityOf(store, 'demo', { reader: agentReader('lane-a') });
+    assert.equal(ag.counts.flash_frames, 0, 'flash frame overlapping nested compound held audio in multicam angle must be filtered');
+    assert.equal(ag.counts.duplicate_footage, 0, 'duplicate touching held multicam clip must be filtered');
+    assert.equal(ag.beat_sync.available, false, 'retimed held song track (with path-key hold on fileSong and beats on libSong) must suppress fallback to fSongOther');
+  } finally {
+    store.close();
+  }
 });

@@ -16,23 +16,34 @@
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { OWNER } from './store.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
-import { ASSET_ID, round6 } from './records.mjs';
+import { ASSET_ID, round6, mergeHolds } from './records.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { overlaps, underHold, mutedBy } from './holds.mjs';
 import { shownIn } from './reasons.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
 import { ZERO, filmOf, frameRate } from './scene-tree.mjs';
-import { scopeOf } from './scene-work.mjs';
+import { scopeOf, scenesOfWork } from './scene-work.mjs';
 import { Q, seconds, readTv } from './time.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const BRANCH_REF = /^b\d{1,15}$/;
 const EXPORT_REF = /^x\d{1,15}$/;
+const PLACEMENT_RANGE = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(-?\d+(?:[./]\d+)?)s?-(-?\d+(?:[./]\d+)?)s?$/;
+const PLACEMENT_ASSET = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
+const ANY_ASSET_ID = /a[0-9a-f]{16}/g;
 const MAX_REF_DEPTH = 8;
+const MAX_EXPANDED_ITEMS = 50000;
 const EDGE_WINDOW_S = 1.0;
 const LOUDNESS_WINDOW_S = 0.4;
 const BEAT_TOL_FRAMES = 2n;
 const FALLBACK_RATE = new Q(30n);
+
+function parsePlacementNum(s) {
+  const i = s.indexOf('/');
+  if (i < 0) return Number(s);
+  const den = Number(s.slice(i + 1));
+  return den ? Number(s.slice(0, i)) / den : NaN;
+}
 
 export const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
 export const qmax = (a, b) => (a.cmp(b) >= 0 ? a : b);
@@ -54,16 +65,59 @@ export function createProjectContext(store, project, reader) {
   const muted = mutedBy(store);
 
   const fcpFileMap = new Map();
+  const aliasAdj = new Map();
+  const linkAlias = (a, b) => {
+    if (!a || !b || a === b) return;
+    let sa = aliasAdj.get(a);
+    if (!sa) { sa = new Set(); aliasAdj.set(a, sa); }
+    sa.add(b);
+    let sb = aliasAdj.get(b);
+    if (!sb) { sb = new Set(); aliasAdj.set(b, sb); }
+    sb.add(a);
+  };
   for (const r of store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event").all(project)) {
     if (!r.asset) continue;
     try {
       const v = JSON.parse(r.value);
-      if (typeof v?.asset === 'string' && ASSET_ID.test(v.asset)) fcpFileMap.set(r.asset, v.asset);
+      if (typeof v?.asset === 'string' && ASSET_ID.test(v.asset)) {
+        fcpFileMap.set(r.asset, v.asset);
+        linkAlias(r.asset, v.asset);
+      }
     } catch { /* ignore malformed */ }
   }
 
+  // All bidirectional fcp.file aliases of an asset (including itself).
+  const aliasesOf = once((assetId) => {
+    if (!assetId) return [];
+    if (!aliasAdj.has(assetId)) return [assetId];
+    const seen = new Set([assetId]);
+    const queue = [assetId];
+    for (let i = 0; i < queue.length; i++) {
+      for (const nb of aliasAdj.get(queue[i]) ?? []) {
+        if (!seen.has(nb)) { seen.add(nb); queue.push(nb); }
+      }
+    }
+    return [...seen];
+  });
+
+  const hasAnyHold = !!store.db.prepare('SELECT 1 FROM holds LIMIT 1').get();
+
+  // Merged hold across an asset and all its bidirectional fcp.file aliases.
+  const mergedHoldOf = once((assetId) => {
+    if (!hasAnyHold || !assetId) return null;
+    let h = null;
+    for (const id of aliasesOf(assetId)) {
+      const cur = store.heldOf(id);
+      if (!cur) continue;
+      h = mergeHolds(h, cur, { cap: false });
+      if (h === true) return true;
+    }
+    return h;
+  });
+
   let loudnessMap = null;
   function getLoudness(assetId) {
+    if (!assetId) return null;
     if (!loudnessMap) {
       loudnessMap = new Map();
       const rows = store.db.prepare(
@@ -73,14 +127,18 @@ export function createProjectContext(store, project, reader) {
         if (!r.asset || loudnessMap.has(r.asset)) continue;
         try {
           const obs = { name: 'loudness.momentary', run: r.run, about: { asset: r.asset, in_s: null, out_s: null }, value: JSON.parse(r.value) };
-          const safe = reader.owner ? obs : underHold(obs, store.heldOf(r.asset), muted);
+          const safe = reader.owner ? obs : underHold(obs, mergedHoldOf(r.asset), muted);
           loudnessMap.set(r.asset, safe?.value ?? null);
         } catch {
           loudnessMap.set(r.asset, null);
         }
       }
     }
-    return loudnessMap.get(assetId) ?? null;
+    for (const id of aliasesOf(assetId)) {
+      const s = loudnessMap.get(id);
+      if (s) return s;
+    }
+    return null;
   }
 
   // Latest music.beats per asset in one query.
@@ -95,7 +153,7 @@ export function createProjectContext(store, project, reader) {
         if (!r.asset || beatsMap.has(r.asset)) continue;
         try {
           const obs = { name: 'music.beats', run: r.run, about: { asset: r.asset, in_s: null, out_s: null }, value: JSON.parse(r.value) };
-          const safe = reader.owner ? obs : underHold(obs, store.heldOf(r.asset), muted);
+          const safe = reader.owner ? obs : underHold(obs, mergedHoldOf(r.asset), muted);
           const v = safe?.value ?? null;
           if (v && ((Array.isArray(v.beats) && v.beats.length) || (Array.isArray(v.downbeats) && v.downbeats.length))) {
             beatsMap.set(r.asset, v);
@@ -110,30 +168,52 @@ export function createProjectContext(store, project, reader) {
     return beatsMap;
   }
 
-  const getBeats = (assetId) => (assetId ? getAllBeats().get(assetId) ?? null : null);
-  const hasAnyBeatsFor = (assetId) => (assetId ? getAllBeats().has(assetId) : false);
-
-  function isAssetRangeHeld(assetId, inQ, outQ) {
-    if (!assetId) return false;
-    const ids = [assetId];
-    const mapped = fcpFileMap.get(assetId);
-    if (mapped && mapped !== assetId) ids.push(mapped);
-    for (const id of ids) {
-      const h = store.heldOf(id);
-      if (!h) continue;
-      if (h === true) return true;
-      if (inQ === null || outQ === null) return true;
-      const a = inQ.toNumber();
-      const b = outQ.toNumber();
-      if (!Number.isFinite(a) || !Number.isFinite(b) || overlaps(a, b, h)) return true;
+  const getBeats = (assetId) => {
+    if (!assetId) return null;
+    const all = getAllBeats();
+    for (const id of aliasesOf(assetId)) {
+      const s = all.get(id);
+      if (s) return s;
     }
-    return false;
+    return null;
+  };
+  // Whether the project has any music.beats observation on assetId or any alias (even if held),
+  // so held or retimed songs never silently fall back to an unrelated song on the project.
+  const hasAnyBeatsFor = (assetId) => {
+    if (!assetId) return false;
+    const all = getAllBeats();
+    return aliasesOf(assetId).some((id) => all.has(id));
+  };
+
+  // Whether an asset (or any bidirectional fcp.file alias) has a hold covering [inQ, outQ].
+  function isAssetRangeHeld(assetId, inQ, outQ) {
+    if (!hasAnyHold || !assetId) return false;
+    const h = mergedHoldOf(assetId);
+    if (!h) return false;
+    if (h === true) return true;
+    if (inQ === null || outQ === null) return true;
+    const a = inQ.toNumber();
+    const b = outQ.toNumber();
+    return !Number.isFinite(a) || !Number.isFinite(b) || !(b > a) || overlaps(a, b, h);
   }
 
   function isUriHeld(uri) {
-    const r = rangeOf(uri);
-    if (!r?.asset) return false;
-    return isAssetRangeHeld(r.asset, r.in, r.out);
+    if (!hasAnyHold || typeof uri !== 'string') return false;
+    let m = PLACEMENT_RANGE.exec(uri);
+    if (m) {
+      const h = mergedHoldOf(m[1]);
+      if (!h) return false;
+      if (h === true) return true;
+      const a = parsePlacementNum(m[2]);
+      const b = parsePlacementNum(m[3]);
+      return !Number.isFinite(a) || !Number.isFinite(b) || !(b > a) || overlaps(a, b, h);
+    }
+    m = PLACEMENT_ASSET.exec(uri);
+    if (m) return mergedHoldOf(m[1]) !== null;
+    for (const hit of uri.matchAll(ANY_ASSET_ID)) {
+      if (mergedHoldOf(hit[0]) !== null) return true;
+    }
+    return false;
   }
 
   const canonicalAsset = (assetId) => (assetId ? fcpFileMap.get(assetId) ?? assetId : null);
@@ -156,30 +236,173 @@ export function createProjectContext(store, project, reader) {
     return seqNames.get(seqId) ?? null;
   }
 
-  return { store, readStore, project, reader, assetOf, fcpFileMap, canonicalAsset, isAssetRangeHeld, isUriHeld, getLoudness, getBeats, getAllBeats, hasAnyBeatsFor, sequenceName };
+  return { store, readStore, project, reader, assetOf, fcpFileMap, aliasesOf, mergedHoldOf, canonicalAsset, isAssetRangeHeld, isUriHeld, getLoudness, getBeats, getAllBeats, hasAnyBeatsFor, sequenceName };
+}
+
+// Build film tree respecting reader's Class P visibility so hidden branches/picks are never expanded.
+export function filmForReader(ctx) {
+  const { store, readStore, project, reader } = ctx;
+  const allBranches = store.listBranches({ project });
+  const visible = (r) => reader.owner || reader.seen(project, r.class);
+  const branches = reader.owner ? allBranches : allBranches.filter(visible);
+  const film = reader.owner
+    ? filmOf(readStore, project, { branches })
+    : filmOf(readStore, project, {
+      decisions: store.listDecisions({ project }).filter(visible),
+      branches,
+      precedents: store.listPrecedents({ project, status: 'standing', kind: 'pick' }).filter(visible),
+    });
+  film.branchesById = new Map(branches.map((b) => [b.id, b]));
+  return film;
 }
 
 // ---------- Exact timeline expansion (shared with continuity.mjs) ----------
 
 function partOfUri(uri, o, from, to, retimed) {
+  if (retimed || (from.eq(o.tin) && to.eq(o.tout))) return uri;
   const r = rangeOf(uri);
-  if (!r?.in || !r.out || retimed) return uri;
+  if (!r?.in || !r.out || r.out.cmp(r.in) <= 0) return uri;
   const a = r.in.add(from.sub(o.tin));
   return `cut0://range/${r.asset}/${a}-${a.add(to.sub(from))}`;
 }
 
 function parseClipUri(uri) {
   const r = rangeOf(uri);
-  if (!r?.asset) return null;
-  return r;
+  if (r?.asset) return r;
+  if (typeof uri !== 'string') return null;
+  const m = PLACEMENT_RANGE.exec(uri);
+  if (m) {
+    try {
+      const a = seconds(m[2]);
+      const b = seconds(m[3]);
+      if (b.cmp(a) > 0) return { asset: m[1], in: a, out: b };
+    } catch { /* fall through */ }
+    return { asset: m[1], in: null, out: null };
+  }
+  const am = PLACEMENT_ASSET.exec(uri);
+  if (am) return { asset: am[1], in: null, out: null };
+  return null;
+}
+
+function resolveMulticamAngles(v, refInfo, refRead) {
+  const isMulticam = refInfo?.ref_kind === 'multicam' || refRead.placements.some((p) => p.value?.angle_id);
+  if (!isMulticam) return { isMulticam: false, activeVideo: null, activeAudio: null };
+  const knownAngles = new Set([
+    ...(refInfo?.angles ?? []).map((a) => a.id),
+    ...refRead.placements.map((p) => p.value?.angle_id).filter(Boolean),
+  ]);
+  const activeVideo = v.video_angle && knownAngles.has(v.video_angle)
+    ? v.video_angle
+    : (refInfo?.angles?.find((a) => a.enabled !== false)?.id ?? refInfo?.angles?.[0]?.id ?? refRead.placements.find((p) => p.value?.angle_id)?.value.angle_id ?? null);
+  const givenAudio = Array.isArray(v.audio_angles) ? v.audio_angles.filter((a) => knownAngles.has(a)) : [];
+  const activeAudio = new Set(givenAudio.length ? givenAudio : (activeVideo ? [activeVideo] : []));
+  return { isMulticam: true, activeVideo, activeAudio };
 }
 
 // Expand a list of segments [{ asset, in: Q, out: Q, rate }] starting at `startAt` on the timeline clock.
-export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null } = {}) {
+export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, opsCounter = null } = {}) {
   const items = [];
   const audioTracks = [];
   let cursor = startAt;
   let rate = null;
+  const counter = opsCounter ?? { count: 0 };
+  const bumpExpanded = () => {
+    if (++counter.count > MAX_EXPANDED_ITEMS) {
+      throw new Refusal({ field: 'timeline', fix: `timeline expands past ${MAX_EXPANDED_ITEMS} items: compare a narrower scene or ref.` }, 413);
+    }
+  };
+
+  const refSequenceRangeHeld = (v, o, from, to, run, effRetimed) => {
+    if (typeof v.ref_sequence !== 'string') return false;
+    const h = ctx.mergedHoldOf(v.ref_sequence);
+    if (!h) return false;
+    if (h === true || effRetimed) return true;
+    try {
+      const refInfo = film.fc.sequenceInfo(v.ref_sequence, run);
+      const origins = [refInfo?.origin !== undefined && refInfo?.origin !== null ? seconds(refInfo.origin) : ZERO];
+      for (const a of refInfo?.angles ?? []) {
+        if (a.origin !== undefined && a.origin !== null) origins.push(seconds(a.origin));
+      }
+      for (const origin of origins) {
+        const outerSrcStart = v.source_start !== undefined && v.source_start !== null ? seconds(v.source_start) : origin;
+        const srcStartAtOTin = outerSrcStart.sub(origin);
+        const innerFrom = srcStartAtOTin.add(from.sub(o.tin));
+        const innerTo = srcStartAtOTin.add(to.sub(o.tin));
+        if (ctx.isAssetRangeHeld(v.ref_sequence, innerFrom, innerTo)) return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const collectHeldAudioSpans = (o, from, to, pctx, depth, seen, outSpans) => {
+    bumpExpanded();
+    const v = o.value;
+    const effRetimed = pctx.retimed || !!v.retimed;
+    const effEnabled = pctx.enabled && (v.enabled !== false);
+    const projA = pctx.toProject(from);
+    const projB = pctx.toProject(to);
+    if (projB.cmp(projA) <= 0) return;
+    if (pctx.held) {
+      outSpans.push([projA, projB]);
+      return;
+    }
+    if (typeof v.ref_sequence === 'string' && depth < MAX_REF_DEPTH && !seen.has(v.ref_sequence)) {
+      const refRead = film.fc.read(v.ref_sequence, pctx.run);
+      if (refRead && refRead.placements.length) {
+        const refInfo = film.fc.sequenceInfo(v.ref_sequence, pctx.run);
+        const { isMulticam, activeAudio } = resolveMulticamAngles(v, refInfo, refRead);
+        const baseOrigin = refInfo?.origin !== undefined && refInfo?.origin !== null ? seconds(refInfo.origin) : ZERO;
+        const angleOrigins = new Map();
+        for (const a of refInfo?.angles ?? []) {
+          if (a.origin !== undefined && a.origin !== null) angleOrigins.set(a.id, seconds(a.origin));
+        }
+        const nextSeen = new Set(seen);
+        nextSeen.add(v.ref_sequence);
+        for (const inner of refRead.placements) {
+          const aid = inner.value?.angle_id ?? null;
+          if (isMulticam && aid && !activeAudio.has(aid)) continue;
+          const innerOrigin = (aid && angleOrigins.get(aid)) ?? baseOrigin;
+          const outerSrcStart = v.source_start !== undefined && v.source_start !== null ? seconds(v.source_start) : innerOrigin;
+          const srcStartAtOTin = outerSrcStart.sub(innerOrigin);
+          const innerFrom = srcStartAtOTin.add(from.sub(o.tin));
+          const innerTo = srcStartAtOTin.add(to.sub(o.tin));
+          if (inner.tin.cmp(innerTo) >= 0 || inner.tout.cmp(innerFrom) <= 0) continue;
+          const ia = qmax(inner.tin, innerFrom);
+          const ib = qmin(inner.tout, innerTo);
+          const outerShift = o.tin.sub(srcStartAtOTin);
+          const refRangeHeld = effRetimed
+            ? ctx.isAssetRangeHeld(v.ref_sequence, null, null)
+            : ctx.isAssetRangeHeld(v.ref_sequence, ia, ib);
+          collectHeldAudioSpans(inner, ia, ib, {
+            run: pctx.run,
+            toProject: (t) => pctx.toProject(t.add(outerShift)),
+            retimed: effRetimed,
+            enabled: effEnabled,
+            held: refRangeHeld,
+          }, depth + 1, nextSeen, outSpans);
+        }
+        return;
+      }
+    }
+    const uris = [
+      ...(v.sources ?? []).map((u) => partOfUri(u, o, from, to, effRetimed)),
+      ...(v.files ?? []).map((u) => partOfUri(u, o, from, to, effRetimed)),
+      ...(Array.isArray(v.audio?.sources) ? v.audio.sources : []),
+      ...(Array.isArray(v.audio?.files) ? v.audio.files : []),
+    ];
+    if (refSequenceRangeHeld(v, o, from, to, pctx.run, effRetimed) || uris.some((u) => ctx.isUriHeld(u))) {
+      outSpans.push([projA, projB]);
+      if (v.audio && typeof v.audio.in === 'string' && typeof v.audio.out === 'string') {
+        try {
+          const aA = pctx.toProject(seconds(v.audio.in));
+          const aB = pctx.toProject(seconds(v.audio.out));
+          if (aB.cmp(aA) > 0) outSpans.push([aA, aB]);
+        } catch { /* ignore */ }
+      }
+    }
+  };
 
   for (const seg of segs) {
     const segLen = seg.out.sub(seg.in);
@@ -191,11 +414,13 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
     const seqRead = segAsset?.type === 'sequence' ? film.fc.read(seg.asset) : null;
     if (seqRead) {
       const segItems = [];
+      const heldProjSpans = [];
       const segStartTl = cursor;
       const segEndTl = cursor.add(segLen);
       const toTl = (projT) => segStartTl.add(projT.sub(seg.in));
 
       const emitPlacement = (o, from, to, pctx, depth, seen) => {
+        bumpExpanded();
         const v = o.value;
         const effLane = pctx.lane !== 0 ? pctx.lane : (v.lane ?? 0);
         const effRetimed = pctx.retimed || !!v.retimed;
@@ -207,21 +432,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
           const refRead = film.fc.read(v.ref_sequence, pctx.run);
           if (refRead && refRead.placements.length) {
             const refInfo = film.fc.sequenceInfo(v.ref_sequence, pctx.run);
-            const refHeld = pctx.held || ctx.store.heldOf(v.ref_sequence) === true;
-            const isMulticam = refInfo?.ref_kind === 'multicam' || refRead.placements.some((p) => p.value?.angle_id);
-            let activeVideo = null;
-            let activeAudio = null;
-            if (isMulticam) {
-              const knownAngles = new Set([
-                ...(refInfo?.angles ?? []).map((a) => a.id),
-                ...refRead.placements.map((p) => p.value?.angle_id).filter(Boolean),
-              ]);
-              activeVideo = v.video_angle && knownAngles.has(v.video_angle)
-                ? v.video_angle
-                : (refInfo?.angles?.find((a) => a.enabled !== false)?.id ?? refInfo?.angles?.[0]?.id ?? refRead.placements.find((p) => p.value?.angle_id)?.value.angle_id ?? null);
-              const givenAudio = Array.isArray(v.audio_angles) ? v.audio_angles.filter((a) => knownAngles.has(a)) : [];
-              activeAudio = new Set(givenAudio.length ? givenAudio : (activeVideo ? [activeVideo] : []));
-            }
+            const { isMulticam, activeVideo, activeAudio } = resolveMulticamAngles(v, refInfo, refRead);
             const baseOrigin = refInfo?.origin !== undefined && refInfo?.origin !== null ? seconds(refInfo.origin) : ZERO;
             const angleOrigins = new Map();
             for (const a of refInfo?.angles ?? []) {
@@ -230,6 +441,24 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
             const nextSeen = new Set(seen);
             nextSeen.add(v.ref_sequence);
 
+            // Record any held spans on v.ref_sequence in project time so implicit gaps inside it stay held too.
+            const refOwnHold = ctx.mergedHoldOf(v.ref_sequence);
+            if (refOwnHold === true || (refOwnHold && effRetimed) || pctx.held) {
+              heldProjSpans.push([pctx.toProject(from), pctx.toProject(to)]);
+            } else if (Array.isArray(refOwnHold)) {
+              const outerSrcBase = v.source_start !== undefined && v.source_start !== null ? seconds(v.source_start) : baseOrigin;
+              const shiftBase = o.tin.sub(outerSrcBase.sub(baseOrigin));
+              const innerBaseFrom = outerSrcBase.sub(baseOrigin).add(from.sub(o.tin));
+              const innerBaseTo = outerSrcBase.sub(baseOrigin).add(to.sub(o.tin));
+              for (const [hs, he] of refOwnHold) {
+                const ha = qmax(seconds(hs), innerBaseFrom);
+                const hb = qmin(seconds(he), innerBaseTo);
+                if (hb.cmp(ha) > 0) heldProjSpans.push([pctx.toProject(ha.add(shiftBase)), pctx.toProject(hb.add(shiftBase))]);
+              }
+            }
+
+            // Check if any audio-only active angle (including nested ref_sequences) overlaps a held range
+            // so primary video clips overlapping it are marked held too.
             const heldAudioSpans = [];
             const mapped = [];
             for (const inner of refRead.placements) {
@@ -254,19 +483,22 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
               const outerShift = o.tin.sub(srcStartAtOTin);
               const projA = pctx.toProject(ia.add(outerShift));
               const projB = pctx.toProject(ib.add(outerShift));
+              const refRangeHeld = effRetimed
+                ? ctx.isAssetRangeHeld(v.ref_sequence, null, null)
+                : ctx.isAssetRangeHeld(v.ref_sequence, ia, ib);
               if (!isVideoAngle && isAudioAngle) {
-                const iv = inner.value;
-                const uris = [
-                  ...(iv.sources ?? []).map((u) => partOfUri(u, inner, ia, ib, effRetimed || !!iv.retimed)),
-                  ...(iv.files ?? []).map((u) => partOfUri(u, inner, ia, ib, effRetimed || !!iv.retimed)),
-                  ...(iv.audio?.sources ?? []),
-                  ...(iv.audio?.files ?? []),
-                ];
-                if (refHeld || uris.some((u) => ctx.isUriHeld(u))) heldAudioSpans.push([projA, projB]);
+                collectHeldAudioSpans(inner, ia, ib, {
+                  run: pctx.run,
+                  toProject: (t) => pctx.toProject(t.add(outerShift)),
+                  retimed: effRetimed,
+                  enabled: effEnabled,
+                  held: pctx.held || refRangeHeld,
+                }, depth + 1, nextSeen, heldAudioSpans);
               }
-              mapped.push({ inner, ia, ib, outerShift, projAt: projA, projEnd: projB, lane: inner.value.lane ?? 0, isVideoAngle, isAudioAngle });
+              mapped.push({ inner, ia, ib, outerShift, projAt: projA, projEnd: projB, lane: inner.value.lane ?? 0, isVideoAngle, isAudioAngle, refRangeHeld });
             }
             mapped.sort((a, b) => a.projAt.cmp(b.projAt) || a.lane - b.lane);
+            for (const sp of heldAudioSpans) heldProjSpans.push(sp);
             for (const m of mapped) {
               const audioOverlapsHeld = heldAudioSpans.some(([ha, hb]) => m.projAt.cmp(hb) < 0 && m.projEnd.cmp(ha) > 0);
               emitPlacement(m.inner, m.ia, m.ib, {
@@ -277,7 +509,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
                 prefix: `${effItem ?? 'ref'}/`,
                 retimed: effRetimed,
                 enabled: effEnabled,
-                held: refHeld || audioOverlapsHeld,
+                held: pctx.held || m.refRangeHeld || audioOverlapsHeld,
                 isVideoAngle: m.isVideoAngle,
                 isAudioAngle: m.isAudioAngle,
               }, depth + 1, nextSeen);
@@ -300,7 +532,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
         const allUris = [...sources, ...files, ...audioSources, ...audioFiles];
         const held = pctx.held
           || ctx.isAssetRangeHeld(seg.asset, projFrom, projTo)
-          || (typeof v.ref_sequence === 'string' && ctx.store.heldOf(v.ref_sequence) === true)
+          || refSequenceRangeHeld(v, o, from, to, pctx.run, effRetimed)
           || allUris.some((u) => ctx.isUriHeld(u));
 
         const fileR = files.map(parseClipUri).find(Boolean) ?? null;
@@ -362,7 +594,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
                 retimed: effRetimed,
               });
             }
-          } else if (asset && sourceIn !== null && sourceOut !== null) {
+          } else if (asset || libAsset) {
             audioTracks.push({
               at: tlFrom,
               end: tlTo,
@@ -385,6 +617,8 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
       for (const o of overlapping) emitPlacement(o, qmax(o.tin, seg.in), qmin(o.tout, seg.out), rootCtx, 0, rootSeen);
 
       segItems.sort((a, b) => a.at.cmp(b.at) || a.end.cmp(b.end));
+      const isProjGapHeld = (gProjFrom, gProjTo) => ctx.isAssetRangeHeld(seg.asset, gProjFrom, gProjTo)
+        || heldProjSpans.some(([ha, hb]) => gProjFrom.cmp(hb) < 0 && gProjTo.cmp(ha) > 0);
       // Insert implicit gaps if primary storyline has uncovered holes inside [segStartTl, segEndTl).
       let pos = segStartTl;
       for (const it of segItems) {
@@ -394,7 +628,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
             item: null, kind: 'gap', at: pos, end: it.at, duration: gapDur,
             asset: null, libAsset: null, sourceIn: null, sourceOut: null,
             audioAsset: null, audioLibAsset: null, audioIn: null, audioOut: null,
-            held: ctx.isAssetRangeHeld(seg.asset, seg.in.add(pos.sub(segStartTl)), seg.in.add(it.at.sub(segStartTl))),
+            held: isProjGapHeld(seg.in.add(pos.sub(segStartTl)), seg.in.add(it.at.sub(segStartTl))),
             retimed: false, enabled: true, rate: segRate, scene,
           });
         }
@@ -406,12 +640,13 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null }
           item: null, kind: 'gap', at: pos, end: segEndTl, duration: segEndTl.sub(pos),
           asset: null, libAsset: null, sourceIn: null, sourceOut: null,
           audioAsset: null, audioLibAsset: null, audioIn: null, audioOut: null,
-          held: ctx.isAssetRangeHeld(seg.asset, seg.in.add(pos.sub(segStartTl)), seg.out),
+          held: isProjGapHeld(seg.in.add(pos.sub(segStartTl)), seg.out),
           retimed: false, enabled: true, rate: segRate, scene,
         });
       }
       cursor = segEndTl;
     } else {
+      bumpExpanded();
       // Plain media asset range (video, audio, still, or unexpanded sequence with no read).
       const asset = ctx.canonicalAsset(seg.asset);
       const libAsset = seg.asset;
@@ -535,9 +770,9 @@ export function collectTimelineBeats(ctx, audioTracks, songs, tlStart, tlEnd) {
   };
 
   for (const tr of audioTracks) {
-    if (tr.retimed) continue;
     const rawKnown = ctx.hasAnyBeatsFor(tr.asset) || ctx.hasAnyBeatsFor(tr.libAsset);
     if (rawKnown) hasExplicitSong = true;
+    if (tr.retimed || tr.sourceIn === null || tr.sourceOut === null) continue;
     if (!ctx.reader.owner && tr.held) continue;
     const series = ctx.getBeats(tr.asset) ?? ctx.getBeats(tr.libAsset);
     if (!series) continue;
@@ -545,14 +780,14 @@ export function collectTimelineBeats(ctx, audioTracks, songs, tlStart, tlEnd) {
   }
 
   for (const sg of songs) {
-    if (!ctx.reader.owner && ctx.store.heldOf(sg.asset) === true) continue;
-    const series = ctx.getBeats(sg.asset) ?? ctx.getBeats(ctx.canonicalAsset(sg.asset));
+    const fOutQ = sg.filmOut ?? tlEnd;
+    const spanQ = fOutQ.sub(sg.filmIn);
+    if (spanQ.cmp(ZERO) <= 0) continue;
+    const maxSQ = sg.songIn.add(spanQ);
+    if (!ctx.reader.owner && ctx.isAssetRangeHeld(sg.asset, sg.songIn, maxSQ)) continue;
+    const series = ctx.getBeats(sg.asset);
     if (!series) continue;
-    const sIn = sg.songIn.toNumber();
-    const fIn = sg.filmIn.toNumber();
-    const fOut = sg.filmOut ? sg.filmOut.toNumber() : t1;
-    const maxS = sIn + Math.max(0, fOut - fIn);
-    pushFromSeries(series, sIn, maxS, fIn);
+    pushFromSeries(series, sg.songIn.toNumber(), maxSQ.toNumber(), sg.filmIn.toNumber());
   }
 
   // Fallback: only when the timeline carries no explicit song track or branch.song, use the newest
@@ -611,18 +846,91 @@ function parseRefKind(ref, field) {
   throw new Refusal({ field, fix: `${JSON.stringify(ref)} is not a valid ref: give a branch (b<n>), export (x<n>), scene (sc<n> or "film"), or sequence asset id (a<hex>).` });
 }
 
-function sequenceInScenes(store, project, film, seqId, allowedScenes) {
+function exportScopeAtWrite(store, exportId, author) {
+  const row = store.db.prepare('SELECT event FROM exports WHERE id = ?').get(exportId);
+  if (!row || typeof author !== 'string') return null;
+  const w = store.db.prepare('SELECT project, scene, thread FROM scene_work WHERE lane = ? AND event <= ? ORDER BY event DESC LIMIT 1').get(author, row.event);
+  if (!w || (!w.scene && !w.thread)) return null;
+  return { project: w.project, scene: w.scene, thread: w.thread, scenes: scenesOfWork(store, w.project, w) };
+}
+
+function sequenceInScenes(ctx, film, seqId, allowedScenes) {
+  const { store, project, reader } = ctx;
+  const pieceUsesSeq = (p) => (p.kind === 'final-cut' && p.sequence === seqId)
+    || (p.kind === 'ranges' && (p.ranges ?? []).some((r) => rangeOf(r)?.asset === seqId));
+
+  // Refuse if any live scene outside allowedScenes uses this sequence in its cut, pick, or leaf segs.
+  for (const [sid, n] of film.nodes) {
+    if (allowedScenes.has(sid)) continue;
+    if (n.row.cut?.pieces?.some(pieceUsesSeq)) return false;
+    if (n.pick?.segs?.some((s) => s.asset === seqId)) return false;
+    if (n.plays !== 'scenes' && n.segs.some((s) => s.asset === seqId)) return false;
+  }
+
+  const visibleBranches = store.listBranches({ project }).filter((b) => reader.owner || reader.seen(project, b.class));
+  for (const b of visibleBranches) {
+    if (allowedScenes.has(b.scene)) continue;
+    if (b.sequence === seqId || b.ranges.some((r) => rangeOf(r)?.asset === seqId)) return false;
+  }
+
+  // Collect all spans of seqId covered by allowedScenes (cuts, segs, and visible branches).
+  const seqLen = film.fc.read(seqId)?.length ?? ZERO;
+  const covered = [];
+  let referenced = false;
   for (const sid of allowedScenes) {
     const n = film.nodes.get(sid);
     if (!n) continue;
-    if (n.row.cut?.pieces?.some((p) => p.kind === 'final-cut' && p.sequence === seqId)) return true;
-    if (n.segs.some((s) => s.asset === seqId)) return true;
+    for (const s of n.segs) {
+      if (s.asset === seqId) {
+        referenced = true;
+        if (s.out.cmp(s.in) > 0) covered.push([s.in, s.out]);
+      }
+    }
+    for (const p of n.pieces ?? []) {
+      if (p.kind === 'final-cut' && p.sequence === seqId) {
+        referenced = true;
+        if (p.in_t && p.out_t && p.out_t.cmp(p.in_t) > 0) covered.push([p.in_t, p.out_t]);
+      } else if (p.kind === 'ranges') {
+        for (const x of p.ranges ?? []) {
+          const r = rangeOf(x);
+          if (r?.asset === seqId) {
+            referenced = true;
+            const a = r.in ?? ZERO;
+            const b = r.out ?? seqLen;
+            if (b.cmp(a) > 0) covered.push([a, b]);
+          }
+        }
+      }
+    }
   }
-  for (const b of store.listBranches({ project })) {
+  for (const b of visibleBranches) {
     if (!allowedScenes.has(b.scene)) continue;
-    if (b.sequence === seqId || b.ranges.some((r) => rangeOf(r)?.asset === seqId)) return true;
+    if (b.sequence === seqId) {
+      referenced = true;
+      if (seqLen.cmp(ZERO) > 0) covered.push([ZERO, seqLen]);
+    }
+    for (const x of b.ranges) {
+      const r = rangeOf(x);
+      if (r?.asset === seqId) {
+        referenced = true;
+        const a = r.in ?? ZERO;
+        const bEnd = r.out ?? seqLen;
+        if (bEnd.cmp(a) > 0) covered.push([a, bEnd]);
+      }
+    }
   }
-  return false;
+  if (!referenced) return false;
+  if (seqLen.cmp(ZERO) <= 0) return true;
+
+  // Verify allowedScenes covers the full [0, seqLen] of seqId (not a partial slice).
+  covered.sort((x, y) => x[0].cmp(y[0]) || x[1].cmp(y[1]));
+  let reach = ZERO;
+  for (const [a, b] of covered) {
+    if (a.cmp(reach) > 0) return false;
+    if (b.cmp(reach) > 0) reach = b;
+    if (reach.cmp(seqLen) >= 0) return true;
+  }
+  return reach.cmp(seqLen) >= 0;
 }
 
 function resolveRef(ctx, film, ref, field, { revealed, mine, scope }) {
@@ -671,11 +979,13 @@ function resolveRef(ctx, film, ref, field, { revealed, mine, scope }) {
   if (kind === 'export') {
     const x = store.getExport(ref);
     if (!x || x.project !== project) throw notFound();
-    if (scope && x.author !== reader.lane) {
-      const expScope = scopeOf(store, x.author);
-      if (expScope && (expScope.project !== project || ![...expScope.scenes].some((s) => scope.scenes.has(s)))) {
-        throw outOfScope(ref);
-      }
+    if (scope) {
+      const expScope = exportScopeAtWrite(store, x.id, x.author);
+      const withinScope = expScope
+        && expScope.project === project
+        && expScope.scenes.size > 0
+        && [...expScope.scenes].every((s) => scope.scenes.has(s));
+      if (!withinScope) throw outOfScope(ref);
     }
     const rate = x.rate ? seconds(x.rate) : null;
     const rawClips = Array.isArray(x.clips) ? x.clips : [];
@@ -700,16 +1010,38 @@ function resolveRef(ctx, film, ref, field, { revealed, mine, scope }) {
       const libAsset = ASSET_ID.test(String(c.asset)) ? c.asset : null;
       const sourceIn = seconds(c.in);
       const sourceOut = sourceIn.add(dur);
-      const held = asset ? ctx.isAssetRangeHeld(libAsset, sourceIn, sourceOut) : false;
       const clipRate = rate ?? frameRate(ctx.assetOf(asset));
+      let audioIn = sourceIn;
+      let audioOut = sourceOut;
+      let audioAt = at;
+      let audioEnd = end;
+      let held = asset ? ctx.isAssetRangeHeld(libAsset, sourceIn, sourceOut) : false;
+      if (c.audio !== undefined && c.audio !== null) {
+        const lead = c.audio?.lead;
+        const aFrames = c.audio?.frames;
+        if (clipRate && clipRate.cmp(ZERO) > 0 && Number.isSafeInteger(lead) && Number.isSafeInteger(aFrames) && aFrames > 0) {
+          const fd = new Q(1n).div(clipRate);
+          const leadDur = fd.mul(BigInt(lead));
+          const audioDur = fd.mul(BigInt(aFrames));
+          audioIn = sourceIn.sub(leadDur);
+          audioOut = audioIn.add(audioDur);
+          audioAt = at.sub(leadDur);
+          audioEnd = audioAt.add(audioDur);
+          if (asset && ctx.isAssetRangeHeld(libAsset, audioIn, audioOut)) held = true;
+        } else {
+          audioIn = null;
+          audioOut = null;
+          if (asset && ctx.isAssetRangeHeld(libAsset, null, null)) held = true;
+        }
+      }
       items.push({
         item: null, kind: 'clip', at, end, duration: dur,
         asset, libAsset, sourceIn, sourceOut,
-        audioAsset: asset, audioLibAsset: libAsset, audioIn: sourceIn, audioOut: sourceOut,
+        audioAsset: asset, audioLibAsset: libAsset, audioIn, audioOut,
         held, retimed: false, enabled: true, rate: clipRate, scene: null,
       });
-      if (asset) {
-        audioTracks.push({ at, end, asset, libAsset, sourceIn, sourceOut, held, retimed: false });
+      if (asset && audioIn !== null && audioOut !== null) {
+        audioTracks.push({ at: audioAt, end: audioEnd, asset, libAsset, sourceIn: audioIn, sourceOut: audioOut, held, retimed: false });
       }
       if (end.cmp(pos) > 0) pos = end;
     }
@@ -739,18 +1071,20 @@ function resolveRef(ctx, film, ref, field, { revealed, mine, scope }) {
   if (kind === 'scene') {
     const row = ref === FILM ? film.root.row : store.sceneRow(project, ref);
     if (!row) throw notFound();
+    if (scope && !scope.scenes.has(row.id)) throw outOfScope(ref);
     if (row.status !== 'live') {
       const into = row.ended?.into ?? [];
       throw new Refusal({ field, fix: `${ref} was ended by a ${row.ended?.action} change${into.length ? `; its material is in ${into.join(', ')}: name one of those.` : ': name a live scene.'}` }, 409);
     }
-    if (scope && !scope.scenes.has(row.id)) throw outOfScope(ref);
     const n = film.nodes.get(row.id);
     if (!n) throw notFound();
     const expanded = expandSegments(ctx, film, n.segs, { scene: n.id });
     const songs = [];
     if (n.pick?.version?.branch) {
-      const pb = store.getBranch(n.pick.version.branch);
-      if (pb?.song) songs.push({ asset: pb.song.asset, songIn: seconds(pb.song.song_in ?? 0), filmIn: seconds(pb.song.film_in ?? 0), filmOut: null });
+      const pb = film.branchesById?.get(n.pick.version.branch) ?? store.getBranch(n.pick.version.branch);
+      if (pb && (reader.owner || reader.seen(project, pb.class)) && pb.song) {
+        songs.push({ asset: pb.song.asset, songIn: seconds(pb.song.song_in ?? 0), filmIn: seconds(pb.song.film_in ?? 0), filmOut: null });
+      }
     }
     const label = n.id === FILM || reader.seen(project, row.class) ? row.name : PRIVATE;
     return {
@@ -775,7 +1109,7 @@ function resolveRef(ctx, film, ref, field, { revealed, mine, scope }) {
   if (asset.type !== 'sequence') {
     throw new Refusal({ field, fix: `${ref} is a ${asset.type}, not a sequence: compare takes a branch (b<n>), export (x<n>), scene (sc<n> or "film"), or library sequence asset id (a<hex>).` });
   }
-  if (scope && !sequenceInScenes(store, project, film, ref, scope.scenes)) throw outOfScope(ref);
+  if (scope && !sequenceInScenes(ctx, film, ref, scope.scenes)) throw outOfScope(ref);
   const seqRead = film.fc.read(ref);
   const seqLen = seqRead?.length ?? ZERO;
   const seqRate = film.fc.rateOf(ref);
@@ -1009,7 +1343,7 @@ export function compareVersions(store, project, refA, refB, { reader } = {}) {
   }
 
   const ctx = createProjectContext(store, project, reader);
-  const film = filmOf(ctx.readStore, project);
+  const film = filmForReader(ctx);
   const revealed = shownIn(store, project, reader.owner ? null : ['D', 'P'].filter((c) => reader.seen(project, c)));
   const mine = (author) => (reader.owner && author === OWNER.actor) || (!reader.owner && typeof reader.lane === 'string' && author === reader.lane);
   const resOpts = { revealed, mine, scope };
