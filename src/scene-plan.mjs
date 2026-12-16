@@ -37,7 +37,7 @@
 // A scene is named by its id or its key; at_s is seconds into what the scene plays (into both
 // scenes, for boundary), a number or exact ("1001/30000"), moved to the nearest frame of the
 // material there.
-import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
 import { readTime, round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkDurationSeconds, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
@@ -506,6 +506,10 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   input.parts.forEach((part, i) => {
     const f = `parts[${i}]`;
     if (!part || typeof part !== 'object' || Array.isArray(part)) fail(f, `${f} is an object with current (a sequence asset id or null) and optional name, role, line and versions.`);
+    if (!owner) {
+      const bad = unknownFields(part, ['name', 'role', 'line', 'current', 'versions', 'class'], { prefix: f, what: 'a film part' });
+      if (bad.length) throw new Refusal(bad);
+    }
     const current = part.current;
     if (current !== null) {
       if (!isStr(current) || !known.has(current)) {
@@ -549,6 +553,10 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       const vf = `${f}.versions[${j}]`;
       const v = isStr(entry) ? { sequence: entry } : entry;
       if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence?, label?, direction?, why?, state?, built_s?, row?, held?}.`);
+      if (!owner && !isStr(entry)) {
+        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'duration_s', 'planned_s', 'class'], { prefix: vf, what: 'a part version' });
+        if (bad.length) throw new Refusal(bad);
+      }
       const hasSeq = v.sequence !== undefined && v.sequence !== null;
       if (hasSeq) {
         if (!isStr(v.sequence) || !known.has(v.sequence)) {
@@ -698,6 +706,8 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
 // An agent's change: worked out as the owner's would be, and kept with its reason as a proposal.
 export function proposeScene(store, env, project, item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) fail('scene', 'a scene change is an object: {"action", ..., "reason"}, as the owner op scene takes it.');
+  const bad = unknownFields(item, ['action', 'reason', 'project', 'scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'role', 'line'], { what: 'a scene change' });
+  if (bad.length) throw new Refusal(bad);
   const { reason, project: _p, ...rest } = item;
   if (!isStr(reason) || !reason.trim() || reason.length > REASON_MAX) fail('reason', `add reason: why this change, in up to ${REASON_MAX} characters.`);
   return store.addSceneProposal(env, project, planScene(store, project, rest), reason.trim());

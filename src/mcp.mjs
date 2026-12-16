@@ -46,14 +46,34 @@ const madeSchema = {
     unseen: { type: 'string', description: 'what this does not show or let you hear' },
   },
   required: ['how', 'basis'],
+  additionalProperties: false,
 };
 const subjectSchema = {
   description: 'What the claim is about: "project", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", {"asset", "in", "out"} in seconds (numbers, or exact like "1001/30000"), or a scene ("cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}).',
   anyOf: [
     { type: 'string' },
-    { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } }, required: ['asset'] },
-    { type: 'object', properties: { scene: { type: 'string' } }, required: ['scene'] },
+    { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } }, required: ['asset'], additionalProperties: false },
+    { type: 'object', properties: { scene: { type: 'string' } }, required: ['scene'], additionalProperties: false },
   ],
+};
+const priorRoutePieceSchema = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' }, sequence: { type: ['string', 'null'] }, duration_s: { type: ['number', 'null'] },
+    replaced_by: { type: ['string', 'null'] }, why: { type: ['string', 'null'] },
+  },
+  required: ['name'],
+  additionalProperties: false,
+};
+const priorRouteSchema = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['add', 'update', 'end'] }, route: { type: 'string' }, name: { type: 'string' },
+    sequence: { type: ['string', 'null'] }, duration_s: { type: ['number', 'null'] }, dropped_at: { type: 'string' },
+    why: { type: 'string' }, pieces: { type: 'array', minItems: 1, maxItems: 100, items: priorRoutePieceSchema },
+    class: { type: 'string', enum: ['D', 'P'] },
+  },
+  additionalProperties: false,
 };
 
 export const TOOLS = [
@@ -129,8 +149,50 @@ export const TOOLS = [
         model: { type: 'string', description: 'the model you run on, as you know it' },
         ...declareProps,
         decisions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        branches: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        version_states: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        branches: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              scene: { type: 'string' }, label: { type: 'string' }, direction: { type: 'string' }, why: { type: 'string' },
+              rationale: { type: 'string' }, state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
+              built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] },
+              planned_s: { type: 'number', minimum: 0 }, duration_s: { type: 'number', minimum: 0 }, parent: { type: ['string', 'null'] },
+              ranges: {
+                type: 'array', maxItems: 200,
+                items: {
+                  anyOf: [
+                    { type: 'string' },
+                    {
+                      type: 'object',
+                      properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, note: { type: 'string' } },
+                      required: ['asset'],
+                      additionalProperties: false,
+                    },
+                  ],
+                },
+              },
+              song: { type: 'object', properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } }, required: ['asset'], additionalProperties: false },
+              option: { type: 'object', properties: { decision: { type: 'string' }, option: { type: 'string' } }, required: ['decision', 'option'], additionalProperties: false },
+              post: { type: 'string' }, source: { type: 'object' }, class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['scene', 'label'],
+            additionalProperties: false,
+          },
+        },
+        version_states: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              branch: { type: 'string' }, state: { type: ['string', 'null'], enum: ['done', 'building', 'not built', 'superseded', null] },
+              built_s: { type: ['number', 'null'], minimum: 0 }, row: { type: ['string', 'integer', 'null'] },
+              held: { type: ['string', 'null'] }, class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['branch'],
+            additionalProperties: false,
+          },
+        },
         concepts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         links: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         steps: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
@@ -142,9 +204,41 @@ export const TOOLS = [
         lifts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         conflicts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         references: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        scenes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        threads: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        prior_routes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        scenes: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string' }, reason: { type: 'string' }, project: { type: 'string' },
+              scene: { type: 'string' }, scenes: { type: 'array', items: { type: 'string' } },
+              parent: { type: ['string', 'null'] }, after: { type: ['string', 'null'] },
+              at_s: { type: ['number', 'string', 'array'] }, name: { type: 'string' },
+              names: { type: 'array', items: { type: 'string' } }, children: { type: 'array', items: { type: 'string' } },
+              role: { type: ['string', 'null'] }, line: { type: ['string', 'null'] }, class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['action', 'reason'],
+            additionalProperties: false,
+          },
+        },
+        threads: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string' }, name: { type: 'string' }, purpose: { type: 'string' },
+              kind: { type: ['string', 'null'] }, thread: { type: 'string' },
+              scenes: { type: 'array', items: { type: 'string' } },
+              spans: {
+                type: 'array',
+                items: { type: 'object', properties: { scene: { type: 'string' }, line: { type: 'string' } }, required: ['scene'], additionalProperties: false },
+              },
+              class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['action'],
+            additionalProperties: false,
+          },
+        },
+        prior_routes: { type: 'array', minItems: 1, maxItems: 500, items: priorRouteSchema },
         claims: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
@@ -155,10 +249,12 @@ export const TOOLS = [
               supersedes: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] },
             },
             required: ['subject', 'predicate', 'value'],
+            additionalProperties: false,
           },
         },
       },
       required: ['project'],
+      additionalProperties: false,
     },
     _meta: { 'anthropic/alwaysLoad': true },
   },
@@ -184,12 +280,13 @@ export const TOOLS = [
       type: 'object',
       properties: {
         project: { type: 'string' }, kind: { type: 'string', enum: KINDS }, title: { type: 'string' }, body: { type: 'string' },
-        media: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, label: { type: 'string' }, hold: { description: 'true, or [[t, t_end], ...]: keep the file, or parts of it, from being shown or served. A hold stays on the file.' } }, required: ['path'] } },
+        media: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, preview: { type: 'string' }, label: { type: 'string' }, hold: { description: 'true, or [[t, t_end], ...]: keep the file, or parts of it, from being shown or served. A hold stays on the file.' } }, additionalProperties: false } },
         made: madeSchema, detail: { type: 'object' }, supersedes: { type: 'string' },
-        where: { type: 'object', properties: { section: { type: 'string' }, film_t: { type: ['number', 'null'] }, film_t_end: { type: ['number', 'null'] } }, required: ['section'] },
+        where: { type: 'object', properties: { section: { type: 'string' }, film_t: { type: ['number', 'null'] }, film_t_end: { type: ['number', 'null'] } }, required: ['section'], additionalProperties: false },
         key: { type: 'string' }, ...declareProps,
       },
       required: ['project', 'kind', 'title', 'made'],
+      additionalProperties: false,
     },
     _meta: { 'anthropic/alwaysLoad': true },
   },
@@ -204,7 +301,7 @@ export const TOOLS = [
   {
     name: 'lane_checkpoint', title: 'Save where this lane is',
     description: 'Store where your lane is, so a fresh session can pick up with lane_resume. cursor is the next value from your last board_inbox read.',
-    inputSchema: { type: 'object', properties: { done: { type: 'string' }, next: { type: 'string' }, open_questions: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } }, cursor: { type: 'integer', minimum: 0 } } },
+    inputSchema: { type: 'object', properties: { done: { type: 'string' }, next: { type: 'string' }, open_questions: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } }, cursor: { type: 'integer', minimum: 0 } }, additionalProperties: false },
   },
   {
     name: 'lane_resume', title: 'Pick up a lane',
@@ -215,7 +312,7 @@ export const TOOLS = [
   {
     name: 'ingest', title: 'Ingest a folder',
     description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress: read cut0://project/<id>. With retry_failed instead of a folder, queue the project\'s failed jobs again.',
-    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'folder names or paths inside the folder to leave out' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to queue again the failed jobs whose cause is now handled, or "all" for every failed job', type: ['boolean', 'string'], enum: [true, 'all'] } }, required: ['project'] },
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'folder names or paths inside the folder to leave out' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to queue again the failed jobs whose cause is now handled, or "all" for every failed job', type: ['boolean', 'string'], enum: [true, 'all'] } }, required: ['project'], additionalProperties: false },
   },
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
@@ -327,7 +424,7 @@ export const TOOLS = [
         prior_routes: {
           type: 'array', minItems: 1, maxItems: 20,
           description: 'optional earlier whole-film routes dropped before these parts, with pieces tied to replacement scenes (by new part name or existing scene id/key)',
-          items: { type: 'object' },
+          items: priorRouteSchema,
         },
       },
       required: ['project', 'parts'],
@@ -341,7 +438,33 @@ export const TOOLS = [
       + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went (state "explained" for the owner explaining a technique in his words). '
       + 'With identity {id, title, about}, outlet {id, identity, platform, title, url}, placement {project, identity, outlet}, override {project or outlet, rule, reason}, arc {identity, destination, words_kind: verbatim, routes: [{text, when}], supersedes}, '
       + 'series {identity, title, about, outlet, playlist}, or reference {level: person | identity | work, identity or project, asset | url | uses, reason, in, out, ai_made, source}: the owner\'s levels, from his words. A precedent relayed stays at level work; only the owner lifts it, and overrides a locked rule. Authored relayed, never owner.',
-    inputSchema: { type: 'object', properties: { post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' }, chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' }, project: { type: 'string' }, about: {}, context: { type: 'string' }, precedent: { type: 'object' }, practice: { type: 'object' }, identity: { type: 'object' }, outlet: { type: 'object' }, placement: { type: 'object' }, override: { type: 'object' }, arc: { type: 'object' }, series: { type: 'object' }, reference: { type: 'object' } } },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' },
+        chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' },
+        project: { type: 'string' }, about: subjectSchema, context: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] },
+        precedent: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string' }, decision: { type: 'string' }, branches: { type: 'array', items: { type: 'string' } },
+            scene: { type: 'string' }, thread: { type: 'string' }, topics: { type: 'array', items: { type: 'string' } },
+            question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, pick: { type: 'string' },
+            rejected: { type: 'array', items: { type: 'object', properties: { option: { type: 'string' }, reason: { type: 'string' } }, required: ['option'], additionalProperties: false } },
+            scope: { type: 'string' }, kind_of: { type: 'string' }, text: { type: 'string' }, words_kind: { type: 'string' },
+            supersedes: { type: 'array', items: { type: 'string' } }, cites: { type: 'array', items: { type: 'string' } },
+            feeling: { type: 'array', items: { type: 'string' } }, source: { type: 'array', items: { type: 'object' } },
+            origin: { type: 'string' }, said_at: { type: 'string' }, chat_time: { type: 'string' },
+            context: { type: 'string' }, from: { type: 'object' }, class: { type: 'string', enum: ['D', 'P'] },
+            level: { type: 'string' }, lock: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        practice: { type: 'object' }, identity: { type: 'object' }, outlet: { type: 'object' }, placement: { type: 'object' },
+        override: { type: 'object' }, arc: { type: 'object' }, series: { type: 'object' }, reference: { type: 'object' },
+      },
+      additionalProperties: false,
+    },
   },
 ];
 

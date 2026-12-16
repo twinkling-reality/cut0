@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Refusal, checkLane, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkLane, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { validatePost } from './posts.mjs';
 import { agentActor, DAEMON } from './store.mjs';
 import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
@@ -637,6 +637,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     propose(ctx, a = {}) {
       const b = need(ctx, 'propose');
       sameLane(ctx, a);
+      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
+      if (bad.length) throw new Refusal(bad);
       const lists = graph.listsIn(a);
       const said = graph.declared(a);
       if (a.claims === undefined && !lists.length) throw new Refusal({ field: 'claims', fix: `add claims, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
@@ -751,6 +753,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     lane_checkpoint(ctx, cp = {}) {
       need(ctx, 'post');
       sameLane(ctx, cp);
+      const bad = unknownFields(cp, ['done', 'next', 'open_questions', 'files', 'cursor', 'lane'], { what: 'lane_checkpoint' });
+      if (bad.length) throw new Refusal(bad);
       // The lane's own files may be listed in files; they are given back blanked.
       checkShape({ done: cp.done, next: cp.next, open_questions: cp.open_questions }, 'checkpoint');
       const ev = store.checkpoint(env(ctx), cp);
@@ -789,6 +793,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
     async ingest(ctx, a = {}) {
       need(ctx, 'ingest');
+      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed'], { what: 'ingest' });
+      if (bad.length) throw new Refusal(bad);
       checkProjectId(a.project);
       if (a.retry_failed !== undefined) {
         if (a.retry_failed !== true && a.retry_failed !== 'all') throw new Refusal({ field: 'retry_failed', fix: 'retry_failed is true for the failed jobs whose cause cut0 now handles, or "all" for every failed job.' });
@@ -888,7 +894,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
             about = { asset: a0.id, in: ri.toString(), out: ro.toString() };
             note = `cut0 cut0://range/${a0.id}/${about.in}-${about.out}`;
           } else {
-            const s = parseSubject(r, { project: a.project, getAsset }, field);
+            const s = parseSubject(r, { project: a.project, getAsset, extraFields: ['audioStart', 'audioDuration'] }, field);
             if (!s.about?.in) {
               const asset = getAsset(s.about?.asset);
               if (!asset) throw new Refusal({ field, fix: 'give a range, not the whole project.' });
@@ -1047,6 +1053,11 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
 
     relay(ctx, a = {}) {
       need(ctx, 'relay');
+      const bad = unknownFields(a, [
+        'post', 'text', 'chat_time', 'option', 'yes', 'project', 'about', 'context', 'class',
+        'precedent', 'practice', 'identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference',
+      ], { what: 'relay', skip: ['author', 'words'] });
+      if (bad.length) throw new Refusal(bad);
       const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane };
       // The owner's ruling or rule from chat, as a precedent; or how a guide's step went, as practice.
       if (a.precedent !== undefined || a.practice !== undefined) {
@@ -1074,6 +1085,8 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     film_parts(ctx, a = {}) {
       need(ctx, 'propose');
       sameLane(ctx, a);
+      const bad = unknownFields(a, ['project', 'parts', 'replace', 'prior_routes', 'lane'], { what: 'film_parts' });
+      if (bad.length) throw new Refusal(bad);
       checkShape(a, 'film_parts');
       const project = a.project;
       checkProjectId(project, 'project');

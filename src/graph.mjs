@@ -11,7 +11,7 @@
 //   and log their work (steps, actions, guides).
 // - The daemon seeds concepts from a glossary.
 import crypto from 'node:crypto';
-import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
+import { Refusal, isStr, isNum, isBool, unknownFields } from './refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection, checkVersionState, checkDurationSeconds } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
@@ -364,10 +364,10 @@ export function graphStore(ctx) {
   }
 
   // Media an option or a branch points at: assets or ranges of this project, as cut0 addresses.
-  function mediaList(project, list, field, c) {
+  function mediaList(project, list, field, c, { extraFields = [] } = {}) {
     return c.list(list, field, { max: 200 }).map((m, i) => {
       try {
-        const s = parseSubject(m, { project, getAsset: assetOf(project) }, `${field}[${i}]`);
+        const s = parseSubject(m, { project, getAsset: assetOf(project), extraFields }, `${field}[${i}]`);
         return s.about ? s : c.fail(`${field}[${i}]`, 'give an asset or a range, not the whole project.');
       } catch (e) { c.problems.push(...e.problems); return null; }
     }).filter(Boolean);
@@ -375,6 +375,7 @@ export function graphStore(ctx) {
   function song(project, s, field, c) {
     if (s === undefined || s === null) return undefined;
     if (typeof s !== 'object' || Array.isArray(s)) return c.fail(field, `${field} is {"asset": "<song asset id>", "song_in": seconds into the song, "film_in": seconds into the film}.`);
+    c.problems.push(...unknownFields(s, ['asset', 'song_in', 'film_in'], { prefix: field, what: 'song' }));
     const a = typeof s.asset === 'string' && ASSET_ID.test(s.asset) ? assetOf(project)(s.asset) : null;
     if (!a || !['audio', 'video'].includes(a.type)) return c.fail(`${field}.asset`, `asset ${JSON.stringify(s.asset)} is not a sound or video asset of project ${project}.`);
     const songIn = timeOn(a, s.song_in ?? 0, `${field}.song_in`, c);
@@ -452,6 +453,13 @@ export function graphStore(ctx) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'precedent', fix: 'a precedent is an object: {"kind", "decision" or "question", "pick", "rejected", "scope", "text", "words_kind"}.' });
     const relayed = env.actor === 'relayed';
+    if (relayed) {
+      c.problems.push(...unknownFields(input, [
+        'kind', 'decision', 'branches', 'scene', 'thread', 'topics', 'question', 'options', 'pick', 'rejected',
+        'scope', 'kind_of', 'text', 'words_kind', 'supersedes', 'cites', 'feeling', 'source', 'origin',
+        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock',
+      ], { what: 'precedent', skip: ['part'] }));
+    }
     const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
     let d = null;
     if (input.decision !== undefined && input.decision !== null) d = liveDecision(project, input.decision, 'decision', c);
@@ -499,6 +507,7 @@ export function graphStore(ctx) {
     const rejected = c.list(input.rejected, 'rejected', { max: 20 }).map((r, i) => {
       const f = `rejected[${i}]`;
       if (!r || typeof r !== 'object' || Array.isArray(r)) return c.fail(f, 'each turned-down option is {"option", "reason"}: the reason in the owner\'s words, or left out.');
+      if (relayed) c.problems.push(...unknownFields(r, ['option', 'reason'], { prefix: f, what: 'rejected item' }));
       if (asked && !ids.includes(r.option)) return c.fail(`${f}.option`, `option is one of ${ids.join(', ')}.`);
       if (asked && r.option === pick) return c.fail(`${f}.option`, `${r.option} is the pick; it cannot also be turned down.`);
       const option = asked ? r.option : c.text(r.option, `${f}.option`, { required: true, max: 300 });
@@ -589,6 +598,10 @@ export function graphStore(ctx) {
   function checkBranch(env, project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'branch', fix: 'a branch is an object: {"scene", "label", "parent", "rationale", "ranges"}.' });
+    c.problems.push(...unknownFields(input, [
+      'scene', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'planned_s',
+      'duration_s', 'parent', 'ranges', 'song', 'option', 'post', 'source', 'class',
+    ], { what: 'a branch', skip: ['part'] }));
     if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
     const scene = sceneField(project, input, c);
     const label = c.text(input.label, 'label', { required: true, max: 300, fix: 'add label: a short name for this version, e.g. "Opening v2, warmer".' });
@@ -629,7 +642,7 @@ export function graphStore(ctx) {
       else parent = b.id;
     }
     const emptyUnbuilt = vState.state === 'not built' && (input.ranges === undefined || (Array.isArray(input.ranges) && input.ranges.length === 0));
-    const ranges = emptyUnbuilt ? [] : mediaList(project, input.ranges, 'ranges', c).map((s, i) => {
+    const ranges = emptyUnbuilt ? [] : mediaList(project, input.ranges, 'ranges', c, { extraFields: ['note'] }).map((s, i) => {
       const note = c.text(input.ranges[i]?.note, `ranges[${i}].note`, { max: 500 });
       return { uri: s.subject, asset: s.about.asset, in: s.about.in, out: s.about.out, ...(note ? { note } : {}) };
     });
@@ -638,6 +651,7 @@ export function graphStore(ctx) {
     let option;
     if (input.option !== undefined) {
       const o = input.option;
+      if (o && typeof o === 'object' && !Array.isArray(o)) c.problems.push(...unknownFields(o, ['decision', 'option'], { prefix: 'option', what: 'branch.option' }));
       const row = o && typeof o === 'object' ? get('SELECT d.project FROM options o JOIN decisions d ON d.id = o.decision WHERE o.decision = ? AND o.id = ?', o.decision, o.option) : null;
       if (!row || row.project !== project) c.fail('option', 'option is {"decision": "d7", "option": "A"}: the option this version answers.');
       else option = { decision: o.decision, option: o.option };
@@ -667,6 +681,10 @@ export function graphStore(ctx) {
   function checkVersionStateInput(env, project, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?}.' });
+    }
+    if (env.type !== 'owner') {
+      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'class'], { what: 'version_state' });
+      if (bad.length) throw new Refusal(bad);
     }
     if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
       throw new Refusal({ field: 'branch', fix: 'branch is a version id ("b12"): read the story for its versions.' });

@@ -39,3 +39,17 @@ export function checkProjectId(id, field = 'project') {
 export const isStr = (v) => typeof v === 'string' && v.trim() !== '';
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 export const isBool = (v) => typeof v === 'boolean';
+
+export function unknownFields(obj, allowed, { prefix = '', what = '', skip = [] } = {}) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
+  const accept = new Set(allowed);
+  const ignored = new Set(skip);
+  const list = [...allowed].join(', ');
+  const out = [];
+  for (const k of Object.keys(obj)) {
+    if (accept.has(k) || ignored.has(k)) continue;
+    const field = prefix ? `${prefix}.${k}` : k;
+    out.push({ field, code: 'unknown-field', fix: `${k} is not a field of ${what || prefix || 'this object'}. Accepted fields: ${list}.` });
+  }
+  return out;
+}

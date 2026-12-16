@@ -16,7 +16,7 @@
 //   {"op": "thread", "project", "action": "span", "thread", "spans": [{"scene", "line"?}]}
 //   {"op": "thread", "project", "action": "unspan", "thread", "scenes": [...]}
 //   {"op": "thread", "project", "action": "end", "thread"}
-import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
 import { FILM, NAME_MAX, THREAD_ID, THREAD_KINDS, THREAD_ACTIONS, cleanName } from './scenes.mjs';
 
@@ -29,6 +29,10 @@ export function threadChange(store, who, project, input) {
   checkProjectId(project, 'project');
   store.needProject(project);
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('thread', 'a thread is an object: {"action": "add", "name", "purpose", "spans": [{"scene", "line"}]}.');
+  if (who !== OWNER) {
+    const bad = unknownFields(input, ['action', 'name', 'purpose', 'kind', 'spans', 'thread', 'scenes', 'class'], { what: 'a thread change' });
+    if (bad.length) throw new Refusal(bad);
+  }
   const { action } = input;
   if (!THREAD_ACTIONS.includes(action)) fail('action', `action is one of ${THREAD_ACTIONS.join(', ')}.`);
   const cls = input.class === undefined || input.class === null ? 'D' : input.class;
@@ -50,6 +54,10 @@ export function threadChange(store, who, project, input) {
     if (!Array.isArray(list) || list.length < 1 || list.length > MAX_SPANS) fail(field, `${field} lists 1 to ${MAX_SPANS} spans: {"scene", "line"}.`);
     const out = list.map((x, i) => {
       if (!x || typeof x !== 'object' || Array.isArray(x)) fail(`${field}[${i}]`, 'a span is {"scene": an id or key, "line": what the thread does there}.');
+      if (who !== OWNER) {
+        const bad = unknownFields(x, ['scene', 'line'], { prefix: `${field}[${i}]`, what: 'a thread span' });
+        if (bad.length) throw new Refusal(bad);
+      }
       const line = text(`${field}[${i}].line`, x.line, LINE_MAX);
       return { scene: sceneOf(`${field}[${i}].scene`, x.scene), ...(line ? { line } : {}) };
     });

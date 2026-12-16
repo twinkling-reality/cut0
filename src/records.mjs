@@ -4,7 +4,7 @@
 // agents and models propose, with a confidence and evidence; a claim only ever adds or supersedes
 // its author's own earlier claim. Verdicts (accept, reject, pick, edit) and owner words are the
 // owner's alone. A claim's status comes from the owner's verdicts and from nothing else.
-import { Refusal, isStr, isNum } from './refusal.mjs';
+import { Refusal, isStr, isNum, unknownFields } from './refusal.mjs';
 import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid } from './time.mjs';
 
 // Events of schema 1 are chained with SHA-256; schema 2 with HMAC-SHA256 under the daemon's log key.
@@ -186,7 +186,7 @@ export function toRange(asset, tIn, tOut, field = 'subject') {
 // A subject: "project", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>",
 // {"asset", "in", "out"}, or (when getScene is given) "cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}.
 // Returns the canonical URI and the range it is about, if any.
-export function parseSubject(input, { project, getAsset, getScene = null }, field = 'subject') {
+export function parseSubject(input, { project, getAsset, getScene = null, extraFields = [] }, field = 'subject') {
   const fix = 'subject is "project", an asset ("cut0://asset/<id>"), a range ("cut0://range/<asset>/<in>-<out>" or {"asset": "<id>", "in": 3.5, "out": 7.25}), or a scene ("cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}).';
   const asset = (id) => {
     const a = typeof id === 'string' && ASSET_ID.test(id) ? getAsset(id) : null;
@@ -219,7 +219,14 @@ export function parseSubject(input, { project, getAsset, getScene = null }, fiel
     else throw new Refusal({ field, fix });
   }
   if (input && typeof input === 'object' && !Array.isArray(input)) {
-    if (getScene && input.scene !== undefined && input.asset === undefined) return scene(input.scene);
+    if (getScene && input.scene !== undefined && input.asset === undefined) {
+      const bad = unknownFields(input, ['scene'], { prefix: field, what: 'a scene subject' });
+      if (bad.length) throw new Refusal(bad);
+      return scene(input.scene);
+    }
+    const allowed = ['asset', 'in', 'out', ...extraFields];
+    const bad = unknownFields(input, allowed, { prefix: field, what: extraFields.length ? 'a range' : 'a range subject' });
+    if (bad.length) throw new Refusal(bad);
     const a = asset(input.asset);
     if (input.in === undefined && input.out === undefined) return { subject: `cut0://asset/${a.id}`, about: { asset: a.id, in: null, out: null } };
     const r = toRange(a, input.in, input.out, field);
@@ -247,6 +254,7 @@ export function validateClaim(input, i = 0) {
   for (const k of ['author', 'status', 'verdict']) {
     if (k in input) problems.push({ field: f(k), fix: `remove ${k}: the daemon sets the author from your token, and only the owner's verdicts set a status.` });
   }
+  problems.push(...unknownFields(input, ['subject', 'predicate', 'value', 'confidence', 'basis', 'how', 'evidence', 'supersedes', 'class'], { prefix: `claims[${i}]`, what: 'a claim', skip: ['author', 'status', 'verdict'] }));
   if (input.subject === undefined) problems.push({ field: f('subject'), fix: 'add subject: "project", "cut0://asset/<id>" or a range {"asset", "in", "out"}.' });
   if (!(typeof input.predicate === 'string' && PREDICATE.test(input.predicate))) {
     problems.push({ field: f('predicate'), fix: 'predicate is a dotted lowercase name for what is claimed, e.g. "pick", "story.role" or "shot.type".' });

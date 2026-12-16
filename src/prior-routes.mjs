@@ -8,7 +8,7 @@
 //   {"op": "prior_route", "project", "action": "add", "name", "sequence"?, "duration_s"?, "dropped_at"?, "why", "pieces": [...], "class"?}
 //   {"op": "prior_route", "project", "action": "update", "route", "name"?, "sequence"?, "duration_s"?, "dropped_at"?, "why"?, "pieces"?, "class"?}
 //   {"op": "prior_route", "project", "action": "end", "route"}
-import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
 import { ASSET_ID, checkDurationSeconds, round6 } from './records.mjs';
 import { NAME_MAX, ROUTE_ID, ROUTE_ACTIONS, cleanName } from './scenes.mjs';
@@ -28,6 +28,10 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
   store.needProject(project);
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     fail('prior_route', 'a prior route is an object: {"action": "add", "name", "why", "pieces": [{"name", "replaced_by"?}]}.');
+  }
+  if (who !== OWNER) {
+    const bad = unknownFields(input, ['action', 'route', 'name', 'sequence', 'duration_s', 'dropped_at', 'why', 'pieces', 'class'], { what: 'a prior route' });
+    if (bad.length) throw new Refusal(bad);
   }
   const { action } = input;
   if (!actions.includes(action)) fail('action', `action is one of ${actions.join(', ')}.`);
@@ -98,6 +102,10 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
     return list.map((x, i) => {
       const pf = `${field}[${i}]`;
       if (!x || typeof x !== 'object' || Array.isArray(x)) fail(pf, `${pf} is an object {"name", "sequence"?, "duration_s"?, "replaced_by"?, "why"?}.`);
+      if (who !== OWNER) {
+        const bad = unknownFields(x, ['name', 'sequence', 'duration_s', 'replaced_by', 'why'], { prefix: pf, what: 'a prior route piece' });
+        if (bad.length) throw new Refusal(bad);
+      }
       const name = singleLine(`${pf}.name`, x.name, NAME_MAX, { required: true });
       const seq = sequenceOf(`${pf}.sequence`, x.sequence);
       const explicitDur = x.duration_s !== undefined && x.duration_s !== null ? checkDurationSeconds(x.duration_s, `${pf}.duration_s`) : undefined;

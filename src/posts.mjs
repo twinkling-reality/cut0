@@ -1,6 +1,6 @@
 // What an agent may post, and the refusals that say exactly what to add.
 import crypto from 'node:crypto';
-import { Refusal, checkLane, checkProjectId, isStr, isNum, isBool } from './refusal.mjs';
+import { Refusal, checkLane, checkProjectId, isStr, isNum, isBool, unknownFields } from './refusal.mjs';
 import { STEP_REQUIRED } from './records.mjs';
 
 export { Refusal, checkLane };
@@ -22,6 +22,9 @@ function normMedia(media, problems) {
   }
   return media.map((m, i) => {
     const item = typeof m === 'string' ? { path: m } : (m && typeof m === 'object' ? { ...m } : {});
+    if (typeof m === 'object' && m !== null && !Array.isArray(m)) {
+      problems.push(...unknownFields(m, ['path', 'preview', 'label', 'hold'], { prefix: `media[${i}]`, what: 'a media item' }));
+    }
     if (item.preview !== undefined) {
       const out = { preview: item.preview };
       if (typeof item.preview !== 'string' || !/^v[0-9a-f]{16}$/.test(item.preview)) problems.push({ field: `media[${i}].preview`, fix: 'preview is the id the preview tool returned, e.g. "v0123456789abcdef".' });
@@ -62,6 +65,7 @@ function checkMade(kind, made, problems) {
     });
     return m;
   }
+  problems.push(...unknownFields(made, ['how', 'basis', 'rough', 'silent', 'unseen'], { prefix: 'made', what: 'made' }));
   if (!HOW.includes(m.how)) {
     problems.push({ field: 'made.how', fix: `made.how ${m.how === undefined ? 'is missing' : `"${m.how}" is not known`}: add how it was made, one of ${HOW.join(', ')}.` });
   }
@@ -267,6 +271,7 @@ export function validatePost(input) {
   if ('author' in input) {
     problems.push({ field: 'author', fix: 'remove author: the door sets it to your lane. Only the owner, on the board, authors as owner.' });
   }
+  problems.push(...unknownFields(input, ['project', 'kind', 'lane', 'title', 'body', 'media', 'made', 'detail', 'supersedes', 'where', 'key', 'scene', 'topics'], { what: 'board_post', skip: ['author', 'part'] }));
   const kind = input.kind;
   if (!KINDS.includes(kind)) {
     problems.push({ field: 'kind', fix: `kind ${kind === undefined ? 'is missing' : `"${kind}" is not known`}: use one of ${KINDS.join(', ')}.` });
@@ -289,6 +294,7 @@ export function validatePost(input) {
     const w = input.where;
     if (typeof w !== 'object' || Array.isArray(w)) problems.push({ field: 'where', fix: 'where is an object: {"section": "Opening", "film_t": 0, "film_t_end": 6}.' });
     else {
+      problems.push(...unknownFields(w, ['section', 'film_t', 'film_t_end'], { prefix: 'where', what: 'where' }));
       if (!isStr(w.section)) problems.push({ field: 'where.section', fix: 'add the film section this belongs to, e.g. "Opening".' });
       const t = w.film_t ?? null;
       const te = w.film_t_end ?? null;

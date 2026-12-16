@@ -250,3 +250,80 @@ test('class P (transcript lines) reaches agents only after the owner shares spee
   const s = await request(`${d.api}/api/owner/setting`, { method: 'POST', body: { project: 'demo', name: 'share.speech', value: false }, headers: bearer(tok) });
   assert.equal(s.status, 403);
 });
+
+test('write tools refuse unknown fields with 422 and list additionalProperties: false in MCP schemas', async () => {
+  const asset = d.store.listAssets('demo', { type: 'video' })[0].id;
+  // Create a scene + branch so nested tests reach field checks cleanly.
+  const seed = await tool(d, tok, 'propose', {
+    project: 'demo',
+    branches: [{ scene: 'Opening', label: 'v1', rationale: 'seed', ranges: [{ asset, in: 0, out: 1 }] }],
+  });
+  assert.equal(seed.status, 201, seed.text);
+  const branch = seed.json.records.branches[0];
+  const scene = d.store.sceneFor('demo', 'opening').id;
+
+  const expectUnknown = async (token, name, args, wantField) => {
+    const r = await tool(d, token, name, args);
+    assert.equal(r.status, 422, `${name} (${wantField}): got ${r.status} ${r.text}`);
+    const p = r.json.problems.find((x) => x.field === wantField);
+    assert.ok(p, `${name}: expected problem on ${wantField}, got ${JSON.stringify(r.json.problems)}`);
+    assert.equal(p.code, 'unknown-field', `${name} (${wantField}): ${JSON.stringify(p)}`);
+    assert.match(p.fix, /Accepted fields:/, `${name} (${wantField}): ${p.fix}`);
+  };
+
+  // propose: top, claim, claim range subject, claim scene subject, branch, branch range, version_states, scenes, threads, prior_routes
+  await expectUnknown(tok, 'propose', { project: 'demo', claims: [{ subject: 'project', predicate: 'p', value: 1 }], bogus: 1 }, 'bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', claims: [{ subject: 'project', predicate: 'p', value: 1, bogus: 1 }] }, 'claims[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', claims: [{ subject: { asset, in: 0, out: 1, bogus: 1 }, predicate: 'p', value: 1 }] }, 'claims[0].subject.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', claims: [{ subject: { scene, bogus: 1 }, predicate: 'p', value: 1 }] }, 'claims[0].subject.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', branches: [{ scene: 'opening', label: 'v2', rationale: 'x', ranges: [{ asset, in: 0, out: 1 }], bogus: 1 }] }, 'branches[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', branches: [{ scene: 'opening', label: 'v2', rationale: 'x', ranges: [{ asset, in: 0, out: 1, bogus: 1 }] }] }, 'branches[0].ranges[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', version_states: [{ branch, state: 'done', bogus: 1 }] }, 'version_states[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', scenes: [{ action: 'add', name: 'Later', reason: 'r', bogus: 1 }] }, 'scenes[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', threads: [{ action: 'add', name: 'Music', bogus: 1 }] }, 'threads[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', threads: [{ action: 'add', name: 'Music', spans: [{ scene: 'opening', bogus: 1 }] }] }, 'threads[0].spans[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', prior_routes: [{ action: 'add', name: 'Old', why: 'w', pieces: [{ name: 'P1' }], bogus: 1 }] }, 'prior_routes[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', prior_routes: [{ action: 'add', name: 'Old', why: 'w', pieces: [{ name: 'P1', bogus: 1 }] }] }, 'prior_routes[0].pieces[0].bogus');
+
+  // board_post: top, made, media, where
+  await expectUnknown(tok, 'board_post', { project: 'demo', kind: 'document', title: 't', body: 'b', made: { how: 'written', basis: 'judged' }, bogus: 1 }, 'bogus');
+  await expectUnknown(tok, 'board_post', { project: 'demo', kind: 'document', title: 't', body: 'b', made: { how: 'written', basis: 'judged', bogus: 1 } }, 'made.bogus');
+  await expectUnknown(tok, 'board_post', { project: 'demo', kind: 'document', title: 't', body: 'b', made: { how: 'written', basis: 'judged' }, media: [{ path: `${folder}/zebra-crossing-secret.mp4`, bogus: 1 }] }, 'media[0].bogus');
+  await expectUnknown(tok, 'board_post', { project: 'demo', kind: 'document', title: 't', body: 'b', made: { how: 'written', basis: 'judged' }, where: { section: 'Opening', bogus: 1 } }, 'where.bogus');
+
+  // lane_checkpoint
+  await expectUnknown(tok, 'lane_checkpoint', { done: 'x', bogus: 1 }, 'bogus');
+
+  // relay: top and inside precedent
+  await expectUnknown(d.leadToken, 'relay', { project: 'demo', text: 'hi', bogus: 1 }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { project: 'demo', precedent: { kind: 'note', text: 'hi', words_kind: 'verbatim', bogus: 1 } }, 'bogus');
+
+  // ingest
+  await expectUnknown(d.leadToken, 'ingest', { project: 'demo', folder, bogus: 1 }, 'bogus');
+
+  await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1' }], bogus: 1 }, 'bogus');
+  await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1', bogus: 1 }] }, 'parts[0].bogus');
+  await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1', versions: [{ state: 'not built', label: 'v1', bogus: 1 }] }] }, 'parts[0].versions[0].bogus');
+
+  // MCP schemas advertise additionalProperties: false for every write tool and nested checked object.
+  const list = (await mcp(d.leadToken, 'tools/list')).json.result.tools;
+  const byName = Object.fromEntries(list.map((t) => [t.name, t.inputSchema]));
+  for (const name of ['propose', 'board_post', 'lane_checkpoint', 'relay', 'ingest', 'film_parts']) {
+    assert.equal(byName[name].additionalProperties, false, `${name} top-level additionalProperties`);
+  }
+  assert.equal(byName.propose.properties.claims.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[1].additionalProperties, false);
+  assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[2].additionalProperties, false);
+  assert.equal(byName.propose.properties.branches.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.branches.items.properties.ranges.items.anyOf[1].additionalProperties, false);
+  assert.equal(byName.propose.properties.version_states.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.scenes.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.threads.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.prior_routes.items.additionalProperties, false);
+  assert.equal(byName.board_post.properties.made.additionalProperties, false);
+  assert.equal(byName.board_post.properties.media.items.additionalProperties, false);
+  assert.equal(byName.board_post.properties.where.additionalProperties, false);
+  assert.equal(byName.relay.properties.precedent.additionalProperties, false);
+  assert.equal(byName.film_parts.properties.parts.items.additionalProperties, false);
+  assert.equal(byName.film_parts.properties.parts.items.properties.versions.items.anyOf[1].additionalProperties, false);
+});
