@@ -208,7 +208,8 @@ const RUN = {
     return a.connected === true || count(a.tools) ? `Connected to cut0${to}` : 'Started the agent';
   },
   run_plan: () => 'Planned the change, for the owner to agree to',
-  run_go: (a) => (a.changed === true ? 'The owner changed the plan and started the change' : 'The owner agreed to the plan'),
+  run_hold: () => 'The owner held the plan',
+  run_go: (a) => (a.auto === true ? 'Started the planned change automatically' : a.changed === true ? 'The owner changed the plan and started the change' : 'The owner agreed to the plan'),
   run_pick: (a) => `The owner picked a version${a.label ? ` (${quote(a.label)})` : ''}${guideWords(a)}`,
   run_intent: () => 'Stated its intent',
   run_capped: () => 'Kept the first steps of this phase; the rest are only counted',

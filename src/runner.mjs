@@ -688,9 +688,12 @@ export function createRunner({
       const plan = planOf(text);
       if (plan.length) {
         const rulings = door.rulings.inPlan(run.project, text);
-        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, versions: versionsOf(text), estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models }, { cls: 'P', ms: phaseMs, model: run.agentModel });
+        const startAfterS = store.settingsOf(run.project)['run.start_after_s'] ?? 0;
+        const startsAt = startAfterS > 0 && !stopping ? new Date(Date.now() + startAfterS * 1000).toISOString() : null;
+        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, versions: versionsOf(text), estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models, ...(startsAt ? { starts_at: startsAt } : {}) }, { cls: 'P', ms: phaseMs, model: run.agentModel });
         log(`run ${run.id} planned: ${line}`);
         live.delete(run.id);
+        if (startsAt) scheduleAutoStart(run.id, run.project, startAfterS * 1000, startsAt);
         run.resolve({ run: run.id, status: 'planned', line });
         return;
       }
@@ -754,11 +757,41 @@ export function createRunner({
     run.resolve({ run: run.id, status, line });
   }
 
+  // Pending auto-start timers for waiting plans when run.start_after_s > 0.
+  const autoStarts = new Map();
+  let stopping = false;
+  function clearAutoStart(id) {
+    const cur = autoStarts.get(id);
+    if (cur) { clearTimeout(cur.timer); autoStarts.delete(id); }
+  }
+  function scheduleAutoStart(id, project, delayMs, starts_at) {
+    clearAutoStart(id);
+    if (stopping) return;
+    const timer = setTimeout(() => {
+      autoStarts.delete(id);
+      if (stopping) return;
+      try {
+        const s = stateOf(id);
+        if (s.status !== 'planned' || s.held) return;
+        if (live.size >= maxRuns) {
+          const retryAt = new Date(Date.now() + 500).toISOString();
+          scheduleAutoStart(id, project, 500, retryAt);
+          return;
+        }
+        autoGo(id);
+      } catch (e) {
+        log(`run ${id} auto-start skipped: ${e.message}`);
+      }
+    }, delayMs);
+    timer.unref?.();
+    autoStarts.set(id, { timer, starts_at });
+  }
+
   // A run that has a start and no end was going when the daemon stopped: its token is revoked and
   // its end noted. A run whose plan waits for the owner is kept as it is.
   function recover() {
     for (const { lane } of q.open.all()) {
-      if (q.lastRunnerRow.get(lane)?.tool === 'run_plan') continue;
+      if (['run_plan', 'run_hold'].includes(q.lastRunnerRow.get(lane)?.tool)) continue;
       const start = q.start.get(lane);
       const a = argsOf(start);
       try { store.revokeTokens(DAEMON, { lane }); } catch (e) { log(`runner: revoke ${lane}: ${e.message}`); }
@@ -967,7 +1000,8 @@ export function createRunner({
       const pick = e.status === 'choose' ? q.newest.get(lane, 'run_pick') : null;
       return { status: pick ? 'done' : e.status, end: e, pick: pick ? argsOf(pick) : null };
     }
-    if (q.lastRunnerRow.get(lane)?.tool === 'run_plan') return { status: 'planned', plan: argsOf(q.newest.get(lane, 'run_plan')) };
+    const lastTool = q.lastRunnerRow.get(lane)?.tool;
+    if (lastTool === 'run_plan' || lastTool === 'run_hold') return { status: 'planned', plan: argsOf(q.newest.get(lane, 'run_plan')), held: lastTool === 'run_hold' };
     return { status: 'running' };
   }
   const needRun = (id) => {
@@ -977,9 +1011,20 @@ export function createRunner({
     return start;
   };
 
+  function hold(body) {
+    const id = body?.run;
+    const start = needRun(id);
+    const s = stateOf(id);
+    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    clearAutoStart(id);
+    const line = s.held ? `Held ${id} already: its plan waits for the owner.` : note(runOf(start), 'run_hold', { run: id, project: start.project, by: 'owner' });
+    return { run: id, status: 'planned', held: true, starts_at: null, line };
+  }
+
   async function stop(body) {
     const id = body?.run;
     const start = needRun(id);
+    clearAutoStart(id);
     const run = live.get(id);
     if (run) {
       kill(run, 'stopped');
@@ -1059,12 +1104,38 @@ export function createRunner({
   store.ownerOp?.('run_pick', pickDraft);
   store.ownerOp?.('allow', allowDraft);
 
+  function autoGo(id) {
+    const start = q.start.get(id);
+    if (!start) return;
+    const s = stateOf(id);
+    if (s.status !== 'planned' || s.held) return;
+    clearAutoStart(id);
+    const plan = s.plan.plan.join('\n');
+    busy();
+    const versions = s.plan.versions ?? 1;
+    const ceiling = store.settingsOf(start.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
+    const exports = Math.min(versions, ceiling);
+    const a = argsOf(start);
+    const r = {
+      id, mode: 'agent', project: start.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
+      role: a.agent?.role ?? null, work: a.work ?? null, provider: providerFor(start.project), exports,
+    };
+    madeWherePlanned(id, start, r.provider);
+    const { run, args, shown } = launch(r, 'make');
+    note(run, 'run_go', {
+      run: id, project: start.project, by: 'auto', auto: true, changed: false, plan, versions, versions_by: 'plan', versions_max: ceiling, exports,
+      provider: r.provider, flags: shown, expires: run.expires,
+    }, { cls: 'P' });
+    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id) }));
+  }
+
   // Yes to the plan, as it is or as the owner changed it: the make phase starts.
   function applyGo(p, ev) {
     const id = p.run;
     const start = q.start.get(id);
     const s = stateOf(id);
     if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    clearAutoStart(id);
     let plan = s.plan.plan.join('\n');
     let changed = false;
     if (typeof p.plan === 'string') { changed = p.plan !== plan; plan = p.plan; }
@@ -1167,6 +1238,8 @@ export function createRunner({
       time: row.time, mode: a.mode, project: row.project, range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
+      starts_at: s.status === 'planned' && !s.held ? (autoStarts.get(row.lane)?.starts_at ?? null) : null,
+      held: s.status === 'planned' && s.held === true,
       version, version_downloaded: downloadedOf(version),
       ...(e.options ? {
         options: e.options.map((o) => {
@@ -1537,28 +1610,35 @@ export function createRunner({
 
   return {
     // limits: the time limit of each phase in seconds (ask, plan, agent), read when a phase starts.
-    start, stop, go, pick, view, live, limits: limitsS, guideAgain,
+    start, stop, hold, go, pick, view, live, limits: limitsS, guideAgain,
     // After POST /api/owner/finish: the run decisions among the events written, carried out.
     async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
-    // The owner's routes under /api/owner/: run, run/go, run/pick and run/stop. Undefined for any other.
     async owner(what, body, request) {
       if (what === 'run') return { status: 202, body: start(body) };
       if (what === 'run/go') return { status: 202, body: await go(body ?? {}, request) };
       if (what === 'run/pick') return { status: 200, body: await pick(body ?? {}, request) };
+      if (what === 'run/hold') return { status: 200, body: hold(body ?? {}) };
       if (what === 'run/stop') return { status: 200, body: await stop(body) };
       return undefined;
     },
     waiting() {
       return [...q.open.all(), ...q.choosing.all()].map((r) => summary(q.start.get(r.lane))).filter((x) => x.needs)
-        .map((x) => ({ run: x.run, needs: x.needs, project: x.project, title: x.title, agent: x.agent, team: x.team, time: x.time }));
+        .map((x) => ({ run: x.run, needs: x.needs, project: x.project, title: x.title, agent: x.agent, team: x.team, time: x.time, starts_at: x.starts_at, held: x.held }));
     },
     // When the daemon stops: every phase going is stopped and its run noted as interrupted.
     async stopAll() {
-      guiding.abort();
-      const going = [...live.values()];
-      for (const run of going) kill(run, 'interrupted');
-      await Promise.race([Promise.all(going.map((r) => r.done)), new Promise((r) => { setTimeout(r, 5000).unref?.(); })]);
-      for (const run of going) if (!run.finished) finish(run, { signal: 'SIGKILL' });
+      stopping = true;
+      try {
+        for (const id of [...autoStarts.keys()]) clearAutoStart(id);
+        guiding.abort();
+        const going = [...live.values()];
+        for (const run of going) kill(run, 'interrupted');
+        await Promise.race([Promise.all(going.map((r) => r.done)), new Promise((r) => { setTimeout(r, 5000).unref?.(); })]);
+        for (const run of going) if (!run.finished) finish(run, { signal: 'SIGKILL' });
+        for (const id of [...autoStarts.keys()]) clearAutoStart(id);
+      } finally {
+        stopping = false;
+      }
     },
   };
 }

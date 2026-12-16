@@ -667,3 +667,97 @@ test('a choose run exposes option directions right away while why waits until re
     ['B', 'Snap picture and audio together', 'SECRET-DIR-WHY-B'],
   ]);
 });
+
+test('run.start_after_s starts a waiting plan automatically unless held via POST /api/owner/run/hold, and never allows standing noes', async () => {
+  const setStartAfter = (value) => ownerPost(d, 'setting', { project: 'demo', name: 'run.start_after_s', value });
+  // Validation: 0..3600 whole numbers only.
+  for (const bad of [-1, 3601, 1.5, '10', true]) {
+    assert.equal((await setStartAfter(bad)).status, 422, String(bad));
+  }
+  // Default (0): planned run has starts_at: null, held: false.
+  script('auto-off.plan', [init(), result('Trim the first second.')]);
+  const offRun = await started({ mode: 'agent', project: 'demo', text: `Off check ${script('auto-off', [init(), result('Done.')])}` });
+  const offView = await ended(offRun);
+  assert.deepEqual([offView.status, offView.starts_at, offView.held], ['planned', null, false]);
+  assert.equal((await owner('run/stop', { run: offRun })).status, 200);
+
+  // Turn on run.start_after_s = 1.
+  assert.equal((await setStartAfter(1)).status, 201);
+  try {
+    // 1. Auto-start fires after ~1 s, runs make phase without modifying the plan, and completes.
+    script('auto-fire.plan', [init(), result('Export a one second trim.\nVersions: 1')]);
+    const fireMarker = script('auto-fire', [
+      init(),
+      say('Exporting cut.', [['af1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'auto-cut', ranges: [{ asset, in: 0, out: 1 }] }]]),
+      result('Exported the one second trim.'),
+    ]);
+    const fireRun = await started({ mode: 'agent', project: 'demo', text: `Auto fire ${fireMarker}` });
+    const plannedView = await ended(fireRun);
+    assert.equal(plannedView.status, 'planned');
+    assert.equal(plannedView.held, false);
+    assert.ok(typeof plannedView.starts_at === 'string' && Number.isFinite(Date.parse(plannedView.starts_at)), `starts_at: ${plannedView.starts_at}`);
+    const listRow = (await boardGet(d, '/api/board/runs?project=demo')).json.runs.find((r) => r.run === fireRun);
+    assert.equal(listRow.starts_at, plannedView.starts_at);
+    assert.equal(listRow.held, false);
+    // Wait for auto-start timer to fire and complete make phase!
+    await waitFor(async () => (await boardGet(d, `/api/board/runs/${fireRun}`)).json.status === 'done', { timeoutMs: 10000, everyMs: 50 });
+    const doneView = (await boardGet(d, `/api/board/runs/${fireRun}`)).json;
+    assert.deepEqual([doneView.status, doneView.starts_at, doneView.held], ['done', null, false]);
+    const goStep = doneView.steps.find((s) => s.kind === 'go');
+    assert.equal(goStep.args.auto, true);
+    assert.equal(goStep.args.changed, false);
+    assert.equal(goStep.line, 'Started the planned change automatically');
+    // Holding a non-planned run is refused 409.
+    assert.equal((await owner('run/hold', { run: fireRun })).status, 409);
+
+    // 2. Hold prevents auto-start and keeps the plan waiting.
+    script('auto-hold.plan', [init(), result('Trim the tail.')]);
+    const holdMarker = script('auto-hold', [
+      init(),
+      say('Should not run automatically.', [['ah1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'held-cut', ranges: [{ asset, in: 0, out: 1 }] }]]),
+      result('Done after manual go.'),
+    ]);
+    const holdRun = await started({ mode: 'agent', project: 'demo', text: `Auto hold ${holdMarker}` });
+    const holdPlanned = await ended(holdRun);
+    assert.equal(holdPlanned.status, 'planned');
+    assert.ok(holdPlanned.starts_at !== null);
+    // Forged / unauthenticated hold refused.
+    assert.equal((await request(`http://127.0.0.1:${d.port}/api/owner/run/hold`, { method: 'POST', body: { run: holdRun }, headers: forged(d) })).status, 401);
+    assert.equal((await request(`${d.api}/api/owner/run/hold`, { method: 'POST', body: { run: holdRun }, headers: bearer(d.leadToken) })).status, 403);
+    // Owner holds the run.
+    const heldRes = await owner('run/hold', { run: holdRun });
+    assert.equal(heldRes.status, 200, heldRes.text);
+    assert.deepEqual([heldRes.json.run, heldRes.json.status, heldRes.json.held, heldRes.json.starts_at], [holdRun, 'planned', true, null]);
+    const afterHold = (await boardGet(d, `/api/board/runs/${holdRun}`)).json;
+    assert.deepEqual([afterHold.status, afterHold.held, afterHold.starts_at], ['planned', true, null]);
+    // Wait past the original 1 s deadline: must STILL be planned and held!
+    await new Promise((r) => setTimeout(r, 1300));
+    const stillHeld = (await boardGet(d, `/api/board/runs/${holdRun}`)).json;
+    assert.deepEqual([stillHeld.status, stillHeld.held, stillHeld.starts_at], ['planned', true, null]);
+    // Owner can still stop or start a held plan manually.
+    assert.equal((await owner('run/stop', { run: holdRun })).status, 200);
+
+    // 3. Standing no still enforces on an auto-started run (never allowed automatically!).
+    const noRes = await ownerPost(d, 'precedent', { project: 'demo', kind: 'rejection', scope: 'rule', topics: ['pace'], text: 'No shots under 2 seconds.' });
+    assert.equal(noRes.status, 201, noRes.text);
+    const noId = noRes.json.ref;
+    const chk = await ownerPost(d, 'check', { project: 'demo', measure: 'shot.length', min: 2, precedent: noId });
+    assert.equal(chk.status, 201, chk.text);
+    script('auto-no.plan', [init(), result('Export a half second clip.\nVersions: 1')]);
+    const noMarker = script('auto-no', [
+      init(),
+      say('Try short cut.', [['an1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'too-short', ranges: [{ asset, in: 0, out: 0.5 }] }]]),
+      result('Could not export due to standing no.'),
+    ]);
+    const noRun = await started({ mode: 'agent', project: 'demo', text: `Auto no ${noMarker}` });
+    await ended(noRun);
+    await waitFor(async () => (await boardGet(d, `/api/board/runs/${noRun}`)).json.status === 'incomplete', { timeoutMs: 10000, everyMs: 50 });
+    const noView = (await boardGet(d, `/api/board/runs/${noRun}`)).json;
+    assert.equal(noView.status, 'incomplete');
+    assert.equal(noView.version, null, 'standing no still refused the short export on auto-start');
+    // Lift the standing no so later tests are unaffected.
+    assert.equal((await ownerPost(d, 'allow', { ruling: noId, for: 'good' })).status, 201);
+  } finally {
+    await setStartAfter(0);
+  }
+});
