@@ -52,6 +52,8 @@ export const MAX_CHILD_STDOUT = 64 * 1024 * 1024;
 export const CHILD_HEAP_MB = 512;
 export const CHILD_TIMEOUT_MS = 60000;
 const MAX_CHILD_STDERR_LINE = 64 * 1024;
+const MAX_MEDIA_CACHES = 64;
+const validLibId = (v) => (typeof v === 'string' && v.length > 0 && v.length <= 128 && !/[\r\n\0]/.test(v) ? v : null);
 // Frame rates as exact frames a second, the way cut0 keeps an asset's rate.
 const NTSC = { 23.976: '24000/1001', 29.97: '30000/1001', 47.952: '48000/1001', 59.94: '60000/1001', 119.88: '120000/1001' };
 const IMAGE_TYPE = /image|jpeg|png|heic|heif|tiff|gif|bmp|raw|dng/i;
@@ -77,7 +79,9 @@ async function copyOf(source, root, { log, wait, copyName = null }) {
   if (source.copy) {
     const folder = path.resolve(source.copy);
     if (isUnder(folder, MOVIES)) throw new Refusal({ field: 'copy', fix: 'copy is a folder of copies outside ~/Movies; to read a library there, name it as bundle or read its backups.' });
-    if (!fs.existsSync(path.join(folder, 'CurrentVersion.flexolibrary'))) throw new Refusal({ field: 'copy', fix: 'copy is a folder holding a copied CurrentVersion.flexolibrary.' });
+    let st;
+    try { st = fs.lstatSync(path.join(folder, 'CurrentVersion.flexolibrary')); } catch { st = null; }
+    if (!st || st.isSymbolicLink() || !st.isFile()) throw new Refusal({ field: 'copy', fix: 'copy is a folder holding a regular copied CurrentVersion.flexolibrary, not a symbolic link.' });
     return { folder, report: { source_kind: 'copies' }, picked: null, ours: false };
   }
   if (source.bundle) {
@@ -129,18 +133,28 @@ export function useCounts(store, project) {
 }
 
 // Keep the newest copies of one library (at least two), so the next read has the one before to compare with.
-function prune(root, keep, libraryID) {
+// Also cap stale .media-*.json caches under fcp-copies so removed libraries do not accumulate forever.
+function prune(root, keep, ownerKey) {
   const mine = [];
+  const caches = [];
   for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+    const full = path.join(root, e.name);
+    if (e.isFile() && e.name.startsWith('.media-') && e.name.endsWith('.json')) {
+      try { caches.push({ full, t: fs.statSync(full).mtimeMs }); } catch { /* ignore */ }
+      continue;
+    }
     if (!e.isDirectory()) continue;
-    const dir = path.join(root, e.name);
     try {
-      const owner = fs.readFileSync(path.join(dir, '.cut0-library'), 'utf8');
-      if (owner === libraryID) mine.push({ dir, t: fs.statSync(dir).mtimeMs });
+      const owner = fs.readFileSync(path.join(full, '.cut0-library'), 'utf8');
+      if (owner === ownerKey) mine.push({ dir: full, t: fs.statSync(full).mtimeMs });
     } catch { /* not a copy of this library */ }
   }
   mine.sort((a, b) => b.t - a.t);
   for (const m of mine.slice(Math.max(2, keep))) removeCopy(m.dir, [root]);
+  if (caches.length > MAX_MEDIA_CACHES) {
+    caches.sort((a, b) => b.t - a.t);
+    for (const c of caches.slice(MAX_MEDIA_CACHES)) try { fs.rmSync(c.full, { force: true }); } catch { /* best effort */ }
+  }
 }
 
 const typeOf = (a) => (IMAGE_TYPE.test(String(a.uttype ?? '')) ? 'image' : a.video ? 'video' : a.audio ? 'audio' : 'video');
@@ -372,43 +386,48 @@ function stepOf(s, { sequence, observed, app }) {
 // The reading half of an import, which touches only files: copy the library, read the copy, find
 // the content ids of its media files, and the steps since the copy read before. prevs: the newest
 // run of each library (from lastRuns). Returns plain values with no media paths in them.
-export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, log = () => {} }) {
+export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, project = '', log = () => {} }) {
   const got = await copyOf(source, root, { log, wait, copyName });
-  let doc;
+  let keepCopy = false;
   try {
-    doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report, maxItems })));
-  } catch (e) {
-    if (got.ours) removeCopy(got.folder, [root]);
-    throw new Refusal({ field: 'source', fix: `the copy could not be read as a Final Cut library (${e.message}).` }, 422);
+    let doc;
+    try {
+      doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report, maxItems })));
+    } catch (e) {
+      throw new Refusal({ field: 'source', fix: `the copy could not be read as a Final Cut library (${e.message}).` }, 422);
+    }
+    const libraryID = validLibId(doc.library.libraryID) ?? validLibId(doc.library.storeUUID) ?? 'unknown';
+    const ownerKey = project ? `${project}\u0000${libraryID}` : libraryID;
+    const library = { catalog: doc.library.catalogVersion ?? null, backup: doc.library.backupDate ?? null, automatic: !!doc.library.isAutomaticBackup };
+    if (got.ours) fs.writeFileSync(path.join(got.folder, '.cut0-library'), ownerKey, { mode: 0o600 });
+    const libKey = hex('fcp-library', libraryID).slice(0, 16);
+    const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, source), { cacheFile: path.join(root, `.media-${libKey}.json`) });
+    const digest = hex(digestOf(doc), toJson(Object.keys(files.ids).sort().map((k) => [k, files.ids[k].content_id]), 0));
+    const prev = prevs[libraryID] ?? null;
+    const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };
+    const report = { files: got.report?.files ?? null, clean: got.report?.clean ?? null };
+    if (prev && prev.digest === digest && prev.names === keepNames) {
+      return { unchanged: true, libraryID, library, report, counts };
+    }
+    // The steps between the copy read last time and this one.
+    let diff = null;
+    const prevFolder = prev?.copy ? path.join(root, prev.copy) : null;
+    if (prevFolder && got.ours && fs.existsSync(prevFolder)) {
+      const d = diffCopies(prevFolder, got.folder, { keepNames: false, models: true });
+      const known = new Set(concepts);
+      // The Final Cut steps of a project are extra: a project they cannot be made for still has its
+      // read, and the read counts it (importFcp).
+      const howOf = (p) => {
+        try { return finalCutStepsOfRead(p, { concepts: known }); } catch { return null; }
+      };
+      diff = { from: d.old.backupDate ?? null, to: d.new.backupDate ?? null, library: d.library || [], projects: d.projects.map((p) => ({ id: p.project.new.id, steps: p.steps, how: howOf(p) })) };
+    }
+    if (got.ours) prune(root, keep, ownerKey);
+    keepCopy = true;
+    return { unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, copy: got.ours ? path.basename(got.folder) : null, diff };
+  } finally {
+    if (got.ours && !keepCopy) try { removeCopy(got.folder, [root]); } catch { /* best effort */ }
   }
-  const libraryID = doc.library.libraryID ?? doc.library.storeUUID ?? 'unknown';
-  const library = { catalog: doc.library.catalogVersion ?? null, backup: doc.library.backupDate ?? null, automatic: !!doc.library.isAutomaticBackup };
-  if (got.ours) fs.writeFileSync(path.join(got.folder, '.cut0-library'), libraryID, { mode: 0o600 });
-  const libKey = hex('fcp-library', libraryID).slice(0, 16);
-  const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, source), { cacheFile: path.join(root, `.media-${libKey}.json`) });
-  const digest = hex(digestOf(doc), toJson(Object.keys(files.ids).sort().map((k) => [k, files.ids[k].content_id]), 0));
-  const prev = prevs[libraryID] ?? null;
-  const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };
-  const report = { files: got.report?.files ?? null, clean: got.report?.clean ?? null };
-  if (prev && prev.digest === digest && prev.names === keepNames) {
-    if (got.ours) removeCopy(got.folder, [root]);
-    return { unchanged: true, libraryID, library, report, counts };
-  }
-  // The steps between the copy read last time and this one.
-  let diff = null;
-  const prevFolder = prev?.copy ? path.join(root, prev.copy) : null;
-  if (prevFolder && got.ours && fs.existsSync(prevFolder)) {
-    const d = diffCopies(prevFolder, got.folder, { keepNames: false, models: true });
-    const known = new Set(concepts);
-    // The Final Cut steps of a project are extra: a project they cannot be made for still has its
-    // read, and the read counts it (importFcp).
-    const howOf = (p) => {
-      try { return finalCutStepsOfRead(p, { concepts: known }); } catch { return null; }
-    };
-    diff = { from: d.old.backupDate ?? null, to: d.new.backupDate ?? null, library: d.library || [], projects: d.projects.map((p) => ({ id: p.project.new.id, steps: p.steps, how: howOf(p) })) };
-  }
-  if (got.ours) prune(root, keep, libraryID);
-  return { unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, copy: got.ours ? path.basename(got.folder) : null, diff };
 }
 
 const CHILD = fileURLToPath(new URL('./read-child.mjs', import.meta.url));
@@ -476,7 +495,7 @@ export async function importFcp({ store, project, source = {}, dataDir, log = ()
   const root = copiesRoot(dataDir);
   const keepNames = !!store.settingsOf(project)['share.private'];
   const prevs = lastRuns(store, project);
-  const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems };
+  const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems, project };
   const r = child ? await readInChild(input, log, { maxStdoutBytes, timeoutMs, heapMb }) : await readSide({ ...input, log });
   const prev = prevs[r.libraryID] ?? null;
   const { catalog, backup } = r.library;

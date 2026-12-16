@@ -8,9 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { listBackups, DEFAULT_ROOT } from './backups.mjs';
+import { Refusal } from '../refusal.mjs';
 
 const FILE = 'fcp-watch.json';
 export const WATCH_EVERY_MS = 2 * 60 * 1000;
+export const MAX_WATCHES = 32;
 
 export function readWatches(dataDir) {
   try {
@@ -33,7 +35,7 @@ const shown = (w) => ({
   since: w.since, seen_at: w.seen_at ?? null, last_job: w.last_job ?? null,
 });
 
-export function createFcpWatch({ store, dataDir, ingest, log = () => {}, everyMs = WATCH_EVERY_MS, list = listBackups }) {
+export function createFcpWatch({ store, dataDir, ingest, log = () => {}, everyMs = WATCH_EVERY_MS, list = listBackups, maxWatches = MAX_WATCHES }) {
   let timer = null;
   const newestKey = (w) => {
     const b = list(w.root ?? DEFAULT_ROOT, w.library ?? null).find((x) => x.finished);
@@ -69,9 +71,13 @@ export function createFcpWatch({ store, dataDir, ingest, log = () => {}, everyMs
     // Turn a watch on (or off with on: false). One watch per project and backups source.
     set({ project, library = null, root = null, on = true }) {
       const id = crypto.createHash('sha256').update([project, library ?? '', root ?? ''].join('\u0000')).digest('hex').slice(0, 12);
-      const all = readWatches(dataDir).filter((w) => w.id !== id);
+      const current = readWatches(dataDir);
+      const rest = current.filter((w) => w.id !== id);
+      if (on && rest.length >= maxWatches) {
+        throw new Refusal({ field: 'watch', fix: `at most ${maxWatches} library watches may be active at once; turn off an unused watch with on: false first.` }, 422);
+      }
       const w = { id, project, library, root, since: new Date().toISOString() };
-      writeWatches(dataDir, on ? [...all, w] : all);
+      writeWatches(dataDir, on ? [...rest, w] : rest);
       return on ? shown(w) : { id, project, off: true };
     },
     tick,

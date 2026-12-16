@@ -180,6 +180,9 @@ export function ozmlParams(data, opts = {}) {
 export class Store {
   constructor(file) {
     this.path = file;
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error('refusing: library database must be a regular file, not a symbolic link');
+    if (isUnder(file, MOVIES)) throw new Error('refusing: pass a folder of copies outside ~/Movies (copy the library first)');
     const url = new URL(`${pathToFileURL(file).href}?mode=ro&immutable=1`);
     const db = new DatabaseSync(url, { readOnly: true });
     try {
@@ -518,7 +521,16 @@ export class Library {
 
   inside(rel) {
     const p = path.resolve(this.folder, rel);
-    return p.startsWith(this.folder + path.sep) ? p : null;
+    if (!p.startsWith(this.folder + path.sep)) return null;
+    const parts = path.relative(this.folder, p).split(path.sep);
+    let cur = this.folder;
+    for (const part of parts) {
+      cur = path.join(cur, part);
+      let st;
+      try { st = fs.lstatSync(cur); } catch (e) { if (e.code === 'ENOENT') return p; throw e; }
+      if (st.isSymbolicLink()) throw new Error('refusing: library path is a symbolic link');
+    }
+    return p;
   }
 
   store(rel) {
