@@ -6,7 +6,7 @@ node bin/cut0.mjs <command> [options]
 
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
-Every command but `serve`, `board-link` and `passkeys` talks to the daemon at `--api` (by default
+Every command but `serve`, `demo`, `board-link` and `passkeys` talks to the daemon at `--api` (by default
 `http://127.0.0.1:4756`, or `CUT0_API`) with the token in `CUT0_LANE_TOKEN` or `--token`.
 `token`, `connect`, `disconnect`, `backup`, `import-board` and `import-fcp` use the lead's token from
 `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data` next to the
@@ -52,6 +52,20 @@ it for as long as the daemon runs ([Runs](runs.md#route)).
 `zsh scripts/dev.zsh start | stop | status` starts, stops or checks a daemon on port 4756 (or
 `CUT0_PORT`) with data in `../cut0-data` (or `CUT0_DATA`) and its log in `daemon.log` there.
 Extra arguments to `start` go to `cut0 serve`.
+
+## demo
+
+```sh
+cut0 demo [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--no-serve]
+```
+
+Creates a synthetic film (generated with `ffmpeg` test patterns and tones, zero real footage) in a
+fresh data folder with ordered scenes, scene roles, Final Cut project versions and agent versions
+carrying one-line directions and craft steps, threads spanning scenes, one completed Agent run
+(with a sub-agent, craft concepts, exact film ranges and two versions to choose from), and one
+Agent run actively working. Prints the board link and serves until interrupted; `--no-serve` builds
+the demo and stops cleanly. Refuses reserved ports (`4756`, `4777`, `4793`) and refuses an existing
+non-empty `--data` folder with exit code 2.
 
 ## listen-check
 

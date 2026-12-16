@@ -24,7 +24,7 @@ A refused action says which field to fix.
 | `scene` | Change the film's scenes, by `action` (below). Scenes are named by id or key. One scene change goes in a batch; it is worked out when asked for and again as it is written, and refused (409) when the film changed in between. |
 | `scene_answer` | Answer an agent's scene change: `{"op": "scene_answer", "project", "proposal": "sp40", "answer": "accept" or "decline", "text"?}`. An accepted one is worked out again on the film as it is, and refused (409), with the changes since, when it no longer makes the change it made. |
 | `thread` | Make or change a thread across scenes, by `action` (below). The owner changes any thread. |
-| `film` | Choose the film's sections from the newest Final Cut read, in order: `{"op": "film", "project", "sequences": [<sequence asset id>, ...], "names"?}`, 1 to 50 projects, as `/api/board/film` suggests them. Each becomes a scene under the film whose cut is its project's timeline; scenes made before move after them. Without `names`, each section takes its project's name, class P, or else `Section <n>`. Refused once a film is chosen. |
+| `film` | Choose the film's sections from the newest Final Cut read, in order: either `{"op": "film", "project", "sequences": [<sequence asset id>, ...], "names"?, "replace"?}` or `{"op": "film", "project", "parts": [{name?, role?, current, versions?, class?}, ...], "replace"?}`, 1 to 50 items. Each entry creates a scene under the film whose cut is its project's timeline (`current` for `parts`); scenes made earlier move after them. With `parts`, each version listed in `versions` (plus `current` if omitted) is recorded as a version branch on that scene carrying `sequence`, `current`, optional `label`, optional `direction` (1 to 8 words), and optional `why`/`rationale`, and optional `role` (1 to 3 words) sets the scene's role as the owner. Without explicit names or labels, each uses its Final Cut project name (class P) or `Section <n>` / `Version <k>`. Cleanly supersedes an agent-only `film_parts` grouping; refused (409) once chosen by the owner unless `replace: true` is sent. |
 | `practice` | How a guide's step went for the owner. |
 | `link` | A link from a record or a range to a concept. |
 | `check` | A measurable rule made from a precedent, or a change to one. `asset` (optional) holds it for one clip's shots alone, for any measure but `export.duration`. A check made from a standing no refuses an export that breaks it. |
@@ -61,6 +61,7 @@ again as it is written when the log moved in between; one the film moved past is
 | --- | --- | --- |
 | `add` | `name`, `parent`?, `after`?, `class`? | An empty scene inside `parent` (the film by default), after the scene named in `after`, or first with `"start"`, or last. Not inside a scene that plays its cut, nor deeper than 4 levels. |
 | `rename` | `scene`, `name`, `class`? | A new name. |
+| `role` | `scene`, `role` (1 to 3 words on one line, or `null` to clear), `class`? | Sets or clears what the scene does in the story (no fixed list). Takes precedence over agent `scene.role` claims. |
 | `split` | `scene`, `at_s`, `names`? | Two scenes side by side in place of one that plays its cut (`names` gives both). |
 | `divide` | `scene`, `at_s` (a list, in order), `names`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. Accepting a list of times (including exact fraction strings from `suggested[].at`, or sending `scene.suggested_op` directly) accepts all of a scene's suggested boundaries in one owner act. |
 | `merge` | `scenes` (side by side, in one scene), `name`?, `class`? | One scene in place of several: scenes that each play a cut, or scenes that each have scenes inside them. |
@@ -107,6 +108,7 @@ Settings are per project, written with the `setting` op.
 | `run.provider` | `"anthropic"`, `"any"` | Whether a run may send model calls to a provider other than Anthropic. `"any"` by default. |
 | `run.route` | `"anthropic"`, `"fireworks"` | Where a run sends its model calls: Anthropic, or Fireworks (Nexus Auto). `"anthropic"` by default. See [Runs](runs.md#route). |
 | `run.versions_max` | a whole number, 1 to 10 | The most versions one run may export, whatever its plan says. 4 by default: the board shows up to four versions of a scene side by side. |
+| `run.start_after_s` | a whole number, 0 to 3600 | Seconds after which a waiting plan starts automatically unless held (`POST /api/owner/run/hold`). 0 by default (off). An automatic start runs the plan verbatim and never allows any standing no. |
 
 `run.route` `"fireworks"` and `share.speech` or `share.private` `true` are never on together for a
 project: the second one set is refused (409, field `value`) with a fix naming the setting to turn

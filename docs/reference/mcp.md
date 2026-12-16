@@ -28,7 +28,8 @@ owner's files, and what a refusal means, followed by what cut0 holds and how to 
 | `lane_resume` | read | The lane's work (role, title, team goal and project, as minted), its last checkpoint, its posts, and what the owner said since its cursor. |
 | `frame_lookup` | read | Finds the clip, source time and frame a picture shows, how sure, and where the film uses it. |
 | `preview` | read | Makes a short MP4 for the owner; the agent gets its id and what it does not show. |
-| `propose` | propose | Adds claims and story records, scene changes for the owner to answer, and threads. They land together or not at all. |
+| `propose` | propose | Adds claims (including `scene.role` claims on `cut0://scene/<project>/<scene>` or `{"scene": "<id or key>"}`, 1 to 3 words) and story records (branches with optional 1 to 8 word `direction` and `why`, steps with optional exact rational `film_range: {in, out}`), scene changes for the owner to answer, and threads. They land together or not at all. |
+| `film_parts` | propose | Groups Final Cut projects from the newest library read into ordered scenes (`parts`) with `current`, version branches (`versions`, optional `label`, `direction`, `why`), and optional scene `role` claims, before the owner arranges scenes. Refused (409) once the owner has chosen the film or written any owner scene event on that project, and refused (403) for scene- or thread-scoped lanes. |
 | `listen` | propose | Asks to measure the sound of a public video page while it plays, given the page and a length; it runs once the owner says yes, and gives numbers only. See [Listen](listen.md). |
 | `board_post` | post | Posts a preview, comparison, decision, recipe or document to the owner's board. |
 | `lane_checkpoint` | post | Saves where the lane is. |

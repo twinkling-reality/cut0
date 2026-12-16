@@ -51,6 +51,16 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   download time (`export_download`). Run summaries carry `version_downloaded` (and `downloaded` on
   each option when options exist), and `GET /api/board/runs/<run>` carries `downloaded` on
   `reply.version` and `reply.options[]` (null until downloaded).
+- Each option in a run's reply and summary carries `direction` (from `Direction:`, `Direction A:`,
+  or `Direction B:` in the agent's final reply, trimmed and capped to 8 words, or null). Option
+  reasons (`why`) remain hidden until the owner picks a version or reveals `run:<run>`.
+- When the project setting `run.start_after_s` is greater than 0, a run entering `status: "planned"`
+  records `starts_at` (ISO timestamp) and starts its make phase automatically after that delay
+  using the plan and `plan.versions` as written, without altering the plan or allowing any standing
+  no. `POST /api/owner/run/hold` with `{"run": "<id>"}` (owner board origin and session) cancels
+  the timer and keeps the plan waiting (`held: true`, `starts_at: null`), refusing (409) if the run
+  is not in `status: "planned"`. Both `starts_at` and `held` appear on `/api/board/runs` and
+  `/api/board/runs/<run>`.
 
 ## Standing noes
 
@@ -232,6 +242,11 @@ Each step returned by `GET /api/board/runs/<run>` carries timing and sub-agent l
   stream-json sub-agent, or the `token_mint` call id for a minted child lane), or null while the
   parent call is still in flight or unrecorded.
 - `use_id` and `parent_use` when present on stream-json tool and intent steps.
+- `concept`: the id of a known concept in `concepts` (`src/concepts.json`) when the step names or
+  performs that craft move (from a created `step.technique`, a created `concept_link.to`, or an
+  `export_fcpxml` split edit resolving `j-cut` or `l-cut`), or null.
+- `film_range`: the exact rational range touched by the step (`{in, out, in_s, out_s}` with exact
+  rational strings `in` and `out`), or null.
 
 Steps from the run and every child lane minted under it are returned together in global activity
 call id order, paged with `?after=<id>`. The run read also includes:

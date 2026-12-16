@@ -37,6 +37,7 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `id` | `film`, or `sc<n>` (`sc<n>-<k>` for the second and later scene one change made). |
 | `key` | The name as a slug, for agents to name the scene by; the id when the name is class P or has no letters or digits. |
 | `name` | The name (empty for the film). Withheld from an agent when it is class P and not shared. |
+| `role` | What the scene does in the story (1 to 3 words, from no fixed list): `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `role` action, `film` `parts[].role`, or an owner verdict accepting or editing a `scene.role` claim) or proposed by an agent (`scene.role` claim on `cut0://scene/<project>/<scene>`). An owner-set role takes precedence over agent claims. |
 | `parent` | The scene it sits in; null for the film. |
 | `depth` | 0 for the film, 1 to 4 below it. |
 | `film_in_s`, `film_out_s`, `duration_s` | Where it sits in the film as it plays, in seconds. The film times are null for a scene inside one whose pick plays instead. |
@@ -103,16 +104,19 @@ holds the scene's current order and each agent's proposed order for it, and is a
 
 ### An option
 
-`{id, label, by, branch, parent, side, duration_s, steps, preview, reasons, status}`. `by` is who
+`{id, label, direction, why, by, branch, parent, sequence?, current?, side, duration_s, steps, preview, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `by` is who
 wrote the record: `{"owner": true}` for the owner's, else the lane's or the run's `{lane, role,
 name, mark}`, whatever it plays (a version of one range of the owner's timeline is still the lane's
-that made it). `branch` and `parent` come with a version. `side` is what a preview shows, withheld when it
+that made it). `branch` and `parent` come with a version; `sequence` (the Final Cut sequence asset
+id) and `current` (boolean) appear on Final Cut project versions grouped through `film` `parts` or
+`film_parts`. `side` is what a preview shows, withheld when it
 holds media the owner holds. `steps` are the `{id, do}` of the steps made for it. `reasons` is
-`{recommended, note, rationale, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
+`{recommended, note, rationale, why, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
 until the owner picks or looks; a lane reads its own. `status` is `open`, `picked`, `not picked`,
 `rejected` or `withheld`. An option of an order choice has `order` (the scene ids) in place of
-`side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export)
-and `downloaded` (the ISO timestamp when that export was first downloaded on the board, or null).
+`side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export),
+`direction`, `why` (when picked or revealed, else null), and `downloaded` (the ISO timestamp when
+that export was first downloaded on the board, or null).
 
 ## A note
 
@@ -166,7 +170,8 @@ sections (the newest project of each event folder, the folders in the order the 
 them, never sorted by name; with no names, the longest project) and the `film` op that would choose
 them; null once the film is chosen. The owner sets the order in the `sequences` of that op.
 `chosen` lists the scenes that play a Final Cut project. Nothing is chosen until the owner sends
-the op.
+the `film` op (with `sequences` or `parts`) or an agent groups parts with `film_parts` before the
+owner arranges scenes.
 
 `GET /api/board/scene?project=&scene=` and `cut0://scene/<project>/<scene>` lay one scene's cut out
 as ranges: `{project, scene, name, plays, film_in_s, duration_s, ranges, line}`, with `plays` one of
