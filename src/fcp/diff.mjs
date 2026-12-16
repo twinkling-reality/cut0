@@ -612,12 +612,32 @@ export function matchFcpxml(pa, pb, { byLook = true } = {}) {
     return out;
   };
   // Between clips alike in place and source: the one that looks the same (enabled, roles, audio
+  // or video only, name), as a step names a clip by what the owner sees of it. Track whether look
+  // ever distinguishes two candidates in a media group with the same place and overlap: when it
+  // does not, byLook: false produces the exact same pairing and needs no second pass.
   const look = (a, b) => (a.it.enabled === b.it.enabled ? 1 : 0) + (same(a.it.roles, b.it.roles) ? 1 : 0)
     + (a.it._look?.only === b.it._look?.only ? 1 : 0) + (a.it._look?.name === b.it._look?.name ? 1 : 0);
+  let lookMatters = false;
+  const seenByGroup = byLook ? new Map() : null;
+  if (seenByGroup) {
+    for (const g of media) {
+      const seen = new Map();
+      for (const a of g.as) seenByGroup.set(a, seen);
+    }
+  }
   pairUp(media, (a, b) => {
     const overlap = Math.round((Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0)) * 1e6);
     if (overlap <= 0) return null;
-    return byLook ? [place(a, b), overlap, look(a, b), around(a, b), near(a, b)] : [place(a, b), overlap, around(a, b), near(a, b), look(a, b)];
+    const pl = place(a, b);
+    const lk = look(a, b);
+    if (seenByGroup && !lookMatters) {
+      const seen = seenByGroup.get(a);
+      const k = `${pl}|${overlap}`;
+      const prev = seen.get(k);
+      if (prev === undefined) seen.set(k, lk);
+      else if (prev !== lk) lookMatters = true;
+    }
+    return byLook ? [pl, overlap, lk, around(a, b), near(a, b)] : [pl, overlap, around(a, b), near(a, b), lk];
   }, pair, free);
   // Titles, generators and captions: the same template, the same text first.
   const titles = groupsOf(A, B, (x) => (['title', 'generator', 'caption'].includes(x.it.kind) ? `${x.it.kind}|${x.it.template ?? ''}` : null));
@@ -662,7 +682,43 @@ export function matchFcpxml(pa, pb, { byLook = true } = {}) {
   }
   for (const p of [pa, pb]) for (const k of p.markers) k.id ??= `k${++n}`;
   const index = new Map(B.map((x, i) => [x.it, i]));
-  return { pa, pb, pairs: A.map((a) => index.get(pairOf.get(a.it)) ?? -1).join() };
+  return { pa, pb, pairs: A.map((a) => index.get(pairOf.get(a.it)) ?? -1).join(), lookMatters };
+}
+
+// Clone an FCPXML model so matchFcpxml can assign fresh ids without mutating the first pairing or
+// re-parsing the XML; non-enumerable properties (_look, _unread, _retime, _textDigest, _digest,
+// _own, _ownTemplate) are preserved and marker.owner is relinked to the cloned item.
+function cloneModel(p) {
+  const map = new Map();
+  const cloneItem = (it) => {
+    const desc = Object.getOwnPropertyDescriptors(it);
+    delete desc.id;
+    const copy = Object.defineProperties({}, desc);
+    if (it.items) copy.items = it.items.map(cloneItem);
+    if (it.connected) copy.connected = it.connected.map(cloneItem);
+    map.set(it, copy);
+    return copy;
+  };
+  const timeline = (p.timeline ?? []).map(cloneItem);
+  const markers = (p.markers ?? []).map((m) => {
+    const desc = Object.getOwnPropertyDescriptors(m);
+    delete desc.id;
+    delete desc.on;
+    if (desc.owner && map.has(m.owner)) desc.owner = { ...desc.owner, value: map.get(m.owner) };
+    return Object.defineProperties({}, desc);
+  });
+  return { ...p, timeline, markers };
+}
+
+// Re-pair two already-parsed FCPXML models (from diffFcpxml) without parsing the XML again.
+// Returns null when the pairing is unchanged, skipping diffProjects as well.
+export function rematchFcpxml(d, { byLook = false } = {}) {
+  if (!d?.diff) return null;
+  const pa = cloneModel(d.old);
+  const pb = cloneModel(d.new);
+  const { pairs } = matchFcpxml(pa, pb, { byLook });
+  if (pairs === d.pairs) return null;
+  return { diff: diffProjects(pa, pb), old: pa, new: pb, pairs };
 }
 
 // Two FCPXML files: the steps between them, with the two models whose items carry shared ids.
@@ -677,6 +733,6 @@ export function diffFcpxml(oldText, newText, { label, most = Infinity, byLook = 
   const pb = readFcpxml(newText, { key, names, label });
   const items = Math.max(...[pa, pb].map((p) => { let k = 0; walkItems(p.timeline, () => { k++; }); return k; }));
   if (items > most) return { diff: null, items, old: pa, new: pb };
-  const { pairs } = matchFcpxml(pa, pb, { byLook });
-  return { diff: diffProjects(pa, pb), old: pa, new: pb, pairs };
+  const { pairs, lookMatters } = matchFcpxml(pa, pb, { byLook });
+  return Object.defineProperty({ diff: diffProjects(pa, pb), old: pa, new: pb, pairs }, '_lookMatters', { value: lookMatters, enumerable: false });
 }

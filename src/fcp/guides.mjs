@@ -147,8 +147,11 @@ export async function guideForVersion(store, { project, version, run, made = [],
     for (const c of e?.clips ?? []) for (const p of store.assetPaths(c.asset, project)) assets.set(pathToFileURL(p.path).href, c.asset);
   }
   const evidence = base ? [x.id, base.id] : [x.id];
+  const oldText = base ? exportText(base) : null;
+  const newText = exportText(x);
+  if (oldText !== null && oldText === newText) return null;
   const how = await howOf({
-    oldText: base ? exportText(base) : null, newText: exportText(x), labels: [...assets], concepts: store.listConcepts().map((c) => c.id), evidence,
+    oldText, newText, labels: [...assets], concepts: store.listConcepts().map((c) => c.id), evidence,
   }, { ms, signal, heapMb });
   // made while the steps were worked out
   const now = store.guideIdTo({ project, author: DAEMON.actor, to: x.id });

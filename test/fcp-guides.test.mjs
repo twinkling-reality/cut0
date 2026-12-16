@@ -101,7 +101,8 @@ test('a version file changed on disk, or no change at all, makes no guide', asyn
   const s = fresh('guide-refusals');
   const x1 = s.version(one, [1, 2]);
   const x2 = s.version(one, [1, 2]);
-  assert.equal(await guideForVersion(s, { project: 'demo', version: x2, run: 'run-1', made: [x2] }), null, 'the same timeline twice');
+  // Identical exports return null immediately without spawning a worker thread (succeeds even with ms: 1)
+  assert.equal(await guideForVersion(s, { project: 'demo', version: x2, run: 'run-1', made: [x2], ms: 1 }), null, 'the same timeline twice skips worker');
   fs.appendFileSync(s.getExport(x1).file, '<!-- changed -->');
   await assert.rejects(guideForVersion(s, { project: 'demo', version: x1, run: 'run-1', made: [x1] }), (e) => e.name === 'Refusal' && e.status === 409 && /changed since cut0 wrote it/.test(e.message));
   await assert.rejects(guideForVersion(s, { project: 'demo', version: 'x99', run: 'run-1', made: [] }), (e) => e.name === 'Refusal' && e.status === 404);

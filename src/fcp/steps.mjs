@@ -2,7 +2,7 @@
 //
 
 import { Q, seconds, timecodeOf, nearestFrame, frameAtOrBefore, onGrid, ratSeconds, rateOf } from '../time.mjs';
-import { diffFcpxml, settingsOf, walkItems } from './diff.mjs';
+import { diffFcpxml, rematchFcpxml, settingsOf, walkItems } from './diff.mjs';
 import { Timeline, PRIMARY, Spent } from './timeline.mjs';
 
 const PAGE = (slug) => `https://support.apple.com/guide/final-cut-pro/${slug}/13.0/mac/27`;
@@ -91,7 +91,10 @@ const tooMany = (n) => ({ subgoals: [], unsupported: [{ step: 'timeline', text: 
 // The work the steps of one guide may take, in items the working copy looks at: about a second.
 // Past it there are no steps, so a guide never holds up the rest of cut0 for long.
 export const MOST_WORK = 3_000_000;
-const tooMuch = { subgoals: [], unsupported: [{ step: 'timeline', text: 'cut0 cannot turn this change into Final Cut steps: there is more in it to work out than cut0 takes on for one guide.' }] };
+const tooMuch = Object.defineProperty(
+  { subgoals: [], unsupported: [{ step: 'timeline', text: 'cut0 cannot turn this change into Final Cut steps: there is more in it to work out than cut0 takes on for one guide.' }] },
+  '_left', { value: Infinity, enumerable: false },
+);
 // What a lane is, said once in a guide whose steps name one: as FCPXML documents it, and what cut0
 // takes it to be on screen, which Apple does not document.
 const LANES = 'In these steps, a lane is the number Final Cut Pro keeps for where a connected clip sits (the lane of FCPXML): lane 1 and up are above the primary storyline (the main storyline), lane -1 and down are below it, and a video clip in a higher lane plays over one in a lower lane. Apple does not say that a lane number is a row on screen: cut0 counts lane 1 as the first row above the primary storyline and lane -1 as the first row below it, and connected clips that share time may be drawn in rows of Final Cut Pro\'s own, so check where each one is.';
@@ -832,12 +835,12 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
         // what is connected to its content moves back with it: one the trim would take before the
         // timeline's start moves later first, so the trim leaves it where it is
         if (!connected) for (const k of [...W.get(id).kids]) if (W.start(k).sub(whole).cmp(W.base) < 0) nudgeConnected(k, whole, 'so the trim, which takes it back with the clip\'s content, leaves it where it is');
-        const at = s0.add(dIn);
+        const at = s0.add(whole);
         one = { do: `${goto(at)} (the frame that now opens the clip), select ${what}, and choose Trim > Trim Start (Option-[).`, why: `to start the clip ${fr(dIn)} later in its source, at ${srcTc(n.sourceIn, n)}`,
           check: `the clip ${connected ? `starts at ${tc(at)}` : `starts at ${tc(s0)}`} ${lands} of its source`, panel: 'timeline', control: 'Trim > Trim Start', at, action: { op: 'trimStart', target: tg, at: tc(at) } };
       } else {
         one = { do: `Click the start edge of ${what} so it highlights, type -${typed(dIn.mul(-1))} (${fr(dIn.mul(-1))}), and press Return.`, why: `to start the clip ${fr(dIn.mul(-1))} earlier in its source, at ${srcTc(n.sourceIn, n)}`,
-          check: `the clip starts${connected ? ` at ${tc(s0.add(dIn))}` : ''} ${lands} of its source`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: s0, action: { op: 'trimEdge', target: tg, edge: 'start', frames: -nFrames(dIn.mul(-1)) } };
+          check: `the clip starts${connected ? ` at ${tc(s0.add(whole))}` : ''} ${lands} of its source`, panel: 'timeline', control: 'Clip edge, then + or - and a duration', at: s0, action: { op: 'trimEdge', target: tg, edge: 'start', frames: -nFrames(dIn.mul(-1)) } };
       }
       staged(give, () => { along(id, (t) => t.trimStart(id, dIn, whole)); if (!from.eq(W.get(id).src)) landedAt.set(id, { from, src: W.get(id).src }); });
       list.push(one);
@@ -1059,6 +1062,9 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     return true;
   }
   // How far the changes still to make on a connected item take it, from its start before them:
+  // the earliest its start goes, the latest its end goes, and where its start ends up. A start
+  // trim moves a connected clip's start by whole project frames (as lengthStep does), so mixed-rate
+  // clips are placed before their trim by those whole frames rather than the unrounded source delta.
   function reach(id) {
     const n = after.get(id); const x = W.get(id); const d0 = W.duration(id);
     const list = (byId.get(id) ?? []).filter((c) => !used.has(c));
@@ -1066,7 +1072,11 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     if (list.some((c) => REPLACES.has(c.step))) return { lo: ZERO, hi: later(d0, n.duration, media ? markStep(n, '').length : n.duration), at: ZERO };
     if (!list.some((c) => /\.(trimmed|resized)$/.test(c.step))) return { lo: ZERO, hi: d0, at: ZERO };
     const dIn = media && has(x.src) ? n.sourceIn.sub(x.src) : ZERO;
-    return { lo: dIn.n < 0n ? dIn : ZERO, hi: later(d0, dIn.add(n.duration)), at: dIn };
+    const off = dIn.sub(onGrid(nFrames(dIn), R));
+    const trimmable = !near(dIn, 0) && !(before.get(id)?.item.retimed || n.item.retimed) && !scaled(n)
+      && (off.n < 0n ? off.mul(-1) : off).cmp(new Q(1n).div(n.sourceRate ?? R).div(2n)) < 0;
+    const by = !trimmable ? ZERO : dIn.n > 0n ? onFrame(dIn, R) : onFrame(dIn.mul(-1), R).mul(-1);
+    return { lo: by.n < 0n ? by : ZERO, hi: later(d0, by.add(n.duration)), at: by };
   }
   // A connected item moved later by a duration typed; where that is held, to a free lane at that time.
   function nudgeConnected(id, by, why) {
@@ -1527,12 +1537,16 @@ function stepsOf({ work, changes: found, before, after, marks = { before: [], af
     })] });
   }
   // What the steps leave unlike the new version is named, never left for the owner to find.
-  const left = W.differences(after, marks.after, near).filter((d) => !cannotIds.has(d.id));
+  const allLeft = W.differences(after, marks.after, near);
+  const left = allLeft.filter((d) => !cannotIds.has(d.id));
   const shownLeft = left.some((d) => d.what !== 'start') ? left.filter((d) => d.what !== 'start') : left;
   for (const d of shownLeft.slice(0, MOST_LEFT)) unsupported.push({ step: 'timeline', text: leftText(d) });
   if (shownLeft.length > MOST_LEFT) unsupported.push({ step: 'timeline', text: `${shownLeft.length - MOST_LEFT} more places where these steps leave the timeline unlike the new version: compare it with the new version.` });
   const lanes = [...edits.flatMap((e) => e.steps.map((st) => `${st.do} ${st.check}`)), ...unsupported.map((u) => u.text)].some((t) => /\blanes? -?\d/.test(t));
-  return { subgoals: edits.map(({ label, why_source, steps }) => ({ label, why_source, steps })), unsupported, notes: lanes ? [LANES] : [] };
+  return Object.defineProperty(
+    { subgoals: edits.map(({ label, why_source, steps }) => ({ label, why_source, steps })), unsupported, notes: lanes ? [LANES] : [] },
+    '_left', { value: allLeft.length, enumerable: false },
+  );
 
   // Markers the new version does without go first, so no two are on one frame while they move.
   // A marker deleted where it is now.
@@ -1838,10 +1852,17 @@ export function finalCutHow(oldText, newText, { label, concepts, evidence = [], 
       frameHeight: x.new.frameSize?.[1] ?? null, concepts, evidence, work,
     });
   };
-  const size = (how) => (how === tooMuch ? Infinity : how.subgoals.reduce((n, sg) => n + sg.steps.length, 0) + how.unsupported.length);
+  const size = (h) => (h === tooMuch ? Infinity : h.subgoals.reduce((n, sg) => n + sg.steps.length, 0) + h.unsupported.length);
+  const leftOf = (h) => (h === tooMuch ? Infinity : (h._left ?? 0));
+  const betterGuide = (a, b) => leftOf(a) < leftOf(b) || (leftOf(a) === leftOf(b) && size(a) < size(b));
   let [x, how] = [d, howOf(d)];
-  const e = diffFcpxml(oldText, newText, { label, most: MOST_ITEMS, byLook: false });
-  if (e.pairs !== d.pairs) { const other = howOf(e); if (size(other) < size(how)) [x, how] = [e, other]; }
+  if (oldText != null && oldText !== newText && d._lookMatters && (leftOf(how) > 0 || size(how) > 0)) {
+    const e = rematchFcpxml(d, { byLook: false });
+    if (e) {
+      const other = howOf(e);
+      if (betterGuide(other, how)) [x, how] = [e, other];
+    }
+  }
   return { ...how, counts: x.diff.counts, duration: { from: d.old.durationTC ?? null, to: d.new.durationTC } };
 }
 

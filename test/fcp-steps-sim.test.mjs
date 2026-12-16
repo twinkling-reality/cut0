@@ -581,3 +581,115 @@ test('every connected item of a long timeline to another lane: the steps take le
   const { how, left } = check(model(prim), model(nu));
   assert.deepEqual([left, how.unsupported], [[], []]);
 });
+
+test('a connected clip trimmed earlier or later at another frame rate is placed before the trim by the whole project frames the trim takes', () => {
+  // 1 frame of 24 fps media on a 60 fps timeline (and 23.976 on 59.94) is 2.5 timeline frames:
+  // the trim moves the start by 3 whole frames, so reach() places the clip 3 frames ahead of its
+  // target start (not 2.5), leaving no bogus 1-frame nudge and an exact landing check.
+  for (const [projRate, medRate] of [['60', '24'], ['59.94', '23.976']]) {
+    const Rp = RATES[projRate];
+    const Rm = RATES[medRate];
+    const m = {
+      1: { rate: Rp, start: new Q(0n), drop: false },
+      2: { rate: Rp, start: new Q(0n), drop: false },
+      3: { rate: Rm, start: new Q(0n), drop: false },
+    };
+    const mk = (primary) => ({ R: Rp, drop: false, tc0: 0, media: m, primary, trans: [] });
+    const pclip = (id, dur, conn = []) => ({ kind: 'clip', m: id, src: new Q(0n), dur, uid: `p${id}`, conn, marks: [] });
+    const c24 = (srcF, dur, off, lane = 1, uid = 'k1') => ({ kind: 'clip', m: 3, src: onGrid(srcF, Rm), dur, uid, off, lane, conn: [], marks: [] });
+    const blocker = { kind: 'clip', m: 2, src: new Q(0n), dur: 15, uid: 'blk', off: 0, lane: 1, conn: [], marks: [] };
+
+    // Case 1: connected clip starts at frame 0, blocked from trimming earlier before timeline start
+    // (1 source frame earlier = -2.5 project frames -> whole = -3 project frames).
+    const sNeg = exact(
+      mk([pclip(1, 120, [c24(10, 20, 0, 1)])]),
+      mk([pclip(1, 120, [c24(9, 23, 0, 1)])]),
+    );
+    assert.deepEqual(sNeg.map((x) => x.action.op), ['nudge', 'trimEdge'], `${projRate}/${medRate} neg`);
+    assert.equal(sNeg[0].action.frames, 3, `${projRate}/${medRate} placed 3 whole frames ahead`);
+    assert.equal(sNeg[1].action.frames, -3, `${projRate}/${medRate} trimmed 3 whole frames earlier`);
+    assert.match(sNeg[1].check, /starts at 00:00:00:00 /, `${projRate}/${medRate} check names frame 0`);
+
+    // Case 2: connected clip blocked in lane 1 at its old spot, trimmed 1 source frame later (+3 whole frames).
+    const sPos = exact(
+      mk([pclip(1, 120, [blocker, c24(10, 20, 15, 1)])]),
+      mk([pclip(1, 120, [blocker, c24(11, 17, 18, 2)])]),
+    );
+    assert.ok(sPos.some((x) => x.action.op === 'trimStart'), `${projRate}/${medRate} pos trimStart`);
+
+    // Case 3: primary clip dragged out to a connected clip at frame 0 and trimmed 1 source frame earlier.
+    const sDrag = exact(
+      mk([pclip(1, 120), { kind: 'clip', m: 3, src: onGrid(10, Rm), dur: 20, uid: 'd1', conn: [], marks: [] }]),
+      mk([pclip(1, 120, [c24(9, 23, 0, 1, 'd1')])]),
+    );
+    assert.ok(sDrag.some((x) => x.action.op === 'dragOut'), `${projRate}/${medRate} dragOut`);
+    const trimStep = sDrag.find((x) => x.action.op === 'trimEdge');
+    assert.equal(trimStep.action.frames, -3);
+    assert.match(trimStep.check, /starts at 00:00:00:00 /);
+
+    // Case 4: seed 555 mixed-rate sweep at 60 on 24 and 59.94 on 23.976 (non-drop).
+    const missed = [];
+    for (const seed of [555, 556, 557, 558, 559, 560]) {
+      const r = rng(seed);
+      const old = makeOld(r, { mixed: true });
+      old.R = Rp;
+      old.drop = false;
+      for (const id of Object.keys(old.media)) {
+        old.media[id].rate = Rm;
+        old.media[id].drop = false;
+        old.media[id].start = new Q(0n);
+      }
+      const { s: nu, done } = edit(old, r, r.int(1, 4));
+      const { how, left } = check(old, nu);
+      if (left.length && !how.unsupported.length) missed.push(`${projRate}/${medRate} seed ${seed} (${done.join(', ')}): ${left.join('; ')}`);
+    }
+    assert.deepEqual(missed, []);
+  }
+});
+
+test('two-guide comparison checks the working copy before picking the shorter guide', () => {
+  const g25 = grid('25');
+  const retime = [el('timeMap', {}, el('timept', { time: g25.f(0), value: g25.f(0) }), el('timept', { time: g25.f(10), value: g25.f(10) }), el('timept', { time: g25.f(30), value: g25.f(25) }), el('timept', { time: g25.f(50), value: g25.f(50) }))];
+  const kids = (count) => Array.from({ length: count }, (_, i) => clipOf(g25, 2, { at: 15 + (i % 4) * 4, from: i * 10, frames: 4, lane: i + 1 }));
+  // Two clips of media 3 with identical source range (10..50) swap places; one is disabled and retimed,
+  // the other is enabled and trimmed. Pairing by neighbours (byLook: false) is shorter (10 steps + 1
+  // unsupported = 11) than pairing by look (16 steps, 0 unsupported), yet byLook: false cannot trim
+  // the retimed clip and leaves the working copy unlike the new version. finalCutHow must keep the
+  // guide whose working copy matches the new version.
+  const oldXml = doc(g25, [
+    clipOf(g25, 1, { at: 0, frames: 50 }),
+    clipOf(g25, 3, { at: 50, from: 10, frames: 40, enabled: '0', children: retime }),
+    clipOf(g25, 2, { at: 90, frames: 50 }),
+    clipOf(g25, 3, { at: 140, from: 10, frames: 40, children: kids(12) }),
+    clipOf(g25, 4, { at: 180, frames: 50 }),
+  ]);
+  const newXml = doc(g25, [
+    clipOf(g25, 1, { at: 0, frames: 50 }),
+    clipOf(g25, 3, { at: 50, from: 11, frames: 39 }),
+    clipOf(g25, 2, { at: 89, frames: 50 }),
+    clipOf(g25, 3, { at: 139, from: 10, frames: 40, enabled: '0', children: [...retime, ...kids(12)] }),
+    clipOf(g25, 4, { at: 179, frames: 50 }),
+  ]);
+  const how = finalCutHow(oldXml, newXml, { concepts: new Set() });
+  assert.deepEqual(how.unsupported, [], 'working-copy-clean guide beats shorter guide with working-copy differences');
+  assert.equal(how.subgoals.reduce((sum, sg) => sum + sg.steps.length, 0), 16);
+
+  // Reverse: byLook: true leaves working-copy differences (cannot trim the retimed clip), while
+  // byLook: false reaches the new version cleanly even with more steps.
+  const oldRev = doc(g25, [
+    clipOf(g25, 1, { at: 0, frames: 50 }),
+    clipOf(g25, 3, { at: 50, from: 10, frames: 40, enabled: '0' }),
+    clipOf(g25, 2, { at: 90, frames: 50 }),
+    clipOf(g25, 3, { at: 140, from: 10, frames: 40, children: [...retime, ...kids(4)] }),
+    clipOf(g25, 4, { at: 180, frames: 50 }),
+  ]);
+  const newRev = doc(g25, [
+    clipOf(g25, 1, { at: 0, frames: 50 }),
+    clipOf(g25, 3, { at: 50, from: 11, frames: 39 }),
+    clipOf(g25, 2, { at: 89, frames: 50 }),
+    clipOf(g25, 3, { at: 139, from: 10, frames: 40, enabled: '0', children: [...retime, ...kids(4)] }),
+    clipOf(g25, 4, { at: 179, frames: 50 }),
+  ]);
+  const howRev = finalCutHow(oldRev, newRev, { concepts: new Set() });
+  assert.deepEqual(howRev.unsupported, [], 'working-copy-clean byLook:false guide beats broken byLook:true guide');
+});
