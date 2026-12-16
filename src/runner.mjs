@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { workFor, giveWork } from './scene-work.mjs';
 import { DAEMON, OWNER, requestMeta } from './store.mjs';
 import { parseSubject, settingsClash, readTime, round6 } from './records.mjs';
@@ -378,7 +378,11 @@ export function fireworksKeyOf({ keyDir = null, env = process.env } = {}) {
 }
 
 // JSON with sorted keys, to compare a tool call's input with the arguments the door kept.
-const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+const canon = (v) => {
+  try {
+    return JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+  } catch { return null; }
+};
 
 export function createRunner({
   store, door, api, dataDir, log = () => {}, command = ['claude'], maxRuns = 1, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
@@ -431,7 +435,33 @@ export function createRunner({
   const limitOf = (phase) => (phase === 'make' ? limitsS.agent : limitsS[phase]);
   const getAsset = (project) => (id) => (store.inProject(project, id) ? store.getAsset(id) : null);
   const unkey = (t) => (key ? t.split(key).join(SECRET) : t);
-  const unkeyAll = (v) => (typeof v === 'string' ? unkey(v) : Array.isArray(v) ? v.map(unkeyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [unkey(k), unkeyAll(x)])) : v);
+  // Every string in a parsed event, so a key escaped in its JSON is caught too (iterative, stack-safe).
+  const unkeyAll = (root) => {
+    if (!key) return root;
+    if (typeof root === 'string') return unkey(root);
+    if (!root || typeof root !== 'object') return root;
+    const out = Array.isArray(root) ? new Array(root.length) : {};
+    const stack = [{ src: root, dst: out }];
+    while (stack.length) {
+      const { src, dst } = stack.pop();
+      if (Array.isArray(src)) {
+        for (let i = 0; i < src.length; i++) {
+          const x = src[i];
+          if (typeof x === 'string') dst[i] = unkey(x);
+          else if (x && typeof x === 'object') { const sub = Array.isArray(x) ? new Array(x.length) : {}; dst[i] = sub; stack.push({ src: x, dst: sub }); }
+          else dst[i] = x;
+        }
+      } else {
+        for (const [k, x] of Object.entries(src)) {
+          const nk = unkey(k);
+          if (typeof x === 'string') dst[nk] = unkey(x);
+          else if (x && typeof x === 'object') { const sub = Array.isArray(x) ? new Array(x.length) : {}; dst[nk] = sub; stack.push({ src: x, dst: sub }); }
+          else dst[nk] = x;
+        }
+      }
+    }
+    return out;
+  };
   // A run as note() needs it, from its start row, when no phase is going.
   const runOf = (start) => { const a = argsOf(start); return { id: start.lane, project: start.project, seq: 0, team: a.team ?? null, name: a.agent?.name ?? null }; };
 
@@ -578,7 +608,7 @@ export function createRunner({
     if (own) {
       const rows = q.doorRows.all(run.id, own, run.since).filter((r) => !run.matched.has(r.id));
       const want = canon(input);
-      row = rows.find((r) => canon(json(r.args)) === want) ?? rows[0] ?? null;
+      row = (want !== null ? rows.find((r) => canon(json(r.args)) === want) : null) ?? rows[0] ?? null;
       if (row) run.matched.add(row.id);
     }
     const declined = !row && s.error;
@@ -641,22 +671,28 @@ export function createRunner({
 
   function onLine(run, text) {
     if (run.finished || run.ending) return;
+    if (jsonDepthOver(text, MAX_JSON_DEPTH)) { if (text.trim()) run.garbled++; return; }
     let ev;
     try { ev = unkeyAll(JSON.parse(text)); } catch { if (text.trim()) run.garbled++; return; }
-    if (ev?.type === 'assistant' && typeof ev.message?.model === 'string' && run.models.length < MODELS_MAX) run.models.push(ev.message.model.slice(0, 120));
-    for (const s of stepsOf(ev, { routed: run.provider?.route === 'fireworks' })) {
-      if (run.finished || run.ending) break;
-      if (s.kind === 'init') onInit(run, s);
-      else if (s.kind === 'text') {
-        const parent = s.parent_tool_use_id ?? null;
-        if (run.pending.length && run.pendingParent !== parent) flushIntent(run);
-        run.pendingParent = parent;
-        pushPending(run, s.text);
+    try {
+      if (ev?.type === 'assistant' && typeof ev.message?.model === 'string' && run.models.length < MODELS_MAX) run.models.push(ev.message.model.slice(0, 120));
+      for (const s of stepsOf(ev, { routed: run.provider?.route === 'fireworks' })) {
+        if (run.finished || run.ending) break;
+        if (s.kind === 'init') onInit(run, s);
+        else if (s.kind === 'text') {
+          const parent = s.parent_tool_use_id ?? null;
+          if (run.pending.length && run.pendingParent !== parent) flushIntent(run);
+          run.pendingParent = parent;
+          pushPending(run, s.text);
+        }
+        else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
+        else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
+        else if (s.kind === 'tool_result') onResult(run, s);
+        else if (s.kind === 'result') run.result = s;
       }
-      else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
-      else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
-      else if (s.kind === 'tool_result') onResult(run, s);
-      else if (s.kind === 'result') run.result = s;
+    } catch (e) {
+      run.garbled++;
+      log(`runner: line: ${e.message}`);
     }
   }
 

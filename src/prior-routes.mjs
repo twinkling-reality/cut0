@@ -23,13 +23,13 @@ const fail = (field, fix, status = 422) => { throw new Refusal({ field, fix }, s
 // A prior route change as its event: { ref, class, payload }. who: OWNER or an agent's env.
 // partLookup: optional (val) => { partIndex } for resolving newly-created parts in film / film_parts.
 // ending: optional Set of scene ids being ended in the same film / film_parts call.
-export function priorRouteChange(store, who, project, input, { partLookup = null, ending = null, actions = ROUTE_ACTIONS } = {}) {
+export function priorRouteChange(store, who, project, input, { partLookup = null, ending = null, actions = ROUTE_ACTIONS, strict = who !== OWNER } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     fail('prior_route', 'a prior route is an object: {"action": "add", "name", "why", "pieces": [{"name", "replaced_by"?}]}.');
   }
-  if (who !== OWNER) {
+  if (strict) {
     const bad = unknownFields(input, ['action', 'route', 'name', 'sequence', 'duration_s', 'dropped_at', 'why', 'pieces', 'class'], { what: 'a prior route' });
     if (bad.length) throw new Refusal(bad);
   }
@@ -102,7 +102,7 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
     return list.map((x, i) => {
       const pf = `${field}[${i}]`;
       if (!x || typeof x !== 'object' || Array.isArray(x)) fail(pf, `${pf} is an object {"name", "sequence"?, "duration_s"?, "replaced_by"?, "why"?}.`);
-      if (who !== OWNER) {
+      if (strict) {
         const bad = unknownFields(x, ['name', 'sequence', 'duration_s', 'replaced_by', 'why'], { prefix: pf, what: 'a prior route piece' });
         if (bad.length) throw new Refusal(bad);
       }

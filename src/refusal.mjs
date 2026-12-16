@@ -53,3 +53,25 @@ export function unknownFields(obj, allowed, { prefix = '', what = '', skip = [] 
   }
   return out;
 }
+
+export const MAX_JSON_DEPTH = 64;
+// Linear stack-free scan for JSON container nesting depth before JSON.parse so deep inputs fail
+// cleanly instead of overflowing V8's parser or downstream recursive walkers.
+export function jsonDepthOver(text, max = MAX_JSON_DEPTH) {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === 0x5c) esc = true;
+      else if (c === 0x22) inStr = false;
+      continue;
+    }
+    if (c === 0x22) inStr = true;
+    else if (c === 0x7b || c === 0x5b) { if (++depth > max) return true; }
+    else if (c === 0x7d || c === 0x5d) { if (depth > 0) depth--; }
+  }
+  return false;
+}

@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { openStore, DAEMON } from './store.mjs';
-import { Refusal, checkProjectId } from './refusal.mjs';
+import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
 import { createExtractor } from './extract.mjs';
@@ -53,26 +53,7 @@ function writeSecret(file, text) {
 const MEDIA_TTL_S = 3600;
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const BODY_LIMIT = 1024 * 1024;
-export const MAX_JSON_DEPTH = 64;
-// Linear stack-free scan for JSON container nesting depth before JSON.parse so deep inputs fail
-export function jsonDepthOver(text, max = MAX_JSON_DEPTH) {
-  let depth = 0;
-  let inStr = false;
-  let esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === 0x5c) esc = true;
-      else if (c === 0x22) inStr = false;
-      continue;
-    }
-    if (c === 0x22) inStr = true;
-    else if (c === 0x7b || c === 0x5b) { if (++depth > max) return true; }
-    else if (c === 0x7d || c === 0x5d) { if (depth > 0) depth--; }
-  }
-  return false;
-}
+export { MAX_JSON_DEPTH, jsonDepthOver };
 // Tools whose call adds a record: answered 201 Created.
 const WRITES = new Set(['propose', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
 const SECURITY_HEADERS = {

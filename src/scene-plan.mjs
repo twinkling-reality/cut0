@@ -679,7 +679,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
         const raw = entry && typeof entry === 'object' && !Array.isArray(entry) && entry.action === undefined
           ? { action: 'add', ...entry }
           : entry;
-        priorRoutes.push(priorRouteChange(store, OWNER, project, raw, { partLookup, ending, actions: ['add'] }));
+        priorRoutes.push(priorRouteChange(store, OWNER, project, raw, { partLookup, ending, actions: ['add'], strict: !owner }));
       } catch (e) {
         if (e instanceof Refusal) {
           e.problems = e.problems.map((p) => ({ ...p, field: `prior_routes[${idx}].${p.field}` }));

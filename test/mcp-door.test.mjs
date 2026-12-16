@@ -301,9 +301,12 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
   // ingest
   await expectUnknown(d.leadToken, 'ingest', { project: 'demo', folder, bogus: 1 }, 'bogus');
 
+  // film_parts: top, parts[i], parts[i].versions[j], prior_routes[i], prior_routes[i].pieces[j]
   await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1' }], bogus: 1 }, 'bogus');
   await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1', bogus: 1 }] }, 'parts[0].bogus');
   await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1', versions: [{ state: 'not built', label: 'v1', bogus: 1 }] }] }, 'parts[0].versions[0].bogus');
+  await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1' }], prior_routes: [{ name: 'Old', why: 'w', pieces: [{ name: 'P1' }], bogus: 1 }] }, 'prior_routes[0].bogus');
+  await expectUnknown(tok, 'film_parts', { project: 'demo', parts: [{ current: null, name: 'Part 1' }], prior_routes: [{ name: 'Old', why: 'w', pieces: [{ name: 'P1', bogus: 1 }] }] }, 'prior_routes[0].pieces[0].bogus');
 
   // MCP schemas advertise additionalProperties: false for every write tool and nested checked object.
   const list = (await mcp(d.leadToken, 'tools/list')).json.result.tools;

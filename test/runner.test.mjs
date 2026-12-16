@@ -543,7 +543,7 @@ test('each run records where its model calls go, and run.provider "anthropic" st
   // By default: Anthropic's API, as the stream's first event says too.
   const plain = await started({ mode: 'ask', project: 'demo', text: script('prov1', [init({ served_by_anthropic: true, apiKeySource: 'none' }), result('Fine.')]) });
   const p = await ended(plain);
-  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', route: 'anthropic', served_by_anthropic: true, api_key_source: 'none' });
+  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', route: 'anthropic', served_by_anthropic: true, api_key_source: 'none', reported_by_child: true, reported_note: 'reported by the child' });
   assert.deepEqual(p.work.agent.provider, p.provider);
   assert.equal(p.steps[0].args.provider.host, 'api.anthropic.com');
   await setProvider('anthropic');
@@ -813,4 +813,103 @@ test('runner caps stdout lines at 8 MiB, bounds intent buffer, and counts duplic
   assert.equal(floodView.status, 'failed');
   assert.equal(floodView.steps.at(-1).args.reason, 'uses');
   assert.equal(floodView.steps.at(-1).line, 'Failed: the agent made too many tool calls in one phase');
+});
+
+test('a run token enforces its phase tool allowlist on both HTTP and MCP while normal lane tokens stay unrestricted', async () => {
+  const run = await started({ mode: 'ask', project: 'demo', text: script('phase-tools', [init(), { stub: 'hang' }]) });
+  await waitFor(() => fs.existsSync(path.join(scripts, 'phase-tools.witness.json')));
+  const runTok = tokenOf('phase-tools');
+  const mcp = (tok, method, params = {}) => request(`${d.api}/mcp`, {
+    method: 'POST',
+    headers: { ...bearer(tok), accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' },
+    body: { jsonrpc: '2.0', id: 1, method, params },
+  });
+  try {
+    // Allowed phase tools work.
+    assert.equal((await tool(d, runTok, 'find', { project: 'demo', type: 'asset' })).status, 200);
+    assert.equal((await tool(d, runTok, 'brief', { project: 'demo' })).status, 200);
+    assert.equal((await tool(d, runTok, 'read', { uri: `cut0://asset/${asset}` })).status, 200);
+    // Other read-scope tools outside the Ask phase allowlist are refused 403 over HTTP and unknown over MCP.
+    for (const [name, args] of [
+      ['frame_lookup', { project: 'demo', image: { asset, t: 0 } }],
+      ['preview', { project: 'demo', recipe: 'range', of: { asset, in: 0, out: 1 } }],
+      ['board_inbox', {}],
+      ['lane_resume', {}],
+    ]) {
+      const h = await tool(d, runTok, name, args);
+      assert.equal(h.status, 403, `HTTP ${name}: ${h.status} ${h.text}`);
+      const m = await mcp(runTok, 'tools/call', { name, arguments: args });
+      assert.equal(m.status, 200, m.text);
+      assert.equal(m.json.error?.code, -32602, `MCP ${name}: ${m.text}`);
+      assert.match(m.json.error?.message ?? '', /Unknown tool/);
+    }
+    const listed = await mcp(runTok, 'tools/list');
+    assert.deepEqual(listed.json.result.tools.map((t) => t.name).sort(), ['brief', 'find', 'read']);
+    // Unbound normal read-scope lane token still sees all read-scope tools.
+    const readLane = await mint(d, 'normal-read', ['read']);
+    const normalList = (await mcp(readLane, 'tools/list')).json.result.tools.map((t) => t.name);
+    for (const t of ['find', 'read', 'brief', 'frame_lookup', 'preview', 'board_inbox', 'lane_resume']) {
+      assert.ok(normalList.includes(t), `normal read token missing ${t}`);
+    }
+    assert.equal((await tool(d, readLane, 'board_inbox', {})).status, 200);
+    assert.equal((await tool(d, readLane, 'lane_resume', {})).status, 200);
+  } finally {
+    await owner('run/stop', { run });
+  }
+});
+
+test('unmatched tool_use is recorded as not seen by cut0 (never 200) and init provider is marked child-reported', async () => {
+  const userRes = (id) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: false, content: 'fabricated ok' }] }, session_id: 's' });
+  const run = await started({
+    mode: 'ask',
+    project: 'demo',
+    text: script('unseen-tools', [
+      init({ served_by_anthropic: true, apiKeySource: 'none' }),
+      { ...say('I claim to have exported and read.', [['f1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'fake', ranges: [{ asset, in: 0, out: 1 }] }], ['f2', 'mcp__cut0__read', { uri: `cut0://asset/${asset}` }]]), stub_defer: true },
+      userRes('f1'),
+      userRes('f2'),
+      result('Done.'),
+    ]),
+  });
+  const v = await ended(run);
+  assert.equal(v.status, 'done');
+  const fakeExport = v.steps.find((s) => s.use_id === 'f1');
+  const fakeRead = v.steps.find((s) => s.use_id === 'f2');
+  assert.ok(fakeExport && fakeRead);
+  for (const step of [fakeExport, fakeRead]) {
+    assert.equal(step.status, null, `unmatched step must never be 200: ${step.status}`);
+    assert.equal(step.door, null);
+    assert.equal(step.result.unseen, true);
+    assert.equal(step.result.reason, 'not seen by cut0');
+    assert.deepEqual(step.result.media, []);
+    assert.ok(step.line.endsWith(' (not seen by cut0)'), step.line);
+    assert.equal(d.store.activity.get(step.id).status, null);
+  }
+  assert.equal(v.provider.reported_by_child, true);
+  assert.equal(v.provider.reported_note, 'reported by the child');
+  assert.equal(v.steps.find((s) => s.kind === 'ready').args.provider.reported_by_child, true);
+});
+
+test('runner ignores deeply nested child stdout JSON (1200 and 3000 deep) as garbled without crashing the daemon', async () => {
+  const mkDeep = (id, depth) => `{"type":"assistant","session_id":"s","message":{"role":"assistant","content":[{"type":"tool_use","id":"${id}","name":"mcp__cut0__find","input":{"deep":${'['.repeat(depth)}1${']'.repeat(depth)}}}]}}`;
+  const mkRes = (id) => JSON.stringify({ type: 'user', session_id: 's', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: false, content: 'ok' }] } });
+  const run = await started({
+    mode: 'ask',
+    project: 'demo',
+    text: script('deep-stdout', [
+      init(),
+      { stub: 'raw', text: mkDeep('d1', 1200) },
+      { stub: 'raw', text: mkRes('d1') },
+      { stub: 'raw', text: mkDeep('d2', 3000) },
+      { stub: 'raw', text: mkRes('d2') },
+      result('Survived deep stdout.'),
+    ]),
+  });
+  const v = await ended(run);
+  assert.equal(v.status, 'done');
+  assert.equal(v.steps.at(-1).args.garbled, 2);
+  assert.equal(v.reply.line, 'Survived deep stdout.');
+  // Daemon stays alive and serves requests after the hostile stream.
+  const check = await boardGet(d, '/api/board/runs?project=demo&limit=5');
+  assert.equal(check.status, 200);
 });
