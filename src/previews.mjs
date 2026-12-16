@@ -27,7 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
-import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
+import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, inputOf } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import {
@@ -57,7 +57,9 @@ export const STILLS_WAITING = 48;
 export const STILLS_ASKED = 24;
 const STILLS_KEPT = 4000;
 export const STILL_WAITING_LINE = 'Other first frames are being made: ask again in a second.';
-export const NONE_WHY = { nothing: 'no picture', 'no file': 'not in cut0', held: 'held', 'not expanded': 'cannot be shown', 'past the end': 'cannot be shown' };
+export const NONE_WHY = { nothing: 'no picture', 'no file': 'not in cut0', held: 'held', 'past the end': 'cannot be shown' };
+const NOT_OPENED = new Set(['compound', 'reference']);
+const whyOf = (p) => (p.black === 'not expanded' ? (NOT_OPENED.has(p.kind) ? 'not opened' : 'not drawn') : NONE_WHY[p.black] ?? 'cannot be shown');
 // A call for stills answers within STILLS_ANSWER_MS: those not made by then are pending.
 export const STILLS_ANSWER_MS = 300;
 // The most ranges one side plays in order.
@@ -712,12 +714,16 @@ export function createPreviews({
     for (let a = seconds(side.in); a.cmp(end) < 0;) {
       const b = a.add(seconds(STILL_STEP_S)).cmp(end) < 0 ? a.add(seconds(STILL_STEP_S)) : end;
       let pics = [];
-      try { pics = quantize(cutWindow(version, a, b, { holdOf }), rate).pictures; } catch { why ??= 'cannot be shown'; }
+      try { pics = cutWindow(version, a, b, { holdOf }).pictures; } catch { why ??= 'cannot be shown'; }
       for (const p of pics) {
-        if (p.black) { if (p.black !== 'nothing') why ??= NONE_WHY[p.black] ?? 'cannot be shown'; continue; }
+        // As the preview plays it: a piece that rounds to no frame is not shown.
+        if (Number(nearestFrame(p.to, rate)) - Number(nearestFrame(p.from, rate)) <= 0) continue;
+        if (p.black) { if (p.black !== 'nothing') why ??= whyOf(p); continue; }
         if (holdOf(p.file) === true) { why ??= 'held'; continue; }
         if (!playable(p.file)) { why ??= 'not in cut0'; continue; }
-        return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], file: p.file, src: p.src, still: p.still, box })).slice(0, 32), file: p.file, src: p.src, still: p.still, box } };
+        const src = p.src.toString();
+        const still = !!p.still;
+        return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], file: p.file, src, still, box })).slice(0, 32), file: p.file, src, still, box } };
       }
       a = b;
     }
@@ -788,10 +794,10 @@ export function createPreviews({
     const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
     return `${p}?exp=${exp}&sig=${sigOf(p, exp)}`;
   };
-  async function stillFor(a, { by = Infinity, first = false } = {}) {
+  async function stillFor(a, { by = Infinity, first = false, spec: given = null } = {}) {
     let id = null;
     try {
-      const spec = specOf(a);
+      const spec = given ?? specOf(a);
       id = idOf(spec);
       let rec = load(id);
       if (!rec) {
@@ -805,7 +811,7 @@ export function createPreviews({
       const status = await (Number.isFinite(left) ? Promise.race([made, sleep(Math.max(0, left)).then(() => 'pending')]) : made);
       return { id, status, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
     } catch (e) {
-      if (e instanceof Refusal) return { id, status: 'none', why: 'cannot be shown' };
+      if (e instanceof Refusal) return { id, status: 'none', why: e.status === 404 || e.status === 410 ? 'not in cut0' : 'cannot be shown' };
       log(`still: ${String(e.message).slice(0, 200)}`);
       return { id, status: 'failed' };
     }
@@ -939,9 +945,19 @@ export function createPreviews({
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
       const list = body?.stills;
       if (!Array.isArray(list) || list.length > STILLS_ASKED) throw new Refusal({ field: 'stills', fix: `stills is a list of 0 to ${STILLS_ASKED} preview requests, as the story read gives them.` });
+      const extra = Object.keys(body).find((k) => k !== 'stills' && k !== 'focus');
+      if (extra !== undefined) throw new Refusal({ field: extra.slice(0, 40), fix: 'a stills call takes stills and focus only.' });
+      if (body.focus !== undefined && typeof body.focus !== 'boolean') throw new Refusal({ field: 'focus', fix: 'focus is true or false: true when the first still is the one in focus.' });
+      const specs = list.map((a, i) => {
+        try { return { spec: specOf(a) }; } catch (e) {
+          if (!(e instanceof Refusal)) throw e;
+          if (e.status === 404 || e.status === 410) return { gone: true };
+          throw new Refusal(e.problems.map((p) => ({ ...p, field: `stills[${i}].${p.field}` })), 422);
+        }
+      });
       const by = Date.now() + STILLS_ANSWER_MS;
       const focus = body.focus === true;
-      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => stillFor(a, { by, first: focus && i === 0 }))) });
+      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => (specs[i].gone ? { id: null, status: 'none', why: 'not in cut0' } : stillFor(a, { by, first: focus && i === 0, spec: specs[i].spec })))) });
     }
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);

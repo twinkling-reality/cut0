@@ -319,7 +319,7 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
     }
     let piece;
     if (!top) piece = { from: a, to: b, black: 'nothing' };
-    else if (top.opaque || top.missing || !top.file) piece = { from: a, to: b, black: top.opaque ? 'not expanded' : 'no file' };
+    else if (top.opaque || top.missing || !top.file) piece = { from: a, to: b, black: top.opaque ? 'not expanded' : 'no file', ...(top.opaque ? { kind: top.kind } : {}) };
     else if (heldAt(top, m)) { piece = { from: a, to: b, black: 'held' }; lines.add(`held media at ${where(top)} (black and silent)`); }
     else if (pastEnd(top, m)) { piece = { from: a, to: b, black: 'past the end' }; lines.add(`clip at ${where(top)} runs past the end of its file (black after it)`); }
     else piece = { from: a, to: b, file: top.file, src: top.still ? ZERO : top.src.add(a.sub(top.at)), still: top.still };
