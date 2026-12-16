@@ -141,7 +141,9 @@ export const TOTAL_BYTES = 4 * LANE_BYTES;
 export const REVOKED = 'cut0:revoked';
 export const FOLD_ROWS = 800;
 export const FOLD_MS = 15;
+const FOLD_START = FOLD_ROWS / 4;
 const FOLD_MIN = 50;
+const READ_UNIT_BYTES = 128;
 const PRUNED_COST = 4;
 const FOLDED_NAMES = 8;
 const LANE_FLOOR = 64 * 1024;
@@ -164,6 +166,7 @@ const ROW_BYTES = `length(CAST(args AS BLOB)) + coalesce(length(CAST(result AS B
 const bytesOf = (...texts) => texts.reduce((n, t) => n + (typeof t === 'string' ? Buffer.byteLength(t) : 0), ROW_FIXED);
 const READ_BYTES = `length(CAST(ranges AS BLOB)) + length(CAST(folded AS BLOB)) + ${ROW_FIXED}`;
 const readBytes = (ranges, folded) => Buffer.byteLength(ranges) + Buffer.byteLength(folded) + ROW_FIXED;
+const readWeight = (r) => Math.max(1, Math.ceil((Buffer.byteLength(r.ranges) + Buffer.byteLength(r.folded)) / READ_UNIT_BYTES));
 const RECORDS_MAX = 5000;
 const TOKEN = /^cut0_[A-Za-z0-9_-]{16,}$/;
 const RECORD_URI = /^cut0:\/\/[a-z_]+\/(?:[a-z0-9_-]+\/)?([a-z]\d+|a[0-9a-f]{16})$/;
@@ -412,14 +415,14 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   // call that folded, from which a call starts once more lanes wait to fold, as cheap calls between
   // say nothing of what folding costs.
   let work = 0;
-  let units = FOLD_ROWS / 4;
+  let units = FOLD_START;
   let foldUnits = units;
   let folded = false;
   const room = () => units - work;
   const wait = (lane) => {
     if (pending.has(lane)) return;
     pending.add(lane);
-    units = Math.min(units, foldUnits);
+    units = Math.min(units, foldUnits, FOLD_START);
   };
   // A row kept: count it, then prune while its lane is over its share, its tree over its head's,
   // or the log over its total, then fold some of what waits to fold. A prune or fold that fails is
@@ -559,15 +562,23 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       if (into.has(lane)) continue;
       const p = prunesAll.all(lane);
       const space = Math.max(0, left - 1 - p.length);
-      const r = keptSome.all(keyOf(lane), space);
+      const fetched = space > 0 ? keptSome.all(keyOf(lane), space) : [];
+      const r = [];
+      let used = 1 + p.length;
+      for (const row of fetched) {
+        const w = readWeight(row);
+        if (r.length > 0 && used + w > left) break;
+        r.push(row);
+        used += w;
+      }
       const heirs = new Set([...p, ...r].map((x) => x.heir));
       if ([...heirs].some((h) => taken.has(h))) continue;
       taken.add(lane);
       for (const h of heirs) into.add(h);
       prunes.push(...p);
       reads.push(...r);
-      if (r.length < space) done.push(lane);
-      left -= 1 + p.length + r.length;
+      if (r.length === fetched.length && fetched.length < space) done.push(lane);
+      left -= used;
     }
     work += start - left;
     if (start > left) folded = true;

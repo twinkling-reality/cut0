@@ -54,10 +54,11 @@ own; its subagents' lanes do not. Each lane is pruned oldest first, in this orde
 3. then its oldest rows, whole.
 
 So that no call waits long on what is over, each call does a part of it that takes about 15 ms,
-sized from how long the part of the call before took (at most 200 rows pruned or 800 prunes and
-kept reads folded, below, and at most twice the call before), and later calls do the rest. A call
-after more lanes wait to fold starts from at most the part of the last call that folded, however
-cheap the calls between.
+sized from how long the part of the call before took (at most 200 rows pruned or 800 weighted units
+of prunes and kept reads folded, with each kept read weighted by `ceil(bytes / 128)`, and at most
+twice the call before), and later calls do the rest. When the waiting set grows, the next fold
+starts from at most `min(lastFoldUnits, 200)` units, so a first fold of costly multi-range reads
+stays fast even after cheap folds.
 
 The runner's rows that hold a run's state (`run_start`, `run_ready`, `run_plan`, `run_go`,
 `run_answer`, `run_end` and `run_pick`, one or two of each a run) say among other things whether its

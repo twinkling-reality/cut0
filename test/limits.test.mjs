@@ -596,6 +596,44 @@ test('a call after more lanes wait to fold folds no more than the last call that
   db.close();
 });
 
+test('a first fold of costly multi-range reads starts capped at 200 weighted units even after fast cheap folds', () => {
+  const db = new DatabaseSync(path.join(tmpDir('limits-weight'), 'cut0.db'));
+  db.exec(CALLS);
+  const t0 = new Date(0).toISOString();
+  const keep = db.prepare('INSERT INTO call_reads (lane, asset, heir, whole, ranges, calls, first, last, folded, folded_count) VALUES (?, ?, ?, ?, ?, 1, \'t1\', \'t2\', ?, ?)');
+  const heavyRanges = JSON.stringify(Array.from({ length: 16 }, (_, j) => [100000 + j * 1000, 100500 + j * 1000]));
+  const heavyFolded = JSON.stringify(Array.from({ length: 8 }, (_, j) => `older-revoked-lane-${j}`));
+  db.exec('BEGIN');
+  for (let n = 0; n < 2000; n++) keep.run('cheap-1', assetOf(n + 1), REVOKED, 1, '[]', '[]', 0);
+  for (let n = 0; n < 1000; n++) keep.run('heavy-1', assetOf(n + 1), REVOKED, 0, heavyRanges, heavyFolded, 8);
+  db.exec('COMMIT');
+  let tokens = [
+    { lane: 'cheap-1', by: 'cut0.daemon', revoked: true, revokedAt: new Date(1).toISOString(), budget: {}, time: t0 },
+    { lane: 'heavy-1', by: 'cut0.daemon', revoked: false, budget: {}, time: t0 },
+  ];
+  let at = 1;
+  const left = (lane) => db.prepare('SELECT count(*) AS n FROM call_reads WHERE lane = ?').get(lane).n;
+  let fakeMs = 0;
+  const act = createActivity(db, { tokens: () => tokens, tokensAt: () => at }, { maxBytes: 16 * 1024, totalBytes: 256 * 1024, clock: () => (fakeMs += 0.001) });
+  let k = 0;
+  const call = () => {
+    const before = left('heavy-1');
+    act.record({ time: new Date(Date.UTC(2026, 0, 1, 0, 0, k++)).toISOString(), ctx: { lane: 'work', via: 'http' }, tool: 'find', args: { text: 'x' }, ms: 1 });
+    return before - left('heavy-1');
+  };
+  // Drain cheap-1 fast so foldUnits rises to FOLD_ROWS (800).
+  while (left('cheap-1') && k < 50) call();
+  assert.equal(left('cheap-1'), 0);
+  // Now revoke heavy-1: its first fold must start capped and weighted by read bytes, never ~800 costly reads at once.
+  tokens = tokens.map((t) => (t.lane === 'heavy-1' ? { ...t, revoked: true, revokedAt: new Date(2).toISOString() } : t));
+  at++;
+  const firstHeavy = call();
+  assert.ok(firstHeavy > 0 && firstHeavy <= 100, `first heavy fold moved ${firstHeavy} reads (expected <= 100 weighted units)`);
+  while (left('heavy-1') && k < 200) call();
+  assert.equal(left('heavy-1'), 0, 'all heavy reads folded cleanly');
+  db.close();
+});
+
 test('a kept read joins its closest ranges down to 16, however many it is given', () => {
   // 20,000 ranges of one asset, from 1,250 reads of 16 each, some overlapping.
   const reads = Array.from({ length: 1250 }, (_, i) => ({ asset: assetOf(1), whole: false, calls: 1, first: 't1', last: 't2',
