@@ -17,7 +17,7 @@ import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refus
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
-  mergeHolds, checkHold, checkRanges, round6, checkSceneRole, checkSceneLine,
+  mergeHolds, capHold, HOLD_RANGES, checkHold, checkRanges, round6, checkSceneRole, checkSceneLine,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
@@ -264,7 +264,7 @@ function applyHold(ix, p, ev) {
   }
   for (const key of holdKeys(p)) {
     const old = ix.all.get(key);
-    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, hold: mergeHolds(old ? old.hold : null, p.hold), event: ev.id, actor: ev.actor });
+    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, hold: mergeHolds(old ? old.hold : null, p.hold, { cap: false }), event: ev.id, actor: ev.actor });
   }
 }
 
@@ -554,7 +554,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         }
         for (const key of holdKeys(p)) {
           const old = vq.holdGet.get(key);
-          const merged = mergeHolds(old ? JSON.parse(old.hold) : null, p.hold);
+          const merged = mergeHolds(old ? JSON.parse(old.hold) : null, p.hold, { cap: false });
           vq.holdPut.run(key, p.asset ?? null, p.path ?? null, JSON.stringify(merged), ev.id, ev.actor);
         }
         break;
@@ -1022,7 +1022,8 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     hold(env, { asset = null, path = null, hold, project = null }) {
       return tx(() => {
         const at = path ? q.assetsAt.all(path).map((r) => r.asset) : [];
-        for (const a of new Set([asset, ...at])) checkRanges(store.holdOf(a, path), hold);
+        const targets = at.length ? new Set(asset ? [asset, ...at] : at) : new Set([asset]);
+        for (const a of targets) checkRanges(store.holdOf(a, path), hold);
         return append({ ...env, project, class: 'N', about: asset ? { asset } : undefined }, 'hold', { asset, path, hold });
       });
     },
@@ -1032,15 +1033,23 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     holdOf(asset, path) {
       const { all, paths, byAsset } = auth.holds;
       let h = null;
-      if (asset) for (const k of byAsset.get(asset) ?? []) h = mergeHolds(h, all.get(k).hold);
+      if (asset) for (const k of byAsset.get(asset) ?? []) h = mergeHolds(h, all.get(k).hold, { cap: false });
       if (paths.size) {
         const at = asset ? q.pathsOf.all(asset).map((r) => r.path) : [];
         for (const p of path ? [path, ...at] : at) {
           const v = paths.get(p);
-          if (v && !(asset && v.asset === asset)) h = mergeHolds(h, v.hold);
+          if (v && !(asset && v.asset === asset)) h = mergeHolds(h, v.hold, { cap: false });
         }
       }
-      return h;
+      if (!asset && path && Array.isArray(h) && h.length > HOLD_RANGES) {
+        const v = paths.get(path);
+        const owners = new Set([v?.asset, ...q.assetsAt.all(path).map((r) => r.asset)].filter(Boolean));
+        if (owners.size === 1) {
+          const [only] = owners;
+          for (const k of byAsset.get(only) ?? []) h = mergeHolds(h, all.get(k).hold, { cap: false });
+        }
+      }
+      return capHold(h);
     },
     heldOf(asset) {
       if (heldMemo.at !== head) { heldMemo.at = head; heldMemo.of.clear(); }

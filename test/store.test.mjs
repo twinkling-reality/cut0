@@ -196,6 +196,36 @@ test('a hold by path is counted with the hold of each file recorded there: an ag
   s.close();
 });
 
+test('hold cap applies to the merged asset + path view: ranges inside an owner range stay merged instead of forcing a whole-file hold', () => {
+  const dir = tmpDir('hold-cap-merged');
+  const dbPath = path.join(dir, 'cut0.db');
+  const s = openStore(dbPath);
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  s.recordAsset(probeActor, 'demo', { id: ID, path: '/media/folder/clip.mov', type: 'video', probe: probeOf });
+  s.ownerHold({ asset: ID, hold: [[8, 24]] });
+  const inside = (offset) => Array.from({ length: 40 }, (_, i) => [8.1 + offset + i * 0.35, 8.2 + offset + i * 0.35]);
+  s.hold(lane, { asset: ID, path: '/media/folder/clip.mov', hold: inside(0) });
+  s.hold(other, { asset: ID, path: '/media/folder/clip.mov', hold: inside(0.15) });
+  assert.deepEqual(s.heldOf(ID), [[8, 24]], 'asset hold stays [[8, 24]], not whole-file true');
+  assert.deepEqual(s.holdOf(ID, '/media/folder/clip.mov'), [[8, 24]], 'merged asset+path hold stays [[8, 24]]');
+  assert.notEqual(s.holdOf(null, '/media/folder/clip.mov'), true, 'path hold does not spuriously become whole-file true');
+  // 63 disjoint ranges outside [8, 24] fit (64 total); a 65th is refused cleanly without writing an event.
+  const outside = (n, from = 30) => Array.from({ length: n }, (_, i) => [from + i, from + i + 0.4]);
+  const beforeRefusal = s.db.prepare('SELECT count(*) AS n FROM events').get().n;
+  assert.throws(() => s.hold(other, { asset: ID, path: '/media/folder/clip.mov', hold: outside(64) }), (e) => e.status === 422 && /at most 64 ranges/.test(e.problems[0].fix));
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM events').get().n, beforeRefusal);
+  s.hold(lane, { path: '/media/folder/clip.mov', hold: outside(63) });
+  assert.equal(s.heldOf(ID).length, 64);
+  const beforeOneMore = s.db.prepare('SELECT count(*) AS n FROM events').get().n;
+  assert.throws(() => s.hold(other, { asset: ID, hold: [[200, 201]] }), (e) => e.status === 422 && /at most 64 ranges/.test(e.problems[0].fix));
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM events').get().n, beforeOneMore);
+  assert.deepEqual(s.rebuildViews().changed, []);
+  s.close();
+  const reopened = openStore(dbPath);
+  assert.equal(reopened.heldOf(ID).length, 64);
+  reopened.close();
+});
+
 test('holds are keyed by the file: a hold set through one post covers the same file everywhere', () => {
   const s = fresh('holds');
   s.hold(lane, { asset: ID, path: '/media/folder/clip.mov', hold: [[1, 2]] });

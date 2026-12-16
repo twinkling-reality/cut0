@@ -359,10 +359,14 @@ const joined = (a, b) => {
   return out;
 };
 // Two holds on the same file make one: the whole file if either is whole, else every range.
-export function mergeHolds(a, b) {
+// With cap: false, ranges merge without collapsing past HOLD_RANGES so callers can enforce the
+// cap once on the merged asset + path view instead of per key.
+export const capHold = (h) => (Array.isArray(h) && h.length > HOLD_RANGES ? true : h);
+export function mergeHolds(a, b, { cap = true } = {}) {
   if (a === true || b === true) return true;
   const out = joined(a, b);
-  return out.length > HOLD_RANGES ? true : out.length ? out : null;
+  if (!out.length) return null;
+  return cap && out.length > HOLD_RANGES ? true : out;
 }
 // A hold that, with the file's hold now, would give it more than HOLD_RANGES ranges is refused.
 export function checkRanges(now, hold, field = 'hold') {
