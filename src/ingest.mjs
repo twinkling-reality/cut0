@@ -16,7 +16,7 @@ import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store
 import { MUSIC_RATE, MUSIC_MAX_S, muteSpan } from './extract.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
-import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundInfoOf, decodableCodec, isNoDecoderError, NO_DECODER_RE, withReadCheck } from './media.mjs';
+import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundInfoOf, soundRateOf, decodableCodec, isNoDecoderError, NO_DECODER_RE, withReadCheck } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
@@ -500,12 +500,17 @@ export function createIngest({
       if (probed.index === null) return probed.undecodable ? markNoDecoder(asset) : NO_SOUND;
       stream = probed.index;
     }
-    const pad = padOf({ ...asset, path: file }, file);
+    let sourceRate = asset.sound?.rate > 0 ? asset.sound.rate : null;
+    if (!why && Array.isArray(hold) && !sourceRate) {
+      sourceRate = await soundRateOf(file, stream);
+      if (!sourceRate) return { status: 'skipped', note: 'held range on sound with unknown sample rate: not analysed' };
+    }
+    const pad = padOf({ ...asset, path: file, ...(sourceRate ? { sound: { ...(asset.sound ?? {}), rate: sourceRate } } : {}) }, file);
     let out;
     if (why) out = { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null };
     else {
       try {
-        out = await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: asset.sound?.rate, onProgress: progress(job) });
+        out = await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: sourceRate ?? undefined, onProgress: progress(job) });
       } catch (e) {
         if (isNoDecoderError(e)) return markNoDecoder(asset);
         throw e;

@@ -9,7 +9,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf } from './media.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -22,8 +22,11 @@ export const MUSIC_MAX_S = 1800; // and at most this much of it: a sound longer 
 const MUSIC_TIMEOUT_MS = 10 * 60 * 1000; // the music analysis of one song is stopped after this long
 const MUTE_FRAME = 128; // samples per frame of a decode with ranges muted (see wav)
 // Held sound spreads past a range through the resampler by at most RESAMPLE_PAD_S, or, from a
+// low-rate source, RESAMPLE_TAPS samples of it (its filter reaches further at a lower rate). A
+// source of unknown rate is padded for MIN_SOURCE_RATE (100 Hz: 200 ms), covering rates down to it.
 const RESAMPLE_PAD_S = 0.01;
 const RESAMPLE_TAPS = 20;
+export const MIN_SOURCE_RATE = 100;
 
 // The ranges to silence in the decode the music analysis reads, and the ranges then silent in it.
 // Held sound spreads past a range: through the resampler (RESAMPLE_PAD_S, RESAMPLE_TAPS at the
@@ -38,7 +41,7 @@ export function muteSpan(ranges, { pad = 0, rate = MUSIC_RATE, sourceRate } = {}
     else out.push([a, b]);
     return out;
   }, []);
-  const w = pad + Math.max(RESAMPLE_PAD_S, RESAMPLE_TAPS / (sourceRate > 0 ? sourceRate : 1000));
+  const w = pad + Math.max(RESAMPLE_PAD_S, RESAMPLE_TAPS / (sourceRate > 0 ? sourceRate : MIN_SOURCE_RATE));
   const mute = join((ranges ?? []).map(([a, b]) => [Math.max(0, down6(a - w)), up6(b + w)]));
   const d = MUTE_FRAME / rate;
   // The frames whose start is within [a - d, b], as whileIn writes the bounds; counted so as to say
@@ -337,7 +340,8 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     async music(file, { key, stream = 0, mute = [], pad = 0, sourceRate, onProgress } = {}) {
       const bin = await tool();
       await dropWav(`${key}-music`);
-      const span = muteSpan(mute, { pad, rate: MUSIC_RATE, sourceRate });
+      const rate = sourceRate > 0 ? sourceRate : mute.length ? await soundRateOf(file, stream) : undefined;
+      const span = muteSpan(mute, { pad, rate: MUSIC_RATE, sourceRate: rate });
       const decoded = await wav(file, `${key}-music`, { stream, rate: MUSIC_RATE, duration: MUSIC_MAX_S, mute: span.mute });
       try {
         const { done } = await runLines(bin, ['music', decoded], { onProgress, timeoutMs: MUSIC_TIMEOUT_MS });

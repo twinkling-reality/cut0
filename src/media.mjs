@@ -475,6 +475,14 @@ export async function soundStreamOf(file) {
   const k = list.findIndex((s) => decodableSound(s, decoders));
   return { index: k < 0 ? null : k, streams: list.length };
 }
+// The sample rate of one audio stream (for padding held ranges when a probe omitted it), or null.
+export async function soundRateOf(file, stream = 0) {
+  try {
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...inputOf(file), '-select_streams', `a:${stream}`, '-show_entries', 'stream=sample_rate', '-print_format', 'json'], { timeoutMs: 30000 });
+    const r = Number(JSON.parse(stdout).streams?.[0]?.sample_rate);
+    return Number.isFinite(r) && r > 0 ? r : null;
+  } catch { return null; }
+}
 // The sound stream of a media item: its index among the file's audio streams, and whether the
 // file has sound streams none of which ffmpeg can decode. A stale probe whose codec is not
 // decodable (such as "none") is checked against the file again.
@@ -684,7 +692,7 @@ function videoArgs(src, out, m, { hardware }) {
 // own proxy (AAC at the source's rate) counts as lossy; a sound of no known rate is padded as 8 kHz.
 const LOSSY_PAD_S = 0.25;
 const PAD_SAMPLES = 12000;
-const LOSSLESS = /^(pcm_|flac$|alac$)/;
+const LOSSLESS = /^(pcm_|flac$|alac$|wavpack$|tta$)/;
 export const padOf = (m, base) => (base === m.path && LOSSLESS.test(m.audio ?? '') ? 0 : Math.max(LOSSY_PAD_S, PAD_SAMPLES / (m.sound?.rate > 0 ? m.sound.rate : 8000)));
 
 const HELD_MUTE_FRAME = 64;

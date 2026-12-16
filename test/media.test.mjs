@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, probe } from './helpers.mjs';
-import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia, serveFile, decodableSound } from '../src/media.mjs';
+import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia, serveFile, decodableSound, padOf } from '../src/media.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createExtractor } from '../src/extract.mjs';
@@ -437,4 +437,16 @@ test('held sound muting leaves zero held tone across mono, stereo, 5.1, lossless
   }
   assert.ok(levelCh(x64, 2, 0, 0.05, 440) > 0.25, '440 Hz before range 0 survives');
   assert.ok(levelCh(x64, 2, 1, 19.6, 440) > 0.25, '440 Hz after range 63 survives');
+});
+
+test('padOf marks WavPack, TTA, and sample-by-sample PCM (including G.711 A-law/mu-law) as lossless, and lossy codecs/proxies as padded', () => {
+  for (const codec of ['pcm_s16le', 'pcm_alaw', 'pcm_mulaw', 'flac', 'alac', 'wavpack', 'tta']) {
+    const m = { path: `/x/file.${codec}`, audio: codec, sound: { rate: 48000 } };
+    assert.equal(padOf(m, m.path), 0, `${codec} source has zero lossy pad (source_lossy: false)`);
+    assert.ok(padOf(m, '/proxy/out.m4a') >= 0.25, `${codec} proxy copy is lossy AAC and gets padded`);
+  }
+  for (const codec of ['aac', 'mp3', 'opus', 'vorbis']) {
+    const m = { path: `/x/file.${codec}`, audio: codec, sound: { rate: 48000 } };
+    assert.ok(padOf(m, m.path) >= 0.25, `${codec} source gets lossy pad`);
+  }
 });

@@ -469,3 +469,21 @@ test('a compound meter: 6/8 is read in bars of two dotted quarters', { todo: 'a 
   assert.equal(score.meter, true);
   assert.ok(score.downbeats.f >= 0.95, `downbeat F ${score.downbeats.f}`);
 });
+
+test('unknown sample rate pads conservatively so a 500 Hz source never leaks past a held range', { timeout: 60000 }, async () => {
+  const held = [[1.5, 2.5]];
+  const decoded = [];
+  for (const inside of ['0', '0.6*sin(2*PI*115*t)']) {
+    const file = path.join(dir, `unknown-rate-500-${decoded.length}.wav`);
+    await ffmpegRun('-f', 'lavfi', '-i', `aevalsrc='if(between(t,1.5,2.5),${inside},0.3*sin(2*PI*55*t))':s=500:d=5`, '-c:a', 'pcm_s16le', file);
+    const { mute, muted } = muteSpan(held, { pad: 0, rate: 22050, sourceRate: undefined });
+    const out = samples(await ex.wav(file, `unknown-rate-500-${decoded.length}`, { rate: 22050, mute }));
+    for (let i = 0; i < out.length; i++) assert.ok(!nearAny(i / 22050, muted, 0) || out[i] === 0, `sample in muted range at ${i / 22050} s`);
+    decoded.push(out);
+    await ex.dropWav(`unknown-rate-500-${decoded.length - 1}`);
+  }
+  const [x, y] = decoded;
+  const differ = [];
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) differ.push(i / 22050);
+  assert.deepEqual(differ, [], `500 Hz source with unknown sampleRate leaked at ${differ.length} samples, first at ${differ[0]} s`);
+});
