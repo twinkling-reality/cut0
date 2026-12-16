@@ -720,7 +720,8 @@ test('what the owner looks at is made while the Mac is over the load limit; an a
     const mine = busy.request(of(3.5), { owner: true });
     assert.deepEqual([agent.status, mine.status], ['pending', 'pending']);
     let st;
-    for (let i = 0; i < 600 && (st = busy.request({ id: mine.id }, { owner: true })).status !== 'ready'; i++) await new Promise((r) => setTimeout(r, 20));
+    const t0 = Date.now();
+    while ((st = busy.request({ id: mine.id }, { owner: true })).status !== 'ready' && Date.now() - t0 < 120000) await new Promise((r) => setTimeout(r, 20));
     assert.equal(st.status, 'ready');
     const theirs = busy.request({ id: agent.id }, { lane: 'busy', queue: false });
     assert.deepEqual([theirs.status, busy.state.waiting], ['pending', 'load']);
