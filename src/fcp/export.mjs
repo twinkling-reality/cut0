@@ -10,6 +10,16 @@
 // read and written with no edit is the same file.
 //
 // Times are exact. Every item an edit touches, and what hangs on it, sits on the sequence's frames
+// and is whole frames long; a clip's start sits on its media's frames, on the project's frames, or
+// whole project frames from its base start (as a blade or start trim in a mixed-rate timeline
+// produces), and inside its media; rate-scaled clips (conform-rate with scaleEnabled, 1 by default)
+// are carried untouched like retimed clips. An edit that cannot keep to that, or that would cut
+// through what cut0 cannot carry correctly, is refused with what to do instead, and nothing is
+// written: cut0 never writes a change it did not make. What an edit takes with it (a transition on
+// an edit point that goes, a marker on a clip that goes) is said in the answer. Every file is
+// checked before it is answered (sound): each id once, each reference to an id that is there, each
+// time an FCPXML time, and the primary storyline on the project's frames; a file that fails is
+// refused, never written.
 //
 // Items are named i1, i2, ... in the order the reader walks them (each storyline in order, each
 // item before what it holds and what is connected to it), so a listing and an edit name the same
@@ -61,16 +71,24 @@ const KEPT_FIX = 'is kept as it is in this timeline: cut0 does not edit it. Edit
 // A time on a grid of frames: the frame it is within cut0's rounding of (a microsecond, as cut0's
 // own times in seconds are rounded to six places), else the frame at or before it.
 const TOLERANCE = new Q(1n, 1000000n);
+const close = (a, b) => { const d = a.sub(b); return (d.n < 0n ? ZERO.sub(d) : d).cmp(TOLERANCE) <= 0; };
 function near(q, grid) {
   const at = onGrid(nearestFrame(q, grid), grid);
-  const d = at.sub(q);
-  return (d.n < 0n ? ZERO.sub(d) : d).cmp(TOLERANCE) <= 0 ? at : q;
+  return close(at, q) ? at : q;
 }
 const snap = (q, grid) => onGrid(frameAtOrBefore(near(q, grid), grid), grid);
+const isScaled = (item) => (item?.rateConform ?? []).includes('scaled');
 
 const ownOf = (el) => (el.tag === 'audition' ? el.children.find((c) => PICKS.has(c.tag)) ?? el : el);
 const attr = (el, k) => (el.attrs.has(k) ? el.attrs.get(k) : null);
 const timeOf = (el, k, dflt = ZERO) => { const v = attr(el, k); return v === null ? dflt : readTv(v); };
+// Frame rate from a <format> element's frameDuration; null when missing or 0s.
+function formatRate(fmt) {
+  const v = fmt && attr(fmt, 'frameDuration');
+  if (v === null || v === undefined) return null;
+  const fd = readTv(v);
+  return fd.n > 0n ? new Q(1n).div(fd) : null;
+}
 const laneOf = (el) => Number(attr(el, 'lane') ?? 0);
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const time = (v, field) => {
@@ -187,7 +205,7 @@ function itemsOfT(t) {
       id: p.id, kind: p.kind, lane: p.lane, ...(p.parent ? { [p.rel === 'connected' ? 'on' : 'in']: p.parent } : {}),
       at: ratOf(p.start), duration: ratOf(p.duration), ...(own && p.kind !== 'storyline' ? { start: tv(timeOf(own, 'start')) } : {}),
       ...(p.sourceIn !== null ? { source: ratOf(p.sourceIn) } : {}), ...(p.assets?.length ? { asset: p.assets[0] } : {}),
-      ...(p.item.retimed ? { retimed: true } : {}),
+      ...(p.item.retimed ? { retimed: true } : {}), ...(isScaled(p.item) ? { rateScaled: true } : {}),
     };
   });
 }
@@ -268,9 +286,10 @@ function apply(t, e, i) {
   }
   if (x.kind === 'storyline') throw new Refusal({ field, fix: `${named(t, e.item)} is a storyline: its length is its clips'; edit them instead.` });
   if (x.map) throw new Refusal({ field, fix: `${named(t, e.item)} has a speed change: cut0 does not trim or blade a retimed clip, since its source runs through its time map. Do it in Final Cut Pro, or leave this clip as it is.` });
+  if (isScaled(x.item)) throw new Refusal({ field, fix: `${named(t, e.item)} has scaled rate conform (conform-rate with scaleEnabled): cut0 does not trim or blade a rate-scaled clip, since its playback speed is scaled to the project's rate. Do it in Final Cut Pro, or leave this clip as it is.` });
   if (op === 'blade') {
     if (x.line === null) throw new Refusal({ field, fix: `${named(t, e.item)} is connected: cut0 blades the clips of a storyline. Blade a connected clip in Final Cut Pro, or trim it.` });
-    if (t.from.get(e.item).el.tag === 'audition') throw new Refusal({ field, fix: `${named(t, e.item)} is an audition: cut0 does not blade one, since each of its takes would need cutting. Do it in Final Cut Pro.` });
+    if (t.from.get(e.item).el?.tag === 'audition') throw new Refusal({ field, fix: `${named(t, e.item)} is an audition: cut0 does not blade one, since each of its takes would need cutting. Do it in Final Cut Pro.` });
     const s0 = startOf(t, e.item);
     const k = time(e.at, `${field}.at`).sub(s0);
     if (k.n <= 0n || k.cmp(W.duration(e.item)) >= 0) throw new Refusal({ field: `${field}.at`, fix: `at is a time of ${e.item}'s own time (as its start is) inside it, after its first frame: between ${tv(s0)} and ${tv(s0.add(W.duration(e.item)))}.` });
@@ -278,6 +297,7 @@ function apply(t, e, i) {
     const as = newId(t, field, e.as, (n) => `${e.item}-${n + 1}`);
     W.blade(e.item, k, e.item, as);
     t.from.set(as, { ...t.from.get(e.item), piece: true });
+    if (t.fresh.has(e.item)) t.fresh.set(as, t.fresh.get(e.item));
     t.touched.add(e.item).add(as);
     t.made.push(as);
     return;
@@ -294,8 +314,11 @@ function apply(t, e, i) {
   }
   if (e.duration !== undefined) W.setDuration(e.item, time(e.duration, `${field}.duration`));
   if (e.audioStart !== undefined || e.audioDuration !== undefined) {
-    const own = t.from.get(e.item).own;
-    if (!SPLIT.has(own.tag)) throw new Refusal({ field, fix: `${named(t, e.item)} is a <${own.tag}>; FCPXML gives a split edit (audioStart, audioDuration) only to clips that hold picture and sound: asset-clip, clip, ref-clip, mc-clip and sync-clip.` });
+    const f = t.from.get(e.item);
+    if (f.fresh) {
+      const r = t.fresh.get(e.item).res;
+      if (!r.video || !r.sound) throw new Refusal({ field, fix: `${named(t, e.item)} has ${r.video ? 'no sound' : 'no picture'}, so its sound cannot start or end apart from its picture.` });
+    } else if (!SPLIT.has(f.own.tag)) throw new Refusal({ field, fix: `${named(t, e.item)} is a <${f.own.tag}>; FCPXML gives a split edit (audioStart, audioDuration) only to clips that hold picture and sound: asset-clip, clip, ref-clip, mc-clip and sync-clip.` });
     t.split.set(e.item, { start: e.audioStart === undefined ? undefined : time(e.audioStart, `${field}.audioStart`), duration: e.audioDuration === undefined ? undefined : time(e.audioDuration, `${field}.audioDuration`) });
   }
   t.touched.add(e.item);
@@ -314,8 +337,9 @@ function resourceFor(t, asset, field) {
     if (a !== asset || a === null || t.keptRefs.has(id)) continue;
     const r = t.byId.get(id);
     const f = t.byId.get(attr(r, 'format'));
-    const fd = f && attr(f, 'frameDuration') ? readTv(attr(f, 'frameDuration')) : null;
-    return { id, start: timeOf(r, 'start'), whole: attr(r, 'duration') === null ? null : timeOf(r, 'duration'), grid: fd && attr(r, 'hasVideo') === '1' ? new Q(1n).div(fd) : t.rate, video: attr(r, 'hasVideo') === '1', sound: attr(r, 'hasAudio') === '1', fmt: attr(r, 'format'), name: attr(r, 'name') ?? id };
+    const fr = formatRate(f);
+    const video = attr(r, 'hasVideo') === '1' || (attr(r, 'hasVideo') === null && attr(r, 'hasAudio') !== '1' && Boolean(fr));
+    return { id, start: timeOf(r, 'start'), whole: attr(r, 'duration') === null ? null : timeOf(r, 'duration'), grid: fr && video ? fr : t.rate, video, sound: attr(r, 'hasAudio') === '1', fmt: attr(r, 'format'), name: attr(r, 'name') ?? id };
   }
   const m = typeof asset === 'string' ? t.media?.(asset) : null;
   if (!m) throw new Refusal({ field: `${field}.asset`, fix: `${JSON.stringify(asset)} is not media of this timeline or of the project: give a cut0 asset id from find.` }, 404);
@@ -380,22 +404,35 @@ function check(t) {
   const problems = [];
   const pos = W.layout();
   const look = new Set();
-  for (const id of t.touched) if (W.has(id)) { look.add(id); for (const k of W.get(id).kids) look.add(k); if (W.get(id).kind === 'storyline') for (const k of W.line(id)) look.add(k); }
+  const add = (id) => {
+    if (!W.has(id) || look.has(id)) return;
+    look.add(id);
+    const x = W.get(id);
+    for (const k of x.kids) add(k);
+    if (x.kind === 'storyline') for (const k of W.line(id)) add(k);
+  };
+  for (const id of t.touched) add(id);
   for (const id of look) {
     const x = W.get(id);
     const f = t.from.get(id);
     const say = named(t, id);
     if (x.kind !== 'storyline') {
       if (x.dur.n <= 0n || !isOnGrid(x.dur, rate)) problems.push({ field: id, fix: `${say} would be ${ratOf(x.dur)} long: a length is a whole number of the project's frames (${rate} a second), at least one (${ratOf(t.frame)}).` });
-      else if (!isOnGrid(pos.get(id), rate)) problems.push({ field: id, fix: `${say} would start between two of the project's frames (at ${ratOf(pos.get(id))}): cut by whole frames of the project, and of the media of what it hangs on.` });
+      else if (!isOnGrid(pos.get(id), rate)) problems.push({ field: id, fix: `${say} would start between two of the project's frames (at ${ratOf(pos.get(id))}): cut by whole frames of the project (${ratOf(t.frame)} each).` });
+    } else if (x.parent && !isOnGrid(pos.get(id), rate)) {
+      problems.push({ field: id, fix: `${say} would start between two of the project's frames (at ${ratOf(pos.get(id))}): cut by whole frames of the project (${ratOf(t.frame)} each).` });
     }
+    // its own start, on its media's frames or the project's frames (or whole project frames from
+    // its base start, as a blade or start trim in a mixed-rate project produces), and inside its media
     const { a0, whole } = mediaAt(t, id);
     const start = startOf(t, id);
     if (!x.own0.eq(f.own0) || f.piece) {
-      const base = a0 ?? timeOf(f.own, 'start');
-      if (!isOnGrid(start.sub(base), f.rate)) problems.push({ field: id, fix: f.piece ? `the cut makes ${id} start at ${ratOf(start)} of its media, between two of its frames (${f.rate} a second, the project ${rate}): cut it where a frame of its media and one of the project's meet, or in Final Cut Pro.` : `${say} would start at ${ratOf(start)}, between two frames of its media (${f.rate} a second): give a start a whole number of its frames from ${ratOf(base)}.` });
+      const oldStart = f.fresh ? f.own0 : timeOf(f.own, 'start');
+      const base = a0 ?? oldStart;
+      const on = isOnGrid(start.sub(base), f.rate) || isOnGrid(start.sub(oldStart), rate) || isOnGrid(start.sub(base), rate);
+      if (!on) problems.push({ field: id, fix: `${say} would start at ${ratOf(start)}, between two frames of its media (${f.rate} a second)${f.rate.eq(rate) ? '' : ` and of the project (${rate} a second)`}: give a start a whole number of frames from ${ratOf(base)}${f.rate.eq(rate) ? '' : ` or from its start (${ratOf(oldStart)})`}.` });
     }
-    if (a0 !== null && !x.map && (start.cmp(a0) < 0 || (whole && start.add(x.dur).cmp(a0.add(whole)) > 0))) problems.push({ field: id, fix: `${say} would play ${ratOf(start)} to ${ratOf(start.add(x.dur))} of its media, which runs ${ratOf(a0)} to ${whole ? ratOf(a0.add(whole)) : 'its end'}: keep it inside the media.` });
+    if (a0 !== null && !x.map && !isScaled(x.item) && (start.cmp(a0) < 0 || (whole && start.add(x.dur).cmp(a0.add(whole)) > 0))) problems.push({ field: id, fix: `${say} would play ${ratOf(start)} to ${ratOf(start.add(x.dur))} of its media, which runs ${ratOf(a0)} to ${whole ? ratOf(a0.add(whole)) : 'its end'}: keep it inside the media.` });
     // a connected item hangs on a frame of what it is connected to
     if (x.parent && W.has(x.parent) && !(t.anchor0.get(id)?.eq?.(x.anchor))) {
       const off = x.anchor.sub(W.get(x.parent).own0);
@@ -424,7 +461,7 @@ function check(t) {
     if (!lead) continue;
     const after = lead.add(tr.dur); const before = ZERO.sub(lead);
     for (const [side, want, end] of [[tr.l, after, true], [tr.r, before, false]]) {
-      if (side === null || !look.has(side) || want.n <= 0n || W.get(side).kind !== 'clip' || W.get(side).map) continue;
+      if (side === null || !look.has(side) || want.n <= 0n || W.get(side).kind !== 'clip' || W.get(side).map || isScaled(W.get(side).item)) continue;
       const { a0, whole } = mediaAt(t, side);
       if (a0 === null || (end && !whole)) continue;
       const have = (s, d) => (end ? a0.add(whole).sub(s.add(d)) : s.sub(a0));
@@ -677,6 +714,7 @@ function sort(t, id) {
   if (t.from.get(id)?.fresh) return 'clip';
   const tag = t.from.get(id)?.el?.tag;
   if (tag === 'asset-clip' && x.map) return 'retimed clip';
+  if ((tag === 'asset-clip' || tag === 'video' || tag === 'audio') && isScaled(x.item)) return 'rate-scaled clip';
   if (tag === 'asset-clip' || tag === 'video' || tag === 'audio') return t.assetIs.get(attr(t.from.get(id).el, 'ref')) ? 'clip' : 'clip of a file cut0 does not have';
   return TAGS[tag] ?? tag ?? x.kind;
 }
@@ -774,6 +812,7 @@ function gridProblems(root) {
     const fmt = res?.children.find((c) => c.tag === 'format' && attr(c, 'id') === attr(seq, 'format'));
     if (!fmt || attr(fmt, 'frameDuration') === null) continue;
     const fd = readTv(attr(fmt, 'frameDuration'));
+    if (fd.n <= 0n) { out.push('the sequence\'s format has frameDuration 0s'); continue; }
     const on = (q) => q.div(fd).isInteger();
     const t0 = timeOf(seq, 'tcStart');
     if (attr(seq, 'duration') !== null && !on(timeOf(seq, 'duration'))) out.push('the sequence\'s length is between two frames');
@@ -801,6 +840,7 @@ function listing(t) {
         id, kind: x.kind, lane: x.lane, ...(x.parent ? { on: x.parent } : x.line !== null && x.line !== PRIMARY ? { in: x.line } : {}),
         at: ratOf(pos.get(id)), duration: ratOf(W.duration(id)), ...(x.kind !== 'storyline' ? { start: tv(startOf(t, id)) } : {}),
         ...(x.src !== null && x.src !== undefined ? { source: ratOf(x.src) } : {}), ...(x.assets?.length ? { asset: x.assets[0] } : {}),
+        ...(x.item?.retimed ? { retimed: true } : {}), ...(isScaled(x.item) ? { rateScaled: true } : {}),
       });
     }
     for (const k of x.kids) visit(k);
@@ -867,12 +907,12 @@ function clipOf(t, id, { fresh = false } = {}) {
     const s = x.own0.sub(r.start);
     return { id, asset: x.assets[0], s, e: s.add(x.dur) };
   }
-  if (t.kept.has(id) || f.el !== f.own || f.el.tag !== 'asset-clip' || x.map || !x.assets?.length) return null;
+  if (t.kept.has(id) || f.el !== f.own || f.el.tag !== 'asset-clip' || x.map || isScaled(x.item) || !x.assets?.length) return null;
   const asset = t.assetIs.get(attr(f.el, 'ref'));
   if (!asset) return null;
   const r = t.byId.get(attr(f.el, 'ref'));
-  const fmt = t.byId.get(attr(r, 'format'));
-  const grid = attr(r, 'hasVideo') === '1' && fmt && attr(fmt, 'frameDuration') ? new Q(1n).div(readTv(attr(fmt, 'frameDuration'))) : t.rate;
+  const video = attr(r, 'hasVideo') === '1' || (attr(r, 'hasVideo') === null && attr(r, 'hasAudio') !== '1');
+  const grid = (video && (formatRate(t.byId.get(attr(r, 'format'))) ?? formatRate(t.byId.get(attr(f.el, 'format'))))) || t.rate;
   const a0 = timeOf(r, 'start');
   const s = startOf(t, id).sub(a0);
   return { id, asset, el: f.el, a0, grid, whole: attr(r, 'duration') === null ? null : timeOf(r, 'duration'), s, e: s.add(t.W.duration(id)) };
@@ -891,7 +931,8 @@ function gridIn(t, asset) {
     if (a !== asset || a === null) continue;
     const r = t.byId.get(id);
     const fmt = t.byId.get(attr(r, 'format'));
-    return attr(r, 'hasVideo') === '1' && fmt && attr(fmt, 'frameDuration') ? new Q(1n).div(readTv(attr(fmt, 'frameDuration'))) : t.rate;
+    const video = attr(r, 'hasVideo') === '1' || (attr(r, 'hasVideo') === null && attr(r, 'hasAudio') !== '1');
+    return (video && formatRate(fmt)) || t.rate;
   }
   return null;
 }
@@ -986,6 +1027,23 @@ function rising(xs) {
   return keep;
 }
 
+// A matched clip's new in-point (seconds from asset start): unchanged when within a microsecond of
+// the clip's own start; shifted by whole project frames when the clip has connected items (keeping
+// their timeline positions on the project's edit frames); else exact on the media grid, on the
+// project grid, or shifted by project frames, otherwise floored to the media's frame grid.
+function pickStart(s, c, rate) {
+  if (close(s, c.s)) return c.s;
+  const shift = near(s.sub(c.s), rate);
+  if (c.hasKids) {
+    const out = c.s.add(onGrid(frameAtOrBefore(shift, rate), rate));
+    return out.n >= 0n ? out : snap(s, c.grid);
+  }
+  if (isOnGrid(s, c.grid)) return s;
+  if (isOnGrid(shift, rate)) return c.s.add(shift);
+  if (isOnGrid(s, rate)) return s;
+  return snap(s, c.grid);
+}
+
 // The edits that make the timeline play a version, and the file they make; or a Refusal that says
 // why it cannot be done without loss, with the plain export offered.
 export function overVersion(text, ranges, opts = {}) {
@@ -994,17 +1052,46 @@ export function overVersion(text, ranges, opts = {}) {
     if (ranges.length > MOST_RANGES) throw new Refusal({ field: 'ranges', fix: `${ranges.length} ranges; one export carries at most ${MOST_RANGES}.` }, 413);
     const t = open(text, opts);
     const { rate } = t;
+    const base = clips(t);
+    const exactBase = new Map();
+    const byBase = new Map();
+    for (const c of base) {
+      const k = `${c.asset}\u0000${c.s}\u0000${c.e}`;
+      if (exactBase.has(k)) continue;
+      exactBase.set(k, c);
+      if (!byBase.has(c.asset)) byBase.set(c.asset, []);
+      byBase.get(c.asset).push({ c, s: c.s.toNumber(), e: c.e.toNumber() });
+    }
+    for (const list of byBase.values()) list.sort((x, y) => x.s - y.s || x.e - y.e);
+    const hitBase = (asset, a, b) => {
+      const ex = exactBase.get(`${asset}\u0000${a}\u0000${b}`);
+      if (ex) return ex;
+      const list = byBase.get(asset);
+      if (!list) return null;
+      const an = a.toNumber(); const bn = b.toNumber();
+      let lo = 0; let hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].s < an - 2e-6) lo = mid + 1; else hi = mid; }
+      for (let j = lo; j < list.length && list[j].s <= an + 2e-6; j++) {
+        if (Math.abs(list[j].e - bn) <= 2e-6 && close(a, list[j].c.s) && close(b, list[j].c.e)) return list[j].c;
+      }
+      return null;
+    };
+    const snapNear = (q, g) => {
+      const m = g ? near(q, g) : q;
+      return m !== q ? m : near(q, rate);
+    };
     const V = ranges.map((r, i) => {
       if (!r || typeof r !== 'object' || typeof r.asset !== 'string') throw new Refusal({ field: `ranges[${i}]`, fix: 'each range is {"asset", "in", "out"}, in seconds on the asset.' });
       const a = time(r.in, `ranges[${i}].in`);
       const b = time(r.out, `ranges[${i}].out`);
       if (a.n < 0n || b.cmp(a) <= 0) throw new Refusal({ field: `ranges[${i}]`, fix: 'in is a time from 0 on, and out later than in.' });
+      const hit = hitBase(r.asset, a, b);
+      if (hit) return { i, r, asset: r.asset, s: hit.s, e: hit.e };
       const g = gridOf(t, r.asset);
-      return { i, r, asset: r.asset, s: g ? near(a, g) : a, e: g ? near(b, g) : b };
+      return { i, r, asset: r.asset, s: snapNear(a, g), e: snapNear(b, g) };
     });
     const over = (c, v) => c.asset === v.asset && c.s.cmp(v.e) < 0 && v.s.cmp(c.e) < 0;
     const edits = [];
-    const base = clips(t);
     // a range some clip plays exactly is that clip's
     const exactly = new Set(base.map((c) => `${c.asset}\u0000${c.s}\u0000${c.e}`));
     const own = (v) => exactly.has(`${v.asset}\u0000${v.s}\u0000${v.e}`);
@@ -1016,26 +1103,29 @@ export function overVersion(text, ranges, opts = {}) {
     const byAsset = new Map();
     for (const v of V) { if (own(v)) continue; if (!byAsset.has(v.asset)) byAsset.set(v.asset, []); byAsset.get(v.asset).push(v); }
     for (const c of base) {
+      const origKids = t.W.get(c.id).kids.map((k) => t.W.get(k).anchor.sub(c.a0));
       const on = (byAsset.get(c.asset) ?? []).filter((v) => over(c, v));
       const cuts = [];
       let ok = on.length > 1 && !asked.has(`${c.asset}\u0000${c.s}\u0000${c.e}`);
       for (let k = 1; ok && k < on.length; k++) {
         ok = on[k - 1].e.cmp(on[k].s) <= 0;
-        const n = nearestFrame(on[k].s.sub(c.s), rate);
+        let n = frameAtOrBefore(near(on[k].s.sub(c.s), rate), rate);
+        if (n <= (cuts.at(-1) ?? 0n)) n = nearestFrame(on[k].s.sub(c.s), rate);
         ok &&= n > (cuts.at(-1) ?? 0n) && onGrid(n, rate).cmp(c.e.sub(c.s)) < 0;
         cuts.push(n);
       }
-      if (!ok) { pieces.push(c); continue; }
+      if (!ok) { pieces.push({ ...c, hasKids: origKids.length > 0 }); continue; }
       let id = c.id;
       let from = c.s;
       for (const [k, n] of cuts.entries()) {
         const as = `${c.id}-${k + 2}`;
         const at = onGrid(n, rate);
-        edits.push({ op: 'blade', item: id, at: tv(c.a0.add(c.s).add(at)), as });
-        pieces.push({ ...c, id, s: from, e: c.s.add(at) });
-        id = as; from = c.s.add(at);
+        const cut = c.s.add(at);
+        edits.push({ op: 'blade', item: id, at: tv(c.a0.add(cut)), as });
+        pieces.push({ ...c, id, s: from, e: cut, hasKids: origKids.some((a) => (k === 0 || a.cmp(from) >= 0) && a.cmp(cut) < 0) });
+        id = as; from = cut;
       }
-      pieces.push({ ...c, id, s: from, e: c.e });
+      pieces.push({ ...c, id, s: from, e: c.e, hasKids: origKids.some((a) => a.cmp(from) >= 0) });
     }
 
     // 2. each range with the clip that plays most of it, over all clips of its file
@@ -1052,7 +1142,7 @@ export function overVersion(text, ranges, opts = {}) {
     for (const v of V) {
       const c = match.get(v.i);
       if (!c) continue;
-      const from = snap(v.s, c.grid);
+      const from = pickStart(v.s, c, rate);
       let frames = nearestFrame(v.e.sub(v.s), rate);
       if (frames < 1n) frames = 1n;
       if (c.whole) { const room = frameAtOrBefore(c.whole.sub(from), rate); if (frames > room && frames - room <= 1n && room >= 1n) frames = room; }
@@ -1063,8 +1153,18 @@ export function overVersion(text, ranges, opts = {}) {
       // a split edit given that the clip has already is no edit
       const hasStart = attr(c.el, 'audioStart'); const hasLen = attr(c.el, 'audioDuration');
       // the sound's edges on the project's frames from the picture's, as an insert's
-      if (v.r.audioStart !== undefined) { const q = c.a0.add(from).sub(onGrid(nearestFrame(v.s.sub(time(v.r.audioStart, `ranges[${v.i}].audioStart`)), rate), rate)); if (hasStart === null || !readTv(hasStart).eq(q) || e.start || e.duration) e.audioStart = tv(q); }
-      if (v.r.audioDuration !== undefined) { const q = onGrid(nearestFrame(time(v.r.audioDuration, `ranges[${v.i}].audioDuration`), rate), rate); if (hasLen === null || !readTv(hasLen).eq(q) || e.start || e.duration || e.audioStart) e.audioDuration = tv(q); }
+      if (v.r.audioStart !== undefined) {
+        const aIn = time(v.r.audioStart, `ranges[${v.i}].audioStart`);
+        const same = !e.start && !e.duration && hasStart !== null && close(c.a0.add(aIn), readTv(hasStart));
+        const q = same ? readTv(hasStart) : c.a0.add(from).sub(onGrid(nearestFrame(v.s.sub(aIn), rate), rate));
+        if (hasStart === null || !readTv(hasStart).eq(q) || e.start || e.duration) e.audioStart = tv(q);
+      }
+      if (v.r.audioDuration !== undefined) {
+        const aLen = time(v.r.audioDuration, `ranges[${v.i}].audioDuration`);
+        const same = !e.start && !e.duration && hasLen !== null && close(aLen, readTv(hasLen));
+        const q = same ? readTv(hasLen) : onGrid(nearestFrame(aLen, rate), rate);
+        if (hasLen === null || !readTv(hasLen).eq(q) || e.start || e.duration || e.audioStart) e.audioDuration = tv(q);
+      }
       if (e.audioStart && !e.audioDuration && hasLen !== null) e.audioDuration = hasLen;
       if (e.audioDuration && !e.audioStart && hasStart !== null) e.audioStart = hasStart;
       if (Object.keys(e).length > 1) edits.push(e);

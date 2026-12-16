@@ -538,10 +538,12 @@ export function readFcpxml(text, { key = crypto.randomBytes(32), names = new Nam
         Object.defineProperty(it, '_retime', { value: { start, through: (t) => through(t).add(shift) }, enumerable: false });
       }
       // Rate conform: the frame sampling, and "scaled" when the clip's frames are scaled to the
+      // project's rate (scaleEnabled, 1 by default per the DTD, from another rate).
       const cr = find(el, 'conform-rate');
       const conform = [];
       if (cr && attrOf(cr, 'frameSampling') && attrOf(cr, 'frameSampling') !== 'floor') conform.push(attrOf(cr, 'frameSampling'));
-      if (cr && attrOf(cr, 'scaleEnabled') !== '0' && attrOf(cr, 'srcFrameRate') && attrOf(cr, 'srcFrameRate') !== conformName(rate)) conform.push('scaled');
+      const crRate = cr && attrOf(cr, 'srcFrameRate');
+      if (cr && attrOf(cr, 'scaleEnabled') !== '0' && (crRate ? crRate !== conformName(rate) : Boolean(own && !own.eq(rate)))) conform.push('scaled');
       if (conform.length) it.rateConform = conform;
       if (src.contents) unread[`${src.kind} clip contents`] = [src.contents];
     }

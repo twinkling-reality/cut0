@@ -426,3 +426,28 @@ test('a held stretch of a 25p clip with timecode in a 23.976 sequence is a gap w
   assert.equal(info.warnings.filter((w) => /held media/.test(w)).length, 3);
   assert.equal(info.clips.length, 3);
 });
+
+test('reading: conform-rate scaleEnabled defaults to 1 per the DTD, and omitted srcFrameRate uses the clip format rate', async () => {
+  const { readFcpxml } = await import('../src/fcpxml.mjs');
+  const { grid, doc, clipOf, el } = await import('./fcpxml-fixtures.mjs');
+  const g = grid('25');
+  const build = (ref, fmt, cr) => doc(g, [clipOf(g, ref, { at: 0, frames: 25, children: cr ? [cr] : [] })], {
+    formats: [['f24', '1/24s']],
+    assets: { m1: { format: fmt }, m2: { format: 'f1' } },
+  });
+  const cases = [
+    ['no conform-rate on 24 in 25', build(1, 'f24', null), undefined],
+    ['scaleEnabled 0 on 24 in 25', build(1, 'f24', el('conform-rate', { scaleEnabled: '0', srcFrameRate: '24' })), undefined],
+    ['scaleEnabled 0 with frame-blending on 24 in 25', build(1, 'f24', el('conform-rate', { scaleEnabled: '0', srcFrameRate: '24', frameSampling: 'frame-blending' })), ['frame-blending']],
+    ['scaleEnabled 1 with srcFrameRate on 24 in 25', build(1, 'f24', el('conform-rate', { scaleEnabled: '1', srcFrameRate: '24' })), ['scaled']],
+    ['omitted scaleEnabled with srcFrameRate on 24 in 25 (DTD default 1)', build(1, 'f24', el('conform-rate', { srcFrameRate: '24' })), ['scaled']],
+    ['scaleEnabled 1 with omitted srcFrameRate on 24 in 25', build(1, 'f24', el('conform-rate', { scaleEnabled: '1' })), ['scaled']],
+    ['empty conform-rate on 24 in 25 (DTD default scaleEnabled 1)', build(1, 'f24', el('conform-rate')), ['scaled']],
+    ['scaleEnabled 1 with same rate on 25 in 25', build(2, 'f1', el('conform-rate', { scaleEnabled: '1', srcFrameRate: '25' })), undefined],
+    ['empty conform-rate on 25 in 25', build(2, 'f1', el('conform-rate')), undefined],
+  ];
+  for (const [label, text, want] of cases) {
+    validate(text);
+    assert.deepEqual(readFcpxml(text).timeline[0].rateConform, want, label);
+  }
+});

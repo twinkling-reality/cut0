@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, tool, mint } from './helpers.mjs';
 import { inspect } from '../src/media.mjs';
@@ -41,7 +42,7 @@ const stamp = (text, { uid = null, saved = null }) => text.replace(/<project ([^
 before(async () => {
   dir = tmpDir('fcp-base');
   const footage = path.join(dir, 'footage');
-  const media = await makeMedia(footage, ['clip25.mov', 'clip30.mp4']);
+  const media = await makeMedia(footage, ['clip25.mov', 'clip30.mp4', 'clip2398.mov']);
   d = await startTestDaemon('fcp-base', { dataDir: path.join(dir, 'data'), footage: [footage], fcpBases: false });
   lane = await mint(d, 'lane-cut');
   d.store.createProject(DAEMON, { id: P, title: 'Base' });
@@ -413,4 +414,202 @@ test('over a base, the owner\'s standing noes hold on the timeline as written, a
   assert.equal(two.status, 201, two.text);
   const three = await tool(d, run, 'export_fcpxml', { project: W, name: 'three', base: dropped.json.id, ranges: [{ ...v[0], out: '1' }, { ...v[1], out: '3/2' }] });
   assert.deepEqual([three.status, three.json.problems?.[0]?.code], [409, 'versions-made'], three.text);
+});
+
+test('mixed-rate bases round-trip, trim, blade and respect scaleEnabled cleanly through the door in both rate directions', async () => {
+  const DTD = process.env.CUT0_FCPXML_DTD;
+  const checkDtd = (file) => { if (DTD && fs.existsSync(DTD)) execFileSync('xmllint', ['--nonet', '--noout', '--dtdvalid', DTD, file], { stdio: 'pipe' }); };
+  const M = 'mixed-base';
+  d.store.createProject(DAEMON, { id: M, title: 'Mixed' });
+  for (const k of ['clip25.mov', 'clip30.mp4']) d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), M, { id: ids[k], path: d.store.assetPaths(ids[k], P)[0].path, type: d.store.getAsset(ids[k]).type, probe: d.store.getAsset(ids[k]).probe });
+  // Direction 1: 30 fps clip starting on a 25 fps project frame (1/25s) in a 25 fps base, with connected title and marker
+  const seed25 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'seed25', ranges: [{ asset: ids['clip25.mov'], in: 0, out: 1 }, { asset: ids['clip30.mp4'], in: 0, out: 2 }], rate: '25' });
+  assert.equal(seed25.status, 201, seed25.text);
+  const raw25 = stamp(fs.readFileSync(d.store.getExport(seed25.json.id).file, 'utf8')
+    .replace(/<resources>/, '<resources>\n    <effect id="e90" name="Basic Title" uid=".../Titles.localized/Basic Title.localized/Basic Title.moti"/>')
+    .replace(
+      /(<asset-clip [^>]*?name="clip30"[^>]*?)start="0s"([^>]*?>[\s\S]*?<conform-rate[^>]*\/>)/,
+      '$1start="1/25s"$2\n          <title ref="e90" lane="1" offset="11/25s" name="lower third" start="3600s" duration="1s"><text><text-style ref="ts1">A made-up title</text-style></text><text-style-def id="ts1"><text-style font="Helvetica" fontSize="60"/></text-style-def></title>\n          <marker start="26/25s" duration="1/25s" value="a made-up mark"/>',
+    ), { uid: 'MIXED-30-IN-25' });
+  const drop25 = await drop(raw25, M);
+  assert.equal(drop25.status, 201, drop25.text);
+  const list25 = (await tool(d, lane, 'export_fcpxml', { project: M, base: drop25.json.id })).json;
+  const v25 = list25.version.map(({ item, ...x }) => x);
+  const same25 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'same25', base: drop25.json.id, ranges: v25 });
+  assert.equal(same25.status, 201, same25.text);
+  assert.deepEqual(same25.json.edits, []);
+  const same25File = d.store.getExport(same25.json.id).file;
+  assert.equal(fs.readFileSync(same25File, 'utf8'), raw25);
+  checkDtd(same25File);
+  const same25Uri = await tool(d, lane, 'export_fcpxml', { project: M, name: 'same25-uri', base: drop25.json.id, ranges: v25.map((x) => `cut0://range/${x.asset}/${x.in}-${x.out}`) });
+  assert.equal(same25Uri.status, 201, same25Uri.text);
+  assert.deepEqual(same25Uri.json.edits, []);
+  assert.equal(fs.readFileSync(d.store.getExport(same25Uri.json.id).file, 'utf8'), raw25);
+  const trim25 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'trim25', base: drop25.json.id, ranges: [v25[0], { ...v25[1], in: '4/25s' }] });
+  assert.equal(trim25.status, 201, trim25.text);
+  const trim25File = d.store.getExport(trim25.json.id).file;
+  assert.ok(fs.readFileSync(trim25File, 'utf8').includes('A made-up title'));
+  checkDtd(trim25File);
+  const c30 = list25.items.find((x) => x.asset === ids['clip30.mp4']);
+  const blade25 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'blade25', base: drop25.json.id, base_version: list25.base_version, edits: [{ op: 'blade', item: c30.id, at: '18/25s' }] });
+  assert.equal(blade25.status, 201, blade25.text);
+  const blade25File = d.store.getExport(blade25.json.id).file;
+  assert.equal((fs.readFileSync(blade25File, 'utf8').match(/<asset-clip [^>]*name="clip30"/g) ?? []).length, 2);
+  checkDtd(blade25File);
+
+  // Direction 2: 25 fps clip starting on a 30 fps project frame (1/30s from tc_start 36000s) in a 30 fps base
+  const seed30 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'seed30', ranges: [{ asset: ids['clip30.mp4'], in: 0, out: 1 }, { asset: ids['clip25.mov'], in: 0, out: 2 }], rate: '30' });
+  assert.equal(seed30.status, 201, seed30.text);
+  const raw30 = stamp(fs.readFileSync(d.store.getExport(seed30.json.id).file, 'utf8')
+    .replace(/<resources>/, '<resources>\n    <effect id="e90" name="Basic Title" uid=".../Titles.localized/Basic Title.localized/Basic Title.moti"/>')
+    .replace(
+      /(<asset-clip [^>]*?name="clip25"[^>]*?)start="36000s"([^>]*?>[\s\S]*?<conform-rate[^>]*\/>)/,
+      '$1start="1080001/30s"$2\n          <title ref="e90" lane="1" offset="1080011/30s" name="lower third" start="3600s" duration="1s"><text><text-style ref="ts1">Reverse title</text-style></text><text-style-def id="ts1"><text-style font="Helvetica" fontSize="60"/></text-style-def></title>',
+    ), { uid: 'MIXED-25-IN-30' });
+  const drop30 = await drop(raw30, M);
+  assert.equal(drop30.status, 201, drop30.text);
+  const list30 = (await tool(d, lane, 'export_fcpxml', { project: M, base: drop30.json.id })).json;
+  const v30 = list30.version.map(({ item, ...x }) => x);
+  const same30 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'same30', base: drop30.json.id, ranges: v30 });
+  assert.equal(same30.status, 201, same30.text);
+  assert.deepEqual(same30.json.edits, []);
+  const same30File = d.store.getExport(same30.json.id).file;
+  assert.equal(fs.readFileSync(same30File, 'utf8'), raw30);
+  checkDtd(same30File);
+  const trim30 = await tool(d, lane, 'export_fcpxml', { project: M, name: 'trim30', base: drop30.json.id, ranges: [v30[0], { ...v30[1], in: '4/30s' }] });
+  assert.equal(trim30.status, 201, trim30.text);
+  const trim30File = d.store.getExport(trim30.json.id).file;
+  assert.ok(fs.readFileSync(trim30File, 'utf8').includes('Reverse title'));
+  checkDtd(trim30File);
+
+  // Scaled conform-rate (scaleEnabled="1") carried untouched through the door, refused on trim
+  const rawScaled = raw25.replace('scaleEnabled="0"', 'scaleEnabled="1"').replace('MIXED-30-IN-25', 'MIXED-SCALED');
+  const dropScaled = await drop(rawScaled, M);
+  assert.equal(dropScaled.status, 201, dropScaled.text);
+  const listScaled = (await tool(d, lane, 'export_fcpxml', { project: M, base: dropScaled.json.id })).json;
+  const scaledItem = listScaled.items.find((x) => x.asset === ids['clip30.mp4']);
+  assert.equal(scaledItem.rateScaled, true);
+  assert.equal(listScaled.version.length, 1, 'rate-scaled clip carried, not in version');
+  const vScaled = await tool(d, lane, 'export_fcpxml', { project: M, name: 'vscaled', base: dropScaled.json.id, ranges: listScaled.version.map(({ item, ...x }) => x) });
+  assert.equal(vScaled.status, 201, vScaled.text);
+  assert.deepEqual(vScaled.json.edits, []);
+  assert.equal(fs.readFileSync(d.store.getExport(vScaled.json.id).file, 'utf8'), rawScaled);
+  checkDtd(d.store.getExport(vScaled.json.id).file);
+  const badScaled = await tool(d, lane, 'export_fcpxml', { project: M, name: 'badscaled', base: dropScaled.json.id, base_version: listScaled.base_version, edits: [{ item: scaledItem.id, duration: '1s' }] });
+  assert.equal(badScaled.status, 422);
+  assert.match(badScaled.text, /scaled rate conform/);
+});
+
+test('standing no on a turned-down version holds over mixed-rate bases and allows genuine 1-frame edits', async () => {
+  const S = 'mixed-no';
+  d.store.createProject(DAEMON, { id: S, title: 'MixedNo' });
+  for (const k of ['clip25.mov', 'clip30.mp4', 'clip2398.mov']) {
+    d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), S, { id: ids[k], path: d.store.assetPaths(ids[k], P)[0].path, type: d.store.getAsset(ids[k]).type, probe: d.store.getAsset(ids[k]).probe });
+  }
+  const rejectRanges = async (scene, ranges, label) => {
+    const p = await tool(d, d.leadToken, 'propose', { project: S, branches: [
+      { scene, label: `${label}-keep`, rationale: 'alt', ranges: [{ asset: ids['clip25.mov'], in: 0, out: 0.5 }] },
+      { scene, label, rationale: 'candidate', ranges },
+    ] });
+    assert.equal(p.status, 201, p.text);
+    const [keep, down] = p.json.records.branches;
+    const no = await ownerPost(d, 'precedent', { project: S, kind: 'rejection', branches: [keep, down], rejected: [{ option: down }], text: `Not ${label}.` });
+    assert.equal(no.status, 201, no.text);
+    return no.json.ref;
+  };
+
+  // Case 1a: 30 fps clip starting at 1/25s in a 25 fps base, listing.version proposed and turned down
+  const seed25 = await tool(d, lane, 'export_fcpxml', { project: S, name: 's25', ranges: [{ asset: ids['clip25.mov'], in: 0, out: 1 }, { asset: ids['clip30.mp4'], in: 0, out: 2 }], rate: '25' });
+  assert.equal(seed25.status, 201, seed25.text);
+  const raw25 = stamp(fs.readFileSync(d.store.getExport(seed25.json.id).file, 'utf8')
+    .replace(/(<asset-clip [^>]*?name="clip30"[^>]*?)start="0s"/, '$1start="1/25s"'), { uid: 'NO-30-IN-25' });
+  const drop25 = await drop(raw25, S);
+  assert.equal(drop25.status, 201, drop25.text);
+  const list25 = (await tool(d, lane, 'export_fcpxml', { project: S, base: drop25.json.id })).json;
+  const v25 = list25.version.map(({ item, ...x }) => x);
+  const no25 = await rejectRanges('S25', v25, '30-in-25');
+  const blocked25 = await tool(d, lane, 'export_fcpxml', { project: S, name: 'b25', base: drop25.json.id, ranges: v25 });
+  assert.equal(blocked25.status, 409, blocked25.text);
+  assert.deepEqual(blocked25.json.problems.map((p) => [p.code, p.ruling]), [['standing-no', no25]]);
+  // Also refused when exporting the same unchanged timeline via edits: []
+  const blocked25Edits = await tool(d, lane, 'export_fcpxml', { project: S, name: 'b25e', base: drop25.json.id, base_version: list25.base_version, edits: [] });
+  assert.equal(blocked25Edits.status, 409, blocked25Edits.text);
+  assert.deepEqual(blocked25Edits.json.problems.map((p) => [p.code, p.ruling]), [['standing-no', no25]]);
+  // Genuine >= 1-frame edits over the same base are still allowed (201)
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok25-shift', base: drop25.json.id, ranges: [v25[0], { asset: ids['clip30.mp4'], in: '2/30', out: '62/30' }] })).status, 201, '1 full media frame shift');
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok25-end', base: drop25.json.id, ranges: [v25[0], { asset: ids['clip30.mp4'], in: '1/25', out: '50/25' }] })).status, 201, '1 full project frame end trim');
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok25-start', base: drop25.json.id, ranges: [v25[0], { asset: ids['clip30.mp4'], in: '2/25', out: '51/25' }] })).status, 201, '1 full project frame start trim');
+
+  // Case 1b: 25 fps clip starting at 1/30s (from tc_start=36000s) in a 30 fps base
+  const seed30 = await tool(d, lane, 'export_fcpxml', { project: S, name: 's30', ranges: [{ asset: ids['clip30.mp4'], in: 0, out: 1 }, { asset: ids['clip25.mov'], in: 0, out: 2 }], rate: '30' });
+  assert.equal(seed30.status, 201, seed30.text);
+  const raw30 = stamp(fs.readFileSync(d.store.getExport(seed30.json.id).file, 'utf8')
+    .replace(/(<asset-clip [^>]*?name="clip25"[^>]*?)start="36000s"/, '$1start="1080001/30s"'), { uid: 'NO-25-IN-30' });
+  const drop30 = await drop(raw30, S);
+  assert.equal(drop30.status, 201, drop30.text);
+  const list30 = (await tool(d, lane, 'export_fcpxml', { project: S, base: drop30.json.id })).json;
+  const v30 = list30.version.map(({ item, ...x }) => x);
+  const no30 = await rejectRanges('S30', v30, '25-in-30');
+  const blocked30 = await tool(d, lane, 'export_fcpxml', { project: S, name: 'b30', base: drop30.json.id, ranges: v30 });
+  assert.equal(blocked30.status, 409, blocked30.text);
+  assert.deepEqual(blocked30.json.problems.map((p) => [p.code, p.ruling]), [['standing-no', no30]]);
+  // Genuine 1-frame edits still allowed
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok30-end', base: drop30.json.id, ranges: [v30[0], { asset: ids['clip25.mov'], in: '1/30', out: '60/30' }] })).status, 201, '1 full project frame end trim in 30p');
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok30-shift', base: drop30.json.id, ranges: [v30[0], { asset: ids['clip25.mov'], in: '2/25', out: '52/25' }] })).status, 201, '1 full media frame shift in 30p');
+
+  // Case 2a: adversarial 41.7 us project-grid nudge of 23.976 clip in a normal 24 fps base
+  const seed24 = await tool(d, lane, 'export_fcpxml', { project: S, name: 's24', ranges: [{ asset: ids['clip2398.mov'], in: 0, out: 2 }], rate: '24' });
+  assert.equal(seed24.status, 201, seed24.text);
+  const drop24 = await drop(stamp(fs.readFileSync(d.store.getExport(seed24.json.id).file, 'utf8'), { uid: 'NO-2398-IN-24' }), S);
+  assert.equal(drop24.status, 201, drop24.text);
+  const no24 = await rejectRanges('S24', [{ asset: ids['clip2398.mov'], in: '1001/24000', out: '49049/24000' }], '2398-in-24');
+  const evade24 = await tool(d, lane, 'export_fcpxml', { project: S, name: 'evade24', base: drop24.json.id, ranges: [{ asset: ids['clip2398.mov'], in: '1/24', out: '49/24' }] });
+  assert.equal(evade24.status, 409, evade24.text);
+  assert.deepEqual(evade24.json.problems.map((p) => [p.code, p.ruling]), [['standing-no', no24]]);
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok24-shift', base: drop24.json.id, ranges: [{ asset: ids['clip2398.mov'], in: '2002/24000', out: '50050/24000' }] })).status, 201, '1 media frame shift in 24p');
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: S, name: 'ok24-trim', base: drop24.json.id, ranges: [{ asset: ids['clip2398.mov'], in: '1/24', out: '48/24' }] })).status, 201, '1 project frame trim in 24p');
+
+  // Case 2b: adversarial 6.67 ms project-grid nudge of 30 fps clip over a normal 25 fps base
+  const drop25Norm = await drop(stamp(fs.readFileSync(d.store.getExport(seed25.json.id).file, 'utf8'), { uid: 'NO-30-IN-25-NORM' }), S);
+  assert.equal(drop25Norm.status, 201, drop25Norm.text);
+  const evade25 = await tool(d, lane, 'export_fcpxml', { project: S, name: 'evade25', base: drop25Norm.json.id, ranges: [{ asset: ids['clip25.mov'], in: '0', out: '1' }, { asset: ids['clip30.mp4'], in: '1/25', out: '51/25' }] });
+  assert.equal(evade25.status, 409, evade25.text);
+  assert.deepEqual(evade25.json.problems.map((p) => [p.code, p.ruling]), [['standing-no', no25]]);
+
+  // A run also cannot pass off a sub-frame project-grid nudge over a base as a second version
+  const run = d.store.mintToken(DAEMON, { lane: 'run-900002', scopes: ['read', 'propose', 'export'], budget: { calls_per_minute: 6000, exports: 2, project: S }, note: 'mixed-rate run' }).token;
+  const r1 = await tool(d, run, 'export_fcpxml', { project: S, name: 'r1', ranges: [{ asset: ids['clip25.mov'], in: '0', out: '1' }, { asset: ids['clip30.mp4'], in: '2/30', out: '62/30' }], rate: '25' });
+  assert.equal(r1.status, 201, r1.text);
+  const r2Dup = await tool(d, run, 'export_fcpxml', { project: S, name: 'r2dup', base: drop25Norm.json.id, ranges: [{ asset: ids['clip25.mov'], in: '0', out: '1' }, { asset: ids['clip30.mp4'], in: '2/25', out: '52/25' }] });
+  assert.deepEqual([r2Dup.status, r2Dup.json.problems?.[0]?.code], [409, 'same-version'], r2Dup.text);
+  const r2Ok = await tool(d, run, 'export_fcpxml', { project: S, name: 'r2ok', base: drop25Norm.json.id, ranges: [{ asset: ids['clip25.mov'], in: '0', out: '1' }, { asset: ids['clip30.mp4'], in: '2/25', out: '51/25' }] });
+  assert.equal(r2Ok.status, 201, r2Ok.text);
+});
+
+test('a base with format frameDuration="0s" never throws 500 on drop, list or export', async () => {
+  const Z = 'zero-fd';
+  d.store.createProject(DAEMON, { id: Z, title: 'ZeroFd' });
+  for (const k of ['clip25.mov', 'clip30.mp4']) {
+    d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), Z, { id: ids[k], path: d.store.assetPaths(ids[k], P)[0].path, type: d.store.getAsset(ids[k]).type, probe: d.store.getAsset(ids[k]).probe });
+  }
+  const seed = await tool(d, lane, 'export_fcpxml', { project: Z, name: 'zseed', ranges: [{ asset: ids['clip25.mov'], in: 0, out: 1 }, { asset: ids['clip30.mp4'], in: 0, out: 2 }], rate: '25' });
+  assert.equal(seed.status, 201, seed.text);
+  // Asset format has frameDuration="0s" while sequence format is valid 1/25s
+  const withZeroAssetFmt = stamp(fs.readFileSync(d.store.getExport(seed.json.id).file, 'utf8')
+    .replace(/<resources>/, '<resources>\n    <format id="f0" frameDuration="0s" width="320" height="180"/>')
+    .replace(/(<asset [^>]*?name="clip30"[^>]*?)format="[^"]+"/, '$1format="f0"')
+    .replace(/(<asset-clip [^>]*?name="clip30"[^>]*?)format="[^"]+"/, '$1format="f0"'), { uid: 'ZERO-ASSET-FD' });
+  const dropped = await drop(withZeroAssetFmt, Z);
+  assert.equal(dropped.status, 201, dropped.text);
+  const listed = await tool(d, lane, 'export_fcpxml', { project: Z, base: dropped.json.id });
+  assert.equal(listed.status, 200, listed.text);
+  const v = listed.json.version.map(({ item, ...x }) => x);
+  const same = await tool(d, lane, 'export_fcpxml', { project: Z, name: 'zsame', base: dropped.json.id, ranges: v });
+  assert.equal(same.status, 201, same.text);
+  assert.deepEqual(same.json.edits, []);
+  // Sequence format itself having frameDuration="0s" is cleanly refused (422), never 500
+  const withZeroSeqFmt = stamp(fs.readFileSync(d.store.getExport(seed.json.id).file, 'utf8')
+    .replace(/<format id="r1"[^>]*frameDuration="[^"]+"/, (m) => m.replace(/frameDuration="[^"]+"/, 'frameDuration="0s"')), { uid: 'ZERO-SEQ-FD' });
+  const badSeq = await drop(withZeroSeqFmt, Z);
+  assert.equal(badSeq.status, 422, badSeq.text);
 });

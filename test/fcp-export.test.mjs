@@ -9,12 +9,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpDir } from './helpers.mjs';
 import { rich, RICH_RATES, randomTimeline } from './fcp-export-fixtures.mjs';
+import { el } from './fcpxml-fixtures.mjs';
 import { exportOver, itemsOf, versionOf, overVersion, soundness, describe, MOST_EDITS, MOST_RANGES } from '../src/fcp/export.mjs';
 import { readFcpxml } from '../src/fcpxml.mjs';
 import { parseXml } from '../src/fcp/xml.mjs';
 import { diffFcpxml } from '../src/fcp/diff.mjs';
 import { finalCutHow } from '../src/fcp/steps.mjs';
-import { RATES, Q, onGrid, tv, readTv, ratSeconds, ratOf, isOnGrid, seconds, nearestFrame, frameAtOrBefore } from '../src/time.mjs';
+import { RATES, Q, onGrid, tv, readTv, ratSeconds, ratOf, isOnGrid, seconds, nearestFrame, frameAtOrBefore, conformName } from '../src/time.mjs';
 import { Refusal } from '../src/refusal.mjs';
 
 const DTD = process.env.CUT0_FCPXML_DTD;
@@ -1005,4 +1006,354 @@ test('what a timeline plays is told whole: every item of its storyline as a shot
     assert.ok(held.unread.some((x) => x.what === 'item of media the owner holds'));
     assert.ok(!JSON.stringify(held.unread).includes('B001'));
   }
+});
+
+// ---------- mixed frame rates and conform-rate ----------
+
+// A synthetic mixed-rate timeline: primary clip 1 at mediaRate in a seqRate project, with optional
+// connected title, room tone, connected mixed-rate clip, connected storyline, marker and split edit,
+// followed by a same-rate clip 2. startMode: 'media' (on mediaRate frames), 'project' (on seqRate
+// frames), or 'shifted' (mediaRate frame plus seqRate frame, as after a prior blade or start trim).
+// conformMode: 'none' (no conform-rate), 'sampling' (scaleEnabled="0"), 'sampling-blend', 'scaled'
+// (scaleEnabled="1"), 'scaled-default' (scaleEnabled omitted, DTD default "1"), 'scaled-implicit'
+// (srcFrameRate omitted), 'scaled-empty' (<conform-rate/>), or 'vsa' (1.15 vsa-motion-blur).
+function mixedDoc({
+  seqRate, mediaRate, startMode = 'media', conformMode = 'sampling', connected = true,
+  a0 = new Q(0n), tcStart = 0, version = '1.14', split = false, durFrames = 50,
+}) {
+  const R = RATES[seqRate];
+  const M = RATES[mediaRate];
+  const f = (n) => onGrid(n, R);
+  const m = (n) => onGrid(n, M);
+  const seqFd = tv(f(1));
+  const medFd = tv(m(1));
+  const cName = conformName(M);
+  const startOff = startMode === 'media' ? m(31)
+    : startMode === 'project' ? f(31)
+      : m(31).add(f(7));
+  const start = a0.add(startOff);
+  const dur = f(durFrames);
+  const cr = conformMode === 'none' ? []
+    : conformMode === 'sampling' ? [el('conform-rate', { scaleEnabled: '0', srcFrameRate: cName })]
+      : conformMode === 'sampling-blend' ? [el('conform-rate', { scaleEnabled: '0', srcFrameRate: cName, frameSampling: 'frame-blending' })]
+        : conformMode === 'vsa' ? [el('conform-rate', { scaleEnabled: '0', srcFrameRate: cName, frameSampling: 'vsa-motion-blur' })]
+          : conformMode === 'scaled' ? [el('conform-rate', { scaleEnabled: '1', srcFrameRate: cName })]
+            : conformMode === 'scaled-default' ? [el('conform-rate', { srcFrameRate: cName })]
+              : conformMode === 'scaled-implicit' ? [el('conform-rate', { scaleEnabled: '1' })]
+                : [el('conform-rate')];
+  const mixFmt = mediaRate === seqRate ? 'fSeq' : 'fMix';
+  const kids = connected ? [
+    el('title', { ref: 'e1', lane: '1', offset: tv(start.add(f(10))), name: 'lower third', start: '3600s', duration: tv(f(15)) },
+      el('text', {}, el('text-style', { ref: 'ts1' }, 'Made-up title')),
+      el('text-style-def', { id: 'ts1' }, el('text-style', { font: 'Helvetica', fontSize: '60' }))),
+    el('asset-clip', { ref: 'aRoom', lane: '-1', offset: tv(start.add(f(5))), name: 'room tone', start: '0s', duration: tv(f(35)), audioRole: 'dialogue' }),
+    el('asset-clip', { ref: 'aMix', lane: '2', offset: tv(start.add(f(28))), name: 'connected b-roll', start: tv(a0.add(m(90))), duration: tv(f(16)), format: mixFmt, tcFormat: 'NDF' },
+      ...(mediaRate === seqRate ? [] : [el('conform-rate', { scaleEnabled: '0', srcFrameRate: cName })])),
+    el('spine', { lane: '3', offset: tv(start.add(f(32))) },
+      el('asset-clip', { ref: 'aSame', offset: '0s', name: 'story one', start: tv(f(10)), duration: tv(f(8)), format: 'fSeq', tcFormat: 'NDF' }),
+      el('asset-clip', { ref: 'aMix', offset: tv(f(8)), name: 'story two', start: tv(a0.add(m(120))), duration: tv(f(8)), format: mixFmt, tcFormat: 'NDF' },
+        ...(mediaRate === seqRate ? [] : [el('conform-rate', { scaleEnabled: '0', srcFrameRate: cName })]))),
+    el('marker', { start: tv(start.add(f(12))), duration: seqFd, value: 'early mark' }),
+    el('marker', { start: tv(start.add(f(36))), duration: seqFd, value: 'late mark' }),
+  ] : [
+    el('marker', { start: tv(start.add(f(12))), duration: seqFd, value: 'early mark' }),
+  ];
+  const splitAttrs = split ? { audioStart: tv(start.sub(f(4))), audioDuration: tv(dur.add(f(4))) } : {};
+  const lead = f(20);
+  const clip1At = f(tcStart).add(lead);
+  const clip2At = clip1At.add(dur);
+  const tail = f(30);
+  const total = lead.add(dur).add(tail);
+  const text = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE fcpxml>',
+    '',
+    el('fcpxml', { version },
+      el('resources', {},
+        el('format', { id: 'fSeq', frameDuration: seqFd, width: 1920, height: 1080 }),
+        ...(mediaRate === seqRate ? [] : [el('format', { id: 'fMix', frameDuration: medFd, width: 1920, height: 1080 })]),
+        el('asset', { id: 'aSame', name: 'same', start: '0s', duration: '600s', hasVideo: '1', format: 'fSeq', hasAudio: '1', audioSources: '1', audioChannels: '2', audioRate: '48000' },
+          el('media-rep', { kind: 'original-media', src: 'file:///Volumes/MadeUp/same.mov' })),
+        el('asset', { id: 'aMix', name: 'mix', start: tv(a0), duration: '600s', hasVideo: '1', format: mediaRate === seqRate ? 'fSeq' : 'fMix', hasAudio: '1', audioSources: '1', audioChannels: '2', audioRate: '48000' },
+          el('media-rep', { kind: 'original-media', src: 'file:///Volumes/MadeUp/mix.mov' })),
+        el('asset', { id: 'aRoom', name: 'room', start: '0s', duration: '600s', hasAudio: '1', audioSources: '1', audioChannels: '2', audioRate: '48000' },
+          el('media-rep', { kind: 'original-media', src: 'file:///Volumes/MadeUp/room.wav' })),
+        el('effect', { id: 'e1', name: 'Basic Title', uid: '.../Titles.localized/Basic Title.moti' })),
+      el('library', {},
+        el('event', { name: 'e' },
+          el('project', { name: 'p' },
+            el('sequence', { format: 'fSeq', duration: tv(total), tcStart: tv(f(tcStart)), tcFormat: 'NDF', audioLayout: 'stereo', audioRate: '48k' },
+              el('spine', {},
+                el('asset-clip', { ref: 'aSame', offset: tv(f(tcStart)), name: 'lead', start: tv(f(10)), duration: tv(lead), format: 'fSeq', tcFormat: 'NDF' }),
+                el('asset-clip', { ref: 'aMix', offset: tv(clip1At), name: 'mixed', start: tv(start), duration: tv(dur), ...splitAttrs, format: mediaRate === seqRate ? 'fSeq' : 'fMix', tcFormat: 'NDF' },
+                  ...cr, ...kids),
+                el('asset-clip', { ref: 'aSame', offset: tv(clip2At), name: 'tail', start: tv(f(200)), duration: tv(tail), format: 'fSeq', tcFormat: 'NDF' }))))))),
+    '',
+  ].join('\n');
+  return { text, R, M, f, m, start, dur, a0 };
+}
+
+const MIXED_PAIRS = [
+  ['25', '30'],
+  ['30', '25'],
+  ['29.97', '23.976'],
+  ['23.976', '29.97'],
+  ['30', '23.976'],
+  ['25', '23.976'],
+  ['23.976', '59.94'],
+  ['24', '59.94'],
+  ['25', '59.94'],
+  ['25', '24'],
+  ['24', '25'],
+];
+
+test('mixed-rate round-trip: listing version given back as exact, 6-place decimal or jittered is 0 edits and the same bytes across both rate directions and start grids', () => {
+  const label = (s) => s.split('/').pop();
+  const M6 = 1000000n;
+  const dec = (q, up) => { const n = q.n * M6; let k = n / q.d; if (up && k * q.d !== n) k += 1n; return `${k / M6}.${String(k % M6).padStart(6, '0')}`; };
+  const TFIELDS = ['in', 'out', 'audioStart', 'audioDuration'];
+  const as = (v, fn) => v.map((r) => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, TFIELDS.includes(k) ? fn(ratSeconds(x)) : x])));
+  const texts = [];
+  for (const [seqRate, mediaRate] of MIXED_PAIRS) {
+    for (const startMode of ['media', 'project', 'shifted']) {
+      for (const conformMode of ['none', 'sampling', 'sampling-blend']) {
+        const extra = seqRate === '25' && mediaRate === '30' && startMode === 'project' ? { a0: new Q(3600n), tcStart: 900, split: true } : {};
+        const { text } = mixedDoc({ seqRate, mediaRate, startMode, conformMode, ...extra });
+        texts.push(text);
+        const tag = `${mediaRate}-in-${seqRate} ${startMode} ${conformMode}`;
+        assert.equal(exportOver(text, [], { label }).text, text, `${tag}: exportOver([])`);
+        const v = versionOf(text, { label }).map(({ item, ...x }) => x);
+        assert.equal(v.length, 3, `${tag}: unscaled mixed clip is in version`);
+        for (const [form, ranges] of [
+          ['exact', v],
+          ['down', as(v, (q) => dec(q, false))],
+          ['up', as(v, (q) => dec(q, true))],
+          ['jitter+', as(v, (q) => tv(q.add(new Q(900n, 1000000000n))))],
+          ['jitter-', as(v, (q) => tv(q.n === 0n ? q : q.sub(new Q(900n, 1000000000n))))],
+        ]) {
+          const r = overVersion(text, ranges, { label });
+          assert.deepEqual(r.edits, [], `${tag} ${form}`);
+          assert.equal(r.text, text, `${tag} ${form}: same bytes`);
+        }
+      }
+    }
+  }
+  validate(...texts);
+});
+
+test('mixed-rate edits over a base: trim, blade, move, delete, insert and split edit work in both rate directions with connected items staying on project frames', () => {
+  const label = (s) => s.split('/').pop();
+  const texts = [];
+  const checkOnProjectGrid = (xml, R, why) => {
+    const m = readFcpxml(xml);
+    const walk = (items) => {
+      for (const it of items) {
+        const s = ratSeconds(it.startR ?? it.atR);
+        assert.ok(s.n >= 0n, `${why}: non-negative start`);
+        if (it.kind !== 'transition') {
+          assert.ok(isOnGrid(s, R), `${why}: ${it.kind} start ${s} on ${R}`);
+          assert.ok(isOnGrid(ratSeconds(it.durationR), R), `${why}: ${it.kind} dur ${it.durationR} on ${R}`);
+        }
+        walk(it.items ?? []); walk(it.connected ?? []);
+      }
+    };
+    walk(m.timeline);
+  };
+  for (const [seqRate, mediaRate] of MIXED_PAIRS) {
+    for (const startMode of ['media', 'project']) {
+      for (const conformMode of ['sampling', 'none']) {
+        const tag = `${mediaRate}-in-${seqRate} ${startMode} ${conformMode}`;
+        const { text, R, M, f, m, start, dur } = mixedDoc({ seqRate, mediaRate, startMode, conformMode, connected: true });
+        const list = itemsOf(text, { label });
+        const mixed = list.find((x) => x.lane === 0 && x.asset === 'mix.mov');
+        const connMix = list.find((x) => x.lane === 2 && x.asset === 'mix.mov');
+        // 1. start trim by 3 project frames (without duration, and with duration): connected title, room tone, clip and storyline stay on project frames
+        const trim1 = exportOver(text, [{ item: mixed.id, start: tv(start.add(f(3))) }], { label });
+        texts.push(trim1.text);
+        sameModel(trim1.text, trim1.info, label);
+        checkOnProjectGrid(trim1.text, R, `${tag} trim start`);
+        const trimmedMixed = itemsOf(trim1.text, { label }).find((x) => x.lane === 0 && x.asset === 'mix.mov');
+        assert.equal(trimmedMixed.start, tv(start.add(f(3))), `${tag}: start advanced 3 project frames`);
+        assert.equal(trimmedMixed.duration, ratOf(dur.sub(f(3))), `${tag}: duration shrank 3 project frames`);
+        // 2. start trim by a non-aligned media frame when connected items exist: refused because connected items would land between project frames
+        if (!isOnGrid(m(1), R)) {
+          assert.throws(() => exportOver(text, [{ item: mixed.id, start: tv(start.add(m(1))), duration: tv(dur.sub(f(1))) }], { label }),
+            (e) => e instanceof Refusal && /between two of the project's frames/.test(e.message), `${tag}: non-project start shift with connected items refused`);
+          // also refused when the ONLY connected item is a connected storyline!
+          const storyOnly = mixedDoc({ seqRate, mediaRate, startMode, conformMode, connected: false }).text.replace(
+            /(<marker [^>]*\/>)/,
+            `<spine lane="3" offset="${tv(start.add(f(20)))}"><asset-clip ref="aSame" offset="0s" name="s1" start="0s" duration="${tv(f(8))}" format="fSeq" tcFormat="NDF"/></spine>\n$1`,
+          );
+          const sMix = itemsOf(storyOnly, { label }).find((x) => x.lane === 0 && x.asset === 'mix.mov');
+          assert.throws(() => exportOver(storyOnly, [{ item: sMix.id, start: tv(start.add(m(1))), duration: tv(dur.sub(f(1))) }], { label }),
+            (e) => e instanceof Refusal && /between two of the project's frames/.test(e.message), `${tag}: connected storyline off-grid refused`);
+        }
+        // 3. start trim of a connected mixed-rate clip by 2 project frames: moves its offset, start and duration on project frames
+        const cTrim = exportOver(text, [{ item: connMix.id, start: tv(readTv(connMix.start).add(f(2))) }], { label });
+        texts.push(cTrim.text);
+        sameModel(cTrim.text, cTrim.info, label);
+        checkOnProjectGrid(cTrim.text, R, `${tag} connected trim`);
+        // 4. blade at 17 project frames (splits title/room tone/early mark onto piece 1, connected clip/storyline/late mark onto piece 2)
+        const bl = exportOver(text, [{ op: 'blade', item: mixed.id, at: tv(start.add(f(17))) }], { label });
+        texts.push(bl.text);
+        sameModel(bl.text, bl.info, label);
+        checkOnProjectGrid(bl.text, R, `${tag} blade`);
+        const pieces = readFcpxml(bl.text, { at: true, label }).timeline.filter((x) => x.assets?.[0] === 'mix.mov');
+        assert.equal(pieces.length, 2, `${tag}: bladed in two`);
+        assert.equal(pieces[0].sourceStartR, ratOf(start));
+        assert.equal(pieces[1].sourceStartR, ratOf(start.add(f(17))), `${tag}: through-edit start exact`);
+        assert.equal(pieces[0].connected.length, 2, `${tag}: title and room tone on piece 1`);
+        assert.equal(pieces[1].connected.length, 2, `${tag}: connected clip and storyline on piece 2`);
+        // round-tripping the bladed file via overVersion gives 0 edits and exact same bytes
+        const bv = versionOf(bl.text, { label }).map(({ item, ...x }) => x);
+        const br = overVersion(bl.text, bv, { label });
+        assert.deepEqual(br.edits, [], `${tag}: bladed round-trip 0 edits`);
+        assert.equal(br.text, bl.text, `${tag}: bladed round-trip same bytes`);
+        // 5. overVersion: trim start of mixed clip with connected items (arbitrary decimal and exact project frames), and blade around a new clip
+        const v = versionOf(text, { label }).map(({ item, ...x }) => x);
+        const vTrim = overVersion(text, [v[0], { ...v[1], in: ratOf(ratSeconds(v[1].in).add(f(4))) }, v[2]], { label });
+        texts.push(vTrim.text);
+        sameModel(vTrim.text, vTrim.info, label);
+        checkOnProjectGrid(vTrim.text, R, `${tag} overVersion trim`);
+        const vSplit = overVersion(text, [
+          v[0],
+          { asset: 'mix.mov', in: v[1].in, out: ratOf(ratSeconds(v[1].in).add(f(16))) },
+          { asset: 'same.mov', in: '1', out: '2' },
+          { asset: 'mix.mov', in: ratOf(ratSeconds(v[1].in).add(f(22))), out: v[1].out },
+          v[2],
+        ], { label });
+        texts.push(vSplit.text);
+        sameModel(vSplit.text, vSplit.info, label);
+        checkOnProjectGrid(vSplit.text, R, `${tag} overVersion split`);
+        assert.ok(vSplit.text.includes('Made-up title') && vSplit.text.includes('story two'), `${tag}: connected items kept across split`);
+        // 6. move and delete mixed clip with connected items
+        const mv = exportOver(text, [{ op: 'move', item: mixed.id, after: null }], { label });
+        texts.push(mv.text);
+        sameModel(mv.text, mv.info, label);
+        checkOnProjectGrid(mv.text, R, `${tag} move`);
+        const dl = exportOver(text, [{ op: 'delete', item: mixed.id }], { label });
+        texts.push(dl.text);
+        sameModel(dl.text, dl.info, label);
+        checkOnProjectGrid(dl.text, R, `${tag} delete`);
+        // 7. insert mixed clip (existing resource) + blade the inserted clip in the same edit list, and split edit on mixed clip
+        const insIn = onGrid(frameAtOrBefore(1, M), M);
+        const ins = exportOver(text, [
+          { op: 'insert', after: mixed.id, asset: 'mix.mov', in: '1', out: '3', as: 'newmix' },
+          { op: 'blade', item: 'newmix', at: tv(insIn.add(f(7))), as: 'newmix-2' },
+        ], { label });
+        texts.push(ins.text);
+        sameModel(ins.text, ins.info, label);
+        checkOnProjectGrid(ins.text, R, `${tag} insert+blade`);
+        const jcut = exportOver(text, [{ item: mixed.id, audioStart: tv(start.sub(f(5))), audioDuration: tv(dur.add(f(5))) }], { label });
+        texts.push(jcut.text);
+        sameModel(jcut.text, jcut.info, label);
+        checkOnProjectGrid(jcut.text, R, `${tag} split edit`);
+        const jv = versionOf(jcut.text, { label }).map(({ item, ...x }) => x);
+        assert.deepEqual(overVersion(jcut.text, jv, { label }).edits, [], `${tag}: split edit round-trip 0 edits`);
+      }
+    }
+    // 8. without connected items: media-frame start trim succeeds, off-both-grids start trim is refused
+    const bare = mixedDoc({ seqRate, mediaRate, startMode: 'media', conformMode: 'sampling', connected: false });
+    const bareClip = itemsOf(bare.text, { label }).find((x) => x.lane === 0 && x.asset === 'mix.mov');
+    const medTrim = exportOver(bare.text, [{ item: bareClip.id, start: tv(bare.start.add(bare.m(2))), duration: tv(bare.dur.sub(bare.f(2))) }], { label });
+    texts.push(medTrim.text);
+    sameModel(medTrim.text, medTrim.info, label);
+    checkOnProjectGrid(medTrim.text, bare.R, `${mediaRate}-in-${seqRate} bare media trim`);
+    assert.throws(() => exportOver(bare.text, [{ item: bareClip.id, start: '1/1000s', duration: tv(bare.dur) }], { label }),
+      (e) => e instanceof Refusal && /between two frames of its media/.test(e.message), `${mediaRate}-in-${seqRate}: off-both-grids refused`);
+  }
+  for (let i = 0; i < texts.length; i += 200) validate(...texts.slice(i, i + 200));
+});
+
+test('conform-rate scaleEnabled="1" (and DTD default omitted scaleEnabled) is carried untouched like a retimed clip, while scaleEnabled="0", absent conform-rate and same-rate conform stay editable', () => {
+  const label = (s) => s.split('/').pop();
+  const texts = [];
+  const scaledPairs = [['25', '24'], ['24', '25'], ['25', '30'], ['30', '25'], ['25', '23.976'], ['23.976', '59.94']];
+  for (const [seqRate, mediaRate] of scaledPairs) {
+    for (const conformMode of ['scaled', 'scaled-default', 'scaled-implicit', 'scaled-empty']) {
+      const tag = `${mediaRate}-in-${seqRate} ${conformMode}`;
+      const { text, f, start, dur } = mixedDoc({ seqRate, mediaRate, startMode: 'project', conformMode, connected: true });
+      texts.push(text);
+      const list = itemsOf(text, { label });
+      const mixed = list.find((x) => x.lane === 0 && x.asset === 'mix.mov');
+      assert.equal(mixed.rateScaled, true, `${tag}: listed as rateScaled`);
+      // identity round-trip: byte-for-byte identical
+      assert.equal(exportOver(text, [], { label }).text, text, `${tag}: exportOver([])`);
+      const v = versionOf(text, { label }).map(({ item, ...x }) => x);
+      assert.equal(v.length, 2, `${tag}: rate-scaled clip left out of version`);
+      const idv = overVersion(text, v, { label });
+      assert.deepEqual(idv.edits, [], `${tag}: overVersion identity 0 edits`);
+      assert.equal(idv.text, text, `${tag}: overVersion identity same bytes`);
+      assert.deepEqual(idv.info.carried.map((x) => x.id), [mixed.id], `${tag}: carried in overVersion`);
+      assert.ok(idv.info.unread.some((u) => u.what === 'rate-scaled clip' && u.count === 1), `${tag}: counted as rate-scaled clip in unread`);
+      // editing another clip carries the rate-scaled clip untouched
+      const vTrim = overVersion(text, [{ ...v[0], out: ratOf(ratSeconds(v[0].out).sub(f(4))) }, v[1]], { label });
+      texts.push(vTrim.text);
+      assert.ok(vTrim.info.carried.some((x) => x.id === mixed.id), `${tag}: still carried after neighbour trim`);
+      // move and delete succeed
+      const mv = exportOver(text, [{ op: 'move', item: mixed.id, after: null }], { label });
+      texts.push(mv.text);
+      sameModel(mv.text, mv.info, label);
+      const dl = exportOver(text, [{ op: 'delete', item: mixed.id }], { label });
+      texts.push(dl.text);
+      sameModel(dl.text, dl.info, label);
+      // trim and blade are refused cleanly
+      for (const bad of [
+        { item: mixed.id, duration: tv(dur.sub(f(2))) },
+        { item: mixed.id, start: tv(start.add(f(2))) },
+        { op: 'blade', item: mixed.id, at: tv(start.add(f(10))) },
+      ]) {
+        assert.throws(() => exportOver(text, [bad], { label }), (e) => e instanceof Refusal && /scaled rate conform/.test(e.message), `${tag}: ${JSON.stringify(bad)}`);
+      }
+    }
+  }
+  // same rate (25 in 25) with scaleEnabled="1" or <conform-rate/>: NOT scaled, fully editable
+  for (const conformMode of ['scaled', 'scaled-empty']) {
+    const { text, f, start } = mixedDoc({ seqRate: '25', mediaRate: '25', startMode: 'project', conformMode, connected: true });
+    texts.push(text);
+    const mixed = itemsOf(text, { label }).find((x) => x.lane === 0 && x.asset === 'mix.mov');
+    assert.equal(mixed.rateScaled, undefined, `25-in-25 ${conformMode}: not scaled`);
+    assert.equal(versionOf(text, { label }).length, 3, `25-in-25 ${conformMode}: included in version`);
+    const tr = exportOver(text, [{ item: mixed.id, start: tv(start.add(f(2))) }], { label });
+    texts.push(tr.text);
+    const bl = exportOver(text, [{ op: 'blade', item: mixed.id, at: tv(start.add(f(15))) }], { label });
+    texts.push(bl.text);
+  }
+  // FCPXML 1.15 vsa-motion-blur frameSampling with scaleEnabled="0": unscaled, editable, 1.15 DTD valid
+  const v15 = mixedDoc({ seqRate: '25', mediaRate: '30', startMode: 'project', conformMode: 'vsa', version: '1.15', connected: true });
+  const m15 = itemsOf(v15.text, { label }).find((x) => x.lane === 0 && x.asset === 'mix.mov');
+  assert.equal(m15.rateScaled, undefined);
+  const bl15 = exportOver(v15.text, [{ op: 'blade', item: m15.id, at: tv(v15.start.add(v15.f(15))) }], { label });
+  assert.ok(bl15.text.includes('frameSampling="vsa-motion-blur"'));
+  validate15(v15.text, bl15.text);
+  validate(...texts);
+});
+
+test('a format with frameDuration="0s" falls back cleanly on asset formats and refuses cleanly on sequence formats', () => {
+  const label = (src) => path.basename(src);
+  const { text, f } = mixedDoc({ seqRate: '25', mediaRate: '30', startMode: 'project', conformMode: 'sampling', connected: false });
+  // Asset format has frameDuration="0s" while sequence format is valid 1/25s
+  const zeroAssetFmt = text
+    .replace('<format id="fMix" frameDuration="1/30s" width="1920" height="1080"/>', '<format id="fMix" frameDuration="0s" width="1920" height="1080"/>');
+  const d0 = describe(zeroAssetFmt, { label });
+  assert.equal(d0.version.length, 3);
+  const v0 = versionOf(zeroAssetFmt, { label });
+  assert.equal(v0.length, 3);
+  const ov = overVersion(zeroAssetFmt, v0.map(({ item, ...r }) => r), { label });
+  assert.deepEqual(ov.edits, []);
+  assert.equal(ov.text, zeroAssetFmt);
+  // insert using the zero-frameDuration asset resource exercises resourceFor()
+  const ins = exportOver(zeroAssetFmt, [{ op: 'insert', after: v0[0].item, asset: 'mix.mov', in: '0', out: '1' }], { label });
+  assert.equal(ins.info.edits, 1);
+  // trim on that clip exercises clipOf() and gridIn()
+  const ovTrim = overVersion(zeroAssetFmt, [v0[0], { ...v0[1], out: tv(readTv(v0[1].out).sub(f(5))) }, v0[2]].map(({ item, ...r }) => r), { label });
+  assert.ok(ovTrim.edits.length >= 1);
+  assert.deepEqual(soundness(ins.text, { was: zeroAssetFmt }), []);
+  // Sequence format itself having frameDuration="0s": soundness reports a problem (no RangeError) and open/describe refuse with Refusal
+  const zeroSeqFmt = text.replace('<format id="fSeq" frameDuration="1/25s" width="1920" height="1080"/>', '<format id="fSeq" frameDuration="0s" width="1920" height="1080"/>');
+  const probs = soundness(zeroSeqFmt, { was: text });
+  assert.ok(probs.length > 0 && probs.some((p) => /frameDuration/.test(p)), JSON.stringify(probs));
+  assert.throws(() => describe(zeroSeqFmt, { label }), (e) => e instanceof Refusal);
+  assert.throws(() => versionOf(zeroSeqFmt, { label }), (e) => e instanceof Refusal);
+  validate(zeroAssetFmt, ins.text, ovTrim.text);
 });

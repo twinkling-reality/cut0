@@ -60,11 +60,13 @@ stays; and a base exported with no change is the same file. The change is either
   over all the clips of a file together, so a clip keeps its footage, effects and markers; a clip
   paired with part of a range is trimmed to it; a clip two ranges are cut from is bladed; a clip out
   of order is moved; a clip no range shares footage with is deleted; a range no clip shares footage
-  with comes in as a new clip. Gaps, titles, generators, compound, multicam and sync clips,
-  auditions and retimed clips stay where they are, and the answer lists them as carried. A time
-  within a microsecond of one of the media's frames is that frame, so the listing's times given
-  back, exact or as decimals of six places, are the timeline as it is: no edit. A range's split
-  edit is written on the project's frames, as an insert's is.
+  with comes in as an inserted clip. Gaps, titles, generators, compound, multicam and sync clips,
+  auditions, retimed clips and rate-scaled clips stay where they are, and the answer lists them as
+  carried. A time within a microsecond of a base clip's own range, or of a frame of its media or of
+  the project, is that time, so the listing's times given back, exact or as decimals of six places,
+  are the timeline as it is: no edit, whether a mixed-rate clip starts on its media's frames, on the
+  project's frames, or whole project frames from its base start. A range's split edit is written on
+  the project's frames, as an insert's is.
 - **edits** (`edits`) of the base's items, by the ids of the listing, with `base_version` from the
   same listing: a trim (`start`, `duration`, `audioStart`, `audioDuration`), a delete, a blade, an
   insert of a range, or a move within the primary storyline. When the project's newest base is no
@@ -75,17 +77,34 @@ clips, markers, transitions on its edges) goes with it, which the answer says; a
 piece the clip's effects, its own copies of anything with an id, and each connected clip and marker
 stays with the piece its frame is in. A trim keeps markers and connected clips on the frames they
 were on; when it makes a clip play footage it did not play before and the clip has effects or
-adjustments, the answer says so for that clip, since they now cover that footage too. A move to
+adjustments, the answer says so for that clip, since they cover that footage too. A move to
 where a clip already is changes nothing. Anything that cannot be written exactly is refused with
-the reason and the plain export offered: a cut between two frames of the project or of the media, a
+the reason and the plain export offered: a cut between two frames of the project and of the media, a
 trim that cuts off the frame a connected item hangs on or would hang a connected item before its
 parent's first frame, a trim that names no change, a trim that leaves a transition less media
-than it plays, a clip shorter than the transition on its edge, a speed change, a blade of an
-audition or of a connected clip, or a split edit the change would have to guess. Before any file is
-written, cut0 checks it: every id given once, every reference resolving, every time a whole or
-fractional count of seconds that is not negative, and the primary storyline on the project's frames
-when the base was. A file that fails is not written and the call is
+than it plays, a clip shorter than the transition on its edge, a speed change or scaled rate
+conform, a blade of an audition or of a connected clip, or a split edit the change would have to
+guess. Before any file is written, cut0 checks it: every id given once, every reference resolving,
+every time a whole or fractional count of seconds that is not negative, and the primary storyline on
+the project's frames when the base was. A file that fails is not written and the call is
 refused.
+
+Mixed frame rates and rate conform follow the FCPXML DTD's timing rules. Every item's `offset` and
+`duration`, and every connected item's place in sequence time, sit on the sequence's frame grid. For
+a clip whose media rate differs from the sequence rate without speed scaling (`<conform-rate>` with
+`scaleEnabled="0"`, or no `<conform-rate>` element, so one second in the sequence plays one second
+of source media through frame sampling), an inserted clip opens on its media's frame grid and writes
+`<conform-rate scaleEnabled="0" srcFrameRate="..."/>`, while a blade or start trim over a base may
+place `start` on the media's frames, on the project's frames, or whole project frames from the
+clip's base `start`. Shifting a mixed-rate clip's `start` by whole project frames keeps every
+connected item (titles, sound, connected clips and connected storylines) on the project's edit
+frames and anchored to the same content frame; a shift that would move any connected item between
+two project frames is refused. When `<conform-rate>` enables speed scaling (`scaleEnabled="1"`, or
+`scaleEnabled` omitted because the DTD defaults it to `"1"`, with a source rate different from the
+sequence rate, using `srcFrameRate` when given or the clip's format rate otherwise), cut0 treats the
+clip like a retimed clip: it is listed with `rateScaled: true`, carried byte for byte by versions,
+allowed to move or delete, and refused on trim or blade. A `<conform-rate>` whose source rate
+matches the sequence rate does not scale playback and stays editable.
 
 ### Held media
 

@@ -16,7 +16,7 @@ import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT }
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld } from './holds.mjs';
-import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID, isSceneClaim } from './records.mjs';
+import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
@@ -866,13 +866,30 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
           about = rec.about;
           note = `cut0 ${r}`;
         } else {
-          const s = parseSubject(r, { project: a.project, getAsset }, field);
-          if (!s.about?.in) {
-            const asset = getAsset(s.about?.asset);
-            if (!asset) throw new Refusal({ field, fix: 'give a range, not the whole project.' });
-            about = { asset: asset.id, in: '0', out: String(asset.duration) };
-          } else about = s.about;
-          note = `cut0 ${s.subject}`;
+          const uriM = base && typeof r === 'string' ? /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(r) : null;
+          const explicit = uriM ? { asset: uriM[1], in: uriM[2], out: uriM[3] }
+            : (base && r && typeof r === 'object' && !Array.isArray(r) && (r.in !== undefined || r.out !== undefined) ? r : null);
+          if (explicit) {
+            const a0 = typeof explicit.asset === 'string' && ASSET_ID.test(explicit.asset) ? getAsset(explicit.asset) : null;
+            if (!a0) throw new Refusal({ field, fix: `asset ${JSON.stringify(explicit.asset)} is not in project ${a.project}: find asset ids with find or read("cut0://project/${a.project}").` }, 404);
+            const grid = gridOf(a0);
+            if (!grid) throw new Refusal({ field, fix: `${a0.id} is a ${a0.type}: ranges apply to video, sound and sequences only. Use "cut0://asset/${a0.id}" as the subject.` });
+            const ri = readTime(explicit.in); const ro = readTime(explicit.out);
+            if (!ri || !ro) throw new Refusal({ field, fix: 'in and out are seconds from the start of the asset, as numbers (3.5) or exactly ("7007/2000"), with out after in.' });
+            if (ro.cmp(ri) <= 0) throw new Refusal({ field, fix: 'in is a time from 0 on, and out later than in.' });
+            const dur = seconds(a0.media?.duration_exact ?? a0.duration_exact ?? a0.duration ?? 0);
+            if (ro.sub(dur).toNumber() > 2 / grid.toNumber() + 0.001) throw new Refusal({ field, fix: `out ${round6(ro.toNumber())} s is past the end of ${a0.id} (${a0.duration} s).` });
+            about = { asset: a0.id, in: ri.toString(), out: ro.toString() };
+            note = `cut0 cut0://range/${a0.id}/${about.in}-${about.out}`;
+          } else {
+            const s = parseSubject(r, { project: a.project, getAsset }, field);
+            if (!s.about?.in) {
+              const asset = getAsset(s.about?.asset);
+              if (!asset) throw new Refusal({ field, fix: 'give a range, not the whole project.' });
+              about = { asset: asset.id, in: '0', out: String(asset.duration) };
+            } else about = s.about;
+            note = `cut0 ${s.subject}`;
+          }
         }
         const asset = getAsset(about.asset);
         const src = store.assetPaths(about.asset, a.project)[0]?.path;

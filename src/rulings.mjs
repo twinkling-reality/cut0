@@ -13,9 +13,9 @@
 //
 // Only the owner goes against a no, with the owner action "allow": for one run (an allow event that
 // names the run), or for good (kept as a reversal of the no). Agreeing to a plan never does.
-import { readTime } from './records.mjs';
+import { readTime, gridOf, snap } from './records.mjs';
 import { layout, mediaGrid } from './fcpxml.mjs';
-import { Q, readTv } from './time.mjs';
+import { Q, readTv, isOnGrid, seconds, frameAtOrBefore, onGrid } from './time.mjs';
 
 const RULING_ID = /\bt[1-9]\d{0,11}\b/g;
 const ASSET_IN_TEXT = /\ba[0-9a-f]{16}\b/g;
@@ -190,6 +190,43 @@ export function createRulings({ store, checks }) {
     return rd.noesOf(p.project).filter((n) => n.author === 'owner' && subjectOf(n.data) === key).at(-1) ?? null;
   }
 
+  // Media-grid-canonicalized projection of an export as laid down, matching how graph.mjs stores
+  // proposed branch ranges via toRange and layout. Computed only when at least one video clip starts
+  // off its media's frame grid (as in a mixed-rate base clip starting on project frames).
+  function canonPlay(laid, rd, rate = laid.rate) {
+    const clips = laid.clips ?? [];
+    if (!clips.length) return null;
+    let offGrid = false;
+    for (const c of clips) {
+      const a = rd.asset(c.asset);
+      if (!a) return null;
+      if (a.type === 'video' && !isOnGrid(Q.of(c.in), mediaGrid(a))) { offGrid = true; break; }
+    }
+    if (!offGrid) return null;
+    try {
+      const seq = Q.of(laid.rate);
+      const ranges = [];
+      for (const c of clips) {
+        const a = rd.asset(c.asset);
+        const grid = gridOf(a);
+        if (!grid) return null;
+        const tIn = Q.of(c.in);
+        const tOut = tIn.add(new Q(BigInt(c.frames)).div(seq));
+        const rIn = snap(tIn, grid);
+        let rOut = snap(tOut, grid);
+        const dur = seconds(a.media?.duration_exact ?? a.duration_exact ?? a.duration ?? 0);
+        const end = onGrid(frameAtOrBefore(dur, grid), grid);
+        if (rOut.cmp(end) > 0) {
+          if (rOut.sub(dur).toNumber() > 2 / grid.toNumber() + 0.001) return null;
+          rOut = end;
+        }
+        if (rOut.cmp(rIn) <= 0) return null;
+        ranges.push({ asset: a, in: rIn.toString(), out: rOut.toString(), held: rd.held(c.asset) });
+      }
+      return playOf(layout(ranges, rate), rd.asset);
+    } catch { return null; }
+  }
+
   // The standing noes an export by this lane breaks, less those the owner allowed for it: [{ ruling,
   // field }], field naming the range that breaks it (or all the ranges, for a version). laid is the
   // export as written ({ rate, clips }). over: for an export over the owner's timeline, what the checks
@@ -210,6 +247,8 @@ export function createRulings({ store, checks }) {
     }
     const run = runOf(laid.clips.map((c) => c.asset));
     let play = null;
+    let canon = undefined;
+    const canonOf = () => (canon === undefined ? (canon = canonPlay(laid, rd)) : canon);
     const plays = new Map();
     const playsOf = (v) => {
       if (!plays.has(v.id)) {
@@ -225,7 +264,8 @@ export function createRulings({ store, checks }) {
       for (const v of field ? [] : n.versions) {
         if (v.run !== run || v.ranges.some((r) => !rd.asset(r.asset))) continue;
         play ??= playOf(laid, rd.asset);
-        if (samePlay(playsOf(v), play)) { field = 'ranges'; break; }
+        const vp = playsOf(v);
+        if (samePlay(vp, play) || samePlay(vp, canonOf())) { field = 'ranges'; break; }
       }
       if (field) out.push({ ruling: n.id, field });
     }
@@ -291,7 +331,13 @@ export function createRulings({ store, checks }) {
       const at = Q.of(later.rate).eq(Q.of(earlier.rate)) ? earlier : layout(earlier.clips.map((c) => ({
         asset: rd.asset(c.asset), in: c.in, out: Q.of(c.in).add(new Q(BigInt(c.frames)).div(Q.of(earlier.rate))).toString(),
       })), later.rate);
-      return samePlay(playOf(later, rd.asset), playOf(at, rd.asset));
+      const pLater = playOf(later, rd.asset);
+      const pEarlier = playOf(at, rd.asset);
+      if (samePlay(pLater, pEarlier)) return true;
+      if (pLater.pieces.some((p) => p.gap) || pEarlier.pieces.some((p) => p.gap)) return false;
+      const cLater = canonPlay(later, rd, later.rate);
+      const cEarlier = canonPlay(earlier, rd, later.rate);
+      return (cLater || cEarlier) ? samePlay(cLater ?? pLater, cEarlier ?? pEarlier) : false;
     } catch { return false; }
   }
 
