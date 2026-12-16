@@ -46,5 +46,5 @@ are the only ones that reach the proxy. Pages on 127.0.0.1, localhost and [::1] 
 their WebSocket opens. All the while, lsof finds no socket of that Chrome's processes to anything but
 127.0.0.1 or ::1, and none on the mDNS port. The passkey test also checks that the proxy saw nothing.
 
-The tests check that exports validate against the DTD. They do not import an export into Final Cut
-Pro.
+The tests check that exports validate against the DTD, with `xmllint --nonet`, so no DTD or entity
+is fetched over the network. They do not import an export into Final Cut Pro.

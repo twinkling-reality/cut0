@@ -24,7 +24,7 @@ function validate(xml) {
   if (!hasDtd) return;
   const file = path.join(dir, `check-${Date.now()}-${Math.random().toString(36).slice(2)}.fcpxml`);
   fs.writeFileSync(file, xml);
-  execFileSync('xmllint', ['--noout', '--dtdvalid', DTD, file], { stdio: 'pipe' });
+  execFileSync('xmllint', ['--nonet', '--noout', '--dtdvalid', DTD, file], { stdio: 'pipe' });
 }
 
 before(() => { dir = tmpDir('fcpxml'); });
