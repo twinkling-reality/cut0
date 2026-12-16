@@ -124,24 +124,76 @@ function lsofPath(fd) {
   });
 }
 
-export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), workDir, log = () => {} } = {}) {
+export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), cacheDir, workDir, log = () => {} } = {}) {
   let building = null;
   let versions = null;
+  const rawCache = cacheDir !== undefined ? cacheDir : process.env.CUT0_EXTRACT_CACHE;
+  const resolvedCache = typeof rawCache === 'string' && rawCache.trim() ? path.resolve(rawCache.trim()) : null;
 
   // Build the Swift tool once per source version, into binDir, named by the source's hash.
+  // When cacheDir (or CUT0_EXTRACT_CACHE) is set, reuse a verified cached binary across fresh runs
+  // and save newly compiled binaries back into the cache atomically.
   async function tool() {
     if (building) return building;
     building = (async () => {
       const src = await fsp.readFile(SWIFT_SOURCE);
       const tag = crypto.createHash('sha256').update(src).digest('hex').slice(0, 12);
+      const name = `cut0-extract-${tag}`;
       fs.mkdirSync(binDir, { recursive: true, mode: 0o700 });
-      const bin = path.join(binDir, `cut0-extract-${tag}`);
+      const bin = path.join(binDir, name);
       if (fs.existsSync(bin)) return bin;
-      const tmp = `${bin}.part-${process.pid}`;
+      const tmp = `${bin}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+      if (resolvedCache) {
+        const cached = path.join(resolvedCache, name);
+        let fh = null;
+        try {
+          fh = await fsp.open(cached, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          const st = await fh.stat();
+          const own = !process.getuid || st.uid === process.getuid();
+          if (st.isFile() && st.size > 0 && own && (st.mode & 0o002) === 0) {
+            const buf = await fh.readFile();
+            await fsp.writeFile(tmp, buf, { mode: 0o700 });
+            await fsp.chmod(tmp, 0o700);
+            await fsp.rename(tmp, bin);
+            log(`reused cached cut0-extract (${tag})`);
+            return bin;
+          }
+        } catch (e) {
+          await fsp.rm(tmp, { force: true }).catch(() => {});
+          if (e?.code !== 'ENOENT' && e?.code !== 'ELOOP') log(`cache reuse skipped for cut0-extract (${tag}): ${e.message}`);
+        } finally {
+          await fh?.close().catch(() => {});
+        }
+      }
       log(`building cut0-extract (${tag})`);
       // A build, never at the QoS of what the owner is looking at, whoever asked first.
-      await withQos('utility', () => run(...nicedCmd('swiftc', ['-O', SWIFT_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 }));
-      await fsp.rename(tmp, bin);
+      try {
+        await withQos('utility', () => run(...nicedCmd('swiftc', ['-O', SWIFT_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 }));
+        await fsp.chmod(tmp, 0o700);
+        await fsp.rename(tmp, bin);
+      } catch (e) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        throw e;
+      }
+      if (resolvedCache && path.resolve(binDir) !== resolvedCache) {
+        const cached = path.join(resolvedCache, name);
+        const ctmp = `${cached}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+        try {
+          let lst = null;
+          try { lst = fs.lstatSync(resolvedCache); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+          if (lst && (lst.isSymbolicLink() || !lst.isDirectory())) {
+            log(`could not save cut0-extract (${tag}) to cache: cache path is not a plain folder`);
+          } else {
+            if (!lst) fs.mkdirSync(resolvedCache, { recursive: true, mode: 0o700 });
+            await fsp.copyFile(bin, ctmp);
+            await fsp.chmod(ctmp, 0o700);
+            await fsp.rename(ctmp, cached);
+          }
+        } catch (e) {
+          await fsp.rm(ctmp, { force: true }).catch(() => {});
+          log(`could not save cut0-extract (${tag}) to cache: ${e.message}`);
+        }
+      }
       return bin;
     })();
     building.catch(() => { building = null; });

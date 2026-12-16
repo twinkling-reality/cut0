@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { execFile } from 'node:child_process';
-import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, ROOT } from './helpers.mjs';
+import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, ROOT, BIN_DIR } from './helpers.mjs';
 
 let d;
 let dir;
@@ -108,8 +108,44 @@ test('cut0 demo refuses reserved ports and non-empty folders with exit code 2', 
   const blocked = await cli(['demo', '--port', '0', '--data', full, '--no-serve']);
   assert.equal(blocked.code, 2);
   assert.match(blocked.stderr, /not empty/);
+
+  // Non-empty sibling -keys and -footage folders are refused cleanly with exit code 2.
+  const sibKeysBase = path.join(dir, 'demo-sib-keys');
+  fs.mkdirSync(`${sibKeysBase}-keys`, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(`${sibKeysBase}-keys`, 'keep'), 'x');
+  const blockedKeys = await cli(['demo', '--port', '0', '--data', sibKeysBase, '--no-serve']);
+  assert.equal(blockedKeys.code, 2);
+  assert.match(blockedKeys.stderr, /keys/);
+  assert.equal(fs.existsSync(sibKeysBase), false);
+
+  const sibFootBase = path.join(dir, 'demo-sib-footage');
+  fs.mkdirSync(`${sibFootBase}-footage`, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(`${sibFootBase}-footage`, 'keep'), 'x');
+  const blockedFoot = await cli(['demo', '--port', '0', '--data', sibFootBase, '--no-serve']);
+  assert.equal(blockedFoot.code, 2);
+  assert.match(blockedFoot.stderr, /footage/);
+  assert.equal(fs.existsSync(sibFootBase), false);
+
+  // --cache without a path is refused cleanly.
+  const badCacheFlag = await cli(['demo', '--port', '0', '--data', path.join(dir, 'demo-bad-cache'), '--cache', '--no-serve']);
+  assert.equal(badCacheFlag.code, 2);
+  assert.match(badCacheFlag.stderr, /--cache/);
+
+  // --cache <dir> and CUT0_EXTRACT_CACHE reuse the cached Swift extractor without running swiftc.
+  const failSwiftDir = path.join(dir, 'fail-swiftc');
+  fs.mkdirSync(failSwiftDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(failSwiftDir, 'swiftc'), `#!${process.execPath}\nconsole.error('swiftc should not run');\nprocess.exit(99);\n`, { mode: 0o700 });
+  const noSwiftPath = `${failSwiftDir}:${process.env.PATH}`;
+
   const freshDir = path.join(dir, 'demo-fresh');
-  const okDemo = await cli(['demo', '--port', '0', '--data', freshDir, '--no-serve']);
+  const okDemo = await cli(['demo', '--port', '0', '--data', freshDir, '--cache', BIN_DIR, '--no-serve'], { PATH: noSwiftPath });
   assert.equal(okDemo.code, 0, okDemo.stderr);
   assert.match(okDemo.stdout, /Demo ready in/);
+  assert.ok(fs.readdirSync(path.join(freshDir, 'bin')).some((f) => f.startsWith('cut0-extract-')));
+
+  const freshEnvDir = path.join(dir, 'demo-fresh-env');
+  const okEnvDemo = await cli(['demo', '--port', '0', '--data', freshEnvDir, '--no-serve'], { PATH: noSwiftPath, CUT0_EXTRACT_CACHE: BIN_DIR });
+  assert.equal(okEnvDemo.code, 0, okEnvDemo.stderr);
+  assert.match(okEnvDemo.stdout, /Demo ready in/);
+  assert.ok(fs.readdirSync(path.join(freshEnvDir, 'bin')).some((f) => f.startsWith('cut0-extract-')));
 });

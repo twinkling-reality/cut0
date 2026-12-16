@@ -197,7 +197,12 @@ export async function startDaemon(opts = {}) {
     store.close();
     throw e;
   }
-  const extractor = createExtractor({ binDir: opts.binDir ?? path.join(realData, 'bin'), workDir: path.join(realData, 'work'), log });
+  const extractor = createExtractor({
+    binDir: opts.binDir ?? path.join(realData, 'bin'),
+    ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}),
+    workDir: path.join(realData, 'work'),
+    log,
+  });
   // By default each job sets its own QoS (utility for proxies, background for analysis); qos
   // "background", "utility" or null sets one level for all of them.
   setQos(opts.qos === undefined ? 'tier' : opts.qos);

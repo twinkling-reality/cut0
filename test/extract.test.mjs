@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpDir, makeMedia, BIN_DIR } from './helpers.mjs';
-import { createExtractor, heldFrames } from '../src/extract.mjs';
+import { createExtractor, heldFrames, SWIFT_SOURCE } from '../src/extract.mjs';
 import { speechSpans, moments, topLabels } from '../src/ingest.mjs';
 
 let dir;
@@ -109,4 +109,93 @@ test('the kernel\'s path of an open file is known at once, before the tool is bu
     assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`);
     assert.equal(await x.fdPath(-1), null);
   } finally { await fh.close(); }
+});
+
+test('createExtractor populates and reuses a shared build cache via cacheDir or CUT0_EXTRACT_CACHE and rejects symlinks or world-writable cache entries', async () => {
+  const fs = await import('node:fs');
+  const crypto = await import('node:crypto');
+  const base = tmpDir('extract-cache');
+  // Ensure BIN_DIR has the real compiled binary (built by the first test).
+  const refInfo = await ex.info();
+  assert.equal(refInfo.extract, 'cut0-extract 5');
+  const tag = crypto.createHash('sha256').update(fs.readFileSync(SWIFT_SOURCE)).digest('hex').slice(0, 12);
+  const builtName = `cut0-extract-${tag}`;
+  const realBin = path.join(BIN_DIR, builtName);
+  assert.equal(fs.existsSync(realBin), true, 'compiled binary exists in BIN_DIR');
+
+  // Fake swiftc that copies realBin to -o <out> so cache-populate runs fast without recompiling.
+  const copySwiftDir = path.join(base, 'copy-swiftc');
+  fs.mkdirSync(copySwiftDir, { recursive: true, mode: 0o700 });
+  const copySwift = path.join(copySwiftDir, 'swiftc');
+  fs.writeFileSync(copySwift, `#!${process.execPath}\nconst fs = require('node:fs');\nconst i = process.argv.indexOf('-o');\nfs.copyFileSync(${JSON.stringify(realBin)}, process.argv[i + 1]);\nfs.chmodSync(process.argv[i + 1], 0o700);\n`, { mode: 0o700 });
+
+  // Fake swiftc that always fails, proving cache hits never invoke swiftc.
+  const failSwiftDir = path.join(base, 'fail-swiftc');
+  fs.mkdirSync(failSwiftDir, { recursive: true, mode: 0o700 });
+  const failSwift = path.join(failSwiftDir, 'swiftc');
+  fs.writeFileSync(failSwift, `#!${process.execPath}\nconsole.error('swiftc must not run on cache hit');\nprocess.exit(99);\n`, { mode: 0o700 });
+
+  const sharedCache = path.join(base, 'shared-cache');
+  const origPath = process.env.PATH;
+  const origEnv = process.env.CUT0_EXTRACT_CACHE;
+  try {
+    // 1. Cold cache: build populates both binDir and sharedCache.
+    delete process.env.CUT0_EXTRACT_CACHE;
+    process.env.PATH = `${copySwiftDir}:${origPath}`;
+    const bin1 = path.join(base, 'bin1');
+    const logs1 = [];
+    const ex1 = createExtractor({ binDir: bin1, cacheDir: sharedCache, workDir: path.join(base, 'work1'), log: (m) => logs1.push(m) });
+    const v1 = await ex1.info();
+    assert.equal(v1.extract, 'cut0-extract 5');
+    assert.equal(fs.existsSync(path.join(bin1, builtName)), true);
+    assert.equal(fs.existsSync(path.join(sharedCache, builtName)), true, 'cold build populates shared cache');
+    assert.equal(fs.statSync(path.join(sharedCache, builtName)).mode & 0o777, 0o700);
+
+    // 2. Warm cache via explicit cacheDir option: reuses cached binary without invoking swiftc.
+    process.env.PATH = `${failSwiftDir}:${origPath}`;
+    const bin2 = path.join(base, 'bin2');
+    const logs2 = [];
+    const ex2 = createExtractor({ binDir: bin2, cacheDir: sharedCache, workDir: path.join(base, 'work2'), log: (m) => logs2.push(m) });
+    const v2 = await ex2.info();
+    assert.equal(v2.extract, 'cut0-extract 5', `logs: ${logs2.join('; ')}`);
+    assert.equal(fs.existsSync(path.join(bin2, builtName)), true);
+    assert.ok(logs2.some((l) => /reused cached cut0-extract/.test(l)), logs2.join('; '));
+    assert.ok(!logs2.some((l) => /building cut0-extract/.test(l)), logs2.join('; '));
+
+    // 3. Warm cache via CUT0_EXTRACT_CACHE env var (cacheDir omitted).
+    process.env.CUT0_EXTRACT_CACHE = sharedCache;
+    const bin3 = path.join(base, 'bin3');
+    const logs3 = [];
+    const ex3 = createExtractor({ binDir: bin3, workDir: path.join(base, 'work3'), log: (m) => logs3.push(m) });
+    const v3 = await ex3.info();
+    assert.equal(v3.extract, 'cut0-extract 5', `logs: ${logs3.join('; ')}`);
+    assert.equal(fs.existsSync(path.join(bin3, builtName)), true);
+    assert.ok(logs3.some((l) => /reused cached cut0-extract/.test(l)), logs3.join('; '));
+
+    // 4. Symlink inside cache directory must be ignored (never copied or executed).
+    delete process.env.CUT0_EXTRACT_CACHE;
+    const symCache = path.join(base, 'sym-cache');
+    fs.mkdirSync(symCache, { recursive: true, mode: 0o700 });
+    fs.symlinkSync(realBin, path.join(symCache, builtName));
+    const bin4 = path.join(base, 'bin4');
+    const ex4 = createExtractor({ binDir: bin4, cacheDir: symCache, workDir: path.join(base, 'work4') });
+    const v4 = await ex4.info();
+    assert.equal(v4.extract, null, 'symlink in cache must be refused and fall through to failing swiftc');
+    assert.equal(fs.existsSync(path.join(bin4, builtName)), false);
+
+    // 5. World-writable cached binary must be ignored.
+    const worldCache = path.join(base, 'world-cache');
+    fs.mkdirSync(worldCache, { recursive: true, mode: 0o700 });
+    fs.copyFileSync(realBin, path.join(worldCache, builtName));
+    fs.chmodSync(path.join(worldCache, builtName), 0o777);
+    const bin5 = path.join(base, 'bin5');
+    const ex5 = createExtractor({ binDir: bin5, cacheDir: worldCache, workDir: path.join(base, 'work5') });
+    const v5 = await ex5.info();
+    assert.equal(v5.extract, null, 'world-writable cache entry must be refused');
+    assert.equal(fs.existsSync(path.join(bin5, builtName)), false);
+  } finally {
+    process.env.PATH = origPath;
+    if (origEnv === undefined) delete process.env.CUT0_EXTRACT_CACHE;
+    else process.env.CUT0_EXTRACT_CACHE = origEnv;
+  }
 });

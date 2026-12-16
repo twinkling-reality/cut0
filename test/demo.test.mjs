@@ -19,6 +19,69 @@ test('createDemo refuses reserved ports and non-empty data folders without touch
   assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
 });
 
+test('createDemo refuses non-empty or non-directory sibling -keys, -footage, and explicit keyDir without creating dataDir', async () => {
+  const root = tmpDir('demo-siblings');
+
+  // Non-empty sibling <dataDir>-keys
+  const dataA = path.join(root, 'a');
+  const keysA = `${dataA}-keys`;
+  fs.mkdirSync(keysA, { recursive: true, mode: 0o700 });
+  const keySentinel = path.join(keysA, 'log.key');
+  fs.writeFileSync(keySentinel, 'keep-key');
+  await assert.rejects(
+    () => createDemo({ port: 0, dataDir: dataA }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /keys/.test(e.message) && /not empty/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataA), false, 'dataDir must not be created when -keys is refused');
+  assert.equal(fs.readFileSync(keySentinel, 'utf8'), 'keep-key');
+
+  // Non-empty sibling <dataDir>-footage
+  const dataB = path.join(root, 'b');
+  const footageB = `${dataB}-footage`;
+  fs.mkdirSync(footageB, { recursive: true, mode: 0o700 });
+  const clipSentinel = path.join(footageB, 'dawn.mp4');
+  fs.writeFileSync(clipSentinel, 'keep-clip');
+  await assert.rejects(
+    () => createDemo({ port: 0, dataDir: dataB }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /footage/.test(e.message) && /not empty/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataB), false, 'dataDir must not be created when -footage is refused');
+  assert.equal(fs.readFileSync(clipSentinel, 'utf8'), 'keep-clip');
+
+  // Regular file at sibling <dataDir>-footage
+  const dataC = path.join(root, 'c');
+  const fileFootageC = `${dataC}-footage`;
+  fs.writeFileSync(fileFootageC, 'not-a-dir');
+  await assert.rejects(
+    () => createDemo({ port: 0, dataDir: dataC }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /not a folder/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataC), false, 'dataDir must not be created when -footage is a file');
+  assert.equal(fs.readFileSync(fileFootageC, 'utf8'), 'not-a-dir');
+
+  // Non-empty explicit keyDir
+  const dataD = path.join(root, 'd');
+  const explicitKeys = path.join(root, 'custom-keys');
+  fs.mkdirSync(explicitKeys, { recursive: true, mode: 0o700 });
+  const expSentinel = path.join(explicitKeys, 'head.json');
+  fs.writeFileSync(expSentinel, '{}');
+  await assert.rejects(
+    () => createDemo({ port: 0, dataDir: dataD, keyDir: explicitKeys }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /keys/.test(e.message) && /not empty/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataD), false, 'dataDir must not be created when explicit keyDir is refused');
+  assert.equal(fs.readFileSync(expSentinel, 'utf8'), '{}');
+
+  const dataE = path.join(root, 'e');
+  const badCache = path.join(root, 'cache-file');
+  fs.writeFileSync(badCache, 'not-a-dir');
+  await assert.rejects(
+    () => createDemo({ port: 0, dataDir: dataE, cacheDir: badCache }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /cache/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataE), false, 'dataDir must not be created when cacheDir is a file');
+});
+
 test('createDemo builds a synthetic film with parts, roles, versions, threads, a finished run and a live run, and stops cleanly', { timeout: 60000 }, async () => {
   const root = tmpDir('demo-e2e');
   const dataDir = path.join(root, 'data');

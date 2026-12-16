@@ -32,6 +32,7 @@ Starts the daemon.
 | `--footage <dir>` | A folder whose media the board may post and serve. Repeat for more. |
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
+| `--cache <dir>` | Shared build cache folder for the compiled Swift extractor (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
 | `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
@@ -56,7 +57,7 @@ Extra arguments to `start` go to `cut0 serve`.
 ## demo
 
 ```sh
-cut0 demo [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--no-serve]
+cut0 demo [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
 ```
 
 Creates a synthetic film (generated with `ffmpeg` test patterns and tones, zero real footage) in a
@@ -64,8 +65,10 @@ fresh data folder with ordered scenes, scene roles, Final Cut project versions a
 carrying one-line directions and craft steps, threads spanning scenes, one completed Agent run
 (with a sub-agent, craft concepts, exact film ranges and two versions to choose from), and one
 Agent run actively working. Prints the board link and serves until interrupted; `--no-serve` builds
-the demo and stops cleanly. Refuses reserved ports (`4756`, `4777`, `4793`) and refuses an existing
-non-empty `--data` folder with exit code 2.
+the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the compiled Swift
+extractor across repeated fresh demo runs without recompiling. Refuses reserved ports (`4756`,
+`4777`, `4793`) and refuses existing non-empty `--data`, `<data>-keys` (or `--keys`) or
+`<data>-footage` folders with exit code 2.
 
 ## listen-check
 

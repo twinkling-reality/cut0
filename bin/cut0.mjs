@@ -11,12 +11,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
-             [--board <dir>] [--load-limit <cores>] [--accept-log] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
+             [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
              [--agent <program>] [--agent-model <name>]   (the claude CLI that runs Ask and Agent requests)
              [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
-  demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--no-serve]
+  demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
                                             (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
   listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] | --app <bundle id> | --pid <pid>
              [--separate <dir>] [--separate-device mps|cpu]
@@ -225,11 +225,13 @@ async function main(argv) {
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
   switch (cmd) {
     case 'serve': {
+      if (a.cache === true) { console.error('--cache needs a folder path.'); return 2; }
       const { startDaemon } = await import('../src/daemon.mjs');
       const d = await startDaemon({
         port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
         backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
+        cacheDir: typeof a.cache === 'string' ? a.cache : undefined,
         qos: a.qos === 'off' ? null : typeof a.qos === 'string' ? a.qos : undefined,
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
         claudeProjects: typeof a['claude-projects'] === 'string' ? a['claude-projects'] : undefined,
@@ -245,6 +247,7 @@ async function main(argv) {
       return null;
     }
     case 'demo': {
+      if (a.cache === true) { console.error('Refused: --cache needs a folder path.'); return 2; }
       const { createDemo, DEMO_DEFAULT_PORT } = await import('../src/demo.mjs');
       let demo;
       try {
@@ -253,6 +256,7 @@ async function main(argv) {
           dataDir: typeof a.data === 'string' ? a.data : undefined,
           keyDir: typeof a.keys === 'string' ? a.keys : undefined,
           boardDir: typeof a.board === 'string' ? a.board : undefined,
+          cacheDir: typeof a.cache === 'string' ? a.cache : undefined,
           quiet: true,
         });
       } catch (e) {

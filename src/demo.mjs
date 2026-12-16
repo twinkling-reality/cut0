@@ -88,6 +88,52 @@ function buildLibraryDoc() {
   };
 }
 
+// Resolve symlinks on the deepest existing ancestor so sibling paths match fs.realpathSync(dataDir)
+// even before dataDir is created.
+function resolveReal(p) {
+  const abs = path.resolve(p);
+  const parts = [];
+  let cur = abs;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(cur), ...parts);
+    } catch (e) {
+      if (e.code !== 'ENOENT') return abs;
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      parts.unshift(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+function checkEmptyDir(dir, field, label) {
+  let lst;
+  try { lst = fs.lstatSync(dir); } catch (e) {
+    if (e.code === 'ENOENT') return;
+    throw e;
+  }
+  if (lst.isSymbolicLink()) {
+    let st;
+    try { st = fs.statSync(dir); } catch {
+      throw new Refusal({ field, fix: `${label} (${dir}) is a broken link: give a fresh folder for the demo.` }, 409);
+    }
+    if (!st.isDirectory()) {
+      throw new Refusal({ field, fix: `${label} (${dir}) exists and is not a folder: give a fresh folder for the demo.` }, 409);
+    }
+    if (fs.readdirSync(dir).length > 0) {
+      throw new Refusal({ field, fix: `${label} already exists and is not empty: give a fresh folder so existing data is never overwritten.` }, 409);
+    }
+    return;
+  }
+  if (!lst.isDirectory()) {
+    throw new Refusal({ field, fix: `${label} (${dir}) exists and is not a folder: give a fresh folder for the demo.` }, 409);
+  }
+  if (fs.readdirSync(dir).length > 0) {
+    throw new Refusal({ field, fix: `${label} already exists and is not empty: give a fresh folder so existing data is never overwritten.` }, 409);
+  }
+}
+
 export async function createDemo(opts = {}) {
   const port = opts.port !== undefined ? Number(opts.port) : DEMO_DEFAULT_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -98,25 +144,44 @@ export async function createDemo(opts = {}) {
   }
 
   let dataDir;
+  let createdDataDir = false;
   if (opts.dataDir !== undefined && opts.dataDir !== null) {
     dataDir = path.resolve(opts.dataDir);
-    if (fs.existsSync(dataDir)) {
-      if (!fs.statSync(dataDir).isDirectory()) {
-        throw new Refusal({ field: 'data', fix: `${dataDir} exists and is not a folder: give a fresh folder for the demo.` }, 409);
-      }
-      if (fs.readdirSync(dataDir).length > 0) {
-        throw new Refusal({ field: 'data', fix: 'the demo data folder already exists and is not empty: give a fresh folder so existing data is never overwritten.' }, 409);
-      }
-    } else {
-      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    }
+    checkEmptyDir(dataDir, 'data', 'the demo data folder');
   } else {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-demo-'));
     fs.chmodSync(dataDir, 0o700);
+    createdDataDir = true;
+  }
+  const realDataTarget = resolveReal(dataDir);
+  const keyDir = opts.keyDir ? path.resolve(opts.keyDir) : `${realDataTarget}-keys`;
+  const footageDir = `${realDataTarget}-footage`;
+  const rawCache = opts.cacheDir !== undefined ? opts.cacheDir : process.env.CUT0_EXTRACT_CACHE;
+  const cacheDir = typeof rawCache === 'string' && rawCache.trim() ? path.resolve(rawCache.trim()) : undefined;
+  try {
+    checkEmptyDir(keyDir, 'keys', 'the demo keys folder');
+    checkEmptyDir(footageDir, 'footage', 'the demo footage folder');
+    if (cacheDir) {
+      let lst = null;
+      try { lst = fs.lstatSync(cacheDir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (lst) {
+        let isDir = lst.isDirectory();
+        if (lst.isSymbolicLink()) {
+          try { isDir = fs.statSync(cacheDir).isDirectory(); } catch { isDir = false; }
+        }
+        if (!isDir) {
+          throw new Refusal({ field: 'cache', fix: `the extractor cache path (${cacheDir}) exists and is not a folder: give a folder for --cache.` }, 409);
+        }
+      }
+    }
+  } catch (e) {
+    if (createdDataDir) fs.rmdirSync(dataDir);
+    throw e;
+  }
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   }
   const realData = fs.realpathSync(dataDir);
-  const keyDir = opts.keyDir ? path.resolve(opts.keyDir) : `${realData}-keys`;
-  const footageDir = `${realData}-footage`;
   const project = opts.project ?? 'demo-film';
   const title = opts.title ?? 'Harbor Morning (Demo)';
 
@@ -128,6 +193,7 @@ export async function createDemo(opts = {}) {
     keyDir,
     ...(opts.boardDir ? { boardDir: opts.boardDir } : {}),
     ...(opts.binDir ? { binDir: opts.binDir } : {}),
+    ...(cacheDir !== undefined ? { cacheDir } : {}),
     quiet: opts.quiet ?? true,
     pollMs: 100,
     loadLimit: Infinity,
