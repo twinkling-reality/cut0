@@ -1,3 +1,4 @@
+// Transcript hold remake gate. A speech run records the muted and held ranges it decoded with;
 // lines from a run that heard any currently held range are withheld immediately from door reads
 // and owner search until transcription remakes with padded held ranges silenced and cut out.
 import { test } from 'node:test';
