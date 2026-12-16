@@ -238,7 +238,7 @@ test('turned on, each tool call is one row in an external lane, redacted, with i
   const lane = 'claude-code:1a2b3c4d';
   assert.ok(rows.every((r) => r.lane === lane && r.via === 'claude-code' && r.project === 'film' && r.class === 'P'));
   assert.deepEqual(rows.map((r) => r.result.line), [
-    'Read a .md file', 'Ran "ANTHROPIC_API_KEY=[secret] cat <path> | wc -l"', 'Edited a .md file', 'Ran "npm test" (exit 1)', 'Wrote a .md file (declined)', 'Proposed a finding',
+    'Read a .md file', 'Count the lines', 'Edited a .md file', 'Ran "npm test" (exit 1)', 'Wrote a .md file (declined)', 'Proposed a finding',
   ]);
   assert.deepEqual(rows.map((r) => r.status), [200, 200, 200, 500, 403, 200]);
   assert.deepEqual(rows[3].refusal, { kind: 'error', exit: 1 });
@@ -279,6 +279,42 @@ test('turned on, each tool call is one row in an external lane, redacted, with i
   assert.deepEqual(Object.keys(snapshot(root)).sort(), Object.keys(before0).sort());
   assert.deepEqual(snapshot(root)[path.join(OTHER, `${S3}.jsonl`)], before0[path.join(OTHER, `${S3}.jsonl`)]);
   assert.equal(calls({ lane: 'claude-code:9c0d1e2f' }).length, 0, 'the folder that is off is not read');
+});
+
+test('a step reads in its own words: a Bash description or an action_summary, redacted and cut short; without one, the template', async () => {
+  const s = '3c3c3c3c-0000-4000-8000-00000000003c';
+  const f = path.join(root, FOLDER, `${s}.jsonl`);
+  fs.writeFileSync(f, jsonl(
+    prompt(s, 'cut the film'),
+    use(s, 'toolu_own_1', 'Bash', { command: 'osascript -e "tell app"', description: `Open the library at ${homeFile}\nthen wait` }),
+    result(s, 'toolu_own_1', 'ok'),
+    use(s, 'toolu_own_2', 'Bash', { command: 'npm run build', description: 'Build the site', run_in_background: true }),
+    result(s, 'toolu_own_2', 'Exit code 2\nboom', { error: true }),
+    use(s, 'toolu_own_3', 'mcp__computer-use__left_click', { coordinate: [10, 20], action_summary: `Opens the File menu with key ${fakeKey}` }),
+    result(s, 'toolu_own_3', 'clicked'),
+    use(s, 'toolu_own_4', 'Bash', { command: 'ls', description: '   ' }),
+    result(s, 'toolu_own_4', 'a'),
+    use(s, 'toolu_own_5', 'Bash', { command: 'true', description: 'w'.repeat(500) }),
+    result(s, 'toolu_own_5', ''),
+    use(s, 'toolu_own_6', 'Agent', { subagent_type: 'Explore', description: 'Find the tests', prompt: 'private' }),
+    result(s, 'toolu_own_6', 'done'),
+    use(s, 'toolu_own_7', 'mcp__cut0__find', { project: 'film', type: 'claim', action_summary: 'Searches the memory' }),
+    result(s, 'toolu_own_7', '{}'),
+    use(s, 'toolu_own_8', 'Bash', { command: 'sleep 1', description: 'Wait a second' }),
+  ));
+  d.claudeCode.tick();
+  const rows = calls({ lane: laneOf(s) }).reverse();
+  assert.deepEqual(rows.map((r) => r.result.line).slice(0, 4), [
+    'Open the library at <path> then wait', 'Build the site (in the background) (exit 2)', 'Opens the File menu with key [secret]', 'Ran "ls"',
+  ]);
+  assert.equal(rows[4].result.line, `${'w'.repeat(197)}...`, 'at most 200 characters');
+  assert.equal(rows[5].result.line, 'Started a subagent (Explore)', 'a subagent call keeps its template');
+  assert.equal(rows[6].result.line, 'Listed findings', 'a call to cut0\'s tools keeps the door\'s template');
+  // The call in flight says the same.
+  const st = await boardGet(d, '/api/board/claude-code');
+  assert.deepEqual(st.json.running.filter((x) => x.team === s).map((x) => x.line), ['Wait a second']);
+  append(f, result(s, 'toolu_own_8', ''));
+  d.claudeCode.tick();
 });
 
 test('followed as it grows: a half-written line waits, a replaced file is not kept twice', () => {

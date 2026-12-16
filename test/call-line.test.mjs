@@ -3,7 +3,7 @@
 // is kept to one bounded line with no control characters.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callLine, lineFor } from '../src/activity-lines.mjs';
+import { callLine, lineFor, stepLine } from '../src/activity-lines.mjs';
 
 const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
@@ -31,4 +31,18 @@ test('a line a connector or a run wrote is one line, cut short, with no control,
     assert.ok(!lone.test(line) && line.length <= 200, `cut at ${at}`);
   }
   assert.equal(callLine({ via: 'run', tool: 'run_answer', result: { line: 'Answered with a clip' } }), 'Answered with a clip', 'a plain line is kept as it is');
+});
+
+test('a Claude Code step reads in its own words when it has them, and as its template when not', () => {
+  assert.equal(stepLine('Bash', { command: 'npm test', description: 'Run the tests' }), 'Run the tests');
+  assert.equal(stepLine('Bash', { command: 'npm test', description: 'Run the tests' }, { status: 500, exit: 1 }), 'Run the tests (exit 1)');
+  assert.equal(stepLine('Bash', { command: 'npm test', description: 'Run the tests', run_in_background: true }), 'Run the tests (in the background)');
+  assert.equal(stepLine('Bash', { command: 'npm test' }), 'Ran "npm test"');
+  assert.equal(stepLine('Bash', { command: 'npm test', description: { withheld: 'text', bytes: 3000 } }), 'Ran "npm test"', 'withheld words are no line');
+  assert.equal(stepLine('Agent', { subagent_type: 'Explore', description: 'Find the tests' }), 'Started a subagent (Explore)', 'only Bash takes its description');
+  assert.equal(stepLine('mcp__computer-use__left_click', { action_summary: 'Opens the\nFile menu' }), 'Opens the File menu');
+  assert.equal(stepLine('Read', { file_path: '/srv/a.md', action_summary: 'Reads /srv/private/notes.md' }), 'Reads <path>');
+  const long = stepLine('Bash', { description: 'x'.repeat(400) }, { status: 403, kind: 'declined' });
+  assert.ok(long.length <= 200 && long.endsWith('... (declined)'), long);
+  assert.ok(!lone.test(stepLine('Bash', { description: `${'a'.repeat(195)}${'\u{1F3AC}'.repeat(10)}` })));
 });

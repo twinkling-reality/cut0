@@ -106,6 +106,12 @@ owner's words (Proposed a finding, Read a version, Read a stretch of a clip). A 
 at most 200 characters; text quoted from the arguments has no control, direction or zero-width
 characters, and no cut leaves half of a character.
 
+A Claude Code step that says what it does in its own words reads in them: a Bash call's
+`description`, or any tool's `action_summary` (the computer-use steps that click and pick menus
+carry one), with secrets and paths taken out, on one line. A background command still says it runs
+in the background, and how the step ended still follows. A step without such words, and a call to
+cut0's own tools, reads as its template says.
+
 ## Redaction
 
 What the log keeps of a call has secrets and paths taken out, and long text kept as its size and

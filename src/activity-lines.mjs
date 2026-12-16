@@ -265,6 +265,26 @@ export function lineFor(tool, args = {}, outcome = {}) {
   return cut(`${line}${ending(outcome)}`, LINE_MAX);
 }
 
+// The plain line of one step of a Claude Code session: the step's own short words for itself (a
+// Bash call's description, any tool's action_summary), redacted, on one line and cut short, when
+// it has them; else the template. A background command still says it runs in the background.
+//
+//   stepLine('Bash', { command: 'npm test', description: 'Run the tests' })   Run the tests
+export function stepLine(tool, args = {}, outcome = {}) {
+  const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const { server, tool: name } = splitTool(tool);
+  const bash = server === null && name === 'Bash';
+  const own = (bash ? ownWords(a.description) : null) ?? ownWords(a.action_summary);
+  if (!own) return lineFor(tool, args, outcome);
+  const tail = `${bash && a.run_in_background ? ' (in the background)' : ''}${ending(outcome)}`;
+  return `${cut(own, LINE_MAX - tail.length)}${tail}`;
+}
+function ownWords(v) {
+  if (typeof v !== 'string') return null;
+  const s = shown(redactText(v));
+  return s || null;
+}
+
 // The plain line of one kept call (a row as the activity log lists it): the line a connector or a
 // run wrote for its own call, on one line and cut short; for a call through the door, whose reply
 // line is written for the agent, the template of one of cut0's own tools, and for any other name

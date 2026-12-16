@@ -18,7 +18,9 @@
 // the output's size and hash, how it ended (an exit code, declined, interrupted), its time and
 // duration, the model, its turn, who made it (the session as its team, and a subagent's id, type,
 // description, model, spawn depth and whether it finished as its agent, from the subagent's
-// meta.json when there is one, else from its parent's call), and the plain line from activity-lines.mjs.
+// meta.json when there is one, else from its parent's call), and the plain line: the step's own
+// short words for itself (a Bash description, an action_summary) when it has them, else the
+// template of activity-lines.mjs.
 // A subagent joins as its role (roles.mjs) the first time one of its calls is kept: its type, else
 // its description, with the description as the title of its work and the session as its team.
 // With full text on for a session, text is kept instead of its hash, still with secrets and paths
@@ -35,7 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal } from '../refusal.mjs';
-import { lineFor, splitTool, word } from '../activity-lines.mjs';
+import { lineFor, stepLine, splitTool, word } from '../activity-lines.mjs';
 import { redactValue, redactText, textField, sha256 } from '../redact.mjs';
 import { parseLine, itemsOf, outputOf, endingOf } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
@@ -251,6 +253,9 @@ export function createClaudeCode({
 
   // A tool of cut0's own MCP server, as Claude Code names it (mcp__<server>__<tool>).
   const isDoorTool = (name) => { const { server } = splitTool(name); return server !== null && /cut0/i.test(server); };
+  // A step's plain line: its own short words for itself when it has them; a call to cut0's tools
+  // reads as the door's template says.
+  const lineOf = (tool, args, outcome) => (isDoorTool(tool) ? lineFor(tool, args, outcome) : stepLine(tool, args, outcome));
 
   function joinAgent(p) {
     if (typeof store.joinRole !== 'function' || store.roleOfLane(p.lane)) return;
@@ -274,7 +279,7 @@ export function createClaudeCode({
     const id = store.activity.external({
       key: keyOf(p.id), time: p.time ?? ending.time ?? iso(now()), lane: p.lane, via: VIA, tool: p.tool, project: p.project,
       args: p.args,
-      result: { line: lineFor(p.tool, p.args, ending), turn: p.turn, team: p.session, agent: agentOf(p.session, p.agent), output, ...(isDoorTool(p.tool) ? { door: true } : {}) },
+      result: { line: lineOf(p.tool, p.args, ending), turn: p.turn, team: p.session, agent: agentOf(p.session, p.agent), output, ...(isDoorTool(p.tool) ? { door: true } : {}) },
       status: ending.status, refusal: ending.status >= 400 ? { kind: ending.kind, ...(Number.isInteger(ending.exit) ? { exit: ending.exit } : {}) } : null,
       ms: Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0 ? t1 - t0 : 0,
       model: p.model, client: { name: 'claude-code', version: p.version ?? null }, cls: 'P',
@@ -317,7 +322,7 @@ export function createClaudeCode({
           state.tasks[file.session] = list.slice(-TASKS_MAX);
         }
         state.pending[it.id] = {
-          id: it.id, lane, tool: it.name, args, line: lineFor(it.name, args), time: it.time ?? iso(now()), model: it.model, version: it.version,
+          id: it.id, lane, tool: it.name, args, line: lineOf(it.name, args), time: it.time ?? iso(now()), model: it.model, version: it.version,
           turn: file.turns?.[lane] ?? 0, project: folder.project ?? null, session: file.session, agent, full, file: fileKey, folder: file.folder,
         };
         dirty = true;
