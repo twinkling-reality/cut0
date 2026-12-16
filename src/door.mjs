@@ -244,7 +244,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     return a[k].map((item, i) => levelPlace(
       agentActor(ctx.lane),
       LEVEL_LISTS[k],
-      item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { project: a.project, ...item } : item,
+      item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { ...item, project: a.project } : item,
       `${k}[${i}]`,
     ));
   });

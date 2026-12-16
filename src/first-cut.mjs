@@ -23,6 +23,7 @@
 //   GET /api/board/scene?project=<id>&scene=<id>      read("cut0://scene/<project>/<scene>")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
+import { underHold, mutedBy } from './holds.mjs';
 import { round6, rangeUri } from './records.mjs';
 import { rangeOf, MAX_RANGE_S, MAX_EXPANDED_ITEMS } from './preview-plan.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
@@ -216,7 +217,7 @@ export function suggestionsFor(store, project, film, n, reader = { owner: false,
   if (n.plays !== 'cut' || n.children.length || !n.segs.some((s) => s.fc)) return [];
   const found = new Map();
   let at = ZERO;
-  const songs = songMarks(store, project, film);
+  const songs = songMarks(store, project, film, reader);
   for (const seg of n.segs) {
     const m = seg.fc ? film.fc.marks(seg.asset) : null;
     if (m) {
@@ -232,11 +233,12 @@ export function suggestionsFor(store, project, film, n, reader = { owner: false,
         for (const e of [m.edits[lo - 1], m.edits[lo]]) if (e && dist(e, t).cmp(NEAR) <= 0 && (!best || dist(e, t).cmp(dist(best, t)) < 0)) best = e;
         return best;
       };
-      const add = (t, basis) => {
+      const add = (t, basis, checkHold = false) => {
         if (t.cmp(seg.in) <= 0 || t.cmp(seg.out) >= 0) return;
         const e = near(t);
         const x = e ?? t;
         if (x.cmp(seg.in) <= 0 || x.cmp(seg.out) >= 0) return;
+        if (checkHold && !reader.owner && !reader.shown({ asset: seg.asset, in_s: x.toNumber(), out_s: x.toNumber() })) return;
         const k = at.add(x.sub(seg.in)).toString();
         const f = found.get(k) ?? { t: at.add(x.sub(seg.in)), basis: new Set() };
         f.basis.add(basis);
@@ -246,7 +248,7 @@ export function suggestionsFor(store, project, film, n, reader = { owner: false,
       for (const g of m.gaps) add(g.out, 'gap');
       for (const x of m.markers) if (x.kind === 'chapter' || x.kind === 'marker') add(x.t, x.kind);
       for (const x of m.transitions) add(x.in.add(x.out.sub(x.in).div(2)), 'transition');
-      for (const x of songs.get(seg.asset) ?? []) add(x.t, x.basis);
+      for (const x of songs.get(seg.asset) ?? []) add(x.t, x.basis, true);
     }
     at = at.add(seg.out.sub(seg.in));
   }
@@ -286,9 +288,17 @@ export function suggestionsFor(store, project, film, n, reader = { owner: false,
   });
 }
 
+// that part of it places it. Cached per (film, reader) so owner results are never shared with
 const songCache = new WeakMap();
-function songMarks(store, project, film) {
-  if (songCache.has(film)) return songCache.get(film);
+function songMarks(store, project, film, reader = { owner: false, seen: () => false, shown: () => false }) {
+  let byReader = songCache.get(film);
+  if (!byReader) {
+    byReader = new WeakMap();
+    songCache.set(film, byReader);
+  }
+  if (reader && typeof reader === 'object' && byReader.has(reader)) return byReader.get(reader);
+  const heldOf = typeof store.heldOf === 'function' ? (id) => store.heldOf(id) : () => null;
+  const mutedOf = mutedBy(store);
   // The newest run's, for each asset, kept in one pass (not a search for the newest run per row).
   const newest = (name) => {
     const rows = store.listObservations({ project, name, latest: false, full: true, limit: 100000 });
@@ -297,24 +307,60 @@ function songMarks(store, project, film) {
     return rows.filter((o) => o.run === top.get(o.about?.asset));
   };
   const list = [...newest('music.section').map((o) => ({ o, basis: 'song section' })), ...newest('music.mark').map((o) => ({ o, basis: 'song stop' }))]
-    .filter(({ o }) => o.about?.asset && o.about.in !== null);
+    .filter(({ o }) => {
+      if (!o.about?.asset || o.about.in === null) return false;
+      if (reader.owner) return true;
+      if (!reader.seen(project, o.class)) return false;
+      if (underHold(o, heldOf(o.about.asset), mutedOf) === null) return false;
+      const inS = o.about.in_s ?? seconds(o.about.in).toNumber();
+      const outS = o.about.out_s ?? (o.about.out !== null && o.about.out !== undefined ? seconds(o.about.out).toNumber() : inS);
+      return reader.shown({ asset: o.about.asset, in_s: inS, out_s: outS });
+    });
   const out = new Map();
-  songCache.set(film, out);
+  if (reader && typeof reader === 'object') byReader.set(reader, out);
   if (!list.length) return out;
   // The marks of each asset, their times read once.
   const onAsset = new Map();
-  for (const { o, basis } of list) onAsset.set(o.about.asset, [...(onAsset.get(o.about.asset) ?? []), { t: seconds(o.about.in), basis }]);
+  for (const { o, basis } of list) {
+    const t = seconds(o.about.in);
+    const dur = o.about.out !== null && o.about.out !== undefined ? qmax(ZERO, seconds(o.about.out).sub(t)) : ZERO;
+    onAsset.set(o.about.asset, [...(onAsset.get(o.about.asset) ?? []), { t, dur, obs: o, basis }]);
+  }
+  const seqHeldAt = (asset, tNum) => {
+    if (reader.owner) return false;
+    const h = heldOf(asset);
+    if (h === true) return true;
+    if (Array.isArray(h) && h.some(([s, e]) => tNum >= s && tNum <= e)) return true;
+    return !reader.shown({ asset, in_s: tNum, out_s: tNum });
+  };
+  const uriHeldAtMark = (uri, anchorTin, placeT, dur, obs) => {
+    const r = rangeOf(uri);
+    if (!r?.asset) return false;
+    const h = heldOf(r.asset);
+    if (h === true) return true;
+    if (!r.in || !r.out) return !!h || !reader.shown({ asset: r.asset, in_s: null, out_s: null });
+    const markIn = r.in.add(placeT.sub(anchorTin));
+    const markOut = markIn.add(dur);
+    const inS = markIn.toNumber();
+    const outS = markOut.toNumber();
+    if (!reader.shown({ asset: r.asset, in_s: inS, out_s: outS })) return true;
+    if (h && underHold({ name: obs.name, run: obs.run, about: { in_s: inS, out_s: outS } }, h, mutedOf) === null) return true;
+    return false;
+  };
   const refCache = new Map();
   for (const x of film.fc.projects()) {
+    if (!reader.owner && (heldOf(x.sequence) === true || !reader.shown({ asset: x.sequence, in_s: null, out_s: null }))) continue;
     const r = film.fc.read(x.sequence);
     if (!r) continue;
     const budget = { count: 0, limit: MAX_EXPANDED_ITEMS, exceeded: false };
     const marks = [];
     const scanPlacement = (o, from, to, ctx, depth, seen) => {
       const v = o.value;
+      if (v.enabled === false) return;
       const effRetimed = ctx.retimed || !!v.retimed;
       if (effRetimed) return;
       if (typeof v.ref_sequence === 'string' && depth < MAX_REF_DEPTH && !seen.has(v.ref_sequence) && !budget.exceeded) {
+        if (!reader.owner && (heldOf(v.ref_sequence) === true || !reader.shown({ asset: v.ref_sequence, in_s: null, out_s: null }))) return;
         const mapped = resolveRefChildren(film, refCache, o, from, to, ctx, { audioOnly: true });
         if (mapped) {
           const cost = Math.max(1, mapped.length);
@@ -325,28 +371,46 @@ function songMarks(store, project, film) {
           budget.count += cost;
           const nextSeen = new Set(seen);
           nextSeen.add(v.ref_sequence);
+          const refSeq = v.ref_sequence;
           for (const m of mapped) {
             scanPlacement(m.inner, m.ia, m.ib, {
-              run: ctx.run, toProject: (t) => ctx.toProject(t.add(m.outerShift)), retimed: effRetimed,
+              run: ctx.run,
+              toProject: (t) => ctx.toProject(t.add(m.outerShift)),
+              retimed: effRetimed,
+              heldAt: (innerT) => seqHeldAt(refSeq, innerT.toNumber()) || ctx.heldAt(innerT.add(m.outerShift)),
             }, depth + 1, nextSeen);
           }
           return;
         }
       }
-      for (const uri of [...(v.files ?? []), ...(v.sources ?? [])]) {
+      const mainUris = [...(v.files ?? []), ...(v.sources ?? [])];
+      const audioUris = [...(v.audio?.files ?? []), ...(v.audio?.sources ?? [])];
+      const audioTin = v.audio?.in !== undefined && v.audio?.in !== null ? seconds(v.audio.in) : o.tin;
+      for (const uri of mainUris) {
         const u = rangeOf(uri);
         if (!u?.in || !u.out) continue;
         const visIn = qmax(u.in, u.in.add(from.sub(o.tin)));
         const visOut = qmin(u.out, u.in.add(to.sub(o.tin)));
         if (visOut.cmp(visIn) <= 0) continue;
-        for (const { t, basis } of onAsset.get(u.asset) ?? []) {
+        for (const { t, dur, obs, basis } of onAsset.get(u.asset) ?? []) {
           if (t.cmp(visIn) < 0 || t.cmp(visOut) >= 0) continue;
-          marks.push({ t: ctx.toProject(o.tin.add(t.sub(u.in))), basis });
+          const placeT = o.tin.add(t.sub(u.in));
+          if (!reader.owner) {
+            if (ctx.heldAt(placeT)) continue;
+            if (mainUris.some((ru) => uriHeldAtMark(ru, o.tin, placeT, dur, obs))) continue;
+            if (audioUris.some((ru) => uriHeldAtMark(ru, audioTin, placeT, dur, obs))) continue;
+          }
+          marks.push({ t: ctx.toProject(placeT), basis });
         }
       }
     };
     const rootSeen = new Set([x.sequence]);
-    const rootCtx = { run: r.run, toProject: (t) => t, retimed: false };
+    const rootCtx = {
+      run: r.run,
+      toProject: (t) => t,
+      retimed: false,
+      heldAt: (t) => seqHeldAt(x.sequence, t.toNumber()),
+    };
     for (const o of r.placements) scanPlacement(o, o.tin, o.tout, rootCtx, 0, rootSeen);
     if (marks.length) out.set(x.sequence, marks);
   }

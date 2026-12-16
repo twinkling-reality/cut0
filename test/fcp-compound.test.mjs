@@ -1160,6 +1160,181 @@ test('songMarks rolls up music.section and music.mark inside trimmed compound cl
   assert.ok(compSeq);
 });
 
+test('held song marks and disabled clips inside compound, multicam and sync clips never leak to agents over HTTP, MCP or shared film cache', async () => {
+  const { suggestionsFor } = await import('../src/first-cut.mjs');
+  const { filmOf } = await import('../src/scene-tree.mjs');
+  const projComp = sequenceAssetId('P-HELD-COMP');
+  const projMulti = sequenceAssetId('P-HELD-MULTI');
+  const projSync = sequenceAssetId('P-HELD-SYNC');
+  const doc = {
+    library: { libraryID: 'LIB-HELD-SONG' },
+    assets: [
+      { uid: 'U-HS-VID', startR: '0s', durationR: '20s', uttype: 'public.mpeg-4', fps: 25, video: true, audio: false, ref: 'red.mp4', file: ids['red.mp4'] },
+      { uid: 'U-HS-SONG', startR: '0s', durationR: '20s', uttype: 'com.microsoft.waveform-audio', fps: 25, video: false, audio: true, ref: 'tone.wav', file: ids['tone.wav'] },
+      { uid: 'U-HS-DIS', startR: '0s', durationR: '20s', uttype: 'com.microsoft.waveform-audio', fps: 25, video: false, audio: true, ref: 'tone.wav', file: ids['tone.wav'] },
+    ],
+    references: [
+      {
+        id: 'REF-HS-COMP', kind: 'compound', name: 'Held Song Comp', originR: '3600s', durationR: '8s', frameDuration: '1/25s', fps: 25, frameSize: [320, 180], audioRate: 48000,
+        timeline: [
+          { kind: 'clip', id: 'hc-vid', lane: 0, startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-VID'] },
+          { kind: 'clip', id: 'hc-song', lane: -1, connectedTo: 'hc-vid', startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-SONG'] },
+          { kind: 'clip', id: 'hc-dis', lane: -2, connectedTo: 'hc-vid', startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-DIS'], enabled: false },
+        ],
+      },
+      {
+        id: 'REF-HS-MULTI', kind: 'multicam', name: 'Held Song Multi', originR: '0s', durationR: '8s', frameDuration: '1/25s', fps: 25, frameSize: [320, 180], audioRate: 48000,
+        angles: [
+          { id: 'ang-v', name: 'Video', enabled: true, timeline: [{ kind: 'clip', id: 'hm-vid', lane: 0, startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-VID'] }] },
+          { id: 'ang-a', name: 'Song', enabled: true, timeline: [{ kind: 'clip', id: 'hm-song', lane: 0, startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-SONG'] }] },
+        ],
+      },
+      {
+        id: 'REF-HS-SYNC', kind: 'sync', name: 'Held Song Sync', originR: '0s', durationR: '8s', frameDuration: '1/25s', fps: 25, frameSize: [320, 180], audioRate: 48000,
+        timeline: [
+          { kind: 'clip', id: 'hs-vid', lane: 0, startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-VID'] },
+          { kind: 'clip', id: 'hs-song', lane: -1, connectedTo: 'hs-vid', startR: '0s', durationR: '8s', sourceStartR: '0s', assetUIDs: ['U-HS-SONG'] },
+        ],
+      },
+    ],
+    projects: [
+      {
+        id: 'P-HELD-COMP', name: 'Held Comp', event: 'Ev', durationR: '16s', duration: 400, frameDuration: '1/25s', fps: 25, frameSize: [320, 180], modDate: '2026-10-02T10:00:00Z',
+        timeline: [
+          { kind: 'clip', id: 'p1-lead', lane: 0, startR: '0s', durationR: '10s', sourceStartR: '0s', assetUIDs: ['U-HS-VID'] },
+          { kind: 'compound', id: 'p1-comp', lane: 0, startR: '10s', durationR: '6s', sourceStartR: '3602s', ref: 'REF-HS-COMP', refKind: 'compound' },
+        ],
+        markers: [],
+      },
+      {
+        id: 'P-HELD-MULTI', name: 'Held Multi', event: 'Ev', durationR: '16s', duration: 400, frameDuration: '1/25s', fps: 25, frameSize: [320, 180], modDate: '2026-10-02T11:00:00Z',
+        timeline: [
+          { kind: 'clip', id: 'p2-lead', lane: 0, startR: '0s', durationR: '10s', sourceStartR: '0s', assetUIDs: ['U-HS-VID'] },
+          { kind: 'multicam', id: 'p2-mc', lane: 0, startR: '10s', durationR: '6s', sourceStartR: '2s', ref: 'REF-HS-MULTI', refKind: 'multicam', videoAngle: 'ang-v', audioAngles: ['ang-a'] },
+        ],
+        markers: [],
+      },
+      {
+        id: 'P-HELD-SYNC', name: 'Held Sync', event: 'Ev', durationR: '16s', duration: 400, frameDuration: '1/25s', fps: 25, frameSize: [320, 180], modDate: '2026-10-02T12:00:00Z',
+        timeline: [
+          { kind: 'clip', id: 'p3-lead', lane: 0, startR: '0s', durationR: '10s', sourceStartR: '0s', assetUIDs: ['U-HS-VID'] },
+          { kind: 'sync', id: 'p3-sync', lane: 0, startR: '10s', durationR: '6s', sourceStartR: '2s', ref: 'REF-HS-SYNC', refKind: 'sync' },
+        ],
+        markers: [],
+      },
+    ],
+  };
+
+  const fcpEnv = extractorActor('fcp', 'cut0 fcp', 'test');
+  const musicEnv = extractorActor('music', 'cut0 music', 'test');
+  d.store.createProject(DAEMON, { id: 'heldsong', title: 'Held Song' });
+  const { assets: fcpAssets, items: fcpItems } = recordsOf(doc, { keepNames: true, files: { 'U-HS-SONG': { content_id: ids['tone.wav'] }, 'U-HS-VID': { content_id: ids['red.mp4'] } } });
+  const rFcp = d.store.startRun(fcpEnv, 'heldsong', { params: { library: 'LIB-HELD-SONG', digest: 'hs1', names: true } });
+  for (const a of fcpAssets) d.store.recordAsset(fcpEnv, 'heldsong', { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+  d.store.observe(rFcp, fcpItems);
+
+  const songMediaId = mediaAssetId('U-HS-SONG');
+  const disMediaId = mediaAssetId('U-HS-DIS');
+  const rMusic = d.store.startRun(musicEnv, 'heldsong', { asset: songMediaId });
+  d.store.observe(rMusic, [
+    { name: 'music.section', about: { asset: songMediaId, in: '7/2', out: '5' }, value: { label: 'chorus' } },
+    { name: 'music.mark', about: { asset: songMediaId, in: '6', out: '6' }, value: { kind: 'stop' } },
+  ]);
+  const rDis = d.store.startRun(musicEnv, 'heldsong', { asset: disMediaId });
+  d.store.observe(rDis, [
+    { name: 'music.mark', about: { asset: disMediaId, in: '5', out: '5' }, value: { kind: 'stop' } },
+  ]);
+  assert.equal((await ownerPost(d, 'film', { project: 'heldsong', sequences: [projComp, projMulti, projSync], names: ['Comp', 'Multi', 'Sync'] })).status, 201);
+
+  const tok = await mint(d, 'lane-held-song', ['read']);
+  const readAgentHttp = async () => (await api('/api/read?uri=cut0://story/heldsong', { headers: { authorization: `Bearer ${tok}` } })).json;
+  const readAgentMcp = async () => {
+    const res = await api('/mcp', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tok}` },
+      body: { jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'cut0://story/heldsong' } },
+    });
+    assert.equal(res.status, 200, res.text);
+    return JSON.parse(res.json.result.contents[0].text);
+  };
+  const readOwner = async () => (await api('/api/board/story?project=heldsong', { headers: board(d) })).json;
+
+  // Before holds: disabled clip mark (at 13s) NEVER appears even for owner; live song marks (11.5s, 14s) appear on all three scenes.
+  const ownerBefore = await readOwner();
+  for (const ch of ownerBefore.film.children) {
+    assert.deepEqual(ch.suggested.map((b) => b.at_s), [11.5, 14], `owner before hold on ${ch.name}`);
+  }
+  const agentBefore = await readAgentHttp();
+  for (const ch of agentBefore.film.children) {
+    assert.deepEqual(ch.suggested.map((b) => b.at_s), [11.5, 14], `agent before hold on ${ch.key}`);
+  }
+
+  // 1) Whole hold on the song media asset: owner still sees marks; agent HTTP & MCP see ZERO song marks or suggested_op.
+  assert.equal((await ownerPost(d, 'hold', { asset: songMediaId, hold: true })).status, 201);
+  const ownerWhole = await readOwner();
+  for (const ch of ownerWhole.film.children) {
+    assert.deepEqual(ch.suggested.map((b) => b.at_s), [11.5, 14], `owner during whole hold on ${ch.name}`);
+  }
+  for (const [label, storyObj] of [['HTTP', await readAgentHttp()], ['MCP', await readAgentMcp()]]) {
+    for (const ch of storyObj.film.children) {
+      assert.deepEqual(ch.suggested, [], `whole hold leaked suggested over ${label} on ${ch.key}`);
+      assert.equal(ch.suggested_op, null, `whole hold leaked suggested_op over ${label} on ${ch.key}`);
+    }
+  }
+
+  // Verify shared film cache isolation: calling suggestionsFor with OWNER_READER then agentReader on the SAME film object never leaks.
+  const sharedFilm = filmOf(d.store, 'heldsong');
+  const nodeComp = sharedFilm.nodes.get(ownerWhole.film.children[0].id);
+  const ownerSug = suggestionsFor(d.store, 'heldsong', sharedFilm, nodeComp, { owner: true, seen: () => true, shown: () => true });
+  assert.deepEqual(ownerSug.map((b) => b.at_s), [11.5, 14]);
+  const agentSug = suggestionsFor(d.store, 'heldsong', sharedFilm, nodeComp, { owner: false, seen: () => true, shown: ({ asset }) => d.store.heldOf(asset) !== true });
+  assert.deepEqual(agentSug, [], 'songCache must never share owner marks with a non-owner reader');
+
+  // 2) Release whole hold, then apply partial hold [3, 5] on the song media asset: owner still sees marks; agent HTTP & MCP see ZERO leaked marks.
+  assert.equal((await ownerPost(d, 'release', { asset: songMediaId })).status, 201);
+  assert.equal((await ownerPost(d, 'hold', { asset: songMediaId, hold: [[3, 5]] })).status, 201);
+  assert.deepEqual(d.store.heldOf(songMediaId), [[3, 5]], 'hold must be partial [[3, 5]], not whole');
+  const ownerPart = await readOwner();
+  for (const ch of ownerPart.film.children) {
+    assert.deepEqual(ch.suggested.map((b) => b.at_s), [11.5, 14], `owner during partial hold on ${ch.name}`);
+  }
+  for (const [label, storyObj] of [['HTTP', await readAgentHttp()], ['MCP', await readAgentMcp()]]) {
+    for (const ch of storyObj.film.children) {
+      assert.deepEqual(ch.suggested, [], `partial hold leaked suggested over ${label} on ${ch.key}`);
+      assert.equal(ch.suggested_op, null, `partial hold leaked suggested_op over ${label} on ${ch.key}`);
+    }
+  }
+
+  // 3) Release songMediaId hold, instead hold the linked FILE asset (ids['tone.wav']) referenced in placement.files: still hidden from agents!
+  assert.equal((await ownerPost(d, 'release', { asset: songMediaId })).status, 201);
+  assert.equal((await ownerPost(d, 'hold', { asset: ids['tone.wav'], hold: [[3, 5]] })).status, 201);
+  for (const [label, storyObj] of [['HTTP', await readAgentHttp()], ['MCP', await readAgentMcp()]]) {
+    for (const ch of storyObj.film.children) {
+      assert.deepEqual(ch.suggested, [], `file-asset partial hold leaked suggested over ${label} on ${ch.key}`);
+      assert.equal(ch.suggested_op, null, `file-asset partial hold leaked suggested_op over ${label} on ${ch.key}`);
+    }
+  }
+
+  // 4) Release file hold, instead hold the enclosing ref_sequence (REF-HS-COMP): compound scene hides marks while others show them.
+  assert.equal((await ownerPost(d, 'release', { asset: ids['tone.wav'] })).status, 201);
+  assert.equal((await ownerPost(d, 'hold', { asset: refSequenceAssetId('REF-HS-COMP'), hold: true })).status, 201);
+  const afterRefHold = await readAgentHttp();
+  assert.deepEqual(afterRefHold.film.children[0].suggested, [], 'held compound ref_sequence must hide song marks');
+  assert.equal(afterRefHold.film.children[0].suggested_op, null);
+  assert.deepEqual(afterRefHold.film.children[1].suggested.map((b) => b.at_s), [11.5, 14]);
+  assert.equal((await ownerPost(d, 'release', { asset: refSequenceAssetId('REF-HS-COMP') })).status, 201);
+
+  // 5) Class P music observation stays hidden when share.private is off.
+  const rPriv = d.store.startRun(musicEnv, 'heldsong', { asset: songMediaId });
+  d.store.observe(rPriv, [
+    { name: 'music.section', about: { asset: songMediaId, in: '4', out: '5' }, value: { label: 'private-chorus' }, class: 'P' },
+  ]);
+  const ownerPriv = await readOwner();
+  assert.ok(ownerPriv.film.children[0].suggested.some((b) => b.at_s === 12), 'owner sees class P song mark');
+  const agentPriv = await readAgentHttp();
+  assert.ok(!agentPriv.film.children[0].suggested.some((b) => b.at_s === 12), 'agent must not see class P song mark when share.private is off');
+});
+
 test('missing ref sequences are memoized and depth-8 high-fanout DAGs hit expanded-item ceiling in preview-plan and first-cut', async () => {
   const { sceneRanges } = await import('../src/first-cut.mjs');
   const fcpEnv = extractorActor('fcp', 'cut0 fcp', 'test');

@@ -346,6 +346,26 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
   await expectUnknown(tok, 'propose', { project: 'demo', conflicts: [{ between: ['t1', 't2'], why: 'w', bogus: 1 }] }, 'conflicts[0].bogus');
   await expectUnknown(tok, 'propose', { project: 'demo', references: [{ level: 'work', asset, reason: 'r', ai_made: false, bogus: 1 }] }, 'references[0].bogus');
 
+  // Unbound lane cannot smuggle another project via project field on setups, payoffs, conflicts or references.
+  const { DAEMON } = await import('../src/store.mjs');
+  d.store.createProject(DAEMON, { id: 'other-proj', title: 'Other' });
+  const beforeOther = d.store.levelsOf('other-proj');
+  await expectUnknown(tok, 'propose', { project: 'demo', setups: [{ project: 'other-proj', range: { asset, in: 0, out: 1 }, promise: 'p' }] }, 'setups[0].project');
+  await expectUnknown(tok, 'propose', { project: 'demo', payoffs: [{ project: 'other-proj', range: { asset, in: 0, out: 1 }, setup: 'm1' }] }, 'payoffs[0].project');
+  await expectUnknown(tok, 'propose', { project: 'demo', conflicts: [{ project: 'other-proj', between: ['t1', 't2'], why: 'w' }] }, 'conflicts[0].project');
+  const refCrossHttp = await tool(d, tok, 'propose', { project: 'demo', references: [{ project: 'other-proj', level: 'work', asset, reason: 'r', ai_made: false }] });
+  assert.equal(refCrossHttp.status, 422, refCrossHttp.text);
+  assert.equal(refCrossHttp.json.problems[0].field, 'references[0].project');
+  const refCrossMcp = await mcp(tok, 'tools/call', {
+    name: 'propose',
+    arguments: { project: 'demo', references: [{ project: 'other-proj', level: 'work', asset, reason: 'r', ai_made: false }] },
+  });
+  assert.equal(refCrossMcp.json.result.isError, true);
+  assert.equal(refCrossMcp.json.result.structuredContent.problems[0].field, 'references[0].project');
+  const afterOther = d.store.levelsOf('other-proj');
+  assert.deepEqual(afterOther.setups, beforeOther.setups);
+  assert.deepEqual(afterOther.references, beforeOther.references);
+
   // export_fcpxml.edits[]
   await expectUnknown(d.leadToken, 'export_fcpxml', { project: 'demo', base: 'b1', base_version: 'v1', name: 'x', edits: [{ item: 'i1', duration: '1s', bogus: 1 }] }, 'edits[0].bogus');
   await expectUnknown(d.leadToken, 'export_fcpxml', { project: 'demo', base: 'b1', base_version: 'v1', name: 'x', edits: [{ op: 'delete', item: 'i1', at: '1s' }] }, 'edits[0].at');

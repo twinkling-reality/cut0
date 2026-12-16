@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Refusal, isStr } from './refusal.mjs';
+import { Refusal, isStr, unknownFields } from './refusal.mjs';
 import { readTime, isSceneClaim } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
@@ -38,6 +38,11 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 // source, lift proposals, reported conflicts and lookbook references.
 export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
 export const LEVEL_PROJECT_LISTS = new Set(['setups', 'payoffs', 'conflicts', 'references']);
+const PROPOSE_LEVEL_FIELDS = {
+  setups: ['range', 'promise', 'arc', 'class'],
+  payoffs: ['range', 'setup', 'text', 'class'],
+  conflicts: ['between', 'why'],
+};
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
 export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route' };
@@ -377,7 +382,15 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     for (const k of Object.keys(RECORD_LISTS).filter((x) => lists.includes(x))) {
       if (LEVEL_LISTS[k]) {
         out[k] = a[k].map((item, i) => {
-          const input = item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { project, ...item } : item;
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            if (PROPOSE_LEVEL_FIELDS[k]) {
+              const extra = unknownFields(item, PROPOSE_LEVEL_FIELDS[k], { what: LEVEL_LISTS[k] });
+              if (extra.length) throw at(new Refusal(extra), `${k}[${i}]`);
+            } else if (k === 'references' && Object.hasOwn(item, 'project') && item.project !== project) {
+              throw at(new Refusal({ field: 'project', fix: `references in propose belong to "${project}", not ${JSON.stringify(item.project)}: remove "project" or match the propose call.` }), `${k}[${i}]`);
+            }
+          }
+          const input = item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { ...item, project } : item;
           try { return store.addLevel(env, LEVEL_LISTS[k], input).id; } catch (e) { throw at(e, `${k}[${i}]`); }
         });
         continue;
