@@ -171,12 +171,21 @@ beyond the depth limit of 8, it stays unexpanded (`not opened` for stills, black
 previews).
 
 The changes since the last read become **observed steps**, each with its C2PA action and no made-up
-why. Names and marker text are read only when the owner turns on `share.private`, and are class P.
+why. Names, marker text, and owner-chosen Motion template or custom effect names are read only when
+the owner turns on `share.private`, and are class P; built-in Apple and Final Cut Pro effect and
+template names remain class D so step classification and guides stay accurate.
 
 Each media file the library links to gets cut0's content id, so the library's asset is joined to
 the asset ingested from the same bytes. That asset then knows each range of it the film uses and
-where it sits (`fcp.use`). The paths are read only to find the files and never leave the reading
+where it sits (`fcp.use`). Media files are resolved only inside the copied library bundle (or inside
+the backup bundle the copy came from); `__BackupInfo.plist`'s `originalURL` is never followed to
+arbitrary paths on the Mac. Paths are read only to find the files and never leave the reading
 process.
+
+Library copies, SQLite reads, property lists, NSKeyedArchiver blobs and read-child processes are
+bounded in bytes, file count, object count, memory and time, with views, triggers, virtual tables,
+sparse files and symbolic links refused and failed copies removed on exit. See
+[Parser and import limits](../reference/limits.md).
 
 A read of an unchanged library writes nothing. With a watch, each new finished backup is read again
 as a background job, so the steps show up as the film is worked on. See
@@ -192,8 +201,10 @@ item ids: an item in the same storyline and lane first, then the one with the mo
 common, then the one that looks the same (enabled, roles, audio or video only, name), then the one
 between the same neighbours, then the nearest in storyline order, counted from both ends. Clips
 alike in place and source pair by how they look because a step names a clip by what the owner sees
-of it; where pairing them by their neighbours first gives a guide of fewer steps (a pitfall counts
-as one), that guide is the one given. A clip that comes to play only its audio or only its video,
+of it; where look broke a tie and pairing them by their neighbours first gives a guide with fewer
+working-copy differences against the new version, or equally few working-copy differences and fewer
+steps (a pitfall counts as one), that guide is the one given. The second pairing reuses the
+already-parsed models without parsing the FCPXML again and is skipped when look broke no tie. A clip that comes to play only its audio or only its video,
 or both again, is a pitfall, since cut0 does not give the steps for it. An item left over in another's place
 (of the same kind and lane, on the same frame of the same parent, of the new parent that replaces
 that parent, or of the gap Edit > Replace with Gap leaves of it, on its start and of its length,

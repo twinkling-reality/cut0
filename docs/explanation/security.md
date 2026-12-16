@@ -66,7 +66,8 @@ Every event has a class:
 - **D**, derived: measurements, labels, structure and decisions. Any agent may read it.
 - **P**, private: it leaves through the door only when the owner shares it. Transcript lines reach
   agents only when the owner turns on `share.speech` for a project, and the other class P records,
-  such as private story records, only when the owner turns on `share.private`.
+  such as private story records, library names, marker text, and owner-chosen Final Cut template or
+  custom effect names, only when the owner turns on `share.private`.
 - **N**, never: file paths, file names and proxies never leave the Mac through the door.
 
 File paths, file names and held material never appear in anything an agent receives: a field that
@@ -145,10 +146,12 @@ the owner to cut0: it can take the board's place in the live stream that often, 
 ## The network
 
 The daemon listens on loopback only and answers only to its own loopback names, which blocks DNS
-rebinding. A write from a page on another origin is refused. cut0's own code makes one kind of
-outbound request: the board import, which reads only from loopback addresses. An agent sends what
-the door gives it to its model's provider; an Ask or Agent run does the same, as any agent lane
-does. See [Runs](../reference/runs.md#what-leaves-the-mac).
+rebinding. A write from a page on another origin is refused. cut0's own code makes one kind of outbound request: the board import, which reads only from
+loopback addresses and aborts the response stream immediately past its byte cap (see
+[Parser and import limits](../reference/limits.md)). Library media resolution stays strictly inside
+the copied library bundle and never follows `__BackupInfo.plist`'s `originalURL` to arbitrary host
+paths. An agent sends what the door gives it to its model's provider; an Ask or Agent run does the
+same, as any agent lane does. See [Runs](../reference/runs.md#what-leaves-the-mac).
 
 ## Where a run's model calls go
 
