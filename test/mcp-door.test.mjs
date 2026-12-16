@@ -297,6 +297,59 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
   // relay: top and inside precedent
   await expectUnknown(d.leadToken, 'relay', { project: 'demo', text: 'hi', bogus: 1 }, 'bogus');
   await expectUnknown(d.leadToken, 'relay', { project: 'demo', precedent: { kind: 'note', text: 'hi', words_kind: 'verbatim', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { project: 'demo', precedent: { kind: 'pick', question: 'q', options: ['a', 'b'], pick: 'a', rejected: [{ option: 'b', bogus: 1 }], text: 'a', words_kind: 'verbatim' } }, 'rejected[0].bogus');
+  await expectUnknown(d.leadToken, 'relay', { project: 'demo', precedent: { kind: 'note', text: 'hi', words_kind: 'verbatim', source: [{ file: 'notes/a.md', quote: 'hi', bogus: 1 }] } }, 'source[0].bogus');
+  await expectUnknown(d.leadToken, 'relay', { project: 'demo', text: 'hi', about: { asset, in: 0, out: 1, bogus: 1 } }, 'about.bogus');
+  await expectUnknown(d.leadToken, 'relay', { project: 'demo', practice: { guide: 'g1', step: 1, state: 'done', text: 'ok', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { identity: { id: 'chan', title: 'Chan', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { outlet: { id: 'yt', identity: 'chan', platform: 'youtube', title: 'YT', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { placement: { project: 'demo', identity: 'chan', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { override: { project: 'demo', rule: 't1', reason: 'why', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { arc: { identity: 'chan', destination: 'go', words_kind: 'verbatim', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { arc: { identity: 'chan', destination: 'go', words_kind: 'verbatim', routes: [{ text: 'alt', bogus: 1 }] } }, 'routes[0].bogus');
+  await expectUnknown(d.leadToken, 'relay', { series: { identity: 'chan', title: 'S', bogus: 1 } }, 'bogus');
+  await expectUnknown(d.leadToken, 'relay', { reference: { level: 'person', url: 'https://example.com/a', reason: 'good', ai_made: false, bogus: 1 } }, 'bogus');
+
+  // propose: all remaining sub-lists and nested sub-objects
+  await expectUnknown(tok, 'propose', { project: 'demo', decisions: [{ choice: 'opening.a', question: 'q?', options: [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }], bogus: 1 }] }, 'decisions[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', decisions: [{ choice: 'opening.a', question: 'q?', options: [{ id: 'A', label: 'a', bogus: 1 }, { id: 'B', label: 'b' }] }] }, 'decisions[0].options[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', decisions: [{ choice: 'opening.a', question: 'q?', options: [{ id: 'A', label: 'a', media: [{ asset, in: 0, out: 1, bogus: 1 }] }, { id: 'B', label: 'b' }] }] }, 'decisions[0].options[0].media[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', decisions: [{ choice: 'opening.a', question: 'q?', options: [{ id: 'A', label: 'a', song: { asset, song_in: 0, film_in: 0, bogus: 1 } }, { id: 'B', label: 'b' }] }] }, 'decisions[0].options[0].song.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', concepts: [{ id: 'my-cut', prefLabel: 'My cut', definition: 'A cut.', bogus: 1 }] }, 'concepts[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', concepts: [{ id: 'my-cut', prefLabel: 'My cut', definition: 'A cut.', app_steps: [{ app: 'FCP', steps: ['do'], bogus: 1 }] }] }, 'concepts[0].app_steps[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', concepts: [{ id: 'my-cut', prefLabel: 'My cut', definition: 'A cut.', feels_like: [{ word: 'calm', bogus: 1 }] }] }, 'concepts[0].feels_like[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', links: [{ from: { asset, in: 0, out: 1 }, to: 'j-cut', relation: 'example', bogus: 1 }] }, 'links[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', links: [{ from: { asset, in: 0, out: 1, bogus: 1 }, to: 'j-cut', relation: 'example' }] }, 'links[0].from.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', steps: [{ do: 'cut', why: 'pace', check: 'clean', bogus: 1 }] }, 'steps[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', steps: [{ do: 'cut', why: 'pace', check: 'clean', film_range: { in: 0, out: 1, bogus: 1 } }] }, 'steps[0].film_range.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', steps: [{ do: 'cut', why: 'pace', check: 'clean', app: { name: 'FCP', bogus: 1 } }] }, 'steps[0].app.bogus');
+  const validGuide = { title: 'G', goal: 'g', why: 'w', subgoals: [{ label: 'S', steps: [{ do: 'd', why: 'w', check: 'c' }] }] };
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, bogus: 1 }] }, 'guides[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, subgoals: [{ label: 'S', steps: [{ do: 'd', why: 'w', check: 'c' }], bogus: 1 }] }] }, 'guides[0].subgoals[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, subgoals: [{ label: 'S', steps: [{ do: 'd', why: 'w', check: 'c', bogus: 1 }] }] }] }, 'guides[0].subgoals[0].steps[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, app: { name: 'FCP', bogus: 1 } }] }, 'guides[0].app.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, pitfalls: [{ text: 'watch out', bogus: 1 }] }] }, 'guides[0].pitfalls[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, source_runs: [{ run: 'r1', bogus: 1 }] }] }, 'guides[0].source_runs[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', guides: [{ ...validGuide, outcome: { status: 'ok', bogus: 1 } }] }, 'guides[0].outcome.bogus');
+  const validAction = { run: 'r1', seq: 0, time: '2026-01-31T16:34:00Z', source: { kind: 'hook' }, tool: 'key', summary: 'did', result: 'ok' };
+  await expectUnknown(tok, 'propose', { project: 'demo', actions: [{ ...validAction, bogus: 1 }] }, 'actions[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', actions: [{ ...validAction, source: { kind: 'hook', bogus: 1 } }] }, 'actions[0].source.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', setups: [{ range: { asset, in: 0, out: 1 }, promise: 'p', bogus: 1 }] }, 'setups[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', setups: [{ range: { asset, in: 0, out: 1, bogus: 1 }, promise: 'p' }] }, 'setups[0].range.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', payoffs: [{ range: { asset, in: 0, out: 1 }, setup: 'm1', bogus: 1 }] }, 'payoffs[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', payoffs: [{ range: { asset, in: 0, out: 1, bogus: 1 }, setup: 'm1' }] }, 'payoffs[0].range.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', facts: [{ platform: 'youtube', text: 't', source: { title: 'h' }, as_of: '2026-01-01', bogus: 1 }] }, 'facts[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', facts: [{ platform: 'youtube', text: 't', source: { title: 'h', bogus: 1 }, as_of: '2026-01-01' }] }, 'facts[0].source.bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', facts: [{ platform: 'youtube', text: 't', source: { title: 'h' }, as_of: '2026-01-01', project: 'demo' }] }, 'facts[0].project');
+  await expectUnknown(tok, 'propose', { project: 'demo', lifts: [{ precedent: 't1', level: 'identity', works: ['demo'], why: 'w', bogus: 1 }] }, 'lifts[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', lifts: [{ precedent: 't1', level: 'identity', works: ['demo'], why: 'w', project: 'demo' }] }, 'lifts[0].project');
+  await expectUnknown(tok, 'propose', { project: 'demo', conflicts: [{ between: ['t1', 't2'], why: 'w', bogus: 1 }] }, 'conflicts[0].bogus');
+  await expectUnknown(tok, 'propose', { project: 'demo', references: [{ level: 'work', asset, reason: 'r', ai_made: false, bogus: 1 }] }, 'references[0].bogus');
+
+  // export_fcpxml.edits[]
+  await expectUnknown(d.leadToken, 'export_fcpxml', { project: 'demo', base: 'b1', base_version: 'v1', name: 'x', edits: [{ item: 'i1', duration: '1s', bogus: 1 }] }, 'edits[0].bogus');
+  await expectUnknown(d.leadToken, 'export_fcpxml', { project: 'demo', base: 'b1', base_version: 'v1', name: 'x', edits: [{ op: 'delete', item: 'i1', at: '1s' }] }, 'edits[0].at');
+  await expectUnknown(d.leadToken, 'export_fcpxml', { project: 'demo', base: 'b1', base_version: 'v1', name: 'x', edits: [{ op: 'insert', after: null, asset, in: 0, out: 1, bogus: 1 }] }, 'edits[0].bogus');
 
   // ingest
   await expectUnknown(d.leadToken, 'ingest', { project: 'demo', folder, bogus: 1 }, 'bogus');
@@ -311,15 +364,41 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
   // MCP schemas advertise additionalProperties: false for every write tool and nested checked object.
   const list = (await mcp(d.leadToken, 'tools/list')).json.result.tools;
   const byName = Object.fromEntries(list.map((t) => [t.name, t.inputSchema]));
-  for (const name of ['propose', 'board_post', 'lane_checkpoint', 'relay', 'ingest', 'film_parts']) {
+  for (const name of ['propose', 'board_post', 'lane_checkpoint', 'relay', 'ingest', 'film_parts', 'export_fcpxml']) {
     assert.equal(byName[name].additionalProperties, false, `${name} top-level additionalProperties`);
   }
   assert.equal(byName.propose.properties.claims.items.additionalProperties, false);
   assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[1].additionalProperties, false);
   assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[2].additionalProperties, false);
+  assert.equal(byName.propose.properties.decisions.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.decisions.items.properties.options.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.decisions.items.properties.options.items.properties.song.additionalProperties, false);
   assert.equal(byName.propose.properties.branches.items.additionalProperties, false);
   assert.equal(byName.propose.properties.branches.items.properties.ranges.items.anyOf[1].additionalProperties, false);
   assert.equal(byName.propose.properties.version_states.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.concepts.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.concepts.items.properties.app_steps.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.concepts.items.properties.feels_like.items.anyOf[1].additionalProperties, false);
+  assert.equal(byName.propose.properties.links.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.steps.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.steps.items.properties.film_range.additionalProperties, false);
+  assert.equal(byName.propose.properties.steps.items.properties.app.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.properties.subgoals.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.properties.subgoals.items.properties.steps.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.properties.app.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.properties.pitfalls.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.properties.source_runs.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.guides.items.properties.outcome.additionalProperties, false);
+  assert.equal(byName.propose.properties.actions.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.actions.items.properties.source.additionalProperties, false);
+  assert.equal(byName.propose.properties.setups.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.payoffs.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.facts.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.facts.items.properties.source.additionalProperties, false);
+  assert.equal(byName.propose.properties.lifts.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.conflicts.items.additionalProperties, false);
+  assert.equal(byName.propose.properties.references.items.additionalProperties, false);
   assert.equal(byName.propose.properties.scenes.items.additionalProperties, false);
   assert.equal(byName.propose.properties.threads.items.additionalProperties, false);
   assert.equal(byName.propose.properties.prior_routes.items.additionalProperties, false);
@@ -327,6 +406,35 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
   assert.equal(byName.board_post.properties.media.items.additionalProperties, false);
   assert.equal(byName.board_post.properties.where.additionalProperties, false);
   assert.equal(byName.relay.properties.precedent.additionalProperties, false);
+  assert.equal(byName.relay.properties.precedent.properties.source.items.additionalProperties, false);
+  assert.equal(byName.relay.properties.practice.additionalProperties, false);
+  assert.equal(byName.relay.properties.identity.additionalProperties, false);
+  assert.equal(byName.relay.properties.outlet.additionalProperties, false);
+  assert.equal(byName.relay.properties.placement.additionalProperties, false);
+  assert.equal(byName.relay.properties.override.additionalProperties, false);
+  assert.equal(byName.relay.properties.arc.additionalProperties, false);
+  assert.equal(byName.relay.properties.arc.properties.routes.items.additionalProperties, false);
+  assert.equal(byName.relay.properties.series.additionalProperties, false);
+  assert.equal(byName.relay.properties.reference.additionalProperties, false);
+  assert.equal(byName.export_fcpxml.properties.edits.items.additionalProperties, false);
   assert.equal(byName.film_parts.properties.parts.items.additionalProperties, false);
   assert.equal(byName.film_parts.properties.parts.items.properties.versions.items.anyOf[1].additionalProperties, false);
+});
+
+test('door.guard blanks own __proto__ keys without mutating prototypes', () => {
+  const secretPath = `${folder}/zebra-crossing-secret.mp4`;
+  const input = JSON.parse(JSON.stringify({ ok: 'hello', nested: secretPath }));
+  Object.defineProperty(input, '__proto__', { value: { secret: secretPath }, enumerable: true, writable: true, configurable: true });
+  const out = d.door.guard(input);
+  assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  assert.equal(Object.hasOwn(out, '__proto__'), true);
+  assert.equal(out.secret, undefined);
+  assert.equal(out['__proto__'].secret, '[withheld: path]');
+  assert.equal(out.nested, '[withheld: path]');
+  const strProto = {};
+  Object.defineProperty(strProto, '__proto__', { value: secretPath, enumerable: true, writable: true, configurable: true });
+  const outStr = d.door.guard(strProto);
+  assert.equal(Object.getPrototypeOf(outStr), Object.prototype);
+  assert.equal(Object.hasOwn(outStr, '__proto__'), true);
+  assert.equal(outStr['__proto__'], '[withheld: path]');
 });

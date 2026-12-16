@@ -199,6 +199,10 @@ test('what cut0 cannot carry correctly is refused in plain words with what to do
   const slow = readFcpxml(t).timeline.findIndex((x) => x.retimed);
   cases.push([[{ item: itemsOf(t).filter((x) => x.lane === 0 && x.kind !== 'transition' && !x.in)[slow - 1].id, duration: tv(fd.mul(10)) }], /speed change/]);
   for (const [edits, why] of cases) assert.throws(() => exportOver(t, edits), (e) => e instanceof Refusal && why.test(e.message), `${JSON.stringify(edits)}: ${why}`);
+  assert.throws(
+    () => exportOver(t, [{ item: 'i1', length: '2s' }]),
+    (e) => e instanceof Refusal && e.problems[0].field === 'edits[0].length' && e.problems[0].code === 'unknown-field' && /Accepted fields:/.test(e.problems[0].fix),
+  );
 });
 
 // Random trims of random items on the timeline at every rate: each file written is valid, every
@@ -382,6 +386,10 @@ test('edits cut0 cannot carry are refused in plain words with what to do', () =>
     [[{ op: 'insert', after: 'i1', asset: 'media-5', in: 0, out: 2, audioStart: 0 }], /no picture/],
   ];
   for (const [edits, why] of cases) assert.throws(() => exportOver(t, edits), (e) => e instanceof Refusal && why.test(e.message), `${JSON.stringify(edits)}: ${why}`);
+  assert.throws(
+    () => exportOver(t, [{ op: 'delete', item: 'i1', at: '1s' }]),
+    (e) => e instanceof Refusal && e.problems[0].field === 'edits[0].at' && e.problems[0].code === 'unknown-field' && /Accepted fields:/.test(e.problems[0].fix),
+  );
 });
 
 test('captions are carried, and FCPXML 1.15 as well as 1.14; a version cut0 does not carry is refused with the fix', () => {

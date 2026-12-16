@@ -37,6 +37,7 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 // Level records lanes write (levels.mjs): setups and payoffs on ranges, platform facts with their
 // source, lift proposals, reported conflicts and lookbook references.
 export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
+export const LEVEL_PROJECT_LISTS = new Set(['setups', 'payoffs', 'conflicts', 'references']);
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
 export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route' };
@@ -376,7 +377,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     for (const k of Object.keys(RECORD_LISTS).filter((x) => lists.includes(x))) {
       if (LEVEL_LISTS[k]) {
         out[k] = a[k].map((item, i) => {
-          try { return store.addLevel(env, LEVEL_LISTS[k], { ...item, project }).id; } catch (e) { throw at(e, `${k}[${i}]`); }
+          const input = item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { project, ...item } : item;
+          try { return store.addLevel(env, LEVEL_LISTS[k], input).id; } catch (e) { throw at(e, `${k}[${i}]`); }
         });
         continue;
       }

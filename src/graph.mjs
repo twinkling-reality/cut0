@@ -156,13 +156,14 @@ function check() {
       if (bad.length) api.fail(field, 'topics are short lowercase words or dashed words, e.g. ["song", "pace", "lettering"].');
       return [...new Set(out.filter((t) => typeof t === 'string' && SLUG.test(t)))];
     },
-    source(v, field = 'source') {
+    source(v, field = 'source', { strict = false } = {}) {
       // Where the words were written down: the text and the file, never a line number (lines move).
       const out = [];
       api.list(v, field, { max: 20 }).forEach((s, i) => {
         const f = `${field}[${i}]`;
         if (!s || typeof s !== 'object' || Array.isArray(s)) return api.fail(f, 'each source is {"file": "notes/story.md", "quote": "the words as written"}.');
         if ('line' in s || 'lines' in s || LINE_NO.test(String(s.file ?? ''))) return api.fail(f, 'quote by text plus file, never by line number: lines move. Give {"file", "quote"}; the door finds the line when it shows the source.');
+        if (strict) api.problems.push(...unknownFields(s, ['file', 'quote'], { prefix: f, what: 'source', skip: ['line', 'lines'] }));
         const file = api.text(s.file, `${f}.file`, { required: true, max: 300 });
         if (file && (file.startsWith('/') || file.startsWith('~') || /^[A-Za-z]:[\\/]/.test(file))) return api.fail(`${f}.file`, 'file is relative to the project\'s notes, e.g. "notes/story.md", never an absolute path.');
         const quote = api.text(s.quote, `${f}.quote`, { required: true, max: 2000, fix: 'add quote: the words as they are written in the file.' });
@@ -400,6 +401,7 @@ export function graphStore(ctx) {
   function checkDecision(project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'decision', fix: 'a decision is an object: {"choice", "scene", "question", "options": [{"id", "label"}]}.' });
+    c.problems.push(...unknownFields(input, ['choice', 'question', 'scene', 'topics', 'context', 'options', 'post', 'branch', 'source', 'class'], { what: 'decision', skip: ['part'] }));
     const choice = input.choice;
     if (!(typeof choice === 'string' && CHOICE.test(choice) && choice.length <= 120)) c.fail('choice', 'add choice: a stable key for this question across versions, dotted lowercase, e.g. "opening.song". A new decision with the same choice is its next version.');
     const question = c.text(input.question, 'question', { required: true, max: 1000, fix: 'add question: what the owner is asked, in one sentence.' });
@@ -413,6 +415,7 @@ export function graphStore(ctx) {
     const opts = options.map((o, i) => {
       const f = `options[${i}]`;
       if (!o || typeof o !== 'object' || Array.isArray(o)) return c.fail(f, 'each option is {"id", "label", "recommended", "media", "song", "branch"}.');
+      c.problems.push(...unknownFields(o, ['id', 'label', 'recommended', 'media', 'song', 'branch', 'note'], { prefix: f, what: 'decision option' }));
       if (!(typeof o.id === 'string' && OPTION_ID.test(o.id))) c.fail(`${f}.id`, 'id is short: letters, digits, dots, dashes, e.g. "A" or "warm-blue".');
       else if (ids.has(o.id)) c.fail(`${f}.id`, `option id ${o.id} is used twice.`);
       ids.add(o.id);
@@ -551,7 +554,7 @@ export function graphStore(ctx) {
       if (!row || row.project !== project) c.fail(`cites[${i}]`, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
     });
     const feeling = c.list(input.feeling, 'feeling', { max: 12 }).map((w, i) => c.text(w, `feeling[${i}]`, { required: true, max: 60 })).filter(Boolean);
-    const source = c.source(input.source);
+    const source = c.source(input.source, 'source', { strict: relayed });
     const origin = c.text(input.origin, 'origin', { max: 300 });
     const saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
     const context = c.text(input.context, 'context', { max: 4000 });
@@ -712,6 +715,12 @@ export function graphStore(ctx) {
   function checkConcept(env, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'concept', fix: 'a concept is an object: {"id", "prefLabel", "altLabel", "definition", "broader", "related"}.' });
+    const strict = env.type !== 'owner';
+    if (strict) {
+      c.problems.push(...unknownFields(input, [
+        'id', 'prefLabel', 'altLabel', 'definition', 'scopeNote', 'broader', 'related', 'app_steps', 'sources', 'feels_like', 'measurable',
+      ], { what: 'concept' }));
+    }
     if (!(typeof input.id === 'string' && SLUG.test(input.id) && input.id.length <= 64)) c.fail('id', 'id is lowercase words joined by dashes, e.g. "j-cut".');
     const prefLabel = c.text(input.prefLabel, 'prefLabel', { required: true, max: 120, fix: 'add prefLabel: the usual name, e.g. "J-cut".' });
     const altLabel = c.list(input.altLabel, 'altLabel', { max: 20 }).map((s, i) => c.text(s, `altLabel[${i}]`, { required: true, max: 120 })).filter(Boolean);
@@ -725,9 +734,11 @@ export function graphStore(ctx) {
     const related = rel('related');
     const appSteps = c.list(input.app_steps, 'app_steps', { max: 5 }).map((a, i) => {
       const f = `app_steps[${i}]`;
-      const app = c.text(a?.app, `${f}.app`, { required: true, max: 80 });
-      const version = c.text(a?.version, `${f}.version`, { max: 40 });
-      const steps = c.list(a?.steps, `${f}.steps`, { max: 30 }).map((s, j) => c.text(s, `${f}.steps[${j}]`, { required: true, max: 1000 })).filter(Boolean);
+      if (!a || typeof a !== 'object' || Array.isArray(a)) return c.fail(f, 'each app_steps item is {"app", "version"?, "steps"?}.');
+      if (strict) c.problems.push(...unknownFields(a, ['app', 'version', 'steps'], { prefix: f, what: 'app_steps item' }));
+      const app = c.text(a.app, `${f}.app`, { required: true, max: 80 });
+      const version = c.text(a.version, `${f}.version`, { max: 40 });
+      const steps = c.list(a.steps, `${f}.steps`, { max: 30 }).map((s, j) => c.text(s, `${f}.steps[${j}]`, { required: true, max: 1000 })).filter(Boolean);
       return app ? { app, ...(version ? { version } : {}), steps } : null;
     }).filter(Boolean);
     const sources = c.list(input.sources, 'sources', { max: 20 }).filter((u, i) => {
@@ -736,6 +747,9 @@ export function graphStore(ctx) {
       return ok || (c.fail(`sources[${i}]`, 'sources are https URLs.') ?? false);
     });
     const feels = c.list(input.feels_like, 'feels_like', { max: 12 }).map((f, i) => {
+      if (f && typeof f === 'object' && !Array.isArray(f) && strict) {
+        c.problems.push(...unknownFields(f, ['word', 'status'], { prefix: `feels_like[${i}]`, what: 'feels_like item' }));
+      }
       const word = c.text(typeof f === 'string' ? f : f?.word, `feels_like[${i}]`, { required: true, max: 60 });
       return word ? { word, status: f?.status === 'confirmed' ? 'confirmed' : 'hypothesis' } : null;
     }).filter(Boolean);
@@ -753,13 +767,19 @@ export function graphStore(ctx) {
   function checkLink(env, project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'link', fix: 'a link is {"from", "to", "relation"}: from a range, asset or record to a concept id.' });
+    const strict = env.type !== 'owner';
     if (input.retracts !== undefined) {
+      if (strict) {
+        const bad = unknownFields(input, ['retracts'], { what: 'link retraction' });
+        if (bad.length) throw new Refusal(bad);
+      }
       const row = typeof input.retracts === 'string' ? get('SELECT * FROM concept_links WHERE id = ?', input.retracts) : null;
       if (!row) throw new Refusal({ field: 'retracts', fix: `link ${JSON.stringify(input.retracts)} does not exist.` }, 404);
       if (row.retracted_by) throw new Refusal({ field: 'retracts', fix: `link ${row.id} was already retracted by ${row.retracted_by}.` });
       if (env.actor !== 'owner' && row.author !== env.actor) throw new Refusal({ field: 'retracts', fix: `link ${row.id} is ${row.author}'s; you retract only your own links. The owner retracts any.` }, 403);
       return { project: row.project, class: row.class, payload: { retracts: row.id } };
     }
+    if (strict) c.problems.push(...unknownFields(input, ['from', 'to', 'relation', 'note', 'confidence', 'class'], { what: 'link' }));
     const to = conceptId(input.to);
     if (typeof to !== 'string' || !conceptRow(to)) c.fail('to', `to is a concept id, e.g. "j-cut": find concepts with find {"type": "concept", "text": "..."}.`);
     const relation = c.oneOf(input.relation, 'relation', LINK_RELATIONS, { required: true });
@@ -792,7 +812,7 @@ export function graphStore(ctx) {
     return { project: linkProject, class: cls, payload: { from, to, relation, ...(note ? { note } : {}), ...(isNum(input.confidence) ? { confidence: input.confidence } : {}) } };
   }
 
-  function stepFields(s, f, c, { project, guide = false } = {}) {
+  function stepFields(s, f, c, { project, guide = false, strict = false } = {}) {
     const out = {};
     out.do = c.text(s.do, `${f}.do`, { required: true, max: 2000, fix: 'add do: what was done, in the tool\'s own words.' });
     for (const k of ['why', 'check']) {
@@ -817,6 +837,7 @@ export function graphStore(ctx) {
       if (s.film_range !== undefined && s.film_range !== null) {
         if (typeof s.film_range !== 'object' || Array.isArray(s.film_range)) c.fail(`${f}.film_range`, 'film_range is {"in", "out"} in exact seconds, with in >= 0 and out > in.');
         else {
+          if (strict) c.problems.push(...unknownFields(s.film_range, ['in', 'out'], { prefix: f === 'step' ? 'film_range' : `${f}.film_range`, what: 'film_range' }));
           const a = readTime(s.film_range.in);
           const b = readTime(s.film_range.out);
           if (!a || !b || a.cmp(0) < 0 || b.cmp(a) <= 0) c.fail(`${f}.film_range`, 'film_range is {"in", "out"} in exact seconds, with in >= 0 and out > in.');
@@ -824,9 +845,13 @@ export function graphStore(ctx) {
         }
       }
       if (s.app !== undefined) {
-        const app = c.text(s.app?.name, `${f}.app.name`, { required: true, max: 80 });
-        const version = c.text(s.app?.version, `${f}.app.version`, { max: 40 });
-        if (app) out.app = { name: app, ...(version ? { version } : {}) };
+        if (!s.app || typeof s.app !== 'object' || Array.isArray(s.app)) c.fail(`${f}.app`, 'app is {"name", "version"?}.');
+        else {
+          if (strict) c.problems.push(...unknownFields(s.app, ['name', 'version'], { prefix: f === 'step' ? 'app' : `${f}.app`, what: 'app' }));
+          const app = c.text(s.app.name, `${f}.app.name`, { required: true, max: 80 });
+          const version = c.text(s.app.version, `${f}.app.version`, { max: 40 });
+          if (app) out.app = { name: app, ...(version ? { version } : {}) };
+        }
       }
     }
     return out;
@@ -836,6 +861,9 @@ export function graphStore(ctx) {
     const c = check();
     const f = `actions[${i}]`;
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Refusal({ field: f, fix: 'an action is {"run", "seq", "time", "source", "tool", "summary", "result"}.' });
+    c.problems.push(...unknownFields(a, [
+      'run', 'seq', 'time', 'source', 'actor', 'app', 'target', 'tool', 'summary', 'value', 'timeline_t', 'result', 'evidence', 'step',
+    ], { prefix: f, what: 'action' }));
     const out = {};
     out.run = c.text(a.run, `${f}.run`, { required: true, max: 200, fix: 'add run: the session or transcript id the action came from.' });
     if (!(Number.isInteger(a.seq) && a.seq >= 0)) c.fail(`${f}.seq`, 'seq is the action\'s order within its run: 0, 1, 2, ...');
@@ -843,8 +871,9 @@ export function graphStore(ctx) {
     if (a.time === undefined) c.fail(`${f}.time`, 'add time: when the action happened, e.g. "2026-01-31T16:34:00Z".');
     else out.time = c.time(a.time, `${f}.time`);
     const src = a.source;
-    if (!src || typeof src !== 'object') c.fail(`${f}.source`, 'source is {"kind": "claude-transcript" | "hook" | "door" | "stream-json" | "other", "line", "tool_use_id"}.');
+    if (!src || typeof src !== 'object' || Array.isArray(src)) c.fail(`${f}.source`, 'source is {"kind": "claude-transcript" | "hook" | "door" | "stream-json" | "other", "line", "tool_use_id"}.');
     else {
+      c.problems.push(...unknownFields(src, ['kind', 'line', 'tool_use_id'], { prefix: `${f}.source`, what: 'action source' }));
       const kind = c.oneOf(src.kind, `${f}.source.kind`, ['claude-transcript', 'hook', 'door', 'stream-json', 'other'], { required: true });
       out.source = { kind, ...(Number.isInteger(src.line) ? { line: src.line } : {}), ...(isStr(src.tool_use_id) ? { tool_use_id: src.tool_use_id.slice(0, 120) } : {}) };
     }
@@ -868,6 +897,10 @@ export function graphStore(ctx) {
   function checkGuide(env, project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'guide', fix: 'a guide is {"title", "goal", "why", "subgoals": [{"label", "steps": [{"do", "why", "check"}]}]}.' });
+    const strict = env.type === 'agent';
+    if (strict) {
+      c.problems.push(...unknownFields(input, ['title', 'goal', 'why', 'subgoals', 'supersedes', 'app', 'pitfalls', 'source_runs', 'outcome', 'class'], { what: 'guide' }));
+    }
     const title = c.text(input.title, 'title', { required: true, max: 300 });
     const goal = c.text(input.goal, 'goal', { required: true, max: 2000, fix: 'add goal: what the guide gets done.' });
     const why = c.text(input.why, 'why', { required: true, max: 2000, fix: 'add why: why it matters for this film.' });
@@ -875,7 +908,8 @@ export function graphStore(ctx) {
     const seen = new Set();
     const subgoals = c.list(input.subgoals, 'subgoals', { max: 30 }).map((sg, i) => {
       const f = `subgoals[${i}]`;
-      if (!sg || typeof sg !== 'object') return c.fail(f, 'each subgoal is {"label", "predict", "why", "steps"}.');
+      if (!sg || typeof sg !== 'object' || Array.isArray(sg)) return c.fail(f, 'each subgoal is {"label", "predict", "why", "steps"}.');
+      if (strict) c.problems.push(...unknownFields(sg, ['id', 'label', 'predict', 'why', 'why_source', 'steps'], { prefix: f, what: 'subgoal' }));
       const label = c.text(sg.label, `${f}.label`, { required: true, max: 300 });
       const out = { id: isStr(sg.id) ? sg.id.slice(0, 20) : String.fromCharCode(65 + (i % 26)), label };
       for (const k of ['predict', 'why']) { const v = c.text(sg[k], `${f}.${k}`, { max: 2000 }); if (v) out[k] = v; }
@@ -885,11 +919,14 @@ export function graphStore(ctx) {
       if (!steps.length) c.fail(`${f}.steps`, 'each subgoal has at least one step.');
       out.steps = steps.map((s, j) => {
         const g = `${f}.steps[${j}]`;
-        if (!s || typeof s !== 'object') return c.fail(g, 'each step is {"do", "why", "check", "panel", "control", "value", "at", "who", "technique"}.');
+        if (!s || typeof s !== 'object' || Array.isArray(s)) return c.fail(g, 'each step is {"do", "why", "check", "panel", "control", "value", "at", "who", "technique"}.');
+        if (strict) {
+          c.problems.push(...unknownFields(s, ['n', 'do', 'why', 'check', 'panel', 'control', 'value', 'at', 'who', 'technique', 'evidence'], { prefix: g, what: 'guide step' }));
+        }
         n = Number.isInteger(s.n) && s.n > 0 ? s.n : n + 1;
         if (seen.has(n)) c.fail(`${g}.n`, `step number ${n} is used twice.`);
         seen.add(n);
-        return { n, ...stepFields(s, g, c, { project, guide: true }) };
+        return { n, ...stepFields(s, g, c, { project, guide: true, strict }) };
       }).filter(Boolean);
       return out;
     }).filter(Boolean);
@@ -903,15 +940,38 @@ export function graphStore(ctx) {
       else supersedes = g.id;
     }
     const extra = {};
-    if (input.app !== undefined) { const name = c.text(input.app?.name, 'app.name', { required: true, max: 80 }); const version = c.text(input.app?.version, 'app.version', { max: 40 }); if (name) extra.app = { name, ...(version ? { version } : {}) }; }
-    const pitfalls = c.list(input.pitfalls, 'pitfalls', { max: 20 }).map((p, i) => { const t = c.text(p?.text, `pitfalls[${i}].text`, { required: true, max: 1000 }); const ev = c.refs(p?.evidence, `pitfalls[${i}].evidence`); return t ? { text: t, ...(ev.length ? { evidence: ev } : {}) } : null; }).filter(Boolean);
+    if (input.app !== undefined) {
+      if (!input.app || typeof input.app !== 'object' || Array.isArray(input.app)) c.fail('app', 'app is {"name", "version"?}.');
+      else {
+        if (strict) c.problems.push(...unknownFields(input.app, ['name', 'version'], { prefix: 'app', what: 'app' }));
+        const name = c.text(input.app.name, 'app.name', { required: true, max: 80 });
+        const version = c.text(input.app.version, 'app.version', { max: 40 });
+        if (name) extra.app = { name, ...(version ? { version } : {}) };
+      }
+    }
+    const pitfalls = c.list(input.pitfalls, 'pitfalls', { max: 20 }).map((p, i) => {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) return c.fail(`pitfalls[${i}]`, 'each pitfall is {"text", "evidence"?}.');
+      if (strict) c.problems.push(...unknownFields(p, ['text', 'evidence'], { prefix: `pitfalls[${i}]`, what: 'pitfall' }));
+      const t = c.text(p.text, `pitfalls[${i}].text`, { required: true, max: 1000 });
+      const ev = c.refs(p.evidence, `pitfalls[${i}].evidence`);
+      return t ? { text: t, ...(ev.length ? { evidence: ev } : {}) } : null;
+    }).filter(Boolean);
     if (pitfalls.length) extra.pitfalls = pitfalls;
-    const runs = c.list(input.source_runs, 'source_runs', { max: 20 }).map((r, i) => { const run = c.text(r?.run, `source_runs[${i}].run`, { required: true, max: 200 }); return run ? { run, ...(isStr(r.from) ? { from: r.from.slice(0, 100) } : {}), ...(isStr(r.to) ? { to: r.to.slice(0, 100) } : {}) } : null; }).filter(Boolean);
+    const runs = c.list(input.source_runs, 'source_runs', { max: 20 }).map((r, i) => {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) return c.fail(`source_runs[${i}]`, 'each source_run is {"run", "from"?, "to"?}.');
+      if (strict) c.problems.push(...unknownFields(r, ['run', 'from', 'to'], { prefix: `source_runs[${i}]`, what: 'source_run' }));
+      const run = c.text(r.run, `source_runs[${i}].run`, { required: true, max: 200 });
+      return run ? { run, ...(isStr(r.from) ? { from: r.from.slice(0, 100) } : {}), ...(isStr(r.to) ? { to: r.to.slice(0, 100) } : {}) } : null;
+    }).filter(Boolean);
     if (runs.length) extra.source_runs = runs;
     if (input.outcome !== undefined) {
-      const o = {};
-      for (const k of ['status', 'measured', 'open']) { const v = c.text(input.outcome?.[k], `outcome.${k}`, { max: 2000 }); if (v) o[k] = v; }
-      extra.outcome = o;
+      if (!input.outcome || typeof input.outcome !== 'object' || Array.isArray(input.outcome)) c.fail('outcome', 'outcome is {"status"?, "measured"?, "open"?}.');
+      else {
+        if (strict) c.problems.push(...unknownFields(input.outcome, ['status', 'measured', 'open'], { prefix: 'outcome', what: 'outcome' }));
+        const o = {};
+        for (const k of ['status', 'measured', 'open']) { const v = c.text(input.outcome[k], `outcome.${k}`, { max: 2000 }); if (v) o[k] = v; }
+        extra.outcome = o;
+      }
     }
     const cls = c.cls(input.class);
     c.done();
@@ -920,8 +980,13 @@ export function graphStore(ctx) {
 
   function checkPractice(env, project, input) {
     const c = check();
-    const g = typeof input?.guide === 'string' ? get('SELECT * FROM guides WHERE id = ?', input.guide) : null;
-    if (!g || g.project !== project) throw new Refusal({ field: 'guide', fix: `guide ${JSON.stringify(input?.guide)} is not in project ${project}.` }, 404);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'practice', fix: 'practice is {"guide", "step", "state", "fade"?, "text"?}.' });
+    if (env.type !== 'owner') {
+      const bad = unknownFields(input, ['guide', 'step', 'state', 'fade', 'text'], { what: 'practice' });
+      if (bad.length) throw new Refusal(bad);
+    }
+    const g = typeof input.guide === 'string' ? get('SELECT * FROM guides WHERE id = ?', input.guide) : null;
+    if (!g || g.project !== project) throw new Refusal({ field: 'guide', fix: `guide ${JSON.stringify(input.guide)} is not in project ${project}.` }, 404);
     const steps = JSON.parse(g.data).subgoals.flatMap((sg) => sg.steps.map((s) => s.n));
     if (!steps.includes(input.step)) c.fail('step', `step is one of guide ${g.id}'s step numbers: ${steps.join(', ')}.`);
     const state = c.oneOf(input.state, 'state', PRACTICE_STATES, { required: true });
@@ -1206,7 +1271,14 @@ export function graphStore(ctx) {
       needProject(project);
       const c = check();
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'step', fix: 'a step is {"do", "why", "check"}.' });
-      const s = stepFields(input, 'step', c, { project });
+      const strict = env.type !== 'owner';
+      if (strict) {
+        c.problems.push(...unknownFields(input, [
+          'do', 'why', 'check', 'panel', 'control', 'value', 'at', 'who', 'technique', 'evidence',
+          'result', 'decision', 'branch', 'film_range', 'app', 'class',
+        ], { what: 'step' }));
+      }
+      const s = stepFields(input, 'step', c, { project, strict });
       const cls = c.cls(input.class);
       c.done();
       return tx(() => ({ id: append({ ...env, project, ref: (id) => `s${id}`, class: cls, derived: s.evidence ?? [] }, 'step', s).ref }));

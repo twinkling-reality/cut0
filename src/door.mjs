@@ -19,11 +19,11 @@ import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from '.
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
-import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
+import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { onThread } from './fcp/export-job.mjs';
 import { createBases, NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv } from './time.mjs';
-import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS, LEVEL_LISTS } from './door-graph.mjs';
+import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS, LEVEL_LISTS, LEVEL_PROJECT_LISTS } from './door-graph.mjs';
 import { withEvents, LANE_BYTES } from './activity.mjs';
 import { workFor, giveWork, scopeOf, writeScopeOf, scenesOfWork, checkPlaces } from './scene-work.mjs';
 import { argsForLog } from './frame-lookup.mjs';
@@ -236,7 +236,12 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const lists = (a, ctx) => Object.keys(RECORD_LISTS).filter((k) => Array.isArray(a[k])).flatMap((k) => {
     if (k === 'concepts') return [{ project: null, field: 'concepts', what: 'a concept (vocabulary of every project)' }];
     if (!LEVEL_LISTS[k]) return [];
-    return a[k].map((item, i) => levelPlace(agentActor(ctx.lane), LEVEL_LISTS[k], { ...(item && typeof item === 'object' ? item : {}), project: a.project }, `${k}[${i}]`));
+    return a[k].map((item, i) => levelPlace(
+      agentActor(ctx.lane),
+      LEVEL_LISTS[k],
+      item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { project: a.project, ...item } : item,
+      `${k}[${i}]`,
+    ));
   });
   function mintPlaces(b, w) {
     const given = (v) => v !== undefined && v !== null;
@@ -435,6 +440,10 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   function blank(root, count) {
     if (typeof root === 'string') { if (carries(root)) { count.n++; return WITHHELD; } return root; }
     if (!root || typeof root !== 'object' || ArrayBuffer.isView(root)) return root;
+    const setKey = (o, k, v) => {
+      if (k === '__proto__') Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+      else o[k] = v;
+    };
     const active = new WeakSet();
     const done = new WeakMap();
     const first = Array.isArray(root) ? new Array(root.length) : {};
@@ -461,15 +470,15 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         }
       } else {
         for (const [k, x] of Object.entries(src)) {
-          if (typeof x === 'string') { if (carries(x)) { count.n++; dst[k] = WITHHELD; } else dst[k] = x; }
+          if (typeof x === 'string') { if (carries(x)) { count.n++; setKey(dst, k, WITHHELD); } else setKey(dst, k, x); }
           else if (x && typeof x === 'object' && !ArrayBuffer.isView(x)) {
-            if (active.has(x)) { dst[k] = '[circular]'; continue; }
-            if (done.has(x)) { dst[k] = done.get(x); continue; }
+            if (active.has(x)) { setKey(dst, k, '[circular]'); continue; }
+            if (done.has(x)) { setKey(dst, k, done.get(x)); continue; }
             const sub = Array.isArray(x) ? new Array(x.length) : {};
             done.set(x, sub);
-            dst[k] = sub;
+            setKey(dst, k, sub);
             stack.push({ src: x, dst: sub });
-          } else dst[k] = x;
+          } else setKey(dst, k, x);
         }
       }
     }
@@ -883,11 +892,15 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         ...Object.keys(a).filter((k) => !EXPORT_FIELDS.includes(k) && !BASE_FIELDS.includes(k)).map((k) => ({ field: k, k, of: `a field of export_fcpxml. export_fcpxml takes ${EXPORT_FIELDS.slice(0, -1).join(', ')} and ${EXPORT_FIELDS.at(-1)}; over the owner's timeline, ${BASE_FIELDS.join(', ')} too` })),
         ...(Array.isArray(a.ranges) ? a.ranges : []).flatMap((r, i) => (r && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r).filter((k) => !RANGE_FIELDS.includes(k)).map((k) => ({ field: `ranges[${i}].${k}`, k, of: 'a field of a range' })) : [])),
       ];
-      if (unknown.length) {
-        throw new Refusal(unknown.map((u) => ({
-          field: u.field, code: 'unknown-field',
-          fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, with "audioStart" and "audioDuration" where its sound is cut apart from its picture, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
-        })));
+      const badEdits = Array.isArray(a.edits) ? a.edits.flatMap((e, i) => unknownEditFields(e, `edits[${i}]`)) : [];
+      if (unknown.length || badEdits.length) {
+        throw new Refusal([
+          ...unknown.map((u) => ({
+            field: u.field, code: 'unknown-field',
+            fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, with "audioStart" and "audioDuration" where its sound is cut apart from its picture, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
+          })),
+          ...badEdits,
+        ]);
       }
       if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new Refusal({ field: 'dry_run', fix: 'dry_run is true to check the export and write nothing, or left out.' });
       if (withBase && Array.isArray(a.ranges) && a.ranges.length > MOST_RANGES) throw new Refusal({ field: 'ranges', fix: `${a.ranges.length} ranges; one export over a base carries at most ${MOST_RANGES}.` }, 413);

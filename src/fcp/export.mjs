@@ -38,7 +38,7 @@ import { parseXml } from './xml.mjs';
 import { walkItems } from './diff.mjs';
 import { placementsOf } from './steps.mjs';
 import { Timeline, PRIMARY } from './timeline.mjs';
-import { Refusal } from '../refusal.mjs';
+import { Refusal, unknownFields } from '../refusal.mjs';
 import { Q, seconds, readTv, ratSeconds, ratOf, tv, isOnGrid, nearestFrame, frameAtOrBefore, onGrid, conformName } from '../time.mjs';
 
 const ZERO = new Q(0n);
@@ -222,11 +222,25 @@ export function describe(text, opts = {}) {
 
 // ---------- edits ----------
 
+export function unknownEditFields(e, field) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return [];
+  const op = e.op ?? 'trim';
+  if (typeof op !== 'string' || !Object.hasOwn(OPS, op)) return [];
+  const allowed = ['op', ...OPS[op]];
+  return unknownFields(e, allowed, { prefix: field }).map((p) => {
+    const k = p.field.slice(field.length + 1);
+    return {
+      ...p,
+      fix: `${k} is not something ${op === 'trim' ? 'a trim' : `a ${op}`} takes. Accepted fields: ${allowed.join(', ')}.`,
+    };
+  });
+}
+
 function opOf(e, field) {
   const op = e.op ?? 'trim';
   if (typeof op !== 'string' || !Object.hasOwn(OPS, op)) throw new Refusal({ field: `${field}.op`, fix: `op is one of ${Object.keys(OPS).join(', ')} (trim when left out).` });
-  const extra = Object.keys(e).filter((k) => k !== 'op' && !OPS[op].includes(k));
-  if (extra.length) throw new Refusal({ field, fix: `${extra.join(', ')} ${extra.length === 1 ? 'is' : 'are'} not something ${op === 'trim' ? 'a trim' : `a ${op}`} takes: give ${OPS[op].join(', ')}.` });
+  const bad = unknownEditFields(e, field);
+  if (bad.length) throw new Refusal(bad);
   // a trim says what it changes; one that names the item alone is a slip, never "1 edit"
   if (op === 'trim' && !OPS.trim.some((k) => k !== 'item' && e[k] !== undefined)) throw new Refusal({ field, fix: 'a trim gives the item and what it changes: start, duration, audioStart or audioDuration.' });
   return op;

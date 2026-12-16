@@ -14,7 +14,7 @@
 // not follow a rule records an override, its own record with the owner's reason, and the rule is
 // never edited. Platform facts are not taste: they cannot be overridden, and breaking one is
 // flagged. A conflict with no override is listed for the agent and the owner, never settled here.
-import { Refusal, isStr } from './refusal.mjs';
+import { Refusal, isStr, unknownFields } from './refusal.mjs';
 import { parseSubject, readTime, round6 } from './records.mjs';
 
 export const LEVELS = ['work', 'outlet', 'identity', 'person'];
@@ -237,8 +237,17 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
     return id;
   };
 
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const checkExtra = (env, obj, allowed, opts) => (env.type !== 'owner' ? unknownFields(obj, allowed, opts) : []);
+  const needObj = (a, field, fix) => { if (!isObj(a)) throw new Refusal({ field, fix }); };
+  const rejectExtra = (env, obj, allowed, what) => {
+    const bad = checkExtra(env, obj, allowed, { what });
+    if (bad.length) throw new Refusal(bad);
+  };
   const drafts = {
     identity(env, a = {}) {
+      needObj(a, 'identity', 'identity is {"id", "title", "about"?}.');
+      rejectExtra(env, a, ['id', 'title', 'about'], 'identity');
       const c = checker();
       const id = c.slug(a.id, 'id', 'the identity\'s id');
       const title = c.text(a.title, 'title', { required: true, max: 200, fix: 'add title: the brand\'s name, e.g. the channel\'s name.' });
@@ -247,6 +256,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       return { kind: 'identity', project: null, ref: id, class: 'D', payload: { id, title, ...(about ? { about } : {}), ...relayedBy(env) } };
     },
     outlet(env, a = {}) {
+      needObj(a, 'outlet', 'outlet is {"id", "identity", "platform", "title", "url"?}.');
+      rejectExtra(env, a, ['id', 'identity', 'platform', 'title', 'url'], 'outlet');
       const c = checker();
       const id = c.slug(a.id, 'id', 'the outlet\'s id');
       const identity = identityRow(a.identity) ? a.identity : c.fail('identity', `identity ${JSON.stringify(a.identity)} does not exist: make it first.`);
@@ -259,6 +270,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       return { kind: 'outlet', project: null, ref: id, class: 'D', payload: { id, identity, platform, title, ...(url ? { url } : {}), ...relayedBy(env) } };
     },
     placement(env, a = {}) {
+      needObj(a, 'placement', 'placement is {"project", "identity", "outlet"?}.');
+      rejectExtra(env, a, ['project', 'identity', 'outlet'], 'placement');
       needProject(a.project);
       const c = checker();
       const identity = identityRow(a.identity) ? a.identity : c.fail('identity', `identity ${JSON.stringify(a.identity)} does not exist.`);
@@ -308,6 +321,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       return { kind: 'lift', project: p.project, ref: p.id, class: 'D', payload: { precedent: p.id, from, level, ...fields, ...(a.lock ? { lock: a.lock } : {}), ...(proposal ? { proposal } : {}), ...(reason ? { reason } : {}) } };
     },
     override(env, a = {}) {
+      needObj(a, 'override', 'override is {"project" or "outlet", "rule", "reason"} or {"retire"}.');
+      rejectExtra(env, a, a.retire !== undefined ? ['retire'] : ['project', 'outlet', 'rule', 'reason'], 'override');
       const c = checker();
       if (a.retire !== undefined) return retireDraft(env, 'override', a.retire, c);
       if ((a.project === undefined) === (a.outlet === undefined)) throw new Refusal({ field: 'project', fix: 'an override is for one work ("project") or one outlet ("outlet"), not both.' });
@@ -344,14 +359,17 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     fact(env, a = {}) {
+      needObj(a, 'fact', 'fact is {"platform", "text", "source", "as_of", ...}.');
       const c = checker();
       if (a.retire !== undefined) {
         if (env.actor !== 'owner') throw new Refusal({ field: 'retire', fix: 'only the owner retires a platform fact; record a newer one with supersedes instead.' }, 403);
         return retireDraft(env, 'fact', a.retire, c);
       }
+      rejectExtra(env, a, ['platform', 'text', 'source', 'as_of', 'measure', ...new Set(Object.values(FACT_MEASURES).flat()), 'supersedes'], 'fact');
       const platform = c.slug(a.platform, 'platform', 'the platform');
       const text = c.text(a.text, 'text', { required: true, max: 1000, fix: 'add text: the fact as the platform states it, e.g. "A Short is at most 3 minutes long."' });
-      const s = a.source && typeof a.source === 'object' ? a.source : {};
+      const s = isObj(a.source) ? a.source : {};
+      if (isObj(a.source)) c.problems.push(...checkExtra(env, a.source, ['url', 'title'], { prefix: 'source', what: 'fact source' }));
       const url = s.url === undefined ? undefined : (typeof s.url === 'string' && URL_RE.test(s.url) ? s.url : c.fail('source.url', 'source.url is an http or https address.'));
       const title = c.text(s.title, 'source.title', { max: 300 });
       if (!url && !title) c.fail('source', 'a fact names its source: {"url": "https://...", "title": "the page or document"}.');
@@ -378,13 +396,17 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     arc(env, a = {}) {
+      needObj(a, 'arc', 'arc is {"identity", "destination", "words_kind", "routes"?, "supersedes"?}.');
+      rejectExtra(env, a, ['identity', 'destination', 'words_kind', 'routes', 'supersedes'], 'arc');
       const c = checker();
       const identity = identityRow(a.identity) ? a.identity : c.fail('identity', `identity ${JSON.stringify(a.identity)} does not exist.`);
       const destination = c.text(a.destination, 'destination', { required: true, max: 4000, fix: 'add destination: where the identity is headed, in the owner\'s words.' });
       if (env.actor !== 'owner' && a.words_kind !== 'verbatim') c.fail('words_kind', 'a relayed arc quotes the owner verbatim: "words_kind": "verbatim".');
       const routes = (Array.isArray(a.routes) ? a.routes : a.routes === undefined ? [] : c.fail('routes', 'routes is a list.') ?? []).slice(0, 10).map((r, i) => {
-        const t = c.text(r?.text, `routes[${i}].text`, { required: true, max: 2000 });
-        const when = c.text(r?.when, `routes[${i}].when`, { max: 500 });
+        if (!isObj(r)) return c.fail(`routes[${i}]`, 'each route is {"text", "when"?}.');
+        c.problems.push(...checkExtra(env, r, ['text', 'when'], { prefix: `routes[${i}]`, what: 'arc route' }));
+        const t = c.text(r.text, `routes[${i}].text`, { required: true, max: 2000 });
+        const when = c.text(r.when, `routes[${i}].when`, { max: 500 });
         return t ? { text: t, ...(when ? { when } : {}) } : null;
       }).filter(Boolean);
       const live = identity ? get("SELECT id FROM level_records WHERE kind = 'arc' AND identity = ? AND status = 'standing'", identity) : null;
@@ -397,6 +419,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     series(env, a = {}) {
+      needObj(a, 'series', 'series is {"identity", "title", "about"?, "outlet"?, "playlist"?, "supersedes"?} or {"retire"}.');
+      rejectExtra(env, a, a.retire !== undefined ? ['retire'] : ['identity', 'title', 'about', 'outlet', 'playlist', 'supersedes'], 'series');
       const c = checker();
       if (a.retire !== undefined) return retireDraft(env, 'series', a.retire, c);
       const identity = identityRow(a.identity) ? a.identity : c.fail('identity', `identity ${JSON.stringify(a.identity)} does not exist.`);
@@ -417,6 +441,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     setup(env, a = {}) {
+      needObj(a, 'setup', 'setup is {"range", "promise", "arc"?, "class"?}.');
+      rejectExtra(env, a, ['project', 'range', 'promise', 'arc', 'class'], 'setup');
       needProject(a.project);
       const c = checker();
       const r = rangeOf(a.project, a.range, 'range', c);
@@ -436,6 +462,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     payoff(env, a = {}) {
+      needObj(a, 'payoff', 'payoff is {"range", "setup", "text"?, "class"?}.');
+      rejectExtra(env, a, ['project', 'range', 'setup', 'text', 'class'], 'payoff');
       needProject(a.project);
       const c = checker();
       const r = rangeOf(a.project, a.range, 'range', c);
@@ -453,6 +481,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     reference(env, a = {}) {
+      needObj(a, 'reference', 'reference is {"level", "asset" | "url" | "uses", "reason", "ai_made", ...} or {"retire"}.');
+      rejectExtra(env, a, a.retire !== undefined ? ['retire'] : ['level', 'project', 'identity', 'asset', 'url', 'uses', 'reason', 'in', 'out', 'ai_made', 'source'], 'reference');
       const c = checker();
       if (a.retire !== undefined) return retireDraft(env, 'reference', a.retire, c);
       const level = ['person', 'identity', 'work'].includes(a.level) ? a.level : c.fail('level', 'level is "person" (the swipe file), "identity" (its look book) or "work" (this work\'s lookbook).');
@@ -497,6 +527,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       };
     },
     lift_proposal(env, a = {}) {
+      needObj(a, 'lift', 'lift is {"precedent", "level", "works", "precedents"?, "why"}.');
+      rejectExtra(env, a, ['precedent', 'level', 'works', 'precedents', 'why'], 'lift');
       const c = checker();
       const p = precedentRow(a.precedent);
       if (!p) throw new Refusal({ field: 'precedent', fix: `precedent ${JSON.stringify(a.precedent)} does not exist.` }, 404);
@@ -524,6 +556,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       return { kind: 'lift_proposal', project: p.project, ref_prefix: PREFIX.lift_proposal, class: 'D', payload: { precedent: p.id, from, level, works, ...(evidence.length ? { precedents: evidence } : {}), why } };
     },
     conflict(env, a = {}) {
+      needObj(a, 'conflict', 'conflict is {"between", "why"}.');
+      rejectExtra(env, a, ['project', 'between', 'why'], 'conflict');
       needProject(a.project);
       const c = checker();
       const between = Array.isArray(a.between) ? [...new Set(a.between)] : [];

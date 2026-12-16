@@ -56,6 +56,28 @@ const subjectSchema = {
     { type: 'object', properties: { scene: { type: 'string' } }, required: ['scene'], additionalProperties: false },
   ],
 };
+const songSchema = {
+  type: 'object',
+  properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } },
+  required: ['asset'],
+  additionalProperties: false,
+};
+const appRefSchema = {
+  type: 'object',
+  properties: { name: { type: 'string' }, version: { type: 'string' } },
+  required: ['name'],
+  additionalProperties: false,
+};
+const referenceSchema = {
+  type: 'object',
+  properties: {
+    level: { type: 'string', enum: ['person', 'identity', 'work'] }, project: { type: 'string' }, identity: { type: 'string' },
+    asset: { type: 'string' }, url: { type: 'string' }, uses: { type: 'string' }, reason: { type: 'string' },
+    in: { type: 'number', minimum: 0 }, out: { type: 'number', minimum: 0 }, ai_made: { type: 'boolean' },
+    source: { type: 'string' }, retire: { type: 'string' },
+  },
+  additionalProperties: false,
+};
 const priorRoutePieceSchema = {
   type: 'object',
   properties: {
@@ -150,7 +172,32 @@ export const TOOLS = [
         project: { type: 'string' },
         model: { type: 'string', description: 'the model you run on, as you know it' },
         ...declareProps,
-        decisions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        decisions: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              choice: { type: 'string' }, question: { type: 'string' }, scene: { type: 'string' },
+              topics: { type: 'array', items: { type: 'string' } }, context: { type: 'string' },
+              options: {
+                type: 'array', minItems: 2, maxItems: 12,
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' }, label: { type: 'string' }, recommended: { type: 'boolean' },
+                    media: { type: 'array', maxItems: 200, items: subjectSchema },
+                    song: songSchema, branch: { type: 'string' }, note: { type: 'string' },
+                  },
+                  required: ['id', 'label'],
+                  additionalProperties: false,
+                },
+              },
+              post: { type: 'string' }, branch: { type: ['string', 'null'] }, source: { type: 'object' }, class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['choice', 'question', 'options'],
+            additionalProperties: false,
+          },
+        },
         branches: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
@@ -174,7 +221,7 @@ export const TOOLS = [
                   ],
                 },
               },
-              song: { type: 'object', properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } }, required: ['asset'], additionalProperties: false },
+              song: songSchema,
               option: { type: 'object', properties: { decision: { type: 'string' }, option: { type: 'string' } }, required: ['decision', 'option'], additionalProperties: false },
               post: { type: 'string' }, source: { type: 'object' }, class: { type: 'string', enum: ['D', 'P'] },
             },
@@ -195,17 +242,221 @@ export const TOOLS = [
             additionalProperties: false,
           },
         },
-        concepts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        links: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        steps: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        guides: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        actions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        setups: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        payoffs: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        facts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        lifts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        conflicts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
-        references: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        concepts: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' }, prefLabel: { type: 'string' }, altLabel: { type: 'array', items: { type: 'string' } },
+              definition: { type: 'string' }, scopeNote: { type: 'string' },
+              broader: { type: 'array', items: { type: 'string' } }, related: { type: 'array', items: { type: 'string' } },
+              app_steps: {
+                type: 'array', maxItems: 5,
+                items: {
+                  type: 'object',
+                  properties: { app: { type: 'string' }, version: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } },
+                  required: ['app'],
+                  additionalProperties: false,
+                },
+              },
+              sources: { type: 'array', items: { type: 'string' } },
+              feels_like: {
+                type: 'array', maxItems: 12,
+                items: {
+                  anyOf: [
+                    { type: 'string' },
+                    {
+                      type: 'object',
+                      properties: { word: { type: 'string' }, status: { type: 'string', enum: ['confirmed', 'hypothesis'] } },
+                      required: ['word'],
+                      additionalProperties: false,
+                    },
+                  ],
+                },
+              },
+              measurable: { type: 'string', enum: ['now', 'model', 'human'] },
+            },
+            required: ['id', 'prefLabel', 'definition'],
+            additionalProperties: false,
+          },
+        },
+        links: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              from: subjectSchema, to: { type: 'string' },
+              relation: { type: 'string', enum: ['example', 'broader', 'narrower', 'related', 'uses'] },
+              note: { type: 'string' }, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              class: { type: 'string', enum: ['D', 'P'] }, retracts: { type: 'string' },
+            },
+            additionalProperties: false,
+          },
+        },
+        steps: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              do: { type: 'string' }, why: { type: 'string' }, check: { type: 'string' },
+              panel: { type: 'string' }, control: { type: 'string' }, value: { type: 'string' }, at: { type: 'string' },
+              who: { type: 'string', enum: ['owner', 'agent', 'together'] }, technique: { type: 'string' },
+              evidence: { type: 'array', items: { type: 'string' } },
+              result: { type: 'string', enum: ['ok', 'error', 'unverified', 'landed'] },
+              decision: { type: 'string' }, branch: { type: 'string' },
+              film_range: {
+                type: ['object', 'null'],
+                properties: { in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } },
+                required: ['in', 'out'],
+                additionalProperties: false,
+              },
+              app: appRefSchema, class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['do', 'why', 'check'],
+            additionalProperties: false,
+          },
+        },
+        guides: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' }, goal: { type: 'string' }, why: { type: 'string' },
+              subgoals: {
+                type: 'array', minItems: 1, maxItems: 30,
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' }, label: { type: 'string' }, predict: { type: 'string' }, why: { type: 'string' },
+                    why_source: { type: 'array', items: { type: 'string' } },
+                    steps: {
+                      type: 'array', minItems: 1, maxItems: 60,
+                      items: {
+                        type: 'object',
+                        properties: {
+                          n: { type: 'integer', minimum: 1 }, do: { type: 'string' }, why: { type: 'string' }, check: { type: 'string' },
+                          panel: { type: 'string' }, control: { type: 'string' }, value: { type: 'string' }, at: { type: 'string' },
+                          who: { type: 'string', enum: ['owner', 'agent', 'together'] }, technique: { type: 'string' },
+                          evidence: { type: 'array', items: { type: 'string' } },
+                        },
+                        required: ['do', 'why', 'check'],
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                  required: ['label', 'steps'],
+                  additionalProperties: false,
+                },
+              },
+              supersedes: { type: 'string' }, app: appRefSchema,
+              pitfalls: {
+                type: 'array', maxItems: 20,
+                items: {
+                  type: 'object',
+                  properties: { text: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' } } },
+                  required: ['text'],
+                  additionalProperties: false,
+                },
+              },
+              source_runs: {
+                type: 'array', maxItems: 20,
+                items: {
+                  type: 'object',
+                  properties: { run: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } },
+                  required: ['run'],
+                  additionalProperties: false,
+                },
+              },
+              outcome: {
+                type: 'object',
+                properties: { status: { type: 'string' }, measured: { type: 'string' }, open: { type: 'string' } },
+                additionalProperties: false,
+              },
+              class: { type: 'string', enum: ['D', 'P'] },
+            },
+            required: ['title', 'goal', 'why', 'subgoals'],
+            additionalProperties: false,
+          },
+        },
+        actions: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              run: { type: 'string' }, seq: { type: 'integer', minimum: 0 }, time: { type: 'string' },
+              source: {
+                type: 'object',
+                properties: {
+                  kind: { type: 'string', enum: ['claude-transcript', 'hook', 'door', 'stream-json', 'other'] },
+                  line: { type: 'integer' }, tool_use_id: { type: 'string' },
+                },
+                required: ['kind'],
+                additionalProperties: false,
+              },
+              actor: { type: 'object' }, app: { type: 'object' }, target: { type: 'object' },
+              tool: { type: 'string' }, summary: { type: 'string' }, value: { type: 'string' }, timeline_t: { type: 'string' },
+              result: { type: 'string', enum: ['ok', 'error', 'unverified'] },
+              evidence: { type: 'array', items: { type: 'string' } }, step: { type: 'string' },
+            },
+            required: ['run', 'seq', 'time', 'source', 'tool', 'summary', 'result'],
+            additionalProperties: false,
+          },
+        },
+        setups: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: { range: subjectSchema, promise: { type: 'string' }, arc: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] } },
+            required: ['range', 'promise'],
+            additionalProperties: false,
+          },
+        },
+        payoffs: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: { range: subjectSchema, setup: { type: 'string' }, text: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] } },
+            required: ['range', 'setup'],
+            additionalProperties: false,
+          },
+        },
+        facts: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              platform: { type: 'string' }, text: { type: 'string' },
+              source: { type: 'object', properties: { url: { type: 'string' }, title: { type: 'string' } }, additionalProperties: false },
+              as_of: { type: 'string' }, measure: { type: 'string', enum: ['export.duration'] },
+              min: { type: 'number', minimum: 0 }, max: { type: 'number', minimum: 0 }, supersedes: { type: 'string' },
+            },
+            required: ['platform', 'text', 'source', 'as_of'],
+            additionalProperties: false,
+          },
+        },
+        lifts: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              precedent: { type: 'string' }, level: { type: 'string', enum: ['work', 'outlet', 'identity', 'person'] },
+              works: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' } },
+              precedents: { type: 'array', maxItems: 50, items: { type: 'string' } }, why: { type: 'string' },
+            },
+            required: ['precedent', 'level', 'works', 'why'],
+            additionalProperties: false,
+          },
+        },
+        conflicts: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: { between: { type: 'array', minItems: 2, maxItems: 5, items: { type: 'string' } }, why: { type: 'string' } },
+            required: ['between', 'why'],
+            additionalProperties: false,
+          },
+        },
+        references: { type: 'array', minItems: 1, maxItems: 500, items: referenceSchema },
         scenes: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
@@ -364,6 +615,7 @@ export const TOOLS = [
               at: { type: 'string', description: 'a blade: in the item\'s own time' }, as: { type: 'string' }, after: { type: ['string', 'null'] },
               asset: { type: 'string' }, in: { type: ['string', 'number'], description: 'seconds on the asset' }, out: { type: ['string', 'number'], description: 'seconds on the asset' },
             },
+            additionalProperties: false,
           },
         },
       },
@@ -546,15 +798,69 @@ export const TOOLS = [
             rejected: { type: 'array', items: { type: 'object', properties: { option: { type: 'string' }, reason: { type: 'string' } }, required: ['option'], additionalProperties: false } },
             scope: { type: 'string' }, kind_of: { type: 'string' }, text: { type: 'string' }, words_kind: { type: 'string' },
             supersedes: { type: 'array', items: { type: 'string' } }, cites: { type: 'array', items: { type: 'string' } },
-            feeling: { type: 'array', items: { type: 'string' } }, source: { type: 'array', items: { type: 'object' } },
+            feeling: { type: 'array', items: { type: 'string' } },
+            source: {
+              type: 'array',
+              items: { type: 'object', properties: { file: { type: 'string' }, quote: { type: 'string' } }, required: ['file', 'quote'], additionalProperties: false },
+            },
             origin: { type: 'string' }, said_at: { type: 'string' }, chat_time: { type: 'string' },
             context: { type: 'string' }, from: { type: 'object' }, class: { type: 'string', enum: ['D', 'P'] },
             level: { type: 'string' }, lock: { type: 'string' },
           },
           additionalProperties: false,
         },
-        practice: { type: 'object' }, identity: { type: 'object' }, outlet: { type: 'object' }, placement: { type: 'object' },
-        override: { type: 'object' }, arc: { type: 'object' }, series: { type: 'object' }, reference: { type: 'object' },
+        practice: {
+          type: 'object',
+          properties: {
+            guide: { type: 'string' }, step: { type: 'integer', minimum: 1 },
+            state: { type: 'string', enum: ['done', 'stuck', 'done-unaided', 'skipped', 'explained'] },
+            fade: { type: 'string', enum: ['full', 'hint', 'label', 'goal'] }, text: { type: 'string' },
+          },
+          required: ['guide', 'step', 'state'],
+          additionalProperties: false,
+        },
+        identity: {
+          type: 'object',
+          properties: { id: { type: 'string' }, title: { type: 'string' }, about: { type: 'string' } },
+          required: ['id', 'title'],
+          additionalProperties: false,
+        },
+        outlet: {
+          type: 'object',
+          properties: { id: { type: 'string' }, identity: { type: 'string' }, platform: { type: 'string' }, title: { type: 'string' }, url: { type: 'string' } },
+          required: ['id', 'identity', 'platform', 'title'],
+          additionalProperties: false,
+        },
+        placement: {
+          type: 'object',
+          properties: { project: { type: 'string' }, identity: { type: 'string' }, outlet: { type: ['string', 'null'] } },
+          required: ['project', 'identity'],
+          additionalProperties: false,
+        },
+        override: {
+          type: 'object',
+          properties: { project: { type: 'string' }, outlet: { type: 'string' }, rule: { type: 'string' }, reason: { type: 'string' }, retire: { type: 'string' } },
+          additionalProperties: false,
+        },
+        arc: {
+          type: 'object',
+          properties: {
+            identity: { type: 'string' }, destination: { type: 'string' }, words_kind: { type: 'string', enum: ['verbatim'] },
+            routes: {
+              type: 'array', maxItems: 10,
+              items: { type: 'object', properties: { text: { type: 'string' }, when: { type: 'string' } }, required: ['text'], additionalProperties: false },
+            },
+            supersedes: { type: 'string' },
+          },
+          required: ['identity', 'destination', 'words_kind'],
+          additionalProperties: false,
+        },
+        series: {
+          type: 'object',
+          properties: { identity: { type: 'string' }, title: { type: 'string' }, about: { type: 'string' }, outlet: { type: 'string' }, playlist: { type: 'string' }, supersedes: { type: 'string' }, retire: { type: 'string' } },
+          additionalProperties: false,
+        },
+        reference: referenceSchema,
       },
       additionalProperties: false,
     },
