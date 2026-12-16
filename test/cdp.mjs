@@ -1,23 +1,85 @@
-// A small Chrome DevTools protocol client for the passkey end to end test: headless Chrome with a
+// A small Chrome DevTools protocol client for the tests in a real browser: headless Chrome with a
 // throwaway profile and a mock keychain, so it never reads the Mac's keychain, and flat sessions
 // per tab. Every tab gets Chrome's virtual authenticator before it loads a page, so no real
 // passkey, Touch ID or security key is ever reached.
+//
+// Chrome cannot connect outside this Mac. Its proxy is a listener on 127.0.0.1 that records the
+// host Chrome asked for and closes the connection; it never connects anywhere. Every name but
+// localhost resolves to nothing, so no lookup leaves the Mac either. Loopback addresses bypass the
+// proxy, so pages on 127.0.0.1, localhost and [::1] load directly. WebRTC sends no UDP outside
+// the proxy, and the switches below turn off Chrome's own background requests, so the proxy sees
+// nothing Chrome does by itself (test/chrome-offline.test.mjs proves both).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
 export const CHROME = process.env.CUT0_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Features that make requests of their own, off by name.
+const QUIET = [
+  'NetworkTimeServiceQuerying', // network time from clients2.google.com
+  'OptimizationHints', // hints from optimizationguide-pa.googleapis.com
+  'SafeBrowsingHashPrefixRealTimeLookups', // the Safe Browsing relay keys from www.gstatic.com
+  'AimEnabled', // the AI Mode eligibility check on www.google.com
+  'PreconnectToSearch', 'Translate', 'AutofillServerCommunication', // the search engine, translate, autofill
+  'MediaRouter', 'DialMediaRouteProvider', 'CastMediaRouteProvider', // Cast and DIAL discovery on the local network
+  'WebRtcHideLocalIpsWithMdns', // WebRTC's mDNS responder, which multicasts on the local network
+];
+// With no Google cookie in the throwaway profile, sign-in does not ask accounts.google.com for
+// the accounts in it.
+const ON = ['SkipListAccountsWithoutGaiaCookies'];
+
+// The switches Chrome is started with; `proxyPort` is the recording listener on 127.0.0.1.
+export function chromeFlags(proxyPort) {
+  return [
+    '--headless=new', '--remote-debugging-port=0',
+    '--use-mock-keychain', '--password-store=basic',
+    // No connection outside the Mac: everything that is not loopback goes to the recording
+    // listener, and no name but localhost resolves.
+    `--proxy-server=http://127.0.0.1:${proxyPort}`,
+    '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE ::1',
+    '--disable-quic', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    // Nothing of Chrome's own: first run, default browser, sync and sign-in, component and
+    // variations updates, background services, pings, domain reliability, crash reports.
+    '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', '--disable-default-apps',
+    '--disable-extensions', '--disable-sync', '--allow-browser-signin=false',
+    '--disable-background-networking', '--disable-component-update', '--disable-variations-seed-fetch',
+    '--no-pings', '--disable-domain-reliability', '--metrics-recording-only', '--disable-breakpad',
+    `--disable-features=${QUIET.join(',')}`, `--enable-features=${ON.join(',')}`,
+  ];
+}
+
+// The proxy Chrome is given: it records the host of each request (CONNECT host:port, or the host
+// of an absolute URL) and closes the connection.
+async function recordingProxy() {
+  const attempts = [];
+  const server = net.createServer((sock) => {
+    let head = '';
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      head += d.toString('latin1');
+      if (!head.includes('\r\n') && head.length < 8192) return;
+      const [method = '', target = ''] = head.split('\r\n')[0].split(' ');
+      let host = target;
+      try { if (method !== 'CONNECT') host = new URL(target).host; } catch { /* kept as sent */ }
+      attempts.push({ method, host });
+      sock.destroy();
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { port: server.address().port, attempts, close: () => new Promise((r) => server.close(r)) };
+}
+
 export async function launchChrome() {
+  const proxy = await recordingProxy();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-chrome-'));
-  const proc = spawn('nice', ['-n', '10', CHROME, '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0',
-    '--use-mock-keychain', '--password-store=basic', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
-    '--disable-background-networking', '--disable-component-update', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn('nice', ['-n', '10', CHROME, `--user-data-dir=${profile}`, ...chromeFlags(proxy.port), 'about:blank'], { stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) await sleep(100);
-  if (!fs.existsSync(portFile)) { proc.kill(); fs.rmSync(profile, { recursive: true, force: true }); throw new Error('Chrome did not start'); }
+  if (!fs.existsSync(portFile)) { proc.kill(); fs.rmSync(profile, { recursive: true, force: true }); await proxy.close(); throw new Error('Chrome did not start'); }
   const port = fs.readFileSync(portFile, 'utf8').split('\n')[0];
   const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json());
   const ws = new WebSocket(version.webSocketDebuggerUrl);
@@ -74,6 +136,9 @@ export async function launchChrome() {
     proc.kill();
     await new Promise((r) => { if (proc.exitCode !== null) r(); else { proc.once('exit', r); setTimeout(r, 3000); } });
     fs.rmSync(profile, { recursive: true, force: true });
+    await proxy.close();
   }
-  return { version, tab, close };
+  // `outside`: every request Chrome sent to the proxy, that is every connection it tried to an
+  // address outside this Mac, as { method, host }.
+  return { version, pid: proc.pid, tab, close, outside: proxy.attempts };
 }

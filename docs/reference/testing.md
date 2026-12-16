@@ -22,12 +22,29 @@ a model.
 | --- | --- |
 | `CUT0_TEST_SPEECH=1` | Also runs speech to text on a sentence made with `say`. |
 | `CUT0_FCPXML_DTD=/path/to/FCPXMLv1_14.dtd` | Validates every export against Apple's DTD with `xmllint`. |
-| `CUT0_CHROME=<binary>` | The Chrome binary for the passkey test in a real browser. |
-| `CUT0_TEST_CHROME=0` | Skips that test. |
+| `CUT0_CHROME=<binary>` | The Chrome binary for the tests in a real browser. |
+| `CUT0_TEST_CHROME=0` | Skips those tests. |
 
-The passkey test in Chrome runs when Google Chrome is installed. It starts Chrome headless with a
-throwaway profile and a mock keychain, and gives every tab Chrome's virtual authenticator before
+The tests in Chrome run when Google Chrome is installed. `test/cdp.mjs` starts Chrome headless with
+a throwaway profile and a mock keychain, and gives every tab Chrome's virtual authenticator before
 it loads a page, so no real passkey, Touch ID or keychain item is used.
+
+## Chrome cannot connect outside this Mac
+
+Chrome's proxy is a listener on 127.0.0.1 that records the host Chrome asked for and closes the
+connection; it never connects anywhere. Host resolver rules resolve no name but localhost, so no
+lookup leaves the Mac. QUIC is off, WebRTC sends no UDP outside the proxy, and its mDNS responder
+is off. Loopback addresses bypass the proxy, so pages on 127.0.0.1, localhost and [::1] load
+directly. Chrome's own background requests are switched off: component and variations updates,
+sign-in account checks, Safe Browsing keys, optimization hints, network time, translate, AI Mode
+eligibility, Cast discovery, crash reports and pings.
+
+`test/chrome-offline.test.mjs` proves it on every run. Left idle for 30 s, Chrome asks the proxy for
+nothing. A page that asks for 192.0.2.1 (a TEST-NET address, never routed) and a name under
+`.invalid` by fetch, image, WebSocket, WebRTC and navigation fails every time, and those two hosts
+are the only ones that reach the proxy. Pages on 127.0.0.1, localhost and [::1] still load, and
+their WebSocket opens. All the while, lsof finds no socket of that Chrome's processes to anything but
+127.0.0.1 or ::1, and none on the mDNS port. The passkey test also checks that the proxy saw nothing.
 
 The tests check that exports validate against the DTD. They do not import an export into Final Cut
 Pro.

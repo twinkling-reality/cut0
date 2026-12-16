@@ -200,6 +200,10 @@ test('passkeys in Chrome with its virtual authenticator', { skip, timeout: 24000
       const chain = d.store.verifyChain();
       assert.equal(chain.ok, true);
     });
+
+    await t.test('Chrome tried no connection outside this Mac', () => {
+      assert.deepEqual(chrome.outside, []);
+    });
   } finally {
     await chrome.close();
     rogue.close();
