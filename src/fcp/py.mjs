@@ -163,7 +163,17 @@ export function pyStr(v) {
   return String(v);
 }
 
-const WS = /^[\s\u001c-\u001f\u0085]+|[\s\u001c-\u001f\u0085]+$/g;
+const isPyWs = (c) =>
+  c === 0x20 || (c >= 0x09 && c <= 0x0d) || (c >= 0x1c && c <= 0x1f)
+  || c === 0x85 || c === 0xa0 || c === 0x1680
+  || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029
+  || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+function stripPyWs(s) {
+  let a = 0; let b = s.length;
+  while (a < b && isPyWs(s.charCodeAt(a))) a++;
+  while (b > a && isPyWs(s.charCodeAt(b - 1))) b--;
+  return a === 0 && b === s.length ? s : s.slice(a, b);
+}
 const FLOAT_RE = /^[+-]?(?:(?:\d(?:_?\d)*)(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?$/;
 const SPECIAL_RE = /^[+-]?(?:inf|infinity|nan)$/i;
 
@@ -173,7 +183,7 @@ export function pyFloat(v) {
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (typeof v === 'bigint') return Number(v);
   if (typeof v !== 'string') return null;
-  const s = v.replace(WS, '');
+  const s = stripPyWs(v);
   if (SPECIAL_RE.test(s)) {
     const neg = s.startsWith('-');
     if (/nan/i.test(s)) return NaN;
@@ -187,7 +197,7 @@ const INT_RE = /^[+-]?\d(?:_?\d)*$/;
 // Python int(str) in base 10: a BigInt, or null where Python raises ValueError
 export function pyInt(v) {
   if (typeof v !== 'string') return null;
-  const s = v.replace(WS, '');
+  const s = stripPyWs(v);
   if (!INT_RE.test(s)) return null;
   return BigInt(s.replace(/_/g, ''));
 }

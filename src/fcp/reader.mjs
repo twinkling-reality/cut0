@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { nskaDecode } from './nska.mjs';
+import { nskaDecode, NskaError } from './nska.mjs';
 import { parsePlist, PlistError, MAX_PLIST_BYTES } from './plist.mjs';
 import { parseXml, XmlError, find, findall, findtext, attr } from './xml.mjs';
 import {
@@ -70,11 +70,17 @@ const startsWithBytes = (b, s) => Buffer.from(b.buffer, b.byteOffset, b.byteLeng
 const hasBytes = (b, s) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).indexOf(s, 0, 'latin1') >= 0;
 const UTF8 = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
 
+const MAX_OZML_BYTES = 4 * 1024 * 1024;
+
 export function frac(s) {
   if (s === null || s === undefined) return null;
   if (typeof s === 'number' || typeof s === 'boolean' || typeof s === 'bigint') return Fraction.of(s);
   if (typeof s !== 'string') return null;
-  const t = s.trim().replace(/s+$/, '');
+  const trimmed = s.trim();
+  let k = trimmed.length;
+  while (k > 0 && trimmed.charCodeAt(k - 1) === 115) k--;
+  const t = k === trimmed.length ? trimmed : trimmed.slice(0, k);
+  if (!t || t.length > 256) return null;
   let m = /^(-?\d+)\/(\d+)$/.exec(t);
   if (m) return BigInt(m[2]) ? new Fraction(BigInt(m[1]), BigInt(m[2])) : null;
   if (/^-?\d+$/.test(t)) return new Fraction(BigInt(t));
@@ -83,8 +89,22 @@ export function frac(s) {
 
 export function pair(s) {
   if (typeof s !== 'string') return null;
-  const m = /^\{\((.*?)\),\((.*?)\)\}$/.exec(s.trim());
-  return m ? [frac(m[1]), frac(m[2])] : null;
+  const t = s.trim();
+  if (!t.startsWith('{(') || !t.endsWith(')}')) return null;
+  const mid = t.indexOf('),(', 2);
+  if (mid < 0) return null;
+  const a = t.slice(2, mid);
+  const b = t.slice(mid + 3, t.length - 2);
+  if (a.includes('\n') || b.includes('\n')) return null;
+  return [frac(a), frac(b)];
+}
+
+function parsePixelBounds(vp) {
+  if (!isMap(vp)) return null;
+  const raw = String(get(vp, 'PB') ?? '').trim();
+  if (!raw || raw.length > 256) return null;
+  const pb = /\{\{\s*-?\d+,\s*-?\d+\},\s*\{(\d+),\s*(\d+)\}\}/.exec(raw);
+  return pb ? [Number(pb[1]), Number(pb[2])] : null;
 }
 
 export function secs(x, nd = 3) {
@@ -120,11 +140,12 @@ export function num(v) {
 // Changed parameters and keyframes in an OZML channel blob. Parameter names come from Apple.
 export function ozmlParams(data, opts = {}) {
   if (!isBytes(data) || !startsWithBytes(data, '<?xml') || hasBytes(data, '<!ENTITY')) return [];
+  if (data.byteLength > MAX_OZML_BYTES) return [{ param: '?', error: 'unparsed' }];
   let root;
   try {
     root = parseXml(UTF8.decode(data).replaceAll('<!DOCTYPE ozxmlscene>', ''));
   } catch (e) {
-    if (e instanceof XmlError) return [{ param: '?', error: 'unparsed' }];
+    if (e instanceof XmlError || e instanceof RangeError) return [{ param: '?', error: 'unparsed' }];
     throw e;
   }
   const out = [];
@@ -162,6 +183,10 @@ export class Store {
     const url = new URL(`${pathToFileURL(file).href}?mode=ro&immutable=1`);
     const db = new DatabaseSync(url, { readOnly: true });
     try {
+      const bad = db.prepare("SELECT type FROM sqlite_master WHERE type IN ('view', 'trigger') LIMIT 1").get();
+      if (bad) throw new Error(`library database contains a ${bad.type}, which Final Cut Pro databases do not use`);
+      const vtab = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%' LIMIT 1").get();
+      if (vtab) throw new Error('library database contains a virtual table, which Final Cut Pro databases do not use');
       this.quickCheck = Object.values(db.prepare('pragma quick_check').get())[0];
       this.rows = new Map();
       for (const r of db.prepare('select Z_PK, ZTYPE, ZNAME, ZIDENTIFIER, ZMETADATA from ZCOLLECTION').all()) {
@@ -179,7 +204,10 @@ export class Store {
       this.catalog = new Map();
       const row = db.prepare('select ZDICTIONARYDATA from ZCATALOGROOTMD').get();
       if (row) {
-        try { this.catalog = or(nskaDecode(row.ZDICTIONARYDATA), new Map()); } catch { this.catalog = new Map(); }
+        try { this.catalog = or(nskaDecode(row.ZDICTIONARYDATA), new Map()); } catch (e) {
+          if (e instanceof NskaError || e?.limit) throw e;
+          this.catalog = new Map();
+        }
       }
     } finally {
       db.close();
@@ -198,7 +226,10 @@ export class Store {
       const md = this.row(pk)[3];
       let m = new Map();
       if (this.blobs.has(md)) {
-        try { const b = this.blobs.get(md); m = isBytes(b) ? nskaDecode(b) : new Map(); } catch { m = new Map(); }
+        try { const b = this.blobs.get(md); m = isBytes(b) ? nskaDecode(b) : new Map(); } catch (e) {
+          if (e instanceof NskaError || e?.limit) throw e;
+          m = new Map();
+        }
       }
       this._meta.set(pk, isMap(m) ? m : new Map());
     }
@@ -264,7 +295,10 @@ function roleTable(blob, names) {
   const table = new Map(); const listing = [];
   if (!isBytes(blob)) return [table, listing];
   let roles;
-  try { roles = nskaDecode(blob); } catch { return [table, listing]; }
+  try { roles = nskaDecode(blob); } catch (e) {
+    if (e instanceof NskaError || e?.limit) throw e;
+    return [table, listing];
+  }
   if (isMap(roles)) roles = or(roles.get('mainRoles'), [...roles.values()]);
   for (const r of (truthy(roles) ? (typeof roles === 'string' ? [...roles] : roles) : [])) {
     if (!isMap(r)) continue;
@@ -706,9 +740,9 @@ export class Library {
     if (!this.compat) {
       if (mr) proj.durationR = rat(mr[1]);
       // a custom format keeps its pixel bounds as "{{0, 0}, {w, h}}"
-      const pb = /\{\{\s*-?\d+,\s*-?\d+\},\s*\{(\d+),\s*(\d+)\}\}/.exec(String(isMap(vp) ? get(vp, 'PB') ?? '' : ''));
+      const pb = parsePixelBounds(vp);
       const named = /(\d{3,4})p/.exec(String(proj.format ?? ''));
-      proj.frameSize = pb ? [Number(pb[1]), Number(pb[2])] : named ? [null, Number(named[1])] : null;
+      proj.frameSize = pb ?? (named ? [null, Number(named[1])] : null);
     }
     // self check: the stored sequence duration against the latest end of anything placed
     const ends = [0.0];
@@ -1032,9 +1066,9 @@ export class Library {
       const fd = ownFd || this.fd;
       const vp = get(im, 'videoProps');
       const format = or(get(im, 'videoFormatKey'), isMap(vp) ? get(vp, 'FFVideoFormat.name') : null);
-      const pb = /\{\{\s*-?\d+,\s*-?\d+\},\s*\{(\d+),\s*(\d+)\}\}/.exec(String(isMap(vp) ? get(vp, 'PB') ?? '' : ''));
+      const pb = parsePixelBounds(vp);
       const named = /(\d{3,4})p/.exec(String(format ?? ''));
-      const frameSize = pb ? [Number(pb[1]), Number(pb[2])] : named ? [null, Number(named[1])] : null;
+      const frameSize = pb ?? (named ? [null, Number(named[1])] : null);
       const audioRate = or(get(im, 'audioSampleRate'), get(sm, 'audioSampleRate'));
       const prim = rst.one(rpk, 'primaryObject');
       const pt = prim ? rst.type(prim) : null;

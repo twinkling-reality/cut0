@@ -20,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parsePlist, MAX_PLIST_BYTES } from './plist.mjs';
 import { PyDate } from './py.mjs';
-import { snapshot, listBundle, copyLibrary } from './copy.mjs';
+import { snapshot, listBundle, copyLibrary, removeCopy } from './copy.mjs';
 
 export const DEFAULT_ROOT = path.join(os.homedir(), 'Movies', 'Final Cut Backups.localized');
 const NAME_RE = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})_([A-Z]{2,5})\.fcpbundle$/;
@@ -117,10 +117,15 @@ export async function pickNewestBackup(opts = {}) {
     // the library folder name is the library's name: kept only when asked, like the reader's --names
     if (!opts.keepNames) delete picked.library;
     if (!opts.copy) return { picked, attempts, copied: false };
-    const { dest, report } = await copyLibrary(cand.path, { scratch: opts.scratch, allowedRoots: opts.allowedRoots, name: opts.name || `backup-${cand.bundle.replace(/\.fcpbundle$/, '')}-${Date.now().toString(36)}` });
-    const s3 = fs.existsSync(cand.path) ? snapshot(cand.path) : null;
-    const same = s3 && s3.key === s2.key && Number(fs.lstatSync(cand.path).ino) === ino2;
+    const allowedRoots = opts.allowedRoots || [opts.scratch];
+    const { dest, report } = await copyLibrary(cand.path, { scratch: opts.scratch, allowedRoots, name: opts.name || `backup-${cand.bundle.replace(/\.fcpbundle$/, '')}-${Date.now().toString(36)}` });
+    let same = false;
+    try {
+      const s3 = fs.existsSync(cand.path) ? snapshot(cand.path) : null;
+      same = !!(s3 && s3.key === s2.key && Number(fs.lstatSync(cand.path).ino) === ino2);
+    } catch { same = false; }
     if (same && report.clean) return { picked, attempts, copied: true, copyFolder: path.basename(dest), copy: report };
+    try { if (fs.existsSync(dest)) removeCopy(dest, allowedRoots); } catch { /* best effort */ }
     attempts.push({ bundle: cand.bundle, result: same ? 'copy not clean' : 'source changed during copy', copyFolder: path.basename(dest) });
   }
   throw new Error(`no stable copy after ${attempts.length} attempts: ${JSON.stringify(attempts)}`);

@@ -47,6 +47,11 @@ export const KEEP_COPIES = 3;
 // large multi-project libraries (tens of projects, hundreds of media files) while bounding log growth.
 export const MAX_OBSERVATIONS = 100000;
 export const MAX_CHILD_STDOUT = 64 * 1024 * 1024;
+// Read child limits: 512 MiB V8 heap and 60 s timeout give generous headroom for large
+// multi-dozen-project library reads while bounding hung or hostile databases.
+export const CHILD_HEAP_MB = 512;
+export const CHILD_TIMEOUT_MS = 60000;
+const MAX_CHILD_STDERR_LINE = 64 * 1024;
 // Frame rates as exact frames a second, the way cut0 keeps an asset's rate.
 const NTSC = { 23.976: '24000/1001', 29.97: '30000/1001', 47.952: '48000/1001', 59.94: '60000/1001', 119.88: '120000/1001' };
 const IMAGE_TYPE = /image|jpeg|png|heic|heif|tiff|gif|bmp|raw|dng/i;
@@ -66,7 +71,7 @@ const rateOfFrame = (r) => { const m = /^(\d+)\/(\d+)s$/.exec(String(r ?? '')); 
 export const copiesRoot = (dataDir) => path.join(dataDir, 'fcp-copies');
 
 // The source to copy: { backups: { root?, library? } }, { bundle }, or { copy } (a folder of copies).
-async function copyOf(source, root, { log, wait }) {
+async function copyOf(source, root, { log, wait, copyName = null }) {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const allowedRoots = [root];
   if (source.copy) {
@@ -76,13 +81,15 @@ async function copyOf(source, root, { log, wait }) {
     return { folder, report: { source_kind: 'copies' }, picked: null, ours: false };
   }
   if (source.bundle) {
-    const { dest, report } = await copyLibrary(source.bundle, { scratch: root, allowedRoots, name: `bundle-${Date.now().toString(36)}` });
+    const name = copyName || `bundle-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+    const { dest, report } = await copyLibrary(source.bundle, { scratch: root, allowedRoots, name });
     if (!report.clean) { removeCopy(dest, allowedRoots); throw new Refusal({ field: 'bundle', fix: 'the library changed while it was copied: try again in a minute, or read its newest backup.' }, 409); }
     return { folder: dest, report, picked: null, ours: true };
   }
   const b = source.backups ?? {};
   const r = await pickNewestBackup({
     root: b.root ?? DEFAULT_ROOT, library: b.library ?? null, copy: true, scratch: root, allowedRoots, log,
+    ...(copyName ? { name: copyName } : {}),
     quietSeconds: wait?.quiet, settleSeconds: wait?.settle, maxWaitSeconds: wait?.max,
   });
   return { folder: path.join(root, r.copyFolder), report: r.copy, picked: r.picked, ours: true };
@@ -365,8 +372,8 @@ function stepOf(s, { sequence, observed, app }) {
 // The reading half of an import, which touches only files: copy the library, read the copy, find
 // the content ids of its media files, and the steps since the copy read before. prevs: the newest
 // run of each library (from lastRuns). Returns plain values with no media paths in them.
-export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, log = () => {} }) {
-  const got = await copyOf(source, root, { log, wait });
+export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, log = () => {} }) {
+  const got = await copyOf(source, root, { log, wait, copyName });
   let doc;
   try {
     doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report, maxItems })));
@@ -407,13 +414,27 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
 const CHILD = fileURLToPath(new URL('./read-child.mjs', import.meta.url));
 // readSide in a child process under the QoS of the caller (see withQos), so a big library does not
 // hold up the daemon. Its log lines come back on stderr.
-function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT } = {}) {
+function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs = CHILD_TIMEOUT_MS, heapMb = CHILD_HEAP_MB } = {}) {
+  const copyName = !input.source?.copy ? `read-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}` : null;
+  const payload = copyName ? { ...input, copyName } : input;
+  const cleanOrphan = () => {
+    if (!copyName || !input.root) return;
+    const p = path.join(input.root, copyName);
+    try { if (fs.existsSync(p)) removeCopy(p, [input.root]); } catch { /* best effort */ }
+  };
   return new Promise((resolve, reject) => {
-    const child = spawn(...nicedCmd(process.execPath, [CHILD]), { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(...nicedCmd(process.execPath, [`--max-old-space-size=${heapMb}`, CHILD]), { stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
     let outBytes = 0;
     let aborted = null;
     let err = '';
+    const timer = setTimeout(() => {
+      if (aborted) return;
+      aborted = new Refusal({ field: 'source', fix: `reading the Final Cut library timed out after ${Math.max(1, Math.round(timeoutMs / 1000))} s; check that the library databases are intact and try again.` }, 422);
+      out.length = 0;
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    }, timeoutMs);
+    timer.unref?.();
     child.stdout.on('data', (d) => {
       if (aborted) return;
       outBytes += d.byteLength;
@@ -427,30 +448,36 @@ function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT } = {}) {
     });
     child.stderr.on('data', (d) => {
       err += d;
+      if (err.length > MAX_CHILD_STDERR_LINE) err = err.slice(-MAX_CHILD_STDERR_LINE);
       for (let i = err.indexOf('\n'); i >= 0; i = err.indexOf('\n')) { log(err.slice(0, i)); err = err.slice(i + 1); }
     });
-    child.on('error', reject);
+    child.on('error', (e) => { clearTimeout(timer); cleanOrphan(); reject(e); });
     child.on('close', (code) => {
-      if (aborted) { reject(aborted); return; }
+      clearTimeout(timer);
+      if (aborted) { cleanOrphan(); reject(aborted); return; }
       let msg;
-      try { msg = JSON.parse(Buffer.concat(out).toString('utf8')); } catch { reject(new Error(`the library reader stopped with code ${code}`)); return; }
-      if (msg.refusal) reject(new Refusal(msg.refusal.problems, msg.refusal.status));
-      else if (msg.error) reject(new Error(msg.error));
+      try { msg = JSON.parse(Buffer.concat(out).toString('utf8')); } catch {
+        cleanOrphan();
+        reject(new Refusal({ field: 'source', fix: `the library reader stopped with code ${code}; check that the library databases are intact and within the memory limit.` }, 422));
+        return;
+      }
+      if (msg.refusal) { cleanOrphan(); reject(new Refusal(msg.refusal.problems, msg.refusal.status)); }
+      else if (msg.error) { cleanOrphan(); reject(new Error(msg.error)); }
       else resolve(msg.result);
     });
-    child.stdin.end(JSON.stringify(input));
+    child.stdin.end(JSON.stringify(payload));
   });
 }
 
 // Read a library and write its records into a project. Returns counts, never names or paths.
 // child: false reads in this process (for tests and tools).
-export async function importFcp({ store, project, source = {}, dataDir, log = () => {}, wait, keep = KEEP_COPIES, child = true, maxItems = MAX_ITEMS, maxObservations = MAX_OBSERVATIONS, maxStdoutBytes = MAX_CHILD_STDOUT } = {}) {
+export async function importFcp({ store, project, source = {}, dataDir, log = () => {}, wait, keep = KEEP_COPIES, child = true, maxItems = MAX_ITEMS, maxObservations = MAX_OBSERVATIONS, maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs = CHILD_TIMEOUT_MS, heapMb = CHILD_HEAP_MB } = {}) {
   if (!dataDir) throw new Error('importFcp needs the data folder');
   const root = copiesRoot(dataDir);
   const keepNames = !!store.settingsOf(project)['share.private'];
   const prevs = lastRuns(store, project);
   const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems };
-  const r = child ? await readInChild(input, log, { maxStdoutBytes }) : await readSide({ ...input, log });
+  const r = child ? await readInChild(input, log, { maxStdoutBytes, timeoutMs, heapMb }) : await readSide({ ...input, log });
   const prev = prevs[r.libraryID] ?? null;
   const { catalog, backup } = r.library;
   const out = { project, library: hex('fcp-library', r.libraryID).slice(0, 16), catalog, backup, names: keepNames, unchanged: false,

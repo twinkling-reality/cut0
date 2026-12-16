@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parsePlist, parseBinaryPlist, UID, PlistError, MAX_PLIST_BYTES } from '../src/fcp/plist.mjs';
 import { createFcpWatch } from '../src/fcp/watch.mjs';
-import { nskaDecode } from '../src/fcp/nska.mjs';
+import { nskaDecode, NskaError, MAX_NSKA_NODES } from '../src/fcp/nska.mjs';
 import { parseXml, find, findall, findtext, attr } from '../src/fcp/xml.mjs';
 import { PyDate } from '../src/fcp/py.mjs';
 import { bplist, keyedArchive, Real, PDate } from './fcp-library.mjs';
@@ -81,11 +81,31 @@ test('NSKeyedArchiver: dictionaries, arrays, NSNull and shared references', () =
   assert.equal(nskaDecode(bplist(new Map([['a', 1]]))).get('a'), 1);
 });
 
-test('NSKeyedArchiver: a reference cycle ends at depth 80 instead of looping', () => {
-  // object 1 is an array whose only member is itself
-  const blob = bplist(new Map([['$version', 100000], ['$archiver', 'NSKeyedArchiver'], ['$top', new Map([['root', new UID(1)]])],
+test('NSKeyedArchiver: reference cycles and diamond DAG bombs throw NskaError instead of hanging', () => {
+  assert.equal(MAX_NSKA_NODES, 100000);
+  // Single self-referencing NSArray cycle
+  const cycle1 = bplist(new Map([['$version', 100000], ['$archiver', 'NSKeyedArchiver'], ['$top', new Map([['root', new UID(1)]])],
     ['$objects', ['$null', new Map([['NS.objects', [new UID(1)]], ['$class', new UID(2)]]), new Map([['$classname', 'NSArray'], ['$classes', ['NSArray']]])]]]));
-  assert.doesNotThrow(() => nskaDecode(blob));
+  assert.throws(() => nskaDecode(cycle1), NskaError);
+
+  const cycle2 = bplist(new Map([['$version', 100000], ['$archiver', 'NSKeyedArchiver'], ['$top', new Map([['root', new UID(1)]])],
+    ['$objects', ['$null', new Map([['NS.objects', [new UID(1), new UID(1)]], ['$class', new UID(2)]]), new Map([['$classname', 'NSArray'], ['$classes', ['NSArray', 'NSObject']]])]]]));
+  const t0 = performance.now();
+  assert.throws(() => nskaDecode(cycle2), NskaError);
+  assert.ok(performance.now() - t0 < 50, 'branching cycle refused immediately');
+
+  // Non-cyclic diamond DAG (25 layers = 2^25 expanded nodes) hits MAX_NSKA_NODES immediately
+  const clsIdx = 27;
+  const objs = ['$null'];
+  for (let i = 1; i <= 25; i++) {
+    objs.push(new Map([['NS.objects', [new UID(i + 1), new UID(i + 1)]], ['$class', new UID(clsIdx)]]));
+  }
+  objs.push('leaf');
+  objs.push(new Map([['$classname', 'NSArray'], ['$classes', ['NSArray', 'NSObject']]]));
+  const dag = bplist(new Map([['$version', 100000], ['$archiver', 'NSKeyedArchiver'], ['$top', new Map([['root', new UID(1)]])], ['$objects', objs]]));
+  const t1 = performance.now();
+  assert.throws(() => nskaDecode(dag), NskaError);
+  assert.ok(performance.now() - t1 < 50, 'diamond DAG refused immediately');
 });
 
 test('XML parser: OZML-like input, entities, and refusals', () => {
