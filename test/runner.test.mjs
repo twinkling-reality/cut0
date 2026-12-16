@@ -737,6 +737,26 @@ test('run.start_after_s starts a waiting plan automatically unless held via POST
     // Owner can still stop or start a held plan manually.
     assert.equal((await owner('run/stop', { run: holdRun })).status, 200);
 
+    // 2b. Lowering run.start_after_s to 0 cancels a pending auto-start timer.
+    script('auto-cancel.plan', [init(), result('Trim the middle.')]);
+    const cancelMarker = script('auto-cancel', [
+      init(),
+      say('Should not run after start_after_s lowered to 0.', [['ac1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'cancel-cut', ranges: [{ asset, in: 0, out: 1 }] }]]),
+      result('Done.'),
+    ]);
+    const cancelRun = await started({ mode: 'agent', project: 'demo', text: `Auto cancel ${cancelMarker}` });
+    const cancelPlanned = await ended(cancelRun);
+    assert.equal(cancelPlanned.status, 'planned');
+    assert.ok(cancelPlanned.starts_at !== null);
+    assert.equal((await setStartAfter(0)).status, 201);
+    const afterLower = (await boardGet(d, `/api/board/runs/${cancelRun}`)).json;
+    assert.deepEqual([afterLower.status, afterLower.starts_at], ['planned', null]);
+    await new Promise((r) => setTimeout(r, 1300));
+    const stillPlanned = (await boardGet(d, `/api/board/runs/${cancelRun}`)).json;
+    assert.deepEqual([stillPlanned.status, stillPlanned.starts_at], ['planned', null]);
+    assert.equal((await owner('run/stop', { run: cancelRun })).status, 200);
+    assert.equal((await setStartAfter(1)).status, 201);
+
     // 3. Standing no still enforces on an auto-started run (never allowed automatically!).
     const noRes = await ownerPost(d, 'precedent', { project: 'demo', kind: 'rejection', scope: 'rule', topics: ['pace'], text: 'No shots under 2 seconds.' });
     assert.equal(noRes.status, 201, noRes.text);

@@ -862,6 +862,7 @@ export function createRunner({
       autoStarts.delete(id);
       if (stopping) return;
       try {
+        if ((store.settingsOf(project)['run.start_after_s'] ?? 0) <= 0) return;
         const s = stateOf(id);
         if (s.status !== 'planned' || s.held) return;
         if (live.size >= maxRuns) {
@@ -891,7 +892,7 @@ export function createRunner({
         const pa = argsOf(planRow);
         const startsAt = typeof pa.starts_at === 'string' ? pa.starts_at : null;
         const at = startsAt ? Date.parse(startsAt) : NaN;
-        if (!sa.batch_id && Number.isFinite(at) && at > nowMs) {
+        if (!sa.batch_id && (store.settingsOf(start.project)['run.start_after_s'] ?? 0) > 0 && Number.isFinite(at) && at > nowMs) {
           scheduleAutoStart(lane, start.project, at - nowMs, startsAt);
         }
         continue;
@@ -1263,6 +1264,8 @@ export function createRunner({
   function autoGo(id, { parkOnConflict = true, versionsMax = null } = {}) {
     const start = q.start.get(id);
     if (!start) return null;
+    const sa = argsOf(start);
+    if (!sa.batch_id && (store.settingsOf(start.project)['run.start_after_s'] ?? 0) <= 0) { clearAutoStart(id); return null; }
     const s = stateOf(id);
     if (s.status !== 'planned' || s.held) return null;
     clearAutoStart(id);
@@ -1426,7 +1429,9 @@ export function createRunner({
       time: row.time, mode: a.mode, project: row.project, range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
-      starts_at: s.status === 'planned' && !s.held ? (autoStarts.get(row.lane)?.starts_at ?? null) : null,
+      starts_at: s.status === 'planned' && !s.held && (store.settingsOf(row.project)['run.start_after_s'] ?? 0) > 0
+        ? (autoStarts.get(row.lane)?.starts_at ?? null)
+        : null,
       held: s.status === 'planned' && s.held === true,
       parked_reason: s.status === 'planned' ? (s.parked_reason ?? null) : null,
       ...(s.status === 'planned' && s.parked_rulings?.length ? { parked_rulings: s.parked_rulings } : {}),
@@ -1598,11 +1603,13 @@ export function createRunner({
       return conceptCache.get(id);
     };
     const ZERO_Q = new Q(0n);
-    const normRange = (a, b) => {
+    const normRange = (a, b, { span = false } = {}) => {
       try {
         const qa = a instanceof Q ? a : (typeof a === 'string' && a.endsWith('s') ? readTv(a) : readTime(a));
-        const qb = b instanceof Q ? b : (typeof b === 'string' && b.endsWith('s') ? readTv(b) : readTime(b));
-        if (!qa || !qb || qa.cmp(ZERO_Q) < 0 || qb.cmp(qa) <= 0) return null;
+        const qb0 = b instanceof Q ? b : (typeof b === 'string' && b.endsWith('s') ? readTv(b) : readTime(b));
+        if (!qa || !qb0) return null;
+        const qb = span ? qa.add(qb0) : qb0;
+        if (qa.cmp(ZERO_Q) < 0 || qb.cmp(qa) <= 0) return null;
         return { in: qa.toString(), out: qb.toString(), in_s: round6(qa.toNumber()), out_s: round6(qb.toNumber()) };
       } catch { return null; }
     };
@@ -1650,13 +1657,12 @@ export function createRunner({
               if (!concept && isJ) concept = knownConcept('j-cut');
               else if (!concept && isL) concept = knownConcept('l-cut');
               if (!film_range && (isJ || isL) && cl.offset && cl.duration) {
-                const off = readTv(cl.offset);
-                film_range = normRange(off, off.add(readTv(cl.duration)));
+                film_range = normRange(cl.offset, cl.duration, { span: true });
               }
             }
           }
         }
-        if (!film_range && ex.duration) film_range = normRange(ZERO_Q, readTv(ex.duration));
+        if (!film_range && ex.duration) film_range = normRange(ZERO_Q, ex.duration);
       }
       // 3b. export_fcpxml arguments (e.g. dry_run split edit).
       if (toolName === 'export_fcpxml' && Array.isArray(args?.ranges)) {

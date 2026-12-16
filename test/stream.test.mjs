@@ -758,6 +758,18 @@ test('choices waiting on the owner: a plan that waits for a yes and a decision p
   } finally { shut(s); }
 });
 
+test('export_download emits an SSE event for cross-tab board updates', async () => {
+  const s = await open();
+  try {
+    const exp = d.store.recordExport(DAEMON, 'demo', { name: 'sse-cut', file: '/synthetic/sse-cut.fcpxml', sha256: 'e'.repeat(64), info: {} });
+    d.store.recordExportDownload(DAEMON, exp.ref);
+    const ev = await waitFor(() => kept(s.messages()).find((m) => m.event === 'event' && m.json.kind === 'export_download' && m.json.ref === exp.ref), { timeoutMs: 2000 });
+    assert.deepEqual(ev.json.data, { export: exp.ref });
+    assert.equal(ev.json.project, 'demo');
+    assert.equal(ev.json.class, 'D');
+  } finally { shut(s); }
+});
+
 test('when the daemon stops, an open stream gets close and ends', async () => {
   const s = await open();
   await waitFor(() => s.messages().length);

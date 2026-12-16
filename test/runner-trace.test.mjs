@@ -297,4 +297,28 @@ test('run view steps expose craft concept id and exact rational film_range, and 
   assert.ok(view.steps.every((s) => Object.hasOwn(s, 'concept') && Object.hasOwn(s, 'film_range')));
   assert.equal(view.steps.find((s) => s.kind === 'start').concept, null);
   assert.equal(view.steps.find((s) => s.kind === 'start').film_range, null);
+
+  // Malformed clip offset/duration or export duration in a stored export never crashes stepCraft.
+  const badExp = d.store.recordExport(DAEMON, 'demo', {
+    name: 'bad-tv',
+    file: '/synthetic/bad-tv.fcpxml',
+    sha256: 'b'.repeat(64),
+    info: {
+      clips: [{ frames: 24, offset: 'not-a-tv', duration: '1/0s', audio: { lead: 12, frames: 36 } }],
+      duration: 'also-bad',
+    },
+  });
+  const badCallId = d.store.activity.external({
+    key: `${run}:badtv:1`, time: new Date().toISOString(), lane: run, via: 'runner', tool: 'export_fcpxml', project: 'demo',
+    args: { project: 'demo', name: 'bad-tv' },
+    result: { line: 'Exported bad-tv', run, use_id: 'u_badtv' },
+    status: 201, refusal: null, ms: 0, model: null, client: null, cls: 'D',
+  });
+  d.store.db.prepare("INSERT INTO call_records (call, record, kind, change) VALUES (?, ?, 'export', 'created')").run(badCallId, badExp.ref);
+  const badView = await boardGet(d, `/api/board/runs/${run}`);
+  assert.equal(badView.status, 200, badView.text);
+  const badStep = badView.json.steps.find((s) => s.use_id === 'u_badtv');
+  assert.ok(badStep);
+  assert.equal(badStep.concept, 'j-cut');
+  assert.equal(badStep.film_range, null);
 });
