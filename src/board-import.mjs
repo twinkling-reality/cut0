@@ -9,7 +9,7 @@ import { DAEMON, VERSION, extractorActor } from './store.mjs';
 import { Refusal } from './refusal.mjs';
 import { contentIdOfStream } from './media.mjs';
 
-const MAX_POSTS = 64 * 1024 * 1024;
+export const MAX_POSTS = 64 * 1024 * 1024;
 const MAX_BUFFERED = 256 * 1024 * 1024;
 const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 const MEDIA_TYPES = new Set(['video', 'image', 'audio']);
@@ -26,21 +26,49 @@ export function boardOrigin(from) {
 }
 
 // GET only, to the board's own origin, never following a redirect.
-async function get(origin, route, { timeout = 60000 } = {}) {
+async function get(origin, route, { timeout = 60000, signal = null } = {}) {
   const url = new URL(route, origin);
   if (url.origin !== origin) throw new Error(`${route} is not on the board`);
-  const res = await fetch(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeout), headers: { accept: '*/*' } });
+  const timeoutSignal = AbortSignal.timeout(timeout);
+  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  const res = await fetch(url, { method: 'GET', redirect: 'error', signal: combined, headers: { accept: '*/*' } });
   if (!res.ok) {
-    await res.body?.cancel();
+    await res.body?.cancel().catch(() => {});
     throw new Error(`GET ${url.pathname} answered ${res.status}`);
   }
   return res;
 }
 
-export async function fetchPosts(origin) {
-  const res = await get(origin, '/api/posts');
-  const text = await res.text();
-  if (text.length > MAX_POSTS) throw new Error('the board\'s posts are too large to read');
+export async function fetchPosts(origin, { maxBytes = MAX_POSTS } = {}) {
+  const ctrl = new AbortController();
+  const res = await get(origin, '/api/posts', { signal: ctrl.signal });
+  const cl = res.headers.get('content-length');
+  if (cl !== null && /^\d{1,15}$/.test(cl) && Number(cl) > maxBytes) {
+    ctrl.abort();
+    await res.body?.cancel().catch(() => {});
+    throw new Error('the board\'s posts are too large to read');
+  }
+  const chunks = [];
+  let total = 0;
+  if (res.body) {
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          ctrl.abort();
+          await reader.cancel().catch(() => {});
+          throw new Error('the board\'s posts are too large to read');
+        }
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  const text = Buffer.concat(chunks, total).toString('utf8');
   const body = JSON.parse(text);
   const items = Array.isArray(body) ? body : body?.items;
   if (!Array.isArray(items)) throw new Error('the board did not answer with a list of posts');
@@ -49,15 +77,27 @@ export async function fetchPosts(origin) {
 
 // cut0's content id for one media item of the board, from its bytes as they stream past.
 async function mediaId(origin, url) {
-  const res = await get(origin, url, { timeout: 600000 });
+  const ctrl = new AbortController();
+  const res = await get(origin, url, { timeout: 600000, signal: ctrl.signal });
   const length = res.headers.get('content-length');
   if (length !== null && /^\d{1,15}$/.test(length) && res.headers.get('content-encoding') === null) return contentIdOfStream(Number(length), res.body);
   const chunks = [];
   let n = 0;
-  for await (const c of res.body) {
-    n += c.byteLength;
-    if (n > MAX_BUFFERED) throw new Error('too large to read without its size');
-    chunks.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
+  const reader = res.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.byteLength;
+      if (n > MAX_BUFFERED) {
+        ctrl.abort();
+        await reader.cancel().catch(() => {});
+        throw new Error('too large to read without its size');
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    reader.releaseLock();
   }
   return contentIdOfStream(n, chunks);
 }
