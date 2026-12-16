@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpDir } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { sceneKey, MAX_DEPTH } from '../src/scenes.mjs';
@@ -591,7 +592,7 @@ test('threads run across scenes, made by the owner or a lane: they span scenes a
   assert.deepEqual(read().threads.map((t) => t.id), [t1]);
   // Refusals, each with its fix.
   for (const [input, re, status] of [
-    [{ action: 'weave' }, /action is one of add, rename, purpose, span, unspan, end/],
+    [{ action: 'weave' }, /action is one of add, rename, purpose, kind, span, unspan, end/],
     [{ action: 'add' }, /add name/],
     [{ action: 'add', name: 'x', spans: [{ scene: 'Omega' }] }, /no scene named "Omega" in project demo/, 404],
     [{ action: 'add', name: 'x', spans: [{ scene: alpha }, { scene: 'alpha' }] }, /a scene is spanned twice/],
@@ -694,4 +695,77 @@ test('scene role: owner op and scene.role claims, 1 to 3 arbitrary words, owner 
   assert.deepEqual(s.snapshot(), snap);
   assert.deepEqual(read(), beforeRebuild);
   s.close();
+});
+
+test('thread kind: song, clip sound, voice, look on add and kind action, author lock, class P withholding, old-DB upgrade, rebuild', () => {
+  const dir = tmpDir('scenes-thread-kind');
+  const dbFile = path.join(dir, 'cut0.db');
+  const s = openStore(dbFile);
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createScenePlans({ store: s });
+  createThreads({ store: s });
+  const other = agentActor('lane-b', { tool: 'test-model' });
+  const alpha = `sc${change(s, { action: 'add', name: 'Alpha' }).id}`;
+  const beta = `sc${change(s, { action: 'add', name: 'Beta' }).id}`;
+  const gamma = `sc${change(s, { action: 'add', name: 'Gamma' }).id}`;
+  const read = (reader = OWNER_READER) => storyOf(s, 'demo', { reader });
+  const agent = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
+
+  // Owner adds threads with each valid kind and one without kind.
+  const tSong = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Main theme', kind: 'song', spans: [{ scene: alpha, line: 'enters' }] }).ref;
+  const tClip = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Plane hum', kind: 'clip sound', spans: [{ scene: beta }] }).ref;
+  const tVoice = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Car voice', kind: 'voice', spans: [{ scene: gamma }] }).ref;
+  const tLook = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Tape grain', kind: 'look', spans: [{ scene: alpha }] }).ref;
+  const tNone = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Unclassified', spans: [{ scene: alpha }] }).ref;
+  const tAgent = s.addThread(lane, 'demo', threadChange(s, lane, 'demo', { action: 'add', name: 'Agent song', kind: 'song', spans: [{ scene: beta }] })).id;
+
+  assert.deepEqual(read().threads.map((t) => [t.id, t.kind]), [
+    [tSong, 'song'], [tClip, 'clip sound'], [tVoice, 'voice'], [tLook, 'look'], [tNone, null], [tAgent, 'song'],
+  ]);
+
+  // Action kind sets and clears kind; agent updates only its own thread; owner updates any.
+  owner(s, { op: 'thread', project: 'demo', action: 'kind', thread: tNone, kind: 'voice' });
+  assert.equal(read().threads.find((t) => t.id === tNone).kind, 'voice');
+  owner(s, { op: 'thread', project: 'demo', action: 'kind', thread: tNone, kind: null });
+  assert.equal(read().threads.find((t) => t.id === tNone).kind, null);
+
+  s.addThread(lane, 'demo', threadChange(s, lane, 'demo', { action: 'kind', thread: tAgent, kind: 'clip sound' }));
+  assert.equal(read().threads.find((t) => t.id === tAgent).kind, 'clip sound');
+  assert.throws(() => threadChange(s, other, 'demo', { action: 'kind', thread: tAgent, kind: 'look' }), refusal(/a lane changes only the threads it made/, 403));
+  assert.throws(() => threadChange(s, lane, 'demo', { action: 'kind', thread: tSong, kind: 'look' }), refusal(/the owner's/, 403));
+  owner(s, { op: 'thread', project: 'demo', action: 'kind', thread: tAgent, kind: 'look' });
+  assert.equal(read().threads.find((t) => t.id === tAgent).kind, 'look');
+
+  // Invalid kinds and missing kind on action: 'kind' are refused 422.
+  for (const bad of ['music', 'sfx', 'SOUND', '', 123, true]) {
+    assert.throws(() => owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Bad', kind: bad }), refusal(/kind is one of song, clip sound, voice, look/, 422), JSON.stringify(bad));
+    assert.throws(() => owner(s, { op: 'thread', project: 'demo', action: 'kind', thread: tSong, kind: bad }), refusal(/kind is one of song, clip sound, voice, look/, 422), JSON.stringify(bad));
+  }
+  assert.throws(() => owner(s, { op: 'thread', project: 'demo', action: 'kind', thread: tSong }), refusal(/kind is one of song, clip sound, voice, look/, 422));
+
+  // Class P thread hides kind from agents without share.private, visible to owner.
+  const tPriv = owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Private voice', kind: 'voice', class: 'P', spans: [{ scene: alpha }] }).ref;
+  assert.equal(read(OWNER_READER).threads.find((t) => t.id === tPriv).kind, 'voice');
+  const hidden = read(agent).threads.find((t) => t.id === tPriv);
+  assert.equal(hidden.kind, undefined);
+  assert.match(hidden.withheld, /^class P:/);
+
+  // Rebuild and verifyChain.
+  const snap = s.snapshot();
+  assert.deepEqual(s.rebuildViews().changed, []);
+  assert.deepEqual(s.snapshot(), snap);
+  assert.equal(s.verifyChain().ok, true);
+  s.close();
+
+  // Older DB missing kind column on threads upgrades cleanly on openStore.
+  const raw = new DatabaseSync(dbFile);
+  raw.exec('DROP TABLE threads');
+  raw.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL, name TEXT NOT NULL, purpose TEXT, status TEXT NOT NULL, class TEXT NOT NULL, spans TEXT NOT NULL, changed TEXT NOT NULL)');
+  raw.close();
+  const reopened = openStore(dbFile);
+  assert.equal(reopened.getThread(tSong).kind, 'song');
+  assert.equal(reopened.getThread(tAgent).kind, 'look');
+  assert.equal(reopened.getThread(tNone).kind, null);
+  assert.equal(reopened.verifyChain().ok, true);
+  reopened.close();
 });

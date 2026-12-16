@@ -375,7 +375,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const by = t.author === OWNER.actor ? { owner: true } : byOf(t.author);
     const base = { id: t.id, by, status: t.status, film: filmOfThread(spans), notes: notesOf.get(t.id) ?? [], working: working.filter((w) => w.thread === t.id).map(workOut) };
     if (!reader.seen(project, t.class)) return { ...base, ...PRIVATE, spans: spans.map((sp) => ({ scene: sp.scene })) };
-    return { ...base, name: t.name, purpose: t.purpose ?? null, spans };
+    return { ...base, name: t.name, purpose: t.purpose ?? null, kind: t.kind ?? null, spans };
   };
   // Who works where: the newest work of each lane whose token is live.
   const now = Date.now();

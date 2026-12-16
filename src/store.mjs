@@ -292,7 +292,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role')) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('threads', 'kind')) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;

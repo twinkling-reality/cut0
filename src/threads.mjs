@@ -9,14 +9,16 @@
 // list of propose and changes only those its lane made. Each is an event of kind thread; the one
 // that makes a thread gives it its id, th<event>.
 //
+//   {"op": "thread", "project", "action": "add", "name", "purpose"?, "kind"?: "song" | "clip sound" | "voice" | "look", "spans"?: [{"scene", "line"?}], "class"?}
 //   {"op": "thread", "project", "action": "rename", "thread", "name"}
 //   {"op": "thread", "project", "action": "purpose", "thread", "purpose"}
+//   {"op": "thread", "project", "action": "kind", "thread", "kind": "song" | "clip sound" | "voice" | "look" | null}
 //   {"op": "thread", "project", "action": "span", "thread", "spans": [{"scene", "line"?}]}
 //   {"op": "thread", "project", "action": "unspan", "thread", "scenes": [...]}
 //   {"op": "thread", "project", "action": "end", "thread"}
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
-import { FILM, NAME_MAX, THREAD_ID, THREAD_ACTIONS, cleanName } from './scenes.mjs';
+import { FILM, NAME_MAX, THREAD_ID, THREAD_KINDS, THREAD_ACTIONS, cleanName } from './scenes.mjs';
 
 export const LINE_MAX = 300;
 export const MAX_SPANS = 500;
@@ -54,11 +56,18 @@ export function threadChange(store, who, project, input) {
     if (new Set(out.map((x) => x.scene)).size !== out.length) fail(field, 'a scene is spanned twice.');
     return out;
   };
+  const kindOf = (v, { required = false } = {}) => {
+    if (v === undefined) return required ? fail('kind', `kind is one of ${THREAD_KINDS.join(', ')}, or null to clear.`) : undefined;
+    if (v === null) return null;
+    if (!isStr(v) || !THREAD_KINDS.includes(v)) fail('kind', `kind is one of ${THREAD_KINDS.join(', ')}, or null.`);
+    return v;
+  };
   if (action === 'add') {
     const name = text('name', input.name, NAME_MAX, { required: true });
     const purpose = text('purpose', input.purpose, LINE_MAX);
+    const kind = kindOf(input.kind);
     const spans = input.spans === undefined ? [] : spansOf('spans', input.spans);
-    return { ref: (id) => `th${id}`, class: cls, payload: { action, name, ...(purpose ? { purpose } : {}), spans } };
+    return { ref: (id) => `th${id}`, class: cls, payload: { action, name, ...(purpose ? { purpose } : {}), ...(kind ? { kind } : {}), spans } };
   }
   if (!isStr(input.thread) || !THREAD_ID.test(input.thread)) fail('thread', 'thread is a thread\'s id ("th12"): read the story for its threads.');
   const t = store.getThread(input.thread);
@@ -68,6 +77,7 @@ export function threadChange(store, who, project, input) {
   const payload = { action, thread: t.id };
   if (action === 'rename') payload.name = text('name', input.name, NAME_MAX, { required: true });
   if (action === 'purpose') payload.purpose = text('purpose', input.purpose, LINE_MAX, { required: true });
+  if (action === 'kind') payload.kind = kindOf(input.kind, { required: true });
   if (action === 'span') payload.spans = spansOf('spans', input.spans);
   if (action === 'unspan') {
     if (!Array.isArray(input.scenes) || !input.scenes.length || input.scenes.length > MAX_SPANS) fail('scenes', `scenes lists 1 to ${MAX_SPANS} scenes the thread spans.`);

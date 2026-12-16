@@ -131,7 +131,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     run_decision: (p) => pick(p, ['action', 'run', 'plan', 'version']),
     scene: (p) => pick(p, [...SCENE_FIELDS, 'accepts', 'declines', 'text']),
     scene_proposal: (p) => pick(p, SCENE_FIELDS),
-    thread: (p) => pick(p, ['action', 'thread', 'name', 'purpose', 'spans', 'scenes']),
+    thread: (p) => pick(p, ['action', 'thread', 'name', 'purpose', 'kind', 'spans', 'scenes']),
     scene_work: (p) => pick(p, ['lane', 'scene', 'thread', 'run', 'by']),
     listen_decision: (p) => pick(p, ['action', 'listen', 'name', 'seconds', 'label']),
   };
