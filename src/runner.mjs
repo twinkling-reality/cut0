@@ -937,7 +937,7 @@ export function createRunner({
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
     const budget = { ...RUN_BUDGET, project: r.project, ...(phase === 'make' && Number.isInteger(r.exports) ? { exports: r.exports } : {}) };
     const minted = store.mintToken(DAEMON, {
-      lane: r.id, scopes: PHASES[phase].scopes, budget, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
+      lane: r.id, scopes: PHASES[phase].scopes, tools: PHASES[phase].tools, budget, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
       ...(r.provider?.route === 'fireworks' ? { classes: ['D'] } : {}),
     });
     const dir = path.join(runsDir, r.id);

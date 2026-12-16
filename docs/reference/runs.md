@@ -8,8 +8,10 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - Each run is a lane of its own, `run-<n>`, its agent id, with a display name such as "Agent 4".
 - Runs for one request share a team, with a title from the owner's words.
 - Each phase has a token minted for it alone, scoped to the phase (Ask and plan: `read`; making the
-  change: `read`, `propose`, `export`), expiring a minute after the phase's time limit, and
-  revoked when the phase ends.
+  change: `read`, `propose`, `export`) and restricted to that phase's tool allowlist (Ask and plan:
+  `find`, `read`, `brief`; make: those plus `propose`, `export_fcpxml`), enforced by the door on
+  both HTTP and MCP (`tools/list` and `tools/call`). It expires a minute after the phase's time
+  limit, and is revoked when the phase ends.
 - One phase runs at a time. Ask runs and plans stop after 5 minutes, making a change after 15.
 - A run started with `scene` or `thread` (with its `project`) works there: the lane is given that
   scene or thread, the request carries a `Scene:` or `Thread:` line, and the agent reads the whole

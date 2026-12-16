@@ -1214,6 +1214,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : name === 'listen' ? listenArgsForLog(args) : args, async () => {
         if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
         gate.tool(name, boundOf(ctx));
+        if (Array.isArray(ctx?.tools) && !ctx.tools.includes(name)) {
+          throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; ${name} is not allowed.` }, 403);
+        }
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
         if (store.activity.carries?.(JSON.stringify(args ?? {}))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
         if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
@@ -1228,7 +1231,13 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     },
     boundOf,
     gate,
-    read: (ctx, uri) => track(ctx, 'read', { uri }, () => { need(ctx, 'read'); try { return guard(readUri(uri, boundOf(ctx))); } catch (e) { throw redact(e); } }),
+    read: (ctx, uri) => track(ctx, 'read', { uri }, () => {
+      need(ctx, 'read');
+      if (Array.isArray(ctx?.tools) && !ctx.tools.includes('read')) {
+        throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; read is not allowed.` }, 403);
+      }
+      try { return guard(readUri(uri, boundOf(ctx))); } catch (e) { throw redact(e); }
+    }),
     // A call that is not a door tool (an import, a backup), added to the activity log the same way.
     track,
     route(ctx, method, p, body) {
@@ -1236,7 +1245,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (!kind) throw new Refusal({ field: 'route', fix: `${method} ${p} is not a route of the agents' API.` }, 404);
       if (kind === 'write') landsOf(ctx, `${method} ${p}`, body);
     },
-    toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t])),
+    toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t))),
     guard,
     rulings,
     // Error text with every file path and name blanked, for replies to unexpected failures.
