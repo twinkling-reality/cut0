@@ -11,6 +11,13 @@ const execFileP = promisify(execFile);
 export const ROOT = path.dirname(path.dirname(new URL(import.meta.url).pathname));
 // One build of the Swift extractor for every test file.
 export const BIN_DIR = path.join(os.tmpdir(), 'cut0-test-bin');
+// Stand-ins for the listen capture tool and the separation model (test/fixtures).
+export const STUB_CAPTURE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-capture.mjs')];
+// A name lookup that answers every name with a public documentation-free address, so no test asks DNS.
+export const PUBLIC_LOOKUP = async () => [{ address: '93.184.215.14', family: 4 }];
+// The stand-in browsers, as listen() takes its list of browsers it may open for the owner.
+export const STUB_BROWSERS = { 'com.test.player': 'Test Browser', 'com.test.browser': 'Other Browser', 'com.test.untied': 'Untied Browser', 'com.test.absent': 'Absent Browser' };
+export const STUB_SEPARATE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-separate.mjs')];
 
 export function tmpDir(name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `cut0-${name}-`));

@@ -12,6 +12,11 @@ for the whole run.
 The music tests make songs from sine tones and seeded noise, with known beats, downbeats, sections
 and stops (`src/music-eval.mjs`). No real audio is used.
 
+Listening is tested with a stand-in capture tool and a stand-in separation model
+(`test/fixtures/stub-capture.mjs`, `test/fixtures/stub-separate.mjs`) that speak the real tools'
+protocols, so the suite taps nothing, needs no permission and loads no model. The separation model
+itself is never run by the suite.
+
 Runs are tested with a stub agent (`test/fixtures/stub-agent.mjs`) that takes the CLI's flags,
 replays recorded stream-json and makes its tool calls against the door for real, so no test calls
 a model.
@@ -24,6 +29,7 @@ a model.
 | `CUT0_FCPXML_DTD=/path/to/FCPXMLv1_14.dtd` | Validates every export against Apple's DTD with `xmllint`. |
 | `CUT0_CHROME=<binary>` | The Chrome binary for the tests in a real browser. |
 | `CUT0_TEST_CHROME=0` | Skips those tests. |
+| `CUT0_TEST_LISTEN=1` | Taps a real `afplay` the test starts itself, by pid, playing a short tone at -20 dBFS: the level, the timing of tone bursts, the mute read back, the silence path and the hold. Other tests put cut0's player window on screen for a few seconds and start cut0's headless Chrome (when Google Chrome is installed), each on a tone page the test serves on 127.0.0.1, which they allow for that host and port alone with an option only they pass (`testHost` in `listen()`, `--test-host` for the player); they check that nothing the page sends reaches this Mac, and kill the guard and Chrome mid-listen. A stand-in daemon in a process group of its own gets SIGHUP and SIGINT to its group, SIGKILL of its group, and SIGKILL with the guard at the same instant, in each engine: nothing of the engine may be left, a muted tap of anything left would hear it, and on SIGHUP and SIGINT the tap may end only after the sound. One page tries every network API from every kind of frame and worker in each engine, with a UDP and a TCP logger on 127.0.0.1 and `::1` and macOS's per-socket counts (`nettop`, read through `cut0-listen family --pid`) for the engine's processes: no logger may get a packet, no process may send a UDP byte, and every TCP connection must be to cut0's proxy. cut0's Chrome is also left idle for 60 s after a local page: nothing it tries by itself may be a host the proxy would connect to, and the test prints what it tried. No test plays a public page or uses the owner's browser. Every tone ends, or its player is ended, while it is still tapped, so nothing is heard. macOS asks once for System Audio Recording for the app that runs the tests. |
 
 The tests in Chrome (passkeys, and the board's canvas) run when Google Chrome is installed. `test/cdp.mjs` starts Chrome headless with
 a throwaway profile and a mock keychain, and gives every tab Chrome's virtual authenticator before

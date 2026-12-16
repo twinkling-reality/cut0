@@ -37,6 +37,7 @@ A refused action says which field to fix.
 | `role_merge` | Merge one agent role into another. Both histories stay. |
 | `passkey` | `authorise` a second passkey, make new recovery `codes`, or `remove` one. |
 | `run_go`, `run_pick` | Agree to a run's plan, or pick one of its two versions, once a passkey is enrolled. `run_go` takes `versions`, how many versions the run may export (1 to `run.versions_max`). |
+| `listen_go` | Let cut0 listen to a clip an agent asked for, for example `{"op": "listen_go", "listen": "listen-3"}`. It writes a `listen_decision` event, class P, with the page (its host and full address), the length, the label, the browser where it is the owner's own, and the `consent` line shown before the yes (what saying yes does; in the owner's own browser, that the page plays on after and its tab stays open). A yes covers that listen alone. A yes that could not start it (the listen ended, was declined, or another one runs) is refused and writes no event, and one answer says yes to one listen. One listen runs at a time. `POST /api/owner/listen/go` does the same in one request until a passkey is enrolled; `POST /api/owner/listen/stop` says no to a waiting listen, or stops the running one, and keeps nothing. See [Listen](listen.md). |
 
 ### Scene changes
 

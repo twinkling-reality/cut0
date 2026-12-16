@@ -59,6 +59,8 @@ const THING = {
 const one = (type) => THING[type]?.[0];
 const some = (type, n) => (n === 1 ? THING[type][0] : THING[type][1]);
 function host(u) {
+  // A listen's address is logged as { host, sha256 }.
+  if (u && typeof u === 'object' && typeof u.host === 'string') return word(u.host, 80) || 'the web';
   if (typeof u !== 'string') return 'the web';
   try { return word(new URL(u).hostname, 80) || 'the web'; } catch { return 'the web'; }
 }
@@ -128,6 +130,8 @@ const CUT0 = {
     : `Made a preview${{ range: ' of a clip', change: ' of a change', pair: ' of two clips side by side', grid: ' of options played together' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}`),
   frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}`,
   relay: () => 'Relayed the owner\'s words',
+  listen: (a) => (a.id !== undefined && a.url === undefined ? 'Checked a listen'
+    : `Asked to listen to a page on ${host(a.url)}${Number.isInteger(a.seconds) ? ` for ${a.seconds} s` : ''}`),
   token_mint: () => 'Minted a token for an agent',
   token_revoke: () => 'Revoked an agent\'s tokens',
   import_board: () => 'Imported an earlier board',
@@ -211,6 +215,20 @@ const RUN = {
   run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${a.status === 'done' ? guideWords(a) : ''}`,
 };
 
+// A listen cut0 makes once the owner says yes (listen.mjs): when it starts, and how it ends.
+const LISTENED = {
+  done: (a) => `Listened for ${Number.isInteger(a.heard_s) ? a.heard_s : '?'} s and kept the numbers`,
+  silent: () => 'Heard only silence: macOS may not allow System Audio Recording',
+  failed: () => 'Could not listen',
+  stopped: () => 'Stopped by the owner: nothing was kept',
+  declined: () => 'Declined by the owner: nothing played',
+  expired: () => 'Expired: the owner did not answer in time',
+};
+const LISTEN = {
+  listen_start: (a) => `Started listening to ${word(a.name, 80) || 'a clip'}${Number.isInteger(a.seconds) ? ` for ${a.seconds} s` : ''}`,
+  listen_end: (a) => (LISTENED[a.status] ?? (() => 'Ended a listen'))(a),
+};
+
 // How the call ended, as a few words after the line. outcome: { status, kind, exit } as the
 // activity log keeps it; a status under 400 (or none) is a call that worked.
 function ending({ status, kind, exit } = {}) {
@@ -231,6 +249,7 @@ export function lineFor(tool, args = {}, outcome = {}) {
   try {
     if (server === null && Object.hasOwn(BUILT_IN, name)) line = BUILT_IN[name](a);
     else if (server === null && Object.hasOwn(RUN, name)) line = RUN[name](a);
+    else if (server === null && Object.hasOwn(LISTEN, name)) line = LISTEN[name](a);
     else if ((server === null || server === 'cut0') && Object.hasOwn(CUT0, name)) line = CUT0[name](a);
     else if (server !== null) line = `Used ${word(name) || 'a tool'} on ${word(server) || 'an MCP server'}`;
     else line = `Used ${word(name) || 'a tool'}`;

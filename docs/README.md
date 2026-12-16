@@ -23,6 +23,8 @@ a design.
 - [Follow Claude Code sessions](how-to/claude-code-sessions.md): turn a folder on or off, keep one
   session's text.
 - [Start Ask and Agent runs](how-to/runs.md): ask in plain words, agree to a plan, pick a version.
+- [Listen to a clip](how-to/listen-to-a-clip.md): let an agent measure a video's sound while it
+  plays, with nothing downloaded.
 
 ## Reference
 
@@ -35,6 +37,7 @@ a design.
 - [Story read](reference/story.md): the film as scenes, the threads, the choices and who works
   where, as the board and agents read them; the first cut from Final Cut.
 - [Runs](reference/runs.md): how cut0 starts the agent for Ask and Agent requests.
+- [Listen](reference/listen.md): the `listen` tool, what it measures and what it cannot.
 - [Data and key folders](reference/files.md): what cut0 keeps on disk, and with which modes.
 - [Testing](reference/testing.md): the test suite and its opt-in tests.
 

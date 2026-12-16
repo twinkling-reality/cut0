@@ -37,6 +37,7 @@ import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
 import { createThreads } from './threads.mjs';
 import { createFirstCut } from './first-cut.mjs';
+import { createListener } from './listen.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -230,13 +231,15 @@ export async function startDaemon(opts = {}) {
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).
+  const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
   const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), ...(opts.agent ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, log, ...(opts.stream ?? {}) });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner });
   createScenePlans({ store });
@@ -427,7 +430,7 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/owner/frame-lookup') return sendJson(res, 200, await ingest.frames.forOwner(req, url.searchParams, { card: assetCard, footage }));
         const body = ownerText(await readJson(req));
         const what = p.slice('/api/owner/'.length);
-        const ran = await runner.owner(what, body, meta(req));
+        const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req));
         if (ran) return sendJson(res, ran.status, ran.body);
         // Begin builds the owner's events and a challenge over them; finish writes them.
         if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
@@ -439,7 +442,7 @@ export async function startDaemon(opts = {}) {
               : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...(await runner.written(written)) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...(await runner.written(written)), ...listener.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
@@ -474,7 +477,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
@@ -619,13 +622,15 @@ export async function startDaemon(opts = {}) {
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, listener, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     ownerSession: session, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     async stop() {
       stream.stop();
       backups?.stop();
+      // A listen first: its page closes while its tap still holds the sound.
+      await listener.stopAll();
       await runner.stopAll();
       fcpWatch.stop();
       await door.bases.stop();

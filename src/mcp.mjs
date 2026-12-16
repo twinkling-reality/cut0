@@ -9,6 +9,7 @@ import { VERSION } from './store.mjs';
 import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
+import { LISTEN_TOOL } from './listen.mjs';
 
 export const MODERN = '2026-07-28';
 export const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -29,6 +30,7 @@ export const INSTRUCTIONS = [
   'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml. The lead starts ingest of a folder with ingest.',
   'When the owner shows you a screenshot or a photo of the screen, frame_lookup finds the clip, the source time and where the film uses it, with a confidence.',
   'Show the owner a short clip (a range, before and after of a change, or two side by side) with preview: you get its id and what it does not show, never the clip.',
+  'To measure the sound of a public video page (when music enters, its rise, its level under the voices), ask with listen: it runs once the owner says yes, and gives numbers only.',
   'You never see footage, frames or file paths through this door: you get measurements and ids. How to work with cut0: read cut0://skill.',
 ].join(' ');
 const STORY_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
@@ -263,6 +265,7 @@ export const TOOLS = [
     },
   },
   PREVIEW_TOOL,
+  LISTEN_TOOL,
   {
     name: 'relay', title: 'Relay the owner\'s chat words',
     description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '

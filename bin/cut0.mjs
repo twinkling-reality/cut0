@@ -14,6 +14,10 @@ const USAGE = `usage: cut0 <command> [options]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
              [--agent <program>] [--agent-model <name>]   (the claude CLI that runs Ask and Agent requests)
+             [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
+  listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] | --app <bundle id> | --pid <pid>
+             [--separate <dir>] [--separate-device mps|cpu]
+                                            (listens once on this Mac and prints the numbers; nothing is kept)
   backup                                    (a backup of the database now, with the lead token)
   import-board --project <id> [--from http://127.0.0.1:4747]
                                             (decisions, answers and media of an earlier board, read with GET only)
@@ -196,6 +200,22 @@ async function passkeys(a, rest) {
   return r.ok ? 0 : 2;
 }
 
+// One listen on this Mac, without the daemon: the numbers, or what stood in the way.
+async function listenCheck(a) {
+  const { listen, createListenTool, separateCommand } = await import('../src/listen.mjs');
+  const seconds = Number(a.seconds ?? 10);
+  const source = typeof a.url === 'string' ? { url: a.url, start_s: Number(a.start ?? 0), ...(typeof a.browser === 'string' ? { browser: a.browser } : {}) } : typeof a.app === 'string' ? { bundle: a.app } : a.pid ? { pid: Number(a.pid) } : null;
+  if (!source || !Number.isFinite(seconds)) { console.error(USAGE); return 2; }
+  const bin = await createListenTool({ log: (l) => console.error(l) })();
+  const separate = typeof a.separate === 'string' ? separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') : null;
+  const r = await listen({ capture: [bin], separate, source, seconds, log: (l) => console.error(l), onEvent: (e) => { if (e.line) console.error(e.line); } }).done;
+  console.log(r.line);
+  if (r.status !== 'done') return r.status === 'failed' ? 1 : 2;
+  const { loudness, ...rest } = r.measures;
+  console.log(JSON.stringify({ title: r.title, from_s: r.from_s, separated: r.separated, ...rest, loudness: { t0: loudness.t0, step: loudness.step, points: loudness.mix.length } }, null, 2));
+  return 0;
+}
+
 async function main(argv) {
   const a = parse(argv);
   const [cmd, ...rest] = a._;
@@ -212,10 +232,13 @@ async function main(argv) {
         claudeProjects: typeof a['claude-projects'] === 'string' ? a['claude-projects'] : undefined,
         claudeSkip: typeof a['claude-skip'] === 'string' ? a['claude-skip'] : undefined,
         agent: { ...(typeof a.agent === 'string' ? { command: [a.agent] } : {}), ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}) },
+        ...(typeof a.separate === 'string' ? { listen: { separate: (await import('../src/listen.mjs')).separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') } } : {}),
       });
       const quit = async () => { await d.stop(); process.exit(0); };
+      // Ctrl-C, a stop, or the terminal closing: listens end first, page before tap.
       process.on('SIGINT', quit);
       process.on('SIGTERM', quit);
+      process.on('SIGHUP', quit);
       return null;
     }
     case 'import-board':
@@ -248,6 +271,7 @@ async function main(argv) {
       console.log(fs.readFileSync(f, 'utf8').trim());
       return 0;
     }
+    case 'listen-check': return listenCheck(a);
     case 'passkeys': return passkeys(a, rest);
     case 'token':
       a.lead = true;

@@ -41,6 +41,8 @@ Starts the daemon.
 | `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |
 | `--agent <program>` | The program that runs Ask and Agent requests, `claude` by default. |
 | `--agent-model <name>` | The model it runs with. |
+| `--separate <dir>` | The local model that splits sound into speech, music and effects for `listen`: a folder holding `.venv/bin/python`, the model code in `code/` and `weights/checkpoint-multi.ckpt`. Without it, `listen` is refused. |
+| `--separate-device mps\|cpu` | Where the model runs, `mps` (the Mac's GPU) by default. |
 
 The key for runs of projects whose `run.route` is `"fireworks"` is best kept in the file
 `fireworks.key` in the key folder, mode 600. `CUT0_FIREWORKS_KEY` in the daemon's environment wins
@@ -50,6 +52,30 @@ it for as long as the daemon runs ([Runs](runs.md#route)).
 `zsh scripts/dev.zsh start | stop | status` starts, stops or checks a daemon on port 4756 (or
 `CUT0_PORT`) with data in `../cut0-data` (or `CUT0_DATA`) and its log in `daemon.log` there.
 Extra arguments to `start` go to `cut0 serve`.
+
+## listen-check
+
+```sh
+cut0 listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] [--separate <dir>] [--separate-device mps|cpu]
+cut0 listen-check --app <bundle id> | --pid <pid> [--seconds 10] [--separate <dir>]
+```
+
+Listens once on this Mac, without the daemon, and prints the numbers: first sound, the music's
+settled level, each time it enters and its rise, speech against music, and integrated loudness.
+With `--url`, cut0 plays the public page in its own player, or where it does not play there in a
+headless Chrome of its own; with `--browser`, in your default browser or the browser named, as in
+[When a page plays in neither](../how-to/listen-to-a-clip.md#when-a-page-plays-in-neither); the
+browser is one of Safari (`com.apple.Safari`), Google Chrome (`com.google.Chrome`), Firefox
+(`org.mozilla.firefox`), Microsoft Edge (`com.microsoft.edgemac`), Brave (`com.brave.Browser`) and Arc
+(`company.thebrowser.Browser`), never any other app. With `--app` or `--pid`, it taps that app or
+process: never Final Cut Pro, a call or meeting app (FaceTime, Zoom, Teams, Slack, Discord, Webex,
+Skype, WhatsApp, Telegram, Signal, Messages) or a web app installed from a browser, and an app that
+is not installed, not running or one of those gets the same answer.
+
+`listen-check` is the owner's own command: it asks for no yes and is outside the consent of the
+`listen` tool. Anyone who can run commands as the owner can run it, an agent with a shell included. Without `--separate`, only the mix is measured. The first run asks macOS for
+System Audio Recording for the app that runs it. Nothing is kept. See
+[Listen to a clip](../how-to/listen-to-a-clip.md).
 
 ## board-link
 

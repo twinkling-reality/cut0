@@ -26,6 +26,7 @@ import { createGraphDoor, GRAPH_TYPES, RECORD_LISTS, LEVEL_LISTS } from './door-
 import { withEvents, LANE_BYTES } from './activity.mjs';
 import { workFor, giveWork, scopeOf, writeScopeOf, scenesOfWork, checkPlaces } from './scene-work.mjs';
 import { argsForLog } from './frame-lookup.mjs';
+import { listenArgsForLog } from './listen.mjs';
 import { createChecks } from './learning.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
@@ -97,7 +98,7 @@ export const TOOL_SCOPES = {
   find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
   propose: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
-  preview: 'read',
+  preview: 'read', listen: 'propose',
 };
 
 // Every tool, as a read or a write, and every route of the agents' API (daemon.mjs) the same way, a
@@ -112,7 +113,7 @@ const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 
-export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }) }) {
+export function createDoor({ store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }), listener = null }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
   const partOf = (file) => path.join(path.dirname(file), `.${path.basename(file)}.part`);
@@ -258,6 +259,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       return [here(a)];
     },
     preview: (a) => (a.id !== undefined ? [] : [here(a)]),
+    listen: (a) => (a.id !== undefined ? [] : [here(a)]),
     'POST /api/tokens': (b, ctx, w) => mintPlaces(b, w),
     'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
     'POST /api/import/board': (b) => [here(b, 'the import')],
@@ -487,6 +489,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (o.name === 'sound.windows') return { windows: v.windows.length };
     if (o.name === 'vision.frames') return { frames: v.frames.length };
     if (o.name === 'music.beats') return { beats: v.beats.length, downbeats: v.downbeats.length, meter: v.meter };
+    if (o.name === 'listen.loudness') return { label: v.label, points: v.mix.length, step: v.step, max: Math.max(...v.mix), unit: v.unit };
     return v;
   }
   const claimView = (c) => (c && c.class !== 'N' && allowed(c.class, c.project) && visible(c.about) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
@@ -979,6 +982,16 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       return previews.request(a, { lane: ctx.lane });
     },
 
+    async listen(ctx, a = {}) {
+      need(ctx, 'propose');
+      if (!listener) throw new Refusal({ field: 'tool', fix: 'listening is not set up on this daemon.' }, 404);
+      const text = JSON.stringify(a ?? {});
+      let plain = text;
+      for (let i = 0; i < 3; i++) { try { plain = decodeURIComponent(plain); } catch { plain = plain.replace(/%([0-9a-f]{2})/gi, (m, h) => String.fromCharCode(parseInt(h, 16))); } }
+      if (store.activity.carries?.(text) || store.activity.carries?.(plain)) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+      return listener.request(ctx, a);
+    },
+
     relay(ctx, a = {}) {
       need(ctx, 'relay');
       const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane };
@@ -1126,7 +1139,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     call(name, ctx, args) {
       const bound = boundOf(ctx);
       if (bound && BOUND_DEFAULT.includes(name) && (args === undefined || (args && typeof args === 'object' && !Array.isArray(args) && args.project === undefined))) args = { ...(args ?? {}), project: bound };
-      return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : args, async () => {
+      return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : name === 'listen' ? listenArgsForLog(args) : args, async () => {
         if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
         gate.tool(name, boundOf(ctx));
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });

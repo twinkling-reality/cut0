@@ -14,6 +14,8 @@ export const BOUND = Object.freeze({
     find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', propose: 'own', export_fcpxml: 'own', ingest: 'own',
     board_inbox: 'lane', lane_resume: 'lane', lane_checkpoint: 'lane', board_post: 'own',
     read: 'uri', relay: 'refused',
+    // Asks to listen in its project, and looks up its own listens of that project alone.
+    listen: 'own',
   },
   resources: {
     projects: 'own', project: 'own', asset: 'own', range: 'own', observation: 'own', claim: 'own', post: 'own', run: 'own',
@@ -37,6 +39,8 @@ export const BOUND = Object.freeze({
     'GET /media/*': 'session',
     // The owner's own timelines as bases for an export: dropped on the board, or the folder cut0 watches.
     'GET /api/board/base': 'session', 'POST /api/board/base': 'session', 'GET /api/board/base/folder': 'session', 'POST /api/board/base/folder': 'session',
+    // The listens waiting for the owner, and the owner's yes or no to one (listen.mjs).
+    'GET /api/board/listens': 'session', 'POST /api/owner/listen/go': 'session', 'POST /api/owner/listen/stop': 'session',
     // The board's own page and script: no records.
     'GET /': 'shared', 'GET /index.html': 'shared', 'GET /board.js': 'shared', 'GET /*': 'shared',
   },
@@ -44,7 +48,7 @@ export const BOUND = Object.freeze({
   // lands only inside its work (door.mjs LANDS, scene-work.mjs checkPlaces). Every other tool and
   // route of the agents' API reads. A preview is a write: it queues work.
   writes: {
-    tools: ['propose', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview'],
+    tools: ['propose', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen'],
     routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
   },
   mcp: {
