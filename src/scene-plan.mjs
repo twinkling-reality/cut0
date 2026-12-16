@@ -330,7 +330,9 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
         return id;
       });
       if (new Set(seqs).size !== seqs.length) fail('sequences', 'a project is listed twice.');
-      const fcScenes = [...nodes.values()].filter((n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut'));
+      const filmEvents = new Set(store.db.prepare("SELECT event FROM scene_changes WHERE project = ? AND action = 'film'").all(project).map((r) => r.event));
+      const isFilmScene = (n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut' || filmEvents.has(n.row.event));
+      const fcScenes = [...nodes.values()].filter(isFilmScene);
       const ownerChosen = fcScenes.find((n) => n.row.author === 'owner')
         || (fcScenes.length && store.db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' AND action = 'film' LIMIT 1").get(project));
       if (ownerChosen && input.replace !== true) {
@@ -339,7 +341,7 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       const keptKids = [];
       for (const c of root.children) {
         const sub = under(c);
-        if (sub.some((x) => x.row.cut?.pieces?.some((p) => p.kind === 'final-cut') || x.row.made === 'final-cut')) {
+        if (sub.some(isFilmScene)) {
           for (const x of sub) { ending.add(x.id); patch.end.push({ id: x.id, into: [] }); }
         } else keptKids.push(c.id);
       }
@@ -577,16 +579,17 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     if (current !== null && !seenSeq.has(current)) normVersions.push({ v: { sequence: current }, vf: `${f}.current`, hasSeq: true });
 
     normVersions.forEach(({ v, vf, hasSeq }, k) => {
+      const askedCls = classOf(v.class, 'D', `${vf}.class`);
       let label;
       let vCls;
       if (v.label !== undefined && v.label !== null) {
         if (!isStr(v.label) || !v.label.trim() || v.label.length > 300) fail(`${vf}.label`, `${vf}.label is text of 1 to 300 characters.`);
         label = v.label.trim();
-        vCls = classOf(v.class, 'D', `${vf}.class`);
+        vCls = askedCls;
       } else {
         const own = seesP ? known.get(v.sequence).name : null;
         if (own) { label = own; vCls = 'P'; }
-        else { label = `Version ${k + 1}`; vCls = classOf(v.class, 'D', `${vf}.class`); }
+        else { label = `Version ${k + 1}`; vCls = askedCls; }
       }
       let direction;
       if (v.direction !== undefined && v.direction !== null) direction = checkDirection(v.direction, `${vf}.direction`);

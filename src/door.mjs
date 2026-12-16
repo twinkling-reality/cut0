@@ -190,7 +190,12 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     s: (id) => [stepScene(id)],
     t: (id) => [precedentAt.get(id)?.scene ?? null],
     th: (id) => { const x = store.getThread(id); return x ? [...scenesOfWork(store, x.project, { thread: id })] : []; },
-    rt: (id) => { const x = store.getPriorRoute(id); return x ? x.pieces.map((p) => p.replaced_by).filter(Boolean) : []; },
+    rt: (id) => {
+      const x = store.getPriorRoute(id);
+      if (!x) return [];
+      const spans = x.pieces.map((p) => p.replaced_by).filter(Boolean).map((scene) => ({ scene }));
+      return store.liveSpans(x.project, spans).map((sp) => sp.scene);
+    },
   };
   // The place of one string an argument holds, when it names a record: an event's record by its id
   // ("b12"), a scene ("sc12"), a preview ("v..."), media ("a..."), or any of them in a cut0:// address.

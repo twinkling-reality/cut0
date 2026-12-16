@@ -45,8 +45,8 @@ import { CELLS, LABEL, WAITING_LINE } from './previews.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { round6, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, PROPOSAL_ID } from './scenes.mjs';
-import { filmOf, splitAt } from './scene-tree.mjs';
-import { fieldsOf } from './scene-plan.mjs';
+import { ZERO, filmOf, snapInto, splitAt } from './scene-tree.mjs';
+import { fieldsOf, MAX_SCENES } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
@@ -453,6 +453,18 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const r = n.row;
     const ruling = n.pick ? standing.find((p) => p.id === n.pick.ruling) : null;
     const suggested = suggestionsFor(store, project, film, n, reader);
+    const suggestedAt = [];
+    if (suggested.length && n.depth < MAX_DEPTH && n.length.cmp(ZERO) > 0) {
+      let prev = null;
+      for (const b of suggested) {
+        const at = snapInto(store, n.segs, seconds(b.at));
+        if (at.cmp(ZERO) <= 0 || at.cmp(n.length) >= 0) continue;
+        if (prev && at.cmp(prev) <= 0) continue;
+        prev = at;
+        suggestedAt.push(b.at);
+        if (suggestedAt.length >= MAX_SCENES - 1) break;
+      }
+    }
     return {
       id: n.id, key: r.key, name: n.id === FILM || reader.seen(project, r.class) ? r.name : PRIVATE, parent: r.parent, depth: n.depth,
       role: roleOfScene(n),
@@ -469,8 +481,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       threads: threadsOf.get(n.id) ?? [],
       working: working.filter((w) => w.scenes.has(n.id)).map(workOut),
       suggested,
-      suggested_op: suggested.length && n.depth < MAX_DEPTH
-        ? { op: 'scene', project, action: 'divide', scene: n.id, at_s: suggested.map((b) => b.at) }
+      suggested_op: suggestedAt.length
+        ? { op: 'scene', project, action: 'divide', scene: n.id, at_s: suggestedAt }
         : null,
       children: n.children.map(sceneOut),
     };

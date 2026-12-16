@@ -557,7 +557,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         '## Scenes', '',
         ...(b.scenes.length ? b.scenes.map((x) => `- ${one(x.name)} (\`${x.id}\`, \`${x.key}\`)`) : ['None named yet.']), '',
         '## Versions', '',
-        ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.scene}, ${x.duration_s} s${x.parent ? `, from ${x.parent}` : ''}`) : ['None yet.']), '',
+        ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.scene}, ${x.duration_s === null || x.duration_s === undefined ? 'unbuilt' : `${x.duration_s} s`}${x.parent ? `, from ${x.parent}` : ''}`) : ['None yet.']), '',
         '## Where this work sits', '', one(b.levels.line), '',
         ...(b.levels.arcs.length ? b.levels.arcs.map((x) => `- Arc **${x.id}** (identity): "${one(x.destination)}"`) : []),
         ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),

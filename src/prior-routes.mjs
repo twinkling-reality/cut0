@@ -50,7 +50,7 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
   const noteText = (field, v, max, { required = false } = {}) => {
     if (v === undefined || v === null) return required ? fail(field, `add ${field}.`) : undefined;
     if (!isStr(v) || v.length > max) fail(field, `${field} is text of up to ${max} characters.`);
-    const out = v.trim();
+    const out = v.replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
     if (!out) fail(field, `${field} is non-empty text of up to ${max} characters.`);
     return out;
   };
