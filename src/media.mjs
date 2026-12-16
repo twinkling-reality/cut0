@@ -848,6 +848,8 @@ export async function serveFile(req, res, file, type, { roots, pathOf } = {}) {
   const { start, end } = range || { start: 0, end: st.size - 1 };
   const headers = { ...base, 'content-length': st.size === 0 ? 0 : end - start + 1 };
   if (range) headers['content-range'] = `bytes ${start}-${end}/${st.size}`;
+  // A client that went away while the file was checked gets nothing more.
+  if (res.destroyed) { await fh.close(); return undefined; }
   res.writeHead(range ? 206 : 200, headers);
   if (req.method === 'HEAD' || st.size === 0) { await fh.close(); return res.end(); }
   // A response that ends early (the player seeks away) or fails destroys the read, which closes the file.

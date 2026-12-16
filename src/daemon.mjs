@@ -582,6 +582,8 @@ export async function startDaemon(opts = {}) {
       }
       if (e?.withheld) return sendJson(res, 500, { error: 'withheld', line: e.message });
       log('error', req.method, p, e);
+      // A response already under way (its client went away) is ended, never answered twice.
+      if (res.headersSent) return res.destroy();
       return sendJson(res, 500, { error: 'server error', line: unsecret(door.scrub(e.message || e)) });
     }
   };
