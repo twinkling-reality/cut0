@@ -687,6 +687,8 @@ const PAD_SAMPLES = 12000;
 const LOSSLESS = /^(pcm_|flac$|alac$)/;
 export const padOf = (m, base) => (base === m.path && LOSSLESS.test(m.audio ?? '') ? 0 : Math.max(LOSSY_PAD_S, PAD_SAMPLES / (m.sound?.rate > 0 ? m.sound.rate : 8000)));
 
+const HELD_MUTE_FRAME = 64;
+
 // Black and silence the held ranges of a playable file. The source is never served for held media.
 async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture = '0:v:0?', { log = () => {} } = {}) {
   const tag = holdTag(m.hold);
@@ -694,9 +696,12 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   const out = path.join(proxyDir, `${m.hash}-held-${tag}${ext}`);
   if (fs.existsSync(out)) return { out, noDecoder: false };
   const tmp = `${out}.part-${process.pid}${ext}`;
-  const when = m.hold.map(([a, b]) => `between(t,${a},${b})`).join('+');
+  const when = whileIn(m.hold);
   const pad = padOf(m, base);
-  const heard = m.hold.map(([a, b]) => `between(t,${round6(Math.max(0, a - pad))},${round6(b + pad)})`).join('+');
+  const muteRate = m.sound?.rate > 0 ? m.sound.rate : 100;
+  const frameBefore = HELD_MUTE_FRAME / muteRate;
+  const padded = m.hold.map(([a, b]) => [a - pad <= 0 ? -10 : Math.max(0, a - pad), b + pad]);
+  const heard = whileIn(padded, { before: frameBefore });
   const build = (withSound) => {
     const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(base), '-map', picture, ...(withSound ? sound : [])];
     if (m.type === 'video') {
@@ -705,7 +710,8 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
         '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(proxyRate(m, m.width, m.height, fps)),
         '-g', String(Math.max(1, Math.round(fps / 2))));
     }
-    if (withSound) args.push('-af', `aeval='val(ch)*not(${heard})':c=same`, '-c:a', 'aac', '-b:a', '160k');
+    // Re-chunk decoded audio into short frames and zero every frame touching a padded held range.
+    if (withSound) args.push('-af', `asetnsamples=n=${HELD_MUTE_FRAME}:p=0,volume=0:precision=fixed:enable='${heard}'`, '-c:a', 'aac', '-b:a', '160k');
     else if (m.type === 'video') args.push('-an');
     args.push('-movflags', '+faststart', '-f', 'mp4', tmp);
     return args;
@@ -983,7 +989,7 @@ export async function serveFile(req, res, file, type, { roots, pathOf } = {}) {
 
 // The tag of a held copy: its held ranges and how it is made (HELD_COPY), so a copy made before a
 // change to how held ranges are covered is made again before it is served.
-const HELD_COPY = 3;
+const HELD_COPY = 4;
 export const holdTag = (hold) => crypto.createHash('sha1').update(`${HELD_COPY}\n${JSON.stringify(hold)}`).digest('hex').slice(0, 8);
 
 // Serve one media item by its status and the hold on its file now. A file held whole is never

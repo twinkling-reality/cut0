@@ -365,3 +365,76 @@ test('undecodable sound: codecs without an ffmpeg decoder, stale probes, runtime
   assert.equal(JSON.parse(outBody).status, 'no decoder');
   assert.equal(JSON.parse(outBody).sound_status, 'no decoder');
 });
+
+test('held sound muting leaves zero held tone across mono, stereo, 5.1, lossless/lossy codecs, and 64 ranges', { timeout: 60000 }, async () => {
+  const ff = (...args) => promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...args]);
+  const decode = async (file, ch, rate = 48000) => {
+    const raw = (await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', file, '-ac', String(ch), '-ar', String(rate), '-f', 'f32le', '-'],
+      { encoding: 'buffer', maxBuffer: 1 << 26 })).stdout;
+    return new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  };
+  const levelCh = (x, ch, c, t, f, rate = 48000, w = 0.02) => {
+    const a = Math.round(t * rate);
+    const n = Math.round(w * rate);
+    const k = 2 * Math.cos((2 * Math.PI * f) / rate);
+    let s1 = 0; let s2 = 0;
+    for (let i = a; i < a + n; i++) { const v = x[i * ch + c] + k * s1 - s2; s2 = s1; s1 = v; }
+    return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - k * s1 * s2)) / (n / 2);
+  };
+  const expr = '0.5*sin(2*PI*if(between(t\\,1.01\\,2.5)\\,997\\,440)*t)';
+  const lfeExpr = '0.5*sin(2*PI*if(between(t\\,1.01\\,2.5)\\,97\\,55)*t)';
+  const cases = [
+    { name: 'mono-wav', ext: '.wav', layout: 'mono', ch: 1, codec: ['-c:a', 'pcm_s16le'], exprs: expr, lossy: false },
+    { name: 'stereo-wav', ext: '.wav', layout: 'stereo', ch: 2, codec: ['-c:a', 'pcm_s16le'], exprs: `${expr}|${expr}`, lossy: false },
+    { name: 'sur51-wav', ext: '.wav', layout: '5.1', ch: 6, codec: ['-c:a', 'pcm_s16le'], exprs: [expr, expr, expr, lfeExpr, expr, expr].join('|'), lfe: 3, lossy: false },
+    { name: 'stereo-flac', ext: '.flac', layout: 'stereo', ch: 2, codec: ['-c:a', 'flac'], exprs: `${expr}|${expr}`, lossy: false },
+    { name: 'stereo-aac', ext: '.m4a', layout: 'stereo', ch: 2, codec: ['-c:a', 'aac', '-b:a', '128k'], exprs: `${expr}|${expr}`, lossy: true },
+    { name: 'stereo-mp3', ext: '.mp3', layout: 'stereo', ch: 2, codec: ['-c:a', 'libmp3lame', '-b:a', '128k'], exprs: `${expr}|${expr}`, lossy: true },
+  ];
+  const proxyDir = path.join(dir, 'held-matrix');
+  for (const tc of cases) {
+    const src = path.join(dir, `${tc.name}${tc.ext}`);
+    await ff('-f', 'lavfi', '-i', `aevalsrc='${tc.exprs}':s=48000:d=3.5:c=${tc.layout}`, ...tc.codec, src);
+    const m = withHold({ ...(await inspect(src)), path: src, hash: `h-${tc.name}`, hold: [[1.01, 2.5]] });
+    const { out } = await makeProxy(m, { proxyDir });
+    const x = await decode(out, tc.ch);
+    for (let c = 0; c < tc.ch; c++) {
+      const outF = c === tc.lfe ? 55 : 440;
+      const inF = c === tc.lfe ? 97 : 997;
+      const win = c === tc.lfe ? 0.1 : 0.02;
+      assert.ok(levelCh(x, tc.ch, c, 0.3, outF, 48000, win) > 0.25, `${tc.name} ch${c} keeps ${outF} Hz before hold`);
+      assert.ok(levelCh(x, tc.ch, c, 3.1, outF, 48000, win) > 0.25, `${tc.name} ch${c} keeps ${outF} Hz after hold`);
+      const checks = c === tc.lfe
+        ? [1.01, 1.1, 1.5, 2.38]
+        : tc.lossy ? [0.95, 1.01, 1.5, 2.48, 2.55] : [1.01, 1.02, 1.5, 2.48];
+      for (const t of checks) {
+        const amp = levelCh(x, tc.ch, c, t, inF, 48000, win);
+        assert.ok(amp < 0.01, `${tc.name} ch${c} leaked ${inF} Hz at ${t}s: ${amp}`);
+      }
+    }
+  }
+
+  // 64 disjoint held ranges on a 20 s stereo file: zero 997 Hz leaks across all 64 ranges and fast wall time.
+  const ranges = Array.from({ length: 64 }, (_, i) => [Number((0.2 + i * 0.3).toFixed(3)), Number((0.3 + i * 0.3).toFixed(3))]);
+  const src64 = path.join(dir, 'held-64.wav');
+  const sum = (xs) => (xs.length === 1 ? xs[0] : `(${sum(xs.slice(0, xs.length >> 1))}+${sum(xs.slice(xs.length >> 1))})`);
+  const cond = sum(ranges.map(([a, b]) => `between(t\\,${a}\\,${b})`));
+  const e64 = `0.5*sin(2*PI*if(${cond}\\,997\\,440)*t)`;
+  await ff('-f', 'lavfi', '-i', `aevalsrc='${e64}|${e64}':s=48000:d=20:c=stereo`, '-c:a', 'pcm_s16le', src64);
+  const m64 = withHold({ ...(await inspect(src64)), path: src64, hash: 'h-64-ranges', hold: ranges });
+  const t0 = performance.now();
+  const { out: out64 } = await makeProxy(m64, { proxyDir });
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 10000, `64-range held proxy took ${elapsed.toFixed(0)} ms`);
+  const x64 = await decode(out64, 2);
+  for (let i = 0; i < ranges.length; i++) {
+    const [a, b] = ranges[i];
+    const mid = (a + b) / 2 - 0.01;
+    for (let c = 0; c < 2; c++) {
+      const amp = levelCh(x64, 2, c, mid, 997);
+      assert.ok(amp < 0.01, `range ${i} ch${c} leaked 997 Hz at ${mid}s: ${amp}`);
+    }
+  }
+  assert.ok(levelCh(x64, 2, 0, 0.05, 440) > 0.25, '440 Hz before range 0 survives');
+  assert.ok(levelCh(x64, 2, 1, 19.6, 440) > 0.25, '440 Hz after range 63 survives');
+});
