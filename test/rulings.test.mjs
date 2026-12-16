@@ -201,6 +201,10 @@ test('the ignored no: a plan that never names the no still lists it, worked out 
   assert.equal(v.version, null);
   const step = v.steps.find((s) => s.kind === 'tool' && s.door?.tool === 'export_fcpxml');
   assert.equal(step.status, 409);
+  assert.deepEqual([step.door.refusal.problems[0].code, step.door.refusal.problems[0].ruling], ['standing-no', no]);
+  assert.deepEqual([step.refusal.kind, step.refusal.code, step.refusal.ruling], ['refused', 'standing-no', no]);
+  const doorCall = d.store.activity.get(step.door.id);
+  assert.deepEqual([doorCall.refusal.problems[0].code, doorCall.refusal.problems[0].ruling], ['standing-no', no]);
   assert.equal(exportsIn('ignored'), 0);
 });
 

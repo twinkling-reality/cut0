@@ -775,7 +775,12 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       const refusal = !error ? null : (error.name === 'Refusal'
         ? {
           status: error.status,
-          problems: problems.slice(0, PROBLEMS_MAX).map((p) => ({ field: short(cleanText(p.field), 200), fix: short(cleanText(p.fix), 1000) })),
+          problems: problems.slice(0, PROBLEMS_MAX).map((p) => ({
+            field: short(cleanText(p.field), 200),
+            ...(typeof p.code === 'string' && p.code ? { code: short(cleanText(p.code), 80) } : {}),
+            ...(typeof p.ruling === 'string' && p.ruling ? { ruling: short(cleanText(p.ruling), 80) } : {}),
+            fix: short(cleanText(p.fix), 1000),
+          })),
           ...(problems.length > PROBLEMS_MAX ? { more: problems.length - PROBLEMS_MAX } : {}),
         }
         : { status: 500, error: short(cleanText(String(error.message ?? error).split('\n')[0]), 500) });

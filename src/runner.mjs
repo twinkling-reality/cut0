@@ -409,7 +409,7 @@ export function createRunner({
     laneRows: db.prepare('SELECT id, lane, via, tool, time, ms, status, args, result FROM calls WHERE lane = ? ORDER BY id'),
     mintCall: db.prepare("SELECT id FROM calls WHERE lane = ? AND tool = 'token_mint' AND status < 400 AND json_extract(args, '$.lane') = ? ORDER BY id LIMIT 1"),
     after: db.prepare('SELECT id FROM calls WHERE lane = ? AND id > ? ORDER BY id LIMIT ?'),
-    doorRows: db.prepare(`SELECT id, args, status FROM calls WHERE lane = ? AND tool = ? AND via <> 'runner' AND id > ? ORDER BY id`),
+    doorRows: db.prepare(`SELECT id, args, status, refusal FROM calls WHERE lane = ? AND tool = ? AND via <> 'runner' AND id > ? ORDER BY id`),
     records: db.prepare('SELECT record, kind, change FROM call_records WHERE call = ? ORDER BY record'),
     exports: db.prepare("SELECT r.record FROM call_records r JOIN calls c ON c.id = r.call WHERE c.lane = ? AND r.kind = 'export' AND r.change = 'created' ORDER BY c.id"),
     steps: db.prepare(`SELECT count(*) AS n FROM calls WHERE lane = ? AND ${R} AND substr(tool, 1, 4) <> 'run_'`),
@@ -589,9 +589,20 @@ export function createRunner({
       : unseen ? 'not seen by cut0' : null;
     const records = row ? q.records.all(row.id).map((r) => ({ record: r.record, kind: r.kind, change: r.change })) : [];
     const media = own && row && status < 400 ? mediaOf(run, own, json(row?.args) ?? input, records) : [];
+    const doorRefusal = row ? json(row.refusal) : null;
+    const doorProblems = Array.isArray(doorRefusal?.problems) ? doorRefusal.problems : [];
+    const standing = doorProblems.filter((p) => p?.code === 'standing-no');
+    const doorCode = standing[0]?.code ?? doorProblems.find((p) => typeof p?.code === 'string')?.code ?? null;
+    const rulingsHit = [...new Set(standing.map((p) => p.ruling).filter((x) => typeof x === 'string' && x))];
+    const refusal = status !== null && status >= 400 ? {
+      kind: declined ? 'declined' : 'refused',
+      ...(reason ? { reason } : {}),
+      ...(doorCode ? { code: doorCode } : {}),
+      ...(rulingsHit.length ? { ruling: rulingsHit[0], ...(rulingsHit.length > 1 ? { rulings: rulingsHit } : {}) } : {}),
+    } : null;
     const line = note(run, useName(use.name), input, {
       key: `${run.id}:${run.phase}:use:${s.id}`, status, kind: declined ? 'declined' : unseen ? 'unseen' : undefined, ms: Date.now() - use.at,
-      refusal: status !== null && status >= 400 ? { kind: declined ? 'declined' : 'refused', ...(reason ? { reason } : {}) } : null,
+      refusal,
       extra: {
         step: run.steps, call: row?.id ?? null, records, media, started: use.started, use_id: s.id,
         ...(use.parent_use ? { parent_use: use.parent_use } : {}), ...(unseen ? { unseen: true } : {}), ...(reason ? { reason } : {}),

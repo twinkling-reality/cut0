@@ -77,7 +77,9 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - An export that breaks a standing no is refused before anything is written (409, code
   `standing-no`, with `ruling`, the no's id, and `field`, the range that breaks it, or `ranges` for
   a whole version), unless the owner allowed that no for this run. The refusal names the no by id
-  and nothing more.
+  and nothing more. The recorded refusal in the activity log (`calls.refusal.problems[]`) and on
+  the run view's step (`steps[].refusal`) preserves `code` and `ruling` (and `rulings` when more
+  than one standing no was broken).
 - After three exports of a run refused for standing noes, dry runs included, the run ends
   `incomplete` (reason `standing-noes`, with `rulings`, the noes, and `refused`) and asks the owner.
   The refusals say so.
