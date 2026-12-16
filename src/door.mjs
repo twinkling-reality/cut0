@@ -358,12 +358,43 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       set.add(p);
       if (!folders.has(p) && path.extname(p)) set.add(path.basename(p));
     }
-    nCache = { head: h, values: [...set].filter((s) => typeof s === 'string' && s.length >= 5) };
+    const values = [...set].filter((s) => typeof s === 'string' && s.length >= 5);
+    const same = values.length === nCache.values.length && values.every((v, i) => v === nCache.values[i]);
+    nCache = { head: h, values: same ? nCache.values : values };
     return nCache.values;
+  }
+  const GRAM = 5;
+  const ESCAPED = /[\u0000-\u001f"\\\ud800-\udfff]/;
+  let finder = { values: null, find: () => false };
+  function findsAny(values) {
+    if (finder.values === values) return finder.find;
+    const all = new Set();
+    for (const v of values) { all.add(v); if (ESCAPED.test(v)) all.add(JSON.stringify(v).slice(1, -1)); }
+    const tail = (p) => Math.max(0, p.length - GRAM - 11);
+    const shared = new Map();
+    for (const p of all) for (let i = tail(p); i + GRAM <= p.length; i++) { const g = p.slice(i, i + GRAM); shared.set(g, (shared.get(g) ?? 0) + 1); }
+    const at = new Map();
+    for (const p of all) {
+      let best = tail(p);
+      let fewest = shared.get(p.slice(best, best + GRAM));
+      for (let i = best + 1; i + GRAM <= p.length; i++) { const n = shared.get(p.slice(i, i + GRAM)); if (n < fewest) { best = i; fewest = n; } }
+      const g = p.slice(best, best + GRAM);
+      if (!at.has(g)) at.set(g, []);
+      at.get(g).push([p, best]);
+    }
+    const find = (text) => {
+      for (let i = 0; i + GRAM <= text.length; i++) {
+        const hits = at.get(text.slice(i, i + GRAM));
+        if (hits) for (const [p, k] of hits) if (i >= k && text.startsWith(p, i - k)) return true;
+      }
+      return false;
+    };
+    finder = { values, find };
+    return find;
   }
   // Each text field of a result that would carry class N data (a path, or a file's name) is replaced
   // with "[withheld: path]"; the rest of the result still goes out.
-  const carries = (text) => LOCAL_PATH.test(text) || nValues().some((v) => text.includes(v) || text.includes(JSON.stringify(v).slice(1, -1)));
+  const carries = (text) => LOCAL_PATH.test(text) || findsAny(nValues())(text);
   function blank(v, count) {
     if (typeof v === 'string') { if (carries(v)) { count.n++; return WITHHELD; } return v; }
     if (Array.isArray(v)) return v.map((x) => blank(x, count));
@@ -382,7 +413,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   const scrub = (text) => {
     const t = String(text);
     const cut = t.length > SCRUB_MAX ? `${t.slice(0, SCRUB_MAX)} (cut short)` : t;
-    return nValues().reduce((s, v) => s.split(v).join('<file>'), cut).replace(LOCAL_PATH_ALL, '$1<path>')
+    return (findsAny(nValues())(cut) ? nValues().reduce((s, v) => s.split(v).join('<file>'), cut) : cut).replace(LOCAL_PATH_ALL, '$1<path>')
       .replace(WORD_ALL, (w) => w.replace(NAME_HEAD, '<file>'));
   };
   // The same for refusal text.
