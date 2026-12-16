@@ -111,7 +111,7 @@ test('the kernel\'s path of an open file is known at once, before the tool is bu
   } finally { await fh.close(); }
 });
 
-test('createExtractor populates and reuses a shared build cache via cacheDir or CUT0_EXTRACT_CACHE and rejects symlinks or world-writable cache entries', async () => {
+test('createExtractor populates and reuses a shared build cache via cacheDir or CUT0_EXTRACT_CACHE and rejects symlinks or world-writable cache entries', { timeout: 15000 }, async () => {
   const fs = await import('node:fs');
   const crypto = await import('node:crypto');
   const base = tmpDir('extract-cache');
@@ -193,6 +193,88 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const v5 = await ex5.info();
     assert.equal(v5.extract, null, 'world-writable cache entry must be refused');
     assert.equal(fs.existsSync(path.join(bin5, builtName)), false);
+
+    // 6. Group-writable cached binary (0o770) must be ignored.
+    const grpBinCache = path.join(base, 'grp-bin-cache');
+    fs.mkdirSync(grpBinCache, { recursive: true, mode: 0o700 });
+    fs.copyFileSync(realBin, path.join(grpBinCache, builtName));
+    fs.chmodSync(path.join(grpBinCache, builtName), 0o770);
+    const bin6 = path.join(base, 'bin6');
+    const ex6 = createExtractor({ binDir: bin6, cacheDir: grpBinCache, workDir: path.join(base, 'work6') });
+    assert.equal((await ex6.info()).extract, null, 'group-writable 0o770 binary must be refused');
+    assert.equal(fs.existsSync(path.join(bin6, builtName)), false);
+
+    // 7. Symlinked cacheDir must be refused on both read and write.
+    const symCacheDir = path.join(base, 'sym-cache-dir');
+    fs.symlinkSync(sharedCache, symCacheDir);
+    const bin7 = path.join(base, 'bin7');
+    const ex7 = createExtractor({ binDir: bin7, cacheDir: symCacheDir, workDir: path.join(base, 'work7') });
+    assert.equal((await ex7.info()).extract, null, 'symlinked cacheDir must be refused on read');
+    assert.equal(fs.existsSync(path.join(bin7, builtName)), false);
+
+    const writeTargetDir = path.join(base, 'write-target');
+    fs.mkdirSync(writeTargetDir, { recursive: true, mode: 0o700 });
+    const symWriteCache = path.join(base, 'sym-write-cache');
+    fs.symlinkSync(writeTargetDir, symWriteCache);
+    process.env.PATH = `${copySwiftDir}:${origPath}`;
+    const bin7w = path.join(base, 'bin7w');
+    const ex7w = createExtractor({ binDir: bin7w, cacheDir: symWriteCache, workDir: path.join(base, 'work7w') });
+    assert.equal((await ex7w.info()).extract, 'cut0-extract 5');
+    assert.equal(fs.existsSync(path.join(writeTargetDir, builtName)), false, 'symlinked cacheDir must not be written through');
+
+    // 8. World-writable (0o777) and group-writable (0o770) cacheDir must be refused on read and write.
+    process.env.PATH = `${failSwiftDir}:${origPath}`;
+    const wideDirCache = path.join(base, 'wide-dir-cache');
+    fs.mkdirSync(wideDirCache, { recursive: true, mode: 0o700 });
+    fs.copyFileSync(realBin, path.join(wideDirCache, builtName));
+    fs.chmodSync(path.join(wideDirCache, builtName), 0o700);
+    fs.chmodSync(wideDirCache, 0o777);
+    const bin8 = path.join(base, 'bin8');
+    const ex8 = createExtractor({ binDir: bin8, cacheDir: wideDirCache, workDir: path.join(base, 'work8') });
+    assert.equal((await ex8.info()).extract, null, '0o777 cacheDir must be refused');
+    assert.equal(fs.existsSync(path.join(bin8, builtName)), false);
+
+    const wideWriteDir = path.join(base, 'wide-write-cache');
+    fs.mkdirSync(wideWriteDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(wideWriteDir, 0o770);
+    process.env.PATH = `${copySwiftDir}:${origPath}`;
+    const bin8w = path.join(base, 'bin8w');
+    const ex8w = createExtractor({ binDir: bin8w, cacheDir: wideWriteDir, workDir: path.join(base, 'work8w') });
+    assert.equal((await ex8w.info()).extract, 'cut0-extract 5');
+    assert.equal(fs.existsSync(path.join(wideWriteDir, builtName)), false, '0o770 cacheDir must not be written to');
+
+    // 9. FIFO (named pipe) at cache binary path must never block or hang; falls back cleanly to swiftc.
+    const fifoCache = path.join(base, 'fifo-cache');
+    fs.mkdirSync(fifoCache, { recursive: true, mode: 0o700 });
+    execFileSync('/usr/bin/mkfifo', [path.join(fifoCache, builtName)]);
+    process.env.PATH = `${copySwiftDir}:${origPath}`;
+    const bin9 = path.join(base, 'bin9');
+    const tFifo = performance.now();
+    const ex9 = createExtractor({ binDir: bin9, cacheDir: fifoCache, workDir: path.join(base, 'work9') });
+    const v9 = await ex9.info();
+    assert.ok(performance.now() - tFifo < 5000, 'FIFO in cache must not block');
+    assert.equal(v9.extract, 'cut0-extract 5', 'FIFO skipped cleanly and fell back to swiftc');
+
+    // 10. Corrupted cache binaries (garbage script AND truncated Mach-O) fall back cleanly without poisoning binDir.
+    const badTextCache = path.join(base, 'bad-text-cache');
+    fs.mkdirSync(badTextCache, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(badTextCache, builtName), '#!/bin/sh\necho bad\n', { mode: 0o700 });
+    process.env.PATH = `${failSwiftDir}:${origPath}`;
+    const bin10a = path.join(base, 'bin10a');
+    assert.equal((await createExtractor({ binDir: bin10a, cacheDir: badTextCache, workDir: path.join(base, 'work10a') }).info()).extract, null);
+    assert.equal(fs.existsSync(path.join(bin10a, builtName)), false, 'non-Mach-O garbage must never poison binDir');
+
+    const truncMachoCache = path.join(base, 'trunc-macho-cache');
+    fs.mkdirSync(truncMachoCache, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(truncMachoCache, builtName), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0, 0, 0, 0, 0]), { mode: 0o700 });
+    const bin10b = path.join(base, 'bin10b');
+    assert.equal((await createExtractor({ binDir: bin10b, cacheDir: truncMachoCache, workDir: path.join(base, 'work10b') }).info()).extract, null);
+    assert.equal(fs.existsSync(path.join(bin10b, builtName)), false, 'truncated Mach-O must never poison binDir');
+
+    process.env.PATH = `${copySwiftDir}:${origPath}`;
+    const bin10c = path.join(base, 'bin10c');
+    assert.equal((await createExtractor({ binDir: bin10c, cacheDir: truncMachoCache, workDir: path.join(base, 'work10c') }).info()).extract, 'cut0-extract 5', 'corrupted cache falls back cleanly to swiftc');
+    assert.equal(fs.existsSync(path.join(bin10c, builtName)), true);
   } finally {
     process.env.PATH = origPath;
     if (origEnv === undefined) delete process.env.CUT0_EXTRACT_CACHE;

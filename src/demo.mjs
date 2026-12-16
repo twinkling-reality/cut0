@@ -165,12 +165,11 @@ export async function createDemo(opts = {}) {
       let lst = null;
       try { lst = fs.lstatSync(cacheDir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
       if (lst) {
-        let isDir = lst.isDirectory();
-        if (lst.isSymbolicLink()) {
-          try { isDir = fs.statSync(cacheDir).isDirectory(); } catch { isDir = false; }
+        if (lst.isSymbolicLink() || !lst.isDirectory()) {
+          throw new Refusal({ field: 'cache', fix: `the extractor cache path (${cacheDir}) must be a plain folder (not a symlink or file): give a plain folder for --cache.` }, 409);
         }
-        if (!isDir) {
-          throw new Refusal({ field: 'cache', fix: `the extractor cache path (${cacheDir}) exists and is not a folder: give a folder for --cache.` }, 409);
+        if ((process.getuid && lst.uid !== process.getuid()) || (lst.mode & 0o022) !== 0) {
+          throw new Refusal({ field: 'cache', fix: `the extractor cache folder (${cacheDir}) must be owned by you and not group- or world-writable (mode 700).` }, 409);
         }
       }
     }

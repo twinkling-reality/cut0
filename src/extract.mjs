@@ -124,6 +124,22 @@ function lsofPath(fd) {
   });
 }
 
+const MAX_BIN_BYTES = 50 * 1024 * 1024;
+const MACHO_MAGICS = new Set([0xcffaedfe, 0xfeedfacf, 0xfeedface, 0xcefaedfe, 0xcafebabe, 0xbebafeca]);
+const isMachO = (buf) => Buffer.isBuffer(buf) && buf.length >= 4 && MACHO_MAGICS.has(buf.readUInt32BE(0));
+
+function safeCacheDir(dir) {
+  let st;
+  try { st = fs.lstatSync(dir); } catch (e) {
+    if (e?.code === 'ENOENT') return { ok: false, missing: true };
+    return { ok: false, why: e.message };
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, why: 'cache path is not a plain folder' };
+  if (process.getuid && st.uid !== process.getuid()) return { ok: false, why: 'cache folder is not owned by the current user' };
+  if ((st.mode & 0o022) !== 0) return { ok: false, why: 'cache folder is group- or world-writable' };
+  return { ok: true, st };
+}
+
 export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), cacheDir, workDir, log = () => {} } = {}) {
   let building = null;
   let versions = null;
@@ -144,25 +160,40 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
       if (fs.existsSync(bin)) return bin;
       const tmp = `${bin}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
       if (resolvedCache) {
-        const cached = path.join(resolvedCache, name);
-        let fh = null;
-        try {
-          fh = await fsp.open(cached, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-          const st = await fh.stat();
-          const own = !process.getuid || st.uid === process.getuid();
-          if (st.isFile() && st.size > 0 && own && (st.mode & 0o002) === 0) {
-            const buf = await fh.readFile();
-            await fsp.writeFile(tmp, buf, { mode: 0o700 });
-            await fsp.chmod(tmp, 0o700);
-            await fsp.rename(tmp, bin);
-            log(`reused cached cut0-extract (${tag})`);
-            return bin;
+        const dirCheck = safeCacheDir(resolvedCache);
+        if (!dirCheck.ok) {
+          if (!dirCheck.missing) log(`cache reuse skipped for cut0-extract (${tag}): ${dirCheck.why}`);
+        } else {
+          const cached = path.join(resolvedCache, name);
+          let fh = null;
+          let renamed = false;
+          try {
+            fh = await fsp.open(cached, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+            const st = await fh.stat();
+            const own = !process.getuid || st.uid === process.getuid();
+            if (st.isFile() && st.size > 0 && st.size <= MAX_BIN_BYTES && own && (st.mode & 0o022) === 0) {
+              const buf = await fh.readFile();
+              if (buf.length > 0 && buf.length <= MAX_BIN_BYTES && isMachO(buf)) {
+                await fsp.writeFile(tmp, buf, { mode: 0o700 });
+                await fsp.chmod(tmp, 0o700);
+                const { stdout } = await run(tmp, ['version'], { timeoutMs: 20000 });
+                const parsed = JSON.parse(stdout.trim().split('\n').pop());
+                if (!parsed || typeof parsed !== 'object' || parsed.version === undefined) {
+                  throw new Error('cached binary returned invalid version output');
+                }
+                await fsp.rename(tmp, bin);
+                renamed = true;
+                log(`reused cached cut0-extract (${tag})`);
+                return bin;
+              }
+              log(`cache reuse skipped for cut0-extract (${tag}): cached binary failed header check`);
+            }
+          } catch (e) {
+            if (e?.code !== 'ENOENT' && e?.code !== 'ELOOP') log(`cache reuse skipped for cut0-extract (${tag}): ${e.message}`);
+          } finally {
+            await fh?.close().catch(() => {});
+            if (!renamed) await fsp.rm(tmp, { force: true }).catch(() => {});
           }
-        } catch (e) {
-          await fsp.rm(tmp, { force: true }).catch(() => {});
-          if (e?.code !== 'ENOENT' && e?.code !== 'ELOOP') log(`cache reuse skipped for cut0-extract (${tag}): ${e.message}`);
-        } finally {
-          await fh?.close().catch(() => {});
         }
       }
       log(`building cut0-extract (${tag})`);
@@ -179,12 +210,14 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
         const cached = path.join(resolvedCache, name);
         const ctmp = `${cached}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
         try {
-          let lst = null;
-          try { lst = fs.lstatSync(resolvedCache); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-          if (lst && (lst.isSymbolicLink() || !lst.isDirectory())) {
-            log(`could not save cut0-extract (${tag}) to cache: cache path is not a plain folder`);
+          let dirCheck = safeCacheDir(resolvedCache);
+          if (!dirCheck.ok && dirCheck.missing) {
+            fs.mkdirSync(resolvedCache, { recursive: true, mode: 0o700 });
+            dirCheck = safeCacheDir(resolvedCache);
+          }
+          if (!dirCheck.ok) {
+            log(`could not save cut0-extract (${tag}) to cache: ${dirCheck.why}`);
           } else {
-            if (!lst) fs.mkdirSync(resolvedCache, { recursive: true, mode: 0o700 });
             await fsp.copyFile(bin, ctmp);
             await fsp.chmod(ctmp, 0o700);
             await fsp.rename(ctmp, cached);

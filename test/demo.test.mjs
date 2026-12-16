@@ -21,6 +21,10 @@ test('createDemo refuses reserved ports and non-empty data folders without touch
 
 test('createDemo refuses non-empty or non-directory sibling -keys, -footage, and explicit keyDir without creating dataDir', async () => {
   const root = tmpDir('demo-siblings');
+  const tryDemo = async (opts) => {
+    const res = await createDemo(opts);
+    await res.stop();
+  };
 
   // Non-empty sibling <dataDir>-keys
   const dataA = path.join(root, 'a');
@@ -29,7 +33,7 @@ test('createDemo refuses non-empty or non-directory sibling -keys, -footage, and
   const keySentinel = path.join(keysA, 'log.key');
   fs.writeFileSync(keySentinel, 'keep-key');
   await assert.rejects(
-    () => createDemo({ port: 0, dataDir: dataA }),
+    () => tryDemo({ port: 0, dataDir: dataA }),
     (e) => e.name === 'Refusal' && e.status === 409 && /keys/.test(e.message) && /not empty/.test(e.message),
   );
   assert.equal(fs.existsSync(dataA), false, 'dataDir must not be created when -keys is refused');
@@ -42,7 +46,7 @@ test('createDemo refuses non-empty or non-directory sibling -keys, -footage, and
   const clipSentinel = path.join(footageB, 'dawn.mp4');
   fs.writeFileSync(clipSentinel, 'keep-clip');
   await assert.rejects(
-    () => createDemo({ port: 0, dataDir: dataB }),
+    () => tryDemo({ port: 0, dataDir: dataB }),
     (e) => e.name === 'Refusal' && e.status === 409 && /footage/.test(e.message) && /not empty/.test(e.message),
   );
   assert.equal(fs.existsSync(dataB), false, 'dataDir must not be created when -footage is refused');
@@ -53,7 +57,7 @@ test('createDemo refuses non-empty or non-directory sibling -keys, -footage, and
   const fileFootageC = `${dataC}-footage`;
   fs.writeFileSync(fileFootageC, 'not-a-dir');
   await assert.rejects(
-    () => createDemo({ port: 0, dataDir: dataC }),
+    () => tryDemo({ port: 0, dataDir: dataC }),
     (e) => e.name === 'Refusal' && e.status === 409 && /not a folder/.test(e.message),
   );
   assert.equal(fs.existsSync(dataC), false, 'dataDir must not be created when -footage is a file');
@@ -66,20 +70,42 @@ test('createDemo refuses non-empty or non-directory sibling -keys, -footage, and
   const expSentinel = path.join(explicitKeys, 'head.json');
   fs.writeFileSync(expSentinel, '{}');
   await assert.rejects(
-    () => createDemo({ port: 0, dataDir: dataD, keyDir: explicitKeys }),
+    () => tryDemo({ port: 0, dataDir: dataD, keyDir: explicitKeys }),
     (e) => e.name === 'Refusal' && e.status === 409 && /keys/.test(e.message) && /not empty/.test(e.message),
   );
   assert.equal(fs.existsSync(dataD), false, 'dataDir must not be created when explicit keyDir is refused');
   assert.equal(fs.readFileSync(expSentinel, 'utf8'), '{}');
 
+  // Existing non-directory, symlinked, or group/world-writable cacheDir is refused cleanly
   const dataE = path.join(root, 'e');
   const badCache = path.join(root, 'cache-file');
   fs.writeFileSync(badCache, 'not-a-dir');
   await assert.rejects(
-    () => createDemo({ port: 0, dataDir: dataE, cacheDir: badCache }),
+    () => tryDemo({ port: 0, dataDir: dataE, cacheDir: badCache }),
     (e) => e.name === 'Refusal' && e.status === 409 && /cache/.test(e.message),
   );
   assert.equal(fs.existsSync(dataE), false, 'dataDir must not be created when cacheDir is a file');
+
+  const dataF = path.join(root, 'f');
+  const realCache = path.join(root, 'real-cache');
+  fs.mkdirSync(realCache, { recursive: true, mode: 0o700 });
+  const symCache = path.join(root, 'sym-cache');
+  fs.symlinkSync(realCache, symCache);
+  await assert.rejects(
+    () => tryDemo({ port: 0, dataDir: dataF, cacheDir: symCache }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /cache/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataF), false, 'dataDir must not be created when cacheDir is a symlink');
+
+  const dataG = path.join(root, 'g');
+  const wideCache = path.join(root, 'wide-cache');
+  fs.mkdirSync(wideCache, { recursive: true, mode: 0o700 });
+  fs.chmodSync(wideCache, 0o777);
+  await assert.rejects(
+    () => tryDemo({ port: 0, dataDir: dataG, cacheDir: wideCache }),
+    (e) => e.name === 'Refusal' && e.status === 409 && /cache/.test(e.message),
+  );
+  assert.equal(fs.existsSync(dataG), false, 'dataDir must not be created when cacheDir is 0o777');
 });
 
 test('createDemo builds a synthetic film with parts, roles, versions, threads, a finished run and a live run, and stops cleanly', { timeout: 60000 }, async () => {
