@@ -275,15 +275,40 @@ export function recordsOf(doc, { keepNames = false, files = {}, maxObservations 
       },
     });
     if (it.kind === 'title' || it.kind === 'generator') {
-      pushItem({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
+      const tpl = it.ownTemplate ? (it.templateRef ?? 'user-template') : (it.template ?? null);
+      pushItem({ name: `fcp.${it.kind}`, about, value: { ...base, template: tpl, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
+      if (keepNames && it.ownTemplate && typeof it.template === 'string' && it.template) {
+        pushItem({ name: 'fcp.name', about, value: { ...base, name: it.template, of: it.kind }, text: it.template, class: 'P' });
+      }
     }
     for (const e of it.effects || []) {
-      pushItem({ name: 'fcp.effect', about, value: typeof e === 'string' ? { ...base, name: e } : { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+      if (typeof e === 'string') {
+        pushItem({ name: 'fcp.effect', about, value: { ...base, name: e } });
+      } else if (e.own) {
+        pushItem({ name: 'fcp.effect', about, value: { ...base, effect: e.key ?? null, id: e.ref ?? 'user-effect', name: null, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+        const label = e.name ?? e.id;
+        if (keepNames && typeof label === 'string' && label) {
+          pushItem({ name: 'fcp.name', about, value: { ...base, effect: e.key ?? null, name: label, of: 'effect' }, text: label, class: 'P' });
+        }
+      } else {
+        pushItem({ name: 'fcp.effect', about, value: { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+      }
     }
     for (const e of it.adjusted || []) pushItem({ name: 'fcp.effect', about, value: { ...base, name: e.effect, intrinsic: true, params: e.params ?? [] } });
     if (it.volume) pushItem({ name: 'fcp.volume', about, value: { ...base, ...it.volume } });
     if (it.audioFades && Object.keys(it.audioFades).some((k) => k.endsWith('Offset'))) pushItem({ name: 'fcp.audio_fades', about, value: { ...base, ...it.audioFades } });
-    if (it.kind === 'transition') pushItem({ name: 'fcp.transition', about, value: { ...base, effects: it.effects ?? [], head_shift: it.headShift ?? null } });
+    if (it.kind === 'transition') {
+      const fx = (it.effects ?? []).map((e) => (e && typeof e === 'object' && e.own ? { id: e.ref ?? 'user-effect', name: null, type: e.type } : e));
+      pushItem({ name: 'fcp.transition', about, value: { ...base, effects: fx, head_shift: it.headShift ?? null } });
+      if (keepNames) {
+        for (const e of it.effects ?? []) {
+          const label = e && typeof e === 'object' && e.own ? (e.name ?? e.id) : null;
+          if (typeof label === 'string' && label) {
+            pushItem({ name: 'fcp.name', about, value: { ...base, name: label, of: 'transition' }, text: label, class: 'P' });
+          }
+        }
+      }
+    }
     if (keepNames && typeof it.name === 'string') pushItem({ name: 'fcp.name', about, value: { ...base, name: it.name, of: 'item' }, text: it.name, class: 'P' });
     for (const c of it.connected || []) walkItem(seqId, ownerMeta, c, it.id, { angleId, ownerKey, formatFallback });
     for (const c of it.items || []) walkItem(seqId, ownerMeta, c, it.id, { angleId, ownerKey, formatFallback });

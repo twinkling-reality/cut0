@@ -42,8 +42,41 @@ const EXPLICIT_AUDIO_SINGLE_KEYS = ['activeAudioAngleID', 'mcActiveAudioAngleID'
 const EXPLICIT_AUDIO_LIST_KEYS = ['audioAngleIDs', 'activeAudioAngleIDs', 'audioAngles', 'activeAudioComponentSources'];
 const GENERIC_ANGLE_KEYS = ['angleID', 'angleId'];
 const AUDIO_COMPONENT_ANGLE_KEYS = ['angleID', 'angleId', 'audioAngleID', 'sourceAngleID', 'activeAudioAngleID', 'mcActiveAudioAngleID'];
+const BUILTIN_MOTION_CATEGORIES = new Set([
+  '3D', '3D Cinematic', 'All', 'Backgrounds', 'Basics', 'Blur', 'Build In:Out', 'Bumper:Opener',
+  'Color', 'Comic', 'Credits', 'Dissolves', 'Distortion', 'Elements', 'Keying', 'Light', 'Lights',
+  'Looks', 'Lower Thirds', 'Masks', 'Movements', 'Objects', 'Social', 'Solids', 'Stylize',
+  'Textures', 'Video', 'Wipes',
+]);
+const BUILTIN_MOTION_TEMPLATES = new Set([
+  '50s TV', 'Bad TV', 'Band', 'Barndoor', 'Basic Lower Third', 'Basic Title', 'Black & White',
+  'Bloom', 'Broadcast Safe', 'Camcorder', 'Center', 'Checkerboard', 'Chevron', 'Circle', 'Clock',
+  'Clouds', 'Color Solid', 'Comic', 'Counting', 'Cross Blur', 'Cross Dissolve', 'Cross Zoom',
+  'Custom', 'Dip to Color', 'Directional', 'Draw Mask', 'Drift', 'Fade', 'Fade to Color',
+  'Film Grain', 'Flash', 'Flow', 'Focus', 'Gaussian', 'Glitch', 'Glow', 'Gradient',
+  'Graduated Mask', 'Handheld', 'Keyer', 'Letterbox', 'Light Noise', 'Lower Third',
+  'Lower Third Bars', 'Luma Keyer', 'Mask', 'Mosaic', 'Noise', 'Page Curl', 'Pan', 'Placeholder',
+  'Prism', 'Pull Focus', 'Push', 'Reveal', 'Ripple', 'Scrolling', 'Security', 'Sepia',
+  'Shape Mask', 'Shapes', 'Sharpen', 'Simple', 'Slide', 'Sliding', 'Soft Focus', 'Spin',
+  'Standard', 'Star', 'Stars', 'Swap', 'Swirl', 'Ticker', 'Timecode', 'Twist', 'Underwater',
+  'Vignette', 'Whirlpool', 'Wipe', 'Zoom',
+]);
 // An effect or template that comes with Final Cut Pro (or a plug-in), by its id; any other is a
-export const builtInEffect = (id) => typeof id === 'string' && (['.../', 'FxPlug:', 'AudioUnit:', 'FF', 'HE'].some((x) => id.startsWith(x)) || id.endsWith('.effectBundle'));
+// template or custom effect of the owner's own, whose name is class P.
+export function builtInEffect(id) {
+  if (typeof id !== 'string' || !id) return false;
+  if (['FxPlug:', 'AudioUnit:', 'FF', 'HE'].some((x) => id.startsWith(x)) || id.endsWith('.effectBundle')) return true;
+  if (!id.startsWith('.../')) return false;
+  const parts = id.slice(4).split('/').filter(Boolean);
+  if (!parts.length) return false;
+  const leaf = parts[parts.length - 1].replace(/\.(moef|motn|moti|motr|mot)$/i, '');
+  if (!BUILTIN_MOTION_TEMPLATES.has(leaf)) return false;
+  if (parts.length >= 4) {
+    const cat = parts[1].replace(/\.localized$/i, '');
+    if (!BUILTIN_MOTION_CATEGORIES.has(cat)) return false;
+  }
+  return true;
+}
 
 export function realish(p) {
   // resolve as much of the path as exists, like Path.resolve()
@@ -501,6 +534,7 @@ export class Library {
     this.folder = path.resolve(folder);
     this.keep = !!opts.keepNames;
     this.names = opts.names || new Names(this.keep);
+    this._privateNames = new Names(false);
     this.brief = !!opts.brief;
     this.compat = !!opts.compat;
     this.textKey = opts.textDigestKey || null;
@@ -804,21 +838,34 @@ export class Library {
   effectEntry(st, pk) {
     const m = st.meta(pk);
     const eid = or(get(m, 'effectID'), st.type(pk));
-    let short = typeof eid === 'string' ? eid.split('/').pop() : pyStr(eid);
-    short = short.replace(/\.(moef|motn|moti|motr|mot)$/, '');
+    const isBuiltIn = builtInEffect(eid);
+    let rawShort = typeof eid === 'string' ? eid.split('/').pop() : pyStr(eid);
+    rawShort = rawShort.replace(/\.(moef|motn|moti|motr|mot)$/i, '');
+    const isTemplateFile = typeof eid === 'string' && /\.(moef|motn|moti|motr|mot)$/i.test(eid);
+    const kindTag = isTemplateFile || st.type(pk) === 'FFMotionEffect' ? 'template' : 'effect';
+    const placeholder = this._privateNames.name(kindTag, eid, rawShort);
+    const short = isBuiltIn ? rawShort : (this.keep ? rawShort : placeholder);
+    const rawName = get(m, 'displayName');
+    const name = isBuiltIn ? rawName : (this.keep ? rawName : null);
     let params = ozmlParams(get(m, 'channelData'), { interp: !this.compat });
     for (const inner of st.rel(pk, 'innerCorrection')) params = params.concat(ozmlParams(get(st.meta(inner), 'channelData'), { interp: !this.compat }));
     const parts = [];
-    for (const part of st.rel(pk, 'effectBundleParts')) for (const e of st.rel(part, 'effects')) parts.push(get(st.meta(e), 'effectID'));
-    const ent = { class: st.type(pk), id: short, name: get(m, 'displayName'), type: get(m, 'effectType'), params };
-    if (typeof eid === 'string' && (this.keep || builtInEffect(eid))) ent.uid = eid;
+    for (const part of st.rel(pk, 'effectBundleParts')) {
+      for (const e of st.rel(part, 'effects')) {
+        const pid = get(st.meta(e), 'effectID');
+        parts.push(this.keep || builtInEffect(pid) ? pid : 'user-template');
+      }
+    }
+    const ent = { class: st.type(pk), id: short, name, type: get(m, 'effectType'), params };
+    if (typeof eid === 'string' && (this.keep || isBuiltIn)) ent.uid = eid;
     else ent.uid = 'user-template';
-    Object.defineProperty(ent, '_own', { value: !builtInEffect(eid), enumerable: false });
+    Object.defineProperty(ent, '_own', { value: !isBuiltIn, enumerable: false });
+    Object.defineProperty(ent, '_ref', { value: placeholder, enumerable: false });
     if (parts.length) ent.parts = parts;
     if (st.type(pk) === 'FFMotionEffect') {
       const vals = st.rel(pk, 'effectValues');
       ent.valueCount = vals.length;
-      if (!this.compat) ent._values = this.motionValues(st, vals, ent.uid === 'user-template');
+      if (!this.compat) ent._values = this.motionValues(st, vals, !isBuiltIn);
       if (this.textKey) ent._digest = textDigest(this.textKey, st, vals);
     }
     Object.defineProperty(ent, '_oid', { value: st.ident(pk), enumerable: false });
@@ -933,6 +980,7 @@ export class Library {
         if (!this.compat) {
           o.key = e._oid;
           if (e._values && e._values.length && !this.brief) o.values = e._values;
+          if (e._own) { o.own = true; o.ref = e._ref; }
         }
         if (e._digest) Object.defineProperty(o, '_digest', { value: e._digest, enumerable: false });
         if (e._own) Object.defineProperty(o, '_own', { value: true, enumerable: false });
@@ -967,7 +1015,10 @@ export class Library {
       if (ce) {
         const ent = this.effectEntry(st, ce);
         item.template = ent.id;
-        if (ent._own) Object.defineProperty(item, '_ownTemplate', { value: true, enumerable: false });
+        if (ent._own) {
+          Object.defineProperty(item, '_ownTemplate', { value: true, enumerable: false });
+          if (!this.compat) { item.ownTemplate = true; item.templateRef = ent._ref; }
+        }
         item.templateType = ent.type;
         // title text lives in these values; only the count is reported, never the text
         item.textValues = ent.valueCount ?? 0;
@@ -1349,7 +1400,9 @@ export class Library {
         for (const s of [...st.rel(c, 'videoEffects'), ...st.rel(c, 'audioEffects')]) {
           for (const e of [...st.rel(s, 'customEffect'), ...st.rel(s, 'effects')]) {
             const ent = this.effectEntry(st, e);
-            fx.push(Object.defineProperty({ id: ent.id, name: ent.name, type: ent.type }, '_own', { value: ent._own, enumerable: false }));
+            const fxEnt = { id: ent.id, name: ent.name, type: ent.type };
+            if (!this.compat && ent._own) { fxEnt.own = true; fxEnt.ref = ent._ref; }
+            fx.push(Object.defineProperty(fxEnt, '_own', { value: ent._own, enumerable: false }));
             this.noteEffect(ent, false);
           }
         }
