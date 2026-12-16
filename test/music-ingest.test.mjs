@@ -519,9 +519,14 @@ test('an export by a record\'s id answers as a read of it does: held for a mark 
     const exported = await tool(d, lane, 'export_fcpxml', { project: P, name: `one record ${id}`, ranges: [id] });
     tries.push([read.status, exported.status, exported.json?.duration_s ?? null]);
   }
+  // Transcript lines, class P and not shared: a speech run that says nothing of what it had silent
+  // is held everywhere (even outside the held range); a run that muted the hold reads as withheld outside it.
   const speech = d.store.startRun(extractorActor('speech', 'SpeechTranscriber', 'test'), P, { asset: ids.song, params: { pieces: 3 } });
   const lines = d.store.observe(speech, [[40.1, 40.3], [2, 3]].map(([a, b]) => ({ name: 'speech.text', class: 'P', value: { text: 'words' }, about: { asset: ids.song, in: String(a), out: String(b) } })));
-  for (const id of lines) {
+  const heldNow = d.store.heldOf(ids.song);
+  const mutedSpeech = d.store.startRun(extractorActor('speech', 'SpeechTranscriber', 'test'), P, { asset: ids.song, params: { pieces: 2, muted: heldNow, held: heldNow } });
+  const [safeLine] = d.store.observe(mutedSpeech, [{ name: 'speech.text', class: 'P', value: { text: 'words' }, about: { asset: ids.song, in: '2', out: '3' } }]);
+  for (const id of [...lines, safeLine]) {
     const read = await tool(d, lane, 'read', { uri: `cut0://observation/${id}` });
     const exported = await tool(d, lane, 'export_fcpxml', { project: P, name: `one line ${id}`, ranges: [id] });
     tries.push([read.status, exported.status, read.json?.observation?.withheld ? 'withheld' : null]);
@@ -530,8 +535,8 @@ test('an export by a record\'s id answers as a read of it does: held for a mark 
   await idle();
   await idle(P2);
   assert.equal(posted, 201);
-  assert.deepEqual(tries, [[403, 403, null], [403, 403, null], [403, 403, null], [200, 201, 2], [404, 404, null], [404, 404, null], [403, 403, null], [403, 403, null], [200, 201, 'withheld']],
-    'a claim about the held range is held, of this lane or another; a class P claim is not there while speech is not shared, held or not; an unshared transcript line inside the hold is held; the others are exported');
+  assert.deepEqual(tries, [[403, 403, null], [403, 403, null], [403, 403, null], [200, 201, 2], [404, 404, null], [404, 404, null], [403, 403, null], [403, 403, null], [403, 403, null], [200, 201, 'withheld']],
+    'a claim about the held range is held, of this lane or another; a class P claim is not there while speech is not shared, held or not; an un-remade speech run is held even outside the hold; a remade unshared line outside the hold is withheld and exported');
   // A run read by its id: one that heard what is held now, or any run of a file held whole, is held.
   const run = (id) => tool(d, lane, 'read', { uri: `cut0://run/${id}` });
   const [beats] = obs(ids.song, 'music.beats');

@@ -11,9 +11,9 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, inputOf, holdTag, checkInput, padOf } from './media.mjs';
-import { underHold, overlaps, spansOutside, heardRange, heardHeld } from './holds.mjs';
+import { underHold, overlaps, spansOutside, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
-import { MUSIC_RATE, MUSIC_MAX_S } from './extract.mjs';
+import { MUSIC_RATE, MUSIC_MAX_S, muteSpan } from './extract.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
 import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundInfoOf, decodableCodec, isNoDecoderError, NO_DECODER_RE, withReadCheck } from './media.mjs';
@@ -375,14 +375,15 @@ export function createIngest({
 
   // The 16 kHz WAV is made for sound and speech; once speech is done with it, it is deleted.
   async function speech(job) {
+    const wavKeys = [`${job.ref}-16k`];
     try {
-      return await transcribe(job);
+      return await transcribe(job, wavKeys);
     } finally {
-      await extractor.dropWav(`${job.ref}-16k`);
+      for (const k of new Set(wavKeys)) await extractor.dropWav(k);
     }
   }
 
-  async function transcribe(job) {
+  async function transcribe(job, wavKeys = []) {
     const asset = store.getAsset(job.ref);
     const [gate] = store.listObservations({ project: job.project, asset: asset.id, name: 'sound.speech', full: true });
     const spans = gate?.value?.spans ?? [];
@@ -395,17 +396,30 @@ export function createIngest({
     const file = sourceFile(job.project, asset.id);
     const { index: stream, undecodable } = await soundFor(asset, file);
     if (stream === null) return undecodable ? markNoDecoder(asset) : NO_SOUND;
+    const held = Array.isArray(hold) ? hold : [];
+    const pad = padOf({ ...asset, path: file }, file);
+    const span = held.length ? muteSpan(held, { pad, rate: 16000, sourceRate: asset.sound?.rate }) : { mute: [], muted: [] };
+    // Padded spans with the padded held ranges cut out: held speech is never heard or transcribed.
+    const padded = spansOutside(spans.map(([s, e]) => [Math.max(0, s - SPEECH_PAD), Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD)]), span.muted);
+    const baseParams = {
+      gate: SPEECH_GATE, pad_s: SPEECH_PAD, muted: span.muted, held,
+      source_codec: asset.audio ?? asset.sound?.codec ?? null, source_lossy: pad > 0,
+    };
+    if (!padded.length) {
+      const env = await actor('speech', 'SpeechTranscriber');
+      store.startRun(env, job.project, { asset: asset.id, params: { locale: null, pieces: 0, ...baseParams } });
+      return { status: 'skipped', note: 'all heard speech is inside held ranges: not transcribed' };
+    }
+    const wavKey = held.length ? `${asset.id}-speech-${holdTag(held)}-16k` : `${asset.id}-16k`;
+    wavKeys.push(wavKey);
     let wav;
     try {
-      wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
+      wav = await extractor.wav(file, wavKey, { stream, rate: 16000, mute: span.mute });
     } catch (e) {
       if (isNoDecoderError(e)) return markNoDecoder(asset);
       throw e;
     }
     const pieces = [];
-    // Padded spans with the held ranges cut out: held speech is never transcribed.
-    const padded = spansOutside(spans.map(([s, e]) => [Math.max(0, s - SPEECH_PAD), Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD)]), hold);
-    if (!padded.length) return { status: 'skipped', note: 'all heard speech is inside held ranges: not transcribed' };
     for (const [i, [start, end]] of padded.entries()) {
       const piece = path.join(dirs.work, `${asset.id}-speech-${i}.wav`);
       await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(wav), '-ss', String(start), '-t', String(end - start), '-c:a', 'pcm_s16le', piece]);
@@ -421,7 +435,7 @@ export function createIngest({
       for (const p of pieces) await fsp.rm(p.file, { force: true });
     }
     const env = await actor('speech', 'SpeechTranscriber');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, gate: SPEECH_GATE, pad_s: SPEECH_PAD, pieces: pieces.length } });
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, pieces: pieces.length, ...baseParams } });
     const items = [];
     for (const f of out.files) {
       for (const seg of f.segments ?? []) {
@@ -430,8 +444,8 @@ export function createIngest({
           const r = toRange(asset, seg.t, Math.max(seg.t_end, seg.t + 0.05));
           about = { asset: asset.id, in: r.in.toString(), out: r.out.toString() };
         } catch { continue; }
-        // Transcript lines are class P: shared only if the owner says so. None is made inside a held range.
-        if (Array.isArray(hold) && overlaps(seg.t, seg.t_end, hold)) continue;
+        // Transcript lines are class P: shared only if the owner says so. None is made inside a muted or held range.
+        if ((span.muted.length && overlaps(seg.t, seg.t_end, span.muted)) || (Array.isArray(hold) && overlaps(seg.t, seg.t_end, hold))) continue;
         items.push({ name: 'speech.text', about, value: { text: seg.text, words: seg.words, locale: out.locale }, text: seg.text, class: 'P', derived: [gate.id] });
       }
     }
@@ -533,7 +547,9 @@ export function createIngest({
     if (hold === true) return HELD;
     const get = (name) => store.listObservations({ project: job.project, asset: asset.id, name, full: true })[0] ?? null;
     const used = { sound: get('sound.windows'), loud: get('loudness.momentary'), motion: get('motion.ydif') };
-    const speechLines = store.listObservations({ project: job.project, asset: asset.id, name: 'speech.text' });
+    const muted = mutedBy(store);
+    const speechLines = store.listObservations({ project: job.project, asset: asset.id, name: 'speech.text' })
+      .map((o) => underHold(o, hold, muted)).filter(Boolean);
     const pieces = moments(asset, {
       windows: used.sound?.value.windows ?? [], momentary: used.loud?.value ?? null, motion: used.motion?.value ?? null,
       speech: speechLines.map((o) => [o.about.in_s, o.about.out_s]),
@@ -566,12 +582,9 @@ export function createIngest({
   }
 
   // A post's media item: its proxy and poster, made with the hold on its file as it is now.
-  const postMediaRef = (postId, n) => `${postId}:${n}`;
   async function postMedia(job) {
-    const [postId, refN] = String(job.ref ?? '').split(':');
-    const post = store.getPost(postId);
-    const n = Number.isInteger(job.data?.n) ? job.data.n : Number(refN);
-    const m = post?.media.find((x) => x.n === n);
+    const post = store.getPost(job.ref);
+    const m = post?.media.find((x) => x.n === job.data.n);
     if (!m) return { status: 'skipped', note: 'the post or its media is gone' };
     const hold = store.holdOf(m.asset, m.source ?? m.path);
     if (hold === true) {
@@ -687,6 +700,12 @@ export function createIngest({
     return rows.length;
   }
 
+  const HEARD_KINDS = new Set(['music', 'speech']);
+  const queueSpeechWithSegment = (project, ref) => {
+    const job = store.enqueueJob({ project, ref, kind: 'speech' });
+    if (store.jobFor('segment', ref, project)) store.enqueueJob({ project, ref, kind: 'segment', after: [job.id] });
+    return job;
+  };
   function remeasureHeard() {
     let n = 0;
     for (const r of store.db.prepare("SELECT DISTINCT project, ref FROM jobs WHERE kind = 'music'").all()) {
@@ -694,8 +713,20 @@ export function createIngest({
       const [beats] = store.listObservations({ project: r.project, asset: r.ref, name: 'music.beats' });
       if (hold === true || !beats) continue;
       const { muted = [], held = muted } = store.getRun(beats.run)?.params ?? {};
-      if (!heardHeld(hold, muted) && !heardHeld(held, hold)) continue;
+      if (!heardHeld(hold, muted) && !heardHeld(hold, held) && !heardHeld(held, hold)) continue;
       store.enqueueJob({ project: r.project, ref: r.ref, kind: 'music' });
+      n++;
+    }
+    const seenSpeech = new Set();
+    for (const r of store.db.prepare("SELECT project, asset, params FROM runs WHERE extractor = 'cut0.speech' AND asset IS NOT NULL ORDER BY event DESC").all()) {
+      const key = `${r.project}\u0000${r.asset}`;
+      if (seenSpeech.has(key)) continue;
+      seenSpeech.add(key);
+      const hold = store.heldOf(r.asset);
+      if (hold === true) continue;
+      const { muted = [], held = muted } = JSON.parse(r.params || '{}');
+      if (!heardHeld(hold, muted) && !heardHeld(hold, held) && !heardHeld(held, hold)) continue;
+      queueSpeechWithSegment(r.project, r.asset);
       n++;
     }
     return n;
@@ -749,7 +780,10 @@ export function createIngest({
         store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000), qos } });
       }
       running.delete(job.id);
-      if (job.kind === 'music' && changedWhileMeasured.delete(`${job.project}\u0000${job.ref}`)) store.enqueueJob({ project: job.project, ref: job.ref, kind: 'music' });
+      if (HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
+        if (job.kind === 'speech') queueSpeechWithSegment(job.project, job.ref);
+        else store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind });
+      }
       // A finished job can free jobs on the other loops.
       wakeAll();
       settle();
@@ -798,9 +832,7 @@ export function createIngest({
     },
     queuePostMedia(post) {
       for (const m of post.media) {
-        if (m.status === 'pending' || m.poster_status === 'pending') {
-          store.enqueueJob({ project: post.project, ref: postMediaRef(post.id, m.n), kind: 'post-media', data: { n: m.n } });
-        }
+        if (m.status === 'pending' || m.poster_status === 'pending') store.enqueueJob({ project: post.project, ref: post.id, kind: 'post-media', data: { n: m.n } });
       }
       wakeAll();
     },
@@ -851,9 +883,8 @@ export function createIngest({
     },
     remake(kind, project, ref, data = {}) {
       if (kind === 'meta' && !canMeta(project, store.getAsset(ref))) return;
-      const jobRef = kind === 'post-media' && Number.isInteger(data?.n) && !String(ref ?? '').includes(':') ? postMediaRef(ref, data.n) : ref;
-      const job = store.enqueueJob({ project, ref: jobRef, kind, data });
-      if (kind === 'music' && job.status === 'running') changedWhileMeasured.add(`${project}\u0000${ref}`);
+      const job = kind === 'speech' ? queueSpeechWithSegment(project, ref) : store.enqueueJob({ project, ref, kind, data });
+      if (HEARD_KINDS.has(kind) && job.status === 'running') changedWhileMeasured.add(`${kind}\u0000${project}\u0000${ref}`);
       wakeAll();
     },
     // Measure an asset again, after the owner released or changed a hold on it.
@@ -861,7 +892,9 @@ export function createIngest({
       const asset = store.getAsset(id);
       if (!asset) return;
       queueAsset(project, asset, null);
-      if (store.jobFor('music', id, project)?.status === 'running') changedWhileMeasured.add(`${project}\u0000${id}`);
+      for (const kind of HEARD_KINDS) {
+        if (store.jobFor(kind, id, project)?.status === 'running') changedWhileMeasured.add(`${kind}\u0000${project}\u0000${id}`);
+      }
       wakeAll();
     },
     servedRoots,

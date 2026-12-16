@@ -330,7 +330,11 @@ export async function startDaemon(opts = {}) {
         ingest.remake('proxy', p.project, asset);
         // Frame prints are made again without what is held, or removed.
         if (['video', 'image'].includes(store.getAsset(asset)?.type)) ingest.remake('prints', p.project, asset);
+        // A song or transcript is measured again with the held ranges silent; till then none of the older run is given out.
         if (store.jobFor('music', asset, p.project)) ingest.remake('music', p.project, asset);
+        if (store.jobFor('speech', asset, p.project) || store.db.prepare("SELECT 1 FROM runs WHERE project = ? AND asset = ? AND extractor = 'cut0.speech' LIMIT 1").get(p.project, asset)) {
+          ingest.remake('speech', p.project, asset);
+        }
       }
     }
     for (const r of store.db.prepare('SELECT post, n FROM media WHERE json_extract(data, \'$.asset\') = ?').all(asset)) {

@@ -30,8 +30,8 @@ before(async () => {
     ids[key] = (await contentId(media[file])).id;
     d.store.recordAsset(probe, 'find', { id: ids[key], path: media[file], type, probe: { type, duration, width: 320, height: 180, ...(type === 'video' ? { fps: 30, rate: '30' } : {}) } });
   }
-  const observe = (asset, tool, items) => d.store.observe(d.store.startRun(extractorActor(tool, tool, 'test'), 'find', { asset }), items);
-  observe(ids.dog, 'speech', [{ name: 'speech.text', about: { asset: ids.dog, in: '0', out: '2' }, value: { text: 'the dog is barking at the gate' }, text: 'the dog is barking at the gate', class: 'P' }]);
+  const observe = (asset, tool, items, params = {}) => d.store.observe(d.store.startRun(extractorActor(tool, tool, 'test'), 'find', { asset, params }), items);
+  observe(ids.dog, 'speech', [{ name: 'speech.text', about: { asset: ids.dog, in: '0', out: '2' }, value: { text: 'the dog is barking at the gate' }, text: 'the dog is barking at the gate', class: 'P' }], { muted: [[3, 4]], held: [[3, 4]] });
   observe(ids.dog, 'sound', [{ name: 'sound.windows', value: { windows: [
     { t: 0, d: 1, top: [['dog_bark', 0.8]] }, { t: 0.5, d: 1, top: [['dog_bark', 0.7]] }, { t: 1, d: 1, top: [['wind', 0.4]] },
     { t: 1.5, d: 1, top: [['cat_meow', 0.4]] }, { t: 2, d: 1, top: [] }, { t: 2.5, d: 1, top: [] }, { t: 3, d: 1, top: [['dog_bark', 0.6]] },
@@ -130,11 +130,17 @@ test('kind, limit, offset and per page the answer', async () => {
 });
 
 test('a newer run of an extractor replaces what the older one found', async () => {
-  const run = d.store.startRun(extractorActor('speech', 'speech', 'test'), 'find', { asset: ids.dog });
+  const run = d.store.startRun(extractorActor('speech', 'speech', 'test'), 'find', { asset: ids.dog, params: { muted: [[3, 4]], held: [[3, 4]] } });
   d.store.observe(run, [{ name: 'speech.text', about: { asset: ids.dog, in: '0', out: '2' }, value: { text: 'the cat sat by the gate' }, text: 'the cat sat by the gate', class: 'P' }]);
   const r = await search('q=dog');
   assert.equal(groupOf(r, ids.dog).kinds.speech, undefined);
   assert.equal(groupOf(await search('q=cat'), ids.dog).kinds.speech, 1);
+  // A speech run that did not mute a currently held range is withheld even outside that range.
+  const stale = d.store.startRun(extractorActor('speech', 'speech', 'test'), 'find', { asset: ids.dog, params: { muted: [], held: [] } });
+  d.store.observe(stale, [{ name: 'speech.text', about: { asset: ids.dog, in: '0', out: '2' }, value: { text: 'the zebra sat by the gate' }, text: 'the zebra sat by the gate', class: 'P' }]);
+  const withheld = await search('q=zebra&kind=speech');
+  assert.equal(withheld.json.moments, 0);
+  assert.equal(withheld.json.held, 1);
 });
 
 test('the index is a view of the log: rebuilt, it is the same', () => {

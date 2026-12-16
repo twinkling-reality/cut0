@@ -23,9 +23,11 @@ const LOUDNESS_WINDOW = 0.4;
 // held or had silent what is no longer held.
 const HEARD_AROUND = { 'music.mark': 4.5, 'music.section': 6 };
 export const heardRange = (name, a, b) => [a - (HEARD_AROUND[name] ?? 0), b + (HEARD_AROUND[name] ?? 0)];
+// Whether a music or speech run heard part of a hold: a held range not inside the ranges it had
+// silent. The other way round, whether it had silent a range no longer held.
 export function heardHeld(hold, muted) {
   if (!Array.isArray(hold)) return false;
-  const silent = mergeHolds(null, muted ?? []) ?? [];
+  const silent = mergeHolds(null, muted ?? [], { cap: false }) ?? [];
   return hold.some(([s, e]) => !silent.some(([a, b]) => a <= s && b >= e));
 }
 // The ranges each music run had silent, read once per run.
@@ -62,7 +64,7 @@ export const isSeries = (name) => Object.hasOwn(SERIES, name);
 export function underHold(o, hold, mutedOf = null) {
   if (!hold) return o;
   if (hold === true) return null;
-  if (mutedOf && o.name.startsWith('music.') && heardHeld(hold, mutedOf(o.run))) return null;
+  if (mutedOf && (o.name.startsWith('music.') || o.name.startsWith('speech.')) && heardHeld(hold, mutedOf(o.run))) return null;
   if (o.about && o.about.in_s !== null && o.about.in_s !== undefined) return overlaps(...heardRange(o.name, o.about.in_s, o.about.out_s), hold) ? null : o;
   if (!isSeries(o.name)) return null;
   return o.value === undefined ? o : { ...o, value: SERIES[o.name](o.value, hold) };

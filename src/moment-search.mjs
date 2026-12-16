@@ -193,9 +193,9 @@ export function createMomentSearch({ store, card = (a) => a }) {
       if (asset.type === 'image') at = null;
       else if (at && Number.isFinite(asset.duration)) at = { in_s: Math.min(at.in_s, asset.duration), out_s: Math.min(at.out_s, asset.duration) };
       const hold = holdOf(id);
-      const song = r.kind === 'music' ? obsRow.get(r.ref) : null;
-      if (hold === true || (song && heardHeld(hold, muted(song.run)))
-        || (Array.isArray(hold) && at && overlaps(...heardRange(song?.name ?? null, at.in_s, Math.max(at.out_s, at.in_s + 0.001)), hold))) { held++; continue; }
+      const gated = r.kind === 'music' || r.kind === 'speech' ? obsRow.get(r.ref) : null;
+      if (hold === true || (gated && heardHeld(hold, muted(gated.run)))
+        || (Array.isArray(hold) && at && overlaps(...heardRange(gated?.name ?? null, at.in_s, Math.max(at.out_s, at.in_s + 0.001)), hold))) { held++; continue; }
       const { text, marks } = marksOf(r.marked);
       const matched = new Set(marks.map(([s, e]) => text.slice(s, e).toLowerCase())).size;
       const m = { kind: r.kind, ref: r.ref, at, text, marks, matched, score: Math.round(-r.score * 1000) / 1000, ...(status ? { status } : {}), ...(r.kind === 'note' ? { post: r.post } : {}) };

@@ -1426,7 +1426,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     // ---------- jobs (worker bookkeeping, not events) ----------
 
     enqueueJob({ project = null, ref = null, kind, after = [], data = {} }) {
-      const live = db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
+      const live = kind === 'post-media' && Number.isInteger(data?.n)
+        ? db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND json_extract(data, '$.n') = ? AND status IN ('queued', 'running')").get(kind, ref, project, data.n)
+        : db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
       if (live) return jobOut(q.job.get(live.id));
       return tx(() => {
         const deps = [...new Set(after.filter((x) => Number.isInteger(x)))];
