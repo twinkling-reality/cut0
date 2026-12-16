@@ -50,7 +50,8 @@ picture keeps playing what it loaded, and a fresh URL is asked for before it exp
 Every scene the owner can see shows its first frame at once, without a preview being made: the
 scene in focus, the versions shown in a scene opened in place, and the tiles in the strip's view
 once it has come to rest (`POST /api/board/stills` with the requests the read gives, the scene in
-focus first and alone, at most 24 in one call, one call at a time). A tile that left the view
+focus first, at most 24 in one call, one call at a time). The call answers within a moment; each
+still not made by then is asked for again soon and shown as it comes. A tile that left the view
 before the strip came to rest is never asked for. The picture shows the still until its preview
 plays, and the video has it as its poster, so nothing flashes or changes size; the empty picture
 shows only while a still is being made or when there is none.

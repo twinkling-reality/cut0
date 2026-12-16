@@ -145,18 +145,19 @@ async function askStills() {
     if (Number.isFinite(next)) { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, Math.max(REST_MS, next - now)); }
     return;
   }
-  const ask = due(n?.preview) ? [want[0]] : want.slice(0, STILLS_ASKED);
+  const focus = due(n?.preview);
+  const ask = want.slice(0, STILLS_ASKED);
   stillsBusy = true;
   for (const p of ask) stillLater.set(p.id, now + 2000);
   try {
-    const r = await api.post('/api/board/stills', { stills: ask.map((p) => p.ask) });
+    const r = await api.post('/api/board/stills', { stills: ask.map((p) => p.ask), ...(focus ? { focus: true } : {}) });
     (r?.stills ?? []).forEach((x, i) => {
       const id = ask[i].id;
       const status = typeof x?.status === 'string' ? x.status : 'failed';
       const exp = Number(new URL(x?.url ?? '/', location.href).searchParams.get('exp')) || null;
       if (status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) st.stills.set(id, { status, url: x.url, exp });
       else if (status !== 'ready' && st.stills.get(id)?.status !== 'ready') st.stills.set(id, { status, url: null, exp: null });
-      stillLater.set(id, Date.now() + (status === 'ready' ? 0 : status === 'waiting' ? 1000 : status === 'none' ? 60000 : 15000));
+      stillLater.set(id, Date.now() + (status === 'ready' ? 0 : status === 'pending' ? 250 : status === 'waiting' ? 1000 : status === 'none' ? 60000 : 15000));
     });
   } catch (e) {
     if (e instanceof Refused && e.gone) { st.gone = true; stillsBusy = false; draw(); return; }

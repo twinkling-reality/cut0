@@ -57,6 +57,9 @@ export const STILLS_WAITING = 48;
 export const STILLS_ASKED = 24;
 const STILLS_KEPT = 4000;
 export const STILL_WAITING_LINE = 'Other first frames are being made: ask again in a second.';
+export const NONE_WHY = { nothing: 'no picture', 'no file': 'not in cut0', held: 'held', 'not expanded': 'cannot be shown', 'past the end': 'cannot be shown' };
+// A call for stills answers within STILLS_ANSWER_MS: those not made by then are pending.
+export const STILLS_ANSWER_MS = 300;
 // The most ranges one side plays in order.
 const MAX_RANGES = 200;
 const MIB = 1024 * 1024;
@@ -692,15 +695,33 @@ export function createPreviews({
 
   // ---------- stills: the first picture a preview shows ----------
 
+  // The still of a preview request: its first picture, found by walking its first side from its
+  // first frame a few seconds at a time, so nothing later in the range (media cut0 cannot plan,
+  // serve or show) can take it away. Black, a gap, sound alone, a held moment or a picture whose
+  const STILL_STEP_S = 2;
   function stillPlanOf(rec) {
-    const plan = planOf(rec);
-    for (const part of plan.job.parts) {
-      const p = part.gap ? null : part.pictures.find((x) => !x.black);
-      if (!p) continue;
-      const box = frameBox([plan.box.w, plan.box.h], STILL_EDGE);
-      return { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], file: p.file, src: p.src, still: p.still, box })).slice(0, 32), file: p.file, src: p.src, still: p.still, box };
+    const side = rec.spec.sides[0];
+    let version = null;
+    try { version = versionOf(rec.spec.project, side); } catch { /* none: cut0 cannot lay it out */ }
+    if (!version) return { why: 'cannot be shown' };
+    const rate = previewRate(version.rate ?? null);
+    const full = frameBox(version.size);
+    const box = frameBox([full.w, full.h], STILL_EDGE);
+    const end = seconds(side.out);
+    let why = null;
+    for (let a = seconds(side.in); a.cmp(end) < 0;) {
+      const b = a.add(seconds(STILL_STEP_S)).cmp(end) < 0 ? a.add(seconds(STILL_STEP_S)) : end;
+      let pics = [];
+      try { pics = quantize(cutWindow(version, a, b, { holdOf }), rate).pictures; } catch { why ??= 'cannot be shown'; }
+      for (const p of pics) {
+        if (p.black) { if (p.black !== 'nothing') why ??= NONE_WHY[p.black] ?? 'cannot be shown'; continue; }
+        if (holdOf(p.file) === true) { why ??= 'held'; continue; }
+        if (!playable(p.file)) { why ??= 'not in cut0'; continue; }
+        return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], file: p.file, src: p.src, still: p.still, box })).slice(0, 32), file: p.file, src: p.src, still: p.still, box } };
+      }
+      a = b;
     }
-    return null;
+    return { why: why ?? 'no picture' };
   }
   const stillJobs = new Map();
   const stillFailures = new Map();
@@ -708,14 +729,18 @@ export function createPreviews({
   let stillsRunning = 0;
   let stillsMade = 0;
   const stillState = { made: 0 };
-  function stillTurn() {
+  function stillTurn(key, first) {
     if (stillsRunning < STILLS_AT_ONCE) { stillsRunning++; return Promise.resolve(); }
-    if (stillTurns.length >= STILLS_WAITING) return null;
-    return new Promise((r) => stillTurns.push(r));
+    if (!first && stillTurns.length >= STILLS_WAITING) return null;
+    return new Promise((go) => (first ? stillTurns.unshift({ key, go }) : stillTurns.push({ key, go })));
+  }
+  function stillFirst(key) {
+    const i = stillTurns.findIndex((t) => t.key === key);
+    if (i > 0) stillTurns.unshift(...stillTurns.splice(i, 1));
   }
   function stillDone() {
     const next = stillTurns.shift();
-    if (next) next(); else stillsRunning--;
+    if (next) next.go(); else stillsRunning--;
   }
   async function makeStill(sp) {
     const out = stillOf(sp.key);
@@ -737,12 +762,13 @@ export function createPreviews({
       fs.rmSync(tmp, { force: true });
     }
   }
-  async function ensureStill(sp) {
+  async function ensureStill(sp, { first = false } = {}) {
     if (fs.existsSync(stillOf(sp.key))) return 'ready';
     const failed = stillFailures.get(sp.key);
     if (failed && Date.now() - failed < retryMs) return 'failed';
+    if (first) stillFirst(sp.key);
     if (!stillJobs.has(sp.key)) {
-      const turn = stillTurn();
+      const turn = stillTurn(sp.key, first);
       if (!turn) return 'waiting';
       stillJobs.set(sp.key, turn.then(() => makeStill(sp)).then(() => 'ready', (e) => {
         stillFailures.set(sp.key, Date.now());
@@ -762,7 +788,7 @@ export function createPreviews({
     const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
     return `${p}?exp=${exp}&sig=${sigOf(p, exp)}`;
   };
-  async function stillFor(a) {
+  async function stillFor(a, { by = Infinity, first = false } = {}) {
     let id = null;
     try {
       const spec = specOf(a);
@@ -772,12 +798,14 @@ export function createPreviews({
         rec = { id, spec, made: new Date().toISOString(), key: null };
         save(rec);
       }
-      const sp = stillPlanOf(rec);
-      if (!sp) return { id, status: 'none' };
-      const status = await ensureStill(sp);
+      const { sp, why } = stillPlanOf(rec);
+      if (!sp) return { id, status: 'none', why };
+      const made = ensureStill(sp, { first });
+      const left = by - Date.now();
+      const status = await (Number.isFinite(left) ? Promise.race([made, sleep(Math.max(0, left)).then(() => 'pending')]) : made);
       return { id, status, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
     } catch (e) {
-      if (e instanceof Refusal) return { id, status: 'none' };
+      if (e instanceof Refusal) return { id, status: 'none', why: 'cannot be shown' };
       log(`still: ${String(e.message).slice(0, 200)}`);
       return { id, status: 'failed' };
     }
@@ -791,7 +819,7 @@ export function createPreviews({
     const rec = load(m[1]);
     if (!rec) return sendJson(res, 404, { error: 'no such still' });
     let sp;
-    try { sp = stillPlanOf(rec); } catch (e) {
+    try { ({ sp } = stillPlanOf(rec)); } catch (e) {
       if (e instanceof Refusal) return sendJson(res, 410, { error: 'gone' });
       throw e;
     }
@@ -911,7 +939,9 @@ export function createPreviews({
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
       const list = body?.stills;
       if (!Array.isArray(list) || list.length > STILLS_ASKED) throw new Refusal({ field: 'stills', fix: `stills is a list of 0 to ${STILLS_ASKED} preview requests, as the story read gives them.` });
-      return sendJson(res, 200, { stills: await Promise.all(list.map((a) => stillFor(a))) });
+      const by = Date.now() + STILLS_ANSWER_MS;
+      const focus = body.focus === true;
+      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => stillFor(a, { by, first: focus && i === 0 }))) });
     }
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);
