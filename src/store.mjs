@@ -116,13 +116,11 @@ CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, event INTEGER NOT NULL, 
   media TEXT NOT NULL, full_hash TEXT);
 CREATE TABLE IF NOT EXISTS asset_paths (project TEXT NOT NULL, path TEXT NOT NULL, asset TEXT NOT NULL, reference INTEGER NOT NULL, event INTEGER NOT NULL,
   PRIMARY KEY (project, path));
-CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
 CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, extractor TEXT NOT NULL,
   tool TEXT, version TEXT, params TEXT NOT NULL, asset TEXT);
 CREATE TABLE IF NOT EXISTS observations (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, run TEXT NOT NULL,
   extractor TEXT NOT NULL, asset TEXT, t_in TEXT, t_out TEXT, in_s REAL, out_s REAL, name TEXT NOT NULL, class TEXT NOT NULL,
   value TEXT NOT NULL, derived_from TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
 CREATE TABLE IF NOT EXISTS claims (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   actor_type TEXT NOT NULL, tool TEXT, version TEXT, subject TEXT NOT NULL, asset TEXT, t_in TEXT, t_out TEXT, in_s REAL, out_s REAL,
   predicate TEXT NOT NULL, value TEXT NOT NULL, confidence REAL, basis TEXT, how TEXT, evidence TEXT NOT NULL, supersedes TEXT,
@@ -143,9 +141,9 @@ CREATE TABLE IF NOT EXISTS lanes (name TEXT PRIMARY KEY, first_time TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS checkpoints (event INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, data TEXT NOT NULL, downloaded TEXT);
--- The allows of a no for a run, and the exports of a lane, found without reading every event.
+-- The allows of a no for a run, and auth-bearing events, found without reading every event.
 CREATE INDEX IF NOT EXISTS events_allow ON events (id) WHERE kind = 'allow';
-CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
+CREATE INDEX IF NOT EXISTS events_auth ON events (id) WHERE kind IN ('token', 'revoke', 'setting', 'hold', 'passkey');
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
@@ -155,6 +153,13 @@ ${LEVEL_VIEWS}
 ${ROLE_VIEWS}
 ${SCENE_VIEWS}
 ${GRAPH_VIEWS}`;
+
+// Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
+const VIEW_INDEXES = `
+CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
+CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
+CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
+`;
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
 // or the CPU) and has a tier: board media and proxies before any analysis, analysis before the
@@ -213,7 +218,7 @@ const FINISHED = new Set(['done', 'failed', 'skipped']);
 const OWNER_LEVEL_OPS = { identity: 'identity', outlet: 'outlet', place: 'placement', lift: 'lift', override: 'override', arc: 'arc', series: 'series', reference: 'reference', fact: 'fact', setup: 'setup', payoff: 'payoff' };
 export const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
-const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const sha256 = (s) => crypto.hash('sha256', s, 'hex');
 const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
   'about_asset', 'about_in', 'about_out', 'derived_from', 'class', 'payload'];
 function eventHash(prev, row, key) {
@@ -224,6 +229,7 @@ function eventHash(prev, row, key) {
 const plain = (v) => JSON.parse(JSON.stringify(v ?? {}));
 const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold', 'passkey'];
 const ROW_SUM = (1n << 120n) - 1n;
+const MOMENT_OBS = new Set(['speech.text', 'segment.moment', 'music.section', 'music.mark', 'sound.windows', 'vision.frames']);
 
 function holdIndex() {
   const all = new Map();
@@ -280,10 +286,12 @@ export function autoKey(p) {
 // key: the HMAC key for the chain (new events are schema 2); without one, events are chained with
 // SHA-256 (schema 1). onHead(head) is called after each commit that moved the log head. now: the
 export function openStore(file, { key = null, onHead = null, now = () => Date.now(), activityBytes, activityTotal } = {}) {
+  const hmacKey = key ? crypto.createSecretKey(key) : null;
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = FULL');
   db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA cache_size = -64000');
   db.exec(SCHEMA);
   syncTriggers(db);
   // Views an older cut0 made with other columns are made again, and filled from the log below.
@@ -300,9 +308,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       db.exec(VIEWS);
       stale = true;
     }
+    db.exec(VIEW_INDEXES);
   } catch {
     for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
     db.exec(VIEWS);
+    db.exec(VIEW_INDEXES);
     stale = true;
   }
   db.exec(JOBS);
@@ -315,6 +325,8 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const q = {
     head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
     insertEvent: db.prepare(`INSERT INTO events (${COLS.join(', ')}, prev, hash) VALUES (${COLS.map(() => '?').join(', ')}, ?, ?)`),
+    verifyRows: db.prepare(`SELECT ${COLS.join(', ')}, prev, hash FROM events WHERE id > ? ORDER BY id`),
+    allEvents: db.prepare('SELECT id, time, kind, project, actor, actor_type, actor_tool, actor_version, run, ref, about_asset, about_in, about_out, derived_from, class, payload FROM events ORDER BY id'),
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
     asset: db.prepare('SELECT * FROM assets WHERE id = ?'),
     assetPath: db.prepare('SELECT * FROM asset_paths WHERE project = ? AND path = ?'),
@@ -336,9 +348,56 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
     job: db.prepare('SELECT * FROM jobs WHERE id = ?'),
     lastJob: db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs WHERE project = ?'),
+  };
+  q.verifyRows.setReturnArrays(true);
+  const prepApply = () => ({
+    touchLane: db.prepare('INSERT INTO lanes (name, first_time, last_time) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET last_time = excluded.last_time'),
+    touchProject: db.prepare('UPDATE projects SET last_worked = CASE WHEN last_worked IS NULL OR last_worked < ? THEN ? ELSE last_worked END WHERE id = ?'),
+    project: db.prepare('INSERT OR IGNORE INTO projects (id, event, time, actor, title) VALUES (?, ?, ?, ?, ?)'),
+    setting: db.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)'),
+    folder: db.prepare('INSERT OR IGNORE INTO folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)'),
+    asset: db.prepare("INSERT OR IGNORE INTO assets (id, event, time, type, data, media) VALUES (?, ?, ?, ?, ?, '{}')"),
+    assetPath: db.prepare(`INSERT INTO asset_paths (project, path, asset, reference, event) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (project, path) DO UPDATE SET asset = excluded.asset, reference = excluded.reference, event = excluded.event`),
+    assetMedia: db.prepare('UPDATE assets SET media = ? WHERE id = ?'),
+    assetHash: db.prepare('UPDATE assets SET full_hash = ? WHERE id = ?'),
+    run: db.prepare('INSERT INTO runs (id, event, time, project, extractor, tool, version, params, asset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    observation: db.prepare(`INSERT INTO observations (id, event, time, project, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value, derived_from)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    claim: db.prepare(`INSERT INTO claims (id, event, time, project, author, actor_type, tool, version, subject, asset, t_in, t_out, in_s, out_s,
+      predicate, value, confidence, basis, how, evidence, supersedes, class, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed')`),
+    claimSupersede: db.prepare('UPDATE claims SET superseded_by = ? WHERE id = ?'),
+    verdict: db.prepare('INSERT INTO verdicts (event, time, project, target, verdict, value, note) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    claimVerdict: db.prepare('UPDATE claims SET status = ?, verdict_event = ?, owner_value = ?, note = ? WHERE id = ?'),
+    claimRejectOthers: db.prepare(`UPDATE claims SET status = 'rejected', verdict_event = ?, owner_value = NULL, note = ? WHERE project = ? AND subject = ?
+      AND predicate = ? AND id <> ? AND superseded_by IS NULL`),
+    ownerWords: db.prepare(`INSERT INTO owner_words (id, event, time, project, author, subject, asset, t_in, t_out, in_s, out_s, text, context, post, class)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    holdDelAsset: db.prepare('DELETE FROM holds WHERE asset = ?'),
+    holdDelKey: db.prepare('DELETE FROM holds WHERE key = ?'),
+    holdPut: db.prepare('INSERT OR REPLACE INTO holds (key, asset, path, hold, event, actor) VALUES (?, ?, ?, ?, ?, ?)'),
+    exp: db.prepare('INSERT INTO exports (id, event, time, project, author, name, file, sha256, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    expDownload: db.prepare('UPDATE exports SET downloaded = coalesce(downloaded, ?) WHERE id = ?'),
+    token: db.prepare('INSERT OR IGNORE INTO tokens (hash, lane, scopes, budget, event, time, actor, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    revokeHash: db.prepare('UPDATE tokens SET revoked = 1 WHERE hash = ?'),
+    revokeLane: db.prepare('UPDATE tokens SET revoked = 1 WHERE lane = ?'),
+    post: db.prepare('INSERT INTO posts (id, event, time, project, lane, kind, title, key, supersedes, superseded_by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)'),
+    media: db.prepare('INSERT OR REPLACE INTO media (post, n, data) VALUES (?, ?, ?)'),
+    mediaGet: db.prepare('SELECT data FROM media WHERE post = ? AND n = ?'),
+    postSupersede: db.prepare('UPDATE posts SET superseded_by = ? WHERE id = ?'),
+    answer: db.prepare('INSERT INTO answers (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)'),
+    comment: db.prepare('INSERT INTO comments (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)'),
+    checkpoint: db.prepare('INSERT INTO checkpoints (event, lane, time, data) VALUES (?, ?, ?, ?)'),
+    laneCheckpoint: db.prepare('UPDATE lanes SET checkpoint = ? WHERE name = ?'),
+    laneCursor: db.prepare('UPDATE lanes SET cursor = ? WHERE name = ?'),
     fts: db.prepare('INSERT INTO search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)'),
     moment: db.prepare('INSERT INTO moment_search (text, kind, ref, project, asset, in_s, out_s, post, n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-  };
+    assetGet: db.prepare('SELECT * FROM assets WHERE id = ?'),
+    claimGet: db.prepare('SELECT * FROM claims WHERE id = ?'),
+    holdGet: db.prepare('SELECT * FROM holds WHERE key = ?'),
+  });
+  let vq = prepApply();
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
   // Tokens, settings and holds as the log says, built from the events at open and kept up to date by
@@ -401,106 +460,102 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
   const index = (text, ref, type, project, cls, asset) => {
     const t = String(text ?? '').trim();
-    if (t) q.fts.run(t.slice(0, 20000), ref, type, project ?? '', cls, asset ?? null);
+    if (t) vq.fts.run(t.slice(0, 20000), ref, type, project ?? '', cls, asset ?? null);
   };
-  const aboutCols = (ev) => [ev.about_asset, ev.about_in, ev.about_out,
-    ev.about_in ? round6(Number(eval2(ev.about_in))) : null, ev.about_out ? round6(Number(eval2(ev.about_out))) : null];
   // The rows of the owner's moment search an event adds (see moment-search.mjs).
-  const momentIndex = (kind, p, ev, asset = ev.about_asset) => {
-    const [, , , inS, outS] = aboutCols(ev);
+  const momentIndex = (kind, p, ev, asset = ev.about_asset, inS = undefined, outS = undefined) => {
+    if (inS === undefined) {
+      inS = ev.about_in ? round6(eval2(ev.about_in)) : null;
+      outS = ev.about_out ? round6(eval2(ev.about_out)) : null;
+    }
     for (const r of momentRows(kind, p, { in_s: inS, out_s: outS })) {
       const t = cleanText(r.text);
-      if (t) q.moment.run(t, r.kind, ev.ref, ev.project ?? '', asset ?? null, r.in_s ?? null, r.out_s ?? null, r.post ?? null, Number.isInteger(r.n) ? r.n : null);
+      if (t) vq.moment.run(t, r.kind, ev.ref, ev.project ?? '', asset ?? null, r.in_s ?? null, r.out_s ?? null, r.post ?? null, Number.isInteger(r.n) ? r.n : null);
     }
   };
+  const touchLane = (name, time) => vq.touchLane.run(name, time, time);
 
   // Apply one event to the views. Used live and by rebuild(), so both always agree.
-  function apply(ev) {
+  function apply(ev, lastWorked = null) {
     const p = JSON.parse(ev.payload);
-    const touchLane = (name) => db.prepare(
-      'INSERT INTO lanes (name, first_time, last_time) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET last_time = excluded.last_time',
-    ).run(name, ev.time, ev.time);
     switch (ev.kind) {
       case 'project':
-        db.prepare('INSERT OR IGNORE INTO projects (id, event, time, actor, title) VALUES (?, ?, ?, ?, ?)').run(ev.project, ev.id, ev.time, ev.actor, p.title);
+        vq.project.run(ev.project, ev.id, ev.time, ev.actor, p.title);
         break;
       case 'setting':
-        db.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)').run(ev.project, p.name, JSON.stringify(p.value), ev.id);
+        vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);
         break;
       case 'folder':
-        db.prepare('INSERT OR IGNORE INTO folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)')
-          .run(ev.project, p.path, ev.id, ev.actor, p.reference ? 1 : 0);
+        vq.folder.run(ev.project, p.path, ev.id, ev.actor, p.reference ? 1 : 0);
         break;
       case 'asset':
-        db.prepare("INSERT OR IGNORE INTO assets (id, event, time, type, data, media) VALUES (?, ?, ?, ?, ?, '{}')")
-          .run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));
+        vq.asset.run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));
         break;
       case 'asset-path':
-        db.prepare(`INSERT INTO asset_paths (project, path, asset, reference, event) VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT (project, path) DO UPDATE SET asset = excluded.asset, reference = excluded.reference, event = excluded.event`)
-          .run(ev.project, p.path, ev.ref, p.reference ? 1 : 0, ev.id);
+        vq.assetPath.run(ev.project, p.path, ev.ref, p.reference ? 1 : 0, ev.id);
         break;
       case 'asset-media': {
-        const row = q.asset.get(ev.ref);
-        if (row) db.prepare('UPDATE assets SET media = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row.media), ...p }), ev.ref);
+        const row = vq.assetGet.get(ev.ref);
+        if (row) vq.assetMedia.run(JSON.stringify({ ...JSON.parse(row.media), ...p }), ev.ref);
         break;
       }
       case 'asset-hash':
-        db.prepare('UPDATE assets SET full_hash = ? WHERE id = ?').run(p.sha256, ev.ref);
+        vq.assetHash.run(p.sha256, ev.ref);
         break;
       case 'run':
-        db.prepare('INSERT INTO runs (id, event, time, project, extractor, tool, version, params, asset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, ev.actor_tool, ev.actor_version, JSON.stringify(p.params ?? {}), ev.about_asset);
+        vq.run.run(ev.ref, ev.id, ev.time, ev.project, ev.actor, ev.actor_tool, ev.actor_version, JSON.stringify(p.params ?? {}), ev.about_asset);
         break;
-      case 'observation':
-        db.prepare(`INSERT INTO observations (id, event, time, project, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value, derived_from)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, ev.run, ev.actor, ...aboutCols(ev),
+      case 'observation': {
+        const inS = ev.about_in ? round6(eval2(ev.about_in)) : null;
+        const outS = ev.about_out ? round6(eval2(ev.about_out)) : null;
+        vq.observation.run(ev.ref, ev.id, ev.time, ev.project, ev.run, ev.actor, ev.about_asset, ev.about_in, ev.about_out, inS, outS,
           p.name, ev.class, JSON.stringify(p.value), ev.derived_from);
-        index(p.text, ev.ref, 'observation', ev.project, ev.class, ev.about_asset);
-        momentIndex('observation', p, ev);
+        if (p.text) index(p.text, ev.ref, 'observation', ev.project, ev.class, ev.about_asset);
+        if (MOMENT_OBS.has(p.name)) momentIndex('observation', p, ev, ev.about_asset, inS, outS);
         break;
-      case 'claim':
-        db.prepare(`INSERT INTO claims (id, event, time, project, author, actor_type, tool, version, subject, asset, t_in, t_out, in_s, out_s,
-          predicate, value, confidence, basis, how, evidence, supersedes, class, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed')`).run(ev.ref, ev.id, ev.time, ev.project, ev.actor,
-          ev.actor_type, ev.actor_tool, ev.actor_version, p.subject, ...aboutCols(ev), p.predicate, JSON.stringify(p.value), p.confidence,
+      }
+      case 'claim': {
+        const inS = ev.about_in ? round6(eval2(ev.about_in)) : null;
+        const outS = ev.about_out ? round6(eval2(ev.about_out)) : null;
+        vq.claim.run(ev.ref, ev.id, ev.time, ev.project, ev.actor,
+          ev.actor_type, ev.actor_tool, ev.actor_version, p.subject, ev.about_asset, ev.about_in, ev.about_out, inS, outS, p.predicate, JSON.stringify(p.value), p.confidence,
           p.basis, p.how, JSON.stringify(p.evidence ?? []), p.supersedes, ev.class);
-        if (p.supersedes) db.prepare('UPDATE claims SET superseded_by = ? WHERE id = ?').run(ev.ref, p.supersedes);
-        index(`${p.predicate.replace(/[._]/g, ' ')} ${words(p.value).join(' ')} ${p.how ?? ''}`, ev.ref, 'claim', ev.project, ev.class, ev.about_asset);
-        momentIndex('claim', { text: `${p.predicate.replace(/[._]/g, ' ')} ${words(p.value).join(' ')} ${p.how ?? ''}` }, ev);
+        if (p.supersedes) vq.claimSupersede.run(ev.ref, p.supersedes);
+        const text = `${p.predicate.replace(/[._]/g, ' ')} ${words(p.value).join(' ')} ${p.how ?? ''}`;
+        index(text, ev.ref, 'claim', ev.project, ev.class, ev.about_asset);
+        momentIndex('claim', { text }, ev, ev.about_asset, inS, outS);
         break;
+      }
       case 'verdict': {
-        db.prepare('INSERT INTO verdicts (event, time, project, target, verdict, value, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(ev.id, ev.time, ev.project, p.target, p.verdict, p.value === undefined ? null : JSON.stringify(p.value), p.note ?? null);
-        const set = db.prepare('UPDATE claims SET status = ?, verdict_event = ?, owner_value = ?, note = ? WHERE id = ?');
+        vq.verdict.run(ev.id, ev.time, ev.project, p.target, p.verdict, p.value === undefined ? null : JSON.stringify(p.value), p.note ?? null);
         const status = { accept: 'accepted', reject: 'rejected', edit: 'edited', pick: 'picked' }[p.verdict];
-        set.run(status, ev.id, p.verdict === 'edit' ? JSON.stringify(p.value) : null, p.note ?? null, p.target);
+        vq.claimVerdict.run(status, ev.id, p.verdict === 'edit' ? JSON.stringify(p.value) : null, p.note ?? null, p.target);
         if (p.verdict === 'pick') {
-          const t = q.claim.get(p.target);
+          const t = vq.claimGet.get(p.target);
           // A pick is "this one, not the others": every other live claim on the same subject and predicate is set aside.
-          db.prepare(`UPDATE claims SET status = 'rejected', verdict_event = ?, owner_value = NULL, note = ? WHERE project = ? AND subject = ?
-            AND predicate = ? AND id <> ? AND superseded_by IS NULL`).run(ev.id, `not picked: the owner picked ${p.target}`, t.project, t.subject, t.predicate, t.id);
+          vq.claimRejectOthers.run(ev.id, `not picked: the owner picked ${p.target}`, t.project, t.subject, t.predicate, t.id);
         }
         break;
       }
-      case 'owner_words':
-        db.prepare(`INSERT INTO owner_words (id, event, time, project, author, subject, asset, t_in, t_out, in_s, out_s, text, context, post, class)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.subject ?? null, ...aboutCols(ev),
+      case 'owner_words': {
+        const inS = ev.about_in ? round6(eval2(ev.about_in)) : null;
+        const outS = ev.about_out ? round6(eval2(ev.about_out)) : null;
+        vq.ownerWords.run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.subject ?? null, ev.about_asset, ev.about_in, ev.about_out, inS, outS,
           p.text, p.context ?? null, p.post ?? null, ev.class);
         index(p.text, ev.ref, 'owner_words', ev.project, ev.class, ev.about_asset);
-        momentIndex('owner_words', p, ev);
+        momentIndex('owner_words', p, ev, ev.about_asset, inS, outS);
         break;
+      }
       case 'hold': {
         if (p.release) {
-          if (p.asset) db.prepare('DELETE FROM holds WHERE asset = ?').run(p.asset);
-          for (const key of holdKeys(p)) db.prepare('DELETE FROM holds WHERE key = ?').run(key);
+          if (p.asset) vq.holdDelAsset.run(p.asset);
+          for (const key of holdKeys(p)) vq.holdDelKey.run(key);
           break;
         }
         for (const key of holdKeys(p)) {
-          const old = q.hold.get(key);
+          const old = vq.holdGet.get(key);
           const merged = mergeHolds(old ? JSON.parse(old.hold) : null, p.hold);
-          db.prepare('INSERT OR REPLACE INTO holds (key, asset, path, hold, event, actor) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(key, p.asset ?? null, p.path ?? null, JSON.stringify(merged), ev.id, ev.actor);
+          vq.holdPut.run(key, p.asset ?? null, p.path ?? null, JSON.stringify(merged), ev.id, ev.actor);
         }
         break;
       }
@@ -508,50 +563,47 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         applyCheck(db, ev, p);
         break;
       case 'export':
-        db.prepare('INSERT INTO exports (id, event, time, project, author, name, file, sha256, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.name, p.file, p.sha256, JSON.stringify(p.info ?? {}));
+        vq.exp.run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.name, p.file, p.sha256, JSON.stringify(p.info ?? {}));
         break;
       case 'export_download':
-        db.prepare('UPDATE exports SET downloaded = coalesce(downloaded, ?) WHERE id = ?').run(ev.time, p.export ?? ev.ref);
+        vq.expDownload.run(ev.time, p.export ?? ev.ref);
         break;
       case 'token':
-        db.prepare('INSERT OR IGNORE INTO tokens (hash, lane, scopes, budget, event, time, actor, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(p.hash, p.lane, JSON.stringify(p.scopes), JSON.stringify(p.budget ?? {}), ev.id, ev.time, ev.actor, p.note ?? null);
+        vq.token.run(p.hash, p.lane, JSON.stringify(p.scopes), JSON.stringify(p.budget ?? {}), ev.id, ev.time, ev.actor, p.note ?? null);
         break;
       case 'revoke':
-        if (p.hash) db.prepare('UPDATE tokens SET revoked = 1 WHERE hash = ?').run(p.hash);
-        else db.prepare('UPDATE tokens SET revoked = 1 WHERE lane = ?').run(p.lane);
+        if (p.hash) vq.revokeHash.run(p.hash);
+        else vq.revokeLane.run(p.lane);
         break;
       case 'post': {
         const data = { body: p.body, made: p.made, detail: p.detail, ...(p.where ? { where: p.where } : {}) };
-        db.prepare('INSERT INTO posts (id, event, time, project, lane, kind, title, key, supersedes, superseded_by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)')
-          .run(ev.ref, ev.id, ev.time, ev.project, p.lane, p.kind, p.title, p.key, p.supersedes ?? null, JSON.stringify(data));
-        (p.media || []).forEach((m) => db.prepare('INSERT OR REPLACE INTO media (post, n, data) VALUES (?, ?, ?)').run(ev.ref, m.n, JSON.stringify(m)));
-        if (p.supersedes) db.prepare('UPDATE posts SET superseded_by = ? WHERE id = ?').run(ev.ref, p.supersedes);
-        touchLane(p.lane);
+        vq.post.run(ev.ref, ev.id, ev.time, ev.project, p.lane, p.kind, p.title, p.key, p.supersedes ?? null, JSON.stringify(data));
+        (p.media || []).forEach((m) => vq.media.run(ev.ref, m.n, JSON.stringify(m)));
+        if (p.supersedes) vq.postSupersede.run(ev.ref, p.supersedes);
+        touchLane(p.lane, ev.time);
         index(`${p.title}\n${p.body ?? ''}`, ev.ref, 'post', ev.project, ev.class, null);
         break;
       }
       case 'post-media': {
-        const row = db.prepare('SELECT data FROM media WHERE post = ? AND n = ?').get(ev.ref, p.n);
+        const row = vq.mediaGet.get(ev.ref, p.n);
         const { n, ...rest } = p;
-        db.prepare('INSERT OR REPLACE INTO media (post, n, data) VALUES (?, ?, ?)').run(ev.ref, n, JSON.stringify({ ...(row ? JSON.parse(row.data) : { n }), ...rest }));
+        vq.media.run(ev.ref, n, JSON.stringify({ ...(row ? JSON.parse(row.data) : { n }), ...rest }));
         break;
       }
       case 'answer':
-        db.prepare('INSERT INTO answers (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)').run(ev.id, ev.ref, ev.time, ev.actor, ev.payload);
+        vq.answer.run(ev.id, ev.ref, ev.time, ev.actor, ev.payload);
         break;
       case 'comment': {
-        db.prepare('INSERT INTO comments (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)').run(ev.id, ev.ref, ev.time, ev.actor, ev.payload);
-        const m = Number.isInteger(p.media) ? db.prepare('SELECT data FROM media WHERE post = ? AND n = ?').get(ev.ref, p.media) : null;
+        vq.comment.run(ev.id, ev.ref, ev.time, ev.actor, ev.payload);
+        const m = Number.isInteger(p.media) ? vq.mediaGet.get(ev.ref, p.media) : null;
         momentIndex('comment', { ...p, post: ev.ref }, { ...ev, ref: `e${ev.id}` }, m ? JSON.parse(m.data).asset ?? null : null);
         break;
       }
       case 'checkpoint':
-        db.prepare('INSERT INTO checkpoints (event, lane, time, data) VALUES (?, ?, ?, ?)').run(ev.id, ev.actor, ev.time, ev.payload);
-        touchLane(ev.actor);
-        db.prepare('UPDATE lanes SET checkpoint = ? WHERE name = ?').run(ev.id, ev.actor);
-        if (Number.isInteger(p.cursor)) db.prepare('UPDATE lanes SET cursor = ? WHERE name = ?').run(p.cursor, ev.actor);
+        vq.checkpoint.run(ev.id, ev.actor, ev.time, ev.payload);
+        touchLane(ev.actor, ev.time);
+        vq.laneCheckpoint.run(ev.id, ev.actor);
+        if (Number.isInteger(p.cursor)) vq.laneCursor.run(p.cursor, ev.actor);
         break;
       default:
         applyGraph({ db, index }, ev, p);
@@ -561,8 +613,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         break;
     }
     if (ev.project && ev.kind !== 'project') {
-      db.prepare('UPDATE projects SET last_worked = CASE WHEN last_worked IS NULL OR last_worked < ? THEN ? ELSE last_worked END WHERE id = ?')
-        .run(ev.time, ev.time, ev.project);
+      if (lastWorked) {
+        const cur = lastWorked.get(ev.project);
+        if (!cur || cur < ev.time) lastWorked.set(ev.project, ev.time);
+      } else {
+        vq.touchProject.run(ev.time, ev.time, ev.project);
+      }
     }
   }
 
@@ -586,7 +642,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       about_asset: env.about?.asset ?? null, about_in: env.about?.in ?? null, about_out: env.about?.out ?? null,
       derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(body),
     };
-    const hash = eventHash(head.hash, row, key);
+    const hash = eventHash(head.hash, row, hmacKey);
     q.insertEvent.run(...COLS.map((c) => row[c]), head.hash, hash);
     head = { id, hash };
     moved = true;
@@ -704,12 +760,20 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   let verified = { id: 0, hash: ZERO, keyed: false };
   function verifyChain({ incremental = false } = {}) {
     let { id: n, hash: prev, keyed } = incremental ? verified : { id: 0, hash: ZERO, keyed: false };
-    for (const row of db.prepare(`SELECT ${COLS.join(', ')}, prev, hash FROM events WHERE id > ? ORDER BY id`).iterate(n)) {
+    for (const row of q.verifyRows.iterate(n)) {
       n++;
-      if (row.schema >= SCHEMA_KEYED) keyed = true;
-      else if (keyed) return { ok: false, events: n, bad: row.id, why: 'an unkeyed event after keyed ones' };
-      if (row.prev !== prev || row.id !== n || eventHash(prev, row, key) !== row.hash) return { ok: false, events: n, bad: row.id };
-      prev = row.hash;
+      const rowId = row[0];
+      const schema = row[2];
+      const rowPrev = row[17];
+      const rowHash = row[18];
+      if (schema >= SCHEMA_KEYED) keyed = true;
+      else if (keyed) return { ok: false, events: n, bad: rowId, why: 'an unkeyed event after keyed ones' };
+      if (rowPrev !== prev || rowId !== n) return { ok: false, events: n, bad: rowId };
+      row.length = 17;
+      const text = `${prev}\n${JSON.stringify(row)}`;
+      const want = schema >= SCHEMA_KEYED ? (hmacKey ? crypto.createHmac('sha256', hmacKey).update(text).digest('hex') : null) : sha256(text);
+      if (want !== rowHash) return { ok: false, events: n, bad: rowId };
+      prev = rowHash;
     }
     verified = { id: n, hash: prev, keyed };
     return { ok: true, events: n, head: prev, keyed };
@@ -1455,7 +1519,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       tx(() => {
         for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
         db.exec(VIEWS);
-        for (const ev of db.prepare('SELECT * FROM events ORDER BY id').all()) apply(ev);
+        vq = prepApply();
+        const lastWorked = new Map();
+        for (const ev of q.allEvents.iterate()) apply(ev, lastWorked);
+        for (const [id, time] of lastWorked) vq.touchProject.run(time, time, id);
+        db.exec(VIEW_INDEXES);
       });
     },
     // An order-free digest of each view table: its row count and a sum of row hashes.
@@ -1464,8 +1532,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       for (const t of VIEW_TABLES) {
         let sum = 0n;
         let n = 0;
-        for (const row of db.prepare(`SELECT * FROM ${t}`).iterate()) {
-          sum = (sum + BigInt(`0x${sha256(JSON.stringify(row)).slice(0, 30)}`)) & ROW_SUM;
+        const stmt = db.prepare(`SELECT * FROM ${t}`);
+        stmt.setReturnArrays(true);
+        for (const row of stmt.iterate()) {
+          const buf = crypto.hash('sha256', JSON.stringify(row), 'buffer');
+          const v = (buf.readBigUInt64BE(0) << 56n) | (buf.readBigUInt64BE(8) >> 8n);
+          sum = (sum + v) & ROW_SUM;
           n++;
         }
         out[t] = `${n}:${sum.toString(16)}`;
@@ -1525,8 +1597,9 @@ function syncTriggers(db, text = SCHEMA) {
 
 // "1001/30000" as a number.
 function eval2(s) {
-  const [a, b] = String(s).split('/');
-  return Number(a) / Number(b ?? 1);
+  const str = String(s);
+  const sl = str.indexOf('/');
+  return sl < 0 ? Number(str) : Number(str.slice(0, sl)) / Number(str.slice(sl + 1));
 }
 
 export { round6 };
