@@ -188,8 +188,28 @@ export function createPreviews({
     if (Date.now() - served.at > 1000) served = { at: Date.now(), roots: roots().map((r) => real(r) ?? r) };
     return served.roots;
   };
+  // Versions laid out, files found, and asset metadata, kept for one state of the log (its head's
+  // hash: a batch rolled back leaves its id to the next event).
+  let laid = { head: null, versions: new Map(), files: new Map(), assets: new Map(), inProject: new Map(), runs: new Map() };
+  const now = () => {
+    const head = store.head().hash;
+    if (laid.head !== head) laid = { head, versions: new Map(), files: new Map(), assets: new Map(), inProject: new Map(), runs: new Map() };
+    return laid;
+  };
+  const assetOf = (id) => {
+    const { assets } = now();
+    if (!assets.has(id)) assets.set(id, store.getAsset(id));
+    return assets.get(id);
+  };
+  const inProjectOf = (project, id) => {
+    const { inProject } = now();
+    const k = `${project}\u0000${id}`;
+    if (!inProject.has(k)) inProject.set(k, store.inProject(project, id));
+    return inProject.get(k);
+  };
+  const viewStore = Object.assign(Object.create(store), { getAsset: assetOf, inProject: inProjectOf });
   function fileFor(id) {
-    const a = ASSET_ID.test(String(id)) ? store.getAsset(id) : null;
+    const a = ASSET_ID.test(String(id)) ? assetOf(id) : null;
     if (!a || a.type === 'sequence') return null;
     const within = servedRoots();
     const ok = (p) => typeof p === 'string' && p.startsWith('/') && isFile(p) && inside(real(p) ?? '', within);
@@ -199,12 +219,6 @@ export function createPreviews({
     const src = store.assetPaths(id).map((p) => p.path).find(ok);
     return src ? { path: src, sound: a.sound?.stream ?? 0 } : null;
   }
-  let laid = { head: null, versions: new Map(), files: new Map() };
-  const now = () => {
-    const head = store.head().hash;
-    if (laid.head !== head) laid = { head, versions: new Map(), files: new Map() };
-    return laid;
-  };
   // Whether cut0 can play a file, asked once a file.
   const playable = (id) => {
     const { files } = now();
@@ -238,7 +252,12 @@ export function createPreviews({
   // ---------- versions and their windows ----------
 
   const runsQ = store.db.prepare("SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence'");
-  const runsOf = (project, sequence) => runsQ.all(project, sequence).map((r) => r.run).sort((a, b) => numRun(a) - numRun(b));
+  const runsOf = (project, sequence) => {
+    const { runs } = now();
+    const k = `${project}\u0000${sequence}`;
+    if (!runs.has(k)) runs.set(k, runsQ.all(project, sequence).map((r) => r.run).sort((a, b) => numRun(a) - numRun(b)));
+    return runs.get(k);
+  };
   // A version is laid out once, however many sides and previews show it.
   function versionOf(project, side) {
     const { versions } = now();
@@ -247,20 +266,20 @@ export function createPreviews({
     return versions.get(key);
   }
   function layOut(project, side) {
-    if (side.kind === 'export') return exportVersion(store, store.getExport(side.export), { playable });
-    if (side.kind === 'sequence') return sequenceVersion(store, project, side.asset, side.run, { playable });
+    if (side.kind === 'export') return exportVersion(viewStore, store.getExport(side.export), { playable });
+    if (side.kind === 'sequence') return sequenceVersion(viewStore, project, side.asset, side.run, { playable });
     // A range of a sequence in a list plays as the read the side pinned lays it out.
     const sequence = (asset) => (side.runs?.[asset] ? versionOf(project, { kind: 'sequence', asset, run: side.runs[asset] }) : null);
     if (side.kind === 'branch') {
       const b = store.getBranch(side.branch);
-      return rangesVersion(store, b.ranges, { playable, song: b.song, sequence });
+      return rangesVersion(viewStore, b.ranges, { playable, song: b.song, sequence });
     }
     if (side.kind === 'option') {
       const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
-      return rangesVersion(store, o.media, { playable, song: o.song, sequence });
+      return rangesVersion(viewStore, o.media, { playable, song: o.song, sequence });
     }
-    if (side.kind === 'ranges') return rangesVersion(store, side.ranges, { playable, sequence });
-    return assetVersion(store.getAsset(side.asset), { playable });
+    if (side.kind === 'ranges') return rangesVersion(viewStore, side.ranges, { playable, sequence });
+    return assetVersion(assetOf(side.asset), { playable });
   }
 
   // The newest read of each sequence in a list of ranges: { runs: { <sequence>: <run> } }, or {} for none.
@@ -268,7 +287,7 @@ export function createPreviews({
     const runs = {};
     for (const x of ranges ?? []) {
       const r = rangeOf(x);
-      const all = r && ASSET_ID.test(String(r.asset)) && store.getAsset(r.asset)?.type === 'sequence' ? runsOf(project, r.asset) : [];
+      const all = r && ASSET_ID.test(String(r.asset)) && assetOf(r.asset)?.type === 'sequence' ? runsOf(project, r.asset) : [];
       if (all.length) runs[r.asset] = all.at(-1);
     }
     return Object.keys(runs).length ? { runs } : {};
@@ -297,7 +316,7 @@ export function createPreviews({
     return list.map((x, i) => {
       let r = null;
       try { r = rangeOf(x); } catch { /* not a time: refused below */ }
-      if (!r || !ASSET_ID.test(String(r.asset)) || !store.inProject(project, r.asset)) throw new Refusal({ field: `${field}[${i}]`, fix: `${field}[${i}] is a range of an asset of project ${project}.` }, 404);
+      if (!r || !ASSET_ID.test(String(r.asset)) || !inProjectOf(project, r.asset)) throw new Refusal({ field: `${field}[${i}]`, fix: `${field}[${i}] is a range of an asset of project ${project}.` }, 404);
       if (!r.in || !r.out || r.out.cmp(r.in) <= 0) throw new Refusal({ field: `${field}[${i}]`, fix: `${field}[${i}] needs an in before its out.` });
       return rangeUri(r.asset, r.in, r.out);
     });
@@ -336,7 +355,7 @@ export function createPreviews({
       version = versionOf(project, side);
       if (o.in === undefined && o.out === undefined) o = { ...o, in: 0, out: upTo(version, max) };
     } else {
-      const a = typeof o.asset === 'string' && ASSET_ID.test(o.asset) && store.inProject(project, o.asset) ? store.getAsset(o.asset) : null;
+      const a = typeof o.asset === 'string' && ASSET_ID.test(o.asset) && inProjectOf(project, o.asset) ? assetOf(o.asset) : null;
       if (!a) throw new Refusal({ field: `${field}.asset`, fix: `asset ${said(o.asset)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
       if (a.type === 'image') throw new Refusal({ field: `${field}.asset`, fix: `${a.id} is a still: it has no range. Show it as part of a sequence or an export.` });
       if (a.type === 'sequence') {

@@ -884,3 +884,42 @@ test('a render reads each file only where the kernel puts the file opened: insid
   assert.match(away.status(one.id).error, /not inside the folders cut0 reads/);
   await away.stop();
 });
+
+test('asset lookups stay constant across many scenes on one asset, and >30 fps scenes halve preview rate cleanly', async () => {
+  const s = openStore(path.join(tmpDir('previews-const-asset'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  const env = extractorActor('probe', 'ffprobe', 'test');
+  const asset = 'a0000000000000060';
+  s.recordAsset(env, 'demo', { id: asset, path: '/synthetic/hi60.mov', type: 'video', probe: { type: 'video', duration: 200, fps: 59.94, rate: '60000/1001', width: 1920, height: 1080 } });
+  const previews = createPreviews({ store: s, dataDir: tmpDir('previews-const-data'), secret: () => 'x', loadLimit: -1, pollMs: 5 });
+  createStory({ store: s, previews });
+  const maker = agentActor('maker');
+  const pick = (op) => { const b = s.ownerBegin([op]); return s.ownerFinish({ challenge: b.challenge, events: b.events })[0]; };
+  const OWNER_READER = { owner: true, seen: () => true, shown: () => true };
+  // Create 20 scenes all slicing the same 59.94 fps asset.
+  for (let i = 0; i < 20; i++) {
+    const b1 = s.addBranch(maker, 'demo', { scene: `Part ${i + 1}`, label: 'v1', rationale: 'x', ranges: [{ asset, in: i * 4, out: i * 4 + 3 }] }).id;
+    const sc = s.getBranch(b1).scene;
+    s.addBranch(maker, 'demo', { scene: sc, label: 'v2', rationale: 'y', ranges: [{ asset, in: i * 4 + 1, out: i * 4 + 4 }] });
+    pick({ op: 'story_pick', project: 'demo', choice: `versions:${sc}`, option: b1 });
+  }
+  let getAssetCalls = 0;
+  let inProjectCalls = 0;
+  const origGetAsset = s.getAsset;
+  const origInProject = s.inProject;
+  s.getAsset = (id) => { if (id === asset) getAssetCalls++; return origGetAsset(id); };
+  s.inProject = (proj, id) => { if (id === asset) inProjectCalls++; return origInProject(proj, id); };
+  const out = storyOf(s, 'demo', { reader: OWNER_READER, previews });
+  s.getAsset = origGetAsset;
+  s.inProject = origInProject;
+  assert.equal(out.film.children.length, 20);
+  // Across 20 scenes (each with scene preview + 2 option previews + grid compare), lookups for `asset` stay constant (<= 4, not O(scenes)!).
+  assert.ok(getAssetCalls <= 4, `expected constant getAsset calls for 1 asset across 20 scenes, got ${getAssetCalls}`);
+  assert.ok(inProjectCalls <= 4, `expected constant inProject calls for 1 asset across 20 scenes, got ${inProjectCalls}`);
+  // 59.94 fps scene preview plans on source frames and halves preview render rate to 29.97 fps with explicit note.
+  const plan = previews.request(out.film.children[0].preview.request, { owner: true, queue: false });
+  assert.ok(Math.abs(plan.fps - 30000 / 1001) < 0.01, `expected halved 29.97 fps preview, got ${plan.fps}`);
+  assert.ok(plan.not_shown.some((l) => /29\.97 frames a second/.test(l)), plan.not_shown.join('\n'));
+  await previews.stop();
+  s.close();
+});

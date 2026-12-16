@@ -67,12 +67,15 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
   store.needProject(project);
+  const once = (fn) => { const m = new Map(); return (k) => { if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
+  const assetOf = once((id) => store.getAsset(id));
+  const readStore = Object.assign(Object.create(store), { getAsset: assetOf });
   const decisions = store.listDecisions({ project });
   const branches = store.listBranches({ project });
   const branchStates = new Map(store.branchStateRows(project).map((r) => [r.branch, r]));
   const branchById = new Map(branches.map((b) => [b.id, b]));
   const standing = store.listPrecedents({ project, status: 'standing' });
-  const film = filmOf(store, project, { decisions, branches, precedents: standing.filter((p) => p.kind === 'pick') });
+  const film = filmOf(readStore, project, { decisions, branches, precedents: standing.filter((p) => p.kind === 'pick') });
   let top = film.root;
   if (scene !== null) {
     const s = store.sceneFor(project, scene);
@@ -84,8 +87,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // An agent reads its own reasons (reasons.mjs); the owner reads their own branches' reasons.
   const mine = (author) => (reader.owner && author === OWNER.actor) || (!reader.owner && typeof reader.lane === 'string' && author === reader.lane);
   // Each record is read once a story: assets, roles, steps by branch, standing rulings on versions.
-  const once = (fn) => { const m = new Map(); return (k) => { if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
-  const sequence = once((asset) => typeof asset === 'string' && store.getAsset(asset)?.type === 'sequence');
+  const sequence = once((asset) => typeof asset === 'string' && assetOf(asset)?.type === 'sequence');
   const roleOf = once((lane) => store.roleOfLane(lane));
   const stepsOf = new Map();
   for (const s of store.listSteps({ project })) if (s.branch) stepsOf.set(s.branch, [...(stepsOf.get(s.branch) ?? []), s]);
@@ -157,7 +159,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const needsSeq = o.list.some((x) => { const r = rangeOf(x); return r && (r.in === null || r.out === null) && sequence(r.asset); });
     const seqFor = needsSeq ? (id) => { const r = film.fc.read(id); return r ? { length: r.length, rate: film.fc.rateOf(id), size: null, items: [] } : null; } : undefined;
     const length = o.list.length
-      ? rangesVersion(store, o.list, seqFor ? { sequence: seqFor } : undefined).length.toNumber()
+      ? rangesVersion(readStore, o.list, seqFor ? { sequence: seqFor } : undefined).length.toNumber()
       : (typeof o.branch?.duration_s === 'number' ? o.branch.duration_s : null);
     const why = o.branch && (told || mine(o.branch.author)) ? (o.branch.why ?? o.branch.rationale ?? null) : null;
     const st = o.branch ? branchStates.get(o.branch.id) : null;
@@ -261,7 +263,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         const ex = store.getExport(o.version);
         return {
           id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), side: { export: o.version },
-          duration_s: ex ? round6(exportVersion(store, ex).length.toNumber()) : null, steps: [],
+          duration_s: ex ? round6(exportVersion(readStore, ex).length.toNumber()) : null, steps: [],
           preview: previewOf({ project, recipe: 'range', of: { export: o.version } }), status: done ? (x.version === o.version ? 'picked' : 'not picked') : 'open', reasons: null,
         };
       });
@@ -475,14 +477,18 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   }
   const tree = sceneOut(top);
   const whole = scene === null;
-  const earlier = whole ? film.ended.map((r) => ({
-    id: r.id, name: reader.seen(project, r.class) ? r.name : PRIVATE, ended: r.ended, choices: choicesOf.get(r.id) ?? [], notes: notesOn(r.id),
-  })) : [];
+  const everyScene = (x) => [x, ...x.children.flatMap(everyScene)];
+  const inTree = new Set(everyScene(tree).map((x) => x.id));
+  // Scenes a change ended, with where their material went; their versions stay readable on both
+  // whole-film reads and single-scene reads of any live scene their material went into.
+  const earlier = film.ended
+    .filter((r) => whole || liveFrom(r.id).some((id) => inTree.has(id)))
+    .map((r) => ({
+      id: r.id, name: reader.seen(project, r.class) ? r.name : PRIVATE, ended: r.ended, choices: choicesOf.get(r.id) ?? [], notes: notesOn(r.id),
+    }));
   const rest = whole ? [...unplaced, ...runsUnplaced] : [];
   const all = [...walk(tree).map((x) => x.choice), ...rest];
   const waiting = all.filter((c) => c.status === 'open' && c.options?.length >= 2).length;
-  const everyScene = (x) => [x, ...x.children.flatMap(everyScene)];
-  const inTree = new Set(everyScene(tree).map((x) => x.id));
   const proposals = waitingProposals.filter((p) => whole || [p.scene, p.parent, ...(p.scenes ?? [])].some((x) => inTree.has(x))).map(proposalOut);
   const liveRoutes = store.listPriorRoutes(project).filter((r) => r.status === 'live').map((r) => {
     const pieces = r.pieces.map((pc) => ({
