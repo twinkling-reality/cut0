@@ -21,7 +21,7 @@ export const BASES = ['measured', 'judged'];
 // run may use a model provider other than Anthropic (any), or must not start when it would
 // (anthropic). run.route: where a run's model calls go, Anthropic (anthropic) or Fireworks
 // (fireworks); see runner.mjs. run.versions_max: the most versions one run may make, whatever its
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 } };
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean' };
 const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
