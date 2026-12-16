@@ -159,24 +159,56 @@ function integrated(pieces) {
 
 export function createChecks({ store }) {
   const db = store.db;
+  const q = {
+    eventHash: db.prepare('SELECT hash FROM events WHERE id = ?'),
+    changedAfter: db.prepare("SELECT 1 FROM events WHERE id > ? AND kind IN ('check', 'override', 'placement') LIMIT 1"),
+    overrides: db.prepare("SELECT target FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL))"),
+    standingChecks: db.prepare("SELECT * FROM checks WHERE status = 'standing' AND (level = 'person' OR (level = 'work' AND project = ?) OR (level = 'identity' AND identity = ?) OR (level = 'outlet' AND outlet = ?)) ORDER BY event"),
+    outletPlatform: db.prepare('SELECT platform FROM outlets WHERE id = ?'),
+    facts: db.prepare("SELECT * FROM level_records WHERE kind = 'fact' AND platform = ? AND status = 'standing' ORDER BY event"),
+    decisionData: db.prepare('SELECT data FROM decisions WHERE id = ?'),
+    ownChecks: db.prepare('SELECT * FROM checks WHERE project = ? ORDER BY event'),
+    precedentStatus: db.prepare('SELECT status FROM precedents WHERE id = ?'),
+  };
+  const standingCache = new Map();
   // The standing checks that reach a work (its own, and those of its outlet, its identity and the
   // person), less those an override in the work or its outlet sets aside.
   const standing = (project) => {
-    const outlet = placementOf(db, project)?.outlet ?? '';
-    const over = new Set(db.prepare("SELECT target FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL))")
-      .all(project, outlet).map((r) => r.target));
-    return db.prepare("SELECT * FROM checks WHERE status = 'standing' ORDER BY event").all()
-      .filter((r) => !over.has(r.id) && reaches(db, project, { level: r.level, project: r.project, identity: r.identity, outlet: r.outlet })).map(checkOut);
+    const head = store.head();
+    const hit = standingCache.get(project);
+    if (hit) {
+      if (hit.id === head.id && hit.hash === head.hash) return hit.list;
+      if (head.id > hit.id && (hit.id === 0 || q.eventHash.get(hit.id)?.hash === hit.hash) && !q.changedAfter.get(hit.id)) {
+        hit.id = head.id;
+        hit.hash = head.hash;
+        return hit.list;
+      }
+    }
+    const at = placementOf(db, project);
+    const identity = at?.identity ?? '';
+    const outlet = at?.outlet ?? '';
+    const over = new Set(q.overrides.all(project, outlet).map((r) => r.target));
+    const list = q.standingChecks.all(project, identity, outlet)
+      .filter((r) => !over.has(r.id) && (r.level === 'person' || (r.level === 'work' && r.project === project) || (r.level === 'identity' && !!at && r.identity === at.identity) || (r.level === 'outlet' && !!at?.outlet && r.outlet === at.outlet)))
+      .map(checkOut);
+    standingCache.set(project, { id: head.id, hash: head.hash, list });
+    return list;
   };
   // The measurable platform facts of the work's outlet: run like checks, never overridden.
   const facts = (project) => {
     const outlet = placementOf(db, project)?.outlet;
-    const platform = outlet ? db.prepare('SELECT platform FROM outlets WHERE id = ?').get(outlet)?.platform : null;
+    const platform = outlet ? q.outletPlatform.get(outlet)?.platform : null;
     if (!platform) return [];
-    return db.prepare("SELECT * FROM level_records WHERE kind = 'fact' AND platform = ? AND status = 'standing' ORDER BY event").all(platform)
-      .map((r) => ({ ...JSON.parse(r.data), id: r.id })).filter((f) => f.measure && MEASURES[f.measure]);
+    return q.facts.all(platform).map((r) => ({ ...JSON.parse(r.data), id: r.id })).filter((f) => f.measure && MEASURES[f.measure]);
   };
-  const latest = (project, asset, name) => store.listObservations({ project, asset, name, full: true })[0] ?? null;
+  const latest = (project, asset, name, memo = null) => {
+    if (memo) {
+      const k = `${asset}\u0000${name}`;
+      if (!memo.has(k)) memo.set(k, store.listObservations({ project, asset, name, full: true })[0] ?? null);
+      return memo.get(k);
+    }
+    return store.listObservations({ project, asset, name, full: true })[0] ?? null;
+  };
 
   // The ranges of what a proposal wrote: claims about a range, versions of a scene, and the media
   // ranges of a decision's options.
@@ -187,7 +219,7 @@ export function createChecks({ store }) {
       if (c?.about?.in !== undefined && c.about.in !== null) out.push({ asset: c.about.asset, in_s: c.about.in_s, out_s: c.about.out_s, ref: id });
     }
     for (const id of records.decisions ?? []) {
-      const d = db.prepare('SELECT data FROM decisions WHERE id = ?').get(id);
+      const d = q.decisionData.get(id);
       for (const o of d ? JSON.parse(d.data).options ?? [] : []) {
         for (const uri of o.media ?? []) {
           const m = /^cut0:\/\/range\/([^/]+)\/([^-]+)-(.+)$/.exec(uri);
@@ -221,13 +253,21 @@ export function createChecks({ store }) {
       return h !== true && !(Array.isArray(h) && overlaps(r.in_s, r.out_s, h));
     });
     out.ranges = shown.length;
+    const shownByAsset = new Map();
+    for (const r of shown) {
+      let arr = shownByAsset.get(r.asset);
+      if (!arr) { arr = []; shownByAsset.set(r.asset, arr); }
+      arr.push(r);
+    }
+    const obsMemo = new Map();
+    const totalDur = whole && (ranges.length || length !== null) ? r2(length ?? ranges.reduce((s, r) => s + (r.out_s - r.in_s), 0)) : null;
     const at = (r) => ({ asset: r.asset, in_s: r2(r.in_s), out_s: r2(r.out_s), ...(r.ref ? { ref: r.ref } : {}) });
     const where = (r) => `${r.asset} ${r2(r.in_s)}-${r2(r.out_s)} s`;
     for (const c of checks) {
-      const mine = c.asset ? shown.filter((r) => r.asset === c.asset) : shown;
-      const from = c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
-        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from precedent ${c.precedent}`;
-      const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from})` });
+      const mine = c.asset ? (shownByAsset.get(c.asset) ?? []) : shown;
+      const from = () => (c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
+        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from precedent ${c.precedent}`);
+      const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from()})` });
       const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
       if (c.measure === 'shot.length' && shots && !c.asset) {
         for (const s of shots) {
@@ -250,16 +290,16 @@ export function createChecks({ store }) {
       }
       if (c.measure === 'motion.held') {
         for (const r of mine) {
-          const o = latest(project, r.asset, 'motion.held');
+          const o = latest(project, r.asset, 'motion.held', obsMemo);
           if (!o) { unmeasured(r, `held frames are not measured yet for ${r.asset}`); continue; }
           const inside = (o.value.frames ?? []).filter((f) => num(f.t) && f.t >= r.in_s && f.t < r.out_s);
           if (inside.length > c.condition.max) failed(r, inside.length, `${inside.length} held frame${inside.length === 1 ? '' : 's'} in ${where(r)} (at ${inside.slice(0, 3).map((f) => `${r2(f.t)} s`).join(', ')}); ${c.condition.max === 0 ? 'none are' : `at most ${c.condition.max} are`} allowed`);
           else out.passed++;
         }
       }
-      if (c.measure === 'export.duration' && whole && (ranges.length || length !== null)) {
+      if (c.measure === 'export.duration' && whole && totalDur !== null) {
         // Held ranges count toward the length; nothing of what they hold is read.
-        const d = r2(length ?? ranges.reduce((s, r) => s + (r.out_s - r.in_s), 0));
+        const d = totalDur;
         if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(null, d, `the export is ${d} s; the shortest allowed is ${c.condition.min} s`);
         else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(null, d, `the export is ${d} s; the longest allowed is ${c.condition.max} s`);
         else out.passed++;
@@ -268,7 +308,7 @@ export function createChecks({ store }) {
         const groups = whole ? [mine] : mine.map((r) => [r]);
         for (const g of groups) {
           if (!g.length) continue;
-          const pieces = g.map((r) => ({ r, m: latest(project, r.asset, 'loudness.momentary')?.value })).filter((x) => x.m?.values);
+          const pieces = g.map((r) => ({ r, m: latest(project, r.asset, 'loudness.momentary', obsMemo)?.value })).filter((x) => x.m?.values);
           if (pieces.length < g.length) { unmeasured(whole ? null : g[0], `loudness is not measured yet for ${g.filter((r) => !pieces.some((x) => x.r === r)).map((r) => r.asset).join(', ')}`); continue; }
           const value = integrated(pieces.map(({ r, m }) => ({ m, a: r.in_s, b: r.out_s })));
           const what = whole ? 'the export' : where(g[0]);
@@ -288,10 +328,10 @@ export function createChecks({ store }) {
   // the person, each with the status of the precedent it came from: a check stands until the owner
   // retires it, even when its precedent was replaced.
   const list = (project) => {
-    const own = db.prepare('SELECT * FROM checks WHERE project = ? ORDER BY event').all(project).map(checkOut);
+    const own = q.ownChecks.all(project).map(checkOut);
     const ids = new Set(own.map((c) => c.id));
     return [...own, ...standing(project).filter((c) => !ids.has(c.id))]
-      .map((c) => ({ ...c, precedent_status: db.prepare('SELECT status FROM precedents WHERE id = ?').get(c.precedent)?.status ?? null }));
+      .map((c) => ({ ...c, precedent_status: q.precedentStatus.get(c.precedent)?.status ?? null }));
   };
   return { standing, facts, rangesOf, run, line, list };
 }

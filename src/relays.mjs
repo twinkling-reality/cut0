@@ -82,15 +82,8 @@ export function relayGuard(store) {
     return held;
   };
   // What holds in a work: its standing checks, and each enforced no with what holds it.
-  function holding(project) {
-    const { checks, rulings: r } = rulings();
-    const out = new Set(checks.standing(project).map((c) => c.id));
-    for (const n of r.noes(project)) {
-      for (const c of n.checks) out.add(`${n.id} (check ${c.id})`);
-      for (const v of n.versions) out.add(`${n.id} (version ${v.id})`);
-    }
-    return out;
-  }
+  const snapshot = (project) => rulings().rulings.holdingSnapshot(project);
+  const lostSince = (snap) => rulings().rulings.holdingLost(snap);
   // The record of the owner's a write would replace or retire, as words, or null.
   function owned(kind, p, env) {
     const by = (sql, id) => (typeof id === 'string' && get(sql, id)?.author === 'owner' ? id : null);
@@ -137,15 +130,14 @@ export function relayGuard(store) {
       if (mine) throw new Refusal({ field: kind, fix: `${mine} was set by the owner, and a relay never replaces what the owner set: ${STRICTER}` });
       if (!w.reach) return null;
       const works = [...new Set(w.works(env, p ?? {}, db))];
-      return works.length ? { kind, works, was: works.map(holding) } : null;
+      return works.length ? { kind, works, was: works.map(snapshot) } : null;
     },
     // After it is applied, in the same transaction: refused, and so not written, when a check or a
     // no that held in one of its works no longer holds.
     after(watch) {
       if (!watch) return;
       watch.works.forEach((project, i) => {
-        const now = holding(project);
-        const lost = [...watch.was[i]].filter((x) => !now.has(x));
+        const lost = lostSince(watch.was[i]);
         if (lost.length) throw new Refusal({ field: watch.kind, fix: `this would end what holds in work ${project}: ${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ', ...' : ''}. A ${watch.kind} from a lane or a relay never loosens a standing no or a check: ${STRICTER}` });
       });
     },

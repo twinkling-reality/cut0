@@ -989,3 +989,85 @@ test('a run ended incomplete by its count still gets a guide for the version it 
   assert.match(String(end.args.guide ?? ''), /^g\d+$/, JSON.stringify(end.args));
   assert.equal(end.line, 'Finished incomplete: 1 version written of the 1 the plan allowed; 1 more refused. To have more, start the run again and set more versions at go.');
 });
+
+test('a wholly held clip in a turned-down version stays in the comparison without leaking held media details', async () => {
+  const f = path.join(dir, 'footage-wholly-held-no');
+  await makeMedia(f, ['clip30.mp4', 'clip25.mov', 'late.mp4']);
+  assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'wholeheldno', folder: f })).status, 200);
+  await waitFor(() => d.store.listAssets('wholeheldno').length === 3);
+  const byFile = (name) => d.store.listAssets('wholeheldno').find((a) => d.store.assetPaths(a.id, 'wholeheldno')[0].path.endsWith(name)).id;
+  const c30 = byFile('clip30.mp4');
+  const c25 = byFile('clip25.mov');
+  const late = byFile('late.mp4');
+  // Turn down a version [c30 0-2, c25 0-1, late 0-2].
+  const p = await tool(d, d.leadToken, 'propose', { project: 'wholeheldno', branches: [
+    { scene: 'Cut', label: 'kept', rationale: 'r', ranges: [{ asset: c30, in: 0, out: 2 }] },
+    { scene: 'Cut', label: 'turned down', rationale: 'r', ranges: [{ asset: c30, in: 0, out: 2 }, { asset: c25, in: 0, out: 1 }, { asset: late, in: 0, out: 2 }] },
+  ] });
+  assert.equal(p.status, 201, p.text);
+  const [kept, down] = p.json.records.branches;
+  const no = await ruling('wholeheldno', { kind: 'rejection', branches: [kept, down], rejected: [{ option: down }], text: 'Not that cut.' });
+  // Hold c25 WHOLE: the turned-down version now plays [c30 0-2, 1s gap, late 0-2].
+  assert.equal((await ownerPost(d, 'hold', { asset: c25, hold: true })).status, 201);
+  // Direct broken() check against that exact laid timeline must still enforce `no`.
+  const laidSame = layout([
+    { asset: d.store.getAsset(c30), in: '0', out: '2' },
+    { asset: d.store.getAsset(c25), in: '0', out: '1', held: true },
+    { asset: d.store.getAsset(late), in: '0', out: '2' },
+  ], '30');
+  assert.deepEqual(d.door.rulings.broken('wholeheldno', laidSame), [{ ruling: no, field: 'ranges' }]);
+  // Export through the door using a partial hold on late [1.5, 2.5]? Use a fourth clip or partial hold on c30 [3, 4] to make the 1s gap!
+  assert.equal((await ownerPost(d, 'hold', { asset: c30, hold: [[3, 4]] })).status, 201);
+  const refused = await tool(d, lane, 'export_fcpxml', {
+    project: 'wholeheldno', name: 'repro', rate: '30', dry_run: true,
+    ranges: [{ asset: c30, in: 0, out: 2 }, { asset: c30, in: 3, out: 4 }, { asset: late, in: 0, out: 2 }],
+  });
+  assert.equal(refused.status, 409, refused.text);
+  assert.deepEqual(refused.json.problems?.map((y) => [y.code, y.ruling]), [['standing-no', no]]);
+  assert.ok(!refused.text.includes(c25), `held asset id leaked in refusal: ${refused.text}`);
+  assert.ok(!refused.text.includes('held'), `held word leaked in refusal: ${refused.text}`);
+  // Without the 1s gap, [c30 0-2, late 0-2] is a different version (4 s, not 5 s) and passes.
+  const ok = await tool(d, lane, 'export_fcpxml', {
+    project: 'wholeheldno', name: 'shorter', rate: '30', dry_run: true,
+    ranges: [{ asset: c30, in: 0, out: 2 }, { asset: late, in: 0, out: 2 }],
+  });
+  assert.equal(ok.status, 200, ok.text);
+  // Release c25: original unheld ranges are again refused, while the gapped version now differs and passes.
+  assert.equal((await ownerPost(d, 'release', { asset: c25 })).status, 201);
+  const orig = await tool(d, lane, 'export_fcpxml', {
+    project: 'wholeheldno', name: 'orig', rate: '30', dry_run: true,
+    ranges: [{ asset: c30, in: 0, out: 2 }, { asset: c25, in: 0, out: 1 }, { asset: late, in: 0, out: 2 }],
+  });
+  assert.equal(orig.status, 409, orig.text);
+  const gappedNow = await tool(d, lane, 'export_fcpxml', {
+    project: 'wholeheldno', name: 'gapped-now', rate: '30', dry_run: true,
+    ranges: [{ asset: c30, in: 0, out: 2 }, { asset: c30, in: 3, out: 4 }, { asset: late, in: 0, out: 2 }],
+  });
+  assert.equal(gappedNow.status, 200, gappedNow.text);
+});
+
+test('rulings cache stays exact across incremental appends, refused relay rollbacks, owner reversals and checks', async () => {
+  await project('cached');
+  const p = await tool(d, d.leadToken, 'propose', { project: 'cached', branches: [
+    { scene: 'Walk', label: 'v1', rationale: 'r', ranges: [r('c30', 0, 2), r('c25', 0, 2)] },
+    { scene: 'Walk', label: 'v2', rationale: 'r', ranges: [r('c25', 0, 2), r('c30', 0, 2)] },
+  ] });
+  assert.equal(p.status, 201, p.text);
+  const [b1, b2] = p.json.records.branches;
+  // Relay a standing no on b2, warm cache with broken().
+  const rel = await tool(d, d.leadToken, 'relay', { project: 'cached', precedent: { kind: 'rejection', branches: [b1, b2], rejected: [{ option: b2 }], text: 'Not v2.', words_kind: 'verbatim' } });
+  assert.equal(rel.status, 201, rel.text);
+  const no = rel.json.id;
+  assert.equal((await exportOf('cached', [r('c25', 0, 2), r('c30', 0, 2)], 'try1', { dry_run: true })).status, 409);
+  // Attempt a relayed reversal (must be refused and rolled back without poisoning the cache).
+  const bad = await tool(d, d.leadToken, 'relay', { project: 'cached', precedent: { kind: 'reversal', supersedes: [no], text: 'Actually fine.', words_kind: 'verbatim' } });
+  assert.equal(bad.status, 422, bad.text);
+  assert.equal((await exportOf('cached', [r('c25', 0, 2), r('c30', 0, 2)], 'try2', { dry_run: true })).status, 409, 'no still holds after rolled-back relay');
+  // Relayed unrelated note still succeeds and preserves standing no.
+  const note = await tool(d, d.leadToken, 'relay', { project: 'cached', precedent: { kind: 'note', text: 'Keep pacing steady.', words_kind: 'verbatim' } });
+  assert.equal(note.status, 201, note.text);
+  assert.equal((await exportOf('cached', [r('c25', 0, 2), r('c30', 0, 2)], 'try3', { dry_run: true })).status, 409);
+  // Owner reverses the no: cache immediately reflects the reversal.
+  await ruling('cached', { kind: 'reversal', supersedes: [no], text: 'Use v2 after all.' });
+  assert.equal((await exportOf('cached', [r('c25', 0, 2), r('c30', 0, 2)], 'try4', { dry_run: true })).status, 200);
+});

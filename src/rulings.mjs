@@ -20,7 +20,7 @@ import { Q, readTv, isOnGrid, seconds, frameAtOrBefore, onGrid } from './time.mj
 const RULING_ID = /\bt[1-9]\d{0,11}\b/g;
 const ASSET_IN_TEXT = /\ba[0-9a-f]{16}\b/g;
 const RANGE_IN_TEXT = /cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?/g;
-const secs = (t) => (t === null || t === undefined ? null : readTime(t)?.toNumber() ?? null);
+const secs = (t) => (t === null || t === undefined ? null : typeof t === 'number' && Number.isFinite(t) ? t : readTime(t)?.toNumber() ?? null);
 // The most noes a plan lists; the rest are counted.
 export const PLAN_RULINGS_MAX = 20;
 // After this many exports of a run refused for the owner's standing noes, dry runs included, the run
@@ -95,6 +95,28 @@ export function writtenOf(laid) {
 // The assets a list of clips plays, in order, those that follow one another once.
 const runOf = (assets) => assets.filter((a, i) => a !== assets[i - 1]).join(' ');
 
+// The assets a version's ranges will actually play under the current holds: ranges on wholly held
+// media or wholly inside a held stretch become gaps and drop out of the run; ranges that partially
+// overlap a hold may still drop if rounding to whole sequence frames consumes the unheld edge.
+function effectiveRun(ranges, heldOf) {
+  const assets = [];
+  let mayDrop = false;
+  for (const r of ranges) {
+    const h = heldOf(r.asset);
+    if (h === true) continue;
+    if (Array.isArray(h)) {
+      if (r.in_s !== null && r.out_s !== null) {
+        if (h.some(([a, b]) => a <= r.in_s && b >= r.out_s)) continue;
+        if (h.some(([a, b]) => r.in_s < b && r.out_s > a)) mayDrop = true;
+      } else {
+        mayDrop = true;
+      }
+    }
+    assets.push(r.asset);
+  }
+  return { run: runOf(assets), mayDrop };
+}
+
 // The subject of a no, to know a no given again: the same decision or versions turning down the same
 // options, the same kind of item, or the same words on the same scene or thread.
 const norm = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -107,98 +129,352 @@ export function subjectOf(d) {
   return null;
 }
 
+const REBUILD_KINDS = new Set(['check', 'override', 'placement', 'hold', 'lift', 'asset', 'asset-path']);
+const RULING_KINDS = new Set(['pick', 'rejection', 'delegation']);
+
 export function createRulings({ store, checks }) {
   const db = store.db;
-  const all = (sql, ...a) => db.prepare(sql).all(...a);
-  const get = (sql, ...a) => db.prepare(sql).get(...a);
   const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
+  const q = {
+    eventHash: db.prepare('SELECT hash FROM events WHERE id = ?'),
+    eventsAfter: db.prepare('SELECT id, kind, project, actor, ref, payload FROM events WHERE id > ? ORDER BY id'),
+    standingNoes: db.prepare("SELECT id, class, author, scene, decision, data FROM precedents WHERE project = ? AND kind = 'rejection' AND status = 'standing' ORDER BY event"),
+    precedentById: db.prepare('SELECT id, kind, status, project, class, author, scene, decision, data FROM precedents WHERE id = ?'),
+    standingNo: db.prepare('SELECT id, kind, status, project, class FROM precedents WHERE id = ?'),
+    branches: db.prepare('SELECT id, data FROM branches WHERE project = ?'),
+    decisions: db.prepare('SELECT id, data FROM decisions WHERE project = ?'),
+    allowFor: db.prepare("SELECT DISTINCT json_extract(payload, '$.ruling') AS ruling FROM events WHERE kind = 'allow' AND actor_type = 'owner' AND json_extract(payload, '$.run') = ? ORDER BY id"),
+    madeBy: db.prepare('SELECT id, project, name, data FROM exports WHERE author = ? ORDER BY event'),
+  };
   const standingNo = (id) => {
-    const r = typeof id === 'string' ? get('SELECT id, kind, status, project, class FROM precedents WHERE id = ?', id) : null;
+    const r = typeof id === 'string' ? q.standingNo.get(id) : null;
     return r && r.kind === 'rejection' && r.status === 'standing' ? r : null;
   };
 
-  function reader(project) {
-    const memo = new Map();
-    const once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k); };
-    const assets = new Map();
-    const asset = (id) => { if (!assets.has(id)) assets.set(id, store.getAsset(id)); return assets.get(id); };
-    const noesOf = (p) => once(`noes|${p}`, () => all("SELECT id, class, author, scene, data FROM precedents WHERE project = ? AND kind = 'rejection' AND status = 'standing' ORDER BY event", p)
-      .map((r) => ({ id: r.id, class: r.class, author: r.author, data: { ...json(r.data), scene: r.scene ?? undefined } })));
-    const versions = () => once('versions', () => {
-      const ranges = new Map();
-      const answers = new Map();
-      for (const b of all('SELECT id, data FROM branches WHERE project = ?', project)) {
-        const d = json(b.data);
-        ranges.set(b.id, d.ranges ?? []);
-        if (d.option?.decision) {
-          const k = `${d.option.decision}|${d.option.option}`;
-          answers.set(k, [...(answers.get(k) ?? []), b.id]);
-        }
-      }
-      return { ranges, answers };
-    });
-    const decisions = () => once('decisions', () => new Map(all('SELECT id, data FROM decisions WHERE project = ?', project).map((r) => [r.id, json(r.data)])));
-    const held = (id) => (project ? store.holdOf(id, store.assetPaths(id, project)[0]?.path) : null);
-    return { noesOf, versions, decisions, asset, held };
+  // Per-project cached index of standing noes, their checks, their turned-down versions (indexed by
+  // effective play run under current holds) and their holding keys. Kept in sync with the event log
+  // incrementally for common appends and rebuilt cleanly on rollback or structural changes.
+  const projectCache = new Map();
+
+  function detachHolding(S) {
+    if (S.holdingShared) {
+      S.holdingKeys = new Set(S.holdingKeys);
+      S.holdingShared = false;
+    }
   }
 
-  function turnedDown(p, rd) {
+  function versionOfIn(id, S) {
+    const raw = S.versions.ranges.get(id);
+    if (!raw?.length) return null;
+    const ranges = [];
+    for (const r of raw) {
+      const out = r.out ?? S.asset(r.asset)?.duration ?? null;
+      if (out === null || out === undefined) return null;
+      ranges.push({ asset: r.asset, in: String(r.in ?? 0), out: String(out), in_s: secs(r.in ?? 0), out_s: secs(String(out)) });
+    }
+    if (!ranges.length) return null;
+    const { run, mayDrop } = effectiveRun(ranges, S.held);
+    return { id, ranges, run, mayDrop };
+  }
+
+  function turnedDownIn(p, S) {
     const rejected = (p.rejected ?? []).map((r) => r.option);
     if (!rejected.length) return [];
     if (Array.isArray(p.branches)) return rejected.filter((id) => p.branches.includes(id));
     if (!p.decision) return [];
     const out = new Set();
-    for (const o of rd.decisions().get(p.decision)?.options ?? []) if (rejected.includes(o.id) && o.branch) out.add(o.branch);
-    for (const o of rejected) for (const id of rd.versions().answers.get(`${p.decision}|${o}`) ?? []) out.add(id);
+    for (const o of S.decisions.get(p.decision)?.options ?? []) if (rejected.includes(o.id) && o.branch) out.add(o.branch);
+    for (const o of rejected) for (const id of S.versions.answers.get(`${p.decision}|${o}`) ?? []) out.add(id);
     return [...out];
   }
-  function versionOf(id, rd) {
-    const ranges = [];
-    for (const r of rd.versions().ranges.get(id) ?? []) {
-      const out = r.out ?? rd.asset(r.asset)?.duration ?? null;
-      if (out === null || out === undefined) return null;
-      ranges.push({ asset: r.asset, in: String(r.in ?? 0), out: String(out), in_s: secs(r.in ?? 0), out_s: secs(String(out)) });
+
+  function attachVersion(S, n, v) {
+    n.versions.push(v);
+    let bucket = S.byRun.get(v.run);
+    if (!bucket) { bucket = []; S.byRun.set(v.run, bucket); }
+    bucket.push({ rulingId: n.id, version: v });
+    if (v.mayDrop) S.partialHoldVersions.push({ rulingId: n.id, version: v });
+    detachHolding(S);
+    S.holdingKeys.add(`${n.id} (version ${v.id})`);
+    S.noesList = null;
+  }
+
+  function attachCheck(S, n, c) {
+    n.checks.push(c);
+    if (c.asset) {
+      let bucket = S.checksByAsset.get(c.asset);
+      if (!bucket) { bucket = []; S.checksByAsset.set(c.asset, bucket); }
+      bucket.push({ rulingId: n.id, check: c });
+    } else {
+      S.globalChecks.push({ rulingId: n.id, check: c });
     }
-    return ranges.length ? { id, ranges, run: runOf(ranges.map((r) => r.asset)) } : null;
+    detachHolding(S);
+    S.holdingKeys.add(`${n.id} (check ${c.id})`);
+    S.noesList = null;
+  }
+
+  function ensureNo(S, entry) {
+    let n = S.noes.get(entry.id);
+    if (!n) {
+      n = { id: entry.id, class: entry.class, author: entry.author ?? null, scene: entry.scene ?? null, decision: entry.decision ?? null, data: entry.data ?? null, checks: [], versions: [] };
+      S.noes.set(entry.id, n);
+      S.order.set(entry.id, S.nextOrder++);
+      S.noesList = null;
+    }
+    return n;
+  }
+
+  function addOwnNo(S, r) {
+    const data = { ...json(r.data), scene: r.scene ?? undefined };
+    const n = ensureNo(S, { id: r.id, class: r.class, author: r.author, scene: r.scene ?? null, decision: r.decision ?? null, data });
+    if (r.decision) {
+      let set = S.byDecision.get(r.decision);
+      if (!set) { set = new Set(); S.byDecision.set(r.decision, set); }
+      set.add(r.id);
+    } else if (Array.isArray(data.branches)) {
+      const sc = r.scene ?? '';
+      let set = S.byBranchScene.get(sc);
+      if (!set) { set = new Set(); S.byBranchScene.set(sc, set); }
+      set.add(r.id);
+    }
+    for (const vid of turnedDownIn(data, S)) {
+      const v = versionOfIn(vid, S);
+      if (v) attachVersion(S, n, v);
+    }
+    return n;
+  }
+
+  function removeNo(S, n) {
+    S.noes.delete(n.id);
+    if (n.decision) S.byDecision.get(n.decision)?.delete(n.id);
+    else if (Array.isArray(n.data?.branches)) S.byBranchScene.get(n.scene ?? '')?.delete(n.id);
+    if (n.versions.length) {
+      detachHolding(S);
+      for (const v of n.versions) {
+        S.holdingKeys.delete(`${n.id} (version ${v.id})`);
+        const bucket = S.byRun.get(v.run);
+        if (bucket) {
+          const kept = bucket.filter((x) => x.rulingId !== n.id);
+          if (kept.length) S.byRun.set(v.run, kept);
+          else S.byRun.delete(v.run);
+        }
+        if (v.mayDrop) S.partialHoldVersions = S.partialHoldVersions.filter((x) => x.rulingId !== n.id);
+      }
+      S.removalEpoch++;
+    }
+    S.noesList = null;
+  }
+
+  function buildProject(project, head, removalEpoch) {
+    const assets = new Map();
+    const asset = (id) => { if (!assets.has(id)) assets.set(id, store.getAsset(id)); return assets.get(id); };
+    const holds = new Map();
+    const held = (id) => {
+      if (!project) return null;
+      if (!holds.has(id)) holds.set(id, store.heldOf(id));
+      return holds.get(id);
+    };
+    const ranges = new Map();
+    const answers = new Map();
+    for (const b of q.branches.all(project)) {
+      const d = json(b.data);
+      ranges.set(b.id, d.ranges ?? []);
+      if (d.option?.decision) {
+        const k = `${d.option.decision}|${d.option.option}`;
+        let list = answers.get(k);
+        if (!list) { list = []; answers.set(k, list); }
+        list.push(b.id);
+      }
+    }
+    const decisions = new Map(q.decisions.all(project).map((r) => [r.id, json(r.data)]));
+    const S = {
+      project,
+      headId: head.id,
+      headHash: head.hash,
+      removalEpoch,
+      noes: new Map(),
+      order: new Map(),
+      nextOrder: 0,
+      byDecision: new Map(),
+      byBranchScene: new Map(),
+      versions: { ranges, answers },
+      decisions,
+      asset,
+      held,
+      byRun: new Map(),
+      partialHoldVersions: [],
+      checksByAsset: new Map(),
+      globalChecks: [],
+      heirSubjects: new Set(),
+      foreignProjects: new Set(),
+      holdingKeys: new Set(),
+      holdingShared: false,
+      playsCache: new Map(),
+      noesList: null,
+    };
+    const ownRows = q.standingNoes.all(project);
+    const ownBySubject = new Map();
+    for (const r of ownRows) {
+      const n = addOwnNo(S, r);
+      if (r.author === 'owner') {
+        const subj = subjectOf(n.data);
+        if (subj) ownBySubject.set(subj, { id: r.id, class: r.class });
+      }
+    }
+    // Foreign project standing noes by subject (only queried if a check reaches from another project).
+    const foreignBySubject = new Map();
+    const foreignHeir = (proj, subj) => {
+      if (!foreignBySubject.has(proj)) {
+        const m = new Map();
+        for (const r of q.standingNoes.all(proj)) {
+          if (r.author !== 'owner') continue;
+          const k = subjectOf({ ...json(r.data), scene: r.scene ?? undefined });
+          if (k) m.set(k, { id: r.id, class: r.class });
+        }
+        foreignBySubject.set(proj, m);
+      }
+      return foreignBySubject.get(proj).get(subj) ?? null;
+    };
+    for (const c of checks.standing(project)) {
+      S.holdingKeys.add(c.id);
+      let ownerNo = S.noes.get(c.precedent) ?? null;
+      if (!ownerNo) {
+        const p = typeof c.precedent === 'string' ? q.precedentById.get(c.precedent) : null;
+        if (p && p.project !== project) S.foreignProjects.add(p.project);
+        if (p && p.kind === 'rejection') {
+          if (p.status === 'standing') {
+            ownerNo = ensureNo(S, { id: p.id, class: p.class });
+          } else if (p.status === 'reversed' || p.status === 'superseded') {
+            const key = subjectOf({ ...json(p.data), scene: p.scene ?? undefined });
+            if (key) {
+              if (p.project === project) S.heirSubjects.add(key);
+              const heir = p.project === project ? ownBySubject.get(key) : foreignHeir(p.project, key);
+              if (heir) ownerNo = ensureNo(S, heir);
+            }
+          }
+        }
+      }
+      if (ownerNo) attachCheck(S, ownerNo, c);
+    }
+    return S;
+  }
+
+  function syncProject(project) {
+    const head = store.head();
+    let S = projectCache.get(project);
+    if (S && S.headId === head.id && S.headHash === head.hash) return S;
+    if (!S || head.id < S.headId || (S.headId > 0 && q.eventHash.get(S.headId)?.hash !== S.headHash)) {
+      S = buildProject(project, head, S ? S.removalEpoch + 1 : 1);
+      projectCache.set(project, S);
+      return S;
+    }
+    const delta = q.eventsAfter.all(S.headId);
+    let needRebuild = false;
+    for (const ev of delta) {
+      if (REBUILD_KINDS.has(ev.kind)) { needRebuild = true; break; }
+      if (ev.kind === 'branch' && ev.project === project) {
+        const p = json(ev.payload);
+        S.versions.ranges.set(ev.ref, p.ranges ?? []);
+        if (p.option?.decision) {
+          const k = `${p.option.decision}|${p.option.option}`;
+          let list = S.versions.answers.get(k);
+          if (!list) { list = []; S.versions.answers.set(k, list); }
+          list.push(ev.ref);
+          const affected = S.byDecision.get(p.option.decision);
+          if (affected) {
+            for (const nid of affected) {
+              const n = S.noes.get(nid);
+              if (n && (n.data.rejected ?? []).some((r) => r.option === p.option.option) && !n.versions.some((v) => v.id === ev.ref)) {
+                const v = versionOfIn(ev.ref, S);
+                if (v) attachVersion(S, n, v);
+              }
+            }
+          }
+        }
+      } else if (ev.kind === 'decision' && ev.project === project) {
+        S.decisions.set(ev.ref, json(ev.payload));
+      } else if (ev.kind === 'precedent') {
+        if (ev.project !== project) {
+          if (S.foreignProjects.has(ev.project)) { needRebuild = true; break; }
+          continue;
+        }
+        const p = json(ev.payload);
+        const mayAffect = new Set();
+        for (const id of p.supersedes ?? []) if (S.noes.has(id)) mayAffect.add(id);
+        if (p.decision && RULING_KINDS.has(p.kind)) {
+          for (const id of S.byDecision.get(p.decision) ?? []) mayAffect.add(id);
+        }
+        let row = null;
+        const rowOf = () => (row ??= q.precedentById.get(ev.ref));
+        if (Array.isArray(p.branches) && RULING_KINDS.has(p.kind)) {
+          const sc = rowOf()?.scene ?? '';
+          for (const id of S.byBranchScene.get(sc) ?? []) mayAffect.add(id);
+        }
+        for (const id of mayAffect) {
+          const cur = q.precedentById.get(id);
+          if (!cur || cur.status !== 'standing') {
+            const existing = S.noes.get(id);
+            if (existing?.checks.length) { needRebuild = true; break; }
+            if (existing) removeNo(S, existing);
+          }
+        }
+        if (needRebuild) break;
+        if (p.kind === 'rejection') {
+          const r = rowOf();
+          if (r && r.status === 'standing') {
+            const subj = subjectOf({ ...json(r.data), scene: r.scene ?? undefined });
+            if (r.author === 'owner' && subj && S.heirSubjects.has(subj)) { needRebuild = true; break; }
+            addOwnNo(S, r);
+          }
+        }
+      }
+    }
+    if (needRebuild) {
+      S = buildProject(project, head, S.removalEpoch + 1);
+      projectCache.set(project, S);
+      return S;
+    }
+    S.headId = head.id;
+    S.headHash = head.hash;
+    return S;
   }
 
   // Every standing no of a work, with what cut0 can test it by: { id, class, checks, versions,
   // enforced }. Checks come from the work's standing checks (its own and those lifted to a level
   // that reaches it, less those an override here sets aside); versions are the work's own.
-  function noes(project, rd = reader(project)) {
-    const byId = new Map();
-    const add = (n) => {
-      if (!byId.has(n.id)) byId.set(n.id, { id: n.id, class: n.class, checks: [], versions: [] });
-      return byId.get(n.id);
-    };
-    const own = rd.noesOf(project);
-    for (const n of own) add(n).versions.push(...turnedDown(n.data, rd).map((id) => versionOf(id, rd)).filter(Boolean));
-    const here = new Map(own.map((n) => [n.id, n]));
-    for (const c of checks.standing(project)) {
-      const n = here.get(c.precedent) ?? heirOf(c.precedent, rd);
-      if (n) add(n).checks.push(c);
+  function noes(project) {
+    const S = syncProject(project);
+    if (!S.noesList) {
+      S.noesList = [...S.noes.values()].map((n) => ({
+        id: n.id, class: n.class, checks: n.checks, versions: n.versions, enforced: n.checks.length > 0 || n.versions.length > 0,
+      }));
     }
-    return [...byId.values()].map((n) => ({ ...n, enforced: n.checks.length > 0 || n.versions.length > 0 }));
+    return S.noesList;
   }
-  function heirOf(id, rd) {
-    const p = typeof id === 'string' ? get('SELECT id, kind, status, project, class, scene, data FROM precedents WHERE id = ?', id) : null;
-    if (!p || p.kind !== 'rejection') return null;
-    if (p.status === 'standing') return { id: p.id, class: p.class };
-    if (!['reversed', 'superseded'].includes(p.status)) return null;
-    const key = subjectOf({ ...json(p.data), scene: p.scene ?? undefined });
-    if (!key) return null;
-    return rd.noesOf(p.project).filter((n) => n.author === 'owner' && subjectOf(n.data) === key).at(-1) ?? null;
+
+  // Snapshot of what currently holds in a work, and which keys were lost after a write (relays.mjs).
+  function holdingSnapshot(project) {
+    const S = syncProject(project);
+    S.holdingShared = true;
+    return { project, epoch: S.removalEpoch, keys: S.holdingKeys };
+  }
+  function holdingLost(snapshot) {
+    const S = syncProject(snapshot.project);
+    if (S.removalEpoch === snapshot.epoch) return [];
+    const lost = [];
+    for (const k of snapshot.keys) if (!S.holdingKeys.has(k)) lost.push(k);
+    return lost;
   }
 
   // Media-grid-canonicalized projection of an export as laid down, matching how graph.mjs stores
   // proposed branch ranges via toRange and layout. Computed only when at least one video clip starts
   // off its media's frame grid (as in a mixed-rate base clip starting on project frames).
-  function canonPlay(laid, rd, rate = laid.rate) {
+  function canonPlay(laid, assetOf, heldOf, rate = laid.rate) {
     const clips = laid.clips ?? [];
     if (!clips.length) return null;
     let offGrid = false;
     for (const c of clips) {
-      const a = rd.asset(c.asset);
+      const a = assetOf(c.asset);
       if (!a) return null;
       if (a.type === 'video' && !isOnGrid(Q.of(c.in), mediaGrid(a))) { offGrid = true; break; }
     }
@@ -207,7 +483,7 @@ export function createRulings({ store, checks }) {
       const seq = Q.of(laid.rate);
       const ranges = [];
       for (const c of clips) {
-        const a = rd.asset(c.asset);
+        const a = assetOf(c.asset);
         const grid = gridOf(a);
         if (!grid) return null;
         const tIn = Q.of(c.in);
@@ -221,10 +497,20 @@ export function createRulings({ store, checks }) {
           rOut = end;
         }
         if (rOut.cmp(rIn) <= 0) return null;
-        ranges.push({ asset: a, in: rIn.toString(), out: rOut.toString(), held: rd.held(c.asset) });
+        ranges.push({ asset: a, in: rIn.toString(), out: rOut.toString(), held: heldOf(c.asset) });
       }
-      return playOf(layout(ranges, rate), rd.asset);
+      return playOf(layout(ranges, rate), assetOf);
     } catch { return null; }
+  }
+
+  function playsOf(S, v, rate) {
+    const key = `${v.id}|${rate}`;
+    if (!S.playsCache.has(key)) {
+      let x = null;
+      try { x = playOf(layout(v.ranges.map((r) => ({ asset: S.asset(r.asset), in: r.in, out: r.out, held: S.held(r.asset) })), rate), S.asset); } catch { x = null; }
+      S.playsCache.set(key, x);
+    }
+    return S.playsCache.get(key);
   }
 
   // The standing noes an export by this lane breaks, less those the owner allowed for it: [{ ruling,
@@ -232,48 +518,61 @@ export function createRulings({ store, checks }) {
   // export as written ({ rate, clips }). over: for an export over the owner's timeline, what the checks
   // count besides its clips (checks.run's length, shots and unread).
   function broken(project, laid, lane = null, over = {}) {
-    const rd = reader(project);
-    const ok = new Set(allowedFor(lane));
-    const held = noes(project, rd).filter((n) => n.enforced && !ok.has(n.id));
-    if (!held.length) return [];
-    const byCheck = new Map(held.flatMap((n) => n.checks.map((c) => [c.id, n.id])));
+    const S = syncProject(project);
+    if (!S.noes.size) return [];
+    const ok = lane ? new Set(allowedFor(lane)) : null;
+    const clips = laid.clips ?? [];
+    const clipAssets = new Set();
+    for (const c of clips) clipAssets.add(c.asset);
+    const byCheck = new Map();
+    const only = [];
+    for (const e of S.globalChecks) {
+      if (ok && ok.has(e.rulingId)) continue;
+      byCheck.set(e.check.id, e.rulingId);
+      only.push(e.check);
+    }
+    for (const a of clipAssets) {
+      for (const e of S.checksByAsset.get(a) ?? []) {
+        if (ok && ok.has(e.rulingId)) continue;
+        byCheck.set(e.check.id, e.rulingId);
+        only.push(e.check);
+      }
+    }
     const failed = new Map();
-    if (byCheck.size) {
-      const r = checks.run(project, writtenOf(laid), { ...over, whole: true, only: held.flatMap((n) => n.checks) });
+    if (only.length) {
+      const r = checks.run(project, writtenOf(laid), { ...over, whole: true, only });
       for (const f of r.failed) {
         const id = byCheck.get(f.check);
         if (id && !failed.has(id)) failed.set(id, f.range?.ref ?? 'ranges');
       }
     }
-    const run = runOf(laid.clips.map((c) => c.asset));
-    let play = null;
-    let canon = undefined;
-    const canonOf = () => (canon === undefined ? (canon = canonPlay(laid, rd)) : canon);
-    const plays = new Map();
-    const playsOf = (v) => {
-      if (!plays.has(v.id)) {
-        let x = null;
-        try { x = playOf(layout(v.ranges.map((r) => ({ asset: rd.asset(r.asset), in: r.in, out: r.out, held: rd.held(r.asset) })), laid.rate), rd.asset); } catch { x = null; }
-        plays.set(v.id, x);
-      }
-      return plays.get(v.id);
-    };
-    const out = [];
-    for (const n of held) {
-      let field = failed.get(n.id) ?? null;
-      for (const v of field ? [] : n.versions) {
-        if (v.run !== run || v.ranges.some((r) => !rd.asset(r.asset))) continue;
-        play ??= playOf(laid, rd.asset);
-        const vp = playsOf(v);
-        if (samePlay(vp, play) || samePlay(vp, canonOf())) { field = 'ranges'; break; }
-      }
-      if (field) out.push({ ruling: n.id, field });
+    const run = runOf(clips.map((c) => c.asset));
+    const exactBucket = S.byRun.get(run) ?? [];
+    const partialBucket = S.partialHoldVersions;
+    if (exactBucket.length || partialBucket.length) {
+      let play = null;
+      let canon = undefined;
+      const canonOf = () => (canon === undefined ? (canon = canonPlay(laid, S.asset, S.held)) : canon);
+      const checkCandidates = (list) => {
+        for (const { rulingId, version: v } of list) {
+          if ((ok && ok.has(rulingId)) || failed.has(rulingId)) continue;
+          if (v.ranges.some((r) => !S.asset(r.asset))) continue;
+          play ??= playOf(laid, S.asset);
+          const vp = playsOf(S, v, laid.rate);
+          if (samePlay(vp, play) || samePlay(vp, canonOf())) failed.set(rulingId, 'ranges');
+        }
+      };
+      checkCandidates(exactBucket);
+      if (partialBucket.length) checkCandidates(partialBucket);
     }
+    if (!failed.size) return [];
+    const out = [...failed.entries()].map(([ruling, field]) => ({ ruling, field }));
+    if (out.length > 1) out.sort((a, b) => (S.order.get(a.ruling) ?? 0) - (S.order.get(b.ruling) ?? 0));
     return out;
   }
 
   // The noes the owner allowed for this lane (a run), from the allow events alone (indexed).
-  const allowedFor = (lane) => (lane ? all("SELECT DISTINCT json_extract(payload, '$.ruling') AS ruling FROM events WHERE kind = 'allow' AND actor_type = 'owner' AND json_extract(payload, '$.run') = ? ORDER BY id", lane).map((r) => r.ruling) : []);
+  const allowedFor = (lane) => (lane ? q.allowFor.all(lane).map((r) => r.ruling) : []);
   const allowed = (ruling, lane) => allowedFor(lane).includes(ruling);
   // A standing no that reaches a work: its own, or one lifted to a level that reaches it.
   const noesAbove = (project) => new Set(store.standingFor({ project, scene: null, topics: [] }).filter((p) => p.kind === 'rejection').map((p) => p.id));
@@ -292,6 +591,7 @@ export function createRulings({ store, checks }) {
     const ids = new Set(t.match(RULING_ID) ?? []);
     const assets = new Set(t.match(ASSET_IN_TEXT) ?? []);
     const ranges = [...t.matchAll(RANGE_IN_TEXT)].map((m) => ({ asset: m[1], in_s: secs(m[2]), out_s: secs(m[3]) })).filter((r) => r.in_s !== null && r.out_s !== null);
+    if (!ids.size && !assets.size && !ranges.length) return { list: [], more: 0 };
     const over = (a, b) => a.asset === b.asset && a.in_s < b.out_s && b.in_s < a.out_s;
     const found = [];
     for (const n of noes(project)) {
@@ -319,7 +619,7 @@ export function createRulings({ store, checks }) {
   }
 
   // The exports a lane made, oldest first, each with its clips as laid down (indexed by author).
-  const madeBy = (lane) => all('SELECT id, project, name, data FROM exports WHERE author = ? ORDER BY event', lane).map((r) => ({ id: r.id, project: r.project, name: r.name, info: json(r.data) }));
+  const madeBy = (lane) => q.madeBy.all(lane).map((r) => ({ id: r.id, project: r.project, name: r.name, info: json(r.data) }));
 
   // Whether two exports as laid down play the same (samePlay), the earlier laid again at the later
   // one's sequence rate first, as a turned-down version is laid at the export's rate: the same clips at
@@ -327,19 +627,21 @@ export function createRulings({ store, checks }) {
   // clips as laid).
   function samePlayed(later, earlier) {
     try {
-      const rd = reader(null);
+      const assets = new Map();
+      const assetOf = (id) => { if (!assets.has(id)) assets.set(id, store.getAsset(id)); return assets.get(id); };
+      const heldOf = () => null;
       const at = Q.of(later.rate).eq(Q.of(earlier.rate)) ? earlier : layout(earlier.clips.map((c) => ({
-        asset: rd.asset(c.asset), in: c.in, out: Q.of(c.in).add(new Q(BigInt(c.frames)).div(Q.of(earlier.rate))).toString(),
+        asset: assetOf(c.asset), in: c.in, out: Q.of(c.in).add(new Q(BigInt(c.frames)).div(Q.of(earlier.rate))).toString(),
       })), later.rate);
-      const pLater = playOf(later, rd.asset);
-      const pEarlier = playOf(at, rd.asset);
+      const pLater = playOf(later, assetOf);
+      const pEarlier = playOf(at, assetOf);
       if (samePlay(pLater, pEarlier)) return true;
       if (pLater.pieces.some((p) => p.gap) || pEarlier.pieces.some((p) => p.gap)) return false;
-      const cLater = canonPlay(later, rd, later.rate);
-      const cEarlier = canonPlay(earlier, rd, later.rate);
+      const cLater = canonPlay(later, assetOf, heldOf, later.rate);
+      const cEarlier = canonPlay(earlier, assetOf, heldOf, later.rate);
       return (cLater || cEarlier) ? samePlay(cLater ?? pLater, cEarlier ?? pEarlier) : false;
     } catch { return false; }
   }
 
-  return { noes, broken, allowed, allowedFor, reaching, inPlan, tally, refused, madeBy, samePlayed };
+  return { noes, broken, allowed, allowedFor, reaching, inPlan, tally, refused, madeBy, samePlayed, holdingSnapshot, holdingLost };
 }
