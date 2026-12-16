@@ -315,10 +315,17 @@ export function validatePost(input) {
   return post;
 }
 
+function needPost(input, post) {
+  if (typeof input?.post !== 'string' || !/^p\d+$/.test(input.post)) {
+    throw new Refusal({ field: 'post', fix: 'post is the id of a post on the board, e.g. "p12".' }, 422);
+  }
+  if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input.post)} does not exist.` }, 404);
+}
+
 // The owner's answer: { post, option } | { post, yes } | { post, text }, optionally with text beside a pick.
 export function validateAnswer(input, post) {
   const problems = [];
-  if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input?.post)} does not exist.` }, 404);
+  needPost(input, post);
   const d = post.detail || {};
   const has = (k) => input[k] !== undefined && input[k] !== null;
   if (!has('option') && !has('yes') && !has('text') && !has('step')) problems.push({ field: 'answer', fix: 'send one of "option", "yes", "text", or for a recipe "step" with "state".' });
@@ -347,7 +354,7 @@ export function validateAnswer(input, post) {
 // relayed. The owner's verbatim words are always in "text", in every owner voice.
 export function validateRelay(input, post) {
   const problems = [];
-  if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input?.post)} does not exist.` }, 404);
+  needPost(input, post);
   if ('author' in input) problems.push({ field: 'author', fix: 'remove author: relayed words are always authored "relayed".' });
   if ('words' in input) problems.push({ field: 'words', fix: 'put the owner\'s words in "text": every owner voice keeps its verbatim words there.' });
   if (!isStr(input.text)) problems.push({ field: 'text', fix: 'add the owner\'s chat words, verbatim, as text.' });
@@ -364,7 +371,7 @@ export function validateRelay(input, post) {
 
 export function validateComment(input, post) {
   const problems = [];
-  if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input?.post)} does not exist.` }, 404);
+  needPost(input, post);
   if (!isStr(input.text)) problems.push({ field: 'text', fix: 'text is missing: what the owner wrote.' });
   const media = input.media ?? null;
   if (media !== null && !(Number.isInteger(media) && media >= 0 && media < post.media.length)) {

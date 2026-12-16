@@ -669,6 +669,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const answerOut = (row) => voice(row.event, row.time, row.author, row.data);
 
   function getPost(id) {
+    if (typeof id !== 'string') return null;
     const row = q.postRow.get(id);
     if (!row) return null;
     const data = JSON.parse(row.data);
@@ -767,8 +768,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     },
     // The owner confirms an answer a lane relayed from chat: the owner's own answer, with the same words.
     confirm(input, request) {
-      const post = getPost(input?.post);
-      if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input?.post)} does not exist.` }, 404);
+      if (typeof input?.post !== 'string' || !/^p\d+$/.test(input.post)) {
+        throw new Refusal({ field: 'post', fix: 'post is the id of a post on the board, e.g. "p12".' }, 422);
+      }
+      const post = getPost(input.post);
+      if (!post) throw new Refusal({ field: 'post', fix: `post ${JSON.stringify(input.post)} does not exist.` }, 404);
       const r = post.answers.find((x) => x.id === input.event && x.author === 'relayed');
       if (!r) throw new Refusal({ field: 'event', fix: `event ${JSON.stringify(input.event)} is not a relayed answer on ${post.id}.` }, 404);
       const a = validateAnswer({ post: post.id, option: r.option, yes: r.yes, text: r.text }, post);

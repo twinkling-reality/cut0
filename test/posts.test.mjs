@@ -96,3 +96,25 @@ test('the owner answers from the board; the queue empties; the lane reads it ver
   assert.equal(comment.status, 201);
   assert.equal((await tool(d, tok, 'lane_resume', {})).json.inbox.items[0].text, 'and slower');
 });
+
+test('owner comment, answer and confirm refuse missing or unknown post with 422 or 404 instead of 500', async () => {
+  for (const op of ['comment', 'answer', 'confirm']) {
+    const missing = await ownerPost(d, op, { text: 'hello' });
+    assert.equal(missing.status, 422, `${op} missing post: ${missing.status} ${missing.text}`);
+    assert.equal(missing.json.problems[0].field, 'post');
+    assert.match(missing.json.problems[0].fix, /post is the id of a post/);
+
+    const nonStr = await ownerPost(d, op, { post: 42, text: 'hello' });
+    assert.equal(nonStr.status, 422, `${op} non-string post: ${nonStr.status} ${nonStr.text}`);
+    assert.equal(nonStr.json.problems[0].field, 'post');
+
+    const badFmt = await ownerPost(d, op, { post: 'nope', text: 'hello' });
+    assert.equal(badFmt.status, 422, `${op} malformed post: ${badFmt.status} ${badFmt.text}`);
+    assert.equal(badFmt.json.problems[0].field, 'post');
+
+    const absent = await ownerPost(d, op, { post: 'p999999', text: 'hello' });
+    assert.equal(absent.status, 404, `${op} absent post: ${absent.status} ${absent.text}`);
+    assert.equal(absent.json.problems[0].field, 'post');
+    assert.match(absent.json.problems[0].fix, /does not exist/);
+  }
+});
