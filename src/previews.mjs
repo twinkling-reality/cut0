@@ -549,7 +549,8 @@ export function createPreviews({
   const hasOwnerWork = () => !!runs.owner || queue.some((q) => q.owner) || later.some((q) => q.owner);
   // wait: the owner's read that waits past the cap; true when the preview waits in later.
   // owner: the owner looking at it (the owner's board or a URL it signed), made in the owner's turn.
-  function enqueue(plan, rec, lane, { wait = false, owner = false, persist = true, start = true } = {}) {
+  // background: background-QoS pre-render (never takes the owner turn, never throws 429, excluded from agent/owner caps).
+  function enqueue(plan, rec, lane, { wait = false, owner = false, qos = null, background = false, persist = true, start = true } = {}) {
     const isOwner = owner && !lane;
     if (queued(plan.key)) {
       if (isOwner) {
@@ -557,21 +558,39 @@ export function createPreviews({
         if (hit && !hit.owner) {
           hit.owner = true;
           hit.lane = null;
+          hit.qos = 'owner';
+          hit.background = false;
           if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
           if (start) pump();
         } else if (runs.agents?.plan.key === plan.key && runs.agents.waiting) {
           runs.agents.promoted = true;
-          queue.push({ plan, rec, lane: null, owner: true });
+          queue.push({ plan, rec, lane: null, owner: true, qos: 'owner', background: false });
           if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
           if (start) pump();
         } else if (runs.agents?.plan.key === plan.key && persist) {
           persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
         }
+      } else if (lane && !background) {
+        const hit = queue.find((q) => q.plan.key === plan.key);
+        if (hit && hit.background) {
+          hit.lane = lane;
+          hit.qos = 'utility';
+          hit.background = false;
+          if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'agent', lane, wait: false, spec: rec.spec });
+          if (start) pump();
+        }
       }
       return false;
     }
+    if (background) {
+      const bg = queue.filter((q) => q.background).length;
+      if (bg >= RENDERS_ALL * 2) return true;
+      queue.push({ plan, rec, lane: null, owner: false, qos: qos ?? 'background', background: true });
+      if (start) pump();
+      return false;
+    }
     const again = 'ask again once one of them is ready (preview {"id": "<id>"} says).';
-    const mine = queue.filter((q) => q.lane === lane).length;
+    const mine = queue.filter((q) => !q.background && q.lane === lane).length;
     // The owner's read never meets the cap: past LATER_MAX waiting, the oldest waiting gives way
     // (a read of its scene asks for it again), so the newest the owner opened wait.
     if (!lane && mine >= RENDERS_ALL && wait) {
@@ -580,34 +599,39 @@ export function createPreviews({
           const dropped = later.shift();
           if (dropped) persistRemove('preview', dropped.rec.id);
         }
-        later.push({ plan, rec, lane: null, owner: isOwner });
+        later.push({ plan, rec, lane: null, owner: isOwner, background: false });
         if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: isOwner ? 'owner' : 'agent', lane: null, wait: true, spec: rec.spec });
       }
       return true;
     }
     if (!lane && mine >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `the owner has ${mine} previews waiting to be made, the most: ${again}` }, 429);
     if (lane && mine >= LANE_RENDERS) throw new Refusal({ field: 'preview', fix: `lane ${lane} has ${mine} previews waiting to be made, the most for one lane: ${again}` }, 429);
-    const agents = queue.filter((q) => q.lane).length;
+    const agents = queue.filter((q) => !q.background && q.lane).length;
     if (lane && agents >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `agents have ${agents} previews waiting to be made, the most in all: ${again}` }, 429);
-    queue.push({ plan, rec, lane, owner: isOwner });
+    queue.push({ plan, rec, lane, owner: isOwner, qos, background: false });
     if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: isOwner ? 'owner' : 'agent', lane: isOwner ? null : lane, wait: false, spec: rec.spec });
     if (start) pump();
     return false;
   }
   // The owner's waiting previews join the queue while the owner has room in it.
   function fromLater() {
-    while (later.length && queue.filter((q) => !q.lane).length < RENDERS_ALL) {
+    while (later.length && queue.filter((q) => !q.background && !q.lane).length < RENDERS_ALL) {
       const next = later.shift();
       if (!queued(next.plan.key)) queue.push(next);
     }
   }
-  function settle() { if (!runs.owner && !runs.agents && !queue.length && !later.length && stillsRunning === 0 && !stillTurns.length) for (const w of waiters.splice(0)) w(); }
+  const prerenderPending = new Set();
+  function settle() { if (!runs.owner && !runs.agents && !queue.length && !later.length && stillsRunning === 0 && !stillTurns.length && !prerenderPending.size) for (const w of waiters.splice(0)) w(); }
   function pump() {
     fromLater();
     if (stopping) return settle();
     const take = (mine) => { const i = queue.findIndex(mine); return i < 0 ? null : queue.splice(i, 1)[0]; };
     if (!runs.owner) { const next = take((q) => q.owner); if (next) make('owner', next); }
-    if (!runs.agents && !hasOwnerWork()) { const next = take((q) => !q.owner); if (next) make('agents', next); }
+    // Owner-QoS requests always run strictly ahead of agent/background requests; live agents precede background prerenders.
+    if (!runs.agents && !hasOwnerWork()) {
+      const next = take((q) => !q.owner && !q.background) ?? take((q) => q.background);
+      if (next) make('agents', next);
+    }
     return settle();
   }
   async function make(turn, next) {
@@ -625,7 +649,7 @@ export function createPreviews({
         if (next.promoted) return;
       }
       if (!stopping) {
-        await render(next.plan, next.rec, turn === 'owner' ? 'owner' : 'utility');
+        await render(next.plan, next.rec, next.qos ?? (turn === 'owner' ? 'owner' : 'utility'));
         if (!stopping) persistRemove('preview', next.rec.id);
       }
     } catch (e) {
@@ -889,7 +913,7 @@ export function createPreviews({
     const t = seconds(sp.src).toNumber();
     return h.some(([a, b]) => t >= a && t < b);
   }
-  async function makeStill(sp) {
+  async function makeStill(sp, { qos = 'owner' } = {}) {
     const out = stillOf(sp.key);
     const tmp = `${out}.part-${process.pid}-${++stillsMade}.jpg`;
     let args;
@@ -907,17 +931,20 @@ export function createPreviews({
     aborts.add(abort);
     try {
       const go = () => ffmpeg(args, { signal: abort.signal });
-      await withQos('owner', () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+      await withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
       if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
-      fs.renameSync(tmp, out);
-      stillState.made++;
-      if (stillState.made % 50 === 0) evictStills();
+      if (!stopping) {
+        fs.renameSync(tmp, out);
+        stillState.made++;
+        if (stillState.made % 50 === 0) evictStills();
+      }
     } finally {
       aborts.delete(abort);
       fs.rmSync(tmp, { force: true });
     }
   }
-  async function ensureStill(sp, { first = false, previewId = null, spec = null } = {}) {
+  async function ensureStill(sp, { first = false, qos = 'owner', previewId = null, spec = null, persist = true } = {}) {
+    if (stopping) return 'waiting';
     if (fs.existsSync(stillOf(sp.key))) {
       if (previewId) persistRemove('still', previewId);
       return 'ready';
@@ -935,7 +962,7 @@ export function createPreviews({
       stillJobs.set(sp.key, turn.then((ok) => {
         gotSlot = ok;
         if (!ok || stopping) return 'stopped';
-        return makeStill(sp).then(() => {
+        return makeStill(sp, { qos }).then(() => {
           if (!stopping) {
             for (const pid of stillIds.get(sp.key) ?? []) persistRemove('still', pid);
             stillIds.delete(sp.key);
@@ -956,7 +983,7 @@ export function createPreviews({
         else settle();
       }));
     }
-    if (previewId) {
+    if (persist && previewId) {
       if (!stillIds.has(sp.key)) stillIds.set(sp.key, new Set());
       stillIds.get(sp.key).add(previewId);
       persistEnqueue({ kind: 'still', preview_id: previewId, render_key: sp.key, qos: 'owner', first, spec });
@@ -1089,8 +1116,8 @@ export function createPreviews({
           continue;
         }
       } else {
-        const agents = queue.filter((q) => !q.owner).length;
-        const mine = queue.filter((q) => !q.owner && q.lane === lane).length;
+        const agents = queue.filter((q) => !q.owner && !q.background).length;
+        const mine = queue.filter((q) => !q.owner && !q.background && q.lane === lane).length;
         if (agents >= RENDERS_ALL || mine >= LANE_RENDERS) {
           if (!cand.persisted) plans.delete(cand.rec.id);
           persistRemove('preview', cand.rec.id);
@@ -1108,9 +1135,9 @@ export function createPreviews({
         persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: row.qos, lane, wait: row.wait, spec: rec.spec });
       }
       if (isOwner && queue.filter((q) => q.owner).length >= RENDERS_ALL) {
-        later.push({ plan, rec, lane: null, owner: true });
+        later.push({ plan, rec, lane: null, owner: true, background: false });
       } else {
-        queue.push({ plan, rec, lane, owner: isOwner });
+        queue.push({ plan, rec, lane, owner: isOwner, background: false });
       }
       previewsRecovered++;
     }
@@ -1303,8 +1330,79 @@ export function createPreviews({
     } catch { return null; }
   }
 
+  async function lookupStill(a, { owner = false } = {}) {
+    try {
+      const spec = specOf(a);
+      const id = idOf(spec);
+      const rec = load(id);
+      const { sp, why } = await stillPlanOf(rec ?? { id, spec });
+      if (!sp) return { id, status: 'none', why };
+      const dims = { width: sp.box.w, height: sp.box.h, aspect: stillAspect(sp.box) };
+      if (fs.existsSync(stillOf(sp.key))) {
+        if (owner && !rec) save({ id, spec, made: new Date().toISOString(), key: null });
+        return { id, status: 'ready', ...dims, ...(owner ? { url: stillUrl(id) } : {}) };
+      }
+      const failed = stillFailures.get(sp.key);
+      if (failed && Date.now() - failed < retryMs) return { id, status: 'failed' };
+      if (stillJobs.has(sp.key)) return { id, status: 'pending', ...dims };
+      return { id, status: 'not made', ...dims };
+    } catch (e) {
+      if (e instanceof Refusal) return { id: null, status: 'none', why: e.status === 404 || e.status === 410 ? 'not in cut0' : 'cannot be shown' };
+      return { id: null, status: 'failed' };
+    }
+  }
+
+  // Background-QoS pre-rendering of both the audition MP4 preview and first-frame still for an
+  // unattended batch export. Respects holds and load limits, never preempts owner QoS, never throws.
+  function prerender(a) {
+    if (stopping) return Promise.resolve({ skipped: true });
+    let id;
+    let rec;
+    let preview;
+    try {
+      const spec = specOf(a);
+      id = idOf(spec);
+      rec = load(id);
+      if (!rec) {
+        rec = { id, spec, made: new Date().toISOString(), key: null };
+        save(rec);
+      }
+      const plan = planOf(rec);
+      if (rec.key !== plan.key) {
+        if (rec.key && ![...records.values()].some((r) => r !== rec && r.key === rec.key)) fs.rmSync(fileOf(rec.key), { force: true });
+        save({ ...rec, key: plan.key });
+        rec = records.get(id);
+      }
+      preview = fs.existsSync(fileOf(plan.key)) ? 'ready' : 'pending';
+      if (preview !== 'ready') {
+        const full = enqueue(plan, rec, null, { owner: false, qos: 'background', background: true, persist: false });
+        if (full) preview = 'waiting';
+      }
+    } catch (e) {
+      if (!stopping) log(`prerender skipped: ${String(e.message ?? e).slice(0, 200)}`);
+      return Promise.resolve({ skipped: true });
+    }
+    const work = (async () => {
+      try {
+        if (stopping) return { skipped: true };
+        const { sp, why } = await stillPlanOf(rec);
+        if (stopping) return { skipped: true };
+        const still = sp ? (fs.existsSync(stillOf(sp.key)) ? 'ready' : 'pending') : 'none';
+        if (sp && still !== 'ready') ensureStill(sp, { first: false, qos: 'background', persist: false }).catch(() => {});
+        return { id, preview, still, ...(why ? { still_why: why } : {}) };
+      } catch (e) {
+        if (!stopping) log(`prerender skipped: ${String(e.message ?? e).slice(0, 200)}`);
+        return { skipped: true };
+      }
+    })();
+    prerenderPending.add(work);
+    work.finally(() => { prerenderPending.delete(work); settle(); });
+    return work;
+  }
+  const prerenderExport = (project, exportId) => prerender({ project, recipe: 'range', of: { export: exportId } });
+
   return {
-    request, named, lookup, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
+    request, named, lookup, lookupStill, prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.
@@ -1315,6 +1413,7 @@ export function createPreviews({
       later.length = 0;
       for (const t of stillTurns.splice(0)) t.go(false);
       for (const a of aborts) a.abort();
+      if (prerenderPending.size) await Promise.all([...prerenderPending]);
       while (runs.owner || runs.agents || stillsRunning > 0) await sleep(20);
       settle();
     },
