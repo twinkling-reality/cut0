@@ -53,6 +53,16 @@ export function finalCut(store, project) {
     }
     return cache.get(k);
   }
+  // A sequence's own metadata (origin, ref_kind, angles) from one read.
+  function sequenceInfo(sequence, run = null) {
+    const k = `info/${sequence}/${run ?? ''}`;
+    if (!cache.has(k)) {
+      const at = run ?? newestRun.get(project, sequence)?.run ?? null;
+      const obs = at ? store.listObservations({ project, asset: sequence, name: 'fcp.sequence', run: at, latest: false, full: true, limit: 1 })[0] : null;
+      cache.set(k, obs?.value ?? null);
+    }
+    return cache.get(k);
+  }
   // What the newest read of a sequence marks: { edits (times between spine items), gaps,
   // transitions, markers: [{ t, kind }] }, from the same read as its placements.
   function marks(sequence) {
@@ -89,6 +99,7 @@ export function finalCut(store, project) {
         .filter((o) => o.value?.of === 'project').map((o) => [o.about.asset, o.value]));
       // As the read wrote them: the order of the library's projects.
       for (const o of store.listObservations({ project, name: 'fcp.sequence', run: r.run, latest: false, full: true, limit: 100000 }).sort((x, y) => numId(x.id) - numId(y.id))) {
+        if (o.value?.is_reference) continue;
         const id = o.about.asset;
         const n = names.get(id);
         out.push({
@@ -152,7 +163,7 @@ export function finalCut(store, project) {
     if (!cache.has(k)) cache.set(k, frameRate(store.getAsset(sequence)));
     return cache.get(k);
   }
-  return { read, marks, projects, anchorAt, timeOf, piece, rateOf };
+  return { read, sequenceInfo, marks, projects, anchorAt, timeOf, piece, rateOf };
 }
 
 // What a list of ranges plays, as segments { asset, in, out, rate } (whole files and projects from

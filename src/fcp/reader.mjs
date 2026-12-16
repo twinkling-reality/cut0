@@ -31,6 +31,13 @@ export const PORT_VERSION = '0.2.0';
 export const MOVIES = (() => { const p = path.join(os.homedir(), 'Movies'); try { return fs.realpathSync(p); } catch { return p; } })();
 const STANDARD_ROLES = new Set(['video', 'titles', 'dialogue', 'music', 'effects']);
 const IGNORE_PARAMS = new Set(['Link Dimensions', 'Can Apply Speed', 'Ease In On First Keyframe']);
+const MAX_REF_DEPTH = 8;
+const AUDIO_SOURCE_TYPES = new Set(['FFAnchoredAngleAudioComponentSource', 'FFAnchoredClipAudioComponentSource']);
+const EXPLICIT_VIDEO_ANGLE_KEYS = ['activeVideoAngleID', 'mcActiveVideoAngleID', 'videoAngleID', 'videoAngle'];
+const EXPLICIT_AUDIO_SINGLE_KEYS = ['activeAudioAngleID', 'mcActiveAudioAngleID', 'audioAngleID', 'audioAngle'];
+const EXPLICIT_AUDIO_LIST_KEYS = ['audioAngleIDs', 'activeAudioAngleIDs', 'audioAngles', 'activeAudioComponentSources'];
+const GENERIC_ANGLE_KEYS = ['angleID', 'angleId'];
+const AUDIO_COMPONENT_ANGLE_KEYS = ['angleID', 'angleId', 'audioAngleID', 'sourceAngleID', 'activeAudioAngleID', 'mcActiveAudioAngleID'];
 // An effect or template that comes with Final Cut Pro (or a plug-in), by its id; any other is a
 export const builtInEffect = (id) => typeof id === 'string' && (['.../', 'FxPlug:', 'AudioUnit:', 'FF', 'HE'].some((x) => id.startsWith(x)) || id.endsWith('.effectBundle'));
 
@@ -269,6 +276,160 @@ function lenPy(x) {
   return x.length ?? 0;
 }
 
+const strId = (v) => (typeof v === 'string' && v.length > 0 ? v : null);
+
+function firstKey(map, keys) {
+  if (!isMap(map)) return null;
+  for (const k of keys) {
+    const v = strId(get(map, k));
+    if (v) return v;
+  }
+  const sub = get(map, 'metadata');
+  if (isMap(sub)) {
+    for (const k of keys) {
+      const v = strId(get(sub, k));
+      if (v) return v;
+    }
+  }
+  return null;
+}
+
+function isEnabledMap(m) {
+  if (!isMap(m)) return true;
+  if (eqNum(get(m, 'playEnable'), 0)) return false;
+  if (get(m, 'enabled') === false || eqNum(get(m, 'enabled'), 0)) return false;
+  return true;
+}
+
+function collectAudioAngles(v, out, depth = 0) {
+  if (depth > 4) return;
+  const s = strId(v);
+  if (s) { out.push(s); return; }
+  if (Array.isArray(v) || v instanceof Set) {
+    for (const el of v) collectAudioAngles(el, out, depth + 1);
+    return;
+  }
+  if (isMap(v)) {
+    if (!isEnabledMap(v)) return;
+    const hit = firstKey(v, AUDIO_COMPONENT_ANGLE_KEYS);
+    if (hit) { out.push(hit); return; }
+    for (const val of v.values()) {
+      if (isMap(val) || Array.isArray(val) || val instanceof Set) collectAudioAngles(val, out, depth + 1);
+    }
+  }
+}
+
+function sequenceKind(rst, rpk, prim) {
+  const sm = rst.meta(rpk);
+  const pt = prim ? rst.type(prim) : null;
+  const pm = prim ? rst.meta(prim) : new Map();
+  if (
+    pt === 'FFAnchoredStack'
+    || truthy(get(pm, 'isMultiCamClip'))
+    || truthy(get(sm, 'isMultiCamClip'))
+    || (prim !== null && rst.rel(prim, 'multiCamItems').length > 0)
+    || (prim !== null && rst.rel(prim, 'containedItems').some((c) => rst.type(c) === 'FFAnchoredAngle'))
+  ) return 'multicam';
+  if (
+    truthy(get(pm, 'isSyncronized'))
+    || truthy(get(sm, 'isSyncronized'))
+    || truthy(get(pm, 'isSynchronized'))
+    || truthy(get(sm, 'isSynchronized'))
+  ) return 'sync';
+  if (truthy(get(pm, 'isCompoundClip')) || truthy(get(sm, 'isCompoundClip'))) return 'compound';
+  if (truthy(get(pm, 'isProject')) || truthy(get(sm, 'isProject'))) return 'project';
+  return 'sequence';
+}
+
+function extractMulticamAngles(st, pk, isMulticamRef) {
+  const m = st.meta(pk);
+  let videoAngle = firstKey(m, EXPLICIT_VIDEO_ANGLE_KEYS);
+  const audioAngles = [];
+  let hasHint = !!videoAngle;
+  const pullExplicitAudio = (map) => {
+    if (!isMap(map)) return;
+    for (const k of EXPLICIT_AUDIO_SINGLE_KEYS) {
+      const v = firstKey(map, [k]);
+      if (v) { audioAngles.push(v); hasHint = true; }
+    }
+    for (const k of EXPLICIT_AUDIO_LIST_KEYS) {
+      if (map.has(k)) { collectAudioAngles(map.get(k), audioAngles); hasHint = true; }
+      const sub = get(map, 'metadata');
+      if (isMap(sub) && sub.has(k)) { collectAudioAngles(sub.get(k), audioAngles); hasHint = true; }
+    }
+  };
+  pullExplicitAudio(m);
+  for (const med of st.rel(pk, 'media')) {
+    const mm = st.meta(med);
+    if (!videoAngle) { const v = firstKey(mm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
+    pullExplicitAudio(mm);
+  }
+  const seenComp = new Set();
+  const visitAudioSource = (c) => {
+    if (seenComp.has(c)) return;
+    seenComp.add(c);
+    const cm = st.meta(c);
+    if (!isEnabledMap(cm)) return;
+    hasHint = true;
+    const hit = firstKey(cm, AUDIO_COMPONENT_ANGLE_KEYS);
+    if (hit) { audioAngles.push(hit); return; }
+    for (const med of st.rel(c, 'media')) {
+      const mh = firstKey(st.meta(med), AUDIO_COMPONENT_ANGLE_KEYS);
+      if (mh) audioAngles.push(mh);
+    }
+  };
+  for (const relName of ['activeAudioComponentSources', 'audioComponentSources']) {
+    for (const c of st.rel(pk, relName)) visitAudioSource(c);
+  }
+  for (const c of st.rel(pk, 'anchoredItems')) {
+    if (AUDIO_SOURCE_TYPES.has(st.type(c))) visitAudioSource(c);
+  }
+  for (const c of st.rel(pk, 'containedItems')) {
+    const ct = st.type(c);
+    const cm = st.meta(c);
+    if (AUDIO_SOURCE_TYPES.has(ct)) { visitAudioSource(c); continue; }
+    if (ct !== 'FFAnchoredMediaComponent') continue;
+    if (!videoAngle) { const v = firstKey(cm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
+    pullExplicitAudio(cm);
+    for (const med of st.rel(c, 'media')) {
+      const mm = st.meta(med);
+      if (!videoAngle) { const v = firstKey(mm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
+      pullExplicitAudio(mm);
+    }
+    if (isMulticamRef && isEnabledMap(cm)) {
+      const psk = String(get(cm, 'providerSourceKey') ?? '').toLowerCase();
+      const isAudioComp = psk.includes('audio') || psk === 'a' || (cm.has('anchoredLane') && Number(cm.get('anchoredLane')) < 0);
+      const gid = firstKey(cm, GENERIC_ANGLE_KEYS);
+      if (gid) {
+        if (isAudioComp) audioAngles.push(gid);
+        else if (!videoAngle) videoAngle = gid;
+      }
+    }
+    for (const a of st.rel(c, 'anchoredItems')) {
+      const at = st.type(a);
+      if (AUDIO_SOURCE_TYPES.has(at)) { visitAudioSource(a); continue; }
+      if (isMulticamRef && at === 'FFAnchoredMediaComponent') {
+        const am = st.meta(a);
+        if (isEnabledMap(am)) {
+          const gid = firstKey(am, GENERIC_ANGLE_KEYS);
+          if (gid) audioAngles.push(gid);
+        }
+      }
+    }
+  }
+  if (!isMulticamRef && !hasHint) return { videoAngle: null, audioAngles: [] };
+  if (!videoAngle && isMulticamRef) {
+    videoAngle = firstKey(m, GENERIC_ANGLE_KEYS);
+    if (!videoAngle) {
+      for (const med of st.rel(pk, 'media')) {
+        videoAngle = firstKey(st.meta(med), GENERIC_ANGLE_KEYS);
+        if (videoAngle) break;
+      }
+    }
+  }
+  return { videoAngle, audioAngles: [...new Set(audioAngles)] };
+}
+
 export class Library {
   constructor(folder, opts = {}) {
     this.folder = path.resolve(folder);
@@ -281,6 +442,10 @@ export class Library {
     this.assets = new Map();
     this.assetLabel = new Map();
     this.sequences = new Map();
+    this.references = new Map();
+    this._refStack = new Set();
+    this._inlineStack = new Set();
+    this._refDepth = 0;
     this.notes = [];
   }
 
@@ -356,6 +521,7 @@ export class Library {
     }
     out.events = pairs.map(([, oev]) => oev);
     out.projects = outProjects;
+    if (!this.compat && this.references.size) out.references = [...this.references.values()];
     const assets = [...this.assets.values()];
     if (!this.keep) assets.sort((a, b) => Number(String(a.ref).split('-')[1]) - Number(String(b.ref).split('-')[1]));
     out.assets = assets;
@@ -467,11 +633,17 @@ export class Library {
     this.stats = new Counter(); this.lanes = new Counter();
     this.effectsUsed = new Map(); this.markers = []; this.assetsUsed = new Set();
     const spinePk = seq ? st.one(seq, 'primaryObject') : null;
+    const seqUID = get(sm, 'mediaIdentifier');
     let timeline = []; let spineEnd = null;
     if (spinePk) {
       const spm = st.meta(spinePk);
       const origin = or(frac(get(spm, 'unclippedStart')), new Fraction(0n));
-      [timeline, spineEnd] = this.storyline(st, spinePk, origin, new Fraction(0n), 0);
+      if (!this.compat && truthy(seqUID)) this._refStack.add(seqUID);
+      try {
+        [timeline, spineEnd] = this.storyline(st, spinePk, origin, new Fraction(0n), 0);
+      } finally {
+        if (!this.compat && truthy(seqUID)) this._refStack.delete(seqUID);
+      }
     }
     const vp = get(im, 'videoProps');
     const lanes = this.lanes.entries().sort((a, b) => a[0] - b[0]);
@@ -761,6 +933,171 @@ export class Library {
     };
   }
 
+  findSequence(st, refId) {
+    if (this.sequences.has(refId)) return this.sequences.get(refId);
+    for (const pk of st.ofType('FFAnchoredSequence')) {
+      if (get(st.meta(pk), 'mediaIdentifier') === refId) return [st, pk];
+    }
+    return null;
+  }
+
+  withIsolatedState(fd, fn) {
+    const saved = {
+      fd: this.fd, stats: this.stats, lanes: this.lanes,
+      effectsUsed: this.effectsUsed, markers: this.markers, assetsUsed: this.assetsUsed,
+    };
+    this.fd = fd || this.fd;
+    this.stats = new Counter();
+    this.lanes = new Counter();
+    this.effectsUsed = new Map();
+    this.markers = [];
+    this.assetsUsed = new Set();
+    try {
+      return fn();
+    } finally {
+      Object.assign(this, saved);
+    }
+  }
+
+  placeContainerAnchored(st, pk, origin, out) {
+    for (const a of st.rel(pk, 'anchoredItems')) {
+      const at = st.type(a);
+      if (String(at).endsWith('Marker') && at !== 'FFAnchoredMediaComponent') continue;
+      if (AUDIO_SOURCE_TYPES.has(at)) continue;
+      const am = st.meta(a);
+      const ap = pair(get(am, 'anchorPair')) || [new Fraction(0n), new Fraction(0n)];
+      const acr = pair(get(am, 'clippedRange'));
+      const aLocal = acr ? acr[0] : new Fraction(0n);
+      const tParent = ap[1].add(aLocal.sub(ap[0]));
+      const tProj = tParent.sub(origin);
+      let alane = am.has('anchoredLane') ? am.get('anchoredLane') : 0;
+      alane = eqNum(alane, 999999) ? 0 : alane;
+      out.push(this.place(st, a, alane, tProj, 1, 0));
+    }
+  }
+
+  readReference(rst, rpk, refId) {
+    if (this.compat || this.brief) return null;
+    if (this.references.has(refId)) return this.references.get(refId);
+    if (this._refDepth >= MAX_REF_DEPTH || this._refStack.has(refId)) return null;
+    this._refStack.add(refId);
+    this._refDepth++;
+    try {
+      const sm = rst.meta(rpk);
+      const infoPk = rst.one(rpk, 'sequenceInfo');
+      const im = infoPk ? rst.meta(infoPk) : new Map();
+      const mr = pair(get(im, 'mediaRange'));
+      const ownFd = frac(get(im, 'timecodeFrameDuration'));
+      const fd = ownFd || this.fd;
+      const vp = get(im, 'videoProps');
+      const format = or(get(im, 'videoFormatKey'), isMap(vp) ? get(vp, 'FFVideoFormat.name') : null);
+      const pb = /\{\{\s*-?\d+,\s*-?\d+\},\s*\{(\d+),\s*(\d+)\}\}/.exec(String(isMap(vp) ? get(vp, 'PB') ?? '' : ''));
+      const named = /(\d{3,4})p/.exec(String(format ?? ''));
+      const frameSize = pb ? [Number(pb[1]), Number(pb[2])] : named ? [null, Number(named[1])] : null;
+      const audioRate = or(get(im, 'audioSampleRate'), get(sm, 'audioSampleRate'));
+      const prim = rst.one(rpk, 'primaryObject');
+      const pt = prim ? rst.type(prim) : null;
+      const pm = prim ? rst.meta(prim) : new Map();
+      const kind = sequenceKind(rst, rpk, prim);
+      const origin = or(frac(get(pm, 'unclippedStart')), mr ? mr[0] : null) ?? new Fraction(0n);
+      const displayName = get(sm, 'displayName');
+      const base = {
+        id: refId,
+        kind,
+        ...(this.names.keep && truthy(displayName) ? { name: displayName } : {}),
+        format,
+        fps: truthy(fd) ? pyRound(new Fraction(1n).div(fd).toNumber(), 3) : null,
+        frameDuration: truthy(fd) ? `${fd.n}/${fd.d}s` : null,
+        frameSize,
+        audioRate,
+        originR: rat(origin),
+      };
+      const entry = this.withIsolatedState(fd, () => {
+        if (kind === 'multicam') {
+          const mc = prim ? rst.rel(prim, 'multiCamItems') : [];
+          const ci = prim ? rst.rel(prim, 'containedItems') : [];
+          const anglePks = mc.length ? [...new Set([...mc, ...ci])] : ci;
+          const angles = [];
+          let maxEnd = new Fraction(0n);
+          for (const apk of anglePks) {
+            const am = rst.meta(apk);
+            const at = rst.type(apk);
+            const angleId = or(get(am, 'angleID'), or(get(am, 'angleId'), rst.ident(apk)));
+            const angleEnabled = !eqNum(get(am, 'playEnable'), 0);
+            const angleOrigin = or(frac(get(am, 'unclippedStart')), origin);
+            const kids = rst.rel(apk, 'containedItems');
+            const isDirectClip = at !== 'FFAnchoredAngle' && !truthy(get(am, 'isSpine')) && (
+              at !== 'FFAnchoredCollection'
+              || (kids.length > 0 && kids.every((c) => rst.type(c) === 'FFAnchoredMediaComponent' || rst.type(c) === 'FFAnchoredGeneratorComponent'))
+            );
+            let angleTimeline = [];
+            let angleEnd = null;
+            if (isDirectClip) {
+              const aKey = `${rst.path ?? ''}\u0000${apk}`;
+              this._inlineStack.add(aKey);
+              try {
+                const one = this.place(rst, apk, 0, new Fraction(0n), 0, 0);
+                if (one.kind === 'compound' && !one.ref && one.assetUIDs?.length) one.kind = 'clip';
+                angleTimeline = [one];
+                angleEnd = frac(one.durationR) ?? new Fraction(0n);
+              } finally {
+                this._inlineStack.delete(aKey);
+              }
+            } else {
+              [angleTimeline, angleEnd] = this.storyline(rst, apk, angleOrigin, new Fraction(0n), 0, 0);
+              this.placeContainerAnchored(rst, apk, angleOrigin, angleTimeline);
+            }
+            if (angleEnd) {
+              const relEnd = angleOrigin.sub(origin).add(angleEnd);
+              if (maxEnd.lt(relEnd)) maxEnd = relEnd;
+            }
+            angles.push({
+              id: angleId,
+              ...(this.names.keep && truthy(get(am, 'displayName')) ? { name: am.get('displayName') } : {}),
+              enabled: angleEnabled,
+              originR: rat(angleOrigin),
+              timeline: angleTimeline,
+            });
+          }
+          const dur = mr ? mr[1] : maxEnd;
+          return { ...base, durationR: rat(dur), duration: secs(dur), angles };
+        }
+        let timeline = [];
+        let end = null;
+        if (prim !== null) {
+          const primKids = rst.rel(prim, 'containedItems');
+          const isDirectClip = pt === 'FFAnchoredClip'
+            || pt === 'FFAnchoredMediaComponent'
+            || pt === 'FFAnchoredGeneratorComponent'
+            || (pt === 'FFAnchoredCollection' && !truthy(get(pm, 'isSpine')) && primKids.length > 0
+              && primKids.every((c) => rst.type(c) === 'FFAnchoredMediaComponent' || rst.type(c) === 'FFAnchoredGeneratorComponent'));
+          if (isDirectClip) {
+            const pKey = `${rst.path ?? ''}\u0000${prim}`;
+            this._inlineStack.add(pKey);
+            try {
+              const one = this.place(rst, prim, 0, new Fraction(0n), 0, 0);
+              if (one.kind === 'compound' && !one.ref && one.assetUIDs?.length) one.kind = 'clip';
+              timeline = [one];
+              end = frac(one.durationR) ?? new Fraction(0n);
+            } finally {
+              this._inlineStack.delete(pKey);
+            }
+          } else {
+            [timeline, end] = this.storyline(rst, prim, origin, new Fraction(0n), 0, 0);
+            this.placeContainerAnchored(rst, prim, origin, timeline);
+          }
+        }
+        const dur = mr ? mr[1] : (end ?? new Fraction(0n));
+        return { ...base, durationR: rat(dur), duration: secs(dur), timeline };
+      });
+      this.references.set(refId, entry);
+      return entry;
+    } finally {
+      this._refDepth--;
+      this._refStack.delete(refId);
+    }
+  }
+
   // one item at a known project start time, with its connected items and markers
   place(st, pk, lane, projectStart, depth, parentIndex) {
     const m = st.meta(pk);
@@ -806,12 +1143,49 @@ export class Library {
           }
         }
       }
-      if (truthy(item.ref) && this.sequences.has(item.ref)) {
-        const [rst, rpk] = this.sequences.get(item.ref);
-        const prim = rst.one(rpk, 'primaryObject');
-        const pm = prim ? rst.meta(prim) : new Map();
-        item.refKind = truthy(get(pm, 'isCompoundClip')) ? 'compound' : (truthy(get(pm, 'isProject')) ? 'project' : 'sequence');
-        item.refItems = prim ? rst.rel(prim, 'containedItems').length : 0;
+      if (this.compat) {
+        if (truthy(item.ref) && this.sequences.has(item.ref)) {
+          const [rst, rpk] = this.sequences.get(item.ref);
+          const prim = rst.one(rpk, 'primaryObject');
+          const pm = prim ? rst.meta(prim) : new Map();
+          item.refKind = truthy(get(pm, 'isCompoundClip')) ? 'compound' : (truthy(get(pm, 'isProject')) ? 'project' : 'sequence');
+          item.refItems = prim ? rst.rel(prim, 'containedItems').length : 0;
+        }
+      } else {
+        if (truthy(item.ref)) {
+          const found = this.findSequence(st, item.ref);
+          if (found) {
+            const [rst, rpk] = found;
+            const prim = rst.one(rpk, 'primaryObject');
+            item.refKind = sequenceKind(rst, rpk, prim);
+            const mc = prim ? rst.rel(prim, 'multiCamItems') : [];
+            item.refItems = prim ? (mc.length || rst.rel(prim, 'containedItems').length) : 0;
+            this.readReference(rst, rpk, item.ref);
+          }
+        }
+        if (kind === 'reference' || kind === 'compound' || item.refKind === 'multicam') {
+          const mcAngles = extractMulticamAngles(st, pk, item.refKind === 'multicam');
+          if (mcAngles.videoAngle) item.videoAngle = mcAngles.videoAngle;
+          if (mcAngles.audioAngles.length) item.audioAngles = mcAngles.audioAngles;
+        }
+        if (!this.brief && kind === 'compound' && !truthy(item.ref) && typ === 'FFAnchoredCollection') {
+          const inlineKids = st.rel(pk, 'containedItems');
+          const inlineKey = `${st.path ?? ''}\u0000${pk}`;
+          if (inlineKids.length && this._refDepth < MAX_REF_DEPTH && !this._inlineStack.has(inlineKey)) {
+            this._inlineStack.add(inlineKey);
+            this._refDepth++;
+            try {
+              const innerOrigin = or(frac(get(m, 'unclippedStart')), new Fraction(0n));
+              const [innerTimeline, innerEnd] = this.withIsolatedState(this.fd, () => this.storyline(st, pk, innerOrigin, new Fraction(0n), 0, 0));
+              if (innerTimeline.length) {
+                item.inner = { originR: rat(innerOrigin), durationR: rat(innerEnd ?? new Fraction(0n)), timeline: innerTimeline };
+              }
+            } finally {
+              this._refDepth--;
+              this._inlineStack.delete(inlineKey);
+            }
+          }
+        }
       }
     }
     if (kind === 'storyline') {
@@ -834,6 +1208,7 @@ export class Library {
         continue;
       }
       if (at === 'FFAnchoredMediaComponent' && typ !== 'FFAnchoredCollection') continue; // a clip's own audio component
+      if (!this.compat && AUDIO_SOURCE_TYPES.has(at)) continue;
       let alane = am.has('anchoredLane') ? am.get('anchoredLane') : 0;
       alane = eqNum(alane, 999999) ? 0 : alane;
       connected.push(this.place(st, a, alane, tProj, depth + 1, parentIndex));

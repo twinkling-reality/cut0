@@ -50,6 +50,7 @@ const IMAGE_TYPE = /image|jpeg|png|heic|heif|tiff|gif|bmp|raw|dng/i;
 const hex = (...parts) => crypto.createHash('sha256').update(parts.join('\u0000')).digest('hex');
 export const mediaAssetId = (uid) => `a${hex('fcp-asset', uid).slice(0, 16)}`;
 export const sequenceAssetId = (id) => `a${hex('fcp-project', id).slice(0, 16)}`;
+export const refSequenceAssetId = (ref) => `a${hex('fcp-reference', ref).slice(0, 16)}`;
 // "1001/24000s" to "1001/24000"; "5s" to "5".
 const ratStr = (r) => (typeof r === 'string' && /^-?\d+(\/\d+)?s$/.test(r) ? r.slice(0, -1) : null);
 const ratQ = (r) => { const s = ratStr(r); return s === null ? null : seconds(s); };
@@ -161,6 +162,142 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
     if (keepNames && typeof a.ref === 'string') items.push({ name: 'fcp.name', about: { asset: id, in: null, out: null }, value: { name: a.ref, of: 'media' }, text: a.ref, class: 'P' });
   }
   const sequences = [];
+  const refList = Array.isArray(doc.references) ? doc.references : [];
+  const refIdSet = new Set(refList.map((r) => r.id));
+  const emittedRefs = new Set();
+
+  const walkItem = (seqId, ownerMeta, it, parent, { angleId = null, ownerKey, formatFallback = null } = {}) => {
+    const a = ratQ(it.startR ?? it.atR);
+    const d = ratQ(it.durationR);
+    const about = a && d ? { asset: seqId, in: a.toString(), out: a.add(d).toString() } : null;
+    if (!about) {
+      // a connected storyline stores no length of its own; its items carry the ranges
+      for (const c of [...(it.connected || []), ...(it.items || [])]) walkItem(seqId, ownerMeta, c, parent, { angleId, ownerKey, formatFallback });
+      return;
+    }
+    let refSeqId = null;
+    if (it.ref && refIdSet.has(it.ref)) refSeqId = refSequenceAssetId(it.ref);
+    else if (!it.ref && it.inner && Array.isArray(it.inner.timeline) && it.inner.timeline.length > 0) {
+      const inlineKey = `${ownerKey}:${it.id}`;
+      refSeqId = emitReference({
+        id: inlineKey, kind: 'compound', originR: it.inner.originR ?? '0s',
+        durationR: it.inner.durationR ?? it.durationR ?? null, duration: it.duration ?? null,
+        ...(formatFallback ?? {}), timeline: it.inner.timeline,
+      });
+    }
+    const sources = [];
+    const fileRefs = [];
+    const uses = [];
+    if (!refSeqId) {
+      for (const uid of it.assetUIDs || []) {
+        const m = media.get(uid);
+        const s = ratQ(it.sourceStartR);
+        const dr = ratQ(it.durationR);
+        if (m && s && dr && m.type !== 'image') {
+          const tin = s.sub(m.start);
+          sources.push(`cut0://range/${m.id}/${tin}-${tin.add(dr)}`);
+          if (m.file) {
+            fileRefs.push(`cut0://range/${m.file}/${tin}-${tin.add(dr)}`);
+            uses.push({ m, about: { asset: m.file, in: tin.toString(), out: tin.add(dr).toString() } });
+          }
+        } else if (m) {
+          sources.push(`cut0://asset/${m.id}`);
+          if (m.file) {
+            fileRefs.push(`cut0://asset/${m.file}`);
+            uses.push({ m, about: { asset: m.file, in: null, out: null } });
+          }
+        }
+      }
+    }
+    // A split edit: the clip's sound plays over its own range of the film, from its own source range.
+    let audio = null;
+    const [aAt, aDur, aSrc] = [ratQ(it.audio?.startR), ratQ(it.audio?.durationR), ratQ(it.audio?.sourceStartR)];
+    if (it.kind === 'clip' && aAt && aDur && aSrc) {
+      const aSources = [];
+      const aFiles = [];
+      for (const uid of it.assetUIDs || []) {
+        const m = media.get(uid);
+        if (!m || m.type === 'image') continue;
+        const tin = aSrc.sub(m.start);
+        if (tin.cmp(seconds(0)) < 0) continue;
+        aSources.push(`cut0://range/${m.id}/${tin}-${tin.add(aDur)}`);
+        if (m.file) aFiles.push(`cut0://range/${m.file}/${tin}-${tin.add(aDur)}`);
+      }
+      audio = { in: aAt.toString(), out: aAt.add(aDur).toString(), lead_s: it.audio.lead ?? null, trail_s: it.audio.trail ?? null, parts: it.audio.parts ?? null, sources: aSources, ...(aFiles.length ? { files: aFiles } : {}) };
+    }
+    const base = { item: it.id, tc: it.tc ?? null, ...(angleId ? { angle_id: angleId } : {}) };
+    // On the file: where this range of it sits in the film or referenced sequence.
+    for (const u of uses) {
+      items.push({ name: 'fcp.use', about: u.about, value: { ...base, sequence: seqId, ...ownerMeta, kind: it.kind, lane: it.lane ?? 0, at: { in: about.in, out: about.out }, media: u.m.id, enabled: it.enabled ?? true } });
+    }
+    const srcStartStr = refSeqId ? ratStr(it.sourceStartR) : null;
+    items.push({
+      name: 'fcp.placement', about,
+      value: {
+        ...base, kind: it.kind, lane: it.lane ?? 0, connected_to: parent, sources, ...(fileRefs.length ? { files: fileRefs } : {}), roles: it.roles ?? [], enabled: it.enabled ?? true,
+        ...(it.ref ? { ref: it.ref, ref_kind: it.refKind ?? null } : {}),
+        ...(refSeqId ? { ref_sequence: refSeqId, ...(srcStartStr !== null ? { source_start: srcStartStr } : {}) } : {}),
+        ...(typeof it.videoAngle === 'string' && it.videoAngle ? { video_angle: it.videoAngle } : {}),
+        ...(Array.isArray(it.audioAngles) && it.audioAngles.length ? { audio_angles: it.audioAngles } : {}),
+        ...(it.retimed ? { retimed: true } : {}),
+        ...(it.rateConform ? { rate_conform: it.rateConform } : {}), ...(it.components ? { components: it.components } : {}), ...(audio ? { audio } : {}),
+      },
+    });
+    if (it.kind === 'title' || it.kind === 'generator') {
+      items.push({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
+    }
+    for (const e of it.effects || []) {
+      items.push({ name: 'fcp.effect', about, value: typeof e === 'string' ? { ...base, name: e } : { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+    }
+    for (const e of it.adjusted || []) items.push({ name: 'fcp.effect', about, value: { ...base, name: e.effect, intrinsic: true, params: e.params ?? [] } });
+    if (it.volume) items.push({ name: 'fcp.volume', about, value: { ...base, ...it.volume } });
+    if (it.audioFades && Object.keys(it.audioFades).some((k) => k.endsWith('Offset'))) items.push({ name: 'fcp.audio_fades', about, value: { ...base, ...it.audioFades } });
+    if (it.kind === 'transition') items.push({ name: 'fcp.transition', about, value: { ...base, effects: it.effects ?? [], head_shift: it.headShift ?? null } });
+    if (keepNames && typeof it.name === 'string') items.push({ name: 'fcp.name', about, value: { ...base, name: it.name, of: 'item' }, text: it.name, class: 'P' });
+    for (const c of it.connected || []) walkItem(seqId, ownerMeta, c, it.id, { angleId, ownerKey, formatFallback });
+    for (const c of it.items || []) walkItem(seqId, ownerMeta, c, it.id, { angleId, ownerKey, formatFallback });
+  };
+
+  const emitReference = (ref) => {
+    const refSeqId = refSequenceAssetId(ref.id);
+    if (emittedRefs.has(refSeqId)) return refSeqId;
+    emittedRefs.add(refSeqId);
+    const dur = ratQ(ref.durationR);
+    const rate = rateOfFrame(ref.frameDuration);
+    const angles = Array.isArray(ref.angles) ? ref.angles : null;
+    const probe = {
+      source: EXTRACTOR, fcp: { reference: ref.id, ref_kind: ref.kind ?? 'compound' }, type: 'sequence',
+      duration: ref.duration ?? null, ...(dur ? { duration_exact: dur.toString() } : {}), fps: ref.fps ?? null, rate,
+      width: ref.frameSize?.[0] ?? null, height: ref.frameSize?.[1] ?? null, format: ref.format ?? null, sound: ref.audioRate ? { rate: ref.audioRate } : null,
+    };
+    assets.push({ id: refSeqId, type: 'sequence', path: `fcp://library/${libKey}/reference/${ref.id}`, probe });
+    const whole = { asset: refSeqId, in: null, out: null };
+    items.push({
+      name: 'fcp.sequence', about: whole,
+      value: {
+        is_reference: true, reference: ref.id, ref_kind: ref.kind ?? 'compound', origin: ratStr(ref.originR) ?? '0',
+        format: ref.format ?? null, frame_size: ref.frameSize ?? null, fps: ref.fps ?? null, frame_duration: ratStr(ref.frameDuration),
+        audio_rate: ref.audioRate ?? null, duration: ref.duration ?? null,
+        ...(angles ? {
+          angles: angles.map((a) => ({
+            id: a.id, enabled: a.enabled !== false, ...(ratStr(a.originR) !== null ? { origin: ratStr(a.originR) } : {}),
+          })),
+        } : {}),
+      },
+    });
+    if (keepNames && typeof ref.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: ref.name, of: 'reference' }, text: ref.name, class: 'P' });
+    const fmt = { format: ref.format ?? null, frameSize: ref.frameSize ?? null, fps: ref.fps ?? null, frameDuration: ref.frameDuration ?? null, audioRate: ref.audioRate ?? null };
+    if (angles) {
+      for (const a of angles) {
+        if (keepNames && typeof a.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: a.name, of: 'angle', angle: a.id }, text: a.name, class: 'P' });
+        for (const it of a.timeline || []) walkItem(refSeqId, { reference: ref.id }, it, null, { angleId: a.id, ownerKey: `${ref.id}:${a.id}`, formatFallback: fmt });
+      }
+    } else {
+      for (const it of ref.timeline || []) walkItem(refSeqId, { reference: ref.id }, it, null, { ownerKey: ref.id, formatFallback: fmt });
+    }
+    return refSeqId;
+  };
+
   for (const p of doc.projects || []) {
     const id = sequenceAssetId(p.id);
     const dur = ratQ(p.durationR);
@@ -179,82 +316,8 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
         duration: p.duration ?? null, duration_tc: p.durationTC ?? null, saved: p.modDate ?? null, items: p.stats ?? {}, lanes: p.lanes ?? {}, media_used: p.assetsUsed ?? 0, timing: p.timingCheck ?? null },
     });
     if (keepNames && typeof p.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: p.name, of: 'project', event: p.event ?? null }, text: p.name, class: 'P' });
-    const on = (startR, durationR) => {
-      const a = ratQ(startR);
-      const d = ratQ(durationR);
-      return a && d ? { asset: id, in: a.toString(), out: a.add(d).toString() } : null;
-    };
-    const walk = (it, parent) => {
-      const about = on(it.startR ?? it.atR, it.durationR);
-      if (!about) {
-        // a connected storyline stores no length of its own; its items carry the ranges
-        for (const c of [...(it.connected || []), ...(it.items || [])]) walk(c, parent);
-        return;
-      }
-      const sources = [];
-      const fileRefs = [];
-      const uses = [];
-      for (const uid of it.assetUIDs || []) {
-        const m = media.get(uid);
-        const s = ratQ(it.sourceStartR);
-        const d = ratQ(it.durationR);
-        if (m && s && d && m.type !== 'image') {
-          const tin = s.sub(m.start);
-          sources.push(`cut0://range/${m.id}/${tin}-${tin.add(d)}`);
-          if (m.file) {
-            fileRefs.push(`cut0://range/${m.file}/${tin}-${tin.add(d)}`);
-            uses.push({ m, about: { asset: m.file, in: tin.toString(), out: tin.add(d).toString() } });
-          }
-        } else if (m) {
-          sources.push(`cut0://asset/${m.id}`);
-          if (m.file) {
-            fileRefs.push(`cut0://asset/${m.file}`);
-            uses.push({ m, about: { asset: m.file, in: null, out: null } });
-          }
-        }
-      }
-      // A split edit: the clip's sound plays over its own range of the film, from its own source range.
-      let audio = null;
-      const [aAt, aDur, aSrc] = [ratQ(it.audio?.startR), ratQ(it.audio?.durationR), ratQ(it.audio?.sourceStartR)];
-      if (it.kind === 'clip' && aAt && aDur && aSrc) {
-        const aSources = [];
-        const aFiles = [];
-        for (const uid of it.assetUIDs || []) {
-          const m = media.get(uid);
-          if (!m || m.type === 'image') continue;
-          const tin = aSrc.sub(m.start);
-          if (tin.cmp(seconds(0)) < 0) continue;
-          aSources.push(`cut0://range/${m.id}/${tin}-${tin.add(aDur)}`);
-          if (m.file) aFiles.push(`cut0://range/${m.file}/${tin}-${tin.add(aDur)}`);
-        }
-        audio = { in: aAt.toString(), out: aAt.add(aDur).toString(), lead_s: it.audio.lead ?? null, trail_s: it.audio.trail ?? null, parts: it.audio.parts ?? null, sources: aSources, ...(aFiles.length ? { files: aFiles } : {}) };
-      }
-      const base = { item: it.id, tc: it.tc ?? null };
-      // On the file: where this range of it sits in the film.
-      for (const u of uses) {
-        items.push({ name: 'fcp.use', about: u.about, value: { ...base, sequence: id, project: p.id, kind: it.kind, lane: it.lane ?? 0, at: { in: about.in, out: about.out }, media: u.m.id, enabled: it.enabled ?? true } });
-      }
-      items.push({
-        name: 'fcp.placement', about,
-        value: { ...base, kind: it.kind, lane: it.lane ?? 0, connected_to: parent, sources, ...(fileRefs.length ? { files: fileRefs } : {}), roles: it.roles ?? [], enabled: it.enabled ?? true,
-          ...(it.ref ? { ref: it.ref, ref_kind: it.refKind ?? null } : {}), ...(it.retimed ? { retimed: true } : {}),
-          ...(it.rateConform ? { rate_conform: it.rateConform } : {}), ...(it.components ? { components: it.components } : {}), ...(audio ? { audio } : {}) },
-      });
-      if (it.kind === 'title' || it.kind === 'generator') {
-        items.push({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
-      }
-      for (const e of it.effects || []) {
-        items.push({ name: 'fcp.effect', about, value: typeof e === 'string' ? { ...base, name: e } : { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
-      }
-      for (const e of it.adjusted || []) items.push({ name: 'fcp.effect', about, value: { ...base, name: e.effect, intrinsic: true, params: e.params ?? [] } });
-      if (it.volume) items.push({ name: 'fcp.volume', about, value: { ...base, ...it.volume } });
-      if (it.audioFades && Object.keys(it.audioFades).some((k) => k.endsWith('Offset'))) items.push({ name: 'fcp.audio_fades', about, value: { ...base, ...it.audioFades } });
-      if (it.kind === 'transition') items.push({ name: 'fcp.transition', about, value: { ...base, effects: it.effects ?? [], head_shift: it.headShift ?? null } });
-      if (keepNames && typeof it.name === 'string') items.push({ name: 'fcp.name', about, value: { ...base, name: it.name, of: 'item' }, text: it.name, class: 'P' });
-      for (const c of it.connected || []) walk(c, it.id);
-      for (const c of it.items || []) walk(c, it.id);
-    };
-    for (const it of p.timeline || []) walk(it, null);
+    const fmt = { format: p.format ?? null, frameSize: p.frameSize ?? null, fps: p.fps ?? null, frameDuration: p.frameDuration ?? null, audioRate: p.audioRate ?? null };
+    for (const it of p.timeline || []) walkItem(id, { project: p.id }, it, null, { ownerKey: p.id, formatFallback: fmt });
     for (const m of Array.isArray(p.markers) ? p.markers : []) {
       const a = ratQ(m.tR);
       if (!a) continue;
@@ -264,6 +327,7 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
       if (keepNames && typeof m.name === 'string' && m.name) items.push({ name: 'fcp.marker_text', about, value: { marker: m.id ?? null, text: m.name }, text: m.name, class: 'P' });
     }
   }
+  for (const ref of refList) emitReference(ref);
   return { assets, sequences, items, libKey };
 }
 
@@ -376,14 +440,15 @@ export async function importFcp({ store, project, source = {}, dataDir, log = ()
   const version = `${TOOL} ${PORT_VERSION}; catalog ${catalog ?? 'unknown'}`;
   const env = extractorActor(EXTRACTOR, TOOL, version);
   const { assets, sequences, items } = recordsOf(r.doc, { keepNames, files: r.ids });
+  const mediaCount = assets.filter((a) => a.type !== 'sequence').length;
   const run = store.startRun(env, project, {
     params: { library: r.libraryID, digest: r.digest, names: keepNames, catalog, backup, automatic_backup: r.library.automatic,
-      copy: r.copy, projects: sequences.length, media: assets.length - sequences.length, files: r.counts.found },
+      copy: r.copy, projects: sequences.length, media: mediaCount, files: r.counts.found },
   });
   for (const a of assets) {
     const rec = store.recordAsset(env, project, { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
     if (a.type === 'sequence') {
-      out.sequences++;
+      if (!a.probe?.fcp?.reference) out.sequences++;
       const now = store.getAsset(a.id);
       if (a.probe.duration_exact && now.media?.duration_exact !== a.probe.duration_exact) {
         store.assetMedia(env, a.id, { duration: a.probe.duration, duration_exact: a.probe.duration_exact });

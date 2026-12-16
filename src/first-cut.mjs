@@ -6,6 +6,11 @@
 //                   and which are likely the film's sections, in order, with the owner op film
 //                   that would choose them. Nothing is chosen until the owner sends it.
 //   a scene laid    one scene's cut as ranges: each item its Final Cut pieces place (every lane,
+//   out             connected clips, storylines and expanded compound, multicam and synchronized
+//                   clips), with its time in the scene and the film, its range on the project,
+//                   its ranges on the media and on the files (the library's start timecode taken
+//                   off), its lane and what it is connected to. An unexpanded compound or
+//                   reference clip is one range of its length.
 //   suggested       boundaries cut0 suggests inside a scene cut from a project: at gaps, chapter
 //                   markers, transitions, and song sections and stops (observations music.section
 //                   and music.mark on the media the scene plays), each moved to the nearest edit
@@ -27,6 +32,7 @@ import { ZERO, filmOf, splitAt, sumOf } from './scene-tree.mjs';
 const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
 const numRun = (r) => Number(String(r).slice(1));
 const NEAR = seconds('1/2');
+const MAX_REF_DEPTH = 8;
 const qmax = (a, b) => (a.cmp(b) >= 0 ? a : b);
 const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
 const dist = (a, b) => (a.cmp(b) >= 0 ? a.sub(b) : b.sub(a));
@@ -92,20 +98,79 @@ export function sceneRanges(store, project, scene, reader) {
       const uri = rangeUri(seg.asset, seg.in, seg.out);
       ranges.push({ ...base(seg.in, seg.out), ...(held(uri) ? HELD : { range: uri }) });
     } else {
+      const emitPlacement = (o, from, to, ctx, depth, seen) => {
+        const v = o.value;
+        const effLane = ctx.lane !== 0 ? ctx.lane : (v.lane ?? 0);
+        const effRetimed = ctx.retimed || !!v.retimed;
+        const effItem = ctx.prefix ? `${ctx.prefix}${v.item}` : v.item;
+        const effConnected = v.connected_to ? (ctx.prefix ? `${ctx.prefix}${v.connected_to}` : v.connected_to) : ctx.connectedTo;
+        if (typeof v.ref_sequence === 'string' && depth < MAX_REF_DEPTH && !seen.has(v.ref_sequence)) {
+          const refRead = film.fc.read(v.ref_sequence, ctx.run);
+          if (refRead && refRead.placements.length) {
+            const refInfo = film.fc.sequenceInfo(v.ref_sequence, ctx.run);
+            const isMulticam = refInfo?.ref_kind === 'multicam' || refRead.placements.some((p) => p.value?.angle_id);
+            let innerItems = refRead.placements;
+            if (isMulticam) {
+              const knownAngles = new Set([
+                ...(refInfo?.angles ?? []).map((a) => a.id),
+                ...refRead.placements.map((p) => p.value?.angle_id).filter(Boolean),
+              ]);
+              const activeVideo = v.video_angle && knownAngles.has(v.video_angle)
+                ? v.video_angle
+                : (refInfo?.angles?.find((a) => a.enabled !== false)?.id ?? refInfo?.angles?.[0]?.id ?? refRead.placements.find((p) => p.value?.angle_id)?.value.angle_id ?? null);
+              const givenAudio = Array.isArray(v.audio_angles) ? v.audio_angles.filter((a) => knownAngles.has(a)) : [];
+              const activeAudio = new Set(givenAudio.length ? givenAudio : (activeVideo ? [activeVideo] : []));
+              innerItems = refRead.placements.filter((p) => {
+                const aid = p.value?.angle_id;
+                return !aid || aid === activeVideo || activeAudio.has(aid);
+              });
+            }
+            const baseOrigin = refInfo?.origin !== undefined && refInfo?.origin !== null ? seconds(refInfo.origin) : ZERO;
+            const angleOrigins = new Map();
+            for (const a of refInfo?.angles ?? []) {
+              if (a.origin !== undefined && a.origin !== null) angleOrigins.set(a.id, seconds(a.origin));
+            }
+            const nextSeen = new Set(seen);
+            nextSeen.add(v.ref_sequence);
+            const mapped = [];
+            for (const inner of innerItems) {
+              const innerOrigin = (inner.value.angle_id && angleOrigins.get(inner.value.angle_id)) ?? baseOrigin;
+              const outerSrcStart = v.source_start !== undefined && v.source_start !== null ? seconds(v.source_start) : innerOrigin;
+              const srcStartAtOTin = outerSrcStart.sub(innerOrigin);
+              const innerFrom = srcStartAtOTin.add(from.sub(o.tin));
+              const innerTo = srcStartAtOTin.add(to.sub(o.tin));
+              if (inner.tin.cmp(innerTo) >= 0 || inner.tout.cmp(innerFrom) <= 0) continue;
+              const ia = qmax(inner.tin, innerFrom);
+              const ib = qmin(inner.tout, innerTo);
+              const outerShift = o.tin.sub(srcStartAtOTin);
+              mapped.push({ inner, ia, ib, outerShift, projAt: ctx.toProject(ia.add(outerShift)), lane: inner.value.lane ?? 0 });
+            }
+            mapped.sort((a, b) => a.projAt.cmp(b.projAt) || a.lane - b.lane);
+            for (const m of mapped) {
+              emitPlacement(m.inner, m.ia, m.ib, {
+                run: ctx.run, toProject: (t) => ctx.toProject(t.add(m.outerShift)),
+                lane: effLane, connectedTo: effConnected, prefix: `${effItem}/`, retimed: effRetimed,
+              }, depth + 1, nextSeen);
+            }
+            return;
+          }
+        }
+        const projFrom = ctx.toProject(from);
+        const projTo = ctx.toProject(to);
+        const sources = (v.sources ?? []).map((u) => partOf(u, o, from, to, effRetimed));
+        const files = (v.files ?? []).map((u) => partOf(u, o, from, to, effRetimed));
+        const audioUris = [...(v.audio?.sources ?? []), ...(v.audio?.files ?? [])];
+        const out = {
+          ...base(projFrom, projTo), kind: v.kind, item: effItem, lane: effLane, connected_to: effConnected,
+          sequence: rangeUri(seg.asset, projFrom, projTo), sources, files, ...(v.ref ? { ref_kind: v.ref_kind ?? 'reference' } : {}), ...(effRetimed ? { retimed: true } : {}),
+        };
+        ranges.push([...sources, ...files, ...audioUris].some(held) ? { ...base(projFrom, projTo), kind: v.kind, lane: out.lane, ...HELD } : out);
+      };
       const items = r.placements.filter((o) => o.tin.cmp(seg.out) < 0 && o.tout.cmp(seg.in) > 0)
         .sort((a, b) => a.tin.cmp(b.tin) || (a.value.lane ?? 0) - (b.value.lane ?? 0));
-      for (const o of items) {
-        const from = qmax(o.tin, seg.in);
-        const to = qmin(o.tout, seg.out);
-        const v = o.value;
-        const sources = (v.sources ?? []).map((u) => partOf(u, o, from, to, v.retimed));
-        const files = (v.files ?? []).map((u) => partOf(u, o, from, to, v.retimed));
-        const out = {
-          ...base(from, to), kind: v.kind, item: v.item, lane: v.lane ?? 0, connected_to: v.connected_to ?? null,
-          sequence: rangeUri(seg.asset, from, to), sources, files, ...(v.ref ? { ref_kind: v.ref_kind ?? 'reference' } : {}), ...(v.retimed ? { retimed: true } : {}),
-        };
-        ranges.push([...sources, ...files].some(held) ? { ...base(from, to), kind: v.kind, lane: out.lane, ...HELD } : out);
-      }
+      const rootSeen = new Set([seg.asset]);
+      const rootCtx = { run: r.run, toProject: (t) => t, lane: 0, connectedTo: null, prefix: '', retimed: false };
+      for (const o of items) emitPlacement(o, qmax(o.tin, seg.in), qmin(o.tout, seg.out), rootCtx, 0, rootSeen);
     }
     at = at.add(length);
   }

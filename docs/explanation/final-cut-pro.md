@@ -137,9 +137,19 @@ on the range each item covers:
 
 - placements with their source ranges;
 - split edits: a clip's sound with in and out points apart from its picture, as in a J or an L cut;
+- compound, multicam and synchronized clips: referenced sequences and inline compound clips are
+  recorded as reference sequences (`is_reference: true`) with their inner placements, origin time
+  and multicam angles (with active video and audio angle identifiers on the outer placement),
+  expanded up to depth 8 with cycle detection when planning previews, stills and scene ranges;
+  reference sequences are excluded from project listings, and top-level project timelines keep
+  their outer items intact;
 - effects with their parameters;
 - titles, never their text;
 - volume, fades, transitions and markers.
+
+When a compound, multicam or synchronized clip has no recorded inner items, forms a cycle or sits
+beyond the depth limit of 8, it stays unexpanded (`not opened` for stills, black and silent in
+previews).
 
 The changes since the last read become **observed steps**, each with its C2PA action and no made-up
 why. Names and marker text are read only when the owner turns on `share.private`, and are class P.

@@ -75,6 +75,7 @@ function libraryTimelines(store, project) {
   for (const r of Object.values(lastRuns(store, project))) {
     for (const o of store.listObservations({ project, name: 'fcp.sequence', run: r.id, latest: false, full: true })) {
       const v = o.value ?? {};
+      if (v.is_reference) continue;
       out.push({ sequence: o.about?.asset ?? o.asset ?? null, project: v.project ?? null, saved: v.saved ?? null, duration: v.duration ?? null, frame: v.frame_duration ?? null });
     }
   }

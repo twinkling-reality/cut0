@@ -171,7 +171,8 @@ inside it; a thread's, the scenes it spans and the scenes inside them.
 ## The first cut
 
 `GET /api/board/film?project=` and `cut0://film/<project>` answer `{project, projects, chosen,
-suggested, line}`. `projects` are the projects of the newest read of each library, each
+suggested, line}`. `projects` are the projects of the newest read of each library (excluding
+reference sequences such as compound, multicam and synchronized clips), each
 `{sequence, duration_s, rate, saved}`, with `name` and `event` (its event folder) for the owner,
 and for agents when the owner shares class P. `suggested` is `{sequences, op}`: the likely
 sections (the newest project of each event folder, the folders in the order the library read gives
@@ -186,7 +187,10 @@ as ranges: `{project, scene, name, plays, film_in_s, duration_s, ranges, line}`,
 `pick`, `scenes`, `cut` or `nothing`. Each range of a Final Cut piece is one item of the newest
 read, on any lane: `{scene_in_s, scene_out_s, film_in_s, kind, item, lane, connected_to, sequence,
 sources, files}`, where `sequence` is its range on the project, and `sources` and `files` its
-ranges on the media and on the files (the library's start timecode taken off). A compound or
-reference clip has `ref_kind` and is one range of its length; a retimed item has `retimed` and its
-whole media range. A fixed range is `{scene_in_s, scene_out_s, film_in_s, range}`. A range of held
-media reads as withheld for an agent.
+ranges on the media and on the files (the library's start timecode taken off). Compound, multicam
+and synchronized clips whose referenced sequence is in the read are expanded recursively (up to
+depth 8 with cycle detection, keeping active video and audio angles for multicam), mapping source
+offsets onto the outer range and applying holds to every inner source and file. An unexpanded
+compound or reference clip (absent contents, cycle or past depth 8) has `ref_kind` and is one range
+of its length; a retimed item has `retimed` and its whole media range. A fixed range is
+`{scene_in_s, scene_out_s, film_in_s, range}`. A range of held media reads as withheld for an agent.

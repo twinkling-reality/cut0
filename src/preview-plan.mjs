@@ -11,14 +11,16 @@
 // A window of a version becomes pictures (what is seen, piece by piece, the item on the highest
 // lane on top) and sounds (every item with sound, summed), plus plain lines saying what the
 // preview does not show. Placements are approximated from their source ranges: cuts, order,
-// trims, lanes, gaps, J and L cuts made with detached or connected audio, constant volume and
-// audio fade handles. Effects, titles, generators, transitions, speed changes and the contents
-// of compound clips are listed, not drawn. Held media plays black and silent.
+// trims, lanes, gaps, J and L cuts made with detached or connected audio, constant volume, audio
+// fade handles, and expanded compound, multicam and synchronized clips. Effects, titles,
+// generators, transitions, speed changes and unexpanded compound or reference clips are listed,
+// not drawn. Held media plays black and silent.
 import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readTv } from './time.mjs';
 import { Refusal } from './refusal.mjs';
 import { ASSET_ID, readTime, round6 } from './records.mjs';
 
-export const PLAN_VERSION = 1;
+export const PLAN_VERSION = 2;
+const MAX_REF_DEPTH = 8;
 // The longest window of one side, in seconds: a plain range, and each side of a change or a pair.
 export const MAX_RANGE_S = 60;
 export const MAX_SIDE_S = 30;
@@ -36,6 +38,24 @@ const MEDIA_KINDS = new Set(['clip', 'component']);
 const OPAQUE_KINDS = new Set(['compound', 'reference']);
 const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 const s3 = (q) => round6(q.toNumber()).toFixed(3).replace(/\.?0+$/, '');
+const itemKey = (angle, id) => `${angle ?? ''}\u0000${id}`;
+function combineGain(a, b) {
+  if (a === -Infinity || b === -Infinity) return -Infinity;
+  if (a === null || a === undefined) return b ?? null;
+  if (b === null || b === undefined) return a;
+  return a + b;
+}
+function compareLane(a, b) {
+  const pa = a.lanePath ?? [a.lane];
+  const pb = b.lanePath ?? [b.lane];
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const va = i < pa.length ? pa[i] : 0;
+    const vb = i < pb.length ? pb[i] : 0;
+    if (va !== vb) return va - vb;
+  }
+  return 0;
+}
 
 // "cut0://range/<asset>/<in>-<out>" or "cut0://asset/<asset>".
 export function parseRef(ref) {
@@ -159,21 +179,36 @@ function cutTo(version, from, to, at, prefix) {
 }
 
 // A sequence as one read (run) of a Final Cut library places it. Null when the run has no such sequence.
-export function sequenceVersion(store, project, sequence, run, { playable = () => true } = {}) {
+export function sequenceVersion(store, project, sequence, run, opts = {}) {
+  const { playable = () => true, _depth = 0, _seen = null, _maxDepth = MAX_REF_DEPTH, _cache = null } = opts;
+  const seen = _seen ? new Set(_seen) : new Set([sequence]);
+  const cache = _cache ?? new Map();
+  let hitGuard = false;
   const list = (name) => store.listObservations({ project, asset: sequence, name, run, latest: false, full: true, limit: 200000 });
   const info = list('fcp.sequence')[0]?.value;
   if (!info) return null;
   const items = [];
   const byId = new Map();
+  const findItem = (v) => byId.get(itemKey(v?.angle_id, v?.item)) ?? byId.get(itemKey(null, v?.item));
   for (const o of list('fcp.placement')) {
     const v = o.value ?? {};
     if (!o.about?.in || !o.about?.out) continue;
+    const angleId = typeof v.angle_id === 'string' && v.angle_id ? v.angle_id : null;
     let it = blankItem({
       id: typeof v.item === 'string' ? v.item : o.id, kind: String(v.kind ?? 'clip'), lane: Number.isInteger(v.lane) ? v.lane : 0,
       at: seconds(o.about.in), end: seconds(o.about.out), tc: typeof v.tc === 'string' ? v.tc : null, enabled: v.enabled !== false,
       connected_to: typeof v.connected_to === 'string' ? v.connected_to : null, retimed: !!v.retimed,
       conform: Array.isArray(v.rate_conform) ? v.rate_conform.map(String) : null, files: Array.isArray(v.files) ? v.files.length : 0,
+      ...(angleId ? { angle_id: angleId } : {}),
     });
+    if (typeof v.ref_sequence === 'string' && ASSET_ID.test(v.ref_sequence)) {
+      it._ref = {
+        seq: v.ref_sequence,
+        sourceStart: v.source_start !== undefined && v.source_start !== null ? String(v.source_start) : null,
+        videoAngle: typeof v.video_angle === 'string' && v.video_angle ? v.video_angle : null,
+        audioAngles: Array.isArray(v.audio_angles) ? v.audio_angles.filter((x) => typeof x === 'string' && x) : null,
+      };
+    }
     if (MEDIA_KINDS.has(it.kind)) {
       const file = (v.files ?? []).map(parseRef).find(Boolean);
       const lib = (v.sources ?? []).map(parseRef).find(Boolean);
@@ -190,37 +225,40 @@ export function sequenceVersion(store, project, sequence, run, { playable = () =
     if (it.sound && sp && typeof sp.in === 'string' && typeof sp.out === 'string') {
       const af = (sp.files ?? []).map(parseRef).find(Boolean);
       const asset = af ? store.getAsset(af.asset) : null;
-      let part = blankItem({ id: `${it.id}#sound`, kind: 'component', lane: it.lane, at: seconds(sp.in), end: seconds(sp.out), tc: it.tc, enabled: it.enabled, connected_to: it.connected_to });
+      let part = blankItem({
+        id: `${it.id}#sound`, kind: 'component', lane: it.lane, at: seconds(sp.in), end: seconds(sp.out), tc: it.tc,
+        enabled: it.enabled, connected_to: it.connected_to, ...(angleId ? { angle_id: angleId } : {}),
+      });
       part = af && asset ? withFile(part, asset, af.in ?? ZERO, { playable }) : { ...part, sound: true, missing: true };
       part = { ...part, picture: false, still: false, splitOf: it.id };
       it = { ...it, sound: false, split: true };
       items.push(part);
-      byId.set(part.id, part);
+      byId.set(itemKey(angleId, part.id), part);
     }
     items.push(it);
-    byId.set(it.id, it);
+    byId.set(itemKey(angleId, it.id), it);
   }
   // A transition's effects come in fcp.transition (the connector writes them as fcp.effect too).
   for (const o of list('fcp.effect')) {
-    const it = byId.get(o.value?.item);
+    const it = findItem(o.value);
     if (it && it.kind !== 'transition') (o.value.intrinsic ? it.adjusted : it.effects).push(String(o.value.name ?? o.value.effect ?? 'an effect').slice(0, 80));
   }
   for (const name of ['fcp.title', 'fcp.generator']) {
-    for (const o of list(name)) { const it = byId.get(o.value?.item); if (it && typeof o.value.template === 'string') it.template = o.value.template.slice(0, 80); }
+    for (const o of list(name)) { const it = findItem(o.value); if (it && typeof o.value.template === 'string') it.template = o.value.template.slice(0, 80); }
   }
   for (const o of list('fcp.transition')) {
-    const it = byId.get(o.value?.item);
+    const it = findItem(o.value);
     if (it) it.effects.push(...(o.value.effects ?? []).map((e) => String(e?.name ?? e?.id ?? 'a transition').slice(0, 80)));
   }
   for (const o of list('fcp.volume')) {
-    const it = byId.get(o.value?.item);
+    const it = findItem(o.value);
     if (!it) continue;
     if (o.value.db === '-inf') it.gain = -Infinity;
     else if (num(o.value.db) !== null) it.gain = o.value.db;
     else if (o.value.keyframes !== undefined) it.keyframed = true;
   }
   for (const o of list('fcp.audio_fades')) {
-    const it = byId.get(o.value?.item);
+    const it = findItem(o.value);
     const fin = num(o.value?.fadeInOffset);
     const fout = num(o.value?.fadeOutOffset);
     if (it && ((fin ?? 0) > 0 || (fout ?? 0) > 0)) it.fades = { in: Math.max(0, fin ?? 0), out: Math.max(0, fout ?? 0) };
@@ -228,14 +266,14 @@ export function sequenceVersion(store, project, sequence, run, { playable = () =
   for (const it of items) { it.effects = [...new Set(it.effects)]; it.adjusted = [...new Set(it.adjusted)]; }
   // The clip's level and fade handles apply to its split sound.
   for (const part of items.filter((x) => x.splitOf)) {
-    const of = byId.get(part.splitOf);
-    Object.assign(part, { gain: of.gain, keyframed: of.keyframed, fades: of.fades });
+    const of = byId.get(itemKey(part.angle_id, part.splitOf));
+    if (of) Object.assign(part, { gain: of.gain, keyframed: of.keyframed, fades: of.fades });
   }
   // Audio detached from a clip is connected to it, below it, from the same file at the same sync:
   // the clip's own sound then plays from the detached part only, and the detached part shows no picture.
   const frame = info.frame_duration ? seconds(info.frame_duration) : new Q(1n, 30n);
   for (const y of items) {
-    const x = y.connected_to ? byId.get(y.connected_to) : null;
+    const x = y.connected_to ? byId.get(itemKey(y.angle_id, y.connected_to)) : null;
     if (!x || !x.file || x.file !== y.file || y.lane >= 0 || !x.src || !y.src) continue;
     const sync = y.src.sub(y.at).sub(x.src.sub(x.at));
     if (sync.cmp(frame) <= 0 && sync.cmp(ZERO.sub(frame)) >= 0) {
@@ -249,7 +287,118 @@ export function sequenceVersion(store, project, sequence, run, { playable = () =
   const length = spine.length ? spine.reduce((m, it) => qmax(m, it.end), ZERO) : seconds(num(info.duration) ?? 0);
   const rate = info.frame_duration ? new Q(1n).div(seconds(info.frame_duration)) : null;
   const size = Array.isArray(info.frame_size) && info.frame_size[0] > 0 ? [info.frame_size[0], info.frame_size[1]] : null;
-  return { kind: 'sequence', rate, size, length, items };
+  const origin = info.origin !== undefined && info.origin !== null ? seconds(info.origin) : ZERO;
+  const refKind = typeof info.ref_kind === 'string' ? info.ref_kind : null;
+  const angles = Array.isArray(info.angles) ? info.angles : null;
+
+  // Expand compound, multicam and synchronized items whose referenced sequence is in this read.
+  const finalItems = [];
+  for (const it of items) {
+    const ref = it._ref;
+    delete it._ref;
+    if (!ref) { finalItems.push(it); continue; }
+    const fallbackOpaque = (x) => (x.opaque ? x : { ...x, kind: OPAQUE_KINDS.has(x.kind) ? x.kind : 'reference', opaque: true, missing: false });
+    if (_depth >= _maxDepth || seen.has(ref.seq)) {
+      hitGuard = true;
+      finalItems.push(fallbackOpaque(it));
+      continue;
+    }
+    let inner = cache.get(ref.seq);
+    if (inner === undefined) {
+      const nextSeen = new Set(seen);
+      nextSeen.add(ref.seq);
+      inner = sequenceVersion(store, project, ref.seq, run, { ...opts, playable, _depth: _depth + 1, _seen: nextSeen, _maxDepth, _cache: cache });
+      if (inner && !inner._guarded) cache.set(ref.seq, inner);
+      if (inner?._guarded) hitGuard = true;
+    }
+    if (!inner || !inner.items.length) {
+      finalItems.push(fallbackOpaque(it));
+      continue;
+    }
+    const isMulticam = inner.refKind === 'multicam' || inner.items.some((x) => x.angle_id);
+    let candidates = inner.items;
+    if (isMulticam) {
+      const knownAngles = new Set([
+        ...(inner.angles ?? []).map((a) => a.id),
+        ...inner.items.map((x) => x.angle_id).filter(Boolean),
+      ]);
+      const activeVideo = ref.videoAngle && knownAngles.has(ref.videoAngle)
+        ? ref.videoAngle
+        : (inner.angles?.find((a) => a.enabled !== false)?.id ?? inner.angles?.[0]?.id ?? inner.items.find((x) => x.angle_id)?.angle_id ?? null);
+      const givenAudio = ref.audioAngles ? ref.audioAngles.filter((a) => knownAngles.has(a)) : [];
+      const activeAudio = new Set(givenAudio.length ? givenAudio : (activeVideo ? [activeVideo] : []));
+      candidates = [];
+      for (const x of inner.items) {
+        if (!x.angle_id) { candidates.push(x); continue; }
+        const keepVideo = x.angle_id === activeVideo;
+        const keepAudio = activeAudio.has(x.angle_id);
+        const picture = keepVideo ? x.picture : false;
+        const still = keepVideo ? x.still : false;
+        const opaque = keepVideo ? x.opaque : false;
+        const sound = keepAudio ? x.sound : false;
+        if (!picture && !sound && !opaque) continue;
+        candidates.push({ ...x, picture, still, opaque, sound });
+      }
+    }
+    const angleOrigins = new Map();
+    for (const a of inner.angles ?? []) {
+      if (a.origin !== undefined && a.origin !== null) angleOrigins.set(a.id, seconds(a.origin));
+    }
+    const outerDur = it.end.sub(it.at);
+    const prefix = `${it.id}/`;
+    const pid = (x) => (typeof x === 'string' ? `${prefix}${x}` : x);
+    const outerLanePath = it.lanePath ?? [it.lane];
+    for (const x of candidates) {
+      const innerOrigin = (x.angle_id && angleOrigins.get(x.angle_id)) ?? inner.origin ?? ZERO;
+      const outerSrcStart = ref.sourceStart !== null ? seconds(ref.sourceStart) : innerOrigin;
+      const srcStart = outerSrcStart.sub(innerOrigin);
+      const srcEnd = srcStart.add(outerDur);
+      if (x.at.cmp(srcEnd) >= 0 || x.end.cmp(srcStart) <= 0) continue;
+      const shift = it.at.sub(srcStart);
+      const a = qmax(x.at, srcStart);
+      const b = qmin(x.end, srcEnd);
+      const at = a.add(shift);
+      const end = b.add(shift);
+      const innerFadeSpan = x.fadeSpan
+        ? { at: x.fadeSpan.at.add(shift), end: x.fadeSpan.end.add(shift) }
+        : { at: x.at.add(shift), end: x.end.add(shift) };
+      const fades = x.fades ?? it.fades;
+      const fadeSpan = x.fades ? innerFadeSpan : (it.fades ? { at: it.at, end: it.end } : innerFadeSpan);
+      const effLane = it.lane !== 0 ? it.lane : x.lane;
+      finalItems.push({
+        ...x,
+        id: pid(x.id),
+        connected_to: pid(x.connected_to),
+        splitOf: pid(x.splitOf),
+        detachedFrom: pid(x.detachedFrom),
+        expandedFrom: [it.id, ...(x.expandedFrom ?? [])],
+        lane: effLane,
+        lanePath: [...outerLanePath, ...(x.lanePath ?? [x.lane])],
+        at,
+        end,
+        tc: at.eq(it.at) ? it.tc : null,
+        src: x.src ? x.src.add(a.sub(x.at)) : x.src,
+        enabled: it.enabled && x.enabled,
+        retimed: it.retimed || x.retimed,
+        gain: combineGain(it.gain, x.gain),
+        keyframed: it.keyframed || x.keyframed,
+        fades,
+        fadeSpan,
+        angle_id: null,
+      });
+    }
+    if (it.effects.length || it.adjusted.length || it.conform) {
+      finalItems.push(blankItem({
+        id: it.id, kind: 'expanded', lane: it.lane, at: it.at, end: it.end, tc: it.tc, enabled: it.enabled,
+        effects: it.effects, adjusted: it.adjusted, conform: it.conform,
+      }));
+    }
+  }
+  return {
+    kind: 'sequence', rate, size, length, items: finalItems,
+    ...(info.is_reference ? { origin, refKind, angles } : {}),
+    ...(hitGuard ? { _guarded: true } : {}),
+  };
 }
 
 const where = (it) => it.tc ?? `${s3(it.at)} s`;
@@ -317,7 +466,8 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
     let top = null;
     for (const it of live) {
       if (!(it.picture || it.opaque) || it.at.cmp(m) > 0 || it.end.cmp(m) <= 0) continue;
-      if (!top || it.lane > top.lane || (it.lane === top.lane && it.at.cmp(top.at) > 0)) top = it;
+      const cmp = top ? compareLane(it, top) : 1;
+      if (!top || cmp > 0 || (cmp === 0 && it.at.cmp(top.at) > 0)) top = it;
     }
     let piece;
     if (!top) piece = { from: a, to: b, black: 'nothing' };
@@ -398,7 +548,7 @@ export function windowOf(version, tIn, tOut, { field = 'range', max = MAX_RANGE_
 export function changeWindows(before, after, itemId, { pad = PAD_S, max = MAX_SIDE_S, at = null } = {}) {
   // An item with a split edit spans its picture and its sound.
   const span = (v) => {
-    const own = v.items.filter((it) => it.id === itemId || it.splitOf === itemId);
+    const own = v.items.filter((it) => it.id === itemId || it.splitOf === itemId || it.expandedFrom?.includes(itemId));
     return own.length ? { at: own.reduce((m, x) => qmin(m, x.at), own[0].at), end: own.reduce((m, x) => qmax(m, x.end), own[0].end) } : null;
   };
   const ib = span(before);
