@@ -28,7 +28,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readLibrary, toJson, isUnder, MOVIES, PORT_VERSION } from './reader.mjs';
+import { readLibrary, toJson, isUnder, MOVIES, PORT_VERSION, MAX_ITEMS } from './reader.mjs';
 import { copyLibrary, removeCopy } from './copy.mjs';
 import { pickNewestBackup, DEFAULT_ROOT } from './backups.mjs';
 import { diffCopies } from './diff.mjs';
@@ -43,6 +43,10 @@ import { seconds } from '../time.mjs';
 export const EXTRACTOR = 'fcp-library';
 export const TOOL = 'fcp-connector';
 export const KEEP_COPIES = 3;
+// 100,000 observations per import and 64 MiB of read-child JSON output leave generous headroom for
+// large multi-project libraries (tens of projects, hundreds of media files) while bounding log growth.
+export const MAX_OBSERVATIONS = 100000;
+export const MAX_CHILD_STDOUT = 64 * 1024 * 1024;
 // Frame rates as exact frames a second, the way cut0 keeps an asset's rate.
 const NTSC = { 23.976: '24000/1001', 29.97: '30000/1001', 47.952: '48000/1001', 59.94: '60000/1001', 119.88: '120000/1001' };
 const IMAGE_TYPE = /image|jpeg|png|heic|heif|tiff|gif|bmp|raw|dng/i;
@@ -136,11 +140,17 @@ const typeOf = (a) => (IMAGE_TYPE.test(String(a.uttype ?? '')) ? 'image' : a.vid
 
 // The records for one read: assets first, then the observations, all from plain values. files:
 // library asset id -> { content_id, size } for the media files found.
-export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
+export function recordsOf(doc, { keepNames = false, files = {}, maxObservations = MAX_OBSERVATIONS } = {}) {
   const lib = doc.library;
   const libKey = hex('fcp-library', lib.libraryID ?? lib.storeUUID ?? '').slice(0, 16);
   const assets = [];
   const items = [];
+  const pushItem = (obs) => {
+    if (items.length >= maxObservations) {
+      throw new Refusal({ field: 'source', fix: `this library read produces more than ${maxObservations} observations; split older projects into another library before importing.` }, 422);
+    }
+    items.push(obs);
+  };
   const media = new Map();
   for (const a of doc.assets || []) {
     const id = mediaAssetId(a.uid);
@@ -158,8 +168,8 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
     assets.push({ id, type, path: `fcp://library/${libKey}/asset/${a.uid}`, probe });
     const file = typeof files[a.uid]?.content_id === 'string' ? files[a.uid].content_id : null;
     media.set(a.uid, { id, start, type, file });
-    if (file) items.push({ name: 'fcp.file', about: { asset: id, in: null, out: null }, value: { asset: file, bytes: files[a.uid].size ?? null } });
-    if (keepNames && typeof a.ref === 'string') items.push({ name: 'fcp.name', about: { asset: id, in: null, out: null }, value: { name: a.ref, of: 'media' }, text: a.ref, class: 'P' });
+    if (file) pushItem({ name: 'fcp.file', about: { asset: id, in: null, out: null }, value: { asset: file, bytes: files[a.uid].size ?? null } });
+    if (keepNames && typeof a.ref === 'string') pushItem({ name: 'fcp.name', about: { asset: id, in: null, out: null }, value: { name: a.ref, of: 'media' }, text: a.ref, class: 'P' });
   }
   const sequences = [];
   const refList = Array.isArray(doc.references) ? doc.references : [];
@@ -228,10 +238,10 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
     const base = { item: it.id, tc: it.tc ?? null, ...(angleId ? { angle_id: angleId } : {}) };
     // On the file: where this range of it sits in the film or referenced sequence.
     for (const u of uses) {
-      items.push({ name: 'fcp.use', about: u.about, value: { ...base, sequence: seqId, ...ownerMeta, kind: it.kind, lane: it.lane ?? 0, at: { in: about.in, out: about.out }, media: u.m.id, enabled: it.enabled ?? true } });
+      pushItem({ name: 'fcp.use', about: u.about, value: { ...base, sequence: seqId, ...ownerMeta, kind: it.kind, lane: it.lane ?? 0, at: { in: about.in, out: about.out }, media: u.m.id, enabled: it.enabled ?? true } });
     }
     const srcStartStr = refSeqId ? ratStr(it.sourceStartR) : null;
-    items.push({
+    pushItem({
       name: 'fcp.placement', about,
       value: {
         ...base, kind: it.kind, lane: it.lane ?? 0, connected_to: parent, sources, ...(fileRefs.length ? { files: fileRefs } : {}), roles: it.roles ?? [], enabled: it.enabled ?? true,
@@ -244,16 +254,16 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
       },
     });
     if (it.kind === 'title' || it.kind === 'generator') {
-      items.push({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
+      pushItem({ name: `fcp.${it.kind}`, about, value: { ...base, template: it.template ?? null, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
     }
     for (const e of it.effects || []) {
-      items.push({ name: 'fcp.effect', about, value: typeof e === 'string' ? { ...base, name: e } : { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+      pushItem({ name: 'fcp.effect', about, value: typeof e === 'string' ? { ...base, name: e } : { ...base, effect: e.key ?? null, id: e.id, name: e.name, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
     }
-    for (const e of it.adjusted || []) items.push({ name: 'fcp.effect', about, value: { ...base, name: e.effect, intrinsic: true, params: e.params ?? [] } });
-    if (it.volume) items.push({ name: 'fcp.volume', about, value: { ...base, ...it.volume } });
-    if (it.audioFades && Object.keys(it.audioFades).some((k) => k.endsWith('Offset'))) items.push({ name: 'fcp.audio_fades', about, value: { ...base, ...it.audioFades } });
-    if (it.kind === 'transition') items.push({ name: 'fcp.transition', about, value: { ...base, effects: it.effects ?? [], head_shift: it.headShift ?? null } });
-    if (keepNames && typeof it.name === 'string') items.push({ name: 'fcp.name', about, value: { ...base, name: it.name, of: 'item' }, text: it.name, class: 'P' });
+    for (const e of it.adjusted || []) pushItem({ name: 'fcp.effect', about, value: { ...base, name: e.effect, intrinsic: true, params: e.params ?? [] } });
+    if (it.volume) pushItem({ name: 'fcp.volume', about, value: { ...base, ...it.volume } });
+    if (it.audioFades && Object.keys(it.audioFades).some((k) => k.endsWith('Offset'))) pushItem({ name: 'fcp.audio_fades', about, value: { ...base, ...it.audioFades } });
+    if (it.kind === 'transition') pushItem({ name: 'fcp.transition', about, value: { ...base, effects: it.effects ?? [], head_shift: it.headShift ?? null } });
+    if (keepNames && typeof it.name === 'string') pushItem({ name: 'fcp.name', about, value: { ...base, name: it.name, of: 'item' }, text: it.name, class: 'P' });
     for (const c of it.connected || []) walkItem(seqId, ownerMeta, c, it.id, { angleId, ownerKey, formatFallback });
     for (const c of it.items || []) walkItem(seqId, ownerMeta, c, it.id, { angleId, ownerKey, formatFallback });
   };
@@ -272,7 +282,7 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
     };
     assets.push({ id: refSeqId, type: 'sequence', path: `fcp://library/${libKey}/reference/${ref.id}`, probe });
     const whole = { asset: refSeqId, in: null, out: null };
-    items.push({
+    pushItem({
       name: 'fcp.sequence', about: whole,
       value: {
         is_reference: true, reference: ref.id, ref_kind: ref.kind ?? 'compound', origin: ratStr(ref.originR) ?? '0',
@@ -285,11 +295,11 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
         } : {}),
       },
     });
-    if (keepNames && typeof ref.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: ref.name, of: 'reference' }, text: ref.name, class: 'P' });
+    if (keepNames && typeof ref.name === 'string') pushItem({ name: 'fcp.name', about: whole, value: { name: ref.name, of: 'reference' }, text: ref.name, class: 'P' });
     const fmt = { format: ref.format ?? null, frameSize: ref.frameSize ?? null, fps: ref.fps ?? null, frameDuration: ref.frameDuration ?? null, audioRate: ref.audioRate ?? null };
     if (angles) {
       for (const a of angles) {
-        if (keepNames && typeof a.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: a.name, of: 'angle', angle: a.id }, text: a.name, class: 'P' });
+        if (keepNames && typeof a.name === 'string') pushItem({ name: 'fcp.name', about: whole, value: { name: a.name, of: 'angle', angle: a.id }, text: a.name, class: 'P' });
         for (const it of a.timeline || []) walkItem(refSeqId, { reference: ref.id }, it, null, { angleId: a.id, ownerKey: `${ref.id}:${a.id}`, formatFallback: fmt });
       }
     } else {
@@ -310,12 +320,12 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
     assets.push({ id, type: 'sequence', path: `fcp://library/${libKey}/project/${p.id}`, probe });
     sequences.push({ id, project: p.id, duration: dur ? dur.toString() : null });
     const whole = { asset: id, in: null, out: null };
-    items.push({
+    pushItem({
       name: 'fcp.sequence', about: whole,
       value: { project: p.id, format: p.format ?? null, frame_size: p.frameSize ?? null, fps: p.fps ?? null, frame_duration: ratStr(p.frameDuration), audio_rate: p.audioRate ?? null,
         duration: p.duration ?? null, duration_tc: p.durationTC ?? null, saved: p.modDate ?? null, items: p.stats ?? {}, lanes: p.lanes ?? {}, media_used: p.assetsUsed ?? 0, timing: p.timingCheck ?? null },
     });
-    if (keepNames && typeof p.name === 'string') items.push({ name: 'fcp.name', about: whole, value: { name: p.name, of: 'project', event: p.event ?? null }, text: p.name, class: 'P' });
+    if (keepNames && typeof p.name === 'string') pushItem({ name: 'fcp.name', about: whole, value: { name: p.name, of: 'project', event: p.event ?? null }, text: p.name, class: 'P' });
     const fmt = { format: p.format ?? null, frameSize: p.frameSize ?? null, fps: p.fps ?? null, frameDuration: p.frameDuration ?? null, audioRate: p.audioRate ?? null };
     for (const it of p.timeline || []) walkItem(id, { project: p.id }, it, null, { ownerKey: p.id, formatFallback: fmt });
     for (const m of Array.isArray(p.markers) ? p.markers : []) {
@@ -323,8 +333,8 @@ export function recordsOf(doc, { keepNames = false, files = {} } = {}) {
       if (!a) continue;
       const d = ratQ(m.durationR) ?? seconds(0);
       const about = { asset: id, in: a.toString(), out: a.add(d).toString() };
-      items.push({ name: 'fcp.marker', about, value: { marker: m.id ?? null, kind: m.kind, tc: m.tc ?? null, on: m.on ?? null, local: m.local ?? null, text_chars: m.nameChars ?? (typeof m.name === 'string' ? m.name.length : null), ...(m.approx ? { approx: true } : {}) } });
-      if (keepNames && typeof m.name === 'string' && m.name) items.push({ name: 'fcp.marker_text', about, value: { marker: m.id ?? null, text: m.name }, text: m.name, class: 'P' });
+      pushItem({ name: 'fcp.marker', about, value: { marker: m.id ?? null, kind: m.kind, tc: m.tc ?? null, on: m.on ?? null, local: m.local ?? null, text_chars: m.nameChars ?? (typeof m.name === 'string' ? m.name.length : null), ...(m.approx ? { approx: true } : {}) } });
+      if (keepNames && typeof m.name === 'string' && m.name) pushItem({ name: 'fcp.marker_text', about, value: { marker: m.id ?? null, text: m.name }, text: m.name, class: 'P' });
     }
   }
   for (const ref of refList) emitReference(ref);
@@ -355,11 +365,11 @@ function stepOf(s, { sequence, observed, app }) {
 // The reading half of an import, which touches only files: copy the library, read the copy, find
 // the content ids of its media files, and the steps since the copy read before. prevs: the newest
 // run of each library (from lastRuns). Returns plain values with no media paths in them.
-export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], log = () => {} }) {
+export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, log = () => {} }) {
   const got = await copyOf(source, root, { log, wait });
   let doc;
   try {
-    doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report })));
+    doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report, maxItems })));
   } catch (e) {
     if (got.ours) removeCopy(got.folder, [root]);
     throw new Refusal({ field: 'source', fix: `the copy could not be read as a Final Cut library (${e.message}).` }, 422);
@@ -397,18 +407,31 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
 const CHILD = fileURLToPath(new URL('./read-child.mjs', import.meta.url));
 // readSide in a child process under the QoS of the caller (see withQos), so a big library does not
 // hold up the daemon. Its log lines come back on stderr.
-function readInChild(input, log) {
+function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd(process.execPath, [CHILD]), { stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
+    let outBytes = 0;
+    let aborted = null;
     let err = '';
-    child.stdout.on('data', (d) => out.push(d));
+    child.stdout.on('data', (d) => {
+      if (aborted) return;
+      outBytes += d.byteLength;
+      if (outBytes > maxStdoutBytes) {
+        aborted = new Refusal({ field: 'source', fix: `the library read output exceeded the ${maxStdoutBytes} byte limit; split older projects into another library before importing.` }, 422);
+        out.length = 0;
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        return;
+      }
+      out.push(d);
+    });
     child.stderr.on('data', (d) => {
       err += d;
       for (let i = err.indexOf('\n'); i >= 0; i = err.indexOf('\n')) { log(err.slice(0, i)); err = err.slice(i + 1); }
     });
     child.on('error', reject);
     child.on('close', (code) => {
+      if (aborted) { reject(aborted); return; }
       let msg;
       try { msg = JSON.parse(Buffer.concat(out).toString('utf8')); } catch { reject(new Error(`the library reader stopped with code ${code}`)); return; }
       if (msg.refusal) reject(new Refusal(msg.refusal.problems, msg.refusal.status));
@@ -421,13 +444,13 @@ function readInChild(input, log) {
 
 // Read a library and write its records into a project. Returns counts, never names or paths.
 // child: false reads in this process (for tests and tools).
-export async function importFcp({ store, project, source = {}, dataDir, log = () => {}, wait, keep = KEEP_COPIES, child = true } = {}) {
+export async function importFcp({ store, project, source = {}, dataDir, log = () => {}, wait, keep = KEEP_COPIES, child = true, maxItems = MAX_ITEMS, maxObservations = MAX_OBSERVATIONS, maxStdoutBytes = MAX_CHILD_STDOUT } = {}) {
   if (!dataDir) throw new Error('importFcp needs the data folder');
   const root = copiesRoot(dataDir);
   const keepNames = !!store.settingsOf(project)['share.private'];
   const prevs = lastRuns(store, project);
-  const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id) };
-  const r = child ? await readInChild(input, log) : await readSide({ ...input, log });
+  const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems };
+  const r = child ? await readInChild(input, log, { maxStdoutBytes }) : await readSide({ ...input, log });
   const prev = prevs[r.libraryID] ?? null;
   const { catalog, backup } = r.library;
   const out = { project, library: hex('fcp-library', r.libraryID).slice(0, 16), catalog, backup, names: keepNames, unchanged: false,
@@ -436,10 +459,19 @@ export async function importFcp({ store, project, source = {}, dataDir, log = ()
   if (r.unchanged) {
     return { ...out, unchanged: true, run: prev.id, line: `The library is as it was at run ${prev.id}: nothing written.` };
   }
+  let built;
+  try {
+    built = recordsOf(r.doc, { keepNames, files: r.ids, maxObservations });
+  } catch (e) {
+    if (r.copy && r.copy !== prev?.copy) {
+      try { removeCopy(path.join(root, r.copy), [root]); } catch { /* best effort */ }
+    }
+    throw e;
+  }
+  const { assets, sequences, items } = built;
   store.createProject(DAEMON, { id: project });
   const version = `${TOOL} ${PORT_VERSION}; catalog ${catalog ?? 'unknown'}`;
   const env = extractorActor(EXTRACTOR, TOOL, version);
-  const { assets, sequences, items } = recordsOf(r.doc, { keepNames, files: r.ids });
   const mediaCount = assets.filter((a) => a.type !== 'sequence').length;
   const run = store.startRun(env, project, {
     params: { library: r.libraryID, digest: r.digest, names: keepNames, catalog, backup, automatic_backup: r.library.automatic,

@@ -32,6 +32,10 @@ export const MOVIES = (() => { const p = path.join(os.homedir(), 'Movies'); try 
 const STANDARD_ROLES = new Set(['video', 'titles', 'dialogue', 'music', 'effects']);
 const IGNORE_PARAMS = new Set(['Link Dimensions', 'Can Apply Speed', 'Ease In On First Keyframe']);
 const MAX_REF_DEPTH = 8;
+const MAX_ITEM_DEPTH = 64;
+// 50,000 timeline items leaves generous headroom for multi-dozen-project Final Cut libraries
+// while bounding read time, child JSON output and event-log growth.
+export const MAX_ITEMS = 50000;
 const AUDIO_SOURCE_TYPES = new Set(['FFAnchoredAngleAudioComponentSource', 'FFAnchoredClipAudioComponentSource']);
 const EXPLICIT_VIDEO_ANGLE_KEYS = ['activeVideoAngleID', 'mcActiveVideoAngleID', 'videoAngleID', 'videoAngle'];
 const EXPLICIT_AUDIO_SINGLE_KEYS = ['activeAudioAngleID', 'mcActiveAudioAngleID', 'audioAngleID', 'audioAngle'];
@@ -200,21 +204,23 @@ export class Store {
     }
     return this._meta.get(pk);
   }
-  // targets of a named relationship, in order for ordered (NSArray) relationships
   rel(pk, name) {
     const out = [];
+    const seen = new Set();
     for (const c of this.kids.get(pk) || []) {
       const [typ, rel] = this.row(c);
       if (rel !== name) continue;
-      const targets = [...(this.kids.get(c) || [])];
+      const targets = [...new Set(this.kids.get(c) || [])];
       if (typ === 'NSArray') {
         const order = or(get(this.meta(c), '$order'), []);
         const pos = new Map();
-        (Array.isArray(order) ? order : [...order]).forEach((u, i) => pos.set(u, i));
+        (Array.isArray(order) ? order : [...order]).forEach((u, i) => { if (!pos.has(u)) pos.set(u, i); });
         const key = (t) => { const id = this.row(t)[2]; return pos.has(id) ? pos.get(id) : 1 << 30; };
         targets.sort((a, b) => key(a) - key(b));
       }
-      out.push(...targets);
+      for (const t of targets) {
+        if (!seen.has(t)) { seen.add(t); out.push(t); }
+      }
     }
     return out;
   }
@@ -461,6 +467,10 @@ export class Library {
     this.brief = !!opts.brief;
     this.compat = !!opts.compat;
     this.textKey = opts.textDigestKey || null;
+    this.maxItems = opts.maxItems ?? MAX_ITEMS;
+    this._itemCount = 0;
+    this._visitedPlaced = new Set();
+    this._visitedStorylines = new Set();
     this.stores = new Map();
     this.assets = new Map();
     this.assetLabel = new Map();
@@ -982,6 +992,13 @@ export class Library {
     }
   }
 
+  _countItem() {
+    this._itemCount++;
+    if (this._itemCount > this.maxItems) {
+      throw new Error(`the library holds more than ${this.maxItems} timeline items; split older projects into another library before importing`);
+    }
+  }
+
   placeContainerAnchored(st, pk, origin, out) {
     for (const a of st.rel(pk, 'anchoredItems')) {
       const at = st.type(a);
@@ -995,7 +1012,8 @@ export class Library {
       const tProj = tParent.sub(origin);
       let alane = am.has('anchoredLane') ? am.get('anchoredLane') : 0;
       alane = eqNum(alane, 999999) ? 0 : alane;
-      out.push(this.place(st, a, alane, tProj, 1, 0));
+      const placed = this.place(st, a, alane, tProj, 1, 0);
+      if (placed) out.push(placed);
     }
   }
 
@@ -1060,9 +1078,11 @@ export class Library {
               this._inlineStack.add(aKey);
               try {
                 const one = this.place(rst, apk, 0, new Fraction(0n), 0, 0);
-                if (one.kind === 'compound' && !one.ref && one.assetUIDs?.length) one.kind = 'clip';
-                angleTimeline = [one];
-                angleEnd = frac(one.durationR) ?? new Fraction(0n);
+                if (one) {
+                  if (one.kind === 'compound' && !one.ref && one.assetUIDs?.length) one.kind = 'clip';
+                  angleTimeline = [one];
+                  angleEnd = frac(one.durationR) ?? new Fraction(0n);
+                }
               } finally {
                 this._inlineStack.delete(aKey);
               }
@@ -1099,9 +1119,11 @@ export class Library {
             this._inlineStack.add(pKey);
             try {
               const one = this.place(rst, prim, 0, new Fraction(0n), 0, 0);
-              if (one.kind === 'compound' && !one.ref && one.assetUIDs?.length) one.kind = 'clip';
-              timeline = [one];
-              end = frac(one.durationR) ?? new Fraction(0n);
+              if (one) {
+                if (one.kind === 'compound' && !one.ref && one.assetUIDs?.length) one.kind = 'clip';
+                timeline = [one];
+                end = frac(one.durationR) ?? new Fraction(0n);
+              }
             } finally {
               this._inlineStack.delete(pKey);
             }
@@ -1123,6 +1145,11 @@ export class Library {
 
   // one item at a known project start time, with its connected items and markers
   place(st, pk, lane, projectStart, depth, parentIndex) {
+    if (depth > MAX_ITEM_DEPTH) throw new Error(`timeline item nesting exceeds ${MAX_ITEM_DEPTH} levels`);
+    const visitKey = `${st.path ?? ''}\u0000${pk}`;
+    if (this._visitedPlaced.has(visitKey)) return null;
+    this._visitedPlaced.add(visitKey);
+    this._countItem();
     const m = st.meta(pk);
     const typ = st.type(pk);
     const cr = pair(get(m, 'clippedRange'));
@@ -1234,7 +1261,8 @@ export class Library {
       if (!this.compat && AUDIO_SOURCE_TYPES.has(at)) continue;
       let alane = am.has('anchoredLane') ? am.get('anchoredLane') : 0;
       alane = eqNum(alane, 999999) ? 0 : alane;
-      connected.push(this.place(st, a, alane, tProj, depth + 1, parentIndex));
+      const placed = this.place(st, a, alane, tProj, depth + 1, parentIndex);
+      if (placed) connected.push(placed);
     }
     // markers on the clip's own components
     if (kind === 'clip' || kind === 'compound') {
@@ -1254,6 +1282,9 @@ export class Library {
 
   // items of a storyline in order; returns [items, end time in project seconds]
   storyline(st, pk, origin, projectOrigin, depth, lane = 0) {
+    const storyKey = `${st.path ?? ''}\u0000${pk}`;
+    if (this._visitedStorylines.has(storyKey)) return [[], null];
+    this._visitedStorylines.add(storyKey);
     const items = [];
     let t = projectOrigin;
     let prevEnd = null;
@@ -1262,6 +1293,10 @@ export class Library {
       const cr = pair(get(m, 'clippedRange'));
       const dur = cr ? cr[1] : new Fraction(0n);
       if (st.type(c) === 'FFAnchoredTransition') {
+        const tKey = `${st.path ?? ''}\u0000${c}`;
+        if (this._visitedPlaced.has(tKey)) return;
+        this._visitedPlaced.add(tKey);
+        this._countItem();
         // transitions overlap neighbours and do not move the storyline forward
         this.stats.add('transition');
         const fx = [];
@@ -1285,6 +1320,7 @@ export class Library {
         return;
       }
       const item = this.place(st, c, lane, t, depth, i);
+      if (!item) return;
       item.index = i;
       items.push(item);
       t = t.add(dur);
