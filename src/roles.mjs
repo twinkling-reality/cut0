@@ -16,7 +16,7 @@
 // before. The owner can merge one role into another: the merge is its own record, and both
 // histories stay.
 import crypto from 'node:crypto';
-import { Refusal } from './refusal.mjs';
+import { Refusal, singleLine } from './refusal.mjs';
 import { lineFor } from './activity-lines.mjs';
 
 export const MARKS = Object.freeze({ shapes: 8, colours: 6 });
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS role_merges (event INTEGER PRIMARY KEY, time TEXT NOT
 export const ROLE_TABLES = ['roles', 'role_joins', 'role_merges'];
 
 // The name as shown: one line, no control characters, at most NAME_MAX characters.
-const cleanText = (s, max) => (typeof s === 'string' ? s.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
+const cleanText = (s, max) => singleLine(s, max);
 // The key of a name: lowercase letters and digits, any other run of characters one dash.
 export function roleKey(name) {
   return cleanText(name, NAME_MAX).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');

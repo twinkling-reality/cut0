@@ -3,6 +3,7 @@
 // shorter than the offset is read again from the start; whoever reads the lines skips what it has
 // seen. A line longer than lineMax is skipped whole.
 import fs from 'node:fs';
+import { openRegularNoFollow } from '../io-safe.mjs';
 
 export const READ_MAX = 4 * 1024 * 1024;
 export const LINE_MAX = 8 * 1024 * 1024;
@@ -11,14 +12,13 @@ export const LINE_MAX = 8 * 1024 * 1024;
 // { state, lines, bytes, restarted, skipped, gone }.
 export function readNew(file, state = {}, { maxBytes = READ_MAX, lineMax = LINE_MAX } = {}) {
   let fd;
+  let st;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    ({ fd, stat: st } = openRegularNoFollow(file));
   } catch {
     return { state, lines: [], bytes: 0, gone: true };
   }
   try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile()) return { state, lines: [], bytes: 0, gone: true };
     let offset = Number.isInteger(state.offset) && state.offset >= 0 ? state.offset : 0;
     let skipping = state.skipping === true;
     let restarted = false;

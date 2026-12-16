@@ -26,7 +26,7 @@
 // part before scenes existed are read the same way, so the first record to name a part makes its
 // scene, sc<that event>, and a rebuild gives the same ids. No event is rewritten.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Refusal, isStr } from './refusal.mjs';
+import { Refusal, isStr, singleLine } from './refusal.mjs';
 
 export const FILM = 'film';
 export const WHOLE_FILM = 'whole-film';
@@ -78,7 +78,7 @@ export function sceneKey(s) {
   return String(s ?? '').normalize('NFKC').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}\p{M}]+/gu, '-').replace(/^-+|-+$/g, '').normalize('NFC');
 }
 // The one line a name is kept as.
-export const cleanName = (s, max = NAME_MAX) => (typeof s === 'string' ? s.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '').trim() : '');
+export const cleanName = (s, max = NAME_MAX) => singleLine(s, max);
 // The key a scene is shown by: its id when its name is class P.
 const keyFor = (id, name, cls) => (cls === 'P' ? id : sceneKey(name) || id);
 const nameKey = (id, name) => sceneKey(name) || id;

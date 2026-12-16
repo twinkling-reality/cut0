@@ -8,8 +8,9 @@
 // The nonce keeps challenges unpredictable (WebAuthn L3 13.4.3). The assertion is stored with each
 // event, so verifyLater() can check every owner event from the log file alone.
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, renameSync } from 'node:fs';
+import { appendFileSync, readFileSync, existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from '../io-safe.mjs';
 import { b64u, fromB64u, sha256, sha256hex, canonicalJSON } from './util.mjs';
 import { WebAuthnError } from './webauthn.mjs';
 
@@ -94,9 +95,7 @@ export function openState(dir) {
   const file = join(dir, 'state.json');
   const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { userId: b64u(randomBytes(16)), credentials: [] };
   const save = () => {
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-    renameSync(tmp, file);
+    writeFileAtomic(file, JSON.stringify(state, null, 2), { mode: 0o600, fsync: false });
   };
   if (!existsSync(file)) save();
   return { state, save };

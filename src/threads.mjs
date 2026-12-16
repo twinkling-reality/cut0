@@ -16,9 +16,9 @@
 //   {"op": "thread", "project", "action": "span", "thread", "spans": [{"scene", "line"?}]}
 //   {"op": "thread", "project", "action": "unspan", "thread", "scenes": [...]}
 //   {"op": "thread", "project", "action": "end", "thread"}
-import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, singleLine, unknownFields } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
-import { FILM, NAME_MAX, THREAD_ID, THREAD_KINDS, THREAD_ACTIONS, cleanName } from './scenes.mjs';
+import { FILM, NAME_MAX, THREAD_ID, THREAD_KINDS, THREAD_ACTIONS } from './scenes.mjs';
 
 export const LINE_MAX = 300;
 export const MAX_SPANS = 500;
@@ -40,7 +40,7 @@ export function threadChange(store, who, project, input) {
   const text = (field, v, max, { required = false } = {}) => {
     if (v === undefined || v === null) return required ? fail(field, `add ${field}.`) : undefined;
     if (!isStr(v) || v.length > max) fail(field, `${field} is text of up to ${max} characters.`);
-    const out = cleanName(v, max);
+    const out = singleLine(v, max);
     if (required && !out) fail(field, `add ${field}.`);
     return out;
   };

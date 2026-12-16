@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
+import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
 import { createExtractor } from './extract.mjs';
@@ -50,9 +51,7 @@ export const DEFAULT_PORT = 4756;
 export const defaultKeyDir = (dataDir) => path.join(os.homedir(), 'Library', 'Application Support', 'cut0', crypto.createHash('sha256').update(dataDir).digest('hex').slice(0, 16));
 const SESSION_HEADER = 'x-cut0-session';
 function writeSecret(file, text) {
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, text, { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, text, { mode: 0o600, fsync: false });
 }
 const MEDIA_TTL_S = 3600;
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -663,16 +662,12 @@ export async function startDaemon(opts = {}) {
       const rel = p === '/' ? 'index.html' : p.slice(1);
       const file = boardFile(rel);
       if (file) {
-        let fd = null;
         try {
           // The very file checked: its resolved path, opened without following a link put there since.
-          fd = fs.openSync(file.real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-          if (fs.fstatSync(fd).isFile()) {
-            const data = fs.readFileSync(fd);
-            res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
-            return res.end(req.method === 'HEAD' ? undefined : data);
-          }
-        } catch { /* gone or swapped since: not found */ } finally { if (fd !== null) fs.closeSync(fd); }
+          const data = readRegularNoFollow(file.real);
+          res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
+          return res.end(req.method === 'HEAD' ? undefined : data);
+        } catch { /* gone or swapped since: not found */ }
       }
       return sendJson(res, 404, { error: 'not found' });
     } catch (e) {

@@ -15,7 +15,10 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refusal.mjs';
+import {
+  Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr, requestMeta,
+  VERSION, OWNER, DAEMON, extractorActor, agentActor,
+} from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
@@ -34,7 +37,7 @@ import { relayGuard } from './relays.mjs';
 import { SCENE_KINDS, SCENE_VIEWS, SCENE_TABLES, applyScenes, sceneStore } from './scenes.mjs';
 import { BATCH_KINDS, BATCH_VIEWS, BATCH_TABLES, SEEN_TABLE, applyBatches, batchStore } from './batches.mjs';
 
-export const VERSION = '0.1.0';
+export { VERSION, OWNER, DAEMON, extractorActor, agentActor };
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
@@ -46,10 +49,6 @@ const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-med
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
 const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
-export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
-export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
-export const extractorActor = (name, tool, version) => ({ actor: `cut0.${name}`, type: 'extractor', tool, version });
-export const agentActor = (lane, { tool = null, version = null } = {}) => ({ actor: checkLane(lane), type: 'agent', tool, version });
 const sqlList = (a) => a.map((k) => `'${k}'`).join(', ');
 const ZERO = '0'.repeat(64);
 
@@ -252,7 +251,7 @@ const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 // The owner's level ops and the kind of event each writes.
 const OWNER_LEVEL_OPS = { identity: 'identity', outlet: 'outlet', place: 'placement', lift: 'lift', override: 'override', arc: 'arc', series: 'series', reference: 'reference', fact: 'fact', setup: 'setup', payoff: 'payoff' };
-export const requestMeta = (r = {}) => ({ sec_fetch_site: r?.sec_fetch_site ?? null, sec_fetch_mode: r?.sec_fetch_mode ?? null, user_agent: r?.user_agent ?? null });
+export { requestMeta };
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 const sha256 = (s) => crypto.hash('sha256', s, 'hex');
 const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',

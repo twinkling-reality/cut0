@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { listBackups, DEFAULT_ROOT } from './backups.mjs';
 import { Refusal } from '../refusal.mjs';
+import { writeFileAtomic } from '../io-safe.mjs';
 
 const FILE = 'fcp-watch.json';
 export const WATCH_EVERY_MS = 2 * 60 * 1000;
@@ -23,10 +24,7 @@ export function readWatches(dataDir) {
 export const watchOf = (dataDir, id) => readWatches(dataDir).find((w) => w.id === id) ?? null;
 
 function writeWatches(dataDir, list) {
-  const file = path.join(dataDir, FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(list, null, 1), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomic(path.join(dataDir, FILE), JSON.stringify(list, null, 1), { mode: 0o600, fsync: false });
 }
 
 // What a watch shows: no library name and no folder, only whether one was given.

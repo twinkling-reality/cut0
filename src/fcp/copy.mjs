@@ -20,6 +20,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { MOVIES, isUnder, realish } from './reader.mjs';
+import { openRegularNoFollow } from '../io-safe.mjs';
 
 const DB_SUFFIXES = ['.flexolibrary', '.fcpevent', '.plist'];
 const SKIP_DIRS = new Set(['Original Media', 'Transcoded Media', 'Render Files', 'Analysis Files', 'Shared Items',
@@ -76,10 +77,15 @@ export function snapshot(src) {
 
 function copyOne(abs, target, { maxFileBytes = MAX_FILE_BYTES, remainingBytes = Infinity } = {}) {
   // Open once with O_NOFOLLOW | O_NONBLOCK; check regular file, size and sparseness on the open fd.
-  const fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  let fd;
+  let before;
   try {
-    const before = fs.fstatSync(fd, { bigint: true });
-    if (!before.isFile()) throw new Error('refusing: a library entry is not a regular file');
+    ({ fd, stat: before } = openRegularNoFollow(abs, { bigint: true }));
+  } catch (e) {
+    if (e.code === 'EIO_NOT_REGULAR') throw new Error('refusing: a library entry is not a regular file');
+    throw e;
+  }
+  try {
     if (before.size > BigInt(maxFileBytes)) return { skippedLarge: true, stable: true, bytes: 0 };
     if (isSparse(before)) throw new Error('refusing: the library contains a sparse file, which Final Cut Pro databases do not use');
     const size = Number(before.size);

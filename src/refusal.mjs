@@ -15,6 +15,11 @@ export class Refusal extends Error {
 export const RESERVED = new Set(['door', 'board', 'system', 'admin', 'root', 'api', 'mcp', 'media', 'ingest', 'cut0', 'daemon', 'relayed']);
 // Who speaks for the owner: the owner on the board, or the lead relaying the owner's chat words.
 export const OWNER_VOICES = ['owner', 'relayed'];
+export const VERSION = '0.1.0';
+export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
+export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
+export const extractorActor = (name, tool, version) => ({ actor: `cut0.${name}`, type: 'extractor', tool, version });
+export const agentActor = (lane, { tool = null, version = null } = {}) => ({ actor: checkLane(lane), type: 'agent', tool, version });
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 // An agent's author id (its lane name): lowercase words and dashes, never the owner or the daemon.
@@ -39,6 +44,24 @@ export function checkProjectId(id, field = 'project') {
 export const isStr = (v) => typeof v === 'string' && v.trim() !== '';
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 export const isBool = (v) => typeof v === 'boolean';
+export const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+// Normalise text to a single line (NFKC, control characters and whitespace runs collapsed to
+// single spaces), optionally capped without splitting a trailing UTF-16 high surrogate.
+export function singleLine(s, max = null) {
+  if (typeof s !== 'string') return '';
+  let out = s.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (max !== null && max !== undefined && out.length > max) {
+    out = out.slice(0, max).replace(/[\ud800-\udbff]$/, '').trim();
+  }
+  return out;
+}
+
+export const requestMeta = (r = {}) => ({
+  sec_fetch_site: r?.sec_fetch_site ?? null,
+  sec_fetch_mode: r?.sec_fetch_mode ?? null,
+  user_agent: r?.user_agent ?? null,
+});
 
 export function unknownFields(obj, allowed, { prefix = '', what = '', skip = [] } = {}) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];

@@ -8,10 +8,10 @@
 //   {"op": "prior_route", "project", "action": "add", "name", "sequence"?, "duration_s"?, "dropped_at"?, "why", "pieces": [...], "class"?}
 //   {"op": "prior_route", "project", "action": "update", "route", "name"?, "sequence"?, "duration_s"?, "dropped_at"?, "why"?, "pieces"?, "class"?}
 //   {"op": "prior_route", "project", "action": "end", "route"}
-import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, singleLine, unknownFields } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
 import { ASSET_ID, checkDurationSeconds, round6 } from './records.mjs';
-import { NAME_MAX, ROUTE_ID, ROUTE_ACTIONS, cleanName } from './scenes.mjs';
+import { NAME_MAX, ROUTE_ID, ROUTE_ACTIONS } from './scenes.mjs';
 import { finalCut } from './scene-tree.mjs';
 
 export const WHY_MAX = 2000;
@@ -40,10 +40,10 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
     if (v !== 'D' && v !== 'P') fail('class', 'class is "D", or "P" for words that stay with the owner.');
     return v;
   };
-  const singleLine = (field, v, max, { required = false } = {}) => {
+  const lineField = (field, v, max, { required = false } = {}) => {
     if (v === undefined || v === null) return required ? fail(field, `add ${field}.`) : undefined;
     if (!isStr(v) || v.length > max) fail(field, `${field} is text of up to ${max} characters.`);
-    const out = cleanName(v, max);
+    const out = singleLine(v, max);
     if (!out) fail(field, `${field} is non-empty text of up to ${max} characters.`);
     return out;
   };
@@ -106,7 +106,7 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
         const bad = unknownFields(x, ['name', 'sequence', 'duration_s', 'replaced_by', 'why'], { prefix: pf, what: 'a prior route piece' });
         if (bad.length) throw new Refusal(bad);
       }
-      const name = singleLine(`${pf}.name`, x.name, NAME_MAX, { required: true });
+      const name = lineField(`${pf}.name`, x.name, NAME_MAX, { required: true });
       const seq = sequenceOf(`${pf}.sequence`, x.sequence);
       const explicitDur = x.duration_s !== undefined && x.duration_s !== null ? checkDurationSeconds(x.duration_s, `${pf}.duration_s`) : undefined;
       const duration_s = explicitDur !== undefined ? explicitDur : durationOfSeq(seq ?? null);
@@ -124,7 +124,7 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
 
   if (action === 'add') {
     const cls = classOf(input.class, 'D');
-    const name = singleLine('name', input.name, NAME_MAX, { required: true });
+    const name = lineField('name', input.name, NAME_MAX, { required: true });
     const sequence = sequenceOf('sequence', input.sequence) ?? null;
     const explicitDur = input.duration_s !== undefined && input.duration_s !== null ? checkDurationSeconds(input.duration_s, 'duration_s') : undefined;
     const duration_s = explicitDur !== undefined ? explicitDur : durationOfSeq(sequence);
@@ -155,7 +155,7 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
   // update
   const payload = { action, route: r.id };
   let touched = false;
-  if (input.name !== undefined) { payload.name = singleLine('name', input.name, NAME_MAX, { required: true }); touched = true; }
+  if (input.name !== undefined) { payload.name = lineField('name', input.name, NAME_MAX, { required: true }); touched = true; }
   if (input.sequence !== undefined) {
     payload.sequence = sequenceOf('sequence', input.sequence);
     touched = true;

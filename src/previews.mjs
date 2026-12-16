@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { writeFileAtomic } from './io-safe.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
 import { ffmpeg, run, withQos, inside, sendJson, serveFile, withReadCheck, inputOf, even } from './media.mjs';
@@ -171,9 +172,7 @@ export function createPreviews({
     } catch { return null; }
   }
   function save(rec) {
-    const tmp = `${recFile(rec.id)}.part-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 });
-    fs.renameSync(tmp, recFile(rec.id));
+    writeFileAtomic(recFile(rec.id), JSON.stringify(rec), { mode: 0o600, fsync: false });
     known.add(rec.id);
     records.set(rec.id, rec);
   }

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Store } from './reader.mjs';
 import { contentId } from '../media.mjs';
+import { openRegularNoFollow } from '../io-safe.mjs';
 
 const safeRel = (s) => typeof s === 'string' && s.length > 0 && !s.startsWith('/') && !s.includes('\0') && !s.split('/').includes('..');
 
@@ -62,16 +63,14 @@ function safeBundleFile(liveRoot, realRoot, ...relParts) {
   let real;
   try { real = fs.realpathSync(cur); } catch { return null; }
   if (!realRoot || !real.startsWith(realRoot + path.sep)) return null;
-  let fd;
+  let opened;
   try {
-    fd = fs.openSync(cur, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-    const st = fs.fstatSync(fd);
-    if (!st.isFile()) return null;
-    return { file: real, st };
+    opened = openRegularNoFollow(cur);
+    return { file: real, st: opened.stat };
   } catch {
     return null;
   } finally {
-    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
+    if (opened !== undefined) try { fs.closeSync(opened.fd); } catch { /* ignore */ }
   }
 }
 

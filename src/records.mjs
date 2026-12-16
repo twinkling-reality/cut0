@@ -4,7 +4,7 @@
 // agents and models propose, with a confidence and evidence; a claim only ever adds or supersedes
 // its author's own earlier claim. Verdicts (accept, reject, pick, edit) and owner words are the
 // owner's alone. A claim's status comes from the owner's verdicts and from nothing else.
-import { Refusal, isStr, isNum, unknownFields } from './refusal.mjs';
+import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
 import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid } from './time.mjs';
 
 // Events of schema 1 are chained with SHA-256; schema 2 with HMAC-SHA256 under the daemon's log key.
@@ -65,7 +65,7 @@ export function checkSceneRole(text, field = 'role') {
 export function checkSceneLine(text, field = 'line') {
   const fix = `${field} is one short line of 1 to 300 characters saying why this scene is in the story.`;
   if (typeof text !== 'string' || text.length > 2000) throw new Refusal({ field, fix });
-  const cleaned = text.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = singleLine(text);
   if (!cleaned || cleaned.length > 300) throw new Refusal({ field, fix });
   return cleaned;
 }
@@ -111,7 +111,7 @@ export function checkVersionState(input, prefix = '', { allowNull = false, requi
         if (Number.isSafeInteger(input.row) && input.row >= 0) out.row = String(input.row);
         else problems.push({ field: f('row'), fix: 'row is a non-negative whole number or short non-empty text (1 to 200 characters).' });
       } else if (typeof input.row === 'string' && input.row.length <= 2000) {
-        const cleaned = input.row.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+        const cleaned = singleLine(input.row);
         if (cleaned && cleaned.length <= 200) out.row = cleaned;
         else problems.push({ field: f('row'), fix: 'row is a non-negative whole number or short non-empty text (1 to 200 characters).' });
       } else {
@@ -122,7 +122,7 @@ export function checkVersionState(input, prefix = '', { allowNull = false, requi
       if (input.held === null) {
         if (allowNull) out.held = null;
       } else if (typeof input.held === 'string' && input.held.length <= 2000) {
-        const cleaned = input.held.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+        const cleaned = singleLine(input.held);
         if (cleaned && cleaned.length <= 500) out.held = cleaned;
         else problems.push({ field: f('held'), fix: 'held is non-empty text (1 to 500 characters) naming what this version waits on, or null to clear.' });
       } else {

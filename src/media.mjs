@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream';
 import { pipeline as pipelineP } from 'node:stream/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
+import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 import { round6 } from './records.mjs';
 
@@ -65,7 +66,7 @@ export const nicedCmd = (cmd, args) => {
 // outside it. A still is read by its bytes (the image pipe formats), never by its name.
 export const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,mxf,avi,wav,w64,aiff,caf,mp3,flac,aac,ogg,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif,gif_pipe';
 const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS];
-const READ = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+const READ = READ_NOFOLLOW_FLAGS;
 
 // One local file as an input of ffmpeg or ffprobe: the allowlists, then -i and the file. run() and
 // ffmpeg() open the file themselves and give the tool the open file as /dev/fd/N, so the tool reads
@@ -409,7 +410,7 @@ function pointsElsewhere(buf, start, end, depth = 0) {
   return null;
 }
 async function quicktimeReference(file) {
-  const fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const fh = await fsp.open(file, READ_NOFOLLOW_FLAGS);
   try {
     const { size } = await fh.stat();
     const head = Buffer.alloc(16);
@@ -968,7 +969,7 @@ export function parseRange(header, size) {
 // Returns { fh, st } or { status, body }.
 export async function openChecked(file, roots, { pathOf } = {}) {
   let fh;
-  try { fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch (e) {
+  try { fh = await fsp.open(file, READ_NOFOLLOW_FLAGS); } catch (e) {
     return e.code === 'ENOENT' ? { status: 404, body: { error: 'file is gone' } } : { status: 403, body: { error: 'refused', line: 'This file cannot be opened safely.' } };
   }
   const refuse = async (status, body) => { await fh.close().catch(() => {}); return { status, body }; };

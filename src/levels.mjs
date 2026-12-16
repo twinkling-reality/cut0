@@ -14,7 +14,7 @@
 // not follow a rule records an override, its own record with the owner's reason, and the rule is
 // never edited. Platform facts are not taste: they cannot be overridden, and breaking one is
 // flagged. A conflict with no override is listed for the agent and the owner, never settled here.
-import { Refusal, isStr, unknownFields } from './refusal.mjs';
+import { Refusal, isStr, isObj, unknownFields } from './refusal.mjs';
 import { parseSubject, readTime, round6 } from './records.mjs';
 
 export const LEVELS = ['work', 'outlet', 'identity', 'person'];
@@ -237,7 +237,6 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
     return id;
   };
 
-  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const checkExtra = (env, obj, allowed, opts) => (env.type !== 'owner' ? unknownFields(obj, allowed, opts) : []);
   const needObj = (a, field, fix) => { if (!isObj(a)) throw new Refusal({ field, fix }); };
   const rejectExtra = (env, obj, allowed, what) => {

@@ -20,6 +20,7 @@ import os from 'node:os';
 import { lastRuns } from './connector.mjs';
 import { onThread } from './export-job.mjs';
 import { Refusal } from '../refusal.mjs';
+import { READ_NOFOLLOW_FLAGS, writeFileAtomic } from '../io-safe.mjs';
 import { readTv } from '../time.mjs';
 
 const INDEX = 'fcp-bases.json';
@@ -62,10 +63,7 @@ function readIndex(dataDir) {
   } catch { return { bases: [], folders: [], next: 1 }; }
 }
 function writeIndex(dataDir, x) {
-  const file = path.join(dataDir, INDEX);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(x, null, 1), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomic(path.join(dataDir, INDEX), JSON.stringify(x, null, 1), { mode: 0o600, fsync: false });
 }
 
 // The timelines of a project's newest library reads: { sequence (cut0's asset id), project (the
@@ -217,7 +215,7 @@ export function createBases({ store, dataDir, keyDir = null, log = () => {}, eve
   // file, not the file the folder held when looked at, or when the folder is no longer the one named.
   async function readPlain(file, st, ok) {
     let fh;
-    try { fh = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return null; }
+    try { fh = await fsp.open(file, READ_NOFOLLOW_FLAGS); } catch { return null; }
     try {
       const s = await fh.stat();
       if (!s.isFile() || s.nlink > 1 || s.ino !== st.ino || s.dev !== st.dev || s.size > BASE_LIMIT || !ok()) return null;

@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort } from './media.mjs';
+import { readRegularNoFollow } from './io-safe.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -165,33 +166,28 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
           if (!dirCheck.missing) log(`cache reuse skipped for cut0-extract (${tag}): ${dirCheck.why}`);
         } else {
           const cached = path.join(resolvedCache, name);
-          let fh = null;
           let renamed = false;
           try {
-            fh = await fsp.open(cached, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-            const st = await fh.stat();
-            const own = !process.getuid || st.uid === process.getuid();
-            if (st.isFile() && st.size > 0 && st.size <= MAX_BIN_BYTES && own && (st.mode & 0o022) === 0) {
-              const buf = await fh.readFile();
-              if (buf.length > 0 && buf.length <= MAX_BIN_BYTES && isMachO(buf)) {
-                await fsp.writeFile(tmp, buf, { mode: 0o700 });
-                await fsp.chmod(tmp, 0o700);
-                const { stdout } = await run(tmp, ['version'], { timeoutMs: 20000 });
-                const parsed = JSON.parse(stdout.trim().split('\n').pop());
-                if (!parsed || typeof parsed !== 'object' || parsed.version === undefined) {
-                  throw new Error('cached binary returned invalid version output');
-                }
-                await fsp.rename(tmp, bin);
-                renamed = true;
-                log(`reused cached cut0-extract (${tag})`);
-                return bin;
+            const buf = readRegularNoFollow(cached, { minBytes: 1, maxBytes: MAX_BIN_BYTES, sameUid: true, noGroupWorldWrite: true });
+            if (isMachO(buf)) {
+              await fsp.writeFile(tmp, buf, { mode: 0o700 });
+              await fsp.chmod(tmp, 0o700);
+              const { stdout } = await run(tmp, ['version'], { timeoutMs: 20000 });
+              const parsed = JSON.parse(stdout.trim().split('\n').pop());
+              if (!parsed || typeof parsed !== 'object' || parsed.version === undefined) {
+                throw new Error('cached binary returned invalid version output');
               }
-              log(`cache reuse skipped for cut0-extract (${tag}): cached binary failed header check`);
+              await fsp.rename(tmp, bin);
+              renamed = true;
+              log(`reused cached cut0-extract (${tag})`);
+              return bin;
             }
+            log(`cache reuse skipped for cut0-extract (${tag}): cached binary failed header check`);
           } catch (e) {
-            if (e?.code !== 'ENOENT' && e?.code !== 'ELOOP') log(`cache reuse skipped for cut0-extract (${tag}): ${e.message}`);
+            if (!['ENOENT', 'ELOOP', 'EIO_NOT_REGULAR', 'EIO_TOO_SMALL', 'EIO_TOO_LARGE', 'EIO_UID', 'EIO_MODE'].includes(e?.code)) {
+              log(`cache reuse skipped for cut0-extract (${tag}): ${e.message}`);
+            }
           } finally {
-            await fh?.close().catch(() => {});
             if (!renamed) await fsp.rm(tmp, { force: true }).catch(() => {});
           }
         }

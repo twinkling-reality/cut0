@@ -8,8 +8,7 @@
 // the thread it works on. A lane minted with a project and neither writes only in that project; a
 // lane given no work writes anywhere. Several lanes may work one scene,
 // and none holds it.
-import { Refusal, isStr } from './refusal.mjs';
-import { DAEMON } from './store.mjs';
+import { Refusal, isStr, DAEMON } from './refusal.mjs';
 import { FILM, THREAD_ID } from './scenes.mjs';
 
 // The work a mint or a run start names: { scene } or { thread }, checked against the project, or
