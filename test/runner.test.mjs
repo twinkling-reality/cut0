@@ -216,7 +216,7 @@ test('an Agent run plans first, waits for the owner, and ends in a new timeline 
   // The done line, its reason behind it, and which version it is.
   assert.equal(v.reply.line, 'Trimmed clip 1 to its first 2 seconds, so the opening is the steady tone alone.');
   assert.match(v.reply.why, /steady from the start/);
-  assert.deepEqual(v.reply.version, { id: v.version, name: 'shorter opening' });
+  assert.deepEqual(v.reply.version, { id: v.version, name: 'shorter opening', downloaded: null });
   assert.equal(v.steps.find((s) => s.kind === 'answer').line, 'Reported the change');
   // What it changed, on which media and time range.
   const claim = d.store.listClaims({ project: 'demo', author: run });

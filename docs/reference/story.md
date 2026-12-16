@@ -111,7 +111,8 @@ holds media the owner holds. `steps` are the `{id, do}` of the steps made for it
 `{recommended, note, rationale, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
 until the owner picks or looks; a lane reads its own. `status` is `open`, `picked`, `not picked`,
 `rejected` or `withheld`. An option of an order choice has `order` (the scene ids) in place of
-`side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export).
+`side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export)
+and `downloaded` (the ISO timestamp when that export was first downloaded on the board, or null).
 
 ## A note
 

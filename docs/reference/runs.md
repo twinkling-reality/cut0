@@ -47,6 +47,10 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - An export's file exists only with its record: it is written under a hidden name, recorded, then
   put in place. After a crash between the two, the next start removes a hidden file that has no
   record and puts in place one that has.
+- When the owner downloads an export via `GET /api/board/export/<id>`, the daemon records its first
+  download time (`export_download`). Run summaries carry `version_downloaded` (and `downloaded` on
+  each option when options exist), and `GET /api/board/runs/<run>` carries `downloaded` on
+  `reply.version` and `reply.options[]` (null until downloaded).
 
 ## Standing noes
 

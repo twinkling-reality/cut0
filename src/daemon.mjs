@@ -506,9 +506,14 @@ export async function startDaemon(opts = {}) {
         if (m) {
           const x = store.getExport(m[1]);
           if (!x || !inside(x.file, [path.join(realData, 'exports')])) return sendJson(res, 404, { error: 'no such export' });
-          const data = fs.readFileSync(x.file);
+          let data;
+          try { data = fs.readFileSync(x.file); } catch (e) {
+            if (e.code === 'ENOENT') return sendJson(res, 404, { error: 'no such export' });
+            throw e;
+          }
+          if (req.method === 'GET') store.recordExportDownload(DAEMON, x.id);
           res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'content-length': data.length, 'content-disposition': `attachment; filename="${x.name.replace(/[^\w .-]/g, '')}.fcpxml"` });
-          return res.end(data);
+          return res.end(req.method === 'HEAD' ? undefined : data);
         }
         return sendJson(res, 404, { error: 'not found' });
       }

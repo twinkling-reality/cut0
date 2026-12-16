@@ -1140,6 +1140,8 @@ export function createRunner({
     planned: 'Waiting for the owner to agree to the plan', choose: 'Waiting for the owner to pick a version',
   };
 
+  const downloadedOf = (id) => (id ? store.getExport(id)?.downloaded ?? null : null);
+
   // A run as the owner sees it in a list: which agent and team, what it works on, where it stands.
   function summary(row) {
     const a = argsOf(row);
@@ -1149,6 +1151,7 @@ export function createRunner({
     const teamName = team ? argsOf(q.teamFirst.get(team.id)).title ?? team.name ?? null : null;
     const e = s.end ?? {};
     const ready = argsOf(q.newest.get(row.lane, 'run_ready'));
+    const version = s.pick?.version ?? e.version ?? null;
     return {
       run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane, ...(a.agent?.role ? { role: a.agent.role } : {}) }, team: team ? { id: team.id, name: teamName } : null,
       title: q.title.get(row.lane)?.title ?? a.title ?? null,
@@ -1156,7 +1159,8 @@ export function createRunner({
       time: row.time, mode: a.mode, project: row.project, range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
-      version: s.pick?.version ?? e.version ?? null, ...(e.options ? { options: e.options } : {}),
+      version, version_downloaded: downloadedOf(version),
+      ...(e.options ? { options: e.options.map((o) => ({ ...o, downloaded: downloadedOf(o.version) })) } : {}),
       provider: ready.provider ?? a.provider ?? null,
       served: ready.provider ? servedWords(ready.provider, [...argsOf(q.newest.get(row.lane, 'run_plan')).models ?? [], ...e.models ?? []], ready.model ?? a.model) : null,
       steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: q.newest.get(row.lane, 'run_end')?.time ?? null,
@@ -1379,8 +1383,8 @@ export function createRunner({
       reply: aa ? {
         ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
         why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
-        ...(version ? { version: { id: version.id, name: version.name } } : {}),
-        ...(s.end?.options ? { options: s.end.options.map((o) => ({ ...o, ...(s.pick?.version === o.version ? { picked: true, why: s.pick.why ?? null } : {}) })) } : {}),
+        ...(version ? { version: { id: version.id, name: version.name, downloaded: version.downloaded ?? null } } : {}),
+        ...(s.end?.options ? { options: s.end.options.map((o) => ({ ...o, downloaded: downloadedOf(o.version), ...(s.pick?.version === o.version ? { picked: true, why: s.pick.why ?? null } : {}) })) } : {}),
       } : null,
       answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null } : null,
       work: work(lane, sum, hide),

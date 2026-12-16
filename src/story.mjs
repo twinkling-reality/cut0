@@ -219,7 +219,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const options = x.options.map((o) => {
         const ex = store.getExport(o.version);
         return {
-          id: o.key, label: o.label, version: o.version, by: byOf(x.run), side: { export: o.version },
+          id: o.key, label: o.label, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), side: { export: o.version },
           duration_s: ex ? round6(exportVersion(store, ex).length.toNumber()) : null, steps: [],
           preview: previewOf({ project, recipe: 'range', of: { export: o.version } }), status: done ? (x.version === o.version ? 'picked' : 'not picked') : 'open', reasons: null,
         };

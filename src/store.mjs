@@ -42,7 +42,7 @@ export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
-const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon];
+const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
@@ -143,7 +143,7 @@ CREATE TABLE IF NOT EXISTS comments (event INTEGER PRIMARY KEY, post TEXT NOT NU
 CREATE TABLE IF NOT EXISTS lanes (name TEXT PRIMARY KEY, first_time TEXT NOT NULL, last_time TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, checkpoint INTEGER);
 CREATE TABLE IF NOT EXISTS checkpoints (event INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
-  name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, data TEXT NOT NULL);
+  name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, data TEXT NOT NULL, downloaded TEXT);
 -- The allows of a no for a run, and the exports of a lane, found without reading every event.
 CREATE INDEX IF NOT EXISTS events_allow ON events (id) WHERE kind = 'allow';
 CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
@@ -292,7 +292,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked')) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded')) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
@@ -507,6 +507,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       case 'export':
         db.prepare('INSERT INTO exports (id, event, time, project, author, name, file, sha256, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.name, p.file, p.sha256, JSON.stringify(p.info ?? {}));
+        break;
+      case 'export_download':
+        db.prepare('UPDATE exports SET downloaded = coalesce(downloaded, ?) WHERE id = ?').run(ev.time, p.export ?? ev.ref);
         break;
       case 'token':
         db.prepare('INSERT OR IGNORE INTO tokens (hash, lane, scopes, budget, event, time, actor, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -1124,13 +1127,22 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       needProject(project);
       return tx(() => append({ ...env, project, ref: (id) => `x${id}` }, 'export', { name, file, sha256: sha, info }));
     },
+    recordExportDownload(env, id) {
+      return tx(() => {
+        const r = db.prepare('SELECT id, project, downloaded FROM exports WHERE id = ?').get(id);
+        if (!r) throw new Refusal({ field: 'export', fix: `no export ${JSON.stringify(id)}.` }, 404);
+        if (r.downloaded) return { id: r.id, downloaded: r.downloaded, recorded: false };
+        const ev = append({ ...env, project: r.project, ref: r.id, class: 'D' }, 'export_download', { export: r.id });
+        return { id: r.id, downloaded: ev.time, recorded: true };
+      });
+    },
     listExports(project) {
       return db.prepare('SELECT * FROM exports WHERE project = ? ORDER BY event').all(project)
-        .map((r) => ({ id: r.id, time: r.time, author: r.author, name: r.name, file: r.file, sha256: r.sha256, ...JSON.parse(r.data) }));
+        .map((r) => ({ id: r.id, time: r.time, author: r.author, name: r.name, file: r.file, sha256: r.sha256, ...JSON.parse(r.data), downloaded: r.downloaded ?? null }));
     },
     getExport(id) {
       const r = db.prepare('SELECT * FROM exports WHERE id = ?').get(id);
-      return r ? { id: r.id, time: r.time, project: r.project, author: r.author, name: r.name, file: r.file, sha256: r.sha256, ...JSON.parse(r.data) } : null;
+      return r ? { id: r.id, time: r.time, project: r.project, author: r.author, name: r.name, file: r.file, sha256: r.sha256, ...JSON.parse(r.data), downloaded: r.downloaded ?? null } : null;
     },
 
     // ---------- tokens: only the hash is stored ----------

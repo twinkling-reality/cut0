@@ -97,9 +97,9 @@ is disconnected. Class N never goes out.
 
 | Route | What it holds |
 | --- | --- |
-| `/api/board/state?project=` | Projects (each with `last_worked`, the latest ISO timestamp across events, activity calls and jobs for that project, or null for an empty project), the queue of open decisions, posts, and for a project its assets, claims, jobs and exports. |
+| `/api/board/state?project=` | Projects (each with `last_worked`, the latest ISO timestamp across events, activity calls and jobs for that project, or null for an empty project), the queue of open decisions, posts, and for a project its assets, claims, jobs and exports (each with `downloaded`, the ISO timestamp when the export was first downloaded via `/api/board/export/<id>`, or null). |
 | `/api/board/post/<id>`, `/api/board/asset/<id>` | One post; one asset with its observations and claims. |
-| `/api/board/export/<id>` | An export's FCPXML file, as a download. |
+| `/api/board/export/<id>` | An export's FCPXML file, as a download. On `GET` (not `HEAD`, and only when the file exists on disk), the daemon records an idempotent `export_download` event once so `downloaded` carries the first download ISO timestamp across state, run and story reads. |
 | `/api/board/media?project=` | A project's media with facets by day, device, place, kind, held state, use in the film, sequence and observation type, each also a filter. |
 | `/api/board/search?project=` | The owner's search over moments. See [Media analysis](../explanation/media.md#search). |
 | `/api/board/activity`, `/api/board/activity/<id>`, `/api/board/activity/now` | The activity log by lane, time or record; one call; each lane's last call and checkpoint and the calls in flight. Reasons for a choice the owner has not ruled on, and a scene proposal's reason until the owner answers it or looks, read "hidden until you pick", here and in the stream's call frames (see [Story records](../explanation/story-records.md#choices-and-options)). |
