@@ -218,6 +218,26 @@ A phase keeps its first 500 tool calls as steps, each with its stated intent; pa
 counts them (the end's `phase_steps`), drops the words before them, and one line says so. A tool call named like one of the runner's own rows
 (`run_...`) is kept as `agent:<name>`.
 
+Each step returned by `GET /api/board/runs/<run>` carries timing and sub-agent linkage:
+
+- `started` and `ended` as ISO timestamps (`started <= ended`).
+- `parent_lane`: null for the root run's own steps, the run's lane for stream-json sub-agent steps
+  carrying `parent_tool_use_id`, or the minter's lane for steps of a child lane minted under the
+  run.
+- `parent_call`: the spawning activity call id when recorded (the parent tool call's step id for a
+  stream-json sub-agent, or the `token_mint` call id for a minted child lane), or null while the
+  parent call is still in flight or unrecorded.
+- `use_id` and `parent_use` when present on stream-json tool and intent steps.
+
+Steps from the run and every child lane minted under it are returned together in global activity
+call id order, paged with `?after=<id>`. The run read also includes:
+
+- `subagents`: a list summarizing both stream-json `parent_use` groups and minted child lanes, each
+  `{id, lane, parent_lane, parent_call, parent_use, tool, name, started, ended, status, steps}`.
+- `running`: the tool calls in flight while the run is live (empty when not live), each
+  `{use_id, tool, line, started, ended, lane, parent_lane, parent_use, parent_call}` with `ended:
+  null`.
+
 A run that ends with a new version also gets a guide: the steps to make that version by hand in
 Final Cut Pro, from the newest version before the run (or from an empty project), in its commands
 and inspector controls with their guide pages. The end's line says so, as in "Finished with a new

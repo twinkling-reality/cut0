@@ -107,6 +107,11 @@ for (const text of lines) {
     setInterval(() => {}, 1000);
     await new Promise(() => {});
   }
+  if (ev.stub_defer) {
+    delete ev.stub_defer;
+    await out(ev);
+    continue;
+  }
   await out(ev);
   if (ev.type !== 'assistant') continue;
   const results = [];
@@ -123,5 +128,5 @@ for (const text of lines) {
     witness();
     results.push({ type: 'tool_result', tool_use_id: b.id, ...r });
   }
-  if (results.length) await out({ type: 'user', message: { role: 'user', content: results }, parent_tool_use_id: null, session_id: ev.session_id ?? 'stub-session' });
+  if (results.length) await out({ type: 'user', message: { role: 'user', content: results }, parent_tool_use_id: ev.parent_tool_use_id ?? null, session_id: ev.session_id ?? 'stub-session' });
 }

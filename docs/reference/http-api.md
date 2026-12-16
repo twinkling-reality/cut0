@@ -106,7 +106,7 @@ is disconnected. Class N never goes out.
 | `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget and the model a lane declared; one profile with its recent calls. `<lane>` may be `cut0:revoked`, which holds what revoked heads read (see [Retention](../explanation/activity.md#retention)). |
 | `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles; one role's history. |
 | `/api/board/claude-code`, `/api/board/claude-code/sessions?folder=` | Claude Code folders and their sessions. |
-| `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs, and one run's plan, reply, version, steps and work. |
+| `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs, and one run's plan, reply, version, work, `subagents`, `running` calls in flight, and `steps` (with `started`, `ended`, `parent_lane`, `parent_call`, and `use_id`/`parent_use` when present, including minted child lanes in global id order). |
 | `/api/board/story?project=&scene=` | The film as a tree of scenes, the threads across them, each scene's choices and versions, and who works where. A `part` is refused with the fix to send `scene`. See [Story read](story.md). |
 | `/api/board/scene?project=&scene=` | One scene's cut laid out as ranges. See [Story read](story.md#the-first-cut). |
 | `/api/board/film?project=` | The projects of the newest Final Cut read, and which cut0 suggests as the film's sections, with the `film` op that would choose them. |

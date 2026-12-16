@@ -22,6 +22,14 @@ test('stream-json events become steps; anything unknown gives none', () => {
   assert.deepEqual(stepsOf({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: [{ type: 'text', text: 'denied' }] }] } }), [
     { kind: 'tool_result', id: 't1', error: true, text: 'denied' },
   ]);
+  // Sub-agent events carry parent_tool_use_id on text, tool_use and tool_result items.
+  assert.deepEqual(stepsOf({ type: 'assistant', parent_tool_use_id: 'p1', message: { content: [{ type: 'text', text: 'Sub.' }, { type: 'tool_use', id: 'c1', name: 'mcp__cut0__find', input: {} }] } }), [
+    { kind: 'text', text: 'Sub.', parent_tool_use_id: 'p1' },
+    { kind: 'tool_use', id: 'c1', name: 'mcp__cut0__find', input: {}, parent_tool_use_id: 'p1' },
+  ]);
+  assert.deepEqual(stepsOf({ type: 'user', parent_tool_use_id: 'p1', message: { content: [{ type: 'tool_result', tool_use_id: 'c1', is_error: false, content: 'ok' }] } }), [
+    { kind: 'tool_result', id: 'c1', error: false, text: 'ok', parent_tool_use_id: 'p1' },
+  ]);
   const r = stepsOf({ type: 'result', subtype: 'error_max_turns', is_error: true, result: 'x', total_cost_usd: 0.5, num_turns: 9, duration_ms: 10, permission_denials: [{}, {}] })[0];
   assert.deepEqual([r.ok, r.subtype, r.cost, r.turns, r.denials], [false, 'error_max_turns', 0.5, 9, 2]);
   for (const e of [null, 'x', {}, { type: 'stream_event' }, { type: 'assistant' }, { type: 'user', message: { content: 'typed' } }]) assert.deepEqual(stepsOf(e), []);

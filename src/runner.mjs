@@ -47,6 +47,7 @@ import { checkRole } from './roles.mjs';
 import { HIDDEN, answerHidden, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 import { ASK_AFTER } from './rulings.mjs';
+import { treesOf } from './trees.mjs';
 
 export const MODES = { ask: 'Ask', agent: 'Agent' };
 // What each phase may do. Ask and plan only look; make proposes and exports.
@@ -194,14 +195,15 @@ export function stepsOf(ev, { routed = false } = {}) {
   if (ev.type === 'assistant' || ev.type === 'user') {
     const c = ev.message?.content;
     const blocks = Array.isArray(c) ? c : typeof c === 'string' && ev.type === 'assistant' ? [{ type: 'text', text: c }] : [];
+    const parent = typeof ev.parent_tool_use_id === 'string' && ev.parent_tool_use_id ? { parent_tool_use_id: ev.parent_tool_use_id } : {};
     const out = [];
     for (const b of blocks) {
       if (routed && ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && /^\s*API Error\b/.test(b.text)) out.push({ kind: 'api_error', status: apiStatus(b.text) });
-      else if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text });
+      else if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text, ...parent });
       else if (ev.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
-        out.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {} });
+        out.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {}, ...parent });
       } else if (ev.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
-        out.push({ kind: 'tool_result', id: b.tool_use_id, error: b.is_error === true, text: textOf(b.content) });
+        out.push({ kind: 'tool_result', id: b.tool_use_id, error: b.is_error === true, text: textOf(b.content), ...parent });
       }
     }
     return out;
@@ -393,6 +395,8 @@ export function createRunner({
     last: db.prepare('SELECT * FROM calls WHERE lane = ? ORDER BY id DESC LIMIT 1'),
     maxId: db.prepare('SELECT max(id) AS id FROM calls'),
     lane: db.prepare('SELECT id FROM calls WHERE lane = ? ORDER BY id'),
+    laneRows: db.prepare('SELECT id, lane, via, tool, time, ms, status, args, result FROM calls WHERE lane = ? ORDER BY id'),
+    mintCall: db.prepare("SELECT id FROM calls WHERE lane = ? AND tool = 'token_mint' AND status < 400 AND json_extract(args, '$.lane') = ? ORDER BY id LIMIT 1"),
     after: db.prepare('SELECT id FROM calls WHERE lane = ? AND id > ? ORDER BY id LIMIT ?'),
     doorRows: db.prepare(`SELECT id, args, status FROM calls WHERE lane = ? AND tool = ? AND via <> 'runner' AND id > ? ORDER BY id`),
     records: db.prepare('SELECT record, kind, change FROM call_records WHERE call = ? ORDER BY record'),
@@ -422,7 +426,7 @@ export function createRunner({
 
   // The calls each run is making now, for the activity log's "now" view.
   store.activity.addRunning?.(() => [...live.values()].flatMap((run) => [...run.uses.values()].map((u) => ({
-    lane: run.id, tool: useName(u.name), line: lineFor(useName(u.name), door.guard(u.input)), since: new Date(u.at).toISOString(), project: run.project,
+    lane: run.id, tool: useName(u.name), line: lineFor(useName(u.name), door.guard(u.input)), since: u.started, project: run.project,
     ...(run.team ? { team: run.team.id, agent: run.name ?? null } : {}),
   }))));
 
@@ -468,8 +472,10 @@ export function createRunner({
   // The agent's own words, kept as its stated intent (class P), never as the line.
   function flushIntent(run) {
     const text = run.pending.join('\n\n').trim();
+    const parent = run.pendingParent ?? null;
     run.pending = [];
-    if (text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(text) }, { cls: 'P' });
+    run.pendingParent = null;
+    if (text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(text) }, { cls: 'P', extra: parent ? { parent_use: parent } : {} });
   }
 
   function onInit(run, s) {
@@ -528,6 +534,7 @@ export function createRunner({
   // never reached the door (the agent's own permissions refused it, or it is not a cut0 tool) is
   // noted as declined.
   function onResult(run, s) {
+    if (run.pending.length && run.pendingParent === s.id) flushIntent(run);
     const use = run.uses.get(s.id);
     run.uses.delete(s.id);
     if (!use) return;
@@ -549,7 +556,10 @@ export function createRunner({
     const line = note(run, useName(use.name), input, {
       key: `${run.id}:${run.phase}:use:${s.id}`, status, kind: declined ? 'declined' : undefined, ms: Date.now() - use.at,
       refusal: status >= 400 ? { kind: declined ? 'declined' : 'refused', ...(reason ? { reason } : {}) } : null,
-      extra: { step: run.steps, call: row?.id ?? null, records, media, ...(reason ? { reason } : {}) },
+      extra: {
+        step: run.steps, call: row?.id ?? null, records, media, started: use.started, use_id: s.id,
+        ...(use.parent_use ? { parent_use: use.parent_use } : {}), ...(reason ? { reason } : {}),
+      },
     });
     // The door's row and this one are one call seen from both sides.
     if (row && line) { try { store.activity.link?.(row.id, run.lastId); } catch (e) { log(`runner: link: ${e.message}`); } }
@@ -559,10 +569,12 @@ export function createRunner({
   function onUse(run, s) {
     if (run.steps + run.uses.size < USES_KEPT) {
       flushIntent(run);
-      run.uses.set(s.id, { ...s, at: Date.now() });
+      const at = Date.now();
+      run.uses.set(s.id, { ...s, at, started: new Date(at).toISOString(), parent_use: s.parent_tool_use_id ?? null });
       return;
     }
     run.pending = [];
+    run.pendingParent = null;
     run.steps++;
     if (!run.capped) {
       run.capped = true;
@@ -577,7 +589,12 @@ export function createRunner({
     if (ev?.type === 'assistant' && typeof ev.message?.model === 'string' && run.models.length < MODELS_MAX) run.models.push(ev.message.model.slice(0, 120));
     for (const s of stepsOf(ev, { routed: run.provider?.route === 'fireworks' })) {
       if (s.kind === 'init') onInit(run, s);
-      else if (s.kind === 'text') run.pending.push(s.text);
+      else if (s.kind === 'text') {
+        const parent = s.parent_tool_use_id ?? null;
+        if (run.pending.length && run.pendingParent !== parent) flushIntent(run);
+        run.pendingParent = parent;
+        run.pending.push(s.text);
+      }
       else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
       else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
       else if (s.kind === 'tool_result') onResult(run, s);
@@ -644,8 +661,10 @@ export function createRunner({
     const text = !turn && run.result?.text?.trim() ? door.scrub(run.result.text.trim()) : null;
     const said = turn && run.result?.text?.trim() ? run.pending.filter((t) => t.trim() !== run.result.text.trim()) : run.pending;
     const left = said.join('\n\n').trim();
+    const leftParent = run.pendingParent ?? null;
     run.pending = [];
-    if (left && door.scrub(left) !== text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(left) }, { cls: 'P' });
+    run.pendingParent = null;
+    if (left && door.scrub(left) !== text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(left) }, { cls: 'P', extra: leftParent ? { parent_use: leftParent } : {} });
     revoke(run);
     forget(run);
     let status = null;
@@ -869,7 +888,7 @@ export function createRunner({
       id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
       exports: Number.isInteger(r.exports) ? r.exports : null,
       seq: 0, client: null, agentModel: null, models: [], since: q.maxId.get().id ?? 0,
-      pending: [], uses: new Map(), matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
+      pending: [], pendingParent: null, uses: new Map(), matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
     live.set(r.id, run);
     return { run, args, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
@@ -1215,27 +1234,132 @@ export function createRunner({
     if (after !== null && !/^\d{1,12}$/.test(after)) throw new Refusal({ field: 'after', fix: 'after is the next number from the last read of this run, or 0.' });
     const sum = summary(start);
     const hide = runWaits(store, start.project, lane, argsOf(q.newest.get(lane, 'run_answer'))?.reply);
-    // While a phase goes, the door's rows after the runner's newest wait for the next read, so a
-    // call is shown once, with its step.
-    const cutoff = live.has(lane) ? q.lastRunnerRow.get(lane)?.id ?? 0 : Infinity;
-    const ids = q.after.all(lane, Number(after ?? 0), STEP_PAGE).map((r) => r.id).filter((id) => id <= cutoff);
-    const linked = new Set();
-    for (const { id } of q.lane.all(lane)) {
-      const c = store.activity.get(id);
-      if (c.via === 'runner' && Number.isInteger(c.result?.call)) linked.add(c.result.call);
+    const startedOf = (c) => {
+      if (typeof c.result?.started === 'string' && Number.isFinite(Date.parse(c.result.started))) return c.result.started;
+      const t = Date.parse(c.time);
+      if (typeof c.ms === 'number' && c.ms > 0 && Number.isFinite(t)) return new Date(t - c.ms).toISOString();
+      return c.time;
+    };
+    const earliest = (xs) => { const f = xs.filter(Boolean); return f.length ? f.reduce((a, b) => (a < b ? a : b)) : null; };
+    const latest = (xs) => { const f = xs.filter(Boolean); return f.length ? f.reduce((a, b) => (a > b ? a : b)) : null; };
+    const trees = treesOf(store);
+    const childLanes = trees.under(lane);
+    const tokens = childLanes.length ? store.tokens() : [];
+    const childMap = new Map();
+    const nowMs = Date.now();
+    for (const cl of childLanes) {
+      const own = tokens.filter((t) => t.lane === cl);
+      const parent_lane = own[0]?.by ?? lane;
+      const parent_call = q.mintCall.get(parent_lane, cl)?.id ?? null;
+      const liveToken = own.some((t) => !t.revoked && (!t.expires || nowMs < Date.parse(t.expires)));
+      childMap.set(cl, { parent_lane, parent_call, firstTokenTime: own[0]?.time ?? null, liveToken, revokedAt: trees.revokedAt(cl) });
     }
+    const linked = new Set();
+    const useToCall = new Map();
+    const useRow = new Map();
+    const parentUseRows = new Map();
+    for (const r of q.laneRows.all(lane)) {
+      if (r.via !== 'runner') continue;
+      const res = json(r.result);
+      if (Number.isInteger(res?.call)) linked.add(res.call);
+      if (!r.tool.startsWith('run_') && typeof res?.use_id === 'string') {
+        useToCall.set(res.use_id, r.id);
+        useRow.set(res.use_id, { id: r.id, tool: r.tool, time: r.time, ms: r.ms, status: r.status, args: json(r.args), result: res });
+      }
+      if (typeof res?.parent_use === 'string') {
+        const list = parentUseRows.get(res.parent_use) ?? [];
+        list.push({ id: r.id, tool: r.tool, time: r.time, ms: r.ms, status: r.status, result: res });
+        parentUseRows.set(res.parent_use, list);
+      }
+    }
+    const liveRun = live.get(lane) ?? null;
+    const running = [];
+    if (liveRun) {
+      for (const [useId, u] of liveRun.uses) {
+        const tName = useName(u.name);
+        running.push({
+          use_id: useId, tool: tName, line: lineFor(tName, door.guard(u.input)),
+          started: u.started, ended: null, lane,
+          parent_lane: u.parent_use ? lane : null,
+          parent_use: u.parent_use ?? null,
+          parent_call: u.parent_use ? (useToCall.get(u.parent_use) ?? null) : null,
+        });
+      }
+    }
+    const childRunningLanes = new Set();
+    if (childLanes.length) {
+      for (const r of store.activity.running()) {
+        const info = childMap.get(r.lane);
+        if (!info) continue;
+        childRunningLanes.add(r.lane);
+        running.push({
+          use_id: null, tool: r.tool ?? null, line: r.line ?? null,
+          started: r.since ?? null, ended: null, lane: r.lane,
+          parent_lane: info.parent_lane, parent_use: null, parent_call: info.parent_call,
+        });
+      }
+    }
+    // While a phase goes, the door's rows after the runner's newest wait for the next read, so a
+    const allLanes = [lane, ...childLanes];
+    const placeholders = allLanes.map(() => '?').join(', ');
+    const afterId = Number(after ?? 0);
+    const cutoff = liveRun ? q.lastRunnerRow.get(lane)?.id ?? 0 : Infinity;
+    const ids = liveRun
+      ? db.prepare(`SELECT id FROM calls WHERE lane IN (${placeholders}) AND id > ? AND id <= ? ORDER BY id LIMIT ?`).all(...allLanes, afterId, cutoff, STEP_PAGE).map((r) => r.id)
+      : db.prepare(`SELECT id FROM calls WHERE lane IN (${placeholders}) AND id > ? ORDER BY id LIMIT ?`).all(...allLanes, afterId, STEP_PAGE).map((r) => r.id);
     const steps = [];
     for (const id of ids) {
       const c = store.activity.get(id);
+      const started = startedOf(c);
+      const ended = c.time;
+      const useId = typeof c.result?.use_id === 'string' ? c.result.use_id : null;
+      const parentUse = typeof c.result?.parent_use === 'string' ? c.result.parent_use : null;
+      const childInfo = c.lane !== lane ? childMap.get(c.lane) : null;
+      const parent_lane = childInfo ? childInfo.parent_lane : parentUse ? lane : null;
+      const parent_call = childInfo ? childInfo.parent_call : parentUse ? (useToCall.get(parentUse) ?? null) : null;
+      const trace = { started, ended, parent_lane, parent_call, ...(useId ? { use_id: useId } : {}), ...(parentUse ? { parent_use: parentUse } : {}) };
       if (c.via !== 'runner') {
-        if (!linked.has(id)) steps.push({ kind: 'door', ...c, line: lineOf(c) });
+        if (!linked.has(id)) steps.push({ kind: 'door', ...c, line: lineOf(c), ...trace });
         continue;
       }
       const kind = c.tool.startsWith('run_') ? c.tool.slice(4) : 'tool';
       if (kind === 'answer' && hide) c.args = answerHidden(c.args);
       const call = Number.isInteger(c.result?.call) ? store.activity.get(c.result.call) : null;
-      steps.push({ kind, ...c, line: lineOf(c), ...(kind === 'tool' ? { door: call } : {}) });
+      steps.push({ kind, ...c, line: lineOf(c), ...trace, ...(kind === 'tool' ? { door: call } : {}) });
     }
+    const subagents = [];
+    const parentUseIds = new Set([...parentUseRows.keys(), ...running.map((r) => r.parent_use).filter(Boolean)]);
+    for (const pUseId of parentUseIds) {
+      const pRow = useRow.get(pUseId) ?? null;
+      const pLive = liveRun?.uses.get(pUseId) ?? null;
+      const groupRows = parentUseRows.get(pUseId) ?? [];
+      const groupLive = running.filter((r) => r.parent_use === pUseId);
+      const pTool = pRow?.tool ?? (pLive ? useName(pLive.name) : null);
+      const pArgs = pRow ? pRow.args : pLive ? door.guard(pLive.input) : null;
+      const name = str(pArgs?.description) || str(pArgs?.subagent_type) || str(pArgs?.name) || pTool || pUseId;
+      const isActive = !!pLive || groupLive.length > 0;
+      const started = earliest([pRow ? startedOf(pRow) : null, pLive?.started ?? null, ...groupRows.map(startedOf), ...groupLive.map((r) => r.started)]);
+      const ended = isActive ? null : (pRow?.time ?? latest(groupRows.map((r) => r.time)));
+      const status = isActive ? 'running' : pRow ? (pRow.status >= 400 ? 'failed' : 'done') : (liveRun ? 'running' : 'done');
+      const stepCount = groupRows.filter((r) => !r.tool.startsWith('run_')).length;
+      subagents.push({
+        id: pUseId, lane, parent_lane: lane, parent_call: useToCall.get(pUseId) ?? null, parent_use: pUseId,
+        tool: pTool, name, started, ended, status, steps: stepCount,
+      });
+    }
+    for (const cl of childLanes) {
+      const info = childMap.get(cl);
+      const cRows = q.laneRows.all(cl);
+      const isActive = childRunningLanes.has(cl) || info.liveToken;
+      const started = earliest([info.firstTokenTime, ...cRows.map((r) => startedOf({ ...r, result: json(r.result) }))]);
+      const ended = isActive ? null : latest([info.revokedAt, ...cRows.map((r) => r.time)]);
+      const role = store.roleOfLane(cl);
+      subagents.push({
+        id: cl, lane: cl, parent_lane: info.parent_lane, parent_call: info.parent_call, parent_use: null,
+        tool: 'token_mint', name: role?.name ?? cl, started, ended, status: isActive ? 'running' : 'done', steps: cRows.length,
+      });
+    }
+    subagents.sort((a, b) => String(a.started ?? '').localeCompare(String(b.started ?? '')) || a.id.localeCompare(b.id));
     const plan = q.newest.get(lane, 'run_plan');
     const pa = plan ? argsOf(plan) : null;
     const ans = q.newest.get(lane, 'run_answer');
@@ -1260,7 +1384,9 @@ export function createRunner({
       } : null,
       answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null } : null,
       work: work(lane, sum, hide),
-      steps, next: ids.at(-1) ?? Number(after ?? 0), more: ids.length === STEP_PAGE,
+      subagents,
+      running,
+      steps, next: ids.at(-1) ?? afterId, more: ids.length === STEP_PAGE,
     };
   }
 
