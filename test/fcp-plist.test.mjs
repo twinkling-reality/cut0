@@ -1,7 +1,11 @@
 // Binary and XML plists, NSKeyedArchiver archives, and the strict XML parser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePlist, parseBinaryPlist, UID, PlistError } from '../src/fcp/plist.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parsePlist, parseBinaryPlist, UID, PlistError, MAX_PLIST_BYTES } from '../src/fcp/plist.mjs';
+import { createFcpWatch } from '../src/fcp/watch.mjs';
 import { nskaDecode } from '../src/fcp/nska.mjs';
 import { parseXml, find, findall, findtext, attr } from '../src/fcp/xml.mjs';
 import { PyDate } from '../src/fcp/py.mjs';
@@ -96,4 +100,81 @@ test('XML parser: OZML-like input, entities, and refusals', () => {
   assert.throws(() => parseXml('<a>&undefined;</a>'));
   assert.throws(() => parseXml('<a/><b/>'));
   assert.throws(() => parseXml('<a x="<"/>'));
+});
+
+function craftedBigIntPlist(K, markerByte = 0x1f, intBytes = 32768, duplicateOffsets = true) {
+  const head = Buffer.from('bplist00', 'latin1');
+  const big = Buffer.concat([Buffer.from([markerByte]), Buffer.alloc(intBytes, 0x7f)]);
+  const arrHead = Buffer.from([0xaf, 0x12, 0, 0, 0, 0]);
+  arrHead.writeUInt32BE(K, 2);
+  const refs = Buffer.alloc(K * 4);
+  for (let i = 0; i < K; i++) refs.writeUInt32BE(i + 1, i * 4);
+  const bigOff = head.length;
+  const arrOff = bigOff + big.length;
+  const tableOff = arrOff + arrHead.length + refs.length;
+  const table = Buffer.alloc((K + 1) * 4);
+  table.writeUInt32BE(arrOff, 0);
+  for (let i = 1; i <= K; i++) table.writeUInt32BE(duplicateOffsets ? bigOff : bigOff + (i - 1), i * 4);
+  const trailer = Buffer.alloc(32);
+  trailer[6] = 4; trailer[7] = 4;
+  trailer.writeBigUInt64BE(BigInt(K + 1), 8);
+  trailer.writeBigUInt64BE(0n, 16);
+  trailer.writeBigUInt64BE(BigInt(tableOff), 24);
+  return Buffer.concat([head, big, arrHead, refs, table, trailer]);
+}
+
+test('binary plist: refuses L > 4 integer markers, duplicate offsets, oversized input and aliased big-int bomb', () => {
+  assert.equal(MAX_PLIST_BYTES, 1024 * 1024);
+  const bomb = craftedBigIntPlist(160, 0x1f, 32768, true);
+  assert.ok(bomb.length > 33000 && bomb.length < 36000, `size ${bomb.length}`);
+  const t0 = performance.now();
+  assert.throws(() => parsePlist(bomb), PlistError);
+  assert.ok(performance.now() - t0 < 50, 'aliased big-integer plist refused immediately');
+
+  // Single non-aliased integer with L = 5 (32 bytes, marker 0x15) is refused; L = 4 (16 bytes, marker 0x14) is accepted
+  const wide = craftedBigIntPlist(1, 0x15, 32, true);
+  assert.throws(() => parseBinaryPlist(wide), PlistError);
+  const i128 = craftedBigIntPlist(1, 0x14, 16, true);
+  assert.equal(typeof parseBinaryPlist(i128)[0], 'bigint');
+
+  // Duplicate object offsets in the offset table (pointing at a tiny 1-byte int) are refused
+  const dup = craftedBigIntPlist(2, 0x10, 1, true);
+  assert.throws(() => parseBinaryPlist(dup), PlistError);
+
+  // Input larger than 1 MiB is refused for both binary and XML plists
+  const tooBigBin = Buffer.alloc(MAX_PLIST_BYTES + 1);
+  Buffer.from('bplist00', 'latin1').copy(tooBigBin);
+  assert.throws(() => parsePlist(tooBigBin), PlistError);
+  assert.throws(() => parseBinaryPlist(tooBigBin), PlistError);
+  const tooBigXml = `<?xml version="1.0"?><plist><string>${'a'.repeat(MAX_PLIST_BYTES)}</string></plist>`;
+  assert.throws(() => parsePlist(Buffer.from(tooBigXml)), PlistError);
+
+  // Watch tick facing two 34 KB aliased big-integer plists returns immediately without stalling
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fcp-watch-m2-'));
+  try {
+    const root = path.join(tmp, 'backups');
+    const b = path.join(root, 'Lib', '20261201_1000_GMT.fcpbundle');
+    fs.mkdirSync(b, { recursive: true });
+    fs.writeFileSync(path.join(b, '__BackupInfo.plist'), bomb);
+    fs.writeFileSync(path.join(b, 'Settings.plist'), bomb);
+    const dataDir = path.join(tmp, 'data');
+    fs.mkdirSync(dataDir, { mode: 0o700 });
+    const w = createFcpWatch({ store: { enqueueJob: () => ({ id: 'j1' }) }, dataDir, everyMs: 60000 });
+    w.set({ project: 'p1', root });
+    const wt0 = performance.now();
+    assert.deepEqual(w.tick(), []);
+    assert.ok(performance.now() - wt0 < 50, 'watch tick refused aliased big-int plists immediately');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('XML plist: signed or malformed hex integers throw PlistError, never SyntaxError', () => {
+  for (const bad of ['-0x1', '+0x1', '0x', '0xzz', '-0Xff']) {
+    assert.throws(() => parsePlist(Buffer.from(`<?xml version="1.0"?><plist><integer>${bad}</integer></plist>`)), (e) => {
+      assert.ok(e instanceof PlistError, `expected PlistError for ${bad}, got ${e.constructor.name}: ${e.message}`);
+      return true;
+    });
+  }
+  assert.equal(parsePlist(Buffer.from('<?xml version="1.0"?><plist><integer>0x1a</integer></plist>')), 26);
 });

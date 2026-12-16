@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parsePlist } from './plist.mjs';
+import { parsePlist, MAX_PLIST_BYTES } from './plist.mjs';
 import { PyDate } from './py.mjs';
 import { snapshot, listBundle, copyLibrary } from './copy.mjs';
 
@@ -27,7 +27,15 @@ const NAME_RE = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})_([A-Z]{2,5})\.fcpbundle$/
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function readPlist(p) {
-  try { return parsePlist(fs.readFileSync(p)); } catch { return null; }
+  let fd;
+  try {
+    fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_PLIST_BYTES) return null;
+    return parsePlist(fs.readFileSync(fd));
+  } catch { return null; } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
 }
 
 export function describeBackup(dir) {

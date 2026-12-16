@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { nskaDecode } from './nska.mjs';
-import { parsePlist, PlistError } from './plist.mjs';
+import { parsePlist, PlistError, MAX_PLIST_BYTES } from './plist.mjs';
 import { parseXml, XmlError, find, findall, findtext, attr } from './xml.mjs';
 import {
   Fraction, pyRound, pyFloat, pyInt, pyFloatRepr, pyStr, truthy, or, eqNum, pyLen, sortedStrings,
@@ -237,10 +237,20 @@ export class Names {
 // ------------------------------------------------------------------ library reader
 
 function loadPlist(p) {
-  try { return parsePlist(fs.readFileSync(p)); } catch (e) {
+  let fd;
+  try {
+    fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return new Map();
+    if (st.size > MAX_PLIST_BYTES) throw Object.assign(new PlistError(`plist exceeds the ${MAX_PLIST_BYTES} byte limit`), { limit: true });
+    return parsePlist(fs.readFileSync(fd));
+  } catch (e) {
+    if (e?.limit) throw e;
     if (e instanceof PlistError || e instanceof XmlError || e.code) return new Map();
     if (e instanceof TypeError || e instanceof RangeError) return new Map();
     throw e;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
   }
 }
 
