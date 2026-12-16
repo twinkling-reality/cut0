@@ -28,7 +28,7 @@ import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
-import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck } from './media.mjs';
+import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, inputOf } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import {
   PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
@@ -50,6 +50,13 @@ export const RENDERS_ALL = 6;
 // The owner's previews that wait past the cap for a read that waits, at most.
 export const LATER_MAX = 100;
 export const WAITING_LINE = 'Other previews are being made first: this one starts by itself once there is room.';
+export const STILL_EDGE = 480;
+const STILL_VERSION = 1;
+export const STILLS_AT_ONCE = Math.max(2, Math.min(4, Math.floor(os.availableParallelism() / 2)));
+export const STILLS_WAITING = 48;
+export const STILLS_ASKED = 24;
+const STILLS_KEPT = 4000;
+export const STILL_WAITING_LINE = 'Other first frames are being made: ask again in a second.';
 // The most ranges one side plays in order.
 const MAX_RANGES = 200;
 const MIB = 1024 * 1024;
@@ -124,6 +131,10 @@ export function createPreviews({
   fs.mkdirSync(filesDir, { recursive: true, mode: 0o700 });
   for (const f of fs.readdirSync(filesDir)) if (f.includes('.part-')) fs.rmSync(path.join(filesDir, f), { force: true });
   const fileOf = (key) => path.join(filesDir, `${key}.mp4`);
+  const stillsDir = path.join(dir, 'stills');
+  fs.mkdirSync(stillsDir, { recursive: true, mode: 0o700 });
+  for (const f of fs.readdirSync(stillsDir)) if (f.includes('.part-')) fs.rmSync(path.join(stillsDir, f), { force: true });
+  const stillOf = (key) => path.join(stillsDir, `${key}.jpg`);
   const records = new Map();
   const plans = new Map();
   const failures = new Map();
@@ -671,6 +682,120 @@ export function createPreviews({
     return sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
   }
 
+  // ---------- stills: the first picture a preview shows ----------
+
+  function stillPlanOf(rec) {
+    const plan = planOf(rec);
+    for (const part of plan.job.parts) {
+      const p = part.gap ? null : part.pictures.find((x) => !x.black);
+      if (!p) continue;
+      const box = frameBox([plan.box.w, plan.box.h], STILL_EDGE);
+      return { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], file: p.file, src: p.src, still: p.still, box })).slice(0, 32), file: p.file, src: p.src, still: p.still, box };
+    }
+    return null;
+  }
+  const stillJobs = new Map();
+  const stillFailures = new Map();
+  const stillTurns = [];
+  let stillsRunning = 0;
+  let stillsMade = 0;
+  const stillState = { made: 0 };
+  function stillTurn() {
+    if (stillsRunning < STILLS_AT_ONCE) { stillsRunning++; return Promise.resolve(); }
+    if (stillTurns.length >= STILLS_WAITING) return null;
+    return new Promise((r) => stillTurns.push(r));
+  }
+  function stillDone() {
+    const next = stillTurns.shift();
+    if (next) next(); else stillsRunning--;
+  }
+  async function makeStill(sp) {
+    const out = stillOf(sp.key);
+    const f = fileFor(sp.file);
+    if (!f) throw new Error(`no playable file for ${sp.file}`);
+    if (holdOf(sp.file) === true) throw new Error(`${sp.file} is held`);
+    const tmp = `${out}.part-${process.pid}-${++stillsMade}.jpg`;
+    const { w, h } = sp.box;
+    const fit = `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
+    const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...(sp.still ? [] : ['-ss', seconds(sp.src).toNumber().toFixed(6)]), ...inputOf(f.path),
+      '-map', '0:v:0', '-frames:v', '1', '-vf', fit, '-q:v', '4', '-f', 'image2', tmp];
+    try {
+      const go = () => ffmpeg(args);
+      await withQos('utility', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+      fs.renameSync(tmp, out);
+      stillState.made++;
+      if (stillState.made % 50 === 0) evictStills();
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+  async function ensureStill(sp) {
+    if (fs.existsSync(stillOf(sp.key))) return 'ready';
+    const failed = stillFailures.get(sp.key);
+    if (failed && Date.now() - failed < retryMs) return 'failed';
+    if (!stillJobs.has(sp.key)) {
+      const turn = stillTurn();
+      if (!turn) return 'waiting';
+      stillJobs.set(sp.key, turn.then(() => makeStill(sp)).then(() => 'ready', (e) => {
+        stillFailures.set(sp.key, Date.now());
+        if (!stopping) log(`still ${sp.key} failed: ${String(e.stderr || e.message).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200)}`);
+        return 'failed';
+      }).finally(() => { stillDone(); stillJobs.delete(sp.key); }));
+    }
+    return stillJobs.get(sp.key);
+  }
+  function evictStills() {
+    const list = fs.readdirSync(stillsDir).filter((f) => f.endsWith('.jpg') && !f.includes('.part-'))
+      .map((f) => { const p = path.join(stillsDir, f); return { p, t: fs.statSync(p).mtimeMs }; }).sort((a, b) => a.t - b.t);
+    for (const f of list.slice(0, Math.max(0, list.length - STILLS_KEPT))) fs.rmSync(f.p, { force: true });
+  }
+  const stillUrl = (id) => {
+    const p = `/media/still/${id}`;
+    const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+    return `${p}?exp=${exp}&sig=${sigOf(p, exp)}`;
+  };
+  async function stillFor(a) {
+    let id = null;
+    try {
+      const spec = specOf(a);
+      id = idOf(spec);
+      let rec = load(id);
+      if (!rec) {
+        rec = { id, spec, made: new Date().toISOString(), key: null };
+        save(rec);
+      }
+      const sp = stillPlanOf(rec);
+      if (!sp) return { id, status: 'none' };
+      const status = await ensureStill(sp);
+      return { id, status, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
+    } catch (e) {
+      if (e instanceof Refusal) return { id, status: 'none' };
+      log(`still: ${String(e.message).slice(0, 200)}`);
+      return { id, status: 'failed' };
+    }
+  }
+  async function serveStill(req, res, url, { session = false, pathOf: of } = {}) {
+    const m = /^\/media\/still\/(v[0-9a-f]{16})$/.exec(url.pathname);
+    if (!m) return sendJson(res, 404, { error: 'not found' });
+    if (!session && !validSig(url)) {
+      return sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session, or a still URL from the board that has not expired.' });
+    }
+    const rec = load(m[1]);
+    if (!rec) return sendJson(res, 404, { error: 'no such still' });
+    let sp;
+    try { sp = stillPlanOf(rec); } catch (e) {
+      if (e instanceof Refusal) return sendJson(res, 410, { error: 'gone' });
+      throw e;
+    }
+    if (!sp) return sendJson(res, 404, { error: 'no picture to show' });
+    const status = await ensureStill(sp);
+    if (status === 'waiting') return sendJson(res, 503, { status, line: STILL_WAITING_LINE }, { 'retry-after': '1' });
+    if (status !== 'ready') return sendJson(res, 500, { status });
+    const file = stillOf(sp.key);
+    touch(file);
+    return serveFile(req, res, file, 'image/jpeg', { roots: [stillsDir], pathOf: of });
+  }
+
   // ---------- what callers see ----------
 
   function view(st, { owner = false } = {}) {
@@ -772,8 +897,14 @@ export function createPreviews({
 
   // The owner's board: POST /api/board/preview makes one; GET /api/board/preview/<id> reads one with
   // its signed URL; GET /api/board/previews?project= lists the newest, without making any.
-  function board(req, res, p, url, body) {
+  async function board(req, res, p, url, body) {
     if (p === '/api/board/preview' && req.method === 'POST') return sendJson(res, 201, request(body ?? {}, { owner: true }));
+    if (p === '/api/board/stills') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+      const list = body?.stills;
+      if (!Array.isArray(list) || list.length > STILLS_ASKED) throw new Refusal({ field: 'stills', fix: `stills is a list of 0 to ${STILLS_ASKED} preview requests, as the story read gives them.` });
+      return sendJson(res, 200, { stills: await Promise.all(list.map((a) => stillFor(a))) });
+    }
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);
     if (m) {
@@ -804,7 +935,7 @@ export function createPreviews({
   }
 
   return {
-    request, named, lookup, serve, serveId, peek, board, evict, signedUrl, dir, filesDir, state,
+    request, named, lookup, serve, serveId, serveStill, stillFor, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.

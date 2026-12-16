@@ -380,6 +380,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (p.startsWith('/media/preview/')) return await previews.serve(req, res, url, { session: hasSession(req), pathOf });
+        if (p.startsWith('/media/still/')) return await previews.serveStill(req, res, url, { session: hasSession(req), pathOf });
         if (!hasSession(req) && !signedNow(p, url)) return noSession(res);
         let m = /^\/media\/post\/(p\d+)\/(\d+)(\/poster)?$/.exec(p);
         if (m) {
@@ -445,10 +446,10 @@ export async function startDaemon(opts = {}) {
         return sendJson(res, 404, { error: 'not found', line: 'Owner actions go through /api/owner/begin, then /api/owner/finish; passkeys through /api/owner/passkey/begin, then /finish.' });
       }
 
-      if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews') {
+      if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews' || p === '/api/board/stills') {
         if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        return previews.board(req, res, p, url, req.method === 'POST' ? ownerText(await readJson(req)) : null);
+        return await previews.board(req, res, p, url, req.method === 'POST' ? ownerText(await readJson(req)) : null);
       }
 
       if (p.startsWith('/api/board/')) {

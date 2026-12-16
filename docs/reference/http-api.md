@@ -52,6 +52,7 @@ The page keeps the secret in memory and sends it with every board and owner requ
 | `POST /api/owner/run` | Start an Ask or Agent run. See [Start Ask and Agent runs](../how-to/runs.md). |
 | `POST /api/owner/run/go`, `/run/stop`, `/run/pick` | Agree to a plan, stop a run, pick a version. |
 | `POST /api/board/preview` | Make a preview for the owner, with the same recipes as the `preview` tool. |
+| `POST /api/board/stills` | First frames for the owner: `{"stills": [<preview request>, ...]}`, at most 24, each a request as the story read gives it (a scene's or a version's `preview.request`), or for a Final Cut project `{"project", "recipe": "range", "of": {"asset": <sequence>, "in": 0, "out": <up to 1>}}`. Answers `{"stills": [{id, status, url?, line?}]}` in order: `ready` with a URL on the board's origin, signed with the owner session, that expires in an hour; `none` when there is no picture to show (or the request is refused); `waiting` (with `line`) when more first frames are being made than cut0 makes at once and lets wait; `failed`. A still is the first picture the preview shows (the topmost clip at its first frame; a start on black or on sound alone passes to its first picture), a JPEG at most 480 px on its long side on the preview's shape, made from the files cut0 serves, apart from previews and never behind them. |
 
 The challenge is SHA-256 over the events, the log head and a random nonce. It is usable once, for
 five minutes. See [Owner actions and settings](owner-actions.md) for the ops.
@@ -120,6 +121,7 @@ is disconnected. Class N never goes out.
 | `/media/asset/<id>/file`, `/media/asset/<id>/poster` | An asset's playable file (its proxy, or the source when a browser plays it as it is) and its poster. |
 | `/media/post/<id>/<n>`, `/media/post/<id>/<n>/poster` | A post's media item. |
 | `/media/preview/...` | Preview files. |
+| `/media/still/...` | First frames (stills), each planned again when served, so a hold added since is never shown from an older file. |
 
 Media URLs carry an expiry an hour on and a signature of the path and the expiry made with the
 owner's session (`?exp=&sig=`), or the request carries the session. A URL past its expiry is
