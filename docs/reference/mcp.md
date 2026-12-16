@@ -27,7 +27,7 @@ owner's files, and what a refusal means, followed by what cut0 holds and how to 
 | --- | --- | --- |
 | `find` | read | Searches the project memory: words, several phrasings of one question, topics, or a `type` to list records. |
 | `read` | read | Reads one `cut0://` address. |
-| `brief` | read | The standing precedents for a scene and its topics, and what a lane needs to start on it: open decisions, versions, the film's scenes, and the lane's work when it was given a scene or a thread. |
+| `brief` | read | The standing precedents for a scene and its topics, and what a lane needs to start on it: open decisions, versions, compact continuity issue counts (`continuity`, filtered for holds and class P), the film's scenes, and the lane's work when it was given a scene or a thread. |
 | `board_inbox` | read | The owner's answers, verdicts and rulings since a cursor. A ruling of class P says only that the owner ruled, until the owner shares class P. Event numbers and record ids are not secret: what is withheld is a private ruling's content. |
 | `lane_resume` | read | The lane's work (role, title, team goal and project, as minted), its last checkpoint, its posts, and what the owner said since its cursor. |
 | `frame_lookup` | read | Finds the clip, source time and frame a picture shows, how sure, and where the film uses it. |
@@ -109,6 +109,8 @@ the minute or hour is spent.
 | `cut0://story/<project>`, `cut0://story/<project>/<scene>` | The film as a tree of scenes, the threads across them, each scene's choices and versions, and who works where. Reasons are withheld until the owner picks or looks first. See [Story read](story.md). |
 | `cut0://scene/<project>/<scene>` | One scene's cut laid out as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to. See [Story read](story.md#the-first-cut). |
 | `cut0://film/<project>` | The projects of the newest Final Cut read, and which cut0 suggests as the film's sections, with the owner's `film` op that would choose them. |
+| `cut0://compare/<project>/<a>/<b>` | Exact A/B diff between any two refs in the project (branch `b<n>`, export `x<n>`, scene `sc<n>` or `film`, or sequence `a<hex>`): side summaries (blind-audition `why` gated, class P names withheld without `share.private`), exact rational and frame deltas (`duration_delta`, `clips_added`, `clips_removed`, `clips_reordered`, `clips_trimmed`), pacing (`shot_count`, `avg_shot_s`), `beat_alignment` and `loudness_delta_lu`. Bound to project and scene scope; any clip or boundary touching a held range appears only as an opaque withheld marker. |
+| `cut0://continuity/<project>`, `cut0://continuity/<project>/<scene>` | Local craft and continuity checks over a project or scene subtree (optional `?loudness_lu=<n>`, default `8` LU): `duplicate_footage`, `flash_frames` (under 4 frames), primary-storyline `gaps`, `loudness_jumps` across cut and scene boundaries, and `beat_sync`. Bound to project and scene scope; issues touching held ranges are omitted and class P scene names are withheld without `share.private`. |
 | `cut0://checks/<project>` | The owner's checks: measurable rules run on proposals of ranges and on exports. |
 | `cut0://branch/<id>` | A version of a scene: its ranges in order, parent and rationale. |
 | `cut0://concept/<id>`, `cut0://concepts` | Editing concepts: definition, aliases, broader and related ones, Final Cut Pro steps, examples. |
