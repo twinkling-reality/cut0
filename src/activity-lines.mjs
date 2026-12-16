@@ -238,6 +238,7 @@ const LISTEN = {
 // activity log keeps it; a status under 400 (or none) is a call that worked.
 function ending({ status, kind, exit } = {}) {
   if (kind === 'declined') return ' (declined)';
+  if (kind === 'unseen') return ' (not seen by cut0)';
   if (kind === 'interrupted') return ' (interrupted)';
   if (kind === 'no_result') return ' (no result seen)';
   if (kind === 'off') return ' (ended while off)';

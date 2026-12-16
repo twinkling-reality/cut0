@@ -162,9 +162,10 @@ Each run records where its model calls go (`provider` in the run and in its read
 of `ANTHROPIC_BASE_URL`, or Bedrock, Vertex or Foundry, from Claude Code's managed settings
 (`/Library/Application Support/ClaudeCode/managed-settings.json`) or the child's environment, else
 Anthropic's API; and what the stream's first event says (`served_by_anthropic`, the name of the
-key's source). Never the URL's other parts or a key. When the managed settings or the child's
-environment set a proxy (`HTTPS_PROXY`, `HTTP_PROXY`), the record has `proxy: true`; the calls go
-through it on either route, as Claude Code does.
+key's source, marked `reported_by_child: true` and `reported_note: "reported by the child"` since
+cut0 cannot independently verify the child's stream claim). Never the URL's other parts or a key.
+When the managed settings or the child's environment set a proxy (`HTTPS_PROXY`, `HTTP_PROXY`), the
+record has `proxy: true`; the calls go through it on either route, as Claude Code does.
 
 Since the child's environment drops `ANTHROPIC_BASE_URL` and `--restricted` ignores the user's
 settings files, routing set in `~/.claude/settings.json` does not reach a run. Managed settings do.
@@ -228,7 +229,9 @@ Every step goes into the activity log as it happens, each with a plain line made
 from the tool and its arguments (`src/activity-lines.mjs`), never by a model: the start, what the
 agent was given, the agent's own words before each tool call (its stated intent), each tool call
 with the records it changed and the media and time ranges it touched, any call it tried that never
-reached the door, the plan, the owner's yes or pick, the answer, and the end with its status and
+reached the door (recorded as declined on an error result, or with `status: null`, `unseen: true`,
+`reason: "not seen by cut0"`, and a line ending `(not seen by cut0)` when no door row matches), the
+plan, the owner's yes or pick, the answer, and the end with its status and
 the new version.
 
 A phase keeps its first 500 tool calls as steps, each with its stated intent; every `tool_use`

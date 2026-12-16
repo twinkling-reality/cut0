@@ -656,7 +656,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const linkOut = (l) => {
     const r = json(l.result);
     return {
-      id: l.other, side: l.side === 'door' ? 'external' : 'door', lane: l.lane, via: l.via, tool: l.tool, time: l.time, ms: l.ms, status: l.status,
+      id: l.other, side: l.side === 'door' ? 'external' : 'door', lane: l.lane, via: l.via, tool: l.tool, time: l.time, ms: l.ms, status: l.status === 0 ? null : l.status,
       line: r?.line ?? null, ...(r?.team ? { team: r.team, agent: r.agent ?? null, turn: r.turn ?? null } : {}), records: l.records,
     };
   };
@@ -665,7 +665,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     const l = linkOf.get(row.id);
     return {
       id: row.id, time: row.time, lane: row.lane, via: row.via, tool: row.tool, project: row.project,
-      args: json(row.args), result: json(row.result), status: row.status, refusal: json(row.refusal),
+      args: json(row.args), result: json(row.result), status: row.status === 0 ? null : row.status, refusal: json(row.refusal),
       records: { count: row.records, list: recordsFor.all(row.id, records) }, ms: row.ms, class: row.class,
       model: row.declared_model, client: json(row.client), ...(l ? { link: linkOut(l) } : {}),
     };
@@ -731,7 +731,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       db.exec('BEGIN');
       try {
         const r = insert.run(time, names[0], names[1], names[2], typeof project === 'string' ? project.slice(0, 64) : null,
-          argsText, resultText, status, refusalText, 0, Math.max(0, Math.round(ms * 1000) / 1000), cls === 'D' ? 'D' : 'P', short(model, 120), clientText);
+          argsText, resultText, status === null ? 0 : status, refusalText, 0, Math.max(0, Math.round(ms * 1000) / 1000), cls === 'D' ? 'D' : 'P', short(model, 120), clientText);
         id = Number(r.lastInsertRowid);
         insertKey.run(key, id);
         db.exec('COMMIT');
@@ -880,7 +880,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         return {
           lane: p.lane, model: p.model, client: p.client, state: running.length ? 'running' : active ? 'active' : 'idle', active, running,
           ...(who ? { team: who.team, agent: who.agent ?? null } : {}),
-          last_call: last ? { id: last.id, time: last.time, tool: last.tool, project: last.project, status: last.status, ms: last.ms, line: said?.line ?? json(last.refusal)?.problems?.[0]?.fix ?? null } : null,
+          last_call: last ? { id: last.id, time: last.time, tool: last.tool, project: last.project, status: last.status === 0 ? null : last.status, ms: last.ms, line: said?.line ?? json(last.refusal)?.problems?.[0]?.fix ?? null } : null,
           calls_last_hour: db.prepare('SELECT count(*) AS n FROM calls WHERE lane = ? AND time >= ?').get(p.lane, hourAgo).n,
           checkpoint: cp ? { event: cp.event, time: cp.time, done: cp.done, next: cp.next, open_questions: cp.open_questions } : null,
           open_decisions: open,

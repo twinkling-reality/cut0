@@ -517,7 +517,10 @@ export function createRunner({
     const tools = offered ? offered.filter((t) => PHASES[run.phase].tools.includes(t)) : null;
     if (s.version) run.client = { name: 'claude-code', version: s.version };
     if (s.model) run.agentModel = s.model;
-    const provider = run.provider ? { ...run.provider, served_by_anthropic: s.served, api_key_source: word(s.keySource) || null } : null;
+    const provider = run.provider ? {
+      ...run.provider, served_by_anthropic: s.served, api_key_source: word(s.keySource) || null,
+      reported_by_child: true, reported_note: 'reported by the child',
+    } : null;
     note(run, 'run_ready', {
       run: run.id, project: run.project, phase: run.phase, model: s.model, agent_version: s.version, permission_mode: s.permission, mcp: cut0?.status ?? null, connected,
       tools, offered, ...(others.length ? { other_tools: others } : {}), ...(provider ? { provider } : {}),
@@ -579,16 +582,19 @@ export function createRunner({
       if (row) run.matched.add(row.id);
     }
     const declined = !row && s.error;
-    const status = row ? row.status : declined ? 403 : 200;
-    const reason = declined ? (own && PHASES[run.phase].tools.includes(own) ? 'the call did not reach cut0' : `not allowed in ${run.phase === 'plan' ? 'the plan of an Agent run' : `an ${MODES[run.mode]} run`}`) : null;
+    const unseen = !row && !declined;
+    const status = row ? row.status : declined ? 403 : null;
+    const reason = declined
+      ? (own && PHASES[run.phase].tools.includes(own) ? 'the call did not reach cut0' : `not allowed in ${run.phase === 'plan' ? 'the plan of an Agent run' : `an ${MODES[run.mode]} run`}`)
+      : unseen ? 'not seen by cut0' : null;
     const records = row ? q.records.all(row.id).map((r) => ({ record: r.record, kind: r.kind, change: r.change })) : [];
-    const media = own && status < 400 ? mediaOf(run, own, json(row?.args) ?? input, records) : [];
+    const media = own && row && status < 400 ? mediaOf(run, own, json(row?.args) ?? input, records) : [];
     const line = note(run, useName(use.name), input, {
-      key: `${run.id}:${run.phase}:use:${s.id}`, status, kind: declined ? 'declined' : undefined, ms: Date.now() - use.at,
-      refusal: status >= 400 ? { kind: declined ? 'declined' : 'refused', ...(reason ? { reason } : {}) } : null,
+      key: `${run.id}:${run.phase}:use:${s.id}`, status, kind: declined ? 'declined' : unseen ? 'unseen' : undefined, ms: Date.now() - use.at,
+      refusal: status !== null && status >= 400 ? { kind: declined ? 'declined' : 'refused', ...(reason ? { reason } : {}) } : null,
       extra: {
         step: run.steps, call: row?.id ?? null, records, media, started: use.started, use_id: s.id,
-        ...(use.parent_use ? { parent_use: use.parent_use } : {}), ...(reason ? { reason } : {}),
+        ...(use.parent_use ? { parent_use: use.parent_use } : {}), ...(unseen ? { unseen: true } : {}), ...(reason ? { reason } : {}),
       },
     });
     // The door's row and this one are one call seen from both sides.
