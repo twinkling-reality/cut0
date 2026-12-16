@@ -262,6 +262,115 @@ test('each suggested boundary carries exact fraction times and a ready still req
   s.close();
 });
 
+test('suggested_op accepts all suggested boundaries in one owner act at 23.976, 25 and 29.97 rates, on final-cut and split-made scenes, with exact lossless duration and zero overlap', () => {
+  const s = openStore(path.join(tmpDir('first-cut-suggested-op'), 'cut0.db'));
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s, previews: null });
+  createScenePlans({ store: s });
+  const rates = [
+    ['P-ALL-24', F24, 23.976],
+    ['P-ALL-25', F25, 25],
+    ['P-ALL-30', F30, 29.97],
+  ];
+  const doc = {
+    library: { libraryID: 'LIB-ALL' },
+    assets: library().assets,
+    projects: rates.map(([id, frame, fps]) => ({
+      id, name: id, event: id, durationR: at(600, frame), duration: 600, frameDuration: `${frame}s`, fps, frameSize: [320, 180], modDate: '2026-01-06T10:00:00Z',
+      timeline: [
+        { kind: 'clip', id: `${id}-c1`, lane: 0, startR: at(0, frame), durationR: at(120, frame), sourceStartR: '0s', assetUIDs: ['U-A'], tc: '00:00:00:00' },
+        { kind: 'gap', id: `${id}-g1`, lane: 0, startR: at(120, frame), durationR: at(30, frame), tc: '00:00:05:00' },
+        { kind: 'clip', id: `${id}-c2`, lane: 0, startR: at(150, frame), durationR: at(250, frame), sourceStartR: '0s', assetUIDs: ['U-B'], tc: '00:00:06:00' },
+        { kind: 'transition', id: `${id}-t1`, lane: 0, startR: at(390, frame), durationR: at(20, frame) },
+        { kind: 'clip', id: `${id}-c3`, lane: 0, startR: at(400, frame), durationR: at(200, frame), sourceStartR: '0s', assetUIDs: ['U-A'], tc: '00:00:16:00' },
+      ],
+      markers: [
+        { id: `${id}-ch1`, kind: 'chapter', tR: at(60, frame) },
+        { id: `${id}-ch2`, kind: 'chapter', tR: at(260, frame) },
+        { id: `${id}-ch3`, kind: 'chapter', tR: at(500, frame) },
+      ],
+    })),
+  };
+  read(s, doc, 1);
+  owner(s, { op: 'film', project: 'demo', sequences: rates.map(([id]) => sequenceAssetId(id)) });
+  const beforePlays = plays(s);
+  const beforeRoot = filmOf(s, 'demo').root.length;
+  // Film root has no suggested boundaries -> suggested_op is null.
+  assert.equal(tree(s).film.suggested_op, null);
+
+  // 1) Final-cut sections at 23.976 and 25 accepted in one owner act each via scene.suggested_op;
+  //    29.97 accepted manually with divide and exact fraction strings from suggested[].at.
+  for (let i = 0; i < rates.length; i++) {
+    const sc = tree(s).film.children[i];
+    assert.equal(sc.cut.made, 'final-cut');
+    assert.equal(sc.suggested.length, 5, rates[i][0]);
+    const expectedOp = { op: 'scene', project: 'demo', action: 'divide', scene: sc.id, at_s: sc.suggested.map((b) => b.at) };
+    assert.deepEqual(sc.suggested_op, expectedOp);
+    const evBefore = s.head().id;
+    if (i < 2) owner(s, sc.suggested_op);
+    else owner(s, { op: 'scene', project: 'demo', action: 'divide', scene: sc.id, at_s: sc.suggested.map((b) => b.at) });
+    assert.equal(s.head().id, evBefore + 1, 'accepted in one owner act');
+    const afterSc = tree(s).film.children[i];
+    assert.equal(afterSc.children.length, 6);
+    assert.equal(afterSc.suggested_op, null, 'a scene with children has no suggested_op');
+    // Verify zero overlap and exact contiguous segments matching the section length.
+    const node = filmOf(s, 'demo').nodes.get(sc.id);
+    const childSegs = node.children.flatMap((c) => c.segs);
+    for (let k = 1; k < childSegs.length; k++) {
+      assert.equal(childSegs[k - 1].asset, childSegs[k].asset);
+      assert.ok(childSegs[k - 1].out.eq(childSegs[k].in), 'exact adjacency, zero overlap or gap');
+    }
+    assert.ok(node.children.reduce((acc, c) => acc.add(c.length), seconds(0)).eq(node.length));
+  }
+  assert.deepEqual(plays(s), beforePlays);
+  assert.ok(filmOf(s, 'demo').root.length.eq(beforeRoot));
+
+  // 2) Split-made scenes at all three rates: split first, then accept all remaining suggested
+  //    boundaries in one owner act via scene.suggested_op, and verify depth-4 returns null.
+  const s2 = openStore(path.join(tmpDir('first-cut-suggested-op-split'), 'cut0.db'));
+  s2.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s2, previews: null });
+  createScenePlans({ store: s2 });
+  read(s2, doc, 1);
+  owner(s2, { op: 'film', project: 'demo', sequences: rates.map(([id]) => sequenceAssetId(id)) });
+  const before2 = plays(s2);
+  const initialIds = tree(s2).film.children.map((c) => c.id);
+  for (let i = 0; i < rates.length; i++) {
+    const sec = tree(s2).film.children.find((c) => c.id === initialIds[i]);
+    // Split at the first suggested boundary to produce two split-made scenes at depth 1.
+    const splitEv = owner(s2, { op: 'scene', project: 'demo', action: 'split', scene: sec.id, at_s: sec.suggested[0].at }).id;
+    const right = tree(s2).film.children.find((c) => c.id === `sc${splitEv}-2`);
+    assert.equal(right.cut.made, 'split');
+    assert.equal(right.suggested.length, 4, `${rates[i][0]} split scene`);
+    assert.deepEqual(right.suggested_op, { op: 'scene', project: 'demo', action: 'divide', scene: right.id, at_s: right.suggested.map((b) => b.at) });
+    const evBefore = s2.head().id;
+    owner(s2, right.suggested_op);
+    assert.equal(s2.head().id, evBefore + 1, 'split scene divided in one owner act');
+    const divided = tree(s2).film.children.find((c) => c.id === right.id);
+    assert.equal(divided.children.length, 5);
+  }
+  assert.deepEqual(plays(s2), before2);
+
+  // Depth 4 (MAX_DEPTH) cannot be divided: suggested_op must be null even when suggested is non-empty.
+  const s3 = openStore(path.join(tmpDir('first-cut-suggested-op-depth'), 'cut0.db'));
+  s3.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s3, previews: null });
+  createScenePlans({ store: s3 });
+  read(s3, doc, 1);
+  owner(s3, { op: 'film', project: 'demo', sequences: [sequenceAssetId('P-ALL-24')] });
+  let cur = tree(s3).film.children[0]; // depth 1
+  for (let d = 1; d < 4; d++) {
+    const div = owner(s3, { op: 'scene', project: 'demo', action: 'divide', scene: cur.id, at_s: [cur.suggested[0].at] }).id;
+    cur = all(tree(s3).film).find((x) => x.id === `sc${div}-2`);
+  }
+  assert.equal(cur.depth, 4);
+  assert.ok(cur.suggested.length > 0, 'still has suggested boundaries at depth 4');
+  assert.equal(cur.suggested_op, null, 'cannot divide at MAX_DEPTH');
+  s3.close();
+  s2.close();
+  s.close();
+});
+
 test('hundreds of ordinary markers suggest no boundary by themselves: a few chapters do, with the markers on them beside', () => {
   const doc = library();
   const mid = doc.projects.find((x) => x.id === 'P-MID');

@@ -62,7 +62,7 @@ again as it is written when the log moved in between; one the film moved past is
 | `add` | `name`, `parent`?, `after`?, `class`? | An empty scene inside `parent` (the film by default), after the scene named in `after`, or first with `"start"`, or last. Not inside a scene that plays its cut, nor deeper than 4 levels. |
 | `rename` | `scene`, `name`, `class`? | A new name. |
 | `split` | `scene`, `at_s`, `names`? | Two scenes side by side in place of one that plays its cut (`names` gives both). |
-| `divide` | `scene`, `at_s` (a list, in order), `names`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. |
+| `divide` | `scene`, `at_s` (a list, in order), `names`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. Accepting a list of times (including exact fraction strings from `suggested[].at`, or sending `scene.suggested_op` directly) accepts all of a scene's suggested boundaries in one owner act. |
 | `merge` | `scenes` (side by side, in one scene), `name`?, `class`? | One scene in place of several: scenes that each play a cut, or scenes that each have scenes inside them. |
 | `boundary` | `scenes` (two, in film order), `at_s` | Moves the boundary between two scenes side by side; a pick on either stops playing. |
 | `order` | `scene`, `children` | The scenes inside a scene (or the film) in a new order: every one of them, once. |

@@ -44,7 +44,7 @@ import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from '
 import { CELLS, LABEL, WAITING_LINE } from './previews.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { round6, rangeUri } from './records.mjs';
-import { FILM, PROPOSAL_ID } from './scenes.mjs';
+import { FILM, MAX_DEPTH, PROPOSAL_ID } from './scenes.mjs';
 import { filmOf, splitAt } from './scene-tree.mjs';
 import { fieldsOf } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
@@ -372,6 +372,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     count++;
     const r = n.row;
     const ruling = n.pick ? standing.find((p) => p.id === n.pick.ruling) : null;
+    const suggested = suggestionsFor(store, project, film, n, reader);
     return {
       id: n.id, key: r.key, name: n.id === FILM || reader.seen(project, r.class) ? r.name : PRIVATE, parent: r.parent, depth: n.depth,
       film_in_s: secs(n.film_in), film_out_s: n.film_in === null ? null : secs(n.film_in.add(n.length)), duration_s: secs(n.length),
@@ -385,7 +386,10 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       notes: [...notesOn(n.id), ...(carried.get(n.id) ?? [])],
       threads: threadsOf.get(n.id) ?? [],
       working: working.filter((w) => w.scenes.has(n.id)).map(workOut),
-      suggested: suggestionsFor(store, project, film, n, reader),
+      suggested,
+      suggested_op: suggested.length && n.depth < MAX_DEPTH
+        ? { op: 'scene', project, action: 'divide', scene: n.id, at_s: suggested.map((b) => b.at) }
+        : null,
       children: n.children.map(sceneOut),
     };
   }

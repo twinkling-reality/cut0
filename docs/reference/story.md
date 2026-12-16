@@ -48,6 +48,7 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `threads` | The ids of the live threads that span it or a scene around it. |
 | `working` | The lanes whose work holds it (as in `working`). |
 | `suggested` | For a scene that plays its cut from a Final Cut project: the boundaries cut0 suggests (below). Empty for any other. |
+| `suggested_op` | When `suggested` is non-empty and `depth` is less than 4: the ready `scene` `divide` op (`{"op": "scene", "project", "action": "divide", "scene", "at_s": [...]}`) using exact fraction strings from `suggested[].at` to accept every suggested boundary in one owner act. Null otherwise. |
 | `children` | The scenes inside it, in order. |
 
 ### A piece of a cut
@@ -75,8 +76,9 @@ to 60 seconds on the first video or project segment's frame grid, or null for an
 part contains held media. Song sections and stops come from observations `music.section` and
 `music.mark` on the media the scene plays. Gaps, chapter markers, transitions and song sections and
 stops suggest a boundary. An ordinary marker suggests none by itself (an edit may carry hundreds);
-one where something else suggests a boundary is listed in its `basis`. Nothing is applied until the
-owner sends the op.
+one where something else suggests a boundary is listed in its `basis`. `scene.suggested_op` carries
+the single `divide` op that accepts all of a scene's suggested boundaries at once (with their exact
+`at` fractions) when `depth` is less than 4. Nothing is applied until the owner sends an op.
 
 ## A choice
 
