@@ -293,9 +293,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hasTable = (table) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
   const hadEvents = !!db.prepare('SELECT 1 FROM events LIMIT 1').get();
   const hadBranchStates = hasTable('branch_states');
+  const hadPriorRoutes = hasTable('prior_routes');
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || (hadEvents && !hadBranchStates)) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || (hadEvents && (!hadBranchStates || !hadPriorRoutes))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;

@@ -37,6 +37,7 @@ import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
 import { createThreads } from './threads.mjs';
+import { createPriorRoutes } from './prior-routes.mjs';
 import { createFirstCut } from './first-cut.mjs';
 import { createListener } from './listen.mjs';
 
@@ -247,6 +248,7 @@ export async function startDaemon(opts = {}) {
   const story = createStory({ store, previews, runner });
   createScenePlans({ store });
   createThreads({ store });
+  createPriorRoutes({ store });
   const firstCut = createFirstCut({ store });
 
   // ---------- the owner's session ----------

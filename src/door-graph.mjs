@@ -20,6 +20,7 @@ import { HELD, PRIVATE } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
 import { threadChange } from './threads.mjs';
+import { priorRouteChange } from './prior-routes.mjs';
 import { checkScope, scopeOf } from './scene-work.mjs';
 import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { countersOf, createChecks } from './learning.mjs';
@@ -36,7 +37,7 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread' };
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route' };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
@@ -382,6 +383,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
           if (k === 'version_states') return store.setVersionState(env, project, item).id;
           if (k === 'scenes') return proposeScene(store, env, project, item).id;
           if (k === 'threads') return store.addThread(env, project, threadChange(store, env, project, item)).id;
+          if (k === 'prior_routes') return store.addPriorRoute(env, project, priorRouteChange(store, env, project, item)).id;
           if (k === 'links') return store.addLink(env, project, item).id;
           if (k === 'steps') return store.addStep(env, project, item).id;
           return store.addGuide(env, project, item).id;

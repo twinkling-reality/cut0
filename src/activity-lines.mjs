@@ -55,6 +55,7 @@ const THING = {
   role: ['a role', 'roles'], checks: ['the checks', 'checks'], md: ['a written view of the project', 'written views'],
   comment: ['a comment', 'comments'], scene: ['a scene', 'scenes'], thread: ['a thread', 'threads'],
   scene_change: ['a change to the scenes', 'changes to the scenes'], version_state: ['a version state', 'version states'],
+  prior_route: ['a prior route', 'prior routes'],
 };
 const one = (type) => THING[type]?.[0];
 const some = (type, n) => (n === 1 ? THING[type][0] : THING[type][1]);
@@ -108,7 +109,7 @@ const BUILT_IN = {
 };
 
 // cut0's own tools, through the door (the same names over MCP, the API and the CLI).
-const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', version_states: 'version_state', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread' };
+const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', version_states: 'version_state', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread', prior_routes: 'prior_route' };
 const POSTED = { decision: 'a question', preview: 'a preview', comparison: 'a comparison', measurement: 'a measurement', recipe: 'a recipe', critique: 'a critique', design: 'a design', document: 'a document' };
 const CUT0 = {
   find: (a) => {

@@ -58,6 +58,7 @@ export const RELAY_WRITES = Object.freeze({
   scene_proposal: { reach: false, why: 'asks the owner to change the scenes; only the owner accepts, and scenes never change what the film plays' },
   film_parts: { reach: false, why: 'groups Final Cut projects into scenes and versions before the owner arranges the film; never replaces the owner\'s scenes' },
   thread: { reach: false, why: 'a thread across scenes, with its notes; a no on a version or a check does not follow threads' },
+  prior_route: { reach: false, why: 'records an earlier whole-film route and its pieces; a lane never changes or ends a prior route set by the owner' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
 export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect']);
@@ -111,6 +112,13 @@ export function relayGuard(store) {
       if (bs && bs.owner_event !== null) return `the state of version ${p.branch}`;
       if (b && b.author !== env.actor) {
         throw new Refusal({ field: 'branch', fix: `version ${p.branch} is ${b.author}'s: a lane updates only versions it authored.` }, 403);
+      }
+    }
+    if (kind === 'prior_route' && typeof p.route === 'string') {
+      const r = get('SELECT author FROM prior_routes WHERE id = ?', p.route);
+      if (r?.author === 'owner') return `prior route ${p.route}`;
+      if (r && r.author !== env.actor) {
+        throw new Refusal({ field: 'route', fix: `prior route ${p.route} is ${r.author}'s: a lane changes only the prior routes it made.` }, 403);
       }
     }
     for (const id of [p.retire, ...[].concat(p.supersedes ?? [])]) {

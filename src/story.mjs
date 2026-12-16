@@ -484,8 +484,31 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const everyScene = (x) => [x, ...x.children.flatMap(everyScene)];
   const inTree = new Set(everyScene(tree).map((x) => x.id));
   const proposals = waitingProposals.filter((p) => whole || [p.scene, p.parent, ...(p.scenes ?? [])].some((x) => inTree.has(x))).map(proposalOut);
+  const liveRoutes = store.listPriorRoutes(project).filter((r) => r.status === 'live').map((r) => {
+    const pieces = r.pieces.map((pc) => ({
+      name: pc.name,
+      sequence: pc.sequence ?? null,
+      duration_s: pc.duration_s ?? null,
+      replaced_by: pc.replaced_by ?? null,
+      live_replaced_by: pc.replaced_by ? [...new Set(liveFrom(pc.replaced_by))] : [],
+      why: pc.why ?? null,
+    }));
+    return { r, pieces };
+  });
+  const priorRouteOut = ({ r, pieces }) => {
+    const by = r.author === OWNER.actor ? { owner: true } : byOf(r.author);
+    if (!reader.seen(project, r.class)) return { id: r.id, by, time: r.time, class: r.class, ...PRIVATE };
+    return {
+      id: r.id, name: r.name, sequence: r.sequence ?? null, duration_s: r.duration_s ?? null,
+      dropped_at: r.dropped_at, why: r.why, pieces, by, time: r.time, class: r.class,
+    };
+  };
+  const prior_routes = liveRoutes
+    .filter(({ pieces }) => whole || pieces.some((pc) => pc.live_replaced_by.some((id) => inTree.has(id))))
+    .map(priorRouteOut);
   return {
     project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
+    prior_routes,
     working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), unplaced: rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,

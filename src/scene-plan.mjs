@@ -38,10 +38,11 @@
 // scenes, for boundary), a number or exact ("1001/30000"), moved to the nearest frame of the
 // material there.
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
-import { requestMeta } from './store.mjs';
+import { OWNER, requestMeta } from './store.mjs';
 import { readTime, round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkDurationSeconds, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
+import { priorRouteChange } from './prior-routes.mjs';
 
 export const MAX_SCENES = 200;
 export const REASON_MAX = 2000;
@@ -654,6 +655,32 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     });
   });
 
+  const priorRoutes = [];
+  if (input.prior_routes !== undefined && input.prior_routes !== null) {
+    if (!Array.isArray(input.prior_routes) || input.prior_routes.length < 1 || input.prior_routes.length > 20) {
+      fail('prior_routes', 'prior_routes lists 1 to 20 prior route objects.');
+    }
+    const partByKey = new Map(partsSummary.map((pt, idx) => [sceneKey(pt.name), idx]));
+    const partLookup = (v) => {
+      if (!isStr(v)) return null;
+      const k = sceneKey(v);
+      return partByKey.has(k) ? { partIndex: partByKey.get(k) } : null;
+    };
+    input.prior_routes.forEach((entry, idx) => {
+      try {
+        const raw = entry && typeof entry === 'object' && !Array.isArray(entry) && entry.action === undefined
+          ? { action: 'add', ...entry }
+          : entry;
+        priorRoutes.push(priorRouteChange(store, OWNER, project, raw, { partLookup, ending, actions: ['add'] }));
+      } catch (e) {
+        if (e instanceof Refusal) {
+          e.problems = e.problems.map((p) => ({ ...p, field: `prior_routes[${idx}].${p.field}` }));
+        }
+        throw e;
+      }
+    });
+  }
+
   patch.move.push(...keptKids.map((id, i) => ({ id, parent: FILM, position: input.parts.length + i })));
   for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
   return {
@@ -664,6 +691,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     branches,
     roles,
     lines,
+    prior_routes: priorRoutes,
   };
 }
 
@@ -717,8 +745,9 @@ export function createScenePlans({ store }) {
     if (rest.parts === undefined) return sceneDraft({ ...input, action: 'film' }, request, ['film']);
     const plan = () => planFilmParts(store, project, rest, { owner: true });
     const p = plan();
-    const signed = JSON.stringify({ patch: p.patch, branches: p.branches });
+    const signed = JSON.stringify({ patch: p.patch, branches: p.branches, prior_routes: p.prior_routes });
     const reqMeta = requestMeta(request);
+    // Re-check compares patch, branches and prior_routes when head moved between begin and finish.
     const at = store.head().hash;
     const filmCheck = (earlier) => {
       if (earlier.some((e) => e.kind === 'scene' && e.project === project)) {
@@ -730,10 +759,11 @@ export function createScenePlans({ store }) {
         if (!(e instanceof Refusal)) throw e;
         throw new Refusal({ field: 'scene', fix: `the film changed since this change was asked for: ${unstop(e.problems[0]?.fix ?? e.message)}. Ask for it again.` }, 409);
       }
-      if (JSON.stringify({ patch: again.patch, branches: again.branches }) !== signed) {
+      if (JSON.stringify({ patch: again.patch, branches: again.branches, prior_routes: again.prior_routes }) !== signed) {
         throw new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409);
       }
     };
+    const branchCount = p.branches.length;
     return [
       {
         kind: 'scene', project, ref: null, about: null, class: p.class,
@@ -744,6 +774,19 @@ export function createScenePlans({ store }) {
         kind: 'branch', project, ref: null, ref_prefix: 'b', about: b.about, class: b.class,
         payload: { scene_ref: { back: idx + 1, n: b.partIndex + 1 }, ...b.payload, request: reqMeta },
       })),
+      ...p.prior_routes.map((rt, idx) => {
+        const back = branchCount + idx + 1;
+        const pieces = rt.payload.pieces.map((pc) => {
+          const { replaced_by_part, ...pieceRest } = pc;
+          return Number.isInteger(replaced_by_part)
+            ? { ...pieceRest, replaced_by_ref: { back, n: replaced_by_part + 1 } }
+            : pieceRest;
+        });
+        return {
+          kind: 'prior_route', project, ref: null, ref_prefix: 'rt', about: null, class: rt.class,
+          payload: { ...rt.payload, pieces, request: reqMeta },
+        };
+      }),
     ];
   }
   store.ownerOp('scene', (input, request) => sceneDraft(input, request));

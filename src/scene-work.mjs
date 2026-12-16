@@ -117,6 +117,11 @@ export function checkScope(store, lane, project, list, item) {
     sceneOf('decision', 'decision', item.decision);
   }
   if (list === 'threads' && Array.isArray(item.spans)) item.spans.forEach((sp, i) => { if (sp && typeof sp === 'object') outside(`spans[${i}].scene`, sp.scene); });
+  if (list === 'prior_routes' && Array.isArray(item.pieces)) {
+    item.pieces.forEach((pc, i) => {
+      if (pc && typeof pc === 'object' && pc.replaced_by !== undefined && pc.replaced_by !== null) outside(`pieces[${i}].replaced_by`, pc.replaced_by);
+    });
+  }
   if (list === 'scenes') {
     for (const k of ['scene', 'parent', 'after']) if (isStr(item[k]) && item[k] !== 'start') outside(k, item[k]);
     for (const k of ['scenes', 'children']) if (Array.isArray(item[k])) item[k].forEach((v, i) => outside(`${k}[${i}]`, v));

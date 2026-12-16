@@ -40,7 +40,9 @@ export const PROPOSAL_ID = /^sp\d{1,12}$/;
 export const THREAD_ID = /^th\d{1,12}$/;
 export const THREAD_KINDS = Object.freeze(['song', 'clip sound', 'voice', 'look']);
 export const THREAD_ACTIONS = ['add', 'rename', 'purpose', 'kind', 'span', 'unspan', 'end'];
-export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread'], agent: ['scene_proposal', 'thread', 'film_parts'], daemon: ['scene_work'] });
+export const ROUTE_ID = /^rt\d{1,12}$/;
+export const ROUTE_ACTIONS = ['add', 'update', 'end'];
+export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread', 'prior_route'], agent: ['scene_proposal', 'thread', 'film_parts', 'prior_route'], daemon: ['scene_work'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
@@ -59,11 +61,15 @@ CREATE INDEX IF NOT EXISTS scene_proposals_project ON scene_proposals (project, 
 CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
   name TEXT NOT NULL, purpose TEXT, kind TEXT, status TEXT NOT NULL, class TEXT NOT NULL, spans TEXT NOT NULL, changed TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_project ON threads (project, event);
+CREATE TABLE IF NOT EXISTS prior_routes (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
+  name TEXT NOT NULL, sequence TEXT, duration_s REAL, dropped_at TEXT NOT NULL, why TEXT NOT NULL, pieces TEXT NOT NULL, status TEXT NOT NULL,
+  class TEXT NOT NULL, changed TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS prior_routes_project ON prior_routes (project, event);
 CREATE TABLE IF NOT EXISTS scene_work (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, lane TEXT NOT NULL, scene TEXT, thread TEXT,
   run TEXT, by TEXT);
 CREATE INDEX IF NOT EXISTS scene_work_lane ON scene_work (lane, event);
 `;
-export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'threads', 'scene_work'];
+export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'threads', 'prior_routes', 'scene_work'];
 
 // whole name, in any script: letters, digits and the marks of a script are kept, the accents of the
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
@@ -196,6 +202,45 @@ function applyThread(db, ev, p) {
     ev.class === 'P' ? 'P' : t.class, JSON.stringify(spans), ev.time, t.id);
 }
 
+function applyPriorRoute(db, ev, p) {
+  const resolvePieces = (list) => (list ?? []).map((pc) => {
+    const { replaced_by_ref, ...rest } = pc;
+    const replaced_by = replaced_by_ref && Number.isInteger(replaced_by_ref.back) && replaced_by_ref.back > 0 && Number.isInteger(replaced_by_ref.n) && replaced_by_ref.n > 0
+      ? newSceneId(ev.id - replaced_by_ref.back, replaced_by_ref.n)
+      : (rest.replaced_by ?? null);
+    return {
+      name: rest.name,
+      sequence: rest.sequence ?? null,
+      duration_s: rest.duration_s ?? null,
+      replaced_by,
+      why: rest.why ?? null,
+    };
+  });
+  if (p.action === 'add') {
+    db.prepare(`INSERT INTO prior_routes (id, event, time, project, author, name, sequence, duration_s, dropped_at, why, pieces, status, class, changed)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?)`).run(
+      ev.ref, ev.id, ev.time, ev.project, ev.actor, p.name, p.sequence ?? null, p.duration_s ?? null,
+      p.dropped_at ?? ev.time, p.why, JSON.stringify(resolvePieces(p.pieces)), ev.class, ev.time,
+    );
+    return;
+  }
+  const r = db.prepare('SELECT * FROM prior_routes WHERE id = ?').get(p.route);
+  if (!r) return;
+  if (p.action === 'end') {
+    db.prepare("UPDATE prior_routes SET status = 'ended', changed = ? WHERE id = ?").run(ev.time, r.id);
+    return;
+  }
+  const name = Object.hasOwn(p, 'name') ? p.name : r.name;
+  const sequence = Object.hasOwn(p, 'sequence') ? p.sequence : r.sequence;
+  const duration_s = Object.hasOwn(p, 'duration_s') ? p.duration_s : r.duration_s;
+  const dropped_at = Object.hasOwn(p, 'dropped_at') ? p.dropped_at : r.dropped_at;
+  const why = Object.hasOwn(p, 'why') ? p.why : r.why;
+  const pieces = Object.hasOwn(p, 'pieces') ? JSON.stringify(resolvePieces(p.pieces)) : r.pieces;
+  const cls = Object.hasOwn(p, 'class') ? p.class : (ev.class === 'P' ? 'P' : r.class);
+  db.prepare('UPDATE prior_routes SET name = ?, sequence = ?, duration_s = ?, dropped_at = ?, why = ?, pieces = ?, class = ?, changed = ? WHERE id = ?')
+    .run(name, sequence, duration_s, dropped_at, why, pieces, cls, ev.time, r.id);
+}
+
 export function applyScenes(db, ev, p) {
   if (ev.kind === 'scene_work') {
     db.prepare('INSERT INTO scene_work (event, time, project, lane, scene, thread, run, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -204,6 +249,10 @@ export function applyScenes(db, ev, p) {
   }
   if (ev.kind === 'thread') {
     applyThread(db, ev, p);
+    return true;
+  }
+  if (ev.kind === 'prior_route') {
+    applyPriorRoute(db, ev, p);
     return true;
   }
   if (ev.kind === 'scene_proposal') {
@@ -281,6 +330,10 @@ export function ownerSceneLock(db, project, extraIds = []) {
     const spans = json(t.spans, []);
     if (Array.isArray(spans) && spans.some((sp) => target.has(sp?.scene))) return `the scenes of work ${project}`;
   }
+  for (const r of db.prepare("SELECT pieces FROM prior_routes WHERE project = ? AND author = 'owner' AND status = 'live'").all(project)) {
+    const pieces = json(r.pieces, []);
+    if (Array.isArray(pieces) && pieces.some((pc) => target.has(pc?.replaced_by))) return `the scenes of work ${project}`;
+  }
   return null;
 }
 
@@ -294,6 +347,11 @@ const sceneOut = (r) => r && {
 const threadOut = (r) => r && {
   id: r.id, project: r.project, event: r.event, time: r.time, author: r.author, name: r.name, purpose: r.purpose, kind: r.kind ?? null, status: r.status, class: r.class,
   spans: json(r.spans, []), changed: r.changed,
+};
+const priorRouteOut = (r) => r && {
+  id: r.id, project: r.project, event: r.event, time: r.time, author: r.author, name: r.name, sequence: r.sequence ?? null,
+  duration_s: r.duration_s ?? null, dropped_at: r.dropped_at, why: r.why, pieces: json(r.pieces, []), status: r.status,
+  class: r.class, changed: r.changed,
 };
 const proposalOut = (r) => r && {
   ...json(r.data), id: r.id, project: r.project, event: r.event, time: r.time, author: r.author, action: r.action, status: r.status, answer: r.answer, class: r.class,
@@ -407,7 +465,20 @@ export function sceneStore({ db, tx, append }) {
           ).ref;
           claims.push({ id: ref, scene, line: l.text });
         }
-        return { event: ev.id, scenes, branches, claims };
+        const prior_routes = [];
+        for (const rt of plan.prior_routes ?? []) {
+          const pieces = rt.payload.pieces.map((pc) => {
+            const { replaced_by_part, ...rest } = pc;
+            return { ...rest, replaced_by: Number.isInteger(replaced_by_part) ? newSceneId(ev.id, replaced_by_part + 1) : (rest.replaced_by ?? null) };
+          });
+          const ref = append(
+            { ...env, project, ref: (id) => `rt${id}`, class: rt.class },
+            'prior_route',
+            { ...rt.payload, pieces },
+          ).ref;
+          prior_routes.push({ id: ref, name: rt.payload.name });
+        }
+        return { event: ev.id, scenes, branches, claims, prior_routes };
       });
     },
     listSceneProposals: (project, { status } = {}) => all(`SELECT * FROM scene_proposals WHERE project = ? ${status ? 'AND status = ?' : ''} ORDER BY event`, ...(status ? [project, status] : [project])).map(proposalOut),
@@ -419,6 +490,12 @@ export function sceneStore({ db, tx, append }) {
     },
     getThread: (id) => threadOut(get('SELECT * FROM threads WHERE id = ?', id)),
     listThreads: (project) => all('SELECT * FROM threads WHERE project = ? ORDER BY event', project).map(threadOut),
+    addPriorRoute(env, project, change) {
+      const { ref } = tx(() => append({ ...env, project, ref: change.ref, class: change.class }, 'prior_route', change.payload));
+      return priorRouteOut(get('SELECT * FROM prior_routes WHERE id = ?', ref));
+    },
+    getPriorRoute: (id) => priorRouteOut(get('SELECT * FROM prior_routes WHERE id = ?', id)),
+    listPriorRoutes: (project) => all('SELECT * FROM prior_routes WHERE project = ? ORDER BY event', project).map(priorRouteOut),
     // The scenes a thread spans now: each span's scene, or the live scenes its material went to.
     liveSpans(project, spans) {
       const out = [];

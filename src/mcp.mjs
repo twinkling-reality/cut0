@@ -120,6 +120,7 @@ export const TOOLS = [
       + 'scenes {action, ..., reason} (a change to the film\'s scenes, as cut0://story shows them: split {scene, at_s, names}, divide {scene, at_s: [...], names}, merge {scenes, name}, boundary {scenes: [a, b], at_s}, '
       + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after, line}, rename {scene, name}, role {scene, role}, line {scene, line}, remove {scene}; it changes nothing until the owner accepts it). '
       + 'threads {action, ...} (what runs across scenes, as you name it: add {name, purpose, kind: song | clip sound | voice | look, spans: [{scene, line}]}; rename, purpose, kind, span, unspan {scenes} and end {thread} change a thread your lane made). '
+      + 'prior_routes {action: add | update | end, ...} (an earlier whole film kept as a route: add {name, sequence?, duration_s?, dropped_at?, why, pieces: [{name, sequence?, duration_s?, replaced_by?, why?}], class?}; update/end {route} change a route your lane made). '
       + 'Only the owner records precedents, lifts them and overrides rules.',
     inputSchema: {
       type: 'object',
@@ -143,6 +144,7 @@ export const TOOLS = [
         references: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         scenes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         threads: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        prior_routes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         claims: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
@@ -321,6 +323,11 @@ export const TOOLS = [
             required: ['current'],
             additionalProperties: false,
           },
+        },
+        prior_routes: {
+          type: 'array', minItems: 1, maxItems: 20,
+          description: 'optional earlier whole-film routes dropped before these parts, with pieces tied to replacement scenes (by new part name or existing scene id/key)',
+          items: { type: 'object' },
         },
       },
       required: ['project', 'parts'],

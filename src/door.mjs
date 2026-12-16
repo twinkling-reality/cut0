@@ -61,8 +61,8 @@ export function budgetOf(b = {}) {
   return out;
 }
 export const WITHHELD = '[withheld: path]';
-const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change', threads: 'thread' };
-const MANY = { scenes: 'scene changes', version_states: 'version states' };
+const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change', threads: 'thread', prior_routes: 'prior route' };
+const MANY = { scenes: 'scene changes', version_states: 'version states', prior_routes: 'prior routes' };
 // What a file path or a media file name looks like: an extension of a media file anywhere, a path of
 // two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
 const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));
@@ -181,6 +181,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     s: (id) => [stepScene(id)],
     t: (id) => [precedentAt.get(id)?.scene ?? null],
     th: (id) => { const x = store.getThread(id); return x ? [...scenesOfWork(store, x.project, { thread: id })] : []; },
+    rt: (id) => { const x = store.getPriorRoute(id); return x ? x.pieces.map((p) => p.replaced_by).filter(Boolean) : []; },
   };
   // The place of one string an argument holds, when it names a record: an event's record by its id
   // ("b12"), a scene ("sc12"), a preview ("v..."), media ("a..."), or any of them in a cut0:// address.
@@ -1057,6 +1058,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         scenes: res.scenes,
         branches: res.branches,
         claims: res.claims,
+        prior_routes: res.prior_routes,
         line: `Grouped ${res.scenes.length} scene${res.scenes.length === 1 ? '' : 's'} and ${res.branches.length} version${res.branches.length === 1 ? '' : 's'} in ${project}.`,
       };
     },
