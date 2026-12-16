@@ -153,7 +153,7 @@ export async function startDaemon(opts = {}) {
   const store = openStore(path.join(realData, 'cut0.db'), { key, onHead: (h) => { writeHead(h); stream?.wake(); } });
   unsecret = (t) => store.activity.unsecret(t);
   const ownerText = (body) => {
-    if (store.activity.carries(JSON.stringify(body ?? null))) throw new Refusal({ field: 'text', fix: 'a key cut0 keeps secret was in the text, so it was not saved: take the key out and send it again.' });
+    if (store.activity.carries(JSON.stringify(body ?? null))) throw new Refusal({ field: 'text', why: 'secret', fix: 'a key cut0 keeps secret was in the text, so it was not saved: take the key out and send it again.' });
     return body;
   };
   let chain;

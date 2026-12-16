@@ -77,7 +77,13 @@ function picture(cache, key, url, status, size, label, still = null) {
   }
   const path = url.split('?')[0];
   let v = cache.get(key);
-  if (v && v.dataset.path === path && v.dataset.url !== url && v.error) { v.dataset.url = url; v.src = url; }
+  if (v && v.dataset.path === path && v.dataset.url !== url) {
+    const at = v.currentTime;
+    const playing = !v.paused;
+    v.dataset.url = url;
+    v.src = url;
+    v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(at, v.duration || at); if (playing) v.play().catch(() => {}); }, { once: true });
+  }
   if (!v || v.dataset.path !== path) {
     v = h('video', { class: 'picture', preload: 'auto', playsinline: true, 'aria-label': label });
     v.dataset.url = url;

@@ -21,7 +21,7 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export function checkLane(lane, field = 'lane') {
   const fix = `add your own lane name, lowercase letters, digits and dashes, e.g. "${field}": "story-intro".`;
   if (typeof lane !== 'string' || lane === '') throw new Refusal({ field, fix: `${field} is missing: ${fix}` });
-  if (/^\s*owner/i.test(lane)) {
+  if (/^\s*(owner|you$)/i.test(lane)) {
     throw new Refusal({ field, fix: `${field} "${lane}" is reserved: only the owner answers, on the board. ${fix}` }, 403);
   }
   if (!NAME.test(lane)) throw new Refusal({ field, fix: `${field} "${lane}" is not a lane name: ${fix}` });

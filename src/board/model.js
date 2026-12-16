@@ -49,6 +49,16 @@ function byOf(b) {
   return { lane: str(o.lane), role: str(o.role), name: str(o.name) ?? 'An agent', monogram: monogram(o.name) };
 }
 
+// A URL's expiry (`exp`, in seconds since 1970), or null for none known: never taken as expired.
+function expOf(url) {
+  const e = url ? new URL(url, HERE).searchParams.get('exp') : null;
+  const exp = e ? Number(e) : NaN;
+  return Number.isFinite(exp) && exp > 0 ? exp : null;
+}
+
+// A preview: its status, its URL once ready (signed, until `exp`), and the request that asks for
+// it. One the page asked for since the read (`made`, by id) stands in for the read's until the read
+// has caught up with it; of two ready URLs, the one that expires later is used.
 function previewOf(p, made) {
   const o = obj(p);
   if (!o) return null;
@@ -56,10 +66,13 @@ function previewOf(p, made) {
   const m = id && made?.get(id);
   const read = str(o.status) ?? 'not made';
   const status = m && read !== 'ready' ? m.status : read;
-  const url = status !== 'ready' ? null : local(m && read !== 'ready' ? m.url : o.url);
-  const e = url ? new URL(url, HERE).searchParams.get('exp') : null;
-  const exp = e ? Number(e) : NaN;
-  return { id, status, url, exp: Number.isFinite(exp) && exp > 0 ? exp : null, ask: obj(o.request) };
+  let url = null;
+  if (status === 'ready') {
+    const ours = read === 'ready' ? local(o.url) : null;
+    const fresh = m?.status === 'ready' ? local(m.url) : null;
+    url = ours && fresh ? ((expOf(fresh) ?? Infinity) > (expOf(ours) ?? Infinity) ? fresh : ours) : ours ?? fresh;
+  }
+  return { id, status, url, exp: expOf(url), ask: obj(o.request) };
 }
 
 function versionOf(o, made) {
@@ -100,6 +113,7 @@ function sceneOf(raw, parent, depth, ctx) {
   const versions = [...(choices.find((c) => c.kind === 'versions')?.versions ?? [])];
   // What the scene plays now, its cut or the scenes inside it, is the owner's own version beside
   // the agents' when no option is the owner's: it plays until one is chosen, and is never chosen.
+  // Who made a version comes from the read's `by` alone.
   if (versions.length && (plays === 'cut' || plays === 'scenes') && !versions.some((v) => v.by.owner)) {
     versions.unshift({ id: `${id}:now`, label: 'As it plays', parent: null, branch: `${id}:now`, by: { owner: true }, duration: Math.max(0, num(raw.film_out_s) - inS), status: 'playing', held: false, url: preview?.url ?? null, previewStatus: preview?.status ?? null, preview, now: true });
   }
@@ -140,14 +154,33 @@ const LINES = {
   remove: (p, n) => `Remove ${n(p.scene)}`,
 };
 
-export function ownWords(line, film) {
-  if (typeof line !== 'string') return '';
-  let out = line
-    .replace(/\bsc\d+(?:-\d+)*\b/g, (id) => (film.byId.has(id) ? `"${film.byId.get(id).name}"` : 'a scene'))
-    .replace(/\bth\d+\b/g, (id) => (film.threadById.has(id) ? `"${film.threadById.get(id).name}"` : 'a thread'))
-    .replace(/\bsp\d+\b/g, 'the change');
-  for (const [lane, name] of film.laneNames ?? []) out = out.split(lane).join(name);
-  return out;
+// A refusal of the owner's act, in the page's own words: what the owner did (named from the page's
+// own read) and why cut0 refused, from the answer's status and the reason codes it names. The
+// daemon's line is never shown or rewritten: it is written for agents.
+const REFUSED_WHY = {
+  secret: 'A key cut0 keeps secret was in the text. Take it out and send it again.',
+};
+const REFUSED_STATUS = {
+  409: 'It does not fit the story as it is now.',
+  404: 'What it names is no longer there; the story is shown as it is now.',
+  410: 'What it names is no longer there; the story is shown as it is now.',
+  403: 'That is not open to change here.',
+  429: 'cut0 is busy. Try again in a moment.',
+};
+export function refusalWords(op, refused, film) {
+  const o = obj(op) ?? {};
+  const n = (id) => (film?.byId?.has(id) ? `"${film.byId.get(id).name}"` : 'a scene');
+  let what = 'do that';
+  if (o.op === 'scene') {
+    what = o.action === 'merge' ? `merge ${names(list(o.scenes).map(n))}` : o.action === 'split' ? `split ${n(o.scene)}`
+      : o.action === 'order' ? 'move the scene' : `change ${n(o.scene)}`;
+  } else if (o.op === 'precedent') what = 'keep your note';
+  else if (o.op === 'story_pick') what = 'play that version';
+  else if (o.op === 'scene_answer') what = o.answer === 'accept' ? 'take the change' : 'decline the change';
+  const codes = list(obj(refused)?.problems).map((p) => str(obj(p)?.why)).filter((w) => w && Object.hasOwn(REFUSED_WHY, w));
+  const status = obj(refused)?.status;
+  const reason = codes.length ? REFUSED_WHY[codes[0]] : Object.hasOwn(REFUSED_STATUS, status) ? REFUSED_STATUS[status] : 'cut0 cannot do that as it stands.';
+  return `cut0 did not ${what}. ${reason}`;
 }
 
 export function normalize(read, made = null) {

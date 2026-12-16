@@ -53,7 +53,7 @@ export function roleKey(name) {
 }
 
 // Names no agent joins as: the person's, and the lead's.
-const RESERVED = { owner: '"owner" is the person, not an agent\'s role.', lead: '"lead" is the lead\'s own lane, not another agent\'s role.' };
+const RESERVED = { owner: '"owner" is the person, not an agent\'s role.', you: '"you" is how the board names the owner, not an agent\'s role.', lead: '"lead" is the lead\'s own lane, not another agent\'s role.' };
 // The characters that look like a letter of a reserved name, or of a pair that looks like one (c
 // and v, for cl and vv), by that letter: each character left after compatibility forms are folded
 // (NFKC) and other than the letter in either case whose confusable skeleton (Unicode Technical
@@ -71,6 +71,9 @@ const LOOKS = new Map(Object.entries({
     + '\u{3007}\u{A4F3}\u{AB3D}\u{10292}\u{102AB}\u{10404}\u{1042C}\u{104C2}\u{104EA}\u{10516}\u{114D0}\u{118B5}\u{118C8}\u{118D7}\u{118E0}\u{11DE0}',
   r: '\u{1A6}\u{433}\u{13A1}\u{13D2}\u{1587}\u{1D26}\u{2C85}\u{A4E3}\u{AB47}\u{AB48}\u{AB81}\u{104B4}\u{16F35}\u{1D216}',
   v: '\u{3BD}\u{474}\u{475}\u{5D8}\u{667}\u{6F7}\u{13D9}\u{142F}\u{1D20}\u{2228}\u{22C1}\u{2D38}\u{A4E6}\u{A6DF}\u{ABA9}\u{1051D}\u{11706}\u{118A0}\u{118C0}\u{16F08}\u{1D20D}',
+  // The letters of "you" (the board's word for the owner), by the same rule.
+  y: '\u{263}\u{28F}\u{3B3}\u{3A5}\u{3D2}\u{423}\u{443}\u{4AE}\u{4AF}\u{10E7}\u{13A9}\u{13BD}\u{1D8C}\u{1EFF}\u{213D}\u{A4EC}\u{AB5A}\u{118A4}\u{16F43}',
+  u: '\u{28B}\u{3C5}\u{57D}\u{1200}\u{144C}\u{1D1C}\u{222A}\u{22C3}\u{A4F4}\u{A79E}\u{AB4E}\u{AB52}\u{104CE}\u{118D8}\u{1F74B}',
   w: '\u{26F}\u{448}\u{461}\u{51C}\u{51D}\u{561}\u{13B3}\u{13D4}\u{1D21}\u{2CBD}\u{A4EA}\u{AB83}\u{1170A}\u{1170E}\u{1170F}\u{118E6}\u{118EF}',
 }).flatMap(([letter, chars]) => [...chars].map((c) => [c, letter])));
 // The reserved name a name looks like, or null: its key once characters that show nothing are

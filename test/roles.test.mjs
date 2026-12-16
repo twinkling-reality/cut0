@@ -87,7 +87,7 @@ test('a lane joins at mint as its role: its own name, or the role named; the sam
   const again = await joined('lane-sound-2', { role: 'SOUND', title: 'Duck the music under speech' });
   assert.deepEqual(again.role, sound.role, 'the same name: the same role and mark');
   assert.equal(again.known_roles, undefined);
-  for (const [body, status] of [[{ role: '...' }, 422], [{ role: 'x'.repeat(61) }, 422], [{ role: 'Owner' }, 403], [{ role: path.join(os.homedir(), 'clip.mov') }, 422], [{ title: 5 }, 422], [{ goal: 'g'.repeat(121) }, 422]]) {
+  for (const [body, status] of [[{ role: '...' }, 422], [{ role: 'x'.repeat(61) }, 422], [{ role: 'Owner' }, 403], [{ role: 'You' }, 403], [{ role: 'YOU' }, 403], [{ role: 'Y\u043Eu' }, 403], [{ role: ' you ' }, 403], [{ role: path.join(os.homedir(), 'clip.mov') }, 422], [{ title: 5 }, 422], [{ goal: 'g'.repeat(121) }, 422]]) {
     const r = await mintAs('lane-bad', body);
     assert.equal(r.status, status, `${JSON.stringify(body)}: ${r.text}`);
   }

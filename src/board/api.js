@@ -3,12 +3,13 @@ import { sseParser } from './model.js';
 const SESSION = 'x-cut0-session';
 
 export class Refused extends Error {
-  constructor(line, status = 0, error = null) {
+  constructor(line, status = 0, error = null, problems = []) {
     super(line);
     this.name = 'Refused';
     this.line = line;
     this.status = status;
     this.error = error;
+    this.problems = Array.isArray(problems) ? problems : [];
   }
   // Only this answer means the owner's session is gone; any other refusal (a 401 included, as for a
   // challenge that expired or a passkey that did not verify) leaves the board as it is.
@@ -18,7 +19,7 @@ export class Refused extends Error {
 async function answer(r) {
   let body = null;
   try { body = await r.json(); } catch { /* no body */ }
-  if (!r.ok) throw new Refused(body?.line ?? body?.fix ?? body?.error ?? `cut0 answered ${r.status}.`, r.status, typeof body?.error === 'string' ? body.error : null);
+  if (!r.ok) throw new Refused(body?.line ?? body?.fix ?? body?.error ?? `cut0 answered ${r.status}.`, r.status, typeof body?.error === 'string' ? body.error : null, body?.problems);
   return body;
 }
 

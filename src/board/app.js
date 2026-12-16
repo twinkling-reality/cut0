@@ -1,5 +1,5 @@
 import { createApi, Refused } from './api.js';
-import { normalize, firstFocus, createLive, splitRead, mergeRead, moveRead, noteRead, pickRead, answerRead, clock, ownWords, CanvasRefusal } from './model.js';
+import { normalize, firstFocus, createLive, splitRead, mergeRead, moveRead, noteRead, pickRead, answerRead, clock, refusalWords, CanvasRefusal } from './model.js';
 import { render, only } from './view.js';
 
 const root = document.getElementById('board');
@@ -53,6 +53,7 @@ function setRead(read) {
 function say(line) { st.said = line; draw(); }
 
 async function reread() {
+  lastRead = Date.now();
   try {
     setRead(await api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`));
     draw();
@@ -62,8 +63,14 @@ async function reread() {
     say(`The story could not be read. ${e.line ?? ''}`.trim());
   }
 }
+const QUIET_MS = 250;
+const MOST_BEHIND_MS = 1000;
 let soon = null;
-const rereadSoon = () => { clearTimeout(soon); soon = setTimeout(reread, 250); };
+let lastRead = 0;
+function rereadSoon() {
+  clearTimeout(soon);
+  soon = setTimeout(reread, Math.max(0, Math.min(QUIET_MS, MOST_BEHIND_MS - (Date.now() - lastRead))));
+}
 
 const SOON_S = 3;
 const LATER_S = 15;
@@ -184,7 +191,7 @@ async function act(make) {
   } catch (e) {
     if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
     setRead(before);
-    if (e instanceof Refused) { await reread(); say(ownWords(e.line, st.film)); return; }
+    if (e instanceof Refused) { await reread(); say(refusalWords(made.op, e, st.film)); return; }
     say('cut0 could not be reached. Nothing was changed.');
   }
   reread();
