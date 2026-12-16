@@ -90,7 +90,8 @@ file there. The daemon's status lists the run's project alone. Its brief shows w
 this work alone: its earlier work here, the precedents pushed to it here, the records it changed
 here. A role's whole history spans works, and a run's token is refused it.
 What a run's token still reads beyond its project holds no other work's records: the concepts, the
-vocabulary, the roster of roles (names and counts, with recent titles of its own work alone),
+vocabulary (this work's feeling words, topics and scenes alone, with the shared concepts), the
+roster of roles (names and counts, with recent titles of its own work alone),
 skills, the glossary and the skill, and the owner's defaults that reach its work (its identity and
 bible, its outlet, and level records placed where they reach it).
 

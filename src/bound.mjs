@@ -26,7 +26,9 @@ export const BOUND = Object.freeze({
     film: 'own', scene: 'own',
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
     fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
-    concept: 'shared', concepts: 'shared', vocabulary: 'shared', skills: 'shared', skill: 'shared', glossary: 'shared',
+    concept: 'shared', concepts: 'shared', skills: 'shared', skill: 'shared', glossary: 'shared',
+    // The owner's words, topics and scenes of this work alone, plus shared glossary concepts.
+    vocabulary: 'own',
     // The roster: names and counts, each role's recent titles of this work alone.
     roles: 'shared',
     // A role's history spans works.
@@ -104,7 +106,7 @@ export function boundGate(store) {
       const kind = kindOf(uri);
       const how = kind ? BOUND.resources[kind] : null;
       if (how === 'refused') throw refused('uri', uri);
-      const list = ['projects', 'identities'].includes(kind) && uri === `cut0://${kind}`;
+      const list = ['projects', 'identities', 'vocabulary'].includes(kind) && uri === `cut0://${kind}`;
       if (!how || (!list && ['own', 'reach'].includes(how) && !within(kind, uri, bound))) {
         throw new Refusal({ field: 'uri', fix: `no ${uri} in project ${bound}.` }, 404);
       }

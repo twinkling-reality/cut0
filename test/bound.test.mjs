@@ -106,3 +106,55 @@ test('the daemon\'s status lists a run\'s own project alone; the routes and tool
   // Board-only concepts read requires board origin + session; refused to a run token.
   assert.equal((await request(`${d.api}/api/board/concepts`, { headers: auth })).status, 403);
 });
+
+test('cut0://vocabulary is scoped to a bound token\'s project for run and --project tokens, while unbound tokens see all', async () => {
+  await work('voc-a');
+  await work('voc-b');
+  assert.equal((await ownerPost(d, 'scene', { project: 'voc-a', action: 'add', name: 'Alpha Harbor' })).status, 201);
+  assert.equal((await ownerPost(d, 'scene', { project: 'voc-b', action: 'add', name: 'Beta Secret Mountain' })).status, 201);
+  assert.equal((await ownerPost(d, 'precedent', { project: 'voc-a', kind: 'rule', scope: 'rule', topics: ['alpha-topic'], feeling: ['breezy'], text: 'Keep Alpha Harbor breezy.' })).status, 201);
+  assert.equal((await ownerPost(d, 'precedent', { project: 'voc-b', kind: 'rule', scope: 'rule', topics: ['beta-secret-topic'], feeling: ['clandestine'], text: 'Keep Beta Secret Mountain clandestine.' })).status, 201);
+  assert.equal((await tool(d, d.leadToken, 'propose', {
+    project: 'voc-b',
+    decisions: [{ choice: 'opening.pick', question: 'Pick secret opening?', topics: ['beta-dec-topic'], options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }],
+  })).status, 201);
+
+  const checkScoped = (voc, label) => {
+    const text = JSON.stringify(voc);
+    assert.ok(voc.topics.includes('alpha-topic'), `${label}: own topic present`);
+    assert.ok(voc.feeling_words.includes('breezy'), `${label}: own feeling present`);
+    assert.ok(voc.scenes.some((s) => s.project === 'voc-a' && s.name === 'Alpha Harbor'), `${label}: own scene present`);
+    for (const leak of ['voc-b', 'Beta Secret Mountain', 'beta-secret-mountain', 'beta-secret-topic', 'beta-dec-topic', 'clandestine']) {
+      assert.ok(!text.includes(leak), `${label}: leaked ${leak} in ${text}`);
+    }
+  };
+
+  // Run token bound to voc-a.
+  const runTok = runToken('voc-a', 'editor');
+  const runVoc = await tool(d, runTok, 'read', { uri: 'cut0://vocabulary' });
+  assert.equal(runVoc.status, 200, runVoc.text);
+  checkScoped(runVoc.json, 'run token');
+
+  // --project bound lane token minted via POST /api/tokens.
+  const minted = await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: { authorization: `Bearer ${d.leadToken}` },
+    body: { lane: 'proj-bound-a', scopes: ['read'], project: 'voc-a' },
+  });
+  assert.equal(minted.status, 201, minted.text);
+  const projVoc = await tool(d, minted.json.token, 'read', { uri: 'cut0://vocabulary' });
+  assert.equal(projVoc.status, 200, projVoc.text);
+  checkScoped(projVoc.json, 'project-bound token');
+
+  // Unbound lead token and unbound agent token still see both projects.
+  const unbound = await request(`${d.api}/api/tokens`, {
+    method: 'POST', headers: { authorization: `Bearer ${d.leadToken}` },
+    body: { lane: 'unbound-reader', scopes: ['read'] },
+  });
+  assert.equal(unbound.status, 201, unbound.text);
+  for (const [who, tok] of [['lead', d.leadToken], ['unbound agent', unbound.json.token]]) {
+    const full = await tool(d, tok, 'read', { uri: 'cut0://vocabulary' });
+    assert.equal(full.status, 200, full.text);
+    assert.ok(full.json.topics.includes('alpha-topic') && full.json.topics.includes('beta-secret-topic') && full.json.topics.includes('beta-dec-topic'), `${who}: both projects topics`);
+    assert.ok(full.json.scenes.some((s) => s.project === 'voc-a') && full.json.scenes.some((s) => s.project === 'voc-b'), `${who}: both projects scenes`);
+  }
+});

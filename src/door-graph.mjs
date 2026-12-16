@@ -21,7 +21,7 @@ import { FILM } from './scenes.mjs';
 import { proposeScene } from './scene-plan.mjs';
 import { threadChange } from './threads.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
-import { checkScope, scopeOf } from './scene-work.mjs';
+import { checkScope, scopeOf, writeScopeOf } from './scene-work.mjs';
 import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
@@ -457,9 +457,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     return store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM && seen(project, r.class))
       .map((r) => ({ id: r.id, key: r.key, name: r.name, parent: r.parent }));
   }
-  function vocabulary() {
-    const v = store.vocabulary({ projects: seen });
-    const scenes = store.listProjects().flatMap((p) => scenesOf(p.id).map((x) => ({ project: p.id, ...x })));
+  function vocabulary(bound = null) {
+    const project = bound ?? writeScopeOf(store, calling.getStore())?.project ?? null;
+    const v = store.vocabulary({ projects: (p, cls) => (!project || p === project) && seen(p, cls) });
+    const list = project ? store.listProjects().filter((p) => p.id === project) : store.listProjects();
+    const scenes = list.flatMap((p) => scenesOf(p.id).map((x) => ({ project: p.id, ...x })));
     return { ...v, scenes };
   }
   const brief = (a = {}) => {
@@ -625,7 +627,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if ((m = /^cut0:\/\/bible\/([a-z0-9-]{1,64})$/.exec(uri))) { found(store.getIdentity(m[1]), 'identity', m[1]); return { uri, mimeType: 'text/markdown', markdown: bibleOf(m[1]) }; }
     if ((m = /^cut0:\/\/(fact|override|arc|series|setup|payoff|reference|lift|conflict)\/([a-z]\d+)$/.exec(uri))) return { uri, [m[1]]: found(levelRecordView(m[1], m[2]), m[1], m[2]) };
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
-    if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
+    if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(bound), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
     if ((m = /^cut0:\/\/film\/([^/]+)$/.exec(uri))) return { uri, ...filmChoices(store, m[1], { seen, shown }) };
     if ((m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(uri))) {
       let scene;
