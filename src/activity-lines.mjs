@@ -54,7 +54,7 @@ const THING = {
   levels: ['the owner\'s identities and outlets', 'identities and outlets'], identity: ['an identity', 'identities'], bible: ['an identity\'s bible', 'bibles'],
   role: ['a role', 'roles'], checks: ['the checks', 'checks'], md: ['a written view of the project', 'written views'],
   comment: ['a comment', 'comments'], scene: ['a scene', 'scenes'], thread: ['a thread', 'threads'],
-  scene_change: ['a change to the scenes', 'changes to the scenes'],
+  scene_change: ['a change to the scenes', 'changes to the scenes'], version_state: ['a version state', 'version states'],
 };
 const one = (type) => THING[type]?.[0];
 const some = (type, n) => (n === 1 ? THING[type][0] : THING[type][1]);
@@ -108,7 +108,7 @@ const BUILT_IN = {
 };
 
 // cut0's own tools, through the door (the same names over MCP, the API and the CLI).
-const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread' };
+const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', version_states: 'version_state', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread' };
 const POSTED = { decision: 'a question', preview: 'a preview', comparison: 'a comparison', measurement: 'a measurement', recipe: 'a recipe', critique: 'a critique', design: 'a design', document: 'a document' };
 const CUT0 = {
   find: (a) => {

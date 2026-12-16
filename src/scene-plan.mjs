@@ -39,7 +39,7 @@
 // material there.
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
-import { readTime, round6, checkSceneRole, checkSceneLine, checkDirection, rangeUri } from './records.mjs';
+import { readTime, round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkDurationSeconds, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
 
@@ -432,13 +432,15 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   const film = filmOf(store, project);
   const { root, nodes } = film;
   const known = new Map(film.fc.projects().map((x) => [x.sequence, x]));
-  const fcScenes = [...nodes.values()].filter((n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut'));
+  const filmEvents = new Set(store.db.prepare("SELECT event FROM scene_changes WHERE project = ? AND action = 'film'").all(project).map((r) => r.event));
+  const isFilmScene = (n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut' || filmEvents.has(n.row.event));
+  const fcScenes = [...nodes.values()].filter(isFilmScene);
   const ending = new Set();
   const patch = { create: [], move: [], set: [], end: [] };
   const keptKids = [];
   for (const c of root.children) {
     const sub = under(c);
-    if (sub.some((x) => x.row.cut?.pieces?.some((p) => p.kind === 'final-cut') || x.row.made === 'final-cut')) {
+    if (sub.some(isFilmScene)) {
       for (const x of sub) { ending.add(x.id); patch.end.push({ id: x.id, into: [] }); }
     } else keptKids.push(c.id);
   }
@@ -502,18 +504,22 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
 
   input.parts.forEach((part, i) => {
     const f = `parts[${i}]`;
-    if (!part || typeof part !== 'object' || Array.isArray(part)) fail(f, `${f} is an object with current (a sequence asset id) and optional name, role and versions.`);
+    if (!part || typeof part !== 'object' || Array.isArray(part)) fail(f, `${f} is an object with current (a sequence asset id or null) and optional name, role, line and versions.`);
     const current = part.current;
-    if (!isStr(current) || !known.has(current)) {
-      fail(`${f}.current`, `${JSON.stringify(current)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+    if (current !== null) {
+      if (!isStr(current) || !known.has(current)) {
+        fail(`${f}.current`, `${JSON.stringify(current)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+      }
+      if (seenCurrent.has(current)) fail(`${f}.current`, `sequence ${current} is listed as current for two parts.`);
+      seenCurrent.add(current);
     }
-    if (seenCurrent.has(current)) fail(`${f}.current`, `sequence ${current} is listed as current for two parts.`);
-    seenCurrent.add(current);
 
     const partCls = classOf(part.class, 'D', `${f}.class`);
     let chosenName;
     if (part.name !== undefined && part.name !== null) chosenName = nameOf(`${f}.name`, part.name, partCls);
-    else {
+    else if (current === null) {
+      fail(`${f}.name`, `add ${f}.name: a part with current: null needs a name.`);
+    } else {
       const own = seesP ? known.get(current).name : null;
       chosenName = own ? autoName(`${f}.name`, own, 'P', { plain: true }) : autoName(`${f}.name`, 'Section', 'D', { plain: false, from: i + 1 });
     }
@@ -533,7 +539,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     let rawVersions = [];
     if (part.versions !== undefined && part.versions !== null) {
       if (!Array.isArray(part.versions) || part.versions.length > MAX_SECTIONS) {
-        fail(`${f}.versions`, `${f}.versions lists up to ${MAX_SECTIONS} versions (sequence asset ids or {sequence, label, direction, why}).`);
+        fail(`${f}.versions`, `${f}.versions lists up to ${MAX_SECTIONS} versions (sequence asset ids or {sequence?, label, direction, why, state, built_s, row, held}).`);
       }
       rawVersions = part.versions;
     }
@@ -541,17 +547,27 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     const normVersions = rawVersions.map((entry, j) => {
       const vf = `${f}.versions[${j}]`;
       const v = isStr(entry) ? { sequence: entry } : entry;
-      if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence, label?, direction?, why?}.`);
-      if (!isStr(v.sequence) || !known.has(v.sequence)) {
-        fail(`${vf}.sequence`, `${JSON.stringify(v.sequence)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence?, label?, direction?, why?, state?, built_s?, row?, held?}.`);
+      const hasSeq = v.sequence !== undefined && v.sequence !== null;
+      if (hasSeq) {
+        if (!isStr(v.sequence) || !known.has(v.sequence)) {
+          fail(`${vf}.sequence`, `${JSON.stringify(v.sequence)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+        }
+        if (seenSeq.has(v.sequence)) fail(`${vf}.sequence`, `sequence ${v.sequence} is listed twice in ${f}.versions.`);
+        seenSeq.add(v.sequence);
+      } else {
+        if (v.state !== 'not built') {
+          fail(`${vf}.sequence`, `${vf}.sequence is required unless state is "not built".`);
+        }
+        if (!isStr(v.label) || !v.label.trim() || v.label.length > 300) {
+          fail(`${vf}.label`, `${vf}.label is required (1 to 300 characters) for a not built version.`);
+        }
       }
-      if (seenSeq.has(v.sequence)) fail(`${vf}.sequence`, `sequence ${v.sequence} is listed twice in ${f}.versions.`);
-      seenSeq.add(v.sequence);
-      return { v, vf };
+      return { v, vf, hasSeq };
     });
-    if (!seenSeq.has(current)) normVersions.push({ v: { sequence: current }, vf: `${f}.current` });
+    if (current !== null && !seenSeq.has(current)) normVersions.push({ v: { sequence: current }, vf: `${f}.current`, hasSeq: true });
 
-    normVersions.forEach(({ v, vf }, k) => {
+    normVersions.forEach(({ v, vf, hasSeq }, k) => {
       let label;
       let vCls;
       if (v.label !== undefined && v.label !== null) {
@@ -575,32 +591,58 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
         if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
         if (v.rationale) rationale = v.rationale;
       }
+      const vState = checkVersionState(v, vf);
+      let plannedS;
+      if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
+      let explicitDur;
+      if (v.duration_s !== undefined && v.duration_s !== null) explicitDur = checkDurationSeconds(v.duration_s, `${vf}.duration_s`);
       const effectiveRationale = rationale ?? why;
-      const len = known.get(v.sequence).length;
-      const hasLen = len.cmp(ZERO) > 0;
-      const ranges = hasLen
-        ? [{ uri: rangeUri(v.sequence, '0', len.toString()), asset: v.sequence, in: '0', out: len.toString() }]
-        : [{ uri: `cut0://asset/${v.sequence}`, asset: v.sequence, in: null, out: null }];
-      const about = hasLen ? { asset: v.sequence, in: '0', out: len.toString() } : { asset: v.sequence };
-      branches.push({
-        partIndex: i,
-        class: vCls,
-        about,
-        payload: {
-          label, parent: null,
-          ...(direction ? { direction } : {}),
-          ...(effectiveRationale ? { rationale: effectiveRationale } : {}),
-          ...(why ? { why } : {}),
-          ranges, duration_s: round6(len.toNumber()),
-          sequence: v.sequence, current: v.sequence === current,
-        },
-      });
+      if (hasSeq) {
+        const len = known.get(v.sequence).length;
+        const hasLen = len.cmp(ZERO) > 0;
+        const ranges = hasLen
+          ? [{ uri: rangeUri(v.sequence, '0', len.toString()), asset: v.sequence, in: '0', out: len.toString() }]
+          : [{ uri: `cut0://asset/${v.sequence}`, asset: v.sequence, in: null, out: null }];
+        const about = hasLen ? { asset: v.sequence, in: '0', out: len.toString() } : { asset: v.sequence };
+        branches.push({
+          partIndex: i,
+          class: vCls,
+          about,
+          payload: {
+            label, parent: null,
+            ...(direction ? { direction } : {}),
+            ...(effectiveRationale ? { rationale: effectiveRationale } : {}),
+            ...(why ? { why } : {}),
+            ...vState,
+            ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+            ranges, duration_s: round6(len.toNumber()),
+            sequence: v.sequence, current: Boolean(current && v.sequence === current),
+          },
+        });
+      } else {
+        const dur = explicitDur ?? plannedS ?? null;
+        branches.push({
+          partIndex: i,
+          class: vCls,
+          about: null,
+          payload: {
+            label, parent: null,
+            ...(direction ? { direction } : {}),
+            ...(effectiveRationale ? { rationale: effectiveRationale } : {}),
+            ...(why ? { why } : {}),
+            ...vState,
+            ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+            ranges: [], duration_s: dur,
+            sequence: null, current: false,
+          },
+        });
+      }
     });
 
     patch.create.push({
       n: i + 1, parent: FILM, position: i, name: chosenName.name, class: chosenName.cls,
-      cut: { pieces: [{ kind: 'final-cut', sequence: current, in: 'start', out: 'end' }] },
-      made: 'final-cut', from: [],
+      cut: current !== null ? { pieces: [{ kind: 'final-cut', sequence: current, in: 'start', out: 'end' }] } : null,
+      made: current !== null ? 'final-cut' : 'empty', from: [],
       ...(owner && role ? { role, role_class: roleCls } : {}),
       ...(owner && line ? { line, line_class: lineCls } : {}),
     });
@@ -608,7 +650,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     if (!owner && line) lines.push({ partIndex: i, text: line, class: lineCls });
     partsSummary.push({
       name: chosenName.name, current, ...(role ? { role } : {}), ...(line ? { line } : {}),
-      versions: normVersions.map(({ v }) => v.sequence),
+      versions: normVersions.map(({ v }) => v.sequence ?? v.label),
     });
   });
 

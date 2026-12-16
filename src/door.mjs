@@ -61,8 +61,8 @@ export function budgetOf(b = {}) {
   return out;
 }
 export const WITHHELD = '[withheld: path]';
-const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change', threads: 'thread' };
-const MANY = { scenes: 'scene changes' };
+const ONE = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state', links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change', threads: 'thread' };
+const MANY = { scenes: 'scene changes', version_states: 'version states' };
 // What a file path or a media file name looks like: an extension of a media file anywhere, a path of
 // two or more parts from / or ~ or ./, a home path, a Windows drive, or a file: URL.
 const MEDIA_EXTS = [...VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT, '.m3u8', '.m3u', '.fcpxml', '.fcpbundle', '.braw', '.r3d', '.ari', '.crm'].map((e) => e.slice(1));

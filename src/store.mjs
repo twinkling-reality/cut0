@@ -290,9 +290,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   // Views an older cut0 made with other columns are made again, and filled from the log below.
   let stale = false;
   const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  const hasTable = (table) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+  const hadEvents = !!db.prepare('SELECT 1 FROM events LIMIT 1').get();
+  const hadBranchStates = hasTable('branch_states');
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind')) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || (hadEvents && !hadBranchStates)) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
@@ -810,6 +813,11 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     link(input, request) {
       const { project = null, ...rest } = input ?? {};
       const d = store.linkDraft(OWNER, project, rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    version_state(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.versionStateDraft(OWNER, project, rest);
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
     },
     // A connector on or off for one folder, or full text for one session. A folder's name comes

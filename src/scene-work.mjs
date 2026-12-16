@@ -111,6 +111,7 @@ export function checkScope(store, lane, project, list, item) {
     if (Array.isArray(item.options)) item.options.forEach((o, i) => sceneOf(`options[${i}].branch`, 'branch', o?.branch));
   }
   if (list === 'branches' && item.option && typeof item.option === 'object') sceneOf('option.decision', 'decision', item.option.decision);
+  if (list === 'version_states') sceneOf('branch', 'branch', item.branch);
   if (list === 'steps') {
     sceneOf('branch', 'branch', item.branch);
     sceneOf('decision', 'decision', item.decision);

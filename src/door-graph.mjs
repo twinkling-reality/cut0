@@ -36,7 +36,7 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread' };
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread' };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
@@ -131,8 +131,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   }
   function branchView(b) {
     if (!b || !seen(b.project, b.class)) return null;
+    const st = store.branchStateRow(b.id);
+    const rowCls = st?.row_class ?? b.class;
+    const heldCls = st?.held_class ?? b.class;
     return {
       ...b,
+      row: b.row === null || b.row === undefined ? null : (seen(b.project, rowCls) ? b.row : PRIVATE),
+      held: b.held === null || b.held === undefined ? null : (seen(b.project, heldCls) ? b.held : PRIVATE),
       ...(reasons(b.project).branch(b) ? {} : waiting(['rationale', 'why'])),
       ranges: b.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r : HELD)),
       ...(b.song && heldOf(b.song.asset) ? { song: HELD } : {}),
@@ -182,7 +187,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   const lineOf = {
     decision: (d) => ({ id: d.id, type: 'decision', uri: d.uri, line: `decision "${short(d.question, 100)}" (${d.status}; ${d.options.length} options${d.scene ? `; scene ${d.scene}` : ''})`, status: d.status }),
     precedent: (p) => ({ id: p.id, type: 'precedent', uri: p.uri, line: p.line, status: p.status, scope: p.scope }),
-    branch: (b) => ({ id: b.id, type: 'branch', uri: b.uri, line: `version "${short(b.label, 80)}" of ${b.scene} (${b.duration_s} s, ${b.ranges.length} ranges${b.parent ? `, from ${b.parent}` : ''})` }),
+    branch: (b) => ({ id: b.id, type: 'branch', uri: b.uri, line: `version "${short(b.label, 80)}" of ${b.scene} (${b.duration_s === null || b.duration_s === undefined ? 'unbuilt' : `${b.duration_s} s`}, ${b.ranges.length} ranges${b.parent ? `, from ${b.parent}` : ''})` }),
     concept: (c) => ({ id: c.id, type: 'concept', uri: c.uri, line: `${c.prefLabel}${c.altLabel?.length ? ` (${c.altLabel.slice(0, 3).join(', ')})` : ''}: ${short(c.definition, 140)}` }),
     step: (s) => ({ id: s.id, type: 'step', uri: s.uri, line: `step: ${short(s.do, 80)}; why: ${short(s.why, 60)}; check: ${short(s.check, 60)}` }),
     guide: (g) => ({ id: g.id, type: 'guide', uri: g.uri, line: `guide "${short(g.title, 80)}": ${short(g.goal, 100)}` }),
@@ -374,6 +379,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
           if (k === 'concepts') return store.putConcept(env, item).id;
           if (k === 'decisions') return store.addDecision(env, project, item).id;
           if (k === 'branches') return store.addBranch(env, project, item).id;
+          if (k === 'version_states') return store.setVersionState(env, project, item).id;
           if (k === 'scenes') return proposeScene(store, env, project, item).id;
           if (k === 'threads') return store.addThread(env, project, threadChange(store, env, project, item)).id;
           if (k === 'links') return store.addLink(env, project, item).id;

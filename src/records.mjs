@@ -68,6 +68,73 @@ export function checkSceneLine(text, field = 'line') {
   return cleaned;
 }
 
+export const VERSION_STATES = Object.freeze(['done', 'building', 'not built', 'superseded']);
+export const MAX_VERSION_SECONDS = 86400 * 7;
+
+export function checkDurationSeconds(value, field = 'duration_s') {
+  const fix = `${field} is a non-negative number of seconds up to ${MAX_VERSION_SECONDS}.`;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_VERSION_SECONDS) {
+    throw new Refusal({ field, fix });
+  }
+  return round6(value);
+}
+
+export function checkVersionState(input, prefix = '', { allowNull = false, requireOne = false } = {}) {
+  const f = (k) => (prefix ? `${prefix}.${k}` : k);
+  const problems = [];
+  const out = {};
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    if (input.state !== undefined) {
+      if (input.state === null) {
+        if (allowNull) out.state = null;
+      } else if (typeof input.state === 'string' && VERSION_STATES.includes(input.state)) {
+        out.state = input.state;
+      } else {
+        problems.push({ field: f('state'), fix: `state is one of ${VERSION_STATES.join(', ')}.` });
+      }
+    }
+    if (input.built_s !== undefined) {
+      if (input.built_s === null) {
+        if (allowNull) out.built_s = null;
+      } else if (typeof input.built_s === 'number' && Number.isFinite(input.built_s) && input.built_s >= 0 && input.built_s <= MAX_VERSION_SECONDS) {
+        out.built_s = round6(input.built_s);
+      } else {
+        problems.push({ field: f('built_s'), fix: `built_s is a non-negative number of seconds up to ${MAX_VERSION_SECONDS}.` });
+      }
+    }
+    if (input.row !== undefined) {
+      if (input.row === null) {
+        if (allowNull) out.row = null;
+      } else if (typeof input.row === 'number') {
+        if (Number.isSafeInteger(input.row) && input.row >= 0) out.row = String(input.row);
+        else problems.push({ field: f('row'), fix: 'row is a non-negative whole number or short non-empty text (1 to 200 characters).' });
+      } else if (typeof input.row === 'string' && input.row.length <= 2000) {
+        const cleaned = input.row.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+        if (cleaned && cleaned.length <= 200) out.row = cleaned;
+        else problems.push({ field: f('row'), fix: 'row is a non-negative whole number or short non-empty text (1 to 200 characters).' });
+      } else {
+        problems.push({ field: f('row'), fix: 'row is a non-negative whole number or short non-empty text (1 to 200 characters).' });
+      }
+    }
+    if (input.held !== undefined) {
+      if (input.held === null) {
+        if (allowNull) out.held = null;
+      } else if (typeof input.held === 'string' && input.held.length <= 2000) {
+        const cleaned = input.held.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+        if (cleaned && cleaned.length <= 500) out.held = cleaned;
+        else problems.push({ field: f('held'), fix: 'held is non-empty text (1 to 500 characters) naming what this version waits on, or null to clear.' });
+      } else {
+        problems.push({ field: f('held'), fix: 'held is non-empty text (1 to 500 characters) naming what this version waits on, or null to clear.' });
+      }
+    }
+  }
+  if (requireOne && !problems.length && !Object.keys(out).length) {
+    problems.push({ field: prefix || 'version_state', fix: 'give at least one of state, built_s, row or held.' });
+  }
+  if (problems.length) throw new Refusal(problems);
+  return out;
+}
+
 // A time given as seconds (a number), or exactly as "1001/30000" or "1001/30000s".
 export function readTime(x) {
   // A number as large as an exact time may be (fifteen digits), no larger.

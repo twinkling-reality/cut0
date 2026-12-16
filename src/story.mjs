@@ -69,6 +69,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   store.needProject(project);
   const decisions = store.listDecisions({ project });
   const branches = store.listBranches({ project });
+  const branchStates = new Map(store.branchStateRows(project).map((r) => [r.branch, r]));
   const branchById = new Map(branches.map((b) => [b.id, b]));
   const standing = store.listPrecedents({ project, status: 'standing' });
   const film = filmOf(store, project, { decisions, branches, precedents: standing.filter((p) => p.kind === 'pick') });
@@ -155,12 +156,23 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const steps = o.branch ? (stepsOf.get(o.branch.id) ?? []).filter((s) => reader.seen(s.project, s.class)) : [];
     const needsSeq = o.list.some((x) => { const r = rangeOf(x); return r && (r.in === null || r.out === null) && sequence(r.asset); });
     const seqFor = needsSeq ? (id) => { const r = film.fc.read(id); return r ? { length: r.length, rate: film.fc.rateOf(id), size: null, items: [] } : null; } : undefined;
-    const length = o.list.length ? rangesVersion(store, o.list, seqFor ? { sequence: seqFor } : undefined).length.toNumber() : null;
+    const length = o.list.length
+      ? rangesVersion(store, o.list, seqFor ? { sequence: seqFor } : undefined).length.toNumber()
+      : (typeof o.branch?.duration_s === 'number' ? o.branch.duration_s : null);
     const why = o.branch && (told || mine(o.branch.author)) ? (o.branch.why ?? o.branch.rationale ?? null) : null;
+    const st = o.branch ? branchStates.get(o.branch.id) : null;
+    const rowCls = st?.row_class ?? o.branch?.class ?? 'D';
+    const heldCls = st?.held_class ?? o.branch?.class ?? 'D';
+    const rowVal = o.branch?.row ?? null;
+    const heldVal = o.branch?.held ?? null;
     return {
       id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
       ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
       ...(o.branch?.sequence ? { sequence: o.branch.sequence, current: o.branch.current === true } : {}),
+      state: o.branch?.state ?? null,
+      built_s: o.branch?.built_s ?? null,
+      row: rowVal === null ? null : (reader.seen(project, rowCls) ? rowVal : PRIVATE),
+      held: heldVal === null ? null : (reader.seen(project, heldCls) ? heldVal : PRIVATE),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
       steps: steps.map((s) => ({ id: s.id, do: s.do })),

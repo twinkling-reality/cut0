@@ -37,6 +37,7 @@ export const RELAY_WRITES = Object.freeze({
   conflict: { reach: false, why: 'lists two rules that disagree, for the owner' },
   decision: { reach: false, why: 'a question with options; a no keeps the options it named, a newer decision on the same choice included' },
   branch: { reach: false, why: 'a new version, never changed; one that answers a turned-down option is held by that no too' },
+  version_state: { reach: false, why: 'updates a version\'s build state, built seconds, current row or hold; never replaces a state set by the owner' },
   concept: { reach: false, why: 'an editing concept' },
   concept_link: { reach: false, why: 'links two concepts' },
   step: { reach: false, why: 'a step of an edit' },
@@ -101,6 +102,15 @@ export function relayGuard(store) {
       if (typeof proj === 'string') {
         const locked = ownerSceneLock(db, proj, endIds);
         if (locked) return locked;
+      }
+    }
+    if (kind === 'version_state' && typeof p.branch === 'string') {
+      const b = get('SELECT author FROM branches WHERE id = ?', p.branch);
+      if (b?.author === 'owner') return `version ${p.branch}`;
+      const bs = get('SELECT owner_event FROM branch_states WHERE branch = ?', p.branch);
+      if (bs && bs.owner_event !== null) return `the state of version ${p.branch}`;
+      if (b && b.author !== env.actor) {
+        throw new Refusal({ field: 'branch', fix: `version ${p.branch} is ${b.author}'s: a lane updates only versions it authored.` }, 403);
       }
     }
     for (const id of [p.retire, ...[].concat(p.supersedes ?? [])]) {

@@ -247,7 +247,8 @@ export function ownerSceneLock(db, project, extraIds = []) {
   ) {
     return `the scenes of work ${project}`;
   }
-  const liveRows = db.prepare("SELECT id, parent, made, cut FROM scenes WHERE project = ? AND status = 'live' AND id <> 'film'").all(project);
+  const liveRows = db.prepare("SELECT id, parent, event, made, cut FROM scenes WHERE project = ? AND status = 'live' AND id <> 'film'").all(project);
+  const filmEvents = new Set(db.prepare("SELECT event FROM scene_changes WHERE project = ? AND action = 'film'").all(project).map((r) => r.event));
   const kids = new Map();
   for (const r of liveRows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r.id]);
   const target = new Set();
@@ -258,7 +259,7 @@ export function ownerSceneLock(db, project, extraIds = []) {
   };
   for (const id of extraIds) addSub(id);
   for (const r of liveRows) {
-    let hasFc = r.made === 'final-cut';
+    let hasFc = r.made === 'final-cut' || filmEvents.has(r.event);
     if (!hasFc && r.cut) {
       try { hasFc = JSON.parse(r.cut)?.pieces?.some((x) => x.kind === 'final-cut'); } catch { /* ignore */ }
     }
@@ -272,6 +273,7 @@ export function ownerSceneLock(db, project, extraIds = []) {
     db.prepare(`SELECT 1 FROM precedents WHERE project = ? AND author = 'owner' AND (scene IN (${ph}) OR decision IN (SELECT id FROM decisions WHERE project = ? AND scene IN (${ph}))) LIMIT 1`).get(project, ...ids, project, ...ids)
     || db.prepare(`SELECT 1 FROM claims WHERE project = ? AND verdict_event IS NOT NULL AND subject IN (${ph}) LIMIT 1`).get(project, ...subjects)
     || db.prepare(`SELECT 1 FROM owner_words WHERE project = ? AND author = 'owner' AND subject IN (${ph}) LIMIT 1`).get(project, ...subjects)
+    || db.prepare(`SELECT 1 FROM branch_states bs JOIN branches b ON b.id = bs.branch WHERE b.project = ? AND bs.owner_event IS NOT NULL AND b.scene IN (${ph}) LIMIT 1`).get(project, ...ids)
   ) {
     return `the scenes of work ${project}`;
   }
@@ -380,11 +382,11 @@ export function sceneStore({ db, tx, append }) {
         for (const b of plan.branches ?? []) {
           const scene = newSceneId(ev.id, b.partIndex + 1);
           const ref = append(
-            { ...env, project, ref: (id) => `b${id}`, class: b.class, about: b.about },
+            { ...env, project, ref: (id) => `b${id}`, class: b.class, about: b.about ?? undefined },
             'branch',
             { scene, ...b.payload },
           ).ref;
-          branches.push({ id: ref, scene, sequence: b.payload.sequence, current: b.payload.current });
+          branches.push({ id: ref, scene, sequence: b.payload.sequence ?? null, current: b.payload.current === true });
         }
         const claims = [];
         for (const r of plan.roles ?? []) {

@@ -110,7 +110,8 @@ export const TOOLS = [
       + 'basis ("measured" from observations or "judged"), how (short text), evidence (ids it rests on), and supersedes (your own earlier claim with no verdict yet). '
       + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status. '
       + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
-      + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
+      + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges, song, option: {decision, option}}; '
+      + 'version_states {branch, state?, built_s?, row?, held?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state); concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
@@ -128,6 +129,7 @@ export const TOOLS = [
         ...declareProps,
         decisions: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         branches: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
+        version_states: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         concepts: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         links: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
         steps: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object' } },
@@ -287,7 +289,7 @@ export const TOOLS = [
               name: { type: 'string', maxLength: 200 },
               role: { type: 'string', maxLength: 60, description: 'what this scene does in the story (1 to 3 words)' },
               line: { type: 'string', maxLength: 300, description: 'one short line (1 to 300 characters) saying why this scene is in the story' },
-              current: { type: 'string', description: 'sequence asset id of the current Final Cut project for this part' },
+              current: { type: ['string', 'null'], description: 'sequence asset id of the current Final Cut project for this part, or null when not built yet' },
               class: { type: 'string', enum: ['D', 'P'] },
               versions: {
                 type: 'array', maxItems: 50,
@@ -297,14 +299,19 @@ export const TOOLS = [
                     {
                       type: 'object',
                       properties: {
-                        sequence: { type: 'string', description: 'sequence asset id' },
+                        sequence: { type: ['string', 'null'], description: 'sequence asset id (omit or null when state is "not built")' },
                         label: { type: 'string', maxLength: 300 },
                         direction: { type: 'string', maxLength: 120, description: 'one short line (1 to 8 words) on what this version does differently' },
                         why: { type: 'string', maxLength: 8000 },
                         rationale: { type: 'string', maxLength: 8000 },
+                        state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
+                        built_s: { type: 'number', minimum: 0 },
+                        row: { type: ['string', 'integer'] },
+                        held: { type: ['string', 'null'], maxLength: 500 },
+                        duration_s: { type: 'number', minimum: 0 },
+                        planned_s: { type: 'number', minimum: 0 },
                         class: { type: 'string', enum: ['D', 'P'] },
                       },
-                      required: ['sequence'],
                       additionalProperties: false,
                     },
                   ],

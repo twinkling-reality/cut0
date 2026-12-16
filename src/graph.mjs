@@ -12,14 +12,14 @@
 // - The daemon seeds concepts from a glossary.
 import crypto from 'node:crypto';
 import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
-import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection } from './records.mjs';
+import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection, checkVersionState, checkDurationSeconds } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
 import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
-  owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch'],
-  agent: ['decision', 'branch', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
+  owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch', 'version_state'],
+  agent: ['decision', 'branch', 'version_state', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
   daemon: ['concept', 'guide'],
   relayed: ['precedent', 'practice'],
 });
@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS branches (id TEXT PRIMARY KEY, event INTEGER NOT NULL
 CREATE INDEX IF NOT EXISTS branches_author ON branches (author);
 CREATE INDEX IF NOT EXISTS branches_scene ON branches (project, scene, event);
 CREATE INDEX IF NOT EXISTS branches_parent ON branches (parent);
+CREATE TABLE IF NOT EXISTS branch_states (branch TEXT PRIMARY KEY, project TEXT NOT NULL, state TEXT, built_s REAL, row TEXT, held TEXT,
+  row_class TEXT, held_class TEXT, state_class TEXT NOT NULL DEFAULT 'D', author TEXT NOT NULL, owner_event INTEGER, event INTEGER NOT NULL, time TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS branch_states_project ON branch_states (project, branch);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
   digest TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS concept_links (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT, author TEXT NOT NULL,
@@ -86,7 +89,7 @@ CREATE TABLE IF NOT EXISTS practice (event INTEGER PRIMARY KEY, time TEXT NOT NU
 CREATE TABLE IF NOT EXISTS reveals (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, choice TEXT NOT NULL, options TEXT NOT NULL, branches TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS reason_search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 `;
-export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_search', 'branches', 'concepts', 'concept_links', 'steps', 'actions', 'guides', 'practice', 'reveals', 'reason_search'];
+export const GRAPH_TABLES = ['decisions', 'options', 'precedents', 'precedent_search', 'branches', 'branch_states', 'concepts', 'concept_links', 'steps', 'actions', 'guides', 'practice', 'reveals', 'reason_search'];
 
 // ---------- small helpers ----------
 
@@ -255,9 +258,32 @@ export function applyGraph(ctx, ev, p) {
     case 'branch':
       run('INSERT INTO branches (id, event, time, project, author, scene, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, scene ?? FILM, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
+      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined) {
+        const rowVal = p.row ?? null;
+        const heldVal = p.held ?? null;
+        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, row_class, held_class, state_class, author, owner_event, event, time)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+        ev.ref, ev.project, p.state ?? null, p.built_s ?? null, rowVal, heldVal,
+        rowVal === null ? null : ev.class, heldVal === null ? null : ev.class, ev.class, ev.actor, ev.id, ev.time);
+      }
       index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
       indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
       break;
+    case 'version_state': {
+      const cur = get('SELECT * FROM branch_states WHERE branch = ?', p.branch);
+      const state = Object.hasOwn(p, 'state') ? p.state : (cur?.state ?? null);
+      const built_s = Object.hasOwn(p, 'built_s') ? p.built_s : (cur?.built_s ?? null);
+      const rowVal = Object.hasOwn(p, 'row') ? p.row : (cur?.row ?? null);
+      const heldVal = Object.hasOwn(p, 'held') ? p.held : (cur?.held ?? null);
+      const rowClass = Object.hasOwn(p, 'row') ? (p.row === null ? null : ev.class) : (cur?.row_class ?? null);
+      const heldClass = Object.hasOwn(p, 'held') ? (p.held === null ? null : ev.class) : (cur?.held_class ?? null);
+      const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? 'D');
+      const ownerEvent = ev.actor === 'owner' ? ev.id : (cur?.owner_event ?? null);
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, row_class, held_class, state_class, author, owner_event, event, time)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      p.branch, ev.project, state, built_s, rowVal, heldVal, rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time);
+      break;
+    }
     case 'concept': {
       run('INSERT OR REPLACE INTO concepts (id, event, time, author, label, digest, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
         p.id, ev.id, ev.time, ev.actor, p.prefLabel, p.digest, JSON.stringify(p));
@@ -577,17 +603,37 @@ export function graphStore(ctx) {
     const hasWhy = input.why !== undefined && input.why !== null && input.why !== '';
     const rationale = c.text(input.rationale, 'rationale', { required: env.type === 'agent' && !hasWhy, max: 8000, fix: 'add rationale: why this version exists, what it changes from its parent.' });
     const effectiveRationale = rationale ?? why;
+    let vState = {};
+    try { vState = checkVersionState(input, ''); } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      c.problems.push(...e.problems);
+    }
+    let plannedS;
+    if (input.planned_s !== undefined && input.planned_s !== null) {
+      try { plannedS = checkDurationSeconds(input.planned_s, 'planned_s'); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    let explicitDur;
+    if (input.duration_s !== undefined && input.duration_s !== null) {
+      try { explicitDur = checkDurationSeconds(input.duration_s, 'duration_s'); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
     let parent = null;
     if (input.parent !== undefined && input.parent !== null) {
       const b = typeof input.parent === 'string' ? get('SELECT id, project FROM branches WHERE id = ?', input.parent) : null;
       if (!b || b.project !== project) c.fail('parent', `branch ${JSON.stringify(input.parent)} does not exist in project ${project}.`);
       else parent = b.id;
     }
-    const ranges = mediaList(project, input.ranges, 'ranges', c).map((s, i) => {
+    const emptyUnbuilt = vState.state === 'not built' && (input.ranges === undefined || (Array.isArray(input.ranges) && input.ranges.length === 0));
+    const ranges = emptyUnbuilt ? [] : mediaList(project, input.ranges, 'ranges', c).map((s, i) => {
       const note = c.text(input.ranges[i]?.note, `ranges[${i}].note`, { max: 500 });
       return { uri: s.subject, asset: s.about.asset, in: s.about.in, out: s.about.out, ...(note ? { note } : {}) };
     });
-    if (!ranges.length && !c.problems.some((p) => p.field.startsWith('ranges'))) c.fail('ranges', 'ranges lists the cut in order: range addresses, asset addresses or {"asset", "in", "out"}.');
+    if (!emptyUnbuilt && !ranges.length && !c.problems.some((p) => p.field.startsWith('ranges'))) c.fail('ranges', 'ranges lists the cut in order: range addresses, asset addresses or {"asset", "in", "out"}.');
     const sg = song(project, input.song, 'song', c);
     let option;
     if (input.option !== undefined) {
@@ -605,14 +651,44 @@ export function graphStore(ctx) {
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
     c.done();
-    const duration = ranges.reduce((s, r) => s + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0);
+    const duration = ranges.length
+      ? round6(ranges.reduce((s, r) => s + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0))
+      : (explicitDur ?? plannedS ?? null);
     return {
       class: cls,
       payload: {
-        ...scene, label, parent, ...(direction ? { direction } : {}), ...(effectiveRationale ? { rationale: effectiveRationale } : {}), ...(why ? { why } : {}), ranges, duration_s: round6(duration),
+        ...scene, label, parent, ...(direction ? { direction } : {}), ...(effectiveRationale ? { rationale: effectiveRationale } : {}), ...(why ? { why } : {}),
+        ...vState, ...(plannedS !== undefined ? { planned_s: plannedS } : {}), ranges, duration_s: duration,
         ...(sg ? { song: sg } : {}), ...(option ? { option } : {}), ...(post ? { post } : {}), ...(source ? { source, src } : {}),
       },
     };
+  }
+
+  function checkVersionStateInput(env, project, input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?}.' });
+    }
+    if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
+      throw new Refusal({ field: 'branch', fix: 'branch is a version id ("b12"): read the story for its versions.' });
+    }
+    const b = get('SELECT id, project, author FROM branches WHERE id = ?', input.branch);
+    if (!b || b.project !== project) {
+      throw new Refusal({ field: 'branch', fix: `version ${input.branch} does not exist in project ${project}.` }, 404);
+    }
+    if (env.type !== 'owner') {
+      if (b.author !== env.actor) {
+        throw new Refusal({ field: 'branch', fix: `version ${b.id} is ${b.author === 'owner' ? 'the owner\'s' : `${b.author}'s`}: a lane updates only versions it authored.` }, 403);
+      }
+      const bs = get('SELECT owner_event FROM branch_states WHERE branch = ?', b.id);
+      if (bs && bs.owner_event !== null) {
+        throw new Refusal({ field: 'branch', fix: `the owner has set the state of version ${b.id}: a lane cannot overwrite or clear the owner's version state.` }, 409);
+      }
+    }
+    const c = check();
+    const cls = c.cls(input.class);
+    c.done();
+    const fields = checkVersionState(input, '', { allowNull: true, requireOne: true });
+    return { branch: b.id, class: cls, payload: { branch: b.id, ...fields } };
   }
 
   function checkConcept(env, input) {
@@ -879,12 +955,20 @@ export function graphStore(ctx) {
       ...(p.from ? { from: p.from } : {}),
     };
   }
-  function branchOut(row, kids = null) {
+  function branchOut(row, kids = null, st = undefined) {
     if (!row) return null;
     // Its scene as the view resolved it, not as its payload named it (an id, a name, or a part).
     const { part: _p, part_label: _l, scene_name: _n, scene: _s, scene_ref: _sr, request: _req, owner: _own, ...b } = JSON.parse(row.data);
     const children = kids ?? all('SELECT id FROM branches WHERE parent = ? ORDER BY event', row.id).map((r) => r.id);
-    return { id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene, ...b, children };
+    const stateRow = st === undefined ? (get('SELECT * FROM branch_states WHERE branch = ?', row.id) ?? null) : st;
+    const state = stateRow ? stateRow.state : (b.state ?? null);
+    const built_s = stateRow ? stateRow.built_s : (b.built_s ?? null);
+    const rowText = stateRow ? stateRow.row : (b.row ?? null);
+    const held = stateRow ? stateRow.held : (b.held ?? null);
+    return {
+      id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene,
+      ...b, state, built_s, row: rowText, held, children,
+    };
   }
   function conceptOut(row) {
     if (!row) return null;
@@ -1042,6 +1126,21 @@ export function graphStore(ctx) {
       const l = checkLink(env, project ?? null, input);
       return { kind: 'concept_link', project: l.project, ref_prefix: 'l', class: l.class, payload: l.payload };
     },
+    versionStateDraft(env, project, input) {
+      needProject(project);
+      const v = checkVersionStateInput(env, project, input);
+      return { kind: 'version_state', project, ref: v.branch, about: null, class: v.class, payload: v.payload };
+    },
+    setVersionState(env, project, input) {
+      needProject(project);
+      const v = checkVersionStateInput(env, project, input);
+      return tx(() => {
+        const ev = append({ ...env, project, ref: v.branch, class: v.class }, 'version_state', v.payload);
+        return { id: v.branch, event: ev.id };
+      });
+    },
+    branchStateRow: (id) => get('SELECT * FROM branch_states WHERE branch = ?', id) ?? null,
+    branchStateRows: (project) => all('SELECT * FROM branch_states WHERE project = ?', project),
     addPrecedent(env, project, input, request) {
       needProject(project);
       const p = checkPrecedent(env, project, input);
@@ -1178,9 +1277,10 @@ export function graphStore(ctx) {
     listBranches({ project, scene } = {}) {
       const inside = scene && project ? ctx.scenesUnder(project, scene) : null;
       const rows = all(`SELECT * FROM branches WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : []));
+      const states = new Map(all(`SELECT * FROM branch_states WHERE 1 = 1 ${project ? 'AND project = ?' : ''}`, ...(project ? [project] : [])).map((r) => [r.branch, r]));
       const kids = new Map();
       for (const r of rows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r.id]);
-      return rows.filter((r) => !inside || inside.has(r.scene)).map((r) => branchOut(r, kids.get(r.id) ?? []));
+      return rows.filter((r) => !inside || inside.has(r.scene)).map((r) => branchOut(r, kids.get(r.id) ?? [], states.get(r.id) ?? null));
     },
     getConcept: (id) => conceptOut(conceptRow(id)),
     listConcepts: () => all('SELECT * FROM concepts ORDER BY id').map(conceptOut),
