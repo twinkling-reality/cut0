@@ -566,9 +566,12 @@ export function createIngest({
   }
 
   // A post's media item: its proxy and poster, made with the hold on its file as it is now.
+  const postMediaRef = (postId, n) => `${postId}:${n}`;
   async function postMedia(job) {
-    const post = store.getPost(job.ref);
-    const m = post?.media.find((x) => x.n === job.data.n);
+    const [postId, refN] = String(job.ref ?? '').split(':');
+    const post = store.getPost(postId);
+    const n = Number.isInteger(job.data?.n) ? job.data.n : Number(refN);
+    const m = post?.media.find((x) => x.n === n);
     if (!m) return { status: 'skipped', note: 'the post or its media is gone' };
     const hold = store.holdOf(m.asset, m.source ?? m.path);
     if (hold === true) {
@@ -795,7 +798,9 @@ export function createIngest({
     },
     queuePostMedia(post) {
       for (const m of post.media) {
-        if (m.status === 'pending' || m.poster_status === 'pending') store.enqueueJob({ project: post.project, ref: post.id, kind: 'post-media', data: { n: m.n } });
+        if (m.status === 'pending' || m.poster_status === 'pending') {
+          store.enqueueJob({ project: post.project, ref: postMediaRef(post.id, m.n), kind: 'post-media', data: { n: m.n } });
+        }
       }
       wakeAll();
     },
@@ -846,7 +851,8 @@ export function createIngest({
     },
     remake(kind, project, ref, data = {}) {
       if (kind === 'meta' && !canMeta(project, store.getAsset(ref))) return;
-      const job = store.enqueueJob({ project, ref, kind, data });
+      const jobRef = kind === 'post-media' && Number.isInteger(data?.n) && !String(ref ?? '').includes(':') ? postMediaRef(ref, data.n) : ref;
+      const job = store.enqueueJob({ project, ref: jobRef, kind, data });
       if (kind === 'music' && job.status === 'running') changedWhileMeasured.add(`${project}\u0000${ref}`);
       wakeAll();
     },

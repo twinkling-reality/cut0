@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { tmpDir, makeMedia, startTestDaemon, ownerPost, boardGet, tool, mint } from './helpers.mjs';
+import { tmpDir, makeMedia, startTestDaemon, ownerPost, boardGet, tool, mint, waitFor } from './helpers.mjs';
 import { validatePost, KINDS } from '../src/posts.mjs';
 
 let d;
@@ -117,4 +117,34 @@ test('owner comment, answer and confirm refuse missing or unknown post with 422 
     assert.equal(absent.json.problems[0].field, 'post');
     assert.match(absent.json.problems[0].fix, /does not exist/);
   }
+});
+
+test('a board_post with 4 media items makes all 4 ready, not just the first', async () => {
+  await waitFor(() => { const j = d.store.jobSummary('demo'); return j.total > 0 && j.idle; }, { timeoutMs: 60000 });
+  const r = await tool(d, tok, 'board_post', {
+    project: 'demo', kind: 'comparison', title: 'four takes', made: honest, key: 'four-media',
+    media: [
+      { path: media['clip30.mp4'], label: 'A' },
+      { path: media['held.mp4'], label: 'B' },
+      { path: media['clip30.mp4'], label: 'C' },
+      { path: media['held.mp4'], label: 'D' },
+    ],
+  });
+  assert.equal(r.status, 201, r.text);
+  const id = r.json.id;
+  await waitFor(() => d.store.jobSummary('demo').idle, { timeoutMs: 60000 });
+  const post = d.store.getPost(id);
+  assert.equal(post.media.length, 4);
+  for (const m of post.media) {
+    assert.equal(m.status, 'ready', `item ${m.n} status should be ready, got ${m.status}`);
+    assert.equal(m.poster_status, 'ready', `item ${m.n} poster_status should be ready, got ${m.poster_status}`);
+  }
+  // Adding a partial hold remakes both items referencing that asset in the same post.
+  const asset = post.media[0].asset;
+  const held = await ownerPost(d, 'hold', { asset, hold: [[0.5, 1]] });
+  assert.equal(held.status, 201, held.text);
+  await waitFor(() => d.store.jobSummary('demo').idle, { timeoutMs: 60000 });
+  const afterHold = d.store.getPost(id);
+  assert.ok(afterHold.media[0].held_tag, 'item 0 got held copy');
+  assert.equal(afterHold.media[2].held_tag, afterHold.media[0].held_tag, 'item 2 also got held copy');
 });
