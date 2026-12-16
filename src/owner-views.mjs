@@ -14,6 +14,7 @@
 //   /api/board/levels?project      where a work sits: identity, outlet, arcs, setups, overrides, conflicts, lift proposals
 //   /api/board/identities          the identities, each with its outlets, works, arc, series and rules
 //   /api/board/skills              the owner's skill per concept: met, guided, unaided, explained
+//   /api/board/concepts            all editing concepts in the store (id, label, definition, links)
 //   /api/board/suggestions?project precedents that agree, offered as a rule or a check to confirm
 //   /api/board/agents              the agents by role: mark, role, current title, state, what it is
 //                                  doing, team and recent titles (roles.mjs)
@@ -205,6 +206,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/search') return search(q);
       if (p === '/api/board/identities') return { identities: store.listIdentities().map((i) => store.identityView(i.id)) };
       if (p === '/api/board/skills') return { skills: store.skills() };
+      if (p === '/api/board/concepts') return { concepts: store.listConcepts() };
       if (p === '/api/board/agents') return store.roleRoster();
       m = /^\/api\/board\/agents\/([^/]{1,400})$/.exec(p);
       if (m) {

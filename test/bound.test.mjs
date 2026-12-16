@@ -103,4 +103,6 @@ test('the daemon\'s status lists a run\'s own project alone; the routes and tool
     assert.equal(x.status, 403, `${method} ${p}: ${x.text}`);
   }
   assert.equal((await tool(d, tok, 'relay', { text: 'the owner said so' })).status, 403);
+  // Board-only concepts read requires board origin + session; refused to a run token.
+  assert.equal((await request(`${d.api}/api/board/concepts`, { headers: auth })).status, 403);
 });

@@ -720,6 +720,15 @@ export function graphStore(ctx) {
       if (result) out.result = result;
       if (s.decision !== undefined) { const d = typeof s.decision === 'string' ? decisionRow(s.decision) : null; if (!d || d.project !== project) c.fail(`${f}.decision`, `decision ${JSON.stringify(s.decision)} is not in project ${project}.`); else out.decision = d.id; }
       if (s.branch !== undefined) { const b = typeof s.branch === 'string' ? get('SELECT id, project FROM branches WHERE id = ?', s.branch) : null; if (!b || b.project !== project) c.fail(`${f}.branch`, `branch ${JSON.stringify(s.branch)} is not in project ${project}.`); else out.branch = b.id; }
+      if (s.film_range !== undefined && s.film_range !== null) {
+        if (typeof s.film_range !== 'object' || Array.isArray(s.film_range)) c.fail(`${f}.film_range`, 'film_range is {"in", "out"} in exact seconds, with in >= 0 and out > in.');
+        else {
+          const a = readTime(s.film_range.in);
+          const b = readTime(s.film_range.out);
+          if (!a || !b || a.cmp(0) < 0 || b.cmp(a) <= 0) c.fail(`${f}.film_range`, 'film_range is {"in", "out"} in exact seconds, with in >= 0 and out > in.');
+          else out.film_range = { in: a.toString(), out: b.toString(), in_s: round6(a.toNumber()), out_s: round6(b.toNumber()) };
+        }
+      }
       if (s.app !== undefined) {
         const app = c.text(s.app?.name, `${f}.app.name`, { required: true, max: 80 });
         const version = c.text(s.app?.version, `${f}.app.version`, { max: 40 });

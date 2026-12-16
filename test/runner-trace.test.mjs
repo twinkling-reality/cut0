@@ -50,15 +50,15 @@ before(async () => {
   scripts = path.join(dir, 'scripts');
   fs.mkdirSync(scripts, { mode: 0o700 });
   const footage = path.join(dir, 'footage');
-  await makeMedia(footage, ['tone.wav']);
+  await makeMedia(footage, ['tone.wav', 'clip30.mp4']);
   d = await startTestDaemon('runner-trace', {
     dataDir: path.join(dir, 'data'),
     agent: { command: [process.execPath, STUB, scripts], limits: { ask: 20, plan: 20, agent: 20 } },
   });
   const r = await tool(d, d.leadToken, 'ingest', { project: 'demo', folder: footage });
   assert.equal(r.status, 200, r.text);
-  await waitFor(() => d.store.listAssets('demo').length === 1);
-  asset = d.store.listAssets('demo')[0].id;
+  await waitFor(() => d.store.listAssets('demo').length === 2);
+  asset = d.store.listAssets('demo').find((a) => a.type === 'video').id;
 });
 after(async () => { await d?.stop(); });
 
@@ -260,4 +260,41 @@ test('minted child lanes under a run link via parent_lane and parent_call, appea
     if (cursor >= target.id) break;
   }
   assert.deepEqual(replayed, expectedAfter.map((s) => s.id));
+});
+
+test('run view steps expose craft concept id and exact rational film_range, and /api/board/concepts serves concepts', async () => {
+  const concepts = await boardGet(d, '/api/board/concepts');
+  assert.equal(concepts.status, 200, concepts.text);
+  assert.ok(Array.isArray(concepts.json.concepts) && concepts.json.concepts.some((c) => c.id === 'j-cut') && concepts.json.concepts.some((c) => c.id === 'l-cut') && concepts.json.concepts.some((c) => c.id === 'match-cut'));
+
+  // Run an agent make phase that proposes a step with technique + film_range, a concept_link, and exports J-cut and L-cut versions.
+  script('craft.plan', [init(), result('Plan: make two split-edit cuts.\nVersions: 2')]);
+  const text = script('craft', [
+    init(),
+    say('', [['u_step', 'mcp__cut0__propose', { project: 'demo', steps: [{ do: 'cut on motion', why: 'smooth flow', check: 'motion matches', technique: 'match-cut', film_range: { in: '1/2', out: '5/2' } }] }]]),
+    say('', [['u_link', 'mcp__cut0__propose', { project: 'demo', links: [{ from: `cut0://range/${asset}/1-3`, to: 'sound-bridge', relation: 'example' }] }]]),
+    say('', [['u_jcut', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'jcut-cut', ranges: [{ asset, in: 0, out: 1 }, { asset, in: 2, out: 3, audioStart: 1.5, audioDuration: 1.5 }] }]]),
+    say('', [['u_lcut', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'lcut-cut', ranges: [{ asset, in: 0, out: 1, audioStart: 0, audioDuration: 1.5 }, { asset, in: 2, out: 3 }] }]]),
+    result('Two split-edit cuts ready.\nA: J-cut\nDirection A: Lead voice over picture\nWhy A: Pulls viewer ahead.\nB: L-cut\nDirection B: Carry sound past cut\nWhy B: Softens the turn.'),
+  ]);
+  const run = await started({ mode: 'agent', project: 'demo', text });
+  assert.equal((await ended(run)).status, 'planned');
+  const go = await owner('run/go', { run });
+  assert.equal(go.status, 202, go.text);
+  assert.equal((await ended(run)).status, 'choose');
+
+  const view = (await boardGet(d, `/api/board/runs/${run}`)).json;
+  const byUse = (u) => view.steps.find((s) => s.use_id === u);
+  assert.equal(byUse('u_step').concept, 'match-cut');
+  assert.deepEqual(byUse('u_step').film_range, { in: '1/2', out: '5/2', in_s: 0.5, out_s: 2.5 });
+  assert.equal(byUse('u_link').concept, 'sound-bridge');
+  assert.deepEqual(byUse('u_link').film_range, { in: '1', out: '3', in_s: 1, out_s: 3 });
+  assert.equal(byUse('u_jcut').concept, 'j-cut');
+  assert.deepEqual(byUse('u_jcut').film_range, { in: '1', out: '2', in_s: 1, out_s: 2 });
+  assert.equal(byUse('u_lcut').concept, 'l-cut');
+  assert.deepEqual(byUse('u_lcut').film_range, { in: '0', out: '1', in_s: 0, out_s: 1 });
+  // Every step carries concept and film_range keys (null when none applies).
+  assert.ok(view.steps.every((s) => Object.hasOwn(s, 'concept') && Object.hasOwn(s, 'film_range')));
+  assert.equal(view.steps.find((s) => s.kind === 'start').concept, null);
+  assert.equal(view.steps.find((s) => s.kind === 'start').film_range, null);
 });

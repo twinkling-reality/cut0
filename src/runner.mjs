@@ -40,7 +40,9 @@ import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { workFor, giveWork } from './scene-work.mjs';
 import { DAEMON, OWNER, requestMeta } from './store.mjs';
-import { parseSubject, settingsClash } from './records.mjs';
+import { parseSubject, settingsClash, readTime, round6 } from './records.mjs';
+import { Q, readTv } from './time.mjs';
+import { parseRef } from './preview-plan.mjs';
 import { lineFor, word, servedWords } from './activity-lines.mjs';
 import { redactText, SECRET } from './redact.mjs';
 import { checkRole } from './roles.mjs';
@@ -1326,6 +1328,118 @@ export function createRunner({
     const ids = liveRun
       ? db.prepare(`SELECT id FROM calls WHERE lane IN (${placeholders}) AND id > ? AND id <= ? ORDER BY id LIMIT ?`).all(...allLanes, afterId, cutoff, STEP_PAGE).map((r) => r.id)
       : db.prepare(`SELECT id FROM calls WHERE lane IN (${placeholders}) AND id > ? ORDER BY id LIMIT ?`).all(...allLanes, afterId, STEP_PAGE).map((r) => r.id);
+    const conceptCache = new Map();
+    const knownConcept = (id) => {
+      if (typeof id !== 'string' || !id) return null;
+      if (!conceptCache.has(id)) conceptCache.set(id, store.getConcept(id) ? id : null);
+      return conceptCache.get(id);
+    };
+    const ZERO_Q = new Q(0n);
+    const normRange = (a, b) => {
+      try {
+        const qa = a instanceof Q ? a : (typeof a === 'string' && a.endsWith('s') ? readTv(a) : readTime(a));
+        const qb = b instanceof Q ? b : (typeof b === 'string' && b.endsWith('s') ? readTv(b) : readTime(b));
+        if (!qa || !qb || qa.cmp(ZERO_Q) < 0 || qb.cmp(qa) <= 0) return null;
+        return { in: qa.toString(), out: qb.toString(), in_s: round6(qa.toNumber()), out_s: round6(qb.toNumber()) };
+      } catch { return null; }
+    };
+    const rangeFromUri = (uri) => {
+      const r = parseRef(uri);
+      return r && r.in && r.out ? normRange(r.in, r.out) : null;
+    };
+    const linkQ = db.prepare('SELECT from_uri, concept FROM concept_links WHERE id = ?');
+    const stepCraft = (c, call) => {
+      const src = call ?? c;
+      const records = Array.isArray(src?.records?.list) ? src.records.list
+        : Array.isArray(src?.records) ? src.records
+        : Array.isArray(c.result?.records) ? c.result.records : [];
+      const args = src?.args ?? c.args ?? {};
+      const toolName = String(src?.tool ?? c.tool ?? '').replace(/^mcp__cut0__/, '');
+      let concept = null;
+      let film_range = null;
+      // 1. Created step records (technique + film_range / about).
+      for (const r of records) {
+        if (r.change !== 'created' || r.kind !== 'step') continue;
+        const st = store.getStep(r.record);
+        if (!st) continue;
+        if (!concept && st.technique) concept = knownConcept(st.technique);
+        if (!film_range && st.film_range) film_range = normRange(st.film_range.in, st.film_range.out);
+        if (!film_range && st.about?.in !== undefined && st.about?.out !== undefined) film_range = normRange(st.about.in, st.about.out);
+      }
+      // 2. Created concept_link records (to + from_uri range).
+      for (const r of records) {
+        if (r.change !== 'created' || r.kind !== 'concept_link') continue;
+        const lk = linkQ.get(r.record);
+        if (!lk) continue;
+        if (!concept && lk.concept) concept = knownConcept(lk.concept);
+        if (!film_range && lk.from_uri) film_range = rangeFromUri(lk.from_uri);
+      }
+      // 3. Created export record (split edit -> j-cut / l-cut + exact rational clip/timeline range).
+      for (const r of records) {
+        if (r.change !== 'created' || r.kind !== 'export') continue;
+        const ex = store.getExport(r.record);
+        if (!ex) continue;
+        if (Array.isArray(ex.clips)) {
+          for (const cl of ex.clips) {
+            if (cl.audio) {
+              const isJ = cl.audio.lead > 0;
+              const isL = (cl.audio.frames - cl.audio.lead) > cl.frames;
+              if (!concept && isJ) concept = knownConcept('j-cut');
+              else if (!concept && isL) concept = knownConcept('l-cut');
+              if (!film_range && (isJ || isL) && cl.offset && cl.duration) {
+                const off = readTv(cl.offset);
+                film_range = normRange(off, off.add(readTv(cl.duration)));
+              }
+            }
+          }
+        }
+        if (!film_range && ex.duration) film_range = normRange(ZERO_Q, readTv(ex.duration));
+      }
+      // 3b. export_fcpxml arguments (e.g. dry_run split edit).
+      if (toolName === 'export_fcpxml' && Array.isArray(args?.ranges)) {
+        let cur = ZERO_Q;
+        for (const rg of args.ranges) {
+          if (!rg || typeof rg !== 'object') continue;
+          const rIn = readTime(rg.in);
+          const rOut = readTime(rg.out);
+          const dur = rIn && rOut && rOut.cmp(rIn) > 0 ? rOut.sub(rIn) : null;
+          const aStart = rg.audioStart !== undefined ? readTime(rg.audioStart) : null;
+          const aDur = rg.audioDuration !== undefined ? readTime(rg.audioDuration) : null;
+          const isJ = !!(aStart && rIn && aStart.cmp(rIn) < 0);
+          const isL = !!(rOut && aDur && (aStart ?? rIn) && (aStart ?? rIn).add(aDur).cmp(rOut) > 0);
+          if (!concept && isJ) concept = knownConcept('j-cut');
+          else if (!concept && isL) concept = knownConcept('l-cut');
+          if (!film_range && (isJ || isL) && dur) film_range = normRange(cur, cur.add(dur));
+          if (dur) cur = cur.add(dur);
+        }
+        if (!film_range && cur.cmp(ZERO_Q) > 0) film_range = normRange(ZERO_Q, cur);
+      }
+      // 4. Fallback film_range from created claim/branch, read URI, or touched media.
+      if (!film_range) {
+        for (const r of records) {
+          if (r.change !== 'created') continue;
+          if (r.kind === 'claim') {
+            const cl = store.getClaim(r.record);
+            if (cl?.about?.in !== null && cl?.about?.out !== null) { film_range = normRange(cl.about.in, cl.about.out); if (film_range) break; }
+          } else if (r.kind === 'branch') {
+            const br = store.getBranch(r.record);
+            const first = br?.ranges?.find((x) => x.in !== null && x.out !== null);
+            if (first) { film_range = normRange(first.in, first.out); if (film_range) break; }
+          }
+        }
+      }
+      if (!film_range && typeof args?.uri === 'string') film_range = rangeFromUri(args.uri);
+      if (!film_range) {
+        const media = src?.media ?? c.result?.media ?? [];
+        for (const m of media) {
+          if (Number.isFinite(m?.in_s) && Number.isFinite(m?.out_s) && m.out_s > m.in_s) {
+            film_range = normRange(m.in_s, m.out_s);
+            if (film_range) break;
+          }
+        }
+      }
+      return { concept, film_range };
+    };
     const steps = [];
     for (const id of ids) {
       const c = store.activity.get(id);
@@ -1338,13 +1452,14 @@ export function createRunner({
       const parent_call = childInfo ? childInfo.parent_call : parentUse ? (useToCall.get(parentUse) ?? null) : null;
       const trace = { started, ended, parent_lane, parent_call, ...(useId ? { use_id: useId } : {}), ...(parentUse ? { parent_use: parentUse } : {}) };
       if (c.via !== 'runner') {
-        if (!linked.has(id)) steps.push({ kind: 'door', ...c, line: lineOf(c), ...trace });
+        if (!linked.has(id)) steps.push({ kind: 'door', ...c, line: lineOf(c), ...trace, ...stepCraft(c, null) });
         continue;
       }
       const kind = c.tool.startsWith('run_') ? c.tool.slice(4) : 'tool';
       if (kind === 'answer' && hide) c.args = answerHidden(c.args);
       const call = Number.isInteger(c.result?.call) ? store.activity.get(c.result.call) : null;
-      steps.push({ kind, ...c, line: lineOf(c), ...trace, ...(kind === 'tool' ? { door: call } : {}) });
+      const craft = kind === 'tool' ? stepCraft(c, call) : { concept: null, film_range: null };
+      steps.push({ kind, ...c, line: lineOf(c), ...trace, ...craft, ...(kind === 'tool' ? { door: call } : {}) });
     }
     const subagents = [];
     const parentUseIds = new Set([...parentUseRows.keys(), ...running.map((r) => r.parent_use).filter(Boolean)]);
