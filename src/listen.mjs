@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { run, nicedCmd } from './media.mjs';
 import { Refusal, isStr } from './refusal.mjs';
 import { extractorActor, requestMeta } from './store.mjs';
-import { checkShape } from './door.mjs';
+import { checkShape } from './door-filter.mjs';
 import { lineFor } from './activity-lines.mjs';
 import { RATE, createMeter, measureClip } from './listen-measure.mjs';
 import { startChrome, sweepProfilesAsync, CHROME, PLAYER_ERROR, OWNER_WAY } from './listen-browser.mjs';

@@ -227,3 +227,50 @@ test('public exports of store, door, runner, and fcp/reader stay intact', async 
     }
   }
 });
+
+test('src/ module graph has zero circular static imports', () => {
+  const srcRoot = path.join(ROOT, 'src');
+  const files = [];
+  const walk = (d) => {
+    for (const name of fs.readdirSync(d)) {
+      const p = path.join(d, name);
+      if (fs.statSync(p).isDirectory()) walk(p);
+      else if (name.endsWith('.mjs') || name.endsWith('.js')) files.push(p);
+    }
+  };
+  walk(srcRoot);
+
+  const graph = new Map();
+  const re = /(?:^|\n)\s*(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+  for (const f of files) {
+    const txt = fs.readFileSync(f, 'utf8');
+    const deps = [];
+    let m;
+    while ((m = re.exec(txt))) {
+      if (!m[1].startsWith('.')) continue;
+      deps.push(path.resolve(path.dirname(f), m[1]));
+    }
+    graph.set(f, deps);
+  }
+
+  const state = new Map();
+  const stack = [];
+  const cycles = [];
+  const dfs = (node) => {
+    state.set(node, 1);
+    stack.push(node);
+    for (const next of graph.get(node) ?? []) {
+      const s = state.get(next) ?? 0;
+      if (s === 1) {
+        cycles.push(stack.slice(stack.indexOf(next)).concat(next).map((p) => path.relative(ROOT, p)).join(' -> '));
+      } else if (s === 0 && graph.has(next)) {
+        dfs(next);
+      }
+    }
+    stack.pop();
+    state.set(node, 2);
+  };
+  for (const f of files) if ((state.get(f) ?? 0) === 0) dfs(f);
+
+  assert.deepEqual(cycles, [], `circular imports detected:\n${cycles.join('\n')}`);
+});
