@@ -35,7 +35,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { workFor, giveWork } from './scene-work.mjs';
@@ -88,7 +87,13 @@ const RANGE_IN_TEXT = /cut0:\/\/range\/a[0-9a-f]{16}\/\d+(?:\/\d+)?s?-\d+(?:\/\d
 const STEP_PAGE = 500;
 const MODELS_MAX = 200;
 const TOUCHED_MAX = 200;
+// Bounds on what one phase's child stream may hold in memory: each stdout line, the intent text
+// buffered before a call, the tool calls kept as steps (every tool_use event counts, duplicate ids
+// included), and the most tool_use events accepted in a phase before the child is killed.
+export const MAX_LINE_BYTES = 8 * 1024 * 1024;
+export const PENDING_MAX = 64 * 1024;
 export const USES_KEPT = 500;
+export const USES_MAX = 2000;
 // The runner's own rows are named run_..., and some of them are a run's state (activity.mjs): an
 // agent's tool call of such a name is kept as agent:<name>, so no agent writes one.
 const useName = (name) => (name.startsWith('run_') ? `agent:${name}` : name);
@@ -476,10 +481,29 @@ export function createRunner({
   }
 
   // The agent's own words, kept as its stated intent (class P), never as the line.
+  function pushPending(run, text) {
+    let s = text;
+    let len = Buffer.byteLength(s);
+    if (len > PENDING_MAX) {
+      const buf = Buffer.from(s, 'utf8');
+      let off = buf.length - PENDING_MAX;
+      while (off < buf.length && (buf[off] & 0xc0) === 0x80) off++;
+      s = buf.subarray(off).toString('utf8');
+      run.pending = [s];
+      run.pendingBytes = buf.length - off;
+      return;
+    }
+    run.pending.push(s);
+    run.pendingBytes += len;
+    while (run.pendingBytes > PENDING_MAX && run.pending.length > 1) {
+      run.pendingBytes -= Buffer.byteLength(run.pending.shift());
+    }
+  }
   function flushIntent(run) {
     const text = run.pending.join('\n\n').trim();
     const parent = run.pendingParent ?? null;
     run.pending = [];
+    run.pendingBytes = 0;
     run.pendingParent = null;
     if (text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(text) }, { cls: 'P', extra: parent ? { parent_use: parent } : {} });
   }
@@ -573,13 +597,23 @@ export function createRunner({
   }
 
   function onUse(run, s) {
-    if (run.steps + run.uses.size < USES_KEPT) {
+    run.seenUses++;
+    if (run.seenUses > USES_MAX) {
+      run.pending = [];
+      run.pendingBytes = 0;
+      run.pendingParent = null;
+      kill(run, 'uses');
+      return;
+    }
+    if (run.seenUses <= USES_KEPT) {
       flushIntent(run);
+      if (run.uses.has(s.id)) run.steps++;
       const at = Date.now();
       run.uses.set(s.id, { ...s, at, started: new Date(at).toISOString(), parent_use: s.parent_tool_use_id ?? null });
       return;
     }
     run.pending = [];
+    run.pendingBytes = 0;
     run.pendingParent = null;
     run.steps++;
     if (!run.capped) {
@@ -589,17 +623,18 @@ export function createRunner({
   }
 
   function onLine(run, text) {
-    if (run.finished) return;
+    if (run.finished || run.ending) return;
     let ev;
     try { ev = unkeyAll(JSON.parse(text)); } catch { if (text.trim()) run.garbled++; return; }
     if (ev?.type === 'assistant' && typeof ev.message?.model === 'string' && run.models.length < MODELS_MAX) run.models.push(ev.message.model.slice(0, 120));
     for (const s of stepsOf(ev, { routed: run.provider?.route === 'fireworks' })) {
+      if (run.finished || run.ending) break;
       if (s.kind === 'init') onInit(run, s);
       else if (s.kind === 'text') {
         const parent = s.parent_tool_use_id ?? null;
         if (run.pending.length && run.pendingParent !== parent) flushIntent(run);
         run.pendingParent = parent;
-        run.pending.push(s.text);
+        pushPending(run, s.text);
       }
       else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
       else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
@@ -669,6 +704,7 @@ export function createRunner({
     const left = said.join('\n\n').trim();
     const leftParent = run.pendingParent ?? null;
     run.pending = [];
+    run.pendingBytes = 0;
     run.pendingParent = null;
     if (left && door.scrub(left) !== text) note(run, 'run_intent', { run: run.id, project: run.project, intent: door.scrub(left) }, { cls: 'P', extra: leftParent ? { parent_use: leftParent } : {} });
     revoke(run);
@@ -677,7 +713,7 @@ export function createRunner({
     let reason = null;
     if (['stopped', 'timeout', 'interrupted'].includes(run.ending)) status = run.ending;
     else if (run.ending === 'asks') { status = 'incomplete'; reason = 'standing-noes'; }
-    else if (['tools', 'mcp', 'provider'].includes(run.ending)) { status = 'failed'; reason = run.ending; }
+    else if (['tools', 'mcp', 'provider', 'stdout', 'uses'].includes(run.ending)) { status = 'failed'; reason = run.ending; }
     else if (run.spawnError) { status = 'failed'; reason = 'spawn'; }
     else if (turn) { status = 'failed'; reason = 'turn'; }
     else if (run.result && !run.result.ok) { status = 'failed'; reason = run.result.subtype ?? 'error'; }
@@ -927,7 +963,7 @@ export function createRunner({
       id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
       exports: Number.isInteger(r.exports) ? r.exports : null,
       seq: 0, client: null, agentModel: null, models: [], since: q.maxId.get().id ?? 0,
-      pending: [], pendingParent: null, uses: new Map(), matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
+      pending: [], pendingBytes: 0, pendingParent: null, uses: new Map(), seenUses: 0, matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
     live.set(r.id, run);
     return { run, args, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
@@ -946,7 +982,47 @@ export function createRunner({
     if (child.pid) { try { os.setPriority(child.pid, 10); } catch { /* not allowed */ } }
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
-    readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (l) => onLine(run, l));
+    let chunks = [];
+    let buffered = 0;
+    let overflow = false;
+    const tooLong = () => {
+      overflow = true;
+      chunks = [];
+      buffered = 0;
+      child.stdout.destroy();
+      kill(run, 'stdout');
+    };
+    child.stdout.on('data', (buf) => {
+      if (overflow || run.finished || run.ending) return;
+      let start = 0;
+      for (;;) {
+        const nl = buf.indexOf(0x0a, start);
+        if (nl < 0) {
+          const rem = buf.subarray(start);
+          if (buffered + rem.length > MAX_LINE_BYTES) { tooLong(); return; }
+          if (rem.length) { chunks.push(rem); buffered += rem.length; }
+          return;
+        }
+        const part = buf.subarray(start, nl);
+        if (buffered + part.length > MAX_LINE_BYTES) { tooLong(); return; }
+        let lineBuf = chunks.length ? Buffer.concat([...chunks, part], buffered + part.length) : part;
+        chunks = [];
+        buffered = 0;
+        if (lineBuf.length && lineBuf[lineBuf.length - 1] === 0x0d) lineBuf = lineBuf.subarray(0, lineBuf.length - 1);
+        onLine(run, lineBuf.toString('utf8'));
+        if (overflow || run.finished || run.ending) return;
+        start = nl + 1;
+        if (start >= buf.length) return;
+      }
+    });
+    child.stdout.on('end', () => {
+      if (overflow || run.finished || run.ending || !buffered) return;
+      let lineBuf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, buffered);
+      chunks = [];
+      buffered = 0;
+      if (lineBuf.length && lineBuf[lineBuf.length - 1] === 0x0d) lineBuf = lineBuf.subarray(0, lineBuf.length - 1);
+      onLine(run, lineBuf.toString('utf8'));
+    });
     child.stderr.on('data', (c) => { run.stderr = unkey(run.stderr + c.toString('utf8')).slice(-STDERR_KEEP * 2); });
     child.on('close', (code, signal) => finish(run, { code, signal }));
     run.timer = setTimeout(() => kill(run, 'timeout'), run.limitS * 1000);

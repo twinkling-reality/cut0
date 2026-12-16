@@ -152,6 +152,8 @@ const FAILED = {
   tools: () => 'the agent offered tools other than cut0\'s',
   mcp: () => 'the agent could not connect to cut0',
   provider: () => 'the agent would not use Anthropic, and run.provider is anthropic',
+  stdout: () => 'the agent wrote a line over the output limit',
+  uses: () => 'the agent made too many tool calls in one phase',
   // A login is named only for a status that says the turn needed one.
   turn: (a) => `the Fireworks route could not serve a turn${Number.isInteger(a.api_status) ? ` (status ${a.api_status})` : ''}${[401, 403].includes(a.api_status) ? ': Auto likely picked a model that needs a Claude login' : ''}. Run it again, or use the default route.`,
   exit: (a) => `the agent exited with code ${Number.isInteger(a.exit) ? a.exit : '?'}`,

@@ -18,6 +18,7 @@
 //   {"stub": "exit", "code": 3}           exit now
 //   {"stub": "stderr", "text": "..."}     write a line to stderr
 //   {"stub": "raw", "text": "..."}        write a line to stdout as it is (not JSON)
+//   {"stub": "bigline", "bytes": 9437184} stream bytes to stdout (optionally with "newline": true)
 // An assistant event with "stub_hold": true is written, and then the stub waits until killed
 // without carrying out its tool calls, so they stay in flight.
 // In an init event, "tools": "$allowed" and "mcp_servers": "$mcp" are filled in from the flags;
@@ -50,6 +51,7 @@ const witness = () => fs.writeFileSync(path.join(dir, `${name}.witness.json`), J
 witness();
 
 // Each line is handed to the pipe before the next step, as the CLI writes an event before it runs the tool.
+process.stdout.on('error', () => process.exit(0));
 const out = (ev) => new Promise((r) => { process.stdout.write(`${typeof ev === 'string' ? ev : JSON.stringify(ev)}\n`, r); });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -96,6 +98,15 @@ for (const text of lines) {
   if (ev.stub === 'exit') process.exit(ev.code);
   if (ev.stub === 'stderr') { await new Promise((r) => { process.stderr.write(`${ev.text}\n`, r); }); continue; }
   if (ev.stub === 'raw') { await out(ev.text); continue; }
+  if (ev.stub === 'bigline') {
+    const chunk = Buffer.alloc(64 * 1024, 0x61);
+    for (let left = ev.bytes; left > 0; left -= chunk.length) {
+      const ok = process.stdout.write(left >= chunk.length ? chunk : chunk.subarray(0, left));
+      if (!ok) await new Promise((r) => process.stdout.once('drain', r));
+    }
+    if (ev.newline) await out('');
+    continue;
+  }
   if (ev.type === 'system' && ev.subtype === 'init') {
     if (ev.tools === '$allowed') ev.tools = allowed;
     if (ev.mcp_servers === '$mcp') ev.mcp_servers = Object.keys(config?.mcpServers ?? {}).map((n) => ({ name: n, status: 'connected' }));

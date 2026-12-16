@@ -761,3 +761,56 @@ test('run.start_after_s starts a waiting plan automatically unless held via POST
     await setStartAfter(0);
   }
 });
+
+test('runner caps stdout lines at 8 MiB, bounds intent buffer, and counts duplicate tool_use ids toward caps', async () => {
+  // 1. Overlong stdout line (> 8 MiB, no newline): kills child, fails cleanly, daemon stays alive.
+  const bigRun = await started({
+    mode: 'ask', project: 'demo',
+    text: script('bigline', [init(), { stub: 'bigline', bytes: 9 * 1024 * 1024, newline: false }, { stub: 'sleep', ms: 100 }, { stub: 'exit', code: 0 }]),
+  });
+  const bigView = await ended(bigRun);
+  assert.equal(bigView.status, 'failed');
+  assert.equal(bigView.steps.at(-1).args.reason, 'stdout');
+  assert.equal(bigView.steps.at(-1).line, 'Failed: the agent wrote a line over the output limit');
+
+  // 2. Many intent chunks before a call keep only the tail within 64 KiB.
+  const chunks = Array.from({ length: 40 }, (_, i) => ({
+    type: 'assistant',
+    message: { role: 'assistant', content: [{ type: 'text', text: `chunk-${String(i).padStart(3, '0')}-${'x'.repeat(2000)}` }] },
+    session_id: 's',
+  }));
+  const pendRun = await started({
+    mode: 'ask', project: 'demo',
+    text: script('pending-cap', [init(), ...chunks, say('last', [['p1', 'mcp__cut0__find', { project: 'demo', type: 'asset' }]]), result('Done.')]),
+  });
+  const pendView = await ended(pendRun);
+  assert.equal(pendView.status, 'done');
+  const intentRow = d.store.db.prepare("SELECT args FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_intent'").get(pendRun);
+  const intentText = JSON.parse(intentRow.args).intent;
+  assert.ok(!intentText.includes('chunk-000-'), 'oldest intent chunks were dropped');
+  assert.match(intentText, /chunk-0(?:0[789]|1[0-5])-/, 'kept intent starts in the bounded 64 KiB tail');
+
+  // 3. 501 duplicate-id unanswered tool_use events engage the 500 step cap and stop writing intents.
+  const dups = Array.from({ length: USES_KEPT + 15 }, (_, i) => ({
+    ...say(`dup intent ${i}`, [['same-id', 'mcp__other__look', { n: i }]]),
+    stub_defer: true,
+  }));
+  const dupRun = await started({ mode: 'ask', project: 'demo', text: script('dup-ids', [init(), ...dups, result('Done.')]) });
+  const dupView = await ended(dupRun);
+  assert.equal(dupView.status, 'done');
+  const dupIntents = d.store.db.prepare("SELECT count(*) AS n FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_intent'").get(dupRun).n;
+  assert.equal(dupIntents, USES_KEPT, 'intents stop at USES_KEPT even when tool_use id repeats');
+  const dupCapped = d.store.db.prepare("SELECT count(*) AS n FROM calls WHERE lane = ? AND via = 'runner' AND tool = 'run_capped'").get(dupRun).n;
+  assert.equal(dupCapped, 1, 'run_capped emitted once');
+
+  // 4. Past 2,000 tool_use events in one phase: child killed and run fails cleanly.
+  const floodUses = Array.from({ length: 2010 }, (_, i) => [`f${i}`, 'mcp__other__look', { n: i }]);
+  const floodRun = await started({
+    mode: 'ask', project: 'demo',
+    text: script('uses-flood', [init(), { ...say('flood', floodUses), stub_defer: true }, { stub: 'hang' }]),
+  });
+  const floodView = await ended(floodRun);
+  assert.equal(floodView.status, 'failed');
+  assert.equal(floodView.steps.at(-1).args.reason, 'uses');
+  assert.equal(floodView.steps.at(-1).line, 'Failed: the agent made too many tool calls in one phase');
+});

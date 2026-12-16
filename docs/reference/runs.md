@@ -229,9 +229,12 @@ with the records it changed and the media and time ranges it touched, any call i
 reached the door, the plan, the owner's yes or pick, the answer, and the end with its status and
 the new version.
 
-A phase keeps its first 500 tool calls as steps, each with its stated intent; past them it only
-counts them (the end's `phase_steps`), drops the words before them, and one line says so. A tool
-call named like one of the runner's own rows (`run_...`) is kept as `agent:<name>`.
+A phase keeps its first 500 tool calls as steps, each with its stated intent; every `tool_use`
+event counts toward that limit even if its id repeats without a result. Past 500 it only counts
+them (the end's `phase_steps`), drops the words before them, and one line says so. Past 2,000 tool
+calls in a phase, or if the child writes a stdout line over 8 MiB, cut0 kills the child and fails
+the run cleanly; buffered intent text before a call is capped at the last 64 KiB. A tool call named
+like one of the runner's own rows (`run_...`) is kept as `agent:<name>`.
 
 Each step returned by `GET /api/board/runs/<run>` carries timing and sub-agent linkage:
 
