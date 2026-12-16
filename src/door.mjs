@@ -1310,7 +1310,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     scrub,
     nValues,
     // Lane tokens: only a caller with the tokens scope mints or revokes them.
-    mint(ctx, a = {}) { return track(ctx, 'token_mint', a, () => mintToken(ctx, a)); },
+    mint(ctx, a = {}, opts = {}) { return track(ctx, 'token_mint', a, () => mintToken(ctx, a, opts)); },
     revoke(ctx, a = {}) { return track(ctx, 'token_revoke', a, () => revokeTokens(ctx, a)); },
   };
 
@@ -1325,12 +1325,13 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       throw new Refusal({ field: 'lane', fix: `${lane} was minted by another lane: only that lane or the lead mints or revokes its tokens.` }, 403);
     }
   }
-  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal, project, scene, thread } = {}) {
+  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal, project, scene, thread } = {}, { allowChat = false } = {}) {
     need(ctx, 'tokens');
     if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
     checkLane(lane);
     // run-<n> lanes are cut0's own runs (runner.mjs), each minted its token when it starts.
     if (/^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named run-... are cut0\'s own Ask and Agent runs: pick another name.' });
+    if (!allowChat && /^chat-\d+$/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named chat-<n> are reserved for chats connected from the board: pick another name.' }, 403);
     if (lane === 'lead') throw new Refusal({ field: 'lane', fix: 'lead is the lead\'s own lane: cut0 makes its token when it starts. Pick another name.' }, 403);
     const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
     if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });

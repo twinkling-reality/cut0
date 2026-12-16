@@ -18,23 +18,46 @@ const CHAT = /^chat-(\d+)$/;
 
 export function createConnect({ store, door, api, lead }) {
   const live = (t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now());
-  const nextLane = () => 1 + Math.max(0, ...store.tokens().map((t) => CHAT.exec(t.lane)).filter(Boolean).map((m) => Number(m[1])));
+  const connectLanes = store.db.prepare("SELECT json_extract(payload, '$.lane') AS lane FROM events WHERE kind = 'connect'");
+  const hasConnectLane = store.db.prepare("SELECT 1 FROM events WHERE kind = 'connect' AND json_extract(payload, '$.lane') = ? LIMIT 1");
+  // Monotonic reservation for in-flight connects so overlapping begins each get a distinct chat-<n>
+  // name and finish cleanly in any order without mutating signed payloads or leaving orphan events.
+  let reserved = 0;
+  const nextLane = () => {
+    let hi = reserved;
+    for (const t of store.tokens()) { const m = CHAT.exec(t.lane); if (m) hi = Math.max(hi, Number(m[1])); }
+    for (const r of connectLanes.all()) { const m = CHAT.exec(r.lane ?? ''); if (m) hi = Math.max(hi, Number(m[1])); }
+    reserved = hi + 1;
+    return reserved;
+  };
 
   store.ownerOp('connect', (input, request) => {
     const { project, scene } = input ?? {};
     if (!isStr(project)) throw new Refusal({ field: 'project', fix: 'name the project the chat works on.' });
     store.needProject(project);
     const work = scene === undefined || scene === null ? null : workFor(store, project, { scene });
+    const lane = `chat-${nextLane()}`;
     return {
-      kind: 'connect', project, ref: null, about: null, class: 'D', payload: { lane: `chat-${nextLane()}`, ...(work ? { scene: work.scene } : {}), request: requestMeta(request) },
-      check: (before) => { if (before.some((d) => d.kind === 'connect')) throw new Refusal({ field: 'op', fix: 'connect one chat at a time.' }); },
+      kind: 'connect', project, ref: null, about: null, class: 'D', payload: { lane, ...(work ? { scene: work.scene } : {}), request: requestMeta(request) },
+      // One chat a touch, and check at write time that the reserved lane was not already taken.
+      check: (before) => {
+        if (before.some((d) => d.kind === 'connect')) throw new Refusal({ field: 'op', fix: 'connect one chat at a time.' });
+        if (store.tokens().some((t) => t.lane === lane) || hasConnectLane.get(lane)) {
+          throw new Refusal({ field: 'lane', fix: `${lane} was connected already: start connect again for the next chat name.` }, 409);
+        }
+      },
     };
   });
   store.ownerOp('disconnect', (input, request) => {
     const lane = checkLane(input?.lane);
     if (lane === 'lead' || /^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: `${lane} is cut0's own: it is not a connected chat.` }, 403);
     if (!store.tokens().some((t) => t.lane === lane && live(t))) throw new Refusal({ field: 'lane', fix: `${lane} has no live token: it is not connected.` }, 404);
-    return { kind: 'disconnect', project: null, ref: null, about: null, class: 'D', payload: { lane, request: requestMeta(request) } };
+    return {
+      kind: 'disconnect', project: null, ref: null, about: null, class: 'D', payload: { lane, request: requestMeta(request) },
+      check: () => {
+        if (!store.tokens().some((t) => t.lane === lane && live(t))) throw new Refusal({ field: 'lane', fix: `${lane} has no live token: it is already disconnected.` }, 409);
+      },
+    };
   });
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
@@ -50,7 +73,7 @@ export function createConnect({ store, door, api, lead }) {
         // A mint or revoke refused after the event (another chat took the name meanwhile) says why.
         try {
           if (ev.kind === 'connect') {
-            const minted = door.mint(lead(), { lane: p.lane, project: ev.project, ...(p.scene ? { scene: p.scene } : {}), note: 'connected by the owner on the board' });
+            const minted = door.mint(lead(), { lane: p.lane, project: ev.project, ...(p.scene ? { scene: p.scene } : {}), note: 'connected by the owner on the board' }, { allowChat: true });
             out.connect = { lane: p.lane, project: ev.project, ...(p.scene ? { scene: p.scene } : {}), line: claudeAdd(api, minted.token) };
           } else {
             const r = door.revoke(lead(), { lane: p.lane });
