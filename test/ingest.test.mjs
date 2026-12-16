@@ -223,3 +223,127 @@ test('a restart requeues the job that was running, keeps the log intact and rebu
   // The lane's token comes from the log: the one minted before the restart still works.
   assert.equal((await tool(d, tok, 'find', { project: 'demo', type: 'asset' })).json.count, 6);
 });
+
+test('undecodable sound: fresh ingest, stale probe retryFailed, runtime fallback, and audio-only status', async () => {
+  const { contentId, inspect } = await import('../src/media.mjs');
+  const { extractorActor, DAEMON } = await import('../src/store.mjs');
+  const { probeOf } = await import('../src/ingest.mjs');
+  const badDir = path.join(dir, 'undecodable');
+  fs.mkdirSync(badDir, { recursive: true });
+  const makeBad = async (name, { video = true, fast = false, pattern = 'testsrc', freq = 440, folder: targetDir = badDir } = {}) => {
+    const out = path.join(targetDir, name);
+    const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+    if (video) args.push('-f', 'lavfi', '-i', `${pattern}=size=320x180:rate=30:duration=2`);
+    args.push('-f', 'lavfi', '-i', `sine=frequency=${freq}:duration=2`);
+    const aIdx = video ? 1 : 0;
+    if (video) args.push('-map', '0:v', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p');
+    args.push('-map', `${aIdx}:a`, '-c:a', 'pcm_s16le', '-tag:a', 'zzzz', '-strict', 'experimental');
+    if (fast) args.push('-movflags', '+faststart');
+    args.push('-f', 'mov', out);
+    await promisify(execFile)('ffmpeg', args);
+    if (fast) {
+      const b = fs.readFileSync(out);
+      b.write('isom', b.indexOf(Buffer.from('qt  ')));
+      fs.writeFileSync(out, b);
+    }
+    return out;
+  };
+
+  // 1. Fresh ingest of a faststart MP4 with undecodable audio gets a picture proxy, poster, and plain status word.
+  const freshFile = await makeBad('fresh-bad.mp4', { video: true, fast: true });
+  const freshId = (await contentId(freshFile)).id;
+  const r1 = await tool(d, d.leadToken, 'ingest', { project: 'undec', folder: badDir, title: 'Undecodable' });
+  assert.equal(r1.status, 200, r1.text);
+  await idle(d, 'undec');
+  assert.equal(d.store.jobSummary('undec').by_status.failed ?? 0, 0, JSON.stringify(d.store.listJobs({ project: 'undec', status: 'failed' })));
+  const freshAsset = d.store.getAsset(freshId);
+  assert.equal(freshAsset.media.status, 'ready');
+  assert.equal(freshAsset.media.proxy, true);
+  assert.equal(freshAsset.media.poster_status, 'ready');
+  assert.equal(freshAsset.media.sound_status, 'no decoder');
+  assert.equal(freshAsset.media.note, 'sound cannot be decoded');
+  assert.deepEqual((await probe(freshAsset.media.serve)).streams.map((s) => s.codec_type), ['video']);
+  assert.equal((await boardGet(d, `/media/asset/${freshId}/file`)).status, 200);
+  assert.equal((await boardGet(d, `/media/asset/${freshId}/poster`)).status, 200);
+  const view = await tool(d, tok, 'read', { uri: `cut0://asset/${freshId}` });
+  assert.equal(view.status, 200, view.text);
+  assert.equal(view.json.asset.media.status, 'ready');
+  assert.equal(view.json.asset.media.sound_status, 'no decoder');
+  assert.equal(view.json.asset.media.note, 'sound cannot be decoded');
+  const boardMedia = await boardGet(d, '/api/board/media?project=undec');
+  assert.equal(boardMedia.json.assets.find((a) => a.id === freshId).sound_status, 'no decoder');
+  const rec = await boardGet(d, `/api/board/asset/${freshId}/record?project=undec`);
+  assert.equal(rec.json.asset.sound_status, 'no decoder');
+
+  // 2. Stale already-ingested video with sound: { codec: 'none', stream: 0 } and previously failed proxy, sound, loudness jobs.
+  const staleDir = path.join(dir, 'stale-undec');
+  fs.mkdirSync(staleDir, { recursive: true });
+  const staleFile = await makeBad('stale-bad.mp4', { video: true, fast: true, pattern: 'testsrc2', freq: 550, folder: staleDir });
+  const staleReal = fs.realpathSync(staleFile);
+  const staleId = (await contentId(staleReal)).id;
+  const realInfo = await inspect(staleReal);
+  const staleProbe = { ...probeOf(realInfo), audio: 'none', sound: { codec: 'none', channels: 1, rate: 44100, stream: 0 }, sound_status: undefined, proxy: false, reasons: [] };
+  d.store.addFolder(DAEMON, 'undec', { path: fs.realpathSync(staleDir) });
+  d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'undec', { id: staleId, path: staleReal, type: 'video', probe: staleProbe });
+  const failErr = 'ffmpeg exited 234\n[aist#0:1/none] Decoding requested, but no decoder found for: none';
+  for (const kind of ['proxy', 'sound', 'loudness']) {
+    const j = d.store.enqueueJob({ project: 'undec', ref: staleId, kind });
+    d.store.startJob(j.id);
+    d.store.finishJob(j.id, 'failed', { error: failErr });
+  }
+  const retried = await tool(d, d.leadToken, 'ingest', { project: 'undec', retry_failed: true });
+  assert.equal(retried.status, 200, retried.text);
+  assert.deepEqual(retried.json.by_kind, { proxy: 1, sound: 1, loudness: 1 });
+  await idle(d, 'undec');
+  assert.equal(d.store.jobSummary('undec').by_status.failed ?? 0, 0, JSON.stringify(d.store.listJobs({ project: 'undec', status: 'failed' })));
+  assert.equal(d.store.jobFor('proxy', staleId, 'undec').status, 'done');
+  assert.equal(d.store.jobFor('sound', staleId, 'undec').status, 'skipped');
+  assert.match(d.store.jobFor('sound', staleId, 'undec').note, /sound cannot be decoded/);
+  assert.equal(d.store.jobFor('loudness', staleId, 'undec').status, 'skipped');
+  assert.match(d.store.jobFor('loudness', staleId, 'undec').note, /sound cannot be decoded/);
+  const staleAsset = d.store.getAsset(staleId);
+  assert.equal(staleAsset.media.status, 'ready');
+  assert.equal(staleAsset.media.proxy, true);
+  assert.equal(staleAsset.media.poster_status, 'ready');
+  assert.equal(staleAsset.media.sound_status, 'no decoder');
+  assert.equal(staleAsset.media.note, 'sound cannot be decoded');
+  assert.deepEqual((await probe(staleAsset.media.serve)).streams.map((s) => s.codec_type), ['video']);
+
+  // 3. Runtime no-decoder error during loudness and sound turns into skipped with plain status word, never failed.
+  const clip = byType('video').find((a) => a.sound);
+  const origLoud = d.extractor.loudness;
+  const origWav = d.extractor.wav;
+  const noDecErr = () => Object.assign(new Error('ffmpeg exited 234'), { stderr: '[aist#0:1/none] Decoding requested, but no decoder found for: none' });
+  d.extractor.loudness = async () => { throw noDecErr(); };
+  d.extractor.wav = async () => { throw noDecErr(); };
+  try {
+    d.ingest.remake('loudness', 'demo', clip.id);
+    d.ingest.remake('sound', 'demo', clip.id);
+    await idle(d, 'demo');
+  } finally {
+    d.extractor.loudness = origLoud;
+    d.extractor.wav = origWav;
+  }
+  assert.equal(d.store.jobFor('loudness', clip.id, 'demo').status, 'skipped');
+  assert.equal(d.store.jobFor('sound', clip.id, 'demo').status, 'skipped');
+  assert.equal(d.store.getAsset(clip.id).media.sound_status, 'no decoder');
+
+  // 4. Existing audio-only asset with undecodable sound gets a plain status word and 422 on serveMedia (never 500 or failed).
+  const badAudioFile = await makeBad('bad-only.mov', { video: false });
+  const badAudioReal = fs.realpathSync(badAudioFile);
+  const badAudioId = (await contentId(badAudioReal)).id;
+  d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'undec', {
+    id: badAudioId, path: badAudioReal, type: 'audio',
+    probe: { type: 'audio', duration: 2, codec: 'none', audio: 'none', sound: { codec: 'none', stream: 0 }, proxy: true, reasons: ['none sound'] },
+  });
+  d.ingest.remake('proxy', 'undec', badAudioId);
+  await idle(d, 'undec');
+  assert.equal(d.store.jobFor('proxy', badAudioId, 'undec').status, 'skipped');
+  const badAudio = d.store.getAsset(badAudioId);
+  assert.equal(badAudio.media.status, 'no decoder');
+  assert.equal(badAudio.media.sound_status, 'no decoder');
+  assert.equal(badAudio.media.note, 'sound cannot be decoded');
+  const audioServe = await boardGet(d, `/media/asset/${badAudioId}/file`);
+  assert.equal(audioServe.status, 422);
+  assert.equal(audioServe.json.status, 'no decoder');
+});

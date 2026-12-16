@@ -23,9 +23,11 @@ Ingest runs as background jobs, in this order:
    was taken, and where. The place is class N: only the owner's own views show it. When a camera
    writes no make tag, DJI cameras are named from their encoder tag and stream handlers.
 
-Only decodable sound streams are mapped, and the largest decodable video stream is the picture.
-Folders of derived files (frames, thumbnails, proxies, render files) are skipped, and so is any
-folder an ingest names in `skip`.
+Only sound streams ffmpeg can decode are mapped, and the largest decodable video stream is the
+picture. A video whose sound cannot be decoded still gets a picture-only proxy and poster, with
+`sound_status` `"no decoder"`, while its sound and loudness jobs are skipped. File details jobs are
+queued only for local, unheld media files. Folders of derived files (frames, thumbnails, proxies,
+render files) are skipped, and so is any folder an ingest names in `skip`.
 
 ## Scheduling
 

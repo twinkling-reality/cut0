@@ -152,9 +152,16 @@ export function createOwnerViews({ store, card = (a) => a }) {
     const hits = rows.filter((row) => keep(row, null)).sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
     return {
       project, sources, total: rows.length, matching: hits.length, offset, limit, filters: Object.fromEntries(Object.entries(filters).map(([k, v]) => [k, [...v]])), facets,
-      assets: hits.slice(offset, offset + limit).map((row) => ({
-        ...card(row.asset, project), day: row.day, device: row.device, place: row.place, held: row.held, uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
-      })),
+      assets: hits.slice(offset, offset + limit).map((row) => {
+        const soundStatus = row.asset.media?.sound_status ?? row.asset.sound_status ?? null;
+        const note = row.asset.media?.note ?? null;
+        return {
+          ...card(row.asset, project),
+          ...(soundStatus ? { sound_status: soundStatus } : {}),
+          ...(note ? { note } : {}),
+          day: row.day, device: row.device, place: row.place, held: row.held, uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
+        };
+      }),
     };
   }
 
@@ -173,8 +180,10 @@ export function createOwnerViews({ store, card = (a) => a }) {
       AND run IN (${runs.map(() => '?').join(',')})`).all(project, id, ...runs).map((r) => r.asset) : [];
     const posts = db.prepare("SELECT DISTINCT post FROM media WHERE json_extract(data, '$.asset') = ?").all(id).map((r) => store.getPost(r.post)).filter((p) => p && p.project === project)
       .map((p) => ({ id: p.id, kind: p.kind, title: p.title, lane: p.lane, status: p.status, time: p.time }));
+    const soundStatus = asset.media?.sound_status ?? asset.sound_status ?? null;
+    const note = asset.media?.note ?? null;
     return {
-      project, asset: { ...card(asset, project), details: asset },
+      project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       paths, hold: store.holdOf(id, paths[0]?.path ?? null),
       camera: detail('camera'), taken: detail('taken'), place: detail('place'),
       observations,

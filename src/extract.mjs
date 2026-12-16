@@ -179,8 +179,13 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     // downmix after it is the one an unmuted decode gets: outside the ranges the two are the same.
     if (mute.length) args.push('-af', `aresample=${rate},asetpts=N/SR/TB,asetnsamples=n=${MUTE_FRAME}:p=0,volume=0:precision=fixed:enable='${whileIn(mute, { before: MUTE_FRAME / rate })}'`);
     args.push('-ac', '1', '-ar', String(rate), '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
-    await ffmpeg(args);
-    await fsp.rename(tmp, out);
+    try {
+      await ffmpeg(args);
+      await fsp.rename(tmp, out);
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
     return out;
   }
 
@@ -229,10 +234,15 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       const graph = `[0:a:${stream}]aresample=48000,asplit=2[k][e];[k]${K_WEIGHT},asetnsamples=n=2400:p=0,`
         + `astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=mode=print:file='${graphPath(blocksFile)}'[ko];`
         + '[e]ebur128=peak=true:framelog=quiet[eo]';
-      const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'info', ...inputOf(file), '-filter_complex', graph,
-        '-map', '[ko]', '-f', 'null', '-', '-map', '[eo]', '-f', 'null', '-'], { onProgress, duration });
-      const text = await fsp.readFile(blocksFile, 'utf8');
-      await fsp.rm(blocksFile, { force: true });
+      let stderr;
+      let text;
+      try {
+        ({ stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'info', ...inputOf(file), '-filter_complex', graph,
+          '-map', '[ko]', '-f', 'null', '-', '-map', '[eo]', '-f', 'null', '-'], { onProgress, duration }));
+        text = await fsp.readFile(blocksFile, 'utf8');
+      } finally {
+        await fsp.rm(blocksFile, { force: true }).catch(() => {});
+      }
       // One mean square per 50 ms block: the sum over channels of 10^(RMS_dB/10).
       const blocks = [];
       let cur = null;

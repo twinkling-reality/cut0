@@ -16,7 +16,7 @@ import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store
 import { MUSIC_RATE, MUSIC_MAX_S } from './extract.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { watchOf } from './fcp/watch.mjs';
-import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundStreamOf, withReadCheck } from './media.mjs';
+import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, soundInfoOf, decodableCodec, isNoDecoderError, NO_DECODER_RE, withReadCheck } from './media.mjs';
 import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
@@ -30,7 +30,7 @@ const SONG_GATE = 0.5;
 const MUSIC_GATE = 0.25;
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
 export const HANDLED = [
-  { re: /no decoder found for: none|Decoding requested, but no decoder found/, why: 'a sound stream with no codec is no longer mapped' },
+  { re: NO_DECODER_RE, why: 'a sound stream ffmpeg cannot decode is no longer mapped' },
   { re: /meta reads stills/, kinds: ['meta'], why: 'file details choose the reader by the file type' },
   { re: /not on whitelist/, kinds: ['meta'], why: 'file details skip assets with no file on this Mac' },
 ];
@@ -44,6 +44,7 @@ const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation o
 const META_READER = 2;
 // The stills cut0-extract meta reads with ImageIO (its stillTypes); other files go to ffprobe.
 const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp']);
+const META_TYPES = new Set(['video', 'image', 'audio']);
 
 export const mediaType = (file) => {
   const ext = path.extname(file).toLowerCase();
@@ -171,10 +172,10 @@ export function createIngest({
 
   function queueAsset(project, asset, after) {
     const ref = asset.id;
-    store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
+    if (canMeta(project, asset)) store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
     const proxy = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
     const ids = [proxy.id];
-    const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound);
+    const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound && asset.sound_status !== 'no decoder' && (!asset.sound.codec || decodableCodec(asset.sound.codec)));
     let sound = null;
     if (audio) {
       ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [after] }).id);
@@ -211,37 +212,79 @@ export function createIngest({
     if (!file) throw new Error('its file is gone, or is a link or inside a link now: it is not read');
     return file;
   };
-  const localFile = (project, id) => { const f = sourceOf(project, id); return f && f.startsWith('/') && fs.existsSync(f) ? f : null; };
-  // The sound stream the analysis reads (its index among the audio streams), or null when none decodes.
-  const streamFor = async (asset, file) => (Number.isInteger(asset.sound?.stream) ? asset.sound.stream : (await soundStreamOf(file)).index);
-  const NO_SOUND = { status: 'skipped', note: 'no sound stream ffmpeg can decode' };
+  const localFile = (project, id, seen) => { const f = sourceOf(project, id, seen); return f && f.startsWith('/') && fs.existsSync(f) ? f : null; };
+  const canMeta = (project, asset, seen) => {
+    if (!asset || !META_TYPES.has(asset.type)) return false;
+    const file = localFile(project, asset.id, seen);
+    return !!file && store.holdOf(asset.id, file) !== true;
+  };
+  const soundFor = async (asset, file) => soundInfoOf({ ...asset, path: file });
+  const NO_SOUND = { status: 'skipped', note: 'no sound stream' };
+  const NO_DECODER = { status: 'skipped', note: 'sound cannot be decoded' };
+  async function markNoDecoder(asset) {
+    if (asset && asset.media?.sound_status !== 'no decoder') {
+      const env = await actor('probe', 'ffprobe');
+      store.assetMedia(env, asset.id, { sound_status: 'no decoder', ...(asset.media?.note ? {} : { note: 'sound cannot be decoded' }) });
+    }
+    return NO_DECODER;
+  }
   const frames = createFrameLookup({ store, extractor, dataDir, sourceOf, log, check });
 
   async function proxy(job) {
     const asset = store.getAsset(job.ref);
     const file = sourceFile(job.project, asset.id);
     const hold = store.holdOf(asset.id, file);
-    const m = withHold({ ...asset, path: file, hash: asset.id, hold: hold ?? undefined, reasons: asset.reasons ?? [], proxy: !!asset.proxy, plan: asset.plan });
+    let m = withHold({ ...asset, path: file, hash: asset.id, hold: hold ?? undefined, reasons: asset.reasons ?? [], proxy: !!asset.proxy, plan: asset.plan });
     const env = await actor('proxy', 'ffmpeg');
     if (hold === true) {
       store.assetMedia(env, asset.id, { status: 'held', poster_status: 'held' });
       return { note: 'held: no proxy or poster is made' };
     }
+    let soundStatus = asset.sound_status ?? asset.media?.sound_status ?? null;
+    if (asset.type === 'video' || asset.type === 'audio') {
+      const probed = await soundInfoOf(m);
+      if (probed.undecodable) {
+        soundStatus = 'no decoder';
+        const reasons = m.reasons.includes('sound cannot be decoded') ? m.reasons : [...m.reasons, 'sound cannot be decoded'];
+        m = { ...m, soundStream: null, sound_status: 'no decoder', reasons, proxy: true };
+      } else if (m.soundStream === undefined) {
+        m = { ...m, soundStream: probed.index };
+      }
+    }
+    if (asset.type === 'audio' && soundStatus === 'no decoder') {
+      store.assetMedia(env, asset.id, { status: 'no decoder', sound_status: 'no decoder', proxy: false, remux: false, reasons: m.reasons, note: 'sound cannot be decoded', poster_status: 'none' });
+      return NO_DECODER;
+    }
     let serve = file;
     let note = null;
     let tag = null;
     const remux = m.proxy && remuxHevc && remuxable(m);
-    if (remux) {
-      const made = await makeRemux(m, { proxyDir: dirs.proxies, onProgress: progress(job) });
-      serve = made.out;
-      note = made.note;
-    } else if (m.proxy) {
-      const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
-      serve = made.out;
-      note = made.note;
-      tag = made.held_tag ?? null;
+    try {
+      if (remux) {
+        const made = await makeRemux(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        serve = made.out;
+        note = made.note;
+        if (made.sound_status) soundStatus = made.sound_status;
+      } else if (m.proxy) {
+        const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        serve = made.out;
+        note = made.note;
+        tag = made.held_tag ?? null;
+        if (made.sound_status) soundStatus = made.sound_status;
+      }
+    } catch (e) {
+      if (asset.type === 'audio' && (isNoDecoderError(e) || /no sound stream ffmpeg can decode/i.test(e.message))) {
+        const reasons = m.reasons.includes('sound cannot be decoded') ? m.reasons : [...m.reasons, 'sound cannot be decoded'];
+        store.assetMedia(env, asset.id, { status: 'no decoder', sound_status: 'no decoder', proxy: false, remux: false, reasons, note: 'sound cannot be decoded', poster_status: 'none' });
+        return NO_DECODER;
+      }
+      throw e;
     }
-    const update = { status: 'ready', serve, proxy: !!m.proxy, remux: !!remux, reasons: m.reasons, note, held_tag: tag, poster_status: 'none' };
+    const reasons = soundStatus === 'no decoder' && !m.reasons.includes('sound cannot be decoded') ? [...m.reasons, 'sound cannot be decoded'] : m.reasons;
+    const update = {
+      status: 'ready', serve, proxy: !!m.proxy, remux: !!remux, reasons, note, held_tag: tag, poster_status: 'none',
+      ...(soundStatus ? { sound_status: soundStatus } : {}),
+    };
     if (asset.type !== 'audio') {
       try {
         const p = await makePoster({ ...m, hold: hold ?? undefined }, serve, { posterDir: dirs.posters });
@@ -251,7 +294,7 @@ export function createIngest({
       }
     }
     store.assetMedia(env, asset.id, update);
-    return { note: remux ? `remuxed (${m.reasons.join(', ')})` : m.proxy ? `proxy made (${m.reasons.join(', ')})` : 'plays as it is' };
+    return { note: remux ? `remuxed (${reasons.join(', ')})` : m.proxy ? `proxy made (${reasons.join(', ')})` : 'plays as it is' };
   }
 
   // Analysis never runs on a file held whole; under held ranges, what was measured inside them is
@@ -264,9 +307,15 @@ export function createIngest({
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const file = sourceFile(job.project, asset.id);
-    const stream = await streamFor(asset, file);
-    if (stream === null) return NO_SOUND;
-    const out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job), stream });
+    const { index: stream, undecodable } = await soundFor(asset, file);
+    if (stream === null) return undecodable ? markNoDecoder(asset) : NO_SOUND;
+    let out;
+    try {
+      out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job), stream });
+    } catch (e) {
+      if (isNoDecoderError(e)) return markNoDecoder(asset);
+      throw e;
+    }
     const env = await actor('loudness', 'ffmpeg ebur128 and BS.1770 K-weighted 50 ms blocks');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { block_s: 0.05, window_s: 0.4, ebur128: 'peak=true' } });
     store.observe(run, [
@@ -301,9 +350,15 @@ export function createIngest({
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const file = sourceFile(job.project, asset.id);
-    const stream = await streamFor(asset, file);
-    if (stream === null) return NO_SOUND;
-    const wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
+    const { index: stream, undecodable } = await soundFor(asset, file);
+    if (stream === null) return undecodable ? markNoDecoder(asset) : NO_SOUND;
+    let wav;
+    try {
+      wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
+    } catch (e) {
+      if (isNoDecoderError(e)) return markNoDecoder(asset);
+      throw e;
+    }
     const out = await extractor.sound(wav);
     out.windows = clip('sound.windows', { windows: out.windows }, hold).windows;
     const env = await actor('sound', 'SoundAnalysis');
@@ -338,7 +393,15 @@ export function createIngest({
     const v = await extractor.info();
     if (!v.speech_available) return { status: 'skipped', note: 'SpeechTranscriber is not available on this Mac' };
     const file = sourceFile(job.project, asset.id);
-    const wav = await extractor.wav(file, `${asset.id}-16k`, { stream: (await streamFor(asset, file)) ?? 0 });
+    const { index: stream, undecodable } = await soundFor(asset, file);
+    if (stream === null) return undecodable ? markNoDecoder(asset) : NO_SOUND;
+    let wav;
+    try {
+      wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
+    } catch (e) {
+      if (isNoDecoderError(e)) return markNoDecoder(asset);
+      throw e;
+    }
     const pieces = [];
     // Padded spans with the held ranges cut out: held speech is never transcribed.
     const padded = spansOutside(spans.map(([s, e]) => [Math.max(0, s - SPEECH_PAD), Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD)]), hold);
@@ -417,11 +480,23 @@ export function createIngest({
       : heard.speech >= SONG_GATE && heard.music < SONG_GATE ? `SoundAnalysis heard speech in ${pct(heard.speech)} of the windows and music in ${pct(heard.music)}: not analysed as a song`
         : windows.length && heard.music < MUSIC_GATE ? `SoundAnalysis heard music in ${pct(heard.music)} of the windows: not analysed as a song` : null;
     const file = sourceOf(job.project, asset.id);
-    const stream = why ? null : await streamFor(asset, file);
-    if (!why && stream === null) return NO_SOUND;
+    let stream = null;
+    if (!why) {
+      const probed = await soundFor(asset, file);
+      if (probed.index === null) return probed.undecodable ? markNoDecoder(asset) : NO_SOUND;
+      stream = probed.index;
+    }
     const pad = padOf({ ...asset, path: file }, file);
-    const out = why ? { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null }
-      : await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: asset.sound?.rate, onProgress: progress(job) });
+    let out;
+    if (why) out = { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null };
+    else {
+      try {
+        out = await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: asset.sound?.rate, onProgress: progress(job) });
+      } catch (e) {
+        if (isNoDecoderError(e)) return markNoDecoder(asset);
+        throw e;
+      }
+    }
     const held = Array.isArray(hold) ? hold : [];
     const silent = Array.isArray(hold) ? out.muted ?? hold : null;
     const env = await actor('music', 'cut0 music (Accelerate): spectral flux, Ellis 2007 beats, Foote 2000 novelty');
@@ -507,7 +582,7 @@ export function createIngest({
       if (item.proxy) {
         const made = await makeProxy(item, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
         served = made.out;
-        Object.assign(update, { serve: served, status: 'ready', note: made.note, held_tag: made.held_tag ?? null });
+        Object.assign(update, { serve: served, status: 'ready', note: made.note, ...(made.sound_status ? { sound_status: made.sound_status } : {}), held_tag: made.held_tag ?? null });
       } else Object.assign(update, { serve: m.path, status: 'ready', held_tag: null });
     } catch (e) {
       store.postMediaUpdate(post.id, m.n, { status: 'failed', error: String(e.stderr || e.message).split('\n')[0], poster_status: 'none' });
@@ -570,13 +645,19 @@ export function createIngest({
   const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
-  // read what they say about themselves (again).
   function backfillMeta() {
-    const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p WHERE p.path LIKE '/%'
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type IN ('video', 'image', 'audio')
       AND NOT EXISTS (SELECT 1 FROM observations o JOIN runs r ON r.id = o.run WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera'
         AND (json_extract(o.value, '$.make') IS NOT NULL OR json_extract(o.value, '$.model') IS NOT NULL OR coalesce(json_extract(r.params, '$.reader'), 1) >= ?))`).all(META_READER);
-    for (const r of rows) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
-    return rows.length;
+    const seen = new Map();
+    let n = 0;
+    for (const r of rows) {
+      if (!canMeta(r.project, { id: r.asset, type: r.type }, seen)) continue;
+      store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
+      n++;
+    }
+    return n;
   }
   // Videos and stills ingested before frame prints existed: print them too, once.
   function backfillPrints() {
@@ -725,10 +806,12 @@ export function createIngest({
       const failed = store.listJobs({ project, status: 'failed', limit: 1e6 });
       const out = { project, all, requeued: 0, by_kind: {}, then: 0, left: {}, causes: {} };
       const picked = [];
+      const metaSeen = new Map();
       for (const j of failed) {
         const h = all ? null : handledBy(j);
         const newest = store.jobFor(j.kind, j.ref, j.project);
         if ((!all && !h) || newest?.id !== j.id) { out.left[j.kind] = (out.left[j.kind] ?? 0) + 1; continue; }
+        if (j.kind === 'meta' && !canMeta(j.project, store.getAsset(j.ref), metaSeen)) { out.left[j.kind] = (out.left[j.kind] ?? 0) + 1; continue; }
         picked.push({ job: j, why: h?.why ?? 'retried with every failed job' });
       }
       store.atomic(() => {
@@ -762,6 +845,7 @@ export function createIngest({
       return out;
     },
     remake(kind, project, ref, data = {}) {
+      if (kind === 'meta' && !canMeta(project, store.getAsset(ref))) return;
       const job = store.enqueueJob({ project, ref, kind, data });
       if (kind === 'music' && job.status === 'running') changedWhileMeasured.add(`${project}\u0000${ref}`);
       wakeAll();
@@ -780,7 +864,7 @@ export function createIngest({
 
 // What of a probe is kept on the asset (class D): no path, no file name.
 export function probeOf(info) {
-  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'transfer', 'color',
+  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'sound_status', 'transfer', 'color',
     'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
   return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
 }

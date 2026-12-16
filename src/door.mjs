@@ -493,9 +493,15 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (!a) return null;
     const hold = store.holdOf(a.id, store.assetPaths(a.id, project)[0]?.path);
     const { media, plan, reasons, proxy, full_hash: fh, ...probe } = a;
+    const soundStatus = media?.sound_status ?? a.sound_status ?? null;
     return {
       ...probe, uri: `cut0://asset/${a.id}`, hashed: !!fh,
-      media: { status: hold === true ? 'held' : media?.status ?? 'pending', proxy: !!media?.proxy, poster: media?.poster_status ?? 'pending', ...(Array.isArray(hold) ? { held_ranges: hold } : {}) },
+      media: {
+        status: hold === true ? 'held' : media?.status ?? 'pending', proxy: !!media?.proxy, poster: media?.poster_status ?? 'pending',
+        ...(soundStatus ? { sound_status: soundStatus } : {}),
+        ...(media?.note ? { note: media.note } : {}),
+        ...(Array.isArray(hold) ? { held_ranges: hold } : {}),
+      },
       interlaced: !!plan?.interlaced,
     };
   }

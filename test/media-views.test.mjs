@@ -203,3 +203,82 @@ test('a camera that names itself only in its encoder tag or stream handlers, as 
   const devices = (await media('&sources=files')).json.facets.device.map((x) => x.value);
   assert.ok(devices.includes('DJI Osmo Pocket 3'), devices.join(', '));
 });
+
+test('meta jobs are never queued for non-local, gone, symlinked, sequence, or held-whole assets', async () => {
+  await d.ingest.stop();
+  d.store.createProject(DAEMON, { id: 'no-skip-meta' });
+  const env = extractorActor('probe', 'ffprobe', 'test');
+  const board = extractorActor('board-import', 'cut0', 'test');
+  const fcp = extractorActor('fcp', 'cut0', 'test');
+  const sub = path.join(dir, 'NoSkip');
+  fs.mkdirSync(sub, { recursive: true });
+  d.store.addFolder(DAEMON, 'no-skip-meta', { path: fs.realpathSync(sub) });
+
+  // Board-reference movie and sound, library-only movie, sequence, gone local movie, symlinked local sound, held-whole local movie.
+  const boardMov = 'a1000000000000001';
+  const boardSnd = 'a1000000000000002';
+  const libMov = 'a1000000000000003';
+  const seqId = 'a1000000000000004';
+  const goneMov = 'a1000000000000005';
+  const linkSnd = 'a1000000000000006';
+  const heldMov = 'a1000000000000007';
+
+  d.store.recordAsset(board, 'no-skip-meta', { id: boardMov, path: 'http://127.0.0.1:9/media/p9/0', reference: true, type: 'video', probe: { type: 'video', source: 'board' } });
+  d.store.recordAsset(board, 'no-skip-meta', { id: boardSnd, path: 'http://127.0.0.1:9/media/p9/1', reference: true, type: 'audio', probe: { type: 'audio', source: 'board' } });
+  d.store.recordAsset(fcp, 'no-skip-meta', { id: libMov, path: 'fcp://library/x/media/m1', reference: true, type: 'video', probe: { type: 'video' } });
+  d.store.recordAsset(fcp, 'no-skip-meta', { id: seqId, path: path.join(sub, 'fake-sequence'), reference: true, type: 'sequence', probe: { type: 'sequence' } });
+  d.store.recordAsset(env, 'no-skip-meta', { id: goneMov, path: path.join(sub, 'gone.mov'), type: 'video', probe: { type: 'video' } });
+  const linkPath = path.join(sub, 'link.wav');
+  fs.symlinkSync(files.wav, linkPath);
+  d.store.recordAsset(env, 'no-skip-meta', { id: linkSnd, path: linkPath, type: 'audio', probe: { type: 'audio' } });
+  const heldFile = path.join(sub, 'held.mp4');
+  fs.copyFileSync(files.mp4, heldFile);
+  d.store.recordAsset(env, 'no-skip-meta', { id: heldMov, path: fs.realpathSync(heldFile), type: 'video', probe: { type: 'video' } });
+  d.store.hold(DAEMON, { asset: heldMov, hold: true });
+
+  // 1. backfillMeta at start queues zero meta jobs for any of these assets.
+  d.ingest.start();
+  await d.ingest.idle();
+  assert.deepEqual(d.store.listJobs({ project: 'no-skip-meta' }).filter((j) => j.kind === 'meta'), []);
+
+  // 2. retryFailed does not requeue failed meta jobs for assets that cannot run meta.
+  for (const ref of [boardMov, goneMov, heldMov]) {
+    const j = d.store.enqueueJob({ project: 'no-skip-meta', ref, kind: 'meta' });
+    d.store.startJob(j.id);
+    d.store.finishJob(j.id, 'failed', { error: "Protocol 'http' not on whitelist 'file'!" });
+  }
+  const r1 = d.ingest.retryFailed('no-skip-meta');
+  assert.equal(r1.by_kind.meta ?? 0, 0);
+  assert.equal(r1.left.meta, 3);
+  const r2 = d.ingest.retryFailed('no-skip-meta', { all: true });
+  assert.equal(r2.by_kind.meta ?? 0, 0);
+  assert.equal(r2.left.meta, 3);
+  assert.equal(d.store.listJobs({ project: 'no-skip-meta' }).filter((j) => j.kind === 'meta' && j.status === 'skipped').length, 0);
+
+  // 3. Scanning a folder with a file held whole by path queues zero meta jobs for it.
+  const scanDir = path.join(dir, 'HeldScan');
+  fs.mkdirSync(scanDir, { recursive: true });
+  const preHeld = path.join(scanDir, 'preheld.mp4');
+  fs.copyFileSync(files.mp4, preHeld);
+  fs.appendFileSync(preHeld, Buffer.from('0'));
+  const preHeldReal = fs.realpathSync(preHeld);
+  const preHeldId = (await contentId(preHeldReal)).id;
+  d.store.hold(DAEMON, { path: preHeldReal, hold: true });
+  const scanRes = await tool(d, d.leadToken, 'ingest', { project: 'no-skip-meta', folder: scanDir });
+  assert.equal(scanRes.status, 200, scanRes.text);
+  await d.ingest.idle();
+  assert.equal(d.store.listJobs({ project: 'no-skip-meta', ref: preHeldId }).filter((j) => j.kind === 'meta').length, 0);
+
+  // 4. Releasing the hold on heldMov allows reanalyse to queue meta and finish done.
+  assert.equal((await ownerPost(d, 'release', { asset: heldMov })).status, 201);
+  await d.ingest.idle();
+  const heldMeta = d.store.listJobs({ project: 'no-skip-meta', ref: heldMov }).filter((j) => j.kind === 'meta');
+  assert.equal(heldMeta.length, 2, 'one newly queued meta job after the earlier failed one');
+  assert.equal(heldMeta[0].status, 'done');
+
+  // 5. reanalyse queues zero meta jobs for non-local, sequence, gone, symlinked, or held-whole assets.
+  const metaBefore = d.store.listJobs({ project: 'no-skip-meta' }).filter((j) => j.kind === 'meta').length;
+  await d.ingest.stop();
+  for (const ref of [boardMov, boardSnd, libMov, seqId, goneMov, linkSnd, preHeldId]) d.ingest.reanalyse('no-skip-meta', ref);
+  assert.equal(d.store.listJobs({ project: 'no-skip-meta' }).filter((j) => j.kind === 'meta').length, metaBefore);
+});

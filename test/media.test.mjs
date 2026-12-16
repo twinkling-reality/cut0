@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, probe } from './helpers.mjs';
-import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia, serveFile } from '../src/media.mjs';
+import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia, serveFile, decodableSound } from '../src/media.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createExtractor } from '../src/extract.mjs';
@@ -293,4 +293,75 @@ test('a small preview track before the picture is not taken for it', async () =>
   const made = await makeProxy({ ...m, proxy: true, path: file, hash: 'preview-first' }, { proxyDir: path.join(dir, 'proxies') });
   const v = (await probe(made.out)).streams.filter((s) => s.codec_type === 'video');
   assert.deepEqual([v.length, v[0].width, v[0].height], [1, 640, 360]);
+});
+
+test('undecodable sound: codecs without an ffmpeg decoder, stale probes, runtime fallback to picture-only proxy, and serveMedia status', async (t) => {
+  // Faststart H.264 MP4 with only an undecodable audio stream still gets proxied to a clean picture-only MP4.
+  const oneMp4 = path.join(dir, 'codecless-fast.mp4');
+  await promisify(execFile)('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=30:duration=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+    '-map', '0:v', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-map', '1:a', '-c:a', 'pcm_s16le', '-tag:a', 'zzzz', '-strict', 'experimental',
+    '-movflags', '+faststart', '-f', 'mov', oneMp4]);
+  const rawMp4 = fs.readFileSync(oneMp4);
+  rawMp4.write('isom', rawMp4.indexOf(Buffer.from('qt  ')));
+  fs.writeFileSync(oneMp4, rawMp4);
+  const m = await inspect(oneMp4);
+  assert.equal(m.audio, null);
+  assert.equal(m.sound, null);
+  assert.equal(m.sound_status, 'no decoder');
+  assert.equal(m.proxy, true);
+  assert.ok(m.reasons.includes('sound cannot be decoded'), m.reasons.join(', '));
+  // After inspect, ffmpeg's decoder list is loaded: known codecs decode, codecs ffmpeg lacks do not.
+  assert.equal(decodableSound({ codec_type: 'audio', codec_name: 'aac' }), true);
+  assert.equal(decodableSound({ codec_type: 'audio', codec_name: 'pcm_s16le' }), true);
+  assert.equal(decodableSound({ codec_type: 'audio', codec_name: 'none' }), false);
+  assert.equal(decodableSound({ codec_type: 'audio', codec_name: 'ac4' }), false);
+  assert.equal(decodableSound({ codec_type: 'audio', codec_name: 'lc3' }), false);
+
+  const made = await makeProxy({ ...m, path: oneMp4, hash: 'codecless-fast' }, { proxyDir: path.join(dir, 'proxies') });
+  assert.equal(made.sound_status, 'no decoder');
+  assert.equal(made.note, 'sound cannot be decoded');
+  assert.deepEqual((await probe(made.out)).streams.map((x) => x.codec_type), ['video']);
+
+  // Stale probe with sound: { codec: 'none', stream: 0 } is re-probed instead of blindly mapped.
+  const stale = { ...m, audio: 'none', sound: { codec: 'none', channels: 2, rate: 48000, stream: 0 }, sound_status: undefined, reasons: ['QuickTime container'] };
+  const fromStale = await makeProxy({ ...stale, path: oneMp4, hash: 'codecless-stale' }, { proxyDir: path.join(dir, 'proxies') });
+  assert.equal(fromStale.sound_status, 'no decoder');
+  assert.deepEqual((await probe(fromStale.out)).streams.map((x) => x.codec_type), ['video']);
+
+  // Stale probe in makeRemux and held makeProxy also produce picture-only outputs.
+  const hevcOne = await codecless(path.join(dir, 'codecless-hevc-one.mov'), { second: false, hevc: true });
+  const mh = await inspect(hevcOne);
+  const remux = await makeRemux({ ...mh, audio: 'none', sound: { codec: 'none', stream: 0 }, sound_status: undefined, path: hevcOne, hash: 'codecless-hevc-one' }, { proxyDir: path.join(dir, 'proxies') });
+  assert.equal(remux.sound_status, 'no decoder');
+  assert.deepEqual((await probe(remux.out)).streams.map((x) => x.codec_type), ['video']);
+  const held = await makeProxy(withHold({ ...stale, path: oneMp4, hash: 'codecless-stale-held', hold: [[0.5, 1]], reasons: [] }), { proxyDir: path.join(dir, 'proxies') });
+  assert.equal(held.sound_status, 'no decoder');
+  assert.deepEqual((await probe(held.out)).streams.map((x) => x.codec_type), ['video']);
+
+  // Runtime fallback: if ffmpeg still fails with "Decoding requested, but no decoder found" when mapping audio,
+  // makeProxy drops audio (-an) and makes a playable picture-only proxy with sound_status: 'no decoder'.
+  const realFfmpeg = (await promisify(execFile)('which', ['ffmpeg'])).stdout.trim();
+  const fakeBin = path.join(dir, 'fake-ffmpeg-bin');
+  fs.mkdirSync(fakeBin, { recursive: true });
+  const wrapper = path.join(fakeBin, 'ffmpeg');
+  fs.writeFileSync(wrapper, `#!/bin/zsh\nfor a in "$@"; do\n  if [[ "$a" == 0:a:* ]]; then\n    print -u2 -- "[aist#0:1/none] Decoding requested, but no decoder found for: none"\n    exit 234\n  fi\ndone\nexec ${JSON.stringify(realFfmpeg)} "$@"\n`, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${fakeBin}:${oldPath}`;
+  t.after(() => { process.env.PATH = oldPath; });
+  const clip = await inspect(media['clip30.mp4']);
+  const fallback = await makeProxy({ ...clip, proxy: true, path: media['clip30.mp4'], hash: 'runtime-fallback' }, { proxyDir: path.join(dir, 'proxies') });
+  assert.equal(fallback.sound_status, 'no decoder');
+  assert.equal(fallback.note, 'sound cannot be decoded');
+  assert.deepEqual((await probe(fallback.out)).streams.map((x) => x.codec_type), ['video']);
+
+  // serveMedia answers a 'no decoder' status with 422 JSON, never 500.
+  let outBody = '';
+  const res = { statusCode: 0, writeHead(code) { this.statusCode = code; return this; }, end(buf) { outBody = String(buf || ''); } };
+  serveMedia({ method: 'GET', headers: {} }, res, { status: 'no decoder', sound_status: 'no decoder', note: 'sound cannot be decoded' }, 'file', { roots: [dir] });
+  assert.equal(res.statusCode, 422);
+  assert.equal(JSON.parse(outBody).status, 'no decoder');
+  assert.equal(JSON.parse(outBody).sound_status, 'no decoder');
 });
