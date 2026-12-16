@@ -24,7 +24,12 @@ const USAGE = `usage: cut0 <command> [options]
   passkeys   verify [--data <dir>] [--pin "<fingerprint>"]...
                                             (checks every owner event against the passkeys in the log, and
                                              with pins, each passkey against the fingerprint kept at enrolment)
-  token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>] | revoke --lane <name>
+  token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
+             [--project <id> [--scene <scene> | --thread <thread>]] | revoke --lane <name>
+  connect    --lane <name> [the options of token mint] [--json]
+                                            (mints the lane's token and prints the one claude mcp add line that
+                                             connects an agent chat; --json prints the .mcp.json entry instead)
+  disconnect --lane <name>                  (revokes the lane's token and prints the claude mcp remove line)
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
              --project <id> --retry-failed [all]   (queue failed jobs again: those whose cause is now handled, or all)
   status     [--project <id>]
@@ -64,8 +69,11 @@ function parse(argv) {
 
 const defaultData = () => path.resolve(HERE, '..', '..', 'cut0-data');
 
-async function call(a, method, route, body) {
-  const api = a.api ?? process.env.CUT0_API ?? 'http://127.0.0.1:4756';
+const apiOf = (a) => a.api ?? process.env.CUT0_API ?? 'http://127.0.0.1:4756';
+
+// One request to the daemon. Returns { code } on failure (said on stderr), or { code: 0, out }.
+async function send(a, method, route, body) {
+  const api = apiOf(a);
   let token = a.token ?? process.env.CUT0_LANE_TOKEN;
   if (!token && a.lead) {
     const f = path.join(path.resolve(a.data ?? defaultData()), 'lead.token');
@@ -79,15 +87,54 @@ async function call(a, method, route, body) {
     });
   } catch (e) {
     console.error(`cannot reach the cut0 daemon at ${api}: ${e.cause?.code ?? e.message}. Start it with: cut0 serve`);
-    return 1;
+    return { code: 1 };
   }
   const out = await res.json().catch(() => ({}));
   if (!res.ok) {
     console.error(out.line ?? JSON.stringify(out));
-    return res.status >= 500 ? 1 : 2;
+    return { code: res.status >= 500 ? 1 : 2 };
   }
+  return { code: 0, out };
+}
+
+async function call(a, method, route, body) {
+  const { code, out } = await send(a, method, route, body);
+  if (code) return code;
   console.log(a.json ? JSON.stringify(out) : out.line ?? JSON.stringify(out, null, 2));
   if (a.json === undefined && out.token) console.log(out.token);
+  return 0;
+}
+
+// The body of a mint: the lane, and the options token mint and connect share.
+const mintBody = (a) => ({
+  lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}),
+  ...Object.fromEntries(['role', 'title', 'goal', 'project', 'scene', 'thread'].filter((k) => typeof a[k] === 'string').map((k) => [k, a[k]])),
+});
+
+// Connect an agent chat in one step: mint the lane's token, then print the one line that adds cut0
+// to Claude Code's own settings for the folder the line is run in (local scope: nothing is written
+// into that folder). With --json, the .mcp.json entry for other MCP clients. The token goes to this
+async function connect(a) {
+  a.lead = true;
+  const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
+  if (code) return code;
+  const url = `${apiOf(a).replace(/\/+$/, '')}/mcp`;
+  if (a.json) {
+    console.log(JSON.stringify({ mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${out.token}` } } } }, null, 2));
+    return 0;
+  }
+  console.log(`claude mcp add --transport http --scope local cut0 ${url} --header "Authorization: Bearer ${out.token}"`);
+  console.log('Paste it into a terminal in the agent chat\'s folder: it adds cut0 to Claude Code\'s own settings for that folder and writes nothing into it.');
+  console.log('Then restart the chat, or open /mcp in it, to see cut0.');
+  return 0;
+}
+
+async function disconnect(a) {
+  a.lead = true;
+  const { code } = await send(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
+  if (code) return code;
+  console.log('claude mcp remove --scope local cut0');
+  console.log(`Revoked ${a.lane}'s token. Paste the line into a terminal in the agent chat's folder to take cut0 out of its settings.`);
   return 0;
 }
 
@@ -204,9 +251,11 @@ async function main(argv) {
     case 'passkeys': return passkeys(a, rest);
     case 'token':
       a.lead = true;
-      if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', { lane: a.lane, ...(a.scopes ? { scopes: String(a.scopes).split(',') } : {}), ...(typeof a.model === 'string' ? { model: a.model } : {}), ...Object.fromEntries(['role', 'title', 'goal'].filter((k) => typeof a[k] === 'string').map((k) => [k, a[k]])) });
+      if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', mintBody(a));
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       break;
+    case 'connect': return connect(a);
+    case 'disconnect': return disconnect(a);
     case 'ingest':
       if (a['retry-failed'] !== undefined) return tool('ingest', { project: a.project, retry_failed: a['retry-failed'] === 'all' ? 'all' : true });
       return tool('ingest', {

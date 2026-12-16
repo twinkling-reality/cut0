@@ -227,7 +227,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
         row = roleRow(key);
       }
       const last = get('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', lane);
-      const same = last && last.role === key && (last.title ?? null) === work && (last.team ?? null) === (teamOut?.id ?? null);
+      const same = last && last.role === key && (last.title ?? null) === work && (last.team ?? null) === (teamOut?.id ?? null) && (last.project ?? null) === project;
       if (!same) {
         append({ ...daemon, project, ref: key, class: cls === 'P' ? 'P' : 'D' }, 'role_join', {
           role: key, name, lane, source, ...(by ? { by } : {}), ...(agent ? { agent: String(agent).slice(0, 128) } : {}), team: teamOut, title: work, at: when,
@@ -350,6 +350,11 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
       return { ...brief(canon), ...(canon.key !== k ? { as: brief(own) } : {}) };
     },
     getRole: (keyOrName) => brief(roleRow(roleKey(keyOrName))),
+    // The lane's newest work: its role, title, team and project, or null before it joined one.
+    workOfLane(lane) {
+      const j = typeof lane === 'string' ? get('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', lane) : null;
+      return j ? workOut(j) : null;
+    },
   };
 }
 

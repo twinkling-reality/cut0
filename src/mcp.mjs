@@ -17,6 +17,9 @@ const SERVER_INFO = { name: 'cut0', version: VERSION };
 const P = 'io.modelcontextprotocol/';
 
 export const INSTRUCTIONS = [
+  'First call lane_resume: it says who you are here, the work and project your token is for, and what the owner answered since your last session; then brief for that project (and the scene you work on) before you change anything.',
+  'You propose and the owner decides: add versions, claims and questions with propose and board_post, and never edit the owner\'s files, Final Cut library or footage yourself.',
+  'A tool answer that starts with Refused lists each field to fix: fix those and call again. A refusal about scope, a held file or a budget is the owner\'s or the lead\'s limit: do not work around it; say so to the owner.',
   'cut0 holds what is known about a video project: assets (footage, stills, sound) with content ids, what local tools measured about them (observations: loudness, motion, held frames, sound events, speech, Vision labels, moments), what agents propose (claims), and the owner\'s verdicts and words.',
   'It also holds the story records: decisions put to the owner, the owner\'s precedents (picks, noes, rules, each with its own scope), versions of each scene of the film, editing concepts and the links to them, and the build log (steps with why and check, actions, guides).',
   'Before you work on a scene of the film, call brief with the scene and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',

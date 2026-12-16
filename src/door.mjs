@@ -699,12 +699,20 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const inbox = { ...box, items: box.items.map(graph.inboxItem) };
       const open = posts.filter((p) => p.kind === 'decision' && p.status === 'open').length;
       const claims = store.listClaims({ author: lane });
+      const w = store.workOfLane(lane);
+      const on = scopeOf(store, lane);
+      const project = on?.project ?? w?.project ?? null;
+      const work = { role: w?.name ?? null, title: w?.title ?? null, team_goal: w?.team?.title ?? null, project, scene: on?.scene ?? null, thread: on?.thread ?? null };
+      const where = work.scene ? ` You write on scene ${work.scene} and the scenes inside it: call brief with project ${project} and scene ${work.scene} next.`
+        : work.thread ? ` You write on the scenes thread ${work.thread} spans: read cut0://story/${project}, then call brief with project ${project} next.`
+          : project ? ` It is on project ${project}: call brief with project ${project} next.` : ' Read cut0://projects for the project ids, then call brief with yours.';
+      const bound = `${work.title ? ` Your work: ${work.title}.` : ''}${where}`;
       return {
-        lane, checkpoint: store.lastCheckpoint(lane), cursor, posts, inbox,
+        lane, work, checkpoint: store.lastCheckpoint(lane), cursor, posts, inbox,
         claims: { total: claims.length, by_status: claims.reduce((m, c) => ({ ...m, [c.status]: (m[c.status] ?? 0) + 1 }), {}) },
-        line: row || claims.length
+        line: (row || claims.length
           ? `${lane}: ${posts.length} posts (${open} open decisions), ${claims.length} live claims, ${inbox.items.length} owner answers, comments or verdicts since cursor ${cursor}.`
-          : `${lane} has no posts, claims or checkpoints yet.`,
+          : `${lane} has no posts, claims or checkpoints yet.`) + bound,
       };
     },
 
@@ -1166,9 +1174,10 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     const joining = { role: checkRole(role ?? lane), title: checkTitle(title), goal: checkTitle(goal, 'goal') };
     for (const [k, v] of Object.entries(joining)) checkShape(v, k);
     const work = workFor(store, project, { scene, thread });
+    if (project !== undefined) store.needProject(project);
     return store.atomic(() => {
       const minted = store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: granted, note: note ?? `minted by ${ctx.lane}` });
-      const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: ctx.lane, team: { id: ctx.lane, title: joining.goal }, title: joining.title });
+      const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: ctx.lane, team: { id: ctx.lane, title: joining.goal }, title: joining.title, project: project ?? null });
       if (work) giveWork(store, lane, project, work, { by: ctx.lane });
       else if (store.workOf(lane)?.scene || store.workOf(lane)?.thread) giveWork(store, lane, store.workOf(lane).project, {}, { by: ctx.lane });
       return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}), ...(work ? { work: { project, ...work } } : {}) };
