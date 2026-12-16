@@ -746,7 +746,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       if (!row) throw new Refusal({ field: 'target', fix: `claim ${v.target} does not exist.` }, 404);
       if (v.verdict === 'edit' && row.predicate === 'scene.role') v.value = checkSceneRole(v.value, 'value');
       if (v.verdict === 'edit' && row.predicate === 'scene.line') v.value = checkSceneLine(v.value, 'value');
-      return { kind: 'verdict', project: row.project, ref: v.target, about: row.asset ? { asset: row.asset, in: row.t_in, out: row.t_out } : null, class: 'D', payload: { ...v, request: requestMeta(request) } };
+      return { kind: 'verdict', project: row.project, ref: v.target, about: row.asset ? { asset: row.asset, in: row.t_in, out: row.t_out } : null, class: row.class === 'D' ? 'D' : row.class, payload: { ...v, request: requestMeta(request) } };
     },
     words: (input, request) => wordsDraft(OWNER, input, request),
     setting(input, request) {

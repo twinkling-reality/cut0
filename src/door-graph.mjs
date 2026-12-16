@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr } from './refusal.mjs';
-import { readTime } from './records.mjs';
+import { readTime, isSceneClaim } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
@@ -90,11 +90,21 @@ const calling = new AsyncLocalStorage();
 const capping = new AsyncLocalStorage();
 const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.includes(cls); };
 
+const SPEECH_PRIVATE = Object.freeze({ withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' });
+const CLASS_N = Object.freeze({ withheld: 'class N' });
+
 export function createGraphDoor({ store, notes = [], guard = (x) => x, previews = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
   const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']));
+  const claimSeen = (c) => {
+    if (!c || c.class === 'N' || !allows(c.class)) return false;
+    if (c.class === 'D') return true;
+    if (!c.project) return false;
+    const set = store.settingsOf(c.project);
+    return isSceneClaim(c) ? !!set['share.private'] : !!set['share.speech'];
+  };
   const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
   const noteCache = new Map();
 
@@ -393,10 +403,23 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     return out;
   }
 
+  // An inbox item as this reader may see it: a precedent or verdict it may not see omits the
+  // owner's words, value and note; a precedent it may see names no ruling it may not see.
   function inboxItem(item) {
-    if (item.type !== 'precedent') return item;
-    if (seen(item.project, item.class)) return item.supersedes ? { ...item, supersedes: item.supersedes.filter(seenRuling) } : item;
-    return { type: item.type, project: item.project, time: item.time, author: item.author, ...PRIVATE };
+    if (item.type === 'precedent') {
+      if (seen(item.project, item.class)) return item.supersedes ? { ...item, supersedes: item.supersedes.filter(seenRuling) } : item;
+      return { type: item.type, project: item.project, time: item.time, author: item.author, ...PRIVATE };
+    }
+    if (item.type === 'verdict') {
+      const c = store.getClaim(item.claim);
+      if (c && claimSeen(c) && shown(c.about)) return item;
+      const reason = !c || c.class === 'N' ? CLASS_N : !claimSeen(c) ? (isSceneClaim(c) ? PRIVATE : SPEECH_PRIVATE) : HELD;
+      return {
+        event: item.event, type: 'verdict', project: item.project, claim: item.claim, predicate: item.predicate,
+        subject: item.subject, time: item.time, author: item.author, target: item.target, verdict: item.verdict, ...reason,
+      };
+    }
+    return item;
   }
 
   // ---------- sources ----------

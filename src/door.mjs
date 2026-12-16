@@ -16,7 +16,8 @@ import { contentId, inspect, withHold, inside, VIDEO_EXT, STILL_EXT, AUDIO_EXT }
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld } from './holds.mjs';
-import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID } from './records.mjs';
+import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, ASSET_ID, isSceneClaim } from './records.mjs';
+import { PRIVATE } from './graph.mjs';
 import { buildFcpxml } from './fcpxml.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { onThread } from './fcp/export-job.mjs';
@@ -477,7 +478,10 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
   }
   const classes = (project) => (store.settingsOf(project)['share.speech'] ? ['D', 'P'] : ['D']);
   const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && classes(project).includes('P')));
+  const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']));
+  const claimAllowed = (c) => (isSceneClaim(c) ? privateAllowed(c.class, c.project) : allowed(c.class, c.project));
   const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
+  const claimWithheld = (c) => (c.class === 'N' ? withheld('N') : c.class === 'P' && !claimAllowed(c) ? (isSceneClaim(c) ? PRIVATE : withheld('P')) : withheld('held'));
   // The owner's hold on an asset now, from the log.
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const muted = mutedBy(store);
@@ -518,7 +522,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (o.name === 'listen.loudness') return { label: v.label, points: v.mix.length, step: v.step, max: Math.max(...v.mix), unit: v.unit };
     return v;
   }
-  const claimView = (c) => (c && c.class !== 'N' && allowed(c.class, c.project) && visible(c.about) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
+  const claimView = (c) => (c && c.class !== 'N' && claimAllowed(c) && visible(c.about) ? { ...c, uri: `cut0://claim/${c.id}` } : null);
   const refusedRecord = (rec) => {
     if (!rec) return 404;
     if (rec.id.startsWith('r')) {
@@ -529,7 +533,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       return ('heard_music' in p || 'pieces' in p) && heardHeld(hold, p.muted) ? 403 : null;
     }
     if (rec.class === 'N') return 404;
-    if (rec.id.startsWith('c')) return !allowed(rec.class, rec.project) ? 404 : visible(rec.about) ? null : 403;
+    if (rec.id.startsWith('c')) return !claimAllowed(rec) ? 404 : visible(rec.about) ? null : 403;
     return observationView(rec) ? null : 403;
   };
   const postView = (p) => p && {
@@ -1150,7 +1154,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       const current = {};
       for (const [pred, v] of Object.entries(store.currentValues(c.project, c.subject, { classes: ['D', 'P'] }))) {
         const other = store.getClaim(v.claim);
-        current[pred] = claimView(other) ? v : { claim: v.claim, ...withheld(other.class === 'P' && !allowed('P', other.project) ? 'P' : 'held') };
+        current[pred] = claimView(other) ? v : { claim: v.claim, ...claimWithheld(other) };
       }
       return { uri, claim: c, verdicts: store.verdictsOn(c.id), current };
     }

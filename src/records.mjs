@@ -37,6 +37,8 @@ const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
 
 export const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
+export const isSceneClaim = (c) => !!c && (c.predicate === 'scene.role' || c.predicate === 'scene.line' || (typeof c.subject === 'string' && c.subject.startsWith('cut0://scene/')));
+
 // A short one-line direction on a version (1 to 8 words, at most 120 characters).
 export function checkDirection(text, field = 'direction') {
   const fix = `${field} is one short line of 1 to 8 words (at most 120 characters) on what this version does differently.`;
