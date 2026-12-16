@@ -110,7 +110,7 @@ ${GRAPH_TRIGGERS}
 ${LEVEL_TRIGGERS}`;
 
 const VIEWS = `
-CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, title TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, title TEXT NOT NULL, last_worked TEXT);
 CREATE TABLE IF NOT EXISTS settings (project TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, event INTEGER NOT NULL, PRIMARY KEY (project, name));
 CREATE TABLE IF NOT EXISTS folders (project TEXT NOT NULL, path TEXT NOT NULL, event INTEGER NOT NULL, actor TEXT NOT NULL, reference INTEGER NOT NULL, PRIMARY KEY (project, path));
 CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL,
@@ -172,6 +172,7 @@ CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
 CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, resource, waiting, tier, id);
 CREATE INDEX IF NOT EXISTS jobs_tier ON jobs (status, tier);
 CREATE INDEX IF NOT EXISTS jobs_key ON jobs (kind, ref, project, status);
+CREATE INDEX IF NOT EXISTS jobs_project_time ON jobs (project, coalesce(ended, started, created));
 CREATE INDEX IF NOT EXISTS job_deps_dep ON job_deps (dep);
 `;
 export const JOB_PLAN = {
@@ -288,7 +289,15 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   syncTriggers(db);
   // Views an older cut0 made with other columns are made again, and filled from the log below.
   let stale = false;
-  try { db.exec(VIEWS); } catch {
+  const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  try {
+    db.exec(VIEWS);
+    if (!hasCol('projects', 'last_worked')) {
+      for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
+      db.exec(VIEWS);
+      stale = true;
+    }
+  } catch {
     for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
     db.exec(VIEWS);
     stale = true;
@@ -323,6 +332,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     hold: db.prepare('SELECT * FROM holds WHERE key = ?'),
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
     job: db.prepare('SELECT * FROM jobs WHERE id = ?'),
+    lastJob: db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs WHERE project = ?'),
     fts: db.prepare('INSERT INTO search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)'),
     moment: db.prepare('INSERT INTO moment_search (text, kind, ref, project, asset, in_s, out_s, post, n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   };
@@ -543,6 +553,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         applyRoles(db, ev, p);
         applyScenes(db, ev, p);
         break;
+    }
+    if (ev.project && ev.kind !== 'project') {
+      db.prepare('UPDATE projects SET last_worked = CASE WHEN last_worked IS NULL OR last_worked < ? THEN ? ELSE last_worked END WHERE id = ?')
+        .run(ev.time, ev.time, ev.project);
     }
   }
 
@@ -861,7 +875,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       if (!row) return null;
       const counts = Object.fromEntries(db.prepare(`SELECT a.type, count(DISTINCT a.id) AS n FROM asset_paths p JOIN assets a ON a.id = p.asset
         WHERE p.project = ? GROUP BY a.type`).all(id).map((r) => [r.type, r.n]));
-      return { id: row.id, title: row.title, actor: row.actor, time: row.time, assets: counts, settings: settingsOf(id) };
+      const times = [row.last_worked, store.activity?.lastProjectTime?.(id) ?? null, q.lastJob.get(id)?.time ?? null].filter(Boolean);
+      const last_worked = times.length ? times.reduce((a, b) => (a > b ? a : b)) : null;
+      return { id: row.id, title: row.title, actor: row.actor, time: row.time, last_worked, assets: counts, settings: settingsOf(id) };
     },
     listProjects() { return db.prepare('SELECT id FROM projects ORDER BY event').all().map((r) => store.getProject(r.id)); },
 

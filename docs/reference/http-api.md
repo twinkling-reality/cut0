@@ -97,7 +97,7 @@ is disconnected. Class N never goes out.
 
 | Route | What it holds |
 | --- | --- |
-| `/api/board/state?project=` | Projects, the queue of open decisions, posts, and for a project its assets, claims, jobs and exports. |
+| `/api/board/state?project=` | Projects (each with `last_worked`, the latest ISO timestamp across events, activity calls and jobs for that project, or null for an empty project), the queue of open decisions, posts, and for a project its assets, claims, jobs and exports. |
 | `/api/board/post/<id>`, `/api/board/asset/<id>` | One post; one asset with its observations and claims. |
 | `/api/board/export/<id>` | An export's FCPXML file, as a download. |
 | `/api/board/media?project=` | A project's media with facets by day, device, place, kind, held state, use in the film, sequence and observation type, each also a filter. |

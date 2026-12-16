@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, time TEXT NOT NULL, la
 CREATE INDEX IF NOT EXISTS calls_lane ON calls (lane, id);
 CREATE INDEX IF NOT EXISTS calls_time ON calls (time);
 CREATE INDEX IF NOT EXISTS calls_tool ON calls (tool, id);
+CREATE INDEX IF NOT EXISTS calls_project ON calls (project, id);
 CREATE TABLE IF NOT EXISTS call_records (call INTEGER NOT NULL, record TEXT NOT NULL, change TEXT NOT NULL, kind TEXT, PRIMARY KEY (record, call, change));
 CREATE INDEX IF NOT EXISTS call_records_call ON call_records (call);
 CREATE INDEX IF NOT EXISTS calls_refused ON calls (lane, id) WHERE status >= 400 AND records = 0;
@@ -313,6 +314,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const insertLink = db.prepare('INSERT INTO call_links (call, other, side) VALUES (?, ?, ?)');
   const exists = db.prepare('SELECT 1 FROM calls WHERE id = ?');
   const afterQ = db.prepare('SELECT * FROM calls WHERE id > ? ORDER BY id LIMIT ?');
+  const lastProjectQ = db.prepare('SELECT time FROM calls WHERE project = ? ORDER BY id DESC LIMIT 1');
   // A lane's oldest rows for each kind of prune; never the newest row of the log.
   const oldestRefused = db.prepare(`SELECT id, ${ROW_BYTES} AS bytes FROM calls INDEXED BY calls_refused WHERE lane IS ? AND status >= 400 AND records = 0
     AND ${PRUNABLE} AND id < (SELECT max(id) FROM calls) ORDER BY id LIMIT ?`);
@@ -796,6 +798,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     get(id) { return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
     // Calls after a call id, oldest first, as the calls list shows each one: where a reader of new rows goes on.
     after(id, limit = 100) { return afterQ.all(id, limit).map((r) => callOut(r)); },
+    lastProjectTime(project) { return lastProjectQ.get(project)?.time ?? null; },
 
     // Calls newest first: by lane, tool, project, time (since and until, ISO times), a record they
     // touched, and before a call id (to page back). A call seen from both sides shows once: as the
