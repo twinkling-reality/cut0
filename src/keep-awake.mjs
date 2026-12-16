@@ -43,6 +43,7 @@ export function createKeepAwake({
       finish();
       return done;
     }
+    target.ref?.();
     target.once?.('exit', finish);
     target.once?.('close', finish);
     target.once?.('error', finish);

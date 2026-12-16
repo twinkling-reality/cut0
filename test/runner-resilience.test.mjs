@@ -49,7 +49,21 @@ test('recover() re-arms unexpired unheld starts_at timers after daemon restart, 
     const setStart = (v) => ownerPost(d, 'setting', { project: 'demo', name: 'run.start_after_s', value: v });
     const owner = (what, body) => request(`http://127.0.0.1:${d.port}/api/owner/${what}`, { method: 'POST', body, headers: board(d) });
 
-    assert.equal((await setStart(2)).status, 201);
+    // Start heldRun first with start_after_s = 5 and hold it immediately, then start unheldRun
+    // right before stopping the daemon so unheldRun has nearly the full 5 s window across restart.
+    assert.equal((await setStart(5)).status, 201);
+    writeScript('stayheld.plan', [init, result('Trim clip 1 to 2 s.\nVersions: 1')]);
+    const heldMark = writeScript('stayheld', [
+      init,
+      say('Should never run.', [['e2', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'held-bad', ranges: [{ asset, in: 0, out: 2 }] }]]),
+      result('Should not run.'),
+    ]);
+    const r2 = await owner('run', { mode: 'agent', project: 'demo', text: `Stay held ${heldMark}` });
+    assert.equal(r2.status, 202, r2.text);
+    heldRun = r2.json.run;
+    await d.runner.live.get(heldRun)?.done;
+    assert.equal((await owner('run/hold', { run: heldRun })).status, 200);
+
     writeScript('rearm.plan', [init, result('Trim clip 1 to 1 s.\nVersions: 1')]);
     const rearmMark = writeScript('rearm', [
       init,
@@ -64,18 +78,7 @@ test('recover() re-arms unexpired unheld starts_at timers after daemon restart, 
     assert.equal(v1.status, 'planned');
     assert.ok(typeof v1.starts_at === 'string' && Date.parse(v1.starts_at) > Date.now());
 
-    writeScript('stayheld.plan', [init, result('Trim clip 1 to 2 s.\nVersions: 1')]);
-    const heldMark = writeScript('stayheld', [
-      init,
-      say('Should never run.', [['e2', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'held-bad', ranges: [{ asset, in: 0, out: 2 }] }]]),
-      result('Should not run.'),
-    ]);
-    const r2 = await owner('run', { mode: 'agent', project: 'demo', text: `Stay held ${heldMark}` });
-    assert.equal(r2.status, 202, r2.text);
-    heldRun = r2.json.run;
-    await d.runner.live.get(heldRun)?.done;
-    assert.equal((await owner('run/hold', { run: heldRun })).status, 200);
-
+    // Stop daemon while unheldRun's 5 s starts_at timer has not expired yet.
     await d.stop();
     d = null;
 
@@ -85,7 +88,7 @@ test('recover() re-arms unexpired unheld starts_at timers after daemon restart, 
     assert.deepEqual([afterRestartHeld.status, afterRestartHeld.held, afterRestartHeld.starts_at], ['planned', true, null]);
 
     // unheldRun should auto-start and finish as done without any owner click!
-    await waitFor(async () => (await boardGet(d, `/api/board/runs/${unheldRun}`)).json.status === 'done', { timeoutMs: 10000, everyMs: 50 });
+    await waitFor(async () => (await boardGet(d, `/api/board/runs/${unheldRun}`)).json.status === 'done', { timeoutMs: 15000, everyMs: 50 });
     const doneUnheld = (await boardGet(d, `/api/board/runs/${unheldRun}`)).json;
     assert.equal(doneUnheld.status, 'done');
     assert.ok(doneUnheld.version);

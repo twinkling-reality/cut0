@@ -21,7 +21,9 @@ function fakeSpawner() {
     child.killed = false;
     child.signals = [];
     child.unrefCalled = false;
+    child.refCalled = false;
     child.unref = () => { child.unrefCalled = true; };
+    child.ref = () => { child.refCalled = true; };
     child.kill = (sig = 'SIGTERM') => {
       child.signals.push(sig);
       if (!child.killed) {
@@ -103,6 +105,7 @@ test('createKeepAwake spawns caffeinate -i -s -w <pid> only while active and rel
   assert.equal(calls.length, 3);
   await ka.stop();
   assert.equal(ka.active, false);
+  assert.equal(children[2].refCalled, true, 'killChild refs unrefd child while awaiting exit');
   assert.deepEqual(children[2].signals, ['SIGTERM']);
 
   ka.acquire();
