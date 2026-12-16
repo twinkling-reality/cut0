@@ -105,24 +105,25 @@ quarter of them, is not analysed as a song, and nor is a file over 30 minutes or
 a sound file, a run with no beats says why. A held file is not analysed. A held range is silent in
 what the analysis hears, with the sound a decode can carry out of it: 10 ms more on each side (20
 samples of the file, if that is longer, for a file under 2 kHz), and for a lossy file at least a
-quarter second, as the copy cut0 serves pads it. Outside that the decode is the one an unheld song
-gets, sample for sample. A run records what was silent, and nothing told from a silent second is
+quarter second, as the copy cut0 serves pads it. A file whose rate cannot be read is padded as if
+it were 1 kHz. Outside that the decode is the one an unheld song gets, sample for sample. A run records what was silent, and nothing told from a silent second is
 kept, its ends included.
 
 What a run reports never depends on what is inside a held range for a lossless file (PCM, FLAC,
 ALAC), and the same holds for a lossy one whose encoder coded each frame on its own. A lossy file
 was encoded with what is held in it, though, and an encoder with a bit reservoir or rate control
-across the file (AAC, Opus, MP3 with its reservoir) can let it shape the rest faintly: in tests,
-traces 36 to 63 dB under the song, up to the whole file away. That is in the file before cut0 reads
+across the file (AAC, Opus, MP3 with its reservoir) can let it shape the rest: in tests, traces 10
+to 63 dB under the sound around them (36 to 63 dB on a song), up to the whole file away. That is in the file before cut0 reads
 it, the copy cut0 serves carries it too, and no pad removes it. A run records the source's codec and
 whether it is lossy (`source_codec`, `source_lossy`); for a lossy file the only complete hold is the
 whole file.
 
-Where a hold sits can still change what is reported outside it, though not what is in it: a lift is
-weighed against rises in the 8 s around it, a drop against the bass earlier in the song, and
-sections and tempo against the whole song, all of which hear a held range as silence. In tests a
-50 ms hold moved a section boundary 20 s away by half a second, and a held verse turned the drop
-after it into a lift.
+Where a hold sits, though not what it holds, can still change what is reported outside it: a lift
+is weighed against rises in the 8 s around it, a drop against the bass earlier in the song, and
+tempo, beats, downbeats and sections against the whole song, all of which hear a held range as
+silence. In tests a 50 ms hold moved a section boundary 20 s away by half a second and moved 14 of
+23 downbeats one beat earlier, more than 6 s away; a 16 s hold moved the tempo from 97 to 97.2 BPM
+and one beat by 621 ms; and a held verse turned the drop after it into a lift.
 
 A hold added, changed or
 released after a song was measured, by the owner or by an agent's post, has it measured again with
