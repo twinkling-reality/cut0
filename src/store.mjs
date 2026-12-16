@@ -850,10 +850,13 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       }, d.kind, d.payload);
     }));
   }
-  const draftOf = (op, input, request) => {
+  const draftsOf = (op, input, request) => {
     if (!Object.hasOwn(own, op)) throw new Refusal({ field: 'op', fix: `op is one of ${Object.keys(own).join(', ')}.` });
-    return { ...own[op](input, request), time: new Date().toISOString() };
+    const built = own[op](input, request);
+    const time = new Date().toISOString();
+    return (Array.isArray(built) ? built : [built]).map((d) => ({ ...d, time }));
   };
+  const draftOf = (op, input, request) => draftsOf(op, input, request)[0];
 
   const store = {
     db,
@@ -977,11 +980,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const list = Array.isArray(ops) ? ops : [ops];
       if (list.length < 1 || list.length > 50) throw new Refusal({ field: 'ops', fix: 'send 1 to 50 owner actions in ops.' });
       const time = new Date().toISOString();
-      const drafts = list.map((o, i) => {
+      const drafts = list.flatMap((o, i) => {
         if (!o || typeof o !== 'object') throw new Refusal({ field: `ops[${i}]`, fix: 'each action is an object with op, e.g. {"op": "verdict", "target": "c12", "verdict": "accept"}.' });
         const { op, ...input } = o;
-        const d = draftOf(op, input, request);
-        return { ...d, time, about: d.about ? plain(d.about) : null, payload: plain(d.payload) };
+        return draftsOf(op, input, request).map((d) => ({ ...d, time, about: d.about ? plain(d.about) : null, payload: plain(d.payload) }));
       });
       const events = drafts.map(signedForm);
       const hashes = events.map(signedHash);

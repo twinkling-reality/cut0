@@ -121,7 +121,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   function sideOf(list, record, max) {
     const one = timeline(list);
     if (!one) return record;
-    const out = one.out.sub(one.in).cmp(max) > 0 ? one.in.add(max) : one.out;
+    const rate = film.fc.rateOf(one.asset);
+    const limit = rate ? onGrid(frameAtOrBefore(seconds(max), rate), rate) : seconds(max);
+    const out = one.out.sub(one.in).cmp(limit) > 0 ? one.in.add(limit) : one.out;
     return { asset: one.asset, in: one.in.toString(), out: out.toString() };
   }
   const heldIn = (list) => list.some((x) => {
@@ -148,11 +150,14 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const shownSide = o.list.length ? sideOf(o.list, o.record, MAX_RANGE_S) : null;
     const held = !reader.owner && shownSide && heldIn(o.list);
     const steps = o.branch ? (stepsOf.get(o.branch.id) ?? []).filter((s) => reader.seen(s.project, s.class)) : [];
-    const length = o.list.length ? rangesVersion(store, o.list).length.toNumber() : null;
+    const needsSeq = o.list.some((x) => { const r = rangeOf(x); return r && (r.in === null || r.out === null) && sequence(r.asset); });
+    const seqFor = needsSeq ? (id) => { const r = film.fc.read(id); return r ? { length: r.length, rate: film.fc.rateOf(id), size: null, items: [] } : null; } : undefined;
+    const length = o.list.length ? rangesVersion(store, o.list, seqFor ? { sequence: seqFor } : undefined).length.toNumber() : null;
     const why = o.branch && (told || mine(o.branch.author)) ? (o.branch.why ?? o.branch.rationale ?? null) : null;
     return {
       id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
       ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
+      ...(o.branch?.sequence ? { sequence: o.branch.sequence, current: o.branch.current === true } : {}),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
       steps: steps.map((s) => ({ id: s.id, do: s.do })),

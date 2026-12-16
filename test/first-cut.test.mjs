@@ -10,7 +10,7 @@ import { tmpDir } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { recordsOf, sequenceAssetId, mediaAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
 import { storyOf, createStory } from '../src/story.mjs';
-import { createScenePlans } from '../src/scene-plan.mjs';
+import { createScenePlans, planFilmParts } from '../src/scene-plan.mjs';
 import { filmChoices, sceneRanges } from '../src/first-cut.mjs';
 import { filmOf } from '../src/scene-tree.mjs';
 import { seconds } from '../src/time.mjs';
@@ -568,5 +568,135 @@ test('a scene of a minute or more has a preview of its first minute, to within a
   const v = previews.request(opt.preview.request, { owner: true, queue: false });
   assert.ok(v.duration_s <= 60 && v.duration_s > 60 - 1001 / 24000, `the option: ${v.duration_s} s`);
   await previews.stop();
+  s.close();
+});
+
+test('film op with parts groups Final Cut projects into ordered scenes, version branches, roles, previews and compare grids, stable across rebuild', async () => {
+  const s = fresh('first-cut-parts');
+  const previews = createPreviews({ store: s, dataDir: tmpDir('first-cut-parts-data'), secret: () => 'x', loadLimit: -1, pollMs: 5 });
+  const pre = s.addBranch(lane, 'demo', { scene: 'Extra note', label: 'note', rationale: 'kept after parts', ranges: [{ asset: INTRO, in: 0, out: 1 }] }).id;
+  assert.ok(pre);
+
+  // Validation refusals before any write.
+  for (const [bad, re, status] of [
+    [{ parts: [], }, /1 to 50/, 422],
+    [{ parts: [{ current: INTRO }], sequences: [INTRO] }, /not both/, 422],
+    [{ parts: [{ current: 'a0000000000000000' }] }, /not a project/, 404],
+    [{ parts: [{ current: INTRO }, { current: INTRO }] }, /two parts/, 422],
+    [{ parts: [{ current: INTRO, versions: [OLD, OLD] }] }, /twice/, 422],
+    [{ parts: [{ current: INTRO, versions: ['a0000000000000000'] }] }, /not a project/, 404],
+    [{ parts: [{ current: INTRO, role: 'way too many role words' }] }, /1 to 3 words/, 422],
+    [{ parts: [{ current: INTRO, versions: [{ sequence: OLD, direction: 'one two three four five six seven eight nine' }] }] }, /1 to 8 words/, 422],
+  ]) {
+    assert.throws(() => owner(s, { op: 'film', project: 'demo', ...bad }), refusal(re, status), JSON.stringify(bad));
+  }
+
+  // Group into 3 parts: Intro has OLD + INTRO (with direction/why), Middle omits current from versions (still represented), End uses default FCP name.
+  const b = s.ownerBegin([{
+    op: 'film', project: 'demo', parts: [
+      {
+        name: 'Opening', role: 'hook', current: INTRO,
+        versions: [
+          { sequence: OLD, label: 'Opening v1', direction: 'Slow wide establishing shot', why: 'First draft held too long.' },
+          { sequence: INTRO, label: 'Opening v2', direction: 'Jump straight into voice', why: 'Cuts dead air at start.' },
+        ],
+      },
+      { name: 'Body', role: 'build tension', current: MID },
+      { current: END, role: 'payoff', versions: [END] },
+    ],
+  }]);
+  // 1 scene event + 4 branch events signed together in one owner batch.
+  assert.equal(b.events.length, 5);
+  const written = s.ownerFinish({ challenge: b.challenge, events: b.events });
+  assert.equal(written.length, 5);
+
+  const st = storyOf(s, 'demo', { reader: OWNER_READER, previews });
+  assert.deepEqual(st.film.children.map((c) => c.name), ['Opening', 'Body', 'End', 'Extra note']);
+  const [opening, body, ending] = st.film.children;
+  assert.equal(opening.cut.pieces[0].sequence, INTRO);
+  assert.equal(body.cut.pieces[0].sequence, MID);
+  assert.equal(ending.cut.pieces[0].sequence, END);
+  assert.deepEqual([opening.role.text, body.role.text, ending.role.text], ['hook', 'build tension', 'payoff']);
+  assert.deepEqual([opening.role.by, body.role.by, ending.role.by], [{ owner: true }, { owner: true }, { owner: true }]);
+
+  const vOpen = opening.choices.find((c) => c.id === `versions:${opening.id}`);
+  assert.ok(vOpen, 'opening has versions choice');
+  assert.equal(vOpen.options.length, 2);
+  assert.deepEqual(vOpen.options.map((o) => [o.label, o.sequence, o.current, o.direction, o.why, o.by]), [
+    ['Opening v1', OLD, false, 'Slow wide establishing shot', 'First draft held too long.', { owner: true }],
+    ['Opening v2', INTRO, true, 'Jump straight into voice', 'Cuts dead air at start.', { owner: true }],
+  ]);
+  assert.ok(vOpen.options.every((o) => o.duration_s > 0 && o.preview?.request?.recipe === 'range'), 'every sequence version has duration and preview request');
+  assert.ok(vOpen.compare && vOpen.compare.options.length === 2 && vOpen.compare.request.recipe === 'grid', 'compare grid built for 2 sequence versions');
+  // Middle omitted current from versions, yet current is still represented in versions:<scene>.
+  const vBody = body.choices.find((c) => c.id === `versions:${body.id}`);
+  assert.equal(vBody.options.length, 1);
+  assert.deepEqual([vBody.options[0].sequence, vBody.options[0].current, vBody.options[0].duration_s], [MID, true, 60]);
+  // End inherited Final Cut project name (class P -> withheld from agents without share.private).
+  const asAgent = storyOf(s, 'demo', { reader: AGENT });
+  assert.ok(asAgent.film.children[2].name?.withheld);
+
+  // Calling film again without replace: true is refused 409; with replace: true supersedes cleanly.
+  assert.throws(() => owner(s, { op: 'film', project: 'demo', parts: [{ name: 'Alt', current: INTRO }] }), refusal(/the film is chosen already/, 409));
+  const rep = s.ownerBegin([{ op: 'film', project: 'demo', replace: true, parts: [{ name: 'Opening', role: 'cold open', current: OLD, versions: [OLD, INTRO] }] }]);
+  s.ownerFinish({ challenge: rep.challenge, events: rep.events });
+  const afterReplace = storyOf(s, 'demo', { reader: OWNER_READER });
+  assert.deepEqual(afterReplace.film.children.map((c) => c.name), ['Opening', 'Extra note']);
+  assert.equal(afterReplace.film.children[0].cut.pieces[0].sequence, OLD);
+  assert.equal(afterReplace.film.children[0].role.text, 'cold open');
+
+  // Rebuild produces the exact same views.
+  const snap = s.snapshot();
+  s.rebuild();
+  assert.deepEqual(s.snapshot(), snap);
+
+  await previews.stop();
+  s.close();
+});
+
+test('agent film_parts groups parts before owner arranges scenes, is refused once owner touches scenes, and is superseded cleanly by owner film op', () => {
+  const s = fresh('first-cut-agent-parts');
+  // Agent without share.private does not inherit class P Final Cut project names when name/label omitted.
+  const plan = s.namedBy(() => false, () => planFilmParts(s, 'demo', {
+    parts: [
+      { current: INTRO, role: 'opening hook', versions: [OLD, { sequence: INTRO, direction: 'Tighter start', why: 'Drops 2s of silence.' }] },
+      { name: 'Finish', current: END, role: 'payoff' },
+    ],
+  }, { owner: false }));
+  const res = s.addFilmParts(lane, 'demo', plan);
+  assert.equal(res.scenes.length, 2);
+  assert.equal(res.scenes[0].name, 'Section 1', 'no class P FCP name leaked when share.private is off');
+  assert.equal(res.branches.length, 3);
+  assert.equal(res.claims.length, 2);
+
+  const st1 = tree(s, OWNER_READER);
+  assert.deepEqual(st1.film.children.map((c) => c.name), ['Section 1', 'Finish']);
+  assert.deepEqual([st1.film.children[0].role.text, st1.film.children[0].role.by.lane], ['opening hook', 'lane-a']);
+  const opts1 = st1.film.children[0].choices.find((c) => c.id === `versions:${st1.film.children[0].id}`).options;
+  assert.deepEqual(opts1.map((o) => [o.label, o.sequence, o.current, o.by.lane, o.direction]), [
+    ['Version 1', OLD, false, 'lane-a', null],
+    ['Version 2', INTRO, true, 'lane-a', 'Tighter start'],
+  ]);
+  // Calling film_parts again without replace is refused 409; with replace: true succeeds before owner touches scenes.
+  assert.throws(() => planFilmParts(s, 'demo', { parts: [{ name: 'Redo', current: MID }] }, { owner: false }), refusal(/already grouped/, 409));
+  const plan2 = planFilmParts(s, 'demo', { replace: true, parts: [{ name: 'Redo', current: MID }] }, { owner: false });
+  s.addFilmParts(lane, 'demo', plan2);
+  assert.deepEqual(tree(s, OWNER_READER).film.children.map((c) => c.name), ['Redo']);
+
+  // Owner film op cleanly supersedes agent-only film_parts without needing replace: true!
+  const b = s.ownerBegin([{ op: 'film', project: 'demo', parts: [{ name: 'Owner Intro', role: 'hook', current: INTRO, versions: [OLD, INTRO] }] }]);
+  s.ownerFinish({ challenge: b.challenge, events: b.events });
+  const st2 = tree(s, OWNER_READER);
+  assert.deepEqual(st2.film.children.map((c) => c.name), ['Owner Intro']);
+  assert.deepEqual(st2.film.children[0].role.by, { owner: true });
+
+  // Once the owner has arranged scenes, agent film_parts is refused by both planner and relays guard!
+  assert.throws(() => planFilmParts(s, 'demo', { replace: true, parts: [{ name: 'Hijack', current: END }] }, { owner: false }), refusal(/owner has already arranged/, 409));
+  assert.throws(() => s.addFilmParts(lane, 'demo', plan2), refusal(/set by the owner/));
+
+  // Rebuild keeps the exact same views.
+  const snap = s.snapshot();
+  s.rebuild();
+  assert.deepEqual(s.snapshot(), snap);
   s.close();
 });

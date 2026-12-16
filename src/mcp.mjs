@@ -271,6 +271,55 @@ export const TOOLS = [
   PREVIEW_TOOL,
   LISTEN_TOOL,
   {
+    name: 'film_parts', title: 'Group Final Cut projects into parts and versions',
+    description: 'Group Final Cut projects from the newest library read into ordered scenes (parts), setting each scene\'s current project and recording all versions as branches with optional labels, one-line direction (1 to 8 words), why, and scene role (1 to 3 words). '
+      + 'Refused once the owner has chosen or arranged scenes on the project. Pass replace: true to regroup parts that only agents have grouped.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string' },
+        replace: { type: 'boolean', description: 'true to replace an earlier agent-only grouping (never replaces owner-arranged scenes)' },
+        parts: {
+          type: 'array', minItems: 1, maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', maxLength: 200 },
+              role: { type: 'string', maxLength: 60, description: 'what this scene does in the story (1 to 3 words)' },
+              current: { type: 'string', description: 'sequence asset id of the current Final Cut project for this part' },
+              class: { type: 'string', enum: ['D', 'P'] },
+              versions: {
+                type: 'array', maxItems: 50,
+                items: {
+                  anyOf: [
+                    { type: 'string', description: 'sequence asset id' },
+                    {
+                      type: 'object',
+                      properties: {
+                        sequence: { type: 'string', description: 'sequence asset id' },
+                        label: { type: 'string', maxLength: 300 },
+                        direction: { type: 'string', maxLength: 120, description: 'one short line (1 to 8 words) on what this version does differently' },
+                        why: { type: 'string', maxLength: 8000 },
+                        rationale: { type: 'string', maxLength: 8000 },
+                        class: { type: 'string', enum: ['D', 'P'] },
+                      },
+                      required: ['sequence'],
+                      additionalProperties: false,
+                    },
+                  ],
+                },
+              },
+            },
+            required: ['current'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['project', 'parts'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'relay', title: 'Relay the owner\'s chat words',
     description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
       + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, scene, source: [{file, quote}], said_at}}): '

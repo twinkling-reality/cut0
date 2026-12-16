@@ -54,6 +54,7 @@ export const RELAY_WRITES = Object.freeze({
   project: { reach: false, why: 'a new work' },
   folder: { reach: false, why: 'a footage folder of a work' },
   scene_proposal: { reach: false, why: 'asks the owner to change the scenes; only the owner accepts, and scenes never change what the film plays' },
+  film_parts: { reach: false, why: 'groups Final Cut projects into scenes and versions before the owner arranges the film; never replaces the owner\'s scenes' },
   thread: { reach: false, why: 'a thread across scenes, with its notes; a no on a version or a check does not follow threads' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
@@ -88,11 +89,18 @@ export function relayGuard(store) {
     return out;
   }
   // The record of the owner's a write would replace or retire, as words, or null.
-  function owned(kind, p) {
+  function owned(kind, p, env) {
     const by = (sql, id) => (typeof id === 'string' && get(sql, id)?.author === 'owner' ? id : null);
     if (kind === 'identity' && by('SELECT author FROM identities WHERE id = ?', p.id)) return `identity ${p.id}`;
     if (kind === 'outlet' && by('SELECT author FROM outlets WHERE id = ?', p.id)) return `outlet ${p.id}`;
     if (kind === 'placement' && by('SELECT author FROM placements WHERE project = ?', p.project)) return `the placement of work ${p.project}`;
+    if (kind === 'film_parts') {
+      const proj = p.project ?? env?.project;
+      if (typeof proj === 'string' && (
+        get("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' LIMIT 1", proj)
+        || get("SELECT 1 FROM scenes WHERE project = ? AND id <> 'film' AND author = 'owner' LIMIT 1", proj)
+      )) return `the scenes of work ${proj}`;
+    }
     for (const id of [p.retire, ...[].concat(p.supersedes ?? [])]) {
       if (by('SELECT author FROM level_records WHERE id = ?', id) || by('SELECT author FROM precedents WHERE id = ?', id)) return id;
     }
@@ -105,7 +113,7 @@ export function relayGuard(store) {
       if (env.type !== 'agent') return null;
       const w = RELAY_WRITES[kind];
       if (!w) throw new Refusal({ field: kind, fix: `${kind} is not a record cut0 lets a lane or a relay write.` }, 403);
-      const mine = owned(kind, p ?? {});
+      const mine = owned(kind, p ?? {}, env);
       if (mine) throw new Refusal({ field: kind, fix: `${mine} was set by the owner, and a relay never replaces what the owner set: ${STRICTER}` });
       if (!w.reach) return null;
       const works = [...new Set(w.works(env, p ?? {}, db))];

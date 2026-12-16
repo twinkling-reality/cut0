@@ -33,6 +33,8 @@ import { treesOf } from './trees.mjs';
 import { createRulings, ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
 import { BOUND, boundGate } from './bound.mjs';
+import { FILM } from './scenes.mjs';
+import { planFilmParts } from './scene-plan.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -98,7 +100,7 @@ export const TOOL_SCOPES = {
   find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
   propose: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
-  preview: 'read', listen: 'propose',
+  preview: 'read', listen: 'propose', film_parts: 'propose',
 };
 
 // Every tool, as a read or a write, and every route of the agents' API (daemon.mjs) the same way, a
@@ -282,6 +284,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     },
     preview: (a) => (a.id !== undefined ? [] : [here(a)]),
     listen: (a) => (a.id !== undefined ? [] : [here(a)]),
+    film_parts: (a) => [here(a), ...(isStr(a?.project) ? [{ project: a.project, scene: FILM, field: 'project' }] : [])],
     'POST /api/tokens': (b, ctx, w) => mintPlaces(b, w),
     'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
     'POST /api/import/board': (b) => [here(b, 'the import')],
@@ -1038,6 +1041,24 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       }
       const ev = store.words(voice, a);
       return { id: ev.ref, line: `Recorded the owner's words as ${ev.ref} (author relayed).` };
+    },
+
+    film_parts(ctx, a = {}) {
+      need(ctx, 'propose');
+      sameLane(ctx, a);
+      checkShape(a, 'film_parts');
+      const project = a.project;
+      checkProjectId(project, 'project');
+      store.needProject(project);
+      const plan = planFilmParts(store, project, a, { owner: false });
+      const res = store.addFilmParts(env(ctx), project, plan);
+      return {
+        project,
+        scenes: res.scenes,
+        branches: res.branches,
+        claims: res.claims,
+        line: `Grouped ${res.scenes.length} scene${res.scenes.length === 1 ? '' : 's'} and ${res.branches.length} version${res.branches.length === 1 ? '' : 's'} in ${project}.`,
+      };
     },
   };
 

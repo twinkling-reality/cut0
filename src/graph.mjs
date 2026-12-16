@@ -18,7 +18,7 @@ import { subjectOf } from './rulings.mjs';
 import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
-  owner: ['precedent', 'practice', 'concept_link', 'reveal'],
+  owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch'],
   agent: ['decision', 'branch', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
   daemon: ['concept', 'guide'],
   relayed: ['precedent', 'practice'],
@@ -873,7 +873,7 @@ export function graphStore(ctx) {
   function branchOut(row, kids = null) {
     if (!row) return null;
     // Its scene as the view resolved it, not as its payload named it (an id, a name, or a part).
-    const { part: _p, part_label: _l, scene_name: _n, scene: _s, ...b } = JSON.parse(row.data);
+    const { part: _p, part_label: _l, scene_name: _n, scene: _s, scene_ref: _sr, request: _req, owner: _own, ...b } = JSON.parse(row.data);
     const children = kids ?? all('SELECT id FROM branches WHERE parent = ? ORDER BY event', row.id).map((r) => r.id);
     return { id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene, ...b, children };
   }

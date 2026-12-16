@@ -39,14 +39,14 @@
 // material there.
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
-import { readTime, round6, checkSceneRole } from './records.mjs';
+import { readTime, round6, checkSceneRole, checkDirection, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
 
 export const MAX_SCENES = 200;
 export const REASON_MAX = 2000;
 // The fields a change is asked for with, as a proposal keeps them.
-const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'role'];
+const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'parts', 'role'];
 const MAX_SECTIONS = 50;
 const secs = (q) => round6(q.toNumber());
 const cutOf = (segs) => {
@@ -307,6 +307,8 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       break;
     }
     case 'film': {
+      if (input.parts !== undefined && input.sequences !== undefined) fail('parts', 'give parts or sequences, not both.');
+      if (input.replace !== undefined && typeof input.replace !== 'boolean') fail('replace', 'replace is true or false.');
       if (!Array.isArray(input.sequences) || !input.sequences.length || input.sequences.length > MAX_SECTIONS) {
         fail('sequences', `sequences lists 1 to ${MAX_SECTIONS} Final Cut projects, by their sequence asset id, in film order: read /api/board/film?project=${project} for them.`);
       }
@@ -316,23 +318,33 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
         return id;
       });
       if (new Set(seqs).size !== seqs.length) fail('sequences', 'a project is listed twice.');
-      const chosen = [...nodes.values()].find((n) => n.row.cut?.pieces?.some((x) => x.kind === 'final-cut'));
-      if (chosen) fail('sequences', `the film is chosen already (${chosen.id} plays a Final Cut project): change its scenes with the scene op.`, 409);
+      const fcScenes = [...nodes.values()].filter((n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut'));
+      const ownerChosen = fcScenes.find((n) => n.row.author === 'owner')
+        || (fcScenes.length && store.db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' AND action = 'film' LIMIT 1").get(project));
+      if (ownerChosen && input.replace !== true) {
+        fail('sequences', `the film is chosen already (${fcScenes[0].id} plays a Final Cut project): change its scenes with the scene op.`, 409);
+      }
+      const keptKids = [];
+      for (const c of root.children) {
+        const sub = under(c);
+        if (sub.some((x) => x.row.cut?.pieces?.some((p) => p.kind === 'final-cut') || x.row.made === 'final-cut')) {
+          for (const x of sub) { ending.add(x.id); patch.end.push({ id: x.id, into: [] }); }
+        } else keptKids.push(c.id);
+      }
       // Each section's name: the one given, else its project's (class P), else a number.
       let names;
       if (input.names !== undefined && input.names !== null) names = namesFor('names', input.names, '', seqs.length, classOf(input.class, 'D'));
       else {
         names = seqs.map((id, i) => {
-          const own = known.get(id).name;
+          const own = seesP ? known.get(id).name : null;
           return own ? namesFor('names', null, own, 1, 'P', { plain: true })[0] : namesFor('names', null, 'Section', 1, 'D', { plain: false, from: i + 1 })[0];
         });
       }
-      const kids = root.children.map((c) => c.id);
       seqs.forEach((sequence, k) => patch.create.push({
         n: k + 1, parent: FILM, position: k, name: names[k], class: named.find((x) => x.name === names[k])?.cls ?? 'D',
         cut: { pieces: [{ kind: 'final-cut', sequence, in: 'start', out: 'end' }] }, made: 'final-cut', from: [],
       }));
-      patch.move.push(...kids.map((id, i) => ({ id, parent: FILM, position: seqs.length + i })));
+      patch.move.push(...keptKids.map((id, i) => ({ id, parent: FILM, position: seqs.length + i })));
       Object.assign(fields, { sequences: seqs, names });
       break;
     }
@@ -395,6 +407,205 @@ function holdings(store, project, ids) {
   ];
 }
 
+// Group Final Cut projects into ordered parts (scenes) and their versions (branches), with
+// optional scene roles. Used by both owner op `film` (with `parts`) and agent tool `film_parts`.
+export function planFilmParts(store, project, input, { owner = true } = {}) {
+  checkProjectId(project, 'project');
+  store.needProject(project);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('parts', 'parts is a list of 1 to 50 part objects.');
+  if (input.parts !== undefined && input.sequences !== undefined) fail('parts', 'give parts or sequences, not both.');
+  if (input.replace !== undefined && typeof input.replace !== 'boolean') fail('replace', 'replace is true or false.');
+  if (!Array.isArray(input.parts) || !input.parts.length || input.parts.length > MAX_SECTIONS) {
+    fail('parts', `parts lists 1 to ${MAX_SECTIONS} parts in film order, each with current (a sequence asset id) and optional name, role and versions.`);
+  }
+  const film = filmOf(store, project);
+  const { root, nodes } = film;
+  const known = new Map(film.fc.projects().map((x) => [x.sequence, x]));
+  const fcScenes = [...nodes.values()].filter((n) => n !== root && (n.row.cut?.pieces?.some((x) => x.kind === 'final-cut') || n.row.made === 'final-cut'));
+  if (!owner) {
+    const ownerScene = store.db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' LIMIT 1").get(project)
+      || store.db.prepare("SELECT 1 FROM scenes WHERE project = ? AND id <> 'film' AND author = 'owner' LIMIT 1").get(project);
+    if (ownerScene) {
+      fail('project', 'the owner has already arranged the scenes of this project: propose scene changes or versions instead.', 409);
+    }
+    if (fcScenes.length && input.replace !== true) {
+      fail('parts', `the film parts are already grouped (${fcScenes[0].id} plays a Final Cut project): pass replace: true to regroup them, or propose scene changes.`, 409);
+    }
+  } else {
+    const ownerChosen = fcScenes.find((n) => n.row.author === 'owner')
+      || (fcScenes.length && store.db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' AND action = 'film' LIMIT 1").get(project));
+    if (ownerChosen && input.replace !== true) {
+      fail('parts', `the film is chosen already (${fcScenes[0].id} plays a Final Cut project): change its scenes with the scene op, or pass replace: true.`, 409);
+    }
+  }
+
+  const seesP = owner ? true : store.seesPrivateNames(project);
+  const ending = new Set();
+  const patch = { create: [], move: [], set: [], end: [] };
+  const keptKids = [];
+  for (const c of root.children) {
+    const sub = under(c);
+    if (sub.some((x) => x.row.cut?.pieces?.some((p) => p.kind === 'final-cut') || x.row.made === 'final-cut')) {
+      for (const x of sub) { ending.add(x.id); patch.end.push({ id: x.id, into: [] }); }
+    } else keptKids.push(c.id);
+  }
+  const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
+  const named = [];
+  function badName(field, name) {
+    const key = sceneKey(name);
+    if (!key) return `${field} has no letters or digits to name a scene by.`;
+    if (key === FILM || key === 'whole-film') return `"${name}" names the film itself: give the scene another name.`;
+    if (SCENE_ID.test(key)) return `"${name}" reads as a scene's id: give the scene a name with words, so it is found by its name.`;
+    return null;
+  }
+  function classOf(v, dflt, field = 'class') {
+    if (v === undefined || v === null) return dflt;
+    if (v !== 'D' && v !== 'P') fail(field, `${field} is "D", or "P" for a name that stays with the owner.`);
+    return v;
+  }
+  function nameOf(field, v, cls) {
+    if (!isStr(v) || v.length > NAME_MAX) fail(field, `${field} is a name of up to ${NAME_MAX} characters.`);
+    const name = cleanName(v);
+    const key = sceneKey(name);
+    const bad = badName(field, name);
+    if (bad) fail(field, bad);
+    const other = taken(key);
+    if (other) fail(field, `${other.id} is named ${key} already: give another name, or rename ${other.id} first.`, 409);
+    if (named.some((x) => sceneKey(x.name) === key)) fail(field, `two scenes of this change would be named ${key}: give each its own name.`);
+    named.push({ name, cls });
+    return { name, cls };
+  }
+  function autoName(field, base, cls, { plain = false, from = 1 } = {}) {
+    const free = (name) => !badName(field, name) && !taken(sceneKey(name)) && !named.some((x) => sceneKey(x.name) === sceneKey(name));
+    for (const stem of [...new Set([cleanName(base, NAME_MAX - 8), 'Scene'])].filter(Boolean)) {
+      if (plain && free(stem)) return nameOf(field, stem, cls);
+      for (let i = plain ? 2 : from; i < from + 1000; i++) if (free(`${stem} ${i}`)) return nameOf(field, `${stem} ${i}`, cls);
+    }
+    fail(field, 'no free names are left for this part: give name yourself.', 409);
+  }
+
+  const seenCurrent = new Set();
+  const branches = [];
+  const roles = [];
+  const partsSummary = [];
+  let privatePlan = false;
+
+  input.parts.forEach((part, i) => {
+    const f = `parts[${i}]`;
+    if (!part || typeof part !== 'object' || Array.isArray(part)) fail(f, `${f} is an object with current (a sequence asset id) and optional name, role and versions.`);
+    const current = part.current;
+    if (!isStr(current) || !known.has(current)) {
+      fail(`${f}.current`, `${JSON.stringify(current)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+    }
+    if (seenCurrent.has(current)) fail(`${f}.current`, `sequence ${current} is listed as current for two parts.`);
+    seenCurrent.add(current);
+
+    const partCls = classOf(part.class, 'D', `${f}.class`);
+    let chosenName;
+    if (part.name !== undefined && part.name !== null) chosenName = nameOf(`${f}.name`, part.name, partCls);
+    else {
+      const own = seesP ? known.get(current).name : null;
+      chosenName = own ? autoName(`${f}.name`, own, 'P', { plain: true }) : autoName(`${f}.name`, 'Section', 'D', { plain: false, from: i + 1 });
+    }
+    let role = null;
+    const roleCls = part.class === 'P' ? 'P' : 'D';
+    if (part.role !== undefined && part.role !== null) {
+      role = checkSceneRole(part.role, `${f}.role`);
+      if (owner && roleCls === 'P') privatePlan = true;
+    }
+
+    let rawVersions = [];
+    if (part.versions !== undefined && part.versions !== null) {
+      if (!Array.isArray(part.versions) || part.versions.length > MAX_SECTIONS) {
+        fail(`${f}.versions`, `${f}.versions lists up to ${MAX_SECTIONS} versions (sequence asset ids or {sequence, label, direction, why}).`);
+      }
+      rawVersions = part.versions;
+    }
+    const seenSeq = new Set();
+    const normVersions = rawVersions.map((entry, j) => {
+      const vf = `${f}.versions[${j}]`;
+      const v = isStr(entry) ? { sequence: entry } : entry;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence, label?, direction?, why?}.`);
+      if (!isStr(v.sequence) || !known.has(v.sequence)) {
+        fail(`${vf}.sequence`, `${JSON.stringify(v.sequence)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+      }
+      if (seenSeq.has(v.sequence)) fail(`${vf}.sequence`, `sequence ${v.sequence} is listed twice in ${f}.versions.`);
+      seenSeq.add(v.sequence);
+      return { v, vf };
+    });
+    if (!seenSeq.has(current)) normVersions.push({ v: { sequence: current }, vf: `${f}.current` });
+
+    normVersions.forEach(({ v, vf }, k) => {
+      let label;
+      let vCls;
+      if (v.label !== undefined && v.label !== null) {
+        if (!isStr(v.label) || !v.label.trim() || v.label.length > 300) fail(`${vf}.label`, `${vf}.label is text of 1 to 300 characters.`);
+        label = v.label.trim();
+        vCls = classOf(v.class, 'D', `${vf}.class`);
+      } else {
+        const own = seesP ? known.get(v.sequence).name : null;
+        if (own) { label = own; vCls = 'P'; }
+        else { label = `Version ${k + 1}`; vCls = classOf(v.class, 'D', `${vf}.class`); }
+      }
+      let direction;
+      if (v.direction !== undefined && v.direction !== null) direction = checkDirection(v.direction, `${vf}.direction`);
+      let why;
+      if (v.why !== undefined && v.why !== null) {
+        if (!isStr(v.why) || v.why.length > 8000) fail(`${vf}.why`, `${vf}.why is text of up to 8000 characters.`);
+        if (v.why) why = v.why;
+      }
+      let rationale;
+      if (v.rationale !== undefined && v.rationale !== null) {
+        if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
+        if (v.rationale) rationale = v.rationale;
+      }
+      const effectiveRationale = rationale ?? why;
+      const len = known.get(v.sequence).length;
+      const hasLen = len.cmp(ZERO) > 0;
+      const ranges = hasLen
+        ? [{ uri: rangeUri(v.sequence, '0', len.toString()), asset: v.sequence, in: '0', out: len.toString() }]
+        : [{ uri: `cut0://asset/${v.sequence}`, asset: v.sequence, in: null, out: null }];
+      const about = hasLen ? { asset: v.sequence, in: '0', out: len.toString() } : { asset: v.sequence };
+      branches.push({
+        partIndex: i,
+        class: vCls,
+        about,
+        payload: {
+          label, parent: null,
+          ...(direction ? { direction } : {}),
+          ...(effectiveRationale ? { rationale: effectiveRationale } : {}),
+          ...(why ? { why } : {}),
+          ranges, duration_s: round6(len.toNumber()),
+          sequence: v.sequence, current: v.sequence === current,
+        },
+      });
+    });
+
+    patch.create.push({
+      n: i + 1, parent: FILM, position: i, name: chosenName.name, class: chosenName.cls,
+      cut: { pieces: [{ kind: 'final-cut', sequence: current, in: 'start', out: 'end' }] },
+      made: 'final-cut', from: [],
+      ...(owner && role ? { role, role_class: roleCls } : {}),
+    });
+    if (!owner && role) roles.push({ partIndex: i, text: role, class: roleCls });
+    partsSummary.push({
+      name: chosenName.name, current, ...(role ? { role } : {}),
+      versions: normVersions.map(({ v }) => v.sequence),
+    });
+  });
+
+  patch.move.push(...keptKids.map((id, i) => ({ id, parent: FILM, position: input.parts.length + i })));
+  for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
+  return {
+    action: 'film',
+    fields: { parts: partsSummary },
+    patch,
+    class: privatePlan || named.some((x) => x.cls === 'P') ? 'P' : 'D',
+    branches,
+    roles,
+  };
+}
+
 // An agent's change: worked out as the owner's would be, and kept with its reason as a proposal.
 export function proposeScene(store, env, project, item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) fail('scene', 'a scene change is an object: {"action", ..., "reason"}, as the owner op scene takes it.');
@@ -440,8 +651,42 @@ export function createScenePlans({ store }) {
       check: checked(project, JSON.stringify(p.patch), plan, () => new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409)),
     };
   }
+  function filmDrafts(input, request) {
+    const { project, ...rest } = input ?? {};
+    if (rest.parts === undefined) return sceneDraft({ ...input, action: 'film' }, request, ['film']);
+    const plan = () => planFilmParts(store, project, rest, { owner: true });
+    const p = plan();
+    const signed = JSON.stringify({ patch: p.patch, branches: p.branches });
+    const reqMeta = requestMeta(request);
+    const at = store.head().hash;
+    const filmCheck = (earlier) => {
+      if (earlier.some((e) => e.kind === 'scene' && e.project === project)) {
+        throw new Refusal({ field: 'ops', fix: 'send one scene change at a time: each is worked out on the film as the one before it left it.' }, 409);
+      }
+      if (store.head().hash === at) return;
+      let again;
+      try { again = plan(); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        throw new Refusal({ field: 'scene', fix: `the film changed since this change was asked for: ${unstop(e.problems[0]?.fix ?? e.message)}. Ask for it again.` }, 409);
+      }
+      if (JSON.stringify({ patch: again.patch, branches: again.branches }) !== signed) {
+        throw new Refusal({ field: 'scene', fix: 'the film changed since this change was asked for: ask for it again.' }, 409);
+      }
+    };
+    return [
+      {
+        kind: 'scene', project, ref: null, about: null, class: p.class,
+        payload: { action: 'film', ...p.fields, patch: p.patch, request: reqMeta },
+        check: filmCheck,
+      },
+      ...p.branches.map((b, idx) => ({
+        kind: 'branch', project, ref: null, ref_prefix: 'b', about: b.about, class: b.class,
+        payload: { scene_ref: { back: idx + 1, n: b.partIndex + 1 }, ...b.payload, request: reqMeta },
+      })),
+    ];
+  }
   store.ownerOp('scene', (input, request) => sceneDraft(input, request));
-  store.ownerOp('film', (input, request) => sceneDraft({ ...input, action: 'film' }, request, ['film']));
+  store.ownerOp('film', (input, request) => filmDrafts(input, request));
 
   function answerDraft(input, request) {
     const { project, proposal, answer, text } = input ?? {};

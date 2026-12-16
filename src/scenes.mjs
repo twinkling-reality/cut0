@@ -39,7 +39,7 @@ export const SCENE_ACTIONS = ['add', 'rename', 'role', 'split', 'divide', 'merge
 export const PROPOSAL_ID = /^sp\d{1,12}$/;
 export const THREAD_ID = /^th\d{1,12}$/;
 export const THREAD_ACTIONS = ['add', 'rename', 'purpose', 'span', 'unspan', 'end'];
-export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread'], agent: ['scene_proposal', 'thread'], daemon: ['scene_work'] });
+export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread'], agent: ['scene_proposal', 'thread', 'film_parts'], daemon: ['scene_work'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
@@ -105,6 +105,7 @@ function ensureFilm(db, project, ev) {
 export function placeScene(db, project, ev, given) {
   if (!given) return null;
   if (given.id) return given.id;
+  if (given.ref) return newSceneId(ev.id - given.ref.back, given.ref.n);
   const name = cleanName(given.name ?? '');
   const key = sceneKey(name);
   if (!key) return null;
@@ -199,6 +200,10 @@ export function applyScenes(db, ev, p) {
       .run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.action, ev.class, JSON.stringify(p));
     return true;
   }
+  if (ev.kind === 'film_parts') {
+    applyChange(db, ev, p);
+    return true;
+  }
   if (ev.kind !== 'scene') return false;
   if (!p.declines) applyChange(db, ev, p);
   if (p.accepts) db.prepare("UPDATE scene_proposals SET status = 'accepted', answer = ? WHERE id = ?").run(ev.id, p.accepts);
@@ -210,6 +215,9 @@ export function applyScenes(db, ev, p) {
 // it named before scenes existed.
 export function sceneGiven(p) {
   if (p.scene) return { id: p.scene };
+  if (p.scene_ref && Number.isInteger(p.scene_ref.back) && p.scene_ref.back > 0 && Number.isInteger(p.scene_ref.n) && p.scene_ref.n > 0) {
+    return { ref: p.scene_ref };
+  }
   const name = p.scene_name ?? p.part_label ?? p.part;
   return name ? { name } : null;
 }
@@ -300,6 +308,35 @@ export function sceneStore({ db, tx, append }) {
     addSceneProposal(env, project, plan, reason) {
       const { ref } = tx(() => append({ ...env, project, ref: (id) => `sp${id}`, class: plan.class }, 'scene_proposal', { action: plan.action, ...plan.fields, patch: plan.patch, reason }));
       return proposalOut(get('SELECT * FROM scene_proposals WHERE id = ?', ref));
+    },
+    // An agent's grouping of Final Cut projects into parts and versions (film_parts tool): writes
+    // the scenes, each version as a branch, and each part's role as a scene.role claim in one tx.
+    addFilmParts(env, project, plan) {
+      return tx(() => {
+        const ev = append({ ...env, project, ref: null, class: plan.class }, 'film_parts', { action: 'film', ...plan.fields, patch: plan.patch });
+        const scenes = (plan.patch.create ?? []).map((c) => ({ id: newSceneId(ev.id, c.n), name: c.name, current: c.cut?.pieces?.[0]?.sequence ?? null }));
+        const branches = [];
+        for (const b of plan.branches ?? []) {
+          const scene = newSceneId(ev.id, b.partIndex + 1);
+          const ref = append(
+            { ...env, project, ref: (id) => `b${id}`, class: b.class, about: b.about },
+            'branch',
+            { scene, ...b.payload },
+          ).ref;
+          branches.push({ id: ref, scene, sequence: b.payload.sequence, current: b.payload.current });
+        }
+        const claims = [];
+        for (const r of plan.roles ?? []) {
+          const scene = newSceneId(ev.id, r.partIndex + 1);
+          const ref = append(
+            { ...env, project, ref: (id) => `c${id}`, class: r.class },
+            'claim',
+            { subject: `cut0://scene/${project}/${scene}`, predicate: 'scene.role', value: r.text, confidence: 0.8, basis: 'judged', how: 'film_parts', evidence: [], supersedes: null },
+          ).ref;
+          claims.push({ id: ref, scene, role: r.text });
+        }
+        return { event: ev.id, scenes, branches, claims };
+      });
     },
     listSceneProposals: (project, { status } = {}) => all(`SELECT * FROM scene_proposals WHERE project = ? ${status ? 'AND status = ?' : ''} ORDER BY event`, ...(status ? [project, status] : [project])).map(proposalOut),
     getSceneProposal: (id) => proposalOut(get('SELECT * FROM scene_proposals WHERE id = ?', id)),

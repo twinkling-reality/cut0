@@ -132,6 +132,7 @@ const CUT0 = {
   relay: () => 'Relayed the owner\'s words',
   listen: (a) => (a.id !== undefined && a.url === undefined ? 'Checked a listen'
     : `Asked to listen to a page on ${host(a.url)}${Number.isInteger(a.seconds) ? ` for ${a.seconds} s` : ''}`),
+  film_parts: () => 'Grouped the film into scenes and versions',
   token_mint: () => 'Minted a token for an agent',
   token_revoke: () => 'Revoked an agent\'s tokens',
   import_board: () => 'Imported an earlier board',
