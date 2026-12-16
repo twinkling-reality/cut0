@@ -23,6 +23,8 @@ import { threadChange } from './threads.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
 import { checkScope, scopeOf, writeScopeOf } from './scene-work.mjs';
 import { filmChoices, sceneRanges } from './first-cut.mjs';
+import { compareVersions } from './compare.mjs';
+import { continuityOf, continuitySummary, checkLoudnessThreshold } from './continuity.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -483,6 +485,19 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const on = (x) => !reach || reach.has(x.scene);
     const open = none ? [] : store.listDecisions({ project }).filter(on).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
     const versions = none ? [] : store.listBranches({ project }).filter(on).map(branchView).filter(Boolean);
+    const laneScope = scopeOf(store, calling.getStore());
+    const briefReader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
+    let continuity;
+    if (none || (laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))))) {
+      continuity = {
+        duplicate_footage: 0, flash_frames: 0, gaps: 0, loudness_jumps: 0,
+        beat_sync: { available: false, aligned: 0, off_beat: 0, total: 0, share: null },
+        total_issues: 0, uri: `cut0://continuity/${project}${laneScope?.scene ? `/${laneScope.scene}` : (scene ? `/${scene}` : '')}`,
+      };
+    } else {
+      const allowedScenes = !scene && laneScope && laneScope.project === project ? laneScope.scenes : null;
+      continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
+    }
     return {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
@@ -490,7 +505,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       scenes: scenesOf(project),
       levels: levelsView(project),
-      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`],
+      continuity,
+      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${store.levelsOf(project).line}`,
     };
   };
@@ -544,6 +560,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),
         ...b.levels.conflicts.map((x) => `- Conflict: ${one(x.line)}`),
         ...b.levels.overrides.map((x) => `- Override **${x.id}** sets aside ${x.rule} here: "${one(x.reason)}"`), '',
+        '## Continuity', '',
+        `Duplicate footage: ${b.continuity.duplicate_footage}, flash frames: ${b.continuity.flash_frames}, gaps: ${b.continuity.gaps}, loudness jumps: ${b.continuity.loudness_jumps}. `
+          + (b.continuity.beat_sync.available
+            ? `Beat sync: ${b.continuity.beat_sync.aligned}/${b.continuity.beat_sync.total} cuts aligned${b.continuity.beat_sync.share !== null ? ` (${Math.round(b.continuity.beat_sync.share * 100)}%)` : ''}, ${b.continuity.beat_sync.off_beat} off-beat.`
+            : 'Beat sync: unavailable.'), '',
       ].join('\n');
     },
     // The identity's bible: everything recorded at its level, read only.
@@ -629,6 +650,41 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(bound), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
     if ((m = /^cut0:\/\/film\/([^/]+)$/.exec(uri))) return { uri, ...filmChoices(store, m[1], { seen, shown }) };
+    if (uri.startsWith('cut0://compare/')) {
+      const cm = /^cut0:\/\/compare\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(uri);
+      if (!cm) throw new Refusal({ field: 'uri', fix: 'compare address is cut0://compare/<project>/<a>/<b> (refs: branch b<n>, export x<n>, scene sc<n>, or sequence a<hex>).' });
+      let proj; let refA; let refB;
+      try {
+        proj = decodeURIComponent(cm[1]);
+        refA = decodeURIComponent(cm[2]);
+        refB = decodeURIComponent(cm[3]);
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'compare address is cut0://compare/<project>/<a>/<b>.' });
+      }
+      return { uri, ...compareVersions(store, proj, refA, refB, { reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
+    if (uri.startsWith('cut0://continuity/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : null;
+      const cm = /^cut0:\/\/continuity\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!cm) throw new Refusal({ field: 'uri', fix: 'continuity address is cut0://continuity/<project> or cut0://continuity/<project>/<scene>.' });
+      let proj; let scene = null;
+      try {
+        proj = decodeURIComponent(cm[1]);
+        scene = cm[2] !== undefined ? decodeURIComponent(cm[2]) : null;
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'continuity address is cut0://continuity/<project> or cut0://continuity/<project>/<scene>.' });
+      }
+      let loudnessLu;
+      if (query) {
+        for (const k of query.keys()) {
+          if (k !== 'loudness_lu') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://continuity: only loudness_lu is supported.` });
+        }
+        if (query.has('loudness_lu')) loudnessLu = checkLoudnessThreshold(query.get('loudness_lu'), 'loudness_lu');
+      }
+      return { uri, ...continuityOf(store, proj, { scene, ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
     if ((m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(uri))) {
       let scene;
       try { scene = decodeURIComponent(m[2]); } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://scene/<project>/<scene> is a scene id or key, e.g. "sc12".' }); }

@@ -114,6 +114,8 @@ export const TOOLS = [
       + 'cut0://story/<project> or cut0://story/<project>/<scene> (the film as a tree of scenes in film order, each with what it plays, its choices, their options, who made each and its preview, the threads across scenes and who works where; reasons withheld until the owner picks or looks first), '
       + 'cut0://scene/<project>/<scene> (one scene\'s cut laid out as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to), '
       + 'cut0://film/<project> (the Final Cut projects of the newest library read and the likely sections of the film), '
+      + 'cut0://compare/<project>/<a>/<b> (exact A/B diff between two branches, exports, scenes or sequences: clip adds, removals, reorders, exact trims, pacing, beat alignment and loudness deltas; held ranges withheld and blind-audition why gated), '
+      + 'cut0://continuity/<project> or cut0://continuity/<project>/<scene> (local craft and continuity checks: duplicate footage reuse, flash frames under 4 frames, gaps, audio loudness jumps and beat sync), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
@@ -261,7 +263,7 @@ export const TOOLS = [
   {
     name: 'brief', title: 'Brief for a scene of the film',
     description: 'What to know before working on a scene: the owner\'s standing precedents for that scene, the scenes around it and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
-      + 'the open decisions, the versions of the scene and of the scenes inside it, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
+      + 'the open decisions, the versions of the scene and of the scenes inside it, compact continuity issue counts, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
       + 'roles: the agent roles known so far with their recent work titles (give a known role\'s name when the job is the same), and your own role with what it did and was told before.',
     inputSchema: { type: 'object', properties: { project: { type: 'string' }, ...declareProps }, required: ['project'], additionalProperties: false },
     annotations: { readOnlyHint: true },
@@ -481,6 +483,9 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://story/{project}/{scene}', name: 'story of a scene', description: 'One scene of the film and the scenes inside it, as in the story', mimeType: 'application/json' },
   { uriTemplate: 'cut0://scene/{project}/{scene}', name: 'scene laid out', description: 'One scene\'s cut as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to', mimeType: 'application/json' },
   { uriTemplate: 'cut0://film/{project}', name: 'film projects', description: 'The Final Cut projects of the newest library read and the likely sections of the film, in order', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://compare/{project}/{a}/{b}', name: 'compare', description: 'Exact A/B diff between two branches, exports, scenes or sequences: added, removed, reordered and trimmed clips, pacing, beat alignment and loudness deltas', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://continuity/{project}', name: 'continuity', description: 'Local craft and continuity checks across a project: duplicate footage reuse, flash frames, gaps, audio loudness jumps and beat sync', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://continuity/{project}/{scene}', name: 'continuity of a scene', description: 'Local craft and continuity checks for one scene and the scenes inside it', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{scene}', name: 'precedents', description: 'The owner\'s precedents for a scene: on it, the scenes around it and the whole film, live ones first', mimeType: 'application/json' },
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },
