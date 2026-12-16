@@ -104,7 +104,7 @@ async function askPreviews() {
   }
   if (changed) { setRead(st.read); draw(); }
   const waits = [n.preview, ...n.versions.map((v) => v.preview)].filter((p) => p?.id && p.status !== 'failed' && p.status !== 'ready').map((p) => (later.get(p.id) ?? now) - now);
-  const exp = [n.preview, ...n.versions.map((v) => v.preview)].filter((p) => p?.exp).map((p) => p.exp * 1000 - now - 120000);
+  const exp = [n.preview, ...n.versions.map((v) => v.preview)].filter((p) => p?.exp).map((p) => Math.max(p.exp * 1000 - now - 120000, (later.get(p.id) ?? now) - now));
   const next = Math.min(...waits, ...exp);
   if (Number.isFinite(next)) asking = setTimeout(askPreviews, Math.max(1000, next));
 }

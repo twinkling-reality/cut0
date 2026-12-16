@@ -57,8 +57,9 @@ function previewOf(p, made) {
   const read = str(o.status) ?? 'not made';
   const status = m && read !== 'ready' ? m.status : read;
   const url = status !== 'ready' ? null : local(m && read !== 'ready' ? m.url : o.url);
-  const exp = Number(url ? new URL(url, HERE).searchParams.get('exp') : NaN);
-  return { id, status, url, exp: Number.isFinite(exp) ? exp : null, ask: obj(o.request) };
+  const e = url ? new URL(url, HERE).searchParams.get('exp') : null;
+  const exp = e ? Number(e) : NaN;
+  return { id, status, url, exp: Number.isFinite(exp) && exp > 0 ? exp : null, ask: obj(o.request) };
 }
 
 function versionOf(o, made) {
@@ -102,7 +103,11 @@ function sceneOf(raw, parent, depth, ctx) {
   if (versions.length && (plays === 'cut' || plays === 'scenes') && !versions.some((v) => v.by.owner)) {
     versions.unshift({ id: `${id}:now`, label: 'As it plays', parent: null, branch: `${id}:now`, by: { owner: true }, duration: Math.max(0, num(raw.film_out_s) - inS), status: 'playing', held: false, url: preview?.url ?? null, previewStatus: preview?.status ?? null, preview, now: true });
   }
-  const picked = plays === 'pick' ? str(raw.plays.version) : null;
+  // What a pick plays, as the daemon names it: {branch} or {decision, option} (a bare id, from an
+  // older read, as it is).
+  const pick = plays === 'pick' ? raw.plays.version : null;
+  const picked = pick == null ? null : typeof pick === 'string' ? pick
+    : versions.find((v) => (str(pick.branch) && v.branch === pick.branch) || (str(pick.option) && v.id === pick.option))?.id ?? null;
   const node = {
     id, key: str(raw.key), name: depth === 0 ? (str(raw.name) ?? 'Film') : nameOf(raw), parent, depth, index: 0,
     in: inS, out: Math.max(inS, num(raw.film_out_s)), plays,
@@ -493,7 +498,7 @@ export function pickRead(read, choiceId, optionId) {
   choice.status = 'picked';
   for (const o of choice.options) o.status = o === option ? 'picked' : 'not picked';
   if (isVersions) {
-    owner.plays = { from: 'pick', version: optionId };
+    owner.plays = { from: 'pick', version: { branch: str(option.branch) ?? optionId } };
     if (num(option.duration_s) > 0) owner.duration_s = option.duration_s;
   }
   return { read: settle(copy), op: { op: 'story_pick', project: copy.project ?? null, choice: choiceId, option: optionId } };
