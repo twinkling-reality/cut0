@@ -634,6 +634,7 @@ export async function startDaemon(opts = {}) {
 
   for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
   ingest.start();
+  await previews.recover();
   if (opts.fcpWatch !== false) fcpWatch.start();
   if (opts.fcpBases !== false) door.bases.start();
   if (opts.claudeCode !== false) claudeCode.start();

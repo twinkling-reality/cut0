@@ -27,6 +27,53 @@ export function frameBox(size, edge = MAX_EDGE) {
   const k = Math.min(edge / w, edge / h, 1);
   return { w: even(w * k), h: even(h * k) };
 }
+// Aspect-aware still box: native displayed shape bounded by edge on the longer side, never larger
+// than the source, with even sides >= 2 for ffmpeg.
+export function stillBox(size, edge = 480) {
+  return frameBox(size, edge);
+}
+export const stillAspect = ({ w, h }) => Number((w / h).toFixed(4));
+// ffmpeg arguments for one aspect-aware media still: scales cleanly to sp.box without black
+// pillarbox or letterbox padding and strips source metadata.
+export function stillArgs(sp, filePath, out) {
+  const { w, h } = sp.box;
+  return [
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+    ...(sp.still ? [] : ['-ss', seconds(sp.src).toNumber().toFixed(6)]),
+    ...inputOf(filePath),
+    '-map', '0:v:0', '-frames:v', '1', '-vf', `scale=${w}:${h},setsar=1`,
+    '-map_metadata', '-1', '-q:v', '4', '-f', 'image2', out,
+  ];
+}
+// ffmpeg arguments for a neutral generator or title still card rendered via lavfi.
+// Strictly geometric and palette-based: never includes Class P or Class N template or title text.
+export function stillCardArgs(sp, out) {
+  const { w, h } = sp.box;
+  const isTitle = sp.card === 'title';
+  const bg = isTitle ? '#2c3038' : '#2a3136';
+  const parts = [`color=c=${bg}:s=${w}x${h}:r=1:d=1`];
+  if (w >= 16 && h >= 16) {
+    if (isTitle) {
+      parts.push(
+        'drawbox=x=iw*0.1:y=ih*0.12:w=iw*0.8:h=ih*0.76:color=#5c6472:t=2',
+        'drawbox=x=iw*0.24:y=ih*0.41:w=iw*0.52:h=max(4\\,ih*0.09):color=#d8dde6:t=fill',
+        'drawbox=x=iw*0.33:y=ih*0.56:w=iw*0.34:h=max(2\\,ih*0.045):color=#8a93a2:t=fill',
+      );
+    } else {
+      parts.push(
+        'drawbox=x=iw*0.1:y=ih*0.1:w=iw*0.8:h=ih*0.8:color=#586670:t=2',
+        'drawbox=x=iw*0.2:y=ih*0.32:w=iw*0.6:h=ih*0.36:color=#495863:t=fill',
+        'drawbox=x=iw*0.28:y=ih*0.44:w=iw*0.44:h=ih*0.12:color=#9cb0be:t=fill',
+      );
+    }
+  }
+  parts.push('setsar=1');
+  return [
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', parts.join(','),
+    '-frames:v', '1', '-map_metadata', '-1', '-q:v', '4', '-f', 'image2', out,
+  ];
+}
 // The preview's frame rate: the version's own, halved until it is at most MAX_FPS (59.94 to 29.97).
 export function previewRate(rate) {
   let r = rate instanceof Q ? rate : null;

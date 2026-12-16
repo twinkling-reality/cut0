@@ -19,7 +19,8 @@ import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readTv } from './tim
 import { Refusal } from './refusal.mjs';
 import { ASSET_ID, readTime, round6 } from './records.mjs';
 
-export const PLAN_VERSION = 2;
+export const PLAN_VERSION = 3;
+export const CARD_KINDS = new Set(['generator', 'title']);
 const MAX_REF_DEPTH = 8;
 // The longest window of one side, in seconds: a plain range, and each side of a change or a pair.
 export const MAX_RANGE_S = 60;
@@ -85,6 +86,23 @@ export const lengthOf = (asset) => {
   const d = asset?.duration_exact ?? asset?.media?.duration_exact ?? asset?.duration;
   try { return d === null || d === undefined ? null : seconds(d); } catch { return null; }
 };
+// Displayed pixel size [width, height] of an asset, accounting for sample aspect ratio and
+// 90/270-degree rotation metadata. Uses codedW/codedH when present so inspected assets are never
+// double-swapped.
+export function displaySizeOf(asset) {
+  if (!asset || typeof asset !== 'object') return null;
+  const rot = Number(asset.rotation);
+  const turned = Number.isFinite(rot) && (((Math.round(rot) % 180) + 180) % 180 === 90);
+  const sar = Number(asset.plan?.sar) > 0 ? Number(asset.plan.sar) : 1;
+  const codedW = Number(asset.plan?.codedW);
+  const codedH = Number(asset.plan?.codedH);
+  let w = codedW > 0 && codedH > 0 ? codedW : Number(asset.width);
+  let h = codedW > 0 && codedH > 0 ? codedH : Number(asset.height);
+  if (!(w > 0 && h > 0)) return null;
+  if (sar !== 1) w = Math.max(2, 2 * Math.round((w * sar) / 2));
+  if (turned) [w, h] = [h, w];
+  return [w, h];
+}
 
 function blankItem(over) {
   return {
@@ -106,7 +124,7 @@ function withFile(it, asset, src, { playable, fallback = null }) {
 export function assetVersion(asset, { playable = () => true } = {}) {
   const length = lengthOf(asset) ?? ZERO;
   const item = withFile(blankItem({ id: asset.id, at: ZERO, end: length }), asset, ZERO, { playable });
-  return { kind: 'asset', rate: asset.rate ? seconds(asset.rate) : null, size: asset.width ? [asset.width, asset.height] : null, length, items: [item] };
+  return { kind: 'asset', rate: asset.rate ? seconds(asset.rate) : null, size: displaySizeOf(asset), length, items: [item] };
 }
 
 // The ranges of an export, in order on one lane, from its record (store.getExport): its clips,
@@ -116,7 +134,7 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
   let size = null;
   const items = clips.map((c, i) => {
     const asset = ASSET_ID.test(String(c.asset)) ? store.getAsset(c.asset) : null;
-    if (!size && asset?.width) size = [asset.width, asset.height];
+    if (!size) size = displaySizeOf(asset);
     const at = readTv(c.offset);
     return withFile(blankItem({ id: `${x.id}.${i + 1}`, at, end: at.add(readTv(c.duration)), tc: null }), asset, seconds(c.in), { playable });
   });
@@ -149,7 +167,7 @@ export function rangesVersion(store, ranges, { playable = () => true, song = nul
       notes.push(`range ${i + 1}, ${what} with no in and out (left out: give it in and out to show it)`);
       return;
     }
-    const v = laid ?? (asset ? { size: asset.width ? [asset.width, asset.height] : null, rate: asset.rate ? seconds(asset.rate) : null } : {});
+    const v = laid ?? (asset ? { size: displaySizeOf(asset), rate: asset.rate ? seconds(asset.rate) : null } : {});
     if (!size && v.size) size = v.size;
     if (!rate && v.rate) rate = v.rate;
     if (laid) items.push(...cutTo(laid, from, to, at, `${i + 1}/`));
@@ -218,7 +236,7 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
       else it = { ...it, ...kindsOf(libAsset), missing: true };
       if (!lib && !file) it = { ...it, picture: true, sound: false, missing: true };
     } else if (OPAQUE_KINDS.has(it.kind)) it = { ...it, opaque: true };
-    else if (it.kind === 'generator' && it.lane === 0) it = { ...it, opaque: true };
+    else if (CARD_KINDS.has(it.kind) && it.lane === 0) it = { ...it, opaque: true };
     // A split edit (a J or an L cut inside the clip): its sound plays over its own range, from its
     // own source range, and the clip's picture plays without it.
     const sp = v.audio;
@@ -475,14 +493,22 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
       if (!top || cmp > 0 || (cmp === 0 && it.at.cmp(top.at) > 0)) top = it;
     }
     let piece;
-    if (!top) piece = { from: a, to: b, black: 'nothing' };
+    if (!top) {
+      let card = null;
+      for (const it of live) {
+        if (!CARD_KINDS.has(it.kind) || it.at.cmp(m) > 0 || it.end.cmp(m) <= 0) continue;
+        const cmp = card ? compareLane(it, card) : 1;
+        if (!card || cmp > 0 || (cmp === 0 && it.at.cmp(card.at) > 0)) card = it;
+      }
+      piece = card ? { from: a, to: b, black: 'not expanded', kind: card.kind } : { from: a, to: b, black: 'nothing' };
+    }
     else if (top.opaque || top.missing || !top.file) piece = { from: a, to: b, black: top.opaque ? 'not expanded' : 'no file', ...(top.opaque ? { kind: top.kind } : {}) };
     else if (heldAt(top, m)) { piece = { from: a, to: b, black: 'held' }; lines.add(`held media at ${where(top)} (black and silent)`); }
     else if (pastEnd(top, m)) { piece = { from: a, to: b, black: 'past the end' }; lines.add(`clip at ${where(top)} runs past the end of its file (black after it)`); }
     else piece = { from: a, to: b, file: top.file, src: top.still ? ZERO : top.src.add(a.sub(top.at)), still: top.still };
     if (top) tops.add(top);
     const prev = pictures[pictures.length - 1];
-    const joins = prev && prev.to.eq(a) && ((prev.black && piece.black && prev.black === piece.black)
+    const joins = prev && prev.to.eq(a) && ((prev.black && piece.black && prev.black === piece.black && prev.kind === piece.kind)
       || (!prev.black && !piece.black && prev.file === piece.file && prev.still === piece.still && (piece.still || prev.src.add(prev.to.sub(prev.from)).eq(piece.src))));
     if (joins) prev.to = b;
     else pictures.push(piece);

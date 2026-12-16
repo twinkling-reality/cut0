@@ -28,12 +28,12 @@ import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
-import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, inputOf } from './media.mjs';
+import { ffmpeg, run, withQos, inside, sendJson, serveFile, withReadCheck, inputOf, even } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import {
-  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
+  PLAN_VERSION, CARD_KINDS, displaySizeOf, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
-import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
+import { RENDER_VERSION, frameBox, stillBox, stillAspect, stillArgs, stillCardArgs, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
 
 export const RECIPES = ['range', 'change', 'pair', 'grid'];
 // The cells of a grid, in order: left to right, then top to bottom.
@@ -51,7 +51,7 @@ export const RENDERS_ALL = 6;
 export const LATER_MAX = 100;
 export const WAITING_LINE = 'Other previews are being made first: this one starts by itself once there is room.';
 export const STILL_EDGE = 480;
-const STILL_VERSION = 1;
+const STILL_VERSION = 2;
 export const STILLS_AT_ONCE = Math.max(2, Math.min(4, Math.floor(os.availableParallelism() / 2)));
 export const STILLS_WAITING = 48;
 export const STILLS_ASKED = 24;
@@ -539,22 +539,49 @@ export function createPreviews({
     return plan;
   }
 
+  // ---------- the render queue: owner-QoS always runs strictly ahead of agent/background renders, persisted in SQLite across restarts ----------
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
-  const queued = (key) => runs.owner?.key === key || runs.agents?.key === key || queue.some((q) => q.plan.key === key);
+  const persistEnqueue = (row) => { try { store?.enqueuePreviewQueue?.(row); } catch { /* store closed */ } };
+  const persistRemove = (kind, id) => { try { if (id) store?.removePreviewQueue?.(kind, id); } catch { /* store closed */ } };
+  const queued = (key) => runs.owner?.plan.key === key || (runs.agents?.plan.key === key && !runs.agents.promoted) || queue.some((q) => q.plan.key === key);
   const isLater = (key) => later.some((q) => q.plan.key === key);
+  const hasOwnerWork = () => !!runs.owner || queue.some((q) => q.owner) || later.some((q) => q.owner);
   // wait: the owner's read that waits past the cap; true when the preview waits in later.
   // owner: the owner looking at it (the owner's board or a URL it signed), made in the owner's turn.
-  function enqueue(plan, rec, lane, { wait = false, owner = false } = {}) {
-    if (queued(plan.key)) return false;
+  function enqueue(plan, rec, lane, { wait = false, owner = false, persist = true, start = true } = {}) {
+    const isOwner = owner && !lane;
+    if (queued(plan.key)) {
+      if (isOwner) {
+        const hit = queue.find((q) => q.plan.key === plan.key);
+        if (hit && !hit.owner) {
+          hit.owner = true;
+          hit.lane = null;
+          if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
+          if (start) pump();
+        } else if (runs.agents?.plan.key === plan.key && runs.agents.waiting) {
+          runs.agents.promoted = true;
+          queue.push({ plan, rec, lane: null, owner: true });
+          if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
+          if (start) pump();
+        } else if (runs.agents?.plan.key === plan.key && persist) {
+          persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
+        }
+      }
+      return false;
+    }
     const again = 'ask again once one of them is ready (preview {"id": "<id>"} says).';
     const mine = queue.filter((q) => q.lane === lane).length;
     // The owner's read never meets the cap: past LATER_MAX waiting, the oldest waiting gives way
     // (a read of its scene asks for it again), so the newest the owner opened wait.
     if (!lane && mine >= RENDERS_ALL && wait) {
       if (!isLater(plan.key)) {
-        if (later.length >= LATER_MAX) later.shift();
-        later.push({ plan, rec, lane: null, owner });
+        if (later.length >= LATER_MAX) {
+          const dropped = later.shift();
+          if (dropped) persistRemove('preview', dropped.rec.id);
+        }
+        later.push({ plan, rec, lane: null, owner: isOwner });
+        if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: isOwner ? 'owner' : 'agent', lane: null, wait: true, spec: rec.spec });
       }
       return true;
     }
@@ -562,8 +589,9 @@ export function createPreviews({
     if (lane && mine >= LANE_RENDERS) throw new Refusal({ field: 'preview', fix: `lane ${lane} has ${mine} previews waiting to be made, the most for one lane: ${again}` }, 429);
     const agents = queue.filter((q) => q.lane).length;
     if (lane && agents >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `agents have ${agents} previews waiting to be made, the most in all: ${again}` }, 429);
-    queue.push({ plan, rec, lane, owner: owner && !lane });
-    pump();
+    queue.push({ plan, rec, lane, owner: isOwner });
+    if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: isOwner ? 'owner' : 'agent', lane: isOwner ? null : lane, wait: false, spec: rec.spec });
+    if (start) pump();
     return false;
   }
   // The owner's waiting previews join the queue while the owner has room in it.
@@ -573,25 +601,40 @@ export function createPreviews({
       if (!queued(next.plan.key)) queue.push(next);
     }
   }
-  function settle() { if (!runs.owner && !runs.agents && !queue.length && !later.length) for (const w of waiters.splice(0)) w(); }
+  function settle() { if (!runs.owner && !runs.agents && !queue.length && !later.length && stillsRunning === 0 && !stillTurns.length) for (const w of waiters.splice(0)) w(); }
   function pump() {
     fromLater();
     if (stopping) return settle();
     const take = (mine) => { const i = queue.findIndex(mine); return i < 0 ? null : queue.splice(i, 1)[0]; };
     if (!runs.owner) { const next = take((q) => q.owner); if (next) make('owner', next); }
-    if (!runs.agents) { const next = take((q) => !q.owner); if (next) make('agents', next); }
+    if (!runs.agents && !hasOwnerWork()) { const next = take((q) => !q.owner); if (next) make('agents', next); }
     return settle();
   }
   async function make(turn, next) {
-    runs[turn] = next.plan;
+    runs[turn] = next;
     try {
-      while (turn === 'agents' && !stopping && os.loadavg()[0] > loadLimit) { state.waiting = 'load'; await sleep(pollMs); }
-      if (turn === 'agents') state.waiting = null;
-      if (!stopping) await render(next.plan, next.rec, turn === 'owner' ? 'owner' : 'utility');
+      // Agents wait while the Mac is busy or while any owner-QoS preview is active or queued.
+      if (turn === 'agents') next.waiting = true;
+      while (turn === 'agents' && !stopping && !next.promoted && (os.loadavg()[0] > loadLimit || hasOwnerWork())) {
+        state.waiting = os.loadavg()[0] > loadLimit ? 'load' : 'owner';
+        await sleep(pollMs);
+      }
+      if (turn === 'agents') {
+        next.waiting = false;
+        state.waiting = null;
+        if (next.promoted) return;
+      }
+      if (!stopping) {
+        await render(next.plan, next.rec, turn === 'owner' ? 'owner' : 'utility');
+        if (!stopping) persistRemove('preview', next.rec.id);
+      }
     } catch (e) {
-      const line = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
-      failures.set(next.plan.key, { line, at: Date.now() });
-      if (!stopping) log(`preview ${next.rec.id} failed: ${line}`);
+      if (!stopping) {
+        const line = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
+        failures.set(next.plan.key, { line, at: Date.now() });
+        persistRemove('preview', next.rec.id);
+        log(`preview ${next.rec.id} failed: ${line}`);
+      }
     } finally {
       runs[turn] = null;
       setImmediate(pump);
@@ -717,20 +760,74 @@ export function createPreviews({
 
   // ---------- stills: the first picture a preview shows ----------
 
+  // Probe the displayed dimensions of a media file when asset metadata lacks rotated dimensions.
+  const probedSizes = new Map();
+  async function probeDisplaySize(filePath) {
+    let st;
+    try { st = fs.statSync(filePath); } catch { return null; }
+    const cacheKey = `${filePath}\u0000${st.mtimeMs}\u0000${st.size}`;
+    if (probedSizes.has(cacheKey)) return probedSizes.get(cacheKey);
+    const go = () => run('ffprobe', [
+      '-v', 'error', ...inputOf(filePath), '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height,sample_aspect_ratio:stream_tags=rotate:stream_side_data=rotation',
+      '-print_format', 'json',
+    ], { timeoutMs: 15000 });
+    let size = null;
+    try {
+      const { stdout } = await (pathOf ? withReadCheck({ pathOf, roots }, go) : go());
+      const v = JSON.parse(stdout).streams?.[0];
+      if (v && v.width > 0 && v.height > 0) {
+        let rot = 0;
+        for (const sd of v.side_data_list || []) if (typeof sd.rotation === 'number') { rot = sd.rotation; break; }
+        if (!rot && v.tags?.rotate !== undefined) {
+          const tag = Number(v.tags.rotate);
+          if (Number.isFinite(tag)) rot = -tag;
+        }
+        let sar = 1;
+        if (typeof v.sample_aspect_ratio === 'string') {
+          const [a, b] = v.sample_aspect_ratio.split(/[/:]/).map(Number);
+          if (a > 0 && b > 0) sar = a / b;
+        }
+        let w = v.width;
+        let h = v.height;
+        if (sar !== 1) w = even(w * sar);
+        if ((((Math.round(rot) % 180) + 180) % 180) === 90) [w, h] = [h, w];
+        size = [w, h];
+      }
+    } catch { /* fall back to asset or version size */ }
+    if (probedSizes.size > 2000) probedSizes.clear();
+    probedSizes.set(cacheKey, size);
+    return size;
+  }
+  async function resolveSourceSize(assetId, versionSize) {
+    const a = assetOf(assetId);
+    if (a?.plan?.codedW > 0 && a?.plan?.codedH > 0) return displaySizeOf(a);
+    if (a?.width > 0 && a?.height > 0 && a?.rotation !== undefined && a.rotation !== null) return displaySizeOf(a);
+    const f = fileFor(assetId);
+    if (f) {
+      const probed = await probeDisplaySize(f.path);
+      if (probed) return probed;
+    }
+    return displaySizeOf(a) ?? versionSize ?? null;
+  }
+
   // The still of a preview request: its first picture, found by walking its first side from its
   // first frame a few seconds at a time, so nothing later in the range (media cut0 cannot plan,
   // serve or show) can take it away. Black, a gap, sound alone, a held moment or a picture whose
+  // file cut0 cannot serve now is passed over. Rendered at the displayed source frame's native
+  // aspect ratio bounded by STILL_EDGE with no black pillarbox/letterbox bars. When no playable
+  // media clip exists in the range and a generator or title is present, renders a neutral lavfi
+  // card without any Class P/N text. { sp } or { why } when there is none.
   const STILL_STEP_S = 2;
-  function stillPlanOf(rec) {
+  async function stillPlanOf(rec) {
     const side = rec.spec.sides[0];
     let version = null;
     try { version = versionOf(rec.spec.project, side); } catch { /* none: cut0 cannot lay it out */ }
     if (!version) return { why: 'cannot be shown' };
     const rate = previewRate(version.rate ?? null);
-    const full = frameBox(version.size);
-    const box = frameBox([full.w, full.h], STILL_EDGE);
     const end = seconds(side.out);
     let why = null;
+    let card = null;
     for (let a = seconds(side.in); a.cmp(end) < 0;) {
       const b = a.add(seconds(STILL_STEP_S)).cmp(end) < 0 ? a.add(seconds(STILL_STEP_S)) : end;
       let pics = [];
@@ -738,25 +835,36 @@ export function createPreviews({
       for (const p of pics) {
         // As the preview plays it: a piece that rounds to no frame is not shown.
         if (Number(nearestFrame(p.to, rate)) - Number(nearestFrame(p.from, rate)) <= 0) continue;
-        if (p.black) { if (p.black !== 'nothing') why ??= whyOf(p); continue; }
+        if (p.black) {
+          if (p.black === 'not expanded' && CARD_KINDS.has(p.kind)) { card ??= p.kind; continue; }
+          if (p.black !== 'nothing') why ??= whyOf(p);
+          continue;
+        }
         if (holdOf(p.file) === true) { why ??= 'held'; continue; }
         if (!playable(p.file)) { why ??= 'not in cut0'; continue; }
+        const sourceSize = await resolveSourceSize(p.file, version.size);
+        const box = stillBox(sourceSize, STILL_EDGE);
         const src = p.src.toString();
         const still = !!p.still;
         return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], file: p.file, src, still, box })).slice(0, 32), file: p.file, src, still, box } };
       }
       a = b;
     }
+    if (card) {
+      const box = stillBox(version.size, STILL_EDGE);
+      return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, PLAN_VERSION], card, box })).slice(0, 32), card, box } };
+    }
     return { why: why ?? 'no picture' };
   }
   const stillJobs = new Map();
+  const stillIds = new Map();
   const stillFailures = new Map();
   const stillTurns = [];
   let stillsRunning = 0;
   let stillsMade = 0;
   const stillState = { made: 0 };
   function stillTurn(key, first) {
-    if (stillsRunning < STILLS_AT_ONCE) { stillsRunning++; return Promise.resolve(); }
+    if (stillsRunning < STILLS_AT_ONCE) { stillsRunning++; return Promise.resolve(true); }
     if (!first && stillTurns.length >= STILLS_WAITING) return null;
     return new Promise((go) => (first ? stillTurns.unshift({ key, go }) : stillTurns.push({ key, go })));
   }
@@ -766,41 +874,82 @@ export function createPreviews({
   }
   function stillDone() {
     const next = stillTurns.shift();
-    if (next) next.go(); else stillsRunning--;
+    if (next) next.go(true);
+    else {
+      stillsRunning--;
+      settle();
+    }
   }
   async function makeStill(sp) {
     const out = stillOf(sp.key);
-    const f = fileFor(sp.file);
-    if (!f) throw new Error(`no playable file for ${sp.file}`);
-    if (holdOf(sp.file) === true) throw new Error(`${sp.file} is held`);
     const tmp = `${out}.part-${process.pid}-${++stillsMade}.jpg`;
-    const { w, h } = sp.box;
-    const fit = `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
-    const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...(sp.still ? [] : ['-ss', seconds(sp.src).toNumber().toFixed(6)]), ...inputOf(f.path),
-      '-map', '0:v:0', '-frames:v', '1', '-vf', fit, '-q:v', '4', '-f', 'image2', tmp];
+    let args;
+    let checkReads = false;
+    if (sp.card) {
+      args = stillCardArgs(sp, tmp);
+    } else {
+      const f = fileFor(sp.file);
+      if (!f) throw new Error(`no playable file for ${sp.file}`);
+      if (holdOf(sp.file) === true) throw new Error(`${sp.file} is held`);
+      args = stillArgs(sp, f.path, tmp);
+      checkReads = true;
+    }
+    const abort = new AbortController();
+    aborts.add(abort);
     try {
-      const go = () => ffmpeg(args);
-      await withQos('owner', () => (pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+      const go = () => ffmpeg(args, { signal: abort.signal });
+      await withQos('owner', () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
       fs.renameSync(tmp, out);
       stillState.made++;
       if (stillState.made % 50 === 0) evictStills();
     } finally {
+      aborts.delete(abort);
       fs.rmSync(tmp, { force: true });
     }
   }
-  async function ensureStill(sp, { first = false } = {}) {
-    if (fs.existsSync(stillOf(sp.key))) return 'ready';
+  async function ensureStill(sp, { first = false, previewId = null, spec = null } = {}) {
+    if (fs.existsSync(stillOf(sp.key))) {
+      if (previewId) persistRemove('still', previewId);
+      return 'ready';
+    }
     const failed = stillFailures.get(sp.key);
-    if (failed && Date.now() - failed < retryMs) return 'failed';
+    if (failed && Date.now() - failed < retryMs) {
+      if (previewId) persistRemove('still', previewId);
+      return 'failed';
+    }
     if (first) stillFirst(sp.key);
     if (!stillJobs.has(sp.key)) {
       const turn = stillTurn(sp.key, first);
       if (!turn) return 'waiting';
-      stillJobs.set(sp.key, turn.then(() => makeStill(sp)).then(() => 'ready', (e) => {
-        stillFailures.set(sp.key, Date.now());
-        if (!stopping) log(`still ${sp.key} failed: ${String(e.stderr || e.message).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200)}`);
-        return 'failed';
-      }).finally(() => { stillDone(); stillJobs.delete(sp.key); }));
+      let gotSlot = false;
+      stillJobs.set(sp.key, turn.then((ok) => {
+        gotSlot = ok;
+        if (!ok || stopping) return 'stopped';
+        return makeStill(sp).then(() => {
+          if (!stopping) {
+            for (const pid of stillIds.get(sp.key) ?? []) persistRemove('still', pid);
+            stillIds.delete(sp.key);
+          }
+          return 'ready';
+        }, (e) => {
+          if (!stopping) {
+            stillFailures.set(sp.key, Date.now());
+            for (const pid of stillIds.get(sp.key) ?? []) persistRemove('still', pid);
+            stillIds.delete(sp.key);
+            log(`still ${sp.key} failed: ${String(e.stderr || e.message).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200)}`);
+          }
+          return 'failed';
+        });
+      }).finally(() => {
+        stillJobs.delete(sp.key);
+        if (gotSlot) stillDone();
+        else settle();
+      }));
+    }
+    if (previewId) {
+      if (!stillIds.has(sp.key)) stillIds.set(sp.key, new Set());
+      stillIds.get(sp.key).add(previewId);
+      persistEnqueue({ kind: 'still', preview_id: previewId, render_key: sp.key, qos: 'owner', first, spec });
     }
     return stillJobs.get(sp.key);
   }
@@ -824,12 +973,13 @@ export function createPreviews({
         rec = { id, spec, made: new Date().toISOString(), key: null };
         save(rec);
       }
-      const { sp, why } = stillPlanOf(rec);
+      const { sp, why } = await stillPlanOf(rec);
       if (!sp) return { id, status: 'none', why };
-      const made = ensureStill(sp, { first });
+      const made = ensureStill(sp, { first, previewId: id, spec });
       const left = by - Date.now();
       const status = await (Number.isFinite(left) ? Promise.race([made, sleep(Math.max(0, left)).then(() => 'pending')]) : made);
-      return { id, status, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
+      const dims = status !== 'failed' ? { width: sp.box.w, height: sp.box.h, aspect: stillAspect(sp.box) } : {};
+      return { id, status, ...dims, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
     } catch (e) {
       if (e instanceof Refusal) return { id, status: 'none', why: e.status === 404 || e.status === 410 ? 'not in cut0' : 'cannot be shown' };
       log(`still: ${String(e.message).slice(0, 200)}`);
@@ -845,17 +995,91 @@ export function createPreviews({
     const rec = load(m[1]);
     if (!rec) return sendJson(res, 404, { error: 'no such still' });
     let sp;
-    try { ({ sp } = stillPlanOf(rec)); } catch (e) {
+    try { ({ sp } = await stillPlanOf(rec)); } catch (e) {
       if (e instanceof Refusal) return sendJson(res, 410, { error: 'gone' });
       throw e;
     }
     if (!sp) return sendJson(res, 404, { error: 'no picture to show' });
-    const status = await ensureStill(sp);
+    const status = await ensureStill(sp, { previewId: rec.id, spec: rec.spec });
     if (status === 'waiting') return sendJson(res, 503, { status, line: STILL_WAITING_LINE }, { 'retry-after': '1' });
     if (status !== 'ready') return sendJson(res, 500, { status });
     const file = stillOf(sp.key);
     touch(file);
     return serveFile(req, res, file, 'image/jpeg', { roots: [stillsDir], pathOf: of });
+  }
+
+  // Reload unfinished persisted preview and still render requests from SQLite after a restart,
+  // starting owner-QoS items strictly ahead of agent/background items.
+  async function recover() {
+    if (stopping || !store?.listPreviewQueue) return { previews: 0, stills: 0, skipped: 0, dropped: 0 };
+    const rows = store.listPreviewQueue();
+    let previewsRecovered = 0;
+    let stillsRecovered = 0;
+    let skipped = 0;
+    let dropped = 0;
+    const ensureRec = (row) => {
+      let rec = load(row.preview_id);
+      if (!rec && row.spec) {
+        rec = { id: row.preview_id, spec: row.spec, made: row.created ?? new Date().toISOString(), key: null };
+        save(rec);
+      }
+      return rec;
+    };
+    for (const row of rows) {
+      if (row.kind !== 'preview') continue;
+      let rec = ensureRec(row);
+      if (!rec) { persistRemove('preview', row.preview_id); dropped++; continue; }
+      let plan;
+      try { plan = planOf(rec); } catch {
+        persistRemove('preview', row.preview_id);
+        dropped++;
+        continue;
+      }
+      if (rec.key !== plan.key) {
+        if (rec.key && ![...records.values()].some((r) => r !== rec && r.key === rec.key)) fs.rmSync(fileOf(rec.key), { force: true });
+        save({ ...rec, key: plan.key });
+        rec = records.get(rec.id);
+      }
+      if (fs.existsSync(fileOf(plan.key))) {
+        persistRemove('preview', rec.id);
+        skipped++;
+        continue;
+      }
+      if (queued(plan.key) || isLater(plan.key)) continue;
+      const isOwner = row.qos === 'owner';
+      if (plan.key !== row.render_key) {
+        persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: row.qos, lane: isOwner ? null : row.lane, wait: row.wait, spec: rec.spec });
+      }
+      if (isOwner && queue.filter((q) => !q.lane).length >= RENDERS_ALL) {
+        if (later.length < LATER_MAX) later.push({ plan, rec, lane: null, owner: true });
+        else { persistRemove('preview', rec.id); dropped++; continue; }
+      } else {
+        queue.push({ plan, rec, lane: isOwner ? null : row.lane, owner: isOwner });
+      }
+      previewsRecovered++;
+    }
+    pump();
+    for (const row of rows) {
+      if (row.kind !== 'still') continue;
+      if (stopping) break;
+      const rec = ensureRec(row);
+      if (!rec) { persistRemove('still', row.preview_id); dropped++; continue; }
+      let res;
+      try { res = await stillPlanOf(rec); } catch { res = { sp: null }; }
+      if (!res?.sp) {
+        persistRemove('still', row.preview_id);
+        dropped++;
+        continue;
+      }
+      if (fs.existsSync(stillOf(res.sp.key))) {
+        persistRemove('still', row.preview_id);
+        skipped++;
+        continue;
+      }
+      ensureStill(res.sp, { first: row.first, previewId: rec.id, spec: rec.spec });
+      stillsRecovered++;
+    }
+    return { previews: previewsRecovered, stills: stillsRecovered, skipped, dropped };
   }
 
   // ---------- what callers see ----------
@@ -1017,7 +1241,7 @@ export function createPreviews({
   }
 
   return {
-    request, named, lookup, serve, serveId, serveStill, stillFor, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
+    request, named, lookup, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.
@@ -1026,8 +1250,9 @@ export function createPreviews({
       stopping = true;
       queue.length = 0;
       later.length = 0;
+      for (const t of stillTurns.splice(0)) t.go(false);
       for (const a of aborts) a.abort();
-      while (runs.owner || runs.agents) await sleep(20);
+      while (runs.owner || runs.agents || stillsRunning > 0) await sleep(20);
       settle();
     },
     secondsText,

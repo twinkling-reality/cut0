@@ -179,6 +179,23 @@ CREATE INDEX IF NOT EXISTS jobs_key ON jobs (kind, ref, project, status);
 CREATE INDEX IF NOT EXISTS jobs_project_time ON jobs (project, coalesce(ended, started, created));
 CREATE INDEX IF NOT EXISTS job_deps_dep ON job_deps (dep);
 `;
+// Operational queue for unfinished preview and still renders (non-chained, outside VIEW_TABLES).
+const PREVIEW_QUEUE = `
+CREATE TABLE IF NOT EXISTS preview_queue (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('preview', 'still')),
+  preview_id TEXT NOT NULL,
+  render_key TEXT NOT NULL,
+  qos TEXT NOT NULL CHECK (qos IN ('owner', 'agent')),
+  lane TEXT,
+  wait INTEGER NOT NULL DEFAULT 0,
+  first INTEGER NOT NULL DEFAULT 0,
+  spec TEXT,
+  created TEXT NOT NULL,
+  UNIQUE (kind, preview_id)
+);
+CREATE INDEX IF NOT EXISTS preview_queue_pick ON preview_queue (kind, qos DESC, first DESC, id ASC);
+`;
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2],
@@ -319,6 +336,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   db.exec('BEGIN');
   try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
   db.exec(JOB_INDEXES);
+  db.exec(PREVIEW_QUEUE);
   db.exec(CALLS);
   syncTriggers(db, CALLS);
 
@@ -1516,6 +1534,37 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
       const finished = (byStatus.done ?? 0) + (byStatus.failed ?? 0) + (byStatus.skipped ?? 0);
       return { total, finished, by_status: byStatus, by_kind: byKind, running: running.map((j) => ({ id: j.id, kind: j.kind, ref: j.ref, progress: j.progress, note: j.note })), idle: total === finished };
+    },
+
+    // ---------- preview queue (operational bookkeeping, not events) ----------
+
+    enqueuePreviewQueue({ kind, preview_id, render_key, qos = 'agent', lane = null, wait = false, first = false, spec = null }) {
+      const qVal = qos === 'owner' ? 'owner' : 'agent';
+      const lVal = qVal === 'owner' ? null : (lane ?? null);
+      const specJson = spec ? JSON.stringify(spec) : null;
+      db.prepare(`INSERT INTO preview_queue (kind, preview_id, render_key, qos, lane, wait, first, spec, created)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (kind, preview_id) DO UPDATE SET
+          render_key = excluded.render_key,
+          qos = CASE WHEN preview_queue.qos = 'owner' OR excluded.qos = 'owner' THEN 'owner' ELSE 'agent' END,
+          lane = CASE WHEN preview_queue.qos = 'owner' OR excluded.qos = 'owner' THEN NULL ELSE excluded.lane END,
+          wait = CASE WHEN preview_queue.wait = 0 OR excluded.wait = 0 THEN 0 ELSE 1 END,
+          first = CASE WHEN preview_queue.first = 1 OR excluded.first = 1 THEN 1 ELSE 0 END,
+          spec = coalesce(excluded.spec, preview_queue.spec)`).run(
+        kind, preview_id, render_key, qVal, lVal, wait ? 1 : 0, first ? 1 : 0, specJson, new Date().toISOString(),
+      );
+    },
+    removePreviewQueue(kind, preview_id) {
+      return db.prepare('DELETE FROM preview_queue WHERE kind = ? AND preview_id = ?').run(kind, preview_id).changes;
+    },
+    listPreviewQueue(kind = null) {
+      const sql = kind
+        ? "SELECT * FROM preview_queue WHERE kind = ? ORDER BY (qos = 'owner') DESC, first DESC, id ASC"
+        : "SELECT * FROM preview_queue ORDER BY (qos = 'owner') DESC, first DESC, id ASC";
+      return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()).map((r) => ({
+        id: r.id, kind: r.kind, preview_id: r.preview_id, render_key: r.render_key, qos: r.qos,
+        lane: r.lane ?? null, wait: !!r.wait, first: !!r.first, spec: r.spec ? JSON.parse(r.spec) : null, created: r.created,
+      }));
     },
 
     // ---------- views and the log ----------

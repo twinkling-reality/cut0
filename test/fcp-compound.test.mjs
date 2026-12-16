@@ -550,7 +550,7 @@ test('reader records referenced compound, multicam, sync and inline compound cli
 });
 
 test('connector emits distinct reference sequence assets, observations, and outer ref_sequence links; import counts only real projects', async () => {
-  assert.equal(PLAN_VERSION, 2);
+  assert.equal(PLAN_VERSION, 3);
   assert.notEqual(refSequenceAssetId(CIDS.pComp), sequenceAssetId(CIDS.pComp));
   const res = await request(`http://127.0.0.1:${d.port}/api/import/fcp`, {
     method: 'POST', headers: bearer(d.leadToken), body: { project: 'film', bundle: bundleV1 },
