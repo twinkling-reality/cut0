@@ -77,6 +77,34 @@ export function sweepProfiles(dir = os.tmpdir(), olderMs = 60000) {
   return n;
 }
 
+// Non-blocking background version of sweepProfiles so daemon startup never stalls on large temp directories.
+export async function sweepProfilesAsync(dir = os.tmpdir(), olderMs = 60000) {
+  let n = 0;
+  let names;
+  try { names = await fs.promises.readdir(dir); } catch { return 0; }
+  const running = async (p) => {
+    try {
+      const link = await fs.promises.readlink(path.join(p, 'SingletonLock'));
+      const pid = Number(/-(\d+)$/.exec(link)?.[1]);
+      if (!pid) return false;
+      process.kill(pid, 0);
+      return true;
+    } catch (e) { return e.code === 'EPERM'; }
+  };
+  for (const f of names) {
+    if (!f.startsWith(PROFILE_PREFIX)) continue;
+    const p = path.join(dir, f);
+    try {
+      const st = await fs.promises.stat(p);
+      if (Date.now() - st.mtimeMs > olderMs && !(await running(p))) {
+        await fs.promises.rm(p, { recursive: true, force: true });
+        n++;
+      }
+    } catch { /* gone */ }
+  }
+  return n;
+}
+
 // Start a browser of cut0's own on a silent page of its own, so the caller can tap it by pid
 // before any page plays. Resolves to { pid, go(url, start_s), state(), close() }: go opens the page
 // and gets its video playing from start_s, past any ad, and resolves to the state; pid is the

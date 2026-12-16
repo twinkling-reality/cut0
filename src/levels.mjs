@@ -598,14 +598,18 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
   const outletOut = (row) => (row ? { id: row.id, uri: `cut0://outlet/${row.id}`, level: 'outlet', identity: row.identity, platform: row.platform, title: row.title, ...(JSON.parse(row.data).url ? { url: JSON.parse(row.data).url } : {}), facts: factsOf(row.platform) } : null);
 
   // The checks that reach a work, each with its level and whether an override here sets it aside.
-  function checksFor(project) {
-    const o = overridesIn(project);
+  function checksFor(project, { overrides = null } = {}) {
+    const o = overrides ?? overridesIn(project);
     return all("SELECT * FROM checks WHERE status = 'standing' ORDER BY event").filter((q) => reaches(db, project, { level: q.level ?? 'work', project: q.project, identity: q.identity, outlet: q.outlet }))
-      .map((q) => ({ id: q.id, measure: q.measure, condition: JSON.parse(q.data).condition, ...(JSON.parse(q.data).asset ? { asset: JSON.parse(q.data).asset } : {}), level: q.level ?? 'work', project: q.project, ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) }));
+      .map((q) => {
+        const d = JSON.parse(q.data);
+        return { id: q.id, measure: q.measure, condition: d.condition, ...(d.asset ? { asset: d.asset } : {}), level: q.level ?? 'work', project: q.project, ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) };
+      });
   }
   // Standing overrides that apply in a work: its own, and its outlet's. Map of rule id to override.
-  function overridesIn(project) {
-    const outlet = at(project)?.outlet ?? '';
+  function overridesIn(project, where = undefined) {
+    const w = where === undefined ? at(project) : where;
+    const outlet = w?.outlet ?? '';
     const rows = all("SELECT * FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL)) ORDER BY event", project, outlet);
     return new Map(rows.map((r) => [r.target, { id: r.id, level: r.level, reason: JSON.parse(r.data).reason }]));
   }
@@ -613,9 +617,11 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
   // What clashes in a work and has no override: checks of one measure (on the same asset, or the
   // whole film) with different conditions, checks a platform fact rules out, and conflicts lanes
   // reported. Never settled here.
-  function conflictsOf(project) {
+  function conflictsOf(project, { where = undefined, overrides = null, checks: givenChecks = null, outlet: givenOutlet = undefined } = {}) {
     const out = [];
-    const checks = checksFor(project).filter((q) => !q.overridden_here);
+    const w = where === undefined ? at(project) : where;
+    const here = overrides ?? overridesIn(project, w);
+    const checks = (givenChecks ?? checksFor(project, { overrides: here })).filter((q) => !q.overridden_here);
     const byMeasure = new Map();
     for (const q of checks) { const k = `${q.measure}|${q.asset ?? ''}`; if (!byMeasure.has(k)) byMeasure.set(k, []); byMeasure.get(k).push(q); }
     for (const [k, list] of byMeasure) {
@@ -624,7 +630,7 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
         out.push({ type: 'checks', between: list.map((q) => q.id), line: `${list.map((q) => `${q.id} (${q.level}) ${JSON.stringify(q.condition)}`).join(' and ')} are ${measure} checks that differ, and no override here says which holds. Ask the owner.` });
       }
     }
-    const platform = at(project)?.outlet ? outletRow(at(project).outlet)?.platform : null;
+    const platform = givenOutlet !== undefined ? (givenOutlet?.platform ?? null) : (w?.outlet ? outletRow(w.outlet)?.platform : null);
     for (const f of platform ? factsOf(platform).filter((x) => x.measure) : []) {
       for (const q of checks.filter((x) => x.measure === f.measure)) {
         const lo = Math.max(q.condition.min ?? 0, f.condition.min ?? 0);
@@ -632,7 +638,6 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
         if (lo > hi) out.push({ type: 'fact', between: [q.id, f.id], line: `check ${q.id} cannot be met on ${platform}: the platform fact ${f.id} says "${f.text}" (${f.source.url ?? f.source.title}, ${f.as_of}). Facts are not overridden; ask the owner to change the check.` });
       }
     }
-    const here = overridesIn(project);
     for (const r of records('conflict', "AND project = ? AND status = 'open'", project)) {
       const live = r.between.every((id) => (/^f/.test(id) ? recordRow(id, 'fact')?.status === 'standing' : ['standing', 'open'].includes(ruleOf(id)?.status)));
       if (live && !r.between.some((id) => here.has(id))) out.push({ type: 'reported', id: r.id, between: r.between, line: `${r.author} reports that ${r.between.join(' and ')} clash: ${r.why}` });
@@ -641,12 +646,13 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
   }
 
   // Open setups an agent plans with: those of the work's identity (or of the work when it has none).
-  const openSetups = (project) => {
-    const where = at(project);
-    return where ? records('setup', "AND identity = ? AND status = 'open'", where.identity) : records('setup', "AND project = ? AND status = 'open'", project);
+  const openSetups = (project, where = undefined) => {
+    const w = where === undefined ? at(project) : where;
+    return w ? records('setup', "AND identity = ? AND status = 'open'", w.identity) : records('setup', "AND project = ? AND status = 'open'", project);
   };
-  function referencesFor(project) {
-    const identity = at(project)?.identity;
+  function referencesFor(project, where = undefined) {
+    const w = where === undefined ? at(project) : where;
+    const identity = w?.identity;
     return {
       person: records('reference', "AND level = 'person' AND status = 'standing'"),
       identity: identity ? records('reference', "AND level = 'identity' AND identity = ? AND status = 'standing'", identity) : [],
@@ -662,16 +668,18 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
     const outlet = outletOut(where?.outlet ? outletRow(where.outlet) : null);
     const arcs = identity ? records('arc', "AND identity = ? AND status = 'standing'", identity.id) : [];
     const series = identity ? records('series', "AND identity = ? AND status = 'standing'", identity.id) : [];
-    const overrides = [...overridesIn(project).entries()].map(([rule, o]) => ({ ...o, rule }));
-    const conflicts = conflictsOf(project);
+    const overridesMap = overridesIn(project, where);
+    const overrides = [...overridesMap.entries()].map(([rule, o]) => ({ ...o, rule }));
+    const checks = checksFor(project, { overrides: overridesMap });
+    const conflicts = conflictsOf(project, { where, overrides: overridesMap, checks, outlet });
     const lifts = records('lift_proposal', "AND project = ? AND status = 'open'", project);
-    const setups = openSetups(project);
+    const setups = openSetups(project, where);
     const line = identity
       ? `Work ${project} is in identity ${identity.id}${outlet ? ` on outlet ${outlet.id} (${outlet.platform})` : ', with no outlet yet'}: ${arcs.length ? 'an arc' : 'no arc yet'}, ${series.length} series, ${setups.length} open setup${setups.length === 1 ? '' : 's'}, ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'} to show the owner.`
       : `Work ${project} is in no identity yet: only its own records and the owner's person-level rules reach it.`;
     return {
       work: { id: project, level: 'work' }, identity, outlet, person: { level: 'person' },
-      arcs, series, open_setups: setups, checks: checksFor(project), overrides, conflicts, lift_proposals: lifts, references: referencesFor(project), line,
+      arcs, series, open_setups: setups, checks, overrides, conflicts, lift_proposals: lifts, references: referencesFor(project, where), line,
     };
   }
 

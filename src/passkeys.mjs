@@ -142,7 +142,9 @@ export function createPasskeys({ store, origin, now = () => Date.now(), ttlMs = 
   let failures = 0;
   const st = emptyState();
   const readEvent = store.db.prepare('SELECT id, time, kind, payload FROM events WHERE id = ?');
-  for (const ev of store.db.prepare("SELECT id, time, kind, payload FROM events WHERE actor_type = 'owner' ORDER BY id").iterate()) applyOwnerEvent(st, ev);
+  if (!store.hasPasskey || store.hasPasskey()) {
+    for (const ev of store.db.prepare("SELECT id, time, kind, payload FROM events WHERE actor_type = 'owner' ORDER BY id").iterate()) applyOwnerEvent(st, ev);
+  }
 
   const active = () => [...st.credentials.values()].filter((c) => c.active);
   const enrolled = () => active().length > 0;

@@ -74,8 +74,10 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const branches = store.listBranches({ project });
   const branchStates = new Map(store.branchStateRows(project).map((r) => [r.branch, r]));
   const branchById = new Map(branches.map((b) => [b.id, b]));
-  const standing = store.listPrecedents({ project, status: 'standing' });
-  const film = filmOf(readStore, project, { decisions, branches, precedents: standing.filter((p) => p.kind === 'pick') });
+  const picks = store.listPrecedents({ project, status: 'standing', kind: 'pick' });
+  const picksById = new Map(picks.map((p) => [p.id, p]));
+  const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
+  const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
   let top = film.root;
   if (scene !== null) {
     const s = store.sceneFor(project, scene);
@@ -91,7 +93,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const roleOf = once((lane) => store.roleOfLane(lane));
   const stepsOf = new Map();
   for (const s of store.listSteps({ project })) if (s.branch) stepsOf.set(s.branch, [...(stepsOf.get(s.branch) ?? []), s]);
-  const onVersions = standing.filter((p) => p.branches && RULING_STATUS[p.kind]);
+  const onVersions = store.listPrecedents({ project, status: 'standing', kind: Object.keys(RULING_STATUS), branchesOnly: true });
   // Live scene.role and scene.line claims for this project, read in one query for O(1) lookup per scene.
   const roleClaims = new Map();
   const lineClaims = new Map();
@@ -311,7 +313,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
 
   // Each scene's and thread's standing notes; the ones on neither are the film's.
   const notesOf = new Map();
-  for (const p of standing.filter((x) => x.kind === 'note')) {
+  for (const p of notes) {
     const at = p.thread ?? p.scene ?? FILM;
     const by = p.voice === 'owner' ? { owner: true } : { relayed: true, lane: p.relayed_by ?? null };
     const note = reader.seen(p.project, p.class) ? { id: p.id, text: p.words?.text ?? null, time: p.time, by } : { id: p.id, ...PRIVATE, time: p.time, by };
@@ -451,7 +453,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   function sceneOut(n) {
     count++;
     const r = n.row;
-    const ruling = n.pick ? standing.find((p) => p.id === n.pick.ruling) : null;
+    const ruling = n.pick ? picksById.get(n.pick.ruling) ?? null : null;
     const suggested = suggestionsFor(store, project, film, n, reader);
     const suggestedAt = [];
     if (suggested.length && n.depth < MAX_DEPTH && n.length.cmp(ZERO) > 0) {

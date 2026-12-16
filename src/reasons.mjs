@@ -43,10 +43,12 @@ function shownNow(store, project, classes) {
   const looked = new Set();
   const branches = new Set();
   const runs = new Set();
-  for (const p of store.listPrecedents({ project })) {
-    if (!RULING_STATUS[p.kind] || (classes && !classes.includes(p.class))) continue;
-    if (p.decision) ruled.add(p.decision);
-    for (const b of p.branches ?? []) branches.add(b);
+  for (const r of all("SELECT decision, class FROM precedents WHERE project = ? AND decision IS NOT NULL AND kind IN ('pick', 'rejection', 'delegation')")) {
+    if (!classes || classes.includes(r.class)) ruled.add(r.decision);
+  }
+  for (const r of all("SELECT class, json_extract(data, '$.branches') AS branches FROM precedents WHERE project = ? AND json_extract(data, '$.branches') IS NOT NULL AND kind IN ('pick', 'rejection', 'delegation')")) {
+    if (classes && !classes.includes(r.class)) continue;
+    for (const b of JSON.parse(r.branches) ?? []) branches.add(b);
   }
   // A look shows what the choice held then: a version made after it waits.
   for (const r of store.listReveals(project)) {

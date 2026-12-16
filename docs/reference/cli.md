@@ -35,6 +35,7 @@ Starts the daemon.
 | `--cache <dir>` | Shared build cache folder for the compiled Swift extractor (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
 | `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. |
+| `--verify-full` | Bypass the signed startup checkpoint and run full hash-chain verification and view rebuilds on startup, refreshing the checkpoint on clean close. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
 | `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the extractor. `tier`, the default, runs proxies at utility and analysis at background. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
 | `--remux-hevc` | Copy HEVC video into an MP4 instead of encoding an H.264 proxy, for files that need no other change. Off by default. |

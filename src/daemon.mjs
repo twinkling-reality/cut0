@@ -159,8 +159,22 @@ export async function startDaemon(opts = {}) {
   const key = fresh ? crypto.randomBytes(32) : Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
   if (key.length !== 32) throw new Error(`cut0 will not start: ${keyFile} is not a 32-byte key.`);
   const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
+  let keptHead = null;
+  if (!fresh && !opts.acceptLog) {
+    try {
+      const hst = fs.lstatSync(headFile);
+      if (hst.isFile()) {
+        const parsed = JSON.parse(fs.readFileSync(headFile, 'utf8'));
+        if (parsed && typeof parsed === 'object' && Number.isSafeInteger(parsed.id) && typeof parsed.hash === 'string') keptHead = parsed;
+      }
+    } catch { keptHead = null; }
+  }
   let stream = null;
-  const store = openStore(path.join(realData, 'cut0.db'), { key, onHead: (h) => { writeHead(h); stream?.wake(); } });
+  const store = openStore(path.join(realData, 'cut0.db'), {
+    key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
+    expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
+    onHead: (h) => { writeHead(h); stream?.wake(); },
+  });
   unsecret = (t) => store.activity.unsecret(t);
   const ownerText = (body) => {
     if (store.activity.carries(JSON.stringify(body ?? null))) throw new Refusal({ field: 'text', why: 'secret', fix: 'a key cut0 keeps secret was in the text, so it was not saved: take the key out and send it again.' });
@@ -169,30 +183,37 @@ export async function startDaemon(opts = {}) {
   let chain;
   let views;
   try {
-    const stop = (why) => {
-      if (opts.acceptLog) { log(`ACCEPTED AS IT IS (--accept-log): ${why}`); return; }
-      throw new Error(`cut0 will not start: ${why} Start with --accept-log only if you know why, for example after restoring a backup.`);
-    };
-    const keyed = store.db.prepare('SELECT 1 FROM events WHERE schema >= 2 LIMIT 1').get();
-    if (fresh && keyed) stop(`the event log was chained with a key that is not in ${realKeys}.`);
-    chain = store.verifyChain();
-    if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: it was changed outside the daemon.`);
-    const now = store.head();
-    const kept = fs.existsSync(headFile) ? JSON.parse(fs.readFileSync(headFile, 'utf8')) : null;
-    if (kept) {
-      const at = kept.id > 0 ? store.db.prepare('SELECT hash FROM events WHERE id = ?').get(kept.id) : null;
-      if (kept.id > now.id) stop(`the event log ends at event ${now.id}, but the head kept in the key folder is event ${kept.id}: events were cut off the end.`);
-      else if (kept.id > 0 && at?.hash !== kept.hash) stop(`event ${kept.id} no longer matches the head kept in the key folder.`);
-    } else if (!fresh && now.id > 0) stop('the log head kept in the key folder is missing.');
-    if (fresh) {
-      writeSecret(keyFile, `${key.toString('hex')}\n`);
-      if (now.id > 0) log(`made a log key; the ${now.id} events before it are chained with SHA-256 and anchored by the head`);
+    if (store.fastPath && !opts.verifyFull && !opts.acceptLog && !fresh) {
+      const now = store.head();
+      chain = { ok: true, events: now.id, head: now.hash, keyed: store.verifiedKeyed, fastPath: true };
+      views = { changed: [], fastPath: true };
+      if (opts.seed !== false) seedConcepts(store, { log });
+    } else {
+      const stop = (why) => {
+        if (opts.acceptLog) { store.invalidateCheckpoint(); log(`ACCEPTED AS IT IS (--accept-log): ${why}`); return; }
+        throw new Error(`cut0 will not start: ${why} Start with --accept-log only if you know why, for example after restoring a backup.`);
+      };
+      const keyed = store.db.prepare('SELECT 1 FROM events WHERE schema >= 2 LIMIT 1').get();
+      if (fresh && keyed) stop(`the event log was chained with a key that is not in ${realKeys}.`);
+      chain = store.verifyChain();
+      if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: it was changed outside the daemon.`);
+      const now = store.head();
+      const kept = fs.existsSync(headFile) ? JSON.parse(fs.readFileSync(headFile, 'utf8')) : null;
+      if (kept) {
+        const at = kept.id > 0 ? store.db.prepare('SELECT hash FROM events WHERE id = ?').get(kept.id) : null;
+        if (kept.id > now.id) stop(`the event log ends at event ${now.id}, but the head kept in the key folder is event ${kept.id}: events were cut off the end.`);
+        else if (kept.id > 0 && at?.hash !== kept.hash) stop(`event ${kept.id} no longer matches the head kept in the key folder.`);
+      } else if (!fresh && now.id > 0) stop('the log head kept in the key folder is missing.');
+      if (fresh) {
+        writeSecret(keyFile, `${key.toString('hex')}\n`);
+        if (now.id > 0) log(`made a log key; the ${now.id} events before it are chained with SHA-256 and anchored by the head`);
+      }
+      writeHead(now);
+      // Views are rebuilt from the log at every full start; a table that differs was changed outside the daemon.
+      views = store.rebuildViews();
+      if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
+      if (opts.seed !== false) seedConcepts(store, { log });
     }
-    writeHead(now);
-    // Views are rebuilt from the log at every start; a table that differs was changed outside the daemon.
-    views = store.rebuildViews();
-    if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
-    if (opts.seed !== false) seedConcepts(store, { log });
   } catch (e) {
     store.close();
     throw e;
@@ -299,7 +320,8 @@ export async function startDaemon(opts = {}) {
   const firstLink = newCode();
   const hasSession = (req) => same(req.headers[SESSION_HEADER], session);
   // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
-  const sign = (p, exp) => crypto.createHmac('sha256', session).update(`media\n${p}\n${exp}`).digest('base64url');
+  const sessionKey = crypto.createSecretKey(Buffer.from(session));
+  const sign = (p, exp) => crypto.createHmac('sha256', sessionKey).update(`media\n${p}\n${exp}`).digest('base64url');
   const signed = (p) => { const exp = Math.floor(Date.now() / 1000) + MEDIA_TTL_S; return `${p}?exp=${exp}&sig=${sign(p, exp)}`; };
   const signedNow = (p, url) => {
     const exp = Number(url.searchParams.get('exp'));
@@ -349,9 +371,9 @@ export async function startDaemon(opts = {}) {
     made: post.made, detail: post.detail, where: post.where, supersedes: post.supersedes, superseded_by: post.superseded_by, older: post.older,
     status: post.status, answers: post.answers, comments: post.comments,
   };
-  const assetCard = (a, project) => a && {
+  const assetCard = (a, project, firstPath = undefined) => a && {
     id: a.id, type: a.type, duration: a.duration ?? null, width: a.width ?? null, height: a.height ?? null, rate: a.rate ?? null,
-    status: store.holdOf(a.id, store.assetPaths(a.id, project)[0]?.path) === true ? 'held' : a.media?.status ?? 'pending',
+    status: store.holdOf(a.id, firstPath !== undefined ? firstPath : store.assetPaths(a.id, project)[0]?.path) === true ? 'held' : a.media?.status ?? 'pending',
     url: signed(`/media/asset/${a.id}/file`), poster: a.type === 'audio' ? null : signed(`/media/asset/${a.id}/poster`),
   };
   const remakeFor = (asset, { released = false } = {}) => {
@@ -535,10 +557,15 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
           const projects = store.listProjects();
+          let assets = [];
+          if (project) {
+            const firstPaths = store.hasHolds() ? store.assetFirstPaths(project) : null;
+            assets = store.listAssets(project).map((a) => assetCard(a, project, firstPaths ? (firstPaths.get(a.id) ?? null) : null));
+          }
           return sendJson(res, 200, {
             projects, queue: store.queue(project).map(present),
             posts: store.listPosts({ project }).slice(-200).map(present),
-            assets: project ? store.listAssets(project).map((a) => assetCard(a, project)) : [],
+            assets,
             claims: project ? store.listClaims({ project, limit: 1000 }) : [],
             jobs: store.jobSummary(project), exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
             since_seen: project ? store.sinceSeen(project) : store.sinceSeenAll(),

@@ -115,26 +115,28 @@ export function createProjectContext(store, project, reader) {
     return h;
   });
 
-  let loudnessMap = null;
+  // Latest loudness.momentary per asset, loaded lazily per requested asset.
+  const loudnessMap = new Map();
+  const loudnessStmt = store.db.prepare(
+    "SELECT run, value FROM observations WHERE project = ? AND asset = ? AND name = 'loudness.momentary' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC LIMIT 1",
+  );
   function getLoudness(assetId) {
     if (!assetId) return null;
-    if (!loudnessMap) {
-      loudnessMap = new Map();
-      const rows = store.db.prepare(
-        "SELECT asset, run, value FROM observations WHERE project = ? AND name = 'loudness.momentary' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
-      ).all(project);
-      for (const r of rows) {
-        if (!r.asset || loudnessMap.has(r.asset)) continue;
-        try {
-          const obs = { name: 'loudness.momentary', run: r.run, about: { asset: r.asset, in_s: null, out_s: null }, value: JSON.parse(r.value) };
-          const safe = reader.owner ? obs : underHold(obs, mergedHoldOf(r.asset), muted);
-          loudnessMap.set(r.asset, safe?.value ?? null);
-        } catch {
-          loudnessMap.set(r.asset, null);
+    for (const id of aliasesOf(assetId)) {
+      if (!loudnessMap.has(id)) {
+        const r = loudnessStmt.get(project, id);
+        if (!r) {
+          loudnessMap.set(id, null);
+        } else {
+          try {
+            const obs = { name: 'loudness.momentary', run: r.run, about: { asset: id, in_s: null, out_s: null }, value: JSON.parse(r.value) };
+            const safe = reader.owner ? obs : underHold(obs, mergedHoldOf(id), muted);
+            loudnessMap.set(id, safe?.value ?? null);
+          } catch {
+            loudnessMap.set(id, null);
+          }
         }
       }
-    }
-    for (const id of aliasesOf(assetId)) {
       const s = loudnessMap.get(id);
       if (s) return s;
     }
@@ -218,22 +220,24 @@ export function createProjectContext(store, project, reader) {
 
   const canonicalAsset = (assetId) => (assetId ? fcpFileMap.get(assetId) ?? assetId : null);
 
-  let seqNames = null;
+  // Sequence names (fcp.name, Class P), loaded lazily per requested sequence.
+  const seqNames = new Map();
+  const seqNameStmt = store.db.prepare(
+    "SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.name' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
+  );
   function sequenceName(seqId) {
-    if (!seqNames) {
-      seqNames = new Map();
-      const rows = store.db.prepare(
-        "SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.name' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
-      ).all(project);
-      for (const r of rows) {
-        if (!r.asset || seqNames.has(r.asset)) continue;
+    if (!seqId) return null;
+    if (!seqNames.has(seqId)) {
+      let found = null;
+      for (const r of seqNameStmt.all(project, seqId)) {
         try {
           const v = JSON.parse(r.value);
-          if (v?.of === 'project' && typeof v.name === 'string') seqNames.set(r.asset, v.name);
+          if (v?.of === 'project' && typeof v.name === 'string') { found = v.name; break; }
         } catch { /* ignore */ }
       }
+      seqNames.set(seqId, found);
     }
-    return seqNames.get(seqId) ?? null;
+    return seqNames.get(seqId);
   }
 
   return { store, readStore, project, reader, assetOf, fcpFileMap, aliasesOf, mergedHoldOf, canonicalAsset, isAssetRangeHeld, isUriHeld, getLoudness, getBeats, getAllBeats, hasAnyBeatsFor, sequenceName };

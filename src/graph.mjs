@@ -1002,7 +1002,8 @@ export function graphStore(ctx) {
   function decisionOut(row, rulingRows = null) {
     if (!row) return null;
     const d = JSON.parse(row.data);
-    const rulings = (rulingRows ?? all("SELECT * FROM precedents WHERE decision = ? ORDER BY event", row.id)).map(precedentOut);
+    const rulings = (rulingRows ?? all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+      FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id WHERE p.decision = ? ORDER BY p.event`, row.id)).map((r) => precedentOut(r, d));
     const live = rulings.filter((p) => p.status === 'standing' && RULINGS.has(p.kind)).at(-1) ?? null;
     // A ruling relayed from chat stays "relayed" until the owner confirms or corrects it on the board
     // (an owner ruling on the same decision then supersedes it).
@@ -1015,16 +1016,19 @@ export function graphStore(ctx) {
       superseded_by: row.superseded_by, status, ruling: live ? live.id : null, precedents: rulings.map((p) => p.id),
     };
   }
-  function precedentOut(row) {
+  function precedentOut(row, decisionData = undefined) {
     if (!row) return null;
     const p = JSON.parse(row.data);
-    const d = p.decision ? JSON.parse(decisionRow(p.decision)?.data ?? 'null') : null;
+    const d = decisionData !== undefined ? decisionData : (p.decision ? JSON.parse(decisionRow(p.decision)?.data ?? 'null') : null);
     const versions = branchLabels(db, p.branches);
     const label = (id) => d?.options.find((o) => o.id === id)?.label ?? versions?.get(id) ?? null;
     const named = d || versions;
+    const lv = 'l_level' in row
+      ? (row.l_level ? { level: row.l_level, ...(row.l_identity ? { identity: row.l_identity } : {}), ...(row.l_outlet ? { outlet: row.l_outlet } : {}), ...(row.l_lock ? { lock: row.l_lock } : {}) } : { level: 'work' })
+      : precedentLevelOf(db, row.id);
     return {
       id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
-      ...precedentLevelOf(db, row.id),
+      ...lv,
       voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}), class: row.class,
       decision: p.decision ?? null, scene: row.scene, thread: p.thread ?? null, topics: p.topics ?? [],
       question: d?.question ?? p.question ?? null,
@@ -1155,25 +1159,35 @@ export function graphStore(ctx) {
   // every one on the whole film, and every standing rule or kind-wide no that shares a topic.
   // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
-  function standingFor({ project, scene, thread = null, topics = [], projects }) {
-    const near = scene ? ctx.scenesAround(project, scene) : null;
+  function standingFor({ project, scene, thread = null, topics = [], projects, otherOnly = false }) {
+    const near = !otherOnly && scene ? ctx.scenesAround(project, scene) : null;
     // The threads that span the scene, or the one thread worked on (threads.mjs).
-    const threads = new Set(thread ? [thread] : scene ? ctx.threadsOver(project, scene) : []);
-    const rows = all(`SELECT p.*, l.level, l.identity AS l_identity, l.outlet AS l_outlet FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
-      WHERE p.status IN ('standing', 'open') ORDER BY p.event DESC`);
+    const threads = new Set(otherOnly ? [] : thread ? [thread] : scene ? ctx.threadsOver(project, scene) : []);
+    const rows = otherOnly
+      ? all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+          FROM precedent_levels l JOIN precedents p ON p.id = l.precedent
+          WHERE l.level <> 'work' AND p.project <> ? AND p.status IN ('standing', 'open')
+          ORDER BY p.event DESC`, project)
+      : all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+          FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+          WHERE p.project = ? AND p.status IN ('standing', 'open')
+          UNION ALL
+          SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+          FROM precedent_levels l JOIN precedents p ON p.id = l.precedent
+          WHERE l.level <> 'work' AND p.project <> ? AND p.status IN ('standing', 'open')
+          ORDER BY event DESC`, project, project);
     const want = new Set(topics);
     const hits = [];
     for (const r of rows) {
       if (projects && !projects(r.project, r.class)) continue;
       const here = r.project === project;
-      const above = (r.level ?? 'work') !== 'work';
-      if (!here && !(above && reaches(db, project, { level: r.level, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
-      const tp = JSON.parse(r.topics);
+      const above = (r.l_level ?? 'work') !== 'work';
+      if (!here && !(above && reaches(db, project, { level: r.l_level, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
       const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
       const sameScene = here && near && near.has(r.scene);
       const onThread = here && r.scene === null ? JSON.parse(r.data).thread ?? null : null;
       const whole = here && (r.scene === FILM || (r.scene === null && !onThread));
-      const shared = tp.some((t) => want.has(t));
+      const shared = want.size > 0 && JSON.parse(r.topics).some((t) => want.has(t));
       if (sameScene || whole || shared || (onThread && threads.has(onThread)) || (above && !here)) hits.push({ row: r, wide });
     }
     hits.sort((a, b) => Number(b.wide) - Number(a.wide));
@@ -1252,6 +1266,8 @@ export function graphStore(ctx) {
     // The same content again is not written twice.
     putConcept(env, input) {
       const c = checkConcept(env, input);
+      const existing = conceptRow(c.id);
+      if (existing && existing.digest === c.digest) return { id: c.id, changed: false };
       return tx(() => {
         const row = conceptRow(c.id);
         if (row && row.digest === c.digest) return { id: c.id, changed: false };
@@ -1346,18 +1362,51 @@ export function graphStore(ctx) {
     listDecisions({ project, scene, live = true } = {}) {
       const inside = scene && project ? ctx.scenesUnder(project, scene) : null;
       const rulings = new Map();
-      for (const r of all(`SELECT * FROM precedents WHERE decision IS NOT NULL ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : []))) {
-        rulings.set(r.decision, [...(rulings.get(r.decision) ?? []), r]);
+      for (const r of all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+        FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+        WHERE p.decision IS NOT NULL ${project ? 'AND p.project = ?' : ''} ORDER BY p.event`, ...(project ? [project] : []))) {
+        let list = rulings.get(r.decision);
+        if (!list) { list = []; rulings.set(r.decision, list); }
+        list.push(r);
       }
       return all(`SELECT * FROM decisions WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ${live ? 'AND superseded_by IS NULL' : ''} ORDER BY event`, ...(project ? [project] : []))
         .filter((r) => !inside || inside.has(r.scene)).map((r) => decisionOut(r, rulings.get(r.id) ?? []));
     },
-    getPrecedent: (id) => precedentOut(get('SELECT * FROM precedents WHERE id = ?', id)),
-    listPrecedents({ project, scene, status, kind } = {}) {
+    getPrecedent: (id) => precedentOut(get(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+      FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id WHERE p.id = ?`, id)),
+    listPrecedents({ project, scene, status, kind, classes, branchesOnly = false, wideOnly = false } = {}) {
       const near = scene && project ? ctx.scenesAround(project, scene) : null;
-      return all(`SELECT * FROM precedents WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ORDER BY event`, ...(project ? [project] : []))
-        .filter((r) => (!near || near.has(r.scene) || r.scene === FILM || r.scene === null) && (!status || [].concat(status).includes(r.status)) && (!kind || r.kind === kind))
-        .map(precedentOut);
+      const where = [];
+      const args = [];
+      if (project) { where.push('p.project = ?'); args.push(project); }
+      if (status) {
+        const list = [].concat(status);
+        if (list.length === 1) { where.push('p.status = ?'); args.push(list[0]); }
+        else if (list.length) { where.push(`p.status IN (${list.map(() => '?').join(', ')})`); args.push(...list); }
+      }
+      if (kind) {
+        const list = [].concat(kind);
+        if (list.length === 1) { where.push('p.kind = ?'); args.push(list[0]); }
+        else if (list.length) { where.push(`p.kind IN (${list.map(() => '?').join(', ')})`); args.push(...list); }
+      }
+      if (classes) {
+        const list = [].concat(classes);
+        if (!list.length) return [];
+        if (list.length === 1) { where.push('p.class = ?'); args.push(list[0]); }
+        else { where.push(`p.class IN (${list.map(() => '?').join(', ')})`); args.push(...list); }
+      }
+      if (branchesOnly) where.push("json_extract(p.data, '$.branches') IS NOT NULL");
+      if (wideOnly) where.push(`(p.scope <> 'item' OR p.kind IN ('rule', 'reversal', 'correction') OR p.scene IS NULL OR p.scene = '${FILM}')`);
+      const sql = `SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+        FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+        ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.event`;
+      const rows = all(sql, ...args);
+      const out = [];
+      for (const r of rows) {
+        if (near && !near.has(r.scene) && r.scene !== FILM && r.scene !== null) continue;
+        out.push(precedentOut(r));
+      }
+      return out;
     },
     searchPrecedents,
     standingFor,

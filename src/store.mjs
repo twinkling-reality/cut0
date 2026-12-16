@@ -13,6 +13,8 @@
 // not written by an extractor run, and the release of a hold by anyone but the owner.
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
@@ -145,6 +147,7 @@ CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL,
 -- The allows of a no for a run, auth-bearing events, and per-project non-N counts, found without reading every event.
 CREATE INDEX IF NOT EXISTS events_allow ON events (id) WHERE kind = 'allow';
 CREATE INDEX IF NOT EXISTS events_auth ON events (id) WHERE kind IN ('token', 'revoke', 'setting', 'hold', 'passkey');
+CREATE INDEX IF NOT EXISTS events_owner ON events (id) WHERE actor_type = 'owner';
 CREATE INDEX IF NOT EXISTS events_proj_id ON events (project, id, class) WHERE class <> 'N';
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
@@ -161,12 +164,21 @@ ${BATCH_VIEWS}`;
 const VIEW_INDEXES = `
 CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
 CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
+CREATE INDEX IF NOT EXISTS observations_proj_name ON observations (project, name, asset, in_s, event);
 CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
 CREATE INDEX IF NOT EXISTS exports_proj_event ON exports (project, event);
 CREATE INDEX IF NOT EXISTS posts_proj_kind_event ON posts (project, kind, superseded_by, event, id);
 CREATE INDEX IF NOT EXISTS answers_post_author ON answers (post, author);
 CREATE INDEX IF NOT EXISTS scene_proposals_proj_status_event ON scene_proposals (project, status, event);
+CREATE INDEX IF NOT EXISTS precedents_proj_status_kind ON precedents (project, status, kind, event);
+CREATE INDEX IF NOT EXISTS precedents_proj_event ON precedents (project, event);
+CREATE INDEX IF NOT EXISTS precedents_decision ON precedents (project, decision, event) WHERE decision IS NOT NULL;
+CREATE INDEX IF NOT EXISTS precedents_branches ON precedents (project, status, event) WHERE json_extract(data, '$.branches') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS precedent_levels_above ON precedent_levels (level, event) WHERE level <> 'work';
+CREATE INDEX IF NOT EXISTS claims_proj_live_event ON claims (project, event) WHERE superseded_by IS NULL;
+CREATE INDEX IF NOT EXISTS claims_proj_pred_live ON claims (project, predicate, event) WHERE superseded_by IS NULL AND status <> 'rejected';
 `;
+const CALLS_INDEXES = "CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start';";
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
 // or the CPU) and has a tier: board media and proxies before any analysis, analysis before the
@@ -255,6 +267,165 @@ const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold', 'passkey'];
 const ROW_SUM = (1n << 120n) - 1n;
 const MOMENT_OBS = new Set(['speech.text', 'segment.moment', 'music.section', 'music.mark', 'sound.windows', 'vision.frames']);
 
+export const CHECKPOINT_FILE = 'checkpoint.json';
+const CHECKPOINT_VERSION = 1;
+const CHECKPOINT_DOMAIN = 'cut0.startup-checkpoint.v1';
+const CHECKPOINT_MAX_BYTES = 64 * 1024;
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
+const HEX64 = /^[0-9a-f]{64}$/;
+export const SCHEMA_HASH = sha256(JSON.stringify({
+  schema_version: SCHEMA_VERSION,
+  schema_keyed: SCHEMA_KEYED,
+  schema: SCHEMA,
+  views: VIEWS,
+  view_indexes: VIEW_INDEXES,
+  view_tables: VIEW_TABLES,
+  jobs: JOBS,
+  job_indexes: JOB_INDEXES,
+  preview_queue: PREVIEW_QUEUE,
+  seen_table: SEEN_TABLE,
+  calls: CALLS,
+  calls_indexes: CALLS_INDEXES,
+}));
+
+function sameHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !HEX64.test(a) || !HEX64.test(b)) return false;
+  return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+function checkpointMac(hmacKey, cp) {
+  const text = `${CHECKPOINT_DOMAIN}\n${JSON.stringify([
+    cp.v,
+    cp.last_event_id,
+    cp.last_event_hash,
+    cp.keyed,
+    cp.schema_version,
+    cp.schema_hash,
+    cp.view_digests_hash,
+    cp.db_size,
+    cp.db_sha256,
+  ])}`;
+  return crypto.createHmac('sha256', hmacKey).update(text).digest('hex');
+}
+
+function emptySidecar(file) {
+  try {
+    const st = fs.lstatSync(file);
+    return st.isFile() && st.size === 0;
+  } catch (e) {
+    return e?.code === 'ENOENT';
+  }
+}
+
+function hashDbFile(file, expectedSize = null) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size <= 0) return null;
+    if (expectedSize !== null && st.size !== expectedSize) return null;
+    const hash = crypto.createHash('sha256');
+    const buf = Buffer.allocUnsafe(Math.min(HASH_CHUNK_BYTES, st.size));
+    let total = 0;
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(n === buf.length ? buf : buf.subarray(0, n));
+      total += n;
+    }
+    if (total !== st.size) return null;
+    return { size: st.size, sha256: hash.digest('hex') };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+function readCheckpoint(cpFile, hmacKey) {
+  let fd = null;
+  try {
+    fd = fs.openSync(cpFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > CHECKPOINT_MAX_BYTES) return null;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return null;
+    if ((st.mode & 0o077) !== 0) return null;
+    const raw = fs.readFileSync(fd, 'utf8');
+    const cp = JSON.parse(raw);
+    if (!cp || typeof cp !== 'object' || Array.isArray(cp)) return null;
+    if (cp.v !== CHECKPOINT_VERSION) return null;
+    if (!Number.isSafeInteger(cp.last_event_id) || cp.last_event_id < 0) return null;
+    if (!HEX64.test(cp.last_event_hash)) return null;
+    if (typeof cp.keyed !== 'boolean') return null;
+    if (cp.schema_version !== SCHEMA_KEYED) return null;
+    if (cp.schema_hash !== SCHEMA_HASH) return null;
+    if (!HEX64.test(cp.view_digests_hash)) return null;
+    if (!Number.isSafeInteger(cp.db_size) || cp.db_size <= 0) return null;
+    if (!HEX64.test(cp.db_sha256)) return null;
+    if (!HEX64.test(cp.hmac)) return null;
+    if (!sameHex(checkpointMac(hmacKey, cp), cp.hmac)) return null;
+    return cp;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+function readHeadFile(headFile) {
+  let fd = null;
+  try {
+    fd = fs.openSync(headFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > CHECKPOINT_MAX_BYTES) return null;
+    const h = JSON.parse(fs.readFileSync(fd, 'utf8'));
+    if (!h || typeof h !== 'object' || Array.isArray(h)) return null;
+    if (!Number.isSafeInteger(h.id) || h.id < 0 || !HEX64.test(h.hash)) return null;
+    return h;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+function writeCheckpointAtomic(keyDir, cp) {
+  const cpFile = path.join(keyDir, CHECKPOINT_FILE);
+  const tmp = path.join(keyDir, `${CHECKPOINT_FILE}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  let fd = null;
+  try {
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    const data = Buffer.from(`${JSON.stringify(cp)}\n`, 'utf8');
+    fs.writeSync(fd, data, 0, data.length, 0);
+    fs.fchmodSync(fd, 0o600);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmp, cpFile);
+    let dfd = null;
+    try {
+      dfd = fs.openSync(keyDir, fs.constants.O_RDONLY);
+      fs.fsyncSync(dfd);
+    } catch { /* best-effort directory sync */ } finally {
+      if (dfd !== null) try { fs.closeSync(dfd); } catch { /* ignore */ }
+    }
+    return true;
+  } catch {
+    if (fd !== null) try { fs.closeSync(fd); } catch { /* ignore */ }
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    return false;
+  }
+}
+
+function removeCheckpoint(cpFile) {
+  if (!cpFile) return;
+  try { fs.unlinkSync(cpFile); } catch { /* absent */ }
+}
+
+function fastViewCommitment(db, headHash, prevHash) {
+  const counts = VIEW_TABLES.map((t) => [t, db.prepare(`SELECT count(*) AS n FROM ${t}`).get().n]);
+  return sha256(JSON.stringify([prevHash ?? null, headHash, counts]));
+}
+
 function holdIndex() {
   const all = new Map();
   const paths = new Map();
@@ -308,47 +479,117 @@ export function autoKey(p) {
 }
 
 // key: the HMAC key for the chain (new events are schema 2); without one, events are chained with
-// SHA-256 (schema 1). onHead(head) is called after each commit that moved the log head. now: the
-export function openStore(file, { key = null, onHead = null, now = () => Date.now(), activityBytes, activityTotal } = {}) {
+// SHA-256 (schema 1). keyDir: private key folder where the HMAC-signed startup checkpoint lives.
+// verifyFull: bypass the authenticated startup checkpoint and run full DDL/chain/view checks.
+// gives one; activityTotal: what the whole activity log holds.
+export function openStore(file, {
+  key = null, keyDir = null, verifyFull = false, expectedHead = undefined, requireHead = false,
+  onHead = null, now = () => Date.now(), activityBytes, activityTotal,
+} = {}) {
   const hmacKey = key ? crypto.createSecretKey(key) : null;
+  let realKeyDir = null;
+  if (hmacKey && typeof keyDir === 'string' && keyDir && file !== ':memory:') {
+    try { realKeyDir = fs.realpathSync(keyDir); } catch { realKeyDir = path.resolve(keyDir); }
+  }
+  const cpFile = realKeyDir ? path.join(realKeyDir, CHECKPOINT_FILE) : null;
+
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL');
-  db.exec('PRAGMA synchronous = FULL');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA cache_size = -64000');
-  db.exec(SCHEMA);
-  syncTriggers(db);
-  // Views an older cut0 made with other columns are made again, and filled from the log below.
+  db.exec('PRAGMA synchronous = FULL');
+
+  let fastCp = null;
+  if (cpFile && hmacKey && !verifyFull) {
+    const cp = readCheckpoint(cpFile, hmacKey);
+    if (cp) {
+      let headOk = true;
+      if (expectedHead !== undefined) {
+        headOk = expectedHead !== null && expectedHead.id === cp.last_event_id && expectedHead.hash === cp.last_event_hash;
+      } else {
+        const hf = path.join(realKeyDir, 'head.json');
+        let hasHead = false;
+        try { fs.lstatSync(hf); hasHead = true; } catch { hasHead = false; }
+        if (hasHead) {
+          const kept = readHeadFile(hf);
+          headOk = kept !== null && kept.id === cp.last_event_id && kept.hash === cp.last_event_hash;
+        } else if (requireHead && cp.last_event_id > 0) {
+          headOk = false;
+        }
+      }
+      if (headOk) {
+        let inReadTx = false;
+        try {
+          const jm = db.prepare('PRAGMA journal_mode').get()?.journal_mode;
+          if (jm === 'wal' && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+            db.exec('BEGIN DEFERRED');
+            inReadTx = true;
+            const dbHead = db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1').get() ?? { id: 0, hash: ZERO };
+            const dv1 = db.prepare('PRAGMA data_version').get().data_version;
+            if (dbHead.id === cp.last_event_id && dbHead.hash === cp.last_event_hash && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+              const hashed = hashDbFile(file, cp.db_size);
+              const dv2 = db.prepare('PRAGMA data_version').get().data_version;
+              if (hashed && sameHex(hashed.sha256, cp.db_sha256) && dv1 === dv2 && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+                fastCp = cp;
+              }
+            }
+            db.exec('COMMIT');
+            inReadTx = false;
+          }
+        } catch {
+          if (inReadTx) { try { db.exec('ROLLBACK'); } catch { /* ignore */ } }
+          fastCp = null;
+        }
+      }
+    }
+  }
+
   let stale = false;
-  const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
-  const hasTable = (table) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
-  const hadEvents = !!db.prepare('SELECT 1 FROM events LIMIT 1').get();
-  const hadBranchStates = hasTable('branch_states');
-  const hadPriorRoutes = hasTable('prior_routes');
-  const hadBatches = hasTable('batches');
-  try {
-    db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches))) {
+  if (!fastCp) {
+    // Remove any stale or invalid checkpoint before full initialization so it can never validate a tampered DB.
+    if (cpFile) removeCheckpoint(cpFile);
+    db.exec('PRAGMA journal_mode = WAL');
+    db.exec(SCHEMA);
+    syncTriggers(db);
+    // Views an older cut0 made with other columns are made again, and filled from the log below.
+    const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+    const hasTable = (table) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+    const hadEvents = !!db.prepare('SELECT 1 FROM events LIMIT 1').get();
+    const hadBranchStates = hasTable('branch_states');
+    const hadPriorRoutes = hasTable('prior_routes');
+    const hadBatches = hasTable('batches');
+    try {
+      db.exec(VIEWS);
+      if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches))) {
+        for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
+        db.exec(VIEWS);
+        stale = true;
+      }
+      db.exec(VIEW_INDEXES);
+    } catch {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
+      db.exec(VIEW_INDEXES);
       stale = true;
     }
-    db.exec(VIEW_INDEXES);
-  } catch {
-    for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
-    db.exec(VIEWS);
-    db.exec(VIEW_INDEXES);
-    stale = true;
+    db.exec(JOBS);
+    db.exec('BEGIN');
+    try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+    db.exec(JOB_INDEXES);
+    db.exec(PREVIEW_QUEUE);
+    db.exec(SEEN_TABLE);
+    db.exec(CALLS);
+    syncTriggers(db, CALLS);
+    db.exec(CALLS_INDEXES);
   }
-  db.exec(JOBS);
-  db.exec('BEGIN');
-  try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
-  db.exec(JOB_INDEXES);
-  db.exec(PREVIEW_QUEUE);
-  db.exec(SEEN_TABLE);
-  db.exec(CALLS);
-  syncTriggers(db, CALLS);
-  db.exec("CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start'");
+
+  const fastPath = fastCp !== null;
+  let chainVerified = fastPath;
+  let viewsVerified = fastPath;
+  let checkpointBlocked = false;
+  let cachedViewDigestsHash = fastCp ? fastCp.view_digests_hash : null;
+  let cachedViewDigestsAt = fastCp ? fastCp.last_event_hash : null;
+  let initialDataVersion = fastPath ? db.prepare('PRAGMA data_version').get().data_version : null;
+  let closed = false;
 
   const q = {
     head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
@@ -376,6 +617,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
     job: db.prepare('SELECT * FROM jobs WHERE id = ?'),
     lastJob: db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs WHERE project = ?'),
+    projectAssetCounts: db.prepare('SELECT a.type, count(DISTINCT a.id) AS n FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? GROUP BY a.type'),
   };
   q.verifyRows.setReturnArrays(true);
   const prepApply = () => ({
@@ -432,6 +674,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   // append(). Rows written into their view tables from outside change nothing here. passkey: whether
   // the owner has enrolled one (src/passkeys.mjs keeps the rest). at: counts the changes to tokens.
   const auth = { tokens: new Map(), settings: new Map(), holds: holdIndex(), passkey: false, at: 0 };
+  const settingsCache = new Map();
   // heldOf's answers since the last event (head is a new object after each).
   const heldMemo = { at: null, of: new Map() };
   function authApply(ev) {
@@ -446,12 +689,14 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     } else if (ev.kind === 'setting') {
       if (!auth.settings.has(ev.project)) auth.settings.set(ev.project, new Map());
       auth.settings.get(ev.project).set(p.name, p.value);
+      settingsCache.delete(ev.project);
     } else applyHold(auth.holds, p, ev);
   }
   function loadAuth() {
     auth.at++;
     auth.tokens.clear();
     auth.settings.clear();
+    settingsCache.clear();
     auth.holds.clear();
     auth.passkey = false;
     const kinds = AUTH_KINDS.map((k) => `'${k}'`).join(', ');
@@ -691,7 +936,15 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     }
     return row;
   }
-  const settingsOf = (project) => Object.fromEntries([...(auth.settings.get(project) ?? new Map())].sort(([a], [b]) => a.localeCompare(b)));
+  const settingOf = (project, name) => auth.settings.get(project)?.get(name);
+  const settingsOf = (project) => {
+    let cached = settingsCache.get(project);
+    if (!cached) {
+      cached = Object.fromEntries([...(auth.settings.get(project) ?? new Map())].sort(([a], [b]) => a.localeCompare(b)));
+      settingsCache.set(project, cached);
+    }
+    return { ...cached };
+  };
 
   // ---------- reading ----------
 
@@ -786,8 +1039,9 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   // Check every event's hash against the one before it. Returns the first event that does not match.
   // Unkeyed (schema 1) events may only come before the first keyed one. With incremental, only the
   // events after the last check are read.
-  let verified = { id: 0, hash: ZERO, keyed: false };
+  let verified = fastCp ? { id: fastCp.last_event_id, hash: fastCp.last_event_hash, keyed: fastCp.keyed } : { id: 0, hash: ZERO, keyed: false };
   function verifyChain({ incremental = false } = {}) {
+    const dvStart = incremental ? initialDataVersion : db.prepare('PRAGMA data_version').get().data_version;
     let { id: n, hash: prev, keyed } = incremental ? verified : { id: 0, hash: ZERO, keyed: false };
     for (const row of q.verifyRows.iterate(n)) {
       n++;
@@ -796,15 +1050,31 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const rowPrev = row[17];
       const rowHash = row[18];
       if (schema >= SCHEMA_KEYED) keyed = true;
-      else if (keyed) return { ok: false, events: n, bad: rowId, why: 'an unkeyed event after keyed ones' };
-      if (rowPrev !== prev || rowId !== n) return { ok: false, events: n, bad: rowId };
+      else if (keyed) {
+        chainVerified = false;
+        viewsVerified = false;
+        return { ok: false, events: n, bad: rowId, why: 'an unkeyed event after keyed ones' };
+      }
+      if (rowPrev !== prev || rowId !== n) {
+        chainVerified = false;
+        viewsVerified = false;
+        return { ok: false, events: n, bad: rowId };
+      }
       row.length = 17;
       const text = `${prev}\n${JSON.stringify(row)}`;
       const want = schema >= SCHEMA_KEYED ? (hmacKey ? crypto.createHmac('sha256', hmacKey).update(text).digest('hex') : null) : sha256(text);
-      if (want !== rowHash) return { ok: false, events: n, bad: rowId };
+      if (want !== rowHash) {
+        chainVerified = false;
+        viewsVerified = false;
+        return { ok: false, events: n, bad: rowId };
+      }
       prev = rowHash;
     }
     verified = { id: n, hash: prev, keyed };
+    if (!incremental) {
+      chainVerified = true;
+      initialDataVersion = dvStart;
+    }
     return { ok: true, events: n, head: prev, keyed };
   }
 
@@ -966,9 +1236,14 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
 
   const store = {
     db,
+    fastPath,
+    get verifiedKeyed() { return verified.keyed; },
     getPost,
     needProject,
+    settingOf,
     settingsOf,
+    hasHolds: () => auth.holds.all.size > 0,
+    hasPasskey: () => auth.passkey,
     verifyChain,
     head: () => ({ ...head }),
 
@@ -986,8 +1261,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     getProject(id) {
       const row = q.project.get(id);
       if (!row) return null;
-      const counts = Object.fromEntries(db.prepare(`SELECT a.type, count(DISTINCT a.id) AS n FROM asset_paths p JOIN assets a ON a.id = p.asset
-        WHERE p.project = ? GROUP BY a.type`).all(id).map((r) => [r.type, r.n]));
+      const counts = Object.fromEntries(q.projectAssetCounts.all(id).map((r) => [r.type, r.n]));
       const times = [row.last_worked, store.activity?.lastProjectTime?.(id) ?? null, q.lastJob.get(id)?.time ?? null].filter(Boolean);
       const last_worked = times.length ? times.reduce((a, b) => (a > b ? a : b)) : null;
       return { id: row.id, title: row.title, actor: row.actor, time: row.time, last_worked, assets: counts, settings: settingsOf(id) };
@@ -1031,6 +1305,13 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     assetPaths(id, project) {
       return (project ? q.assetPathsIn.all(id, project) : q.assetPaths.all(id)).map((r) => ({ project: r.project, path: r.path, reference: !!r.reference }));
     },
+    assetFirstPaths(project) {
+      const map = new Map();
+      for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) {
+        if (!map.has(r.asset)) map.set(r.asset, r.path);
+      }
+      return map;
+    },
     listAssets(project, { type, reference } = {}) {
       const where = ['p.project = ?'];
       const args = [project];
@@ -1061,6 +1342,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     // The hold on a file now, as the log says: true, a list of ranges, or null. It merges the holds
     holdOf(asset, path) {
       const { all, paths, byAsset } = auth.holds;
+      if (!all.size) return null;
       let h = null;
       if (asset) for (const k of byAsset.get(asset) ?? []) h = mergeHolds(h, all.get(k).hold, { cap: false });
       if (paths.size) {
@@ -1609,6 +1891,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         for (const [id, time] of lastWorked) vq.touchProject.run(time, time, id);
         db.exec(VIEW_INDEXES);
       });
+      viewsVerified = true;
     },
     // An order-free digest of each view table: its row count and a sum of row hashes.
     viewDigests() {
@@ -1633,13 +1916,119 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const before = store.viewDigests();
       store.rebuild();
       const after = store.viewDigests();
+      cachedViewDigestsHash = sha256(JSON.stringify(VIEW_TABLES.map((t) => [t, after[t]])));
+      cachedViewDigestsAt = head.hash;
       return { changed: VIEW_TABLES.filter((t) => before[t] !== after[t]) };
+    },
+    invalidateCheckpoint() {
+      checkpointBlocked = true;
+      chainVerified = false;
+      viewsVerified = false;
+      removeCheckpoint(cpFile);
+    },
+    // Flush WAL and write an HMAC-signed startup checkpoint while open, only if verified clean.
+    writeCheckpoint() {
+      if (closed || !hmacKey || !realKeyDir || !cpFile || file === ':memory:' || !chainVerified || !viewsVerified || checkpointBlocked) {
+        return { ok: false };
+      }
+      const dv1 = db.prepare('PRAGMA data_version').get().data_version;
+      if (initialDataVersion === null || dv1 !== initialDataVersion) {
+        removeCheckpoint(cpFile);
+        return { ok: false };
+      }
+      const dbHead = q.head.get() ?? { id: 0, hash: ZERO };
+      if (dbHead.id !== head.id || dbHead.hash !== head.hash) return { ok: false };
+      const wc = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      if (!wc || wc.busy !== 0) {
+        removeCheckpoint(cpFile);
+        return { ok: false };
+      }
+      if (!emptySidecar(`${file}-wal`) || !emptySidecar(`${file}-journal`)) {
+        removeCheckpoint(cpFile);
+        return { ok: false };
+      }
+      const viewHash = cachedViewDigestsAt === head.hash && cachedViewDigestsHash
+        ? cachedViewDigestsHash
+        : fastViewCommitment(db, head.hash, cachedViewDigestsHash);
+      const hashed = hashDbFile(file);
+      const dv2 = db.prepare('PRAGMA data_version').get().data_version;
+      if (!hashed || dv2 !== initialDataVersion || !emptySidecar(`${file}-wal`) || !emptySidecar(`${file}-journal`)) {
+        removeCheckpoint(cpFile);
+        return { ok: false };
+      }
+      const keyedNow = verified.keyed || (head.id > verified.id && !!hmacKey);
+      const payload = {
+        v: CHECKPOINT_VERSION,
+        last_event_id: head.id,
+        last_event_hash: head.hash,
+        keyed: keyedNow,
+        schema_version: SCHEMA_KEYED,
+        schema_hash: SCHEMA_HASH,
+        view_digests_hash: viewHash,
+        db_size: hashed.size,
+        db_sha256: hashed.sha256,
+      };
+      payload.hmac = checkpointMac(hmacKey, payload);
+      const ok = writeCheckpointAtomic(realKeyDir, payload);
+      if (ok) {
+        cachedViewDigestsHash = viewHash;
+        cachedViewDigestsAt = head.hash;
+      }
+      return ok ? { ok: true, file: cpFile, head: { ...head } } : { ok: false };
     },
     events(after = 0, limit = 1000) { return db.prepare('SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?').all(after, limit); },
 
     // Run several writes as one: all of them land, or none.
     atomic(fn) { return tx(fn); },
-    close() { db.close(); },
+    close() {
+      if (closed) return;
+      let cpMeta = null;
+      const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked;
+      if (eligible) {
+        try {
+          const dv = db.prepare('PRAGMA data_version').get().data_version;
+          const dbHead = q.head.get() ?? { id: 0, hash: ZERO };
+          if (initialDataVersion !== null && dv === initialDataVersion && dbHead.id === head.id && dbHead.hash === head.hash) {
+            const wc = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+            if (wc && wc.busy === 0) {
+              const viewHash = cachedViewDigestsAt === head.hash && cachedViewDigestsHash
+                ? cachedViewDigestsHash
+                : fastViewCommitment(db, head.hash, cachedViewDigestsHash);
+              const keyedNow = verified.keyed || (head.id > verified.id && !!hmacKey);
+              cpMeta = {
+                v: CHECKPOINT_VERSION,
+                last_event_id: head.id,
+                last_event_hash: head.hash,
+                keyed: keyedNow,
+                schema_version: SCHEMA_KEYED,
+                schema_hash: SCHEMA_HASH,
+                view_digests_hash: viewHash,
+              };
+            }
+          }
+        } catch {
+          cpMeta = null;
+        }
+      }
+      closed = true;
+      db.close();
+      if (cpMeta) {
+        if (emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+          const hashed = hashDbFile(file);
+          if (hashed) {
+            const payload = { ...cpMeta, db_size: hashed.size, db_sha256: hashed.sha256 };
+            payload.hmac = checkpointMac(hmacKey, payload);
+            if (!writeCheckpointAtomic(realKeyDir, payload)) removeCheckpoint(cpFile);
+          } else {
+            removeCheckpoint(cpFile);
+          }
+        } else {
+          removeCheckpoint(cpFile);
+        }
+      } else if (cpFile) {
+        removeCheckpoint(cpFile);
+      }
+    },
   };
   store.activity = createActivity(db, store, { maxBytes: activityBytes, totalBytes: activityTotal });
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));

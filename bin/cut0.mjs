@@ -11,7 +11,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
-             [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
+             [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
              [--agent <program>] [--agent-model <name>]   (the claude CLI that runs Ask and Agent requests)
@@ -56,9 +56,9 @@ const USAGE = `usage: cut0 <command> [options]
   Every command but serve and board-link talks to the daemon at --api (default
   http://127.0.0.1:4756) with the token in CUT0_LANE_TOKEN or --token. token uses the lead's
   token from --data <dir>/lead.token when no --token is given; ingest needs the lead's token.
-  The key folder (--keys) holds the log key, the log head and the owner session; by default it
-  is in ~/Library/Application Support/cut0. --accept-log starts even when the log does not match
-  its chain or head, and says so in the log.`;
+  The key folder (--keys) holds the log key, the log head, the startup checkpoint and the owner session; by default it
+  is in ~/Library/Application Support/cut0. --verify-full bypasses the startup checkpoint and checks the whole chain and views.
+  --accept-log starts even when the log does not match its chain or head, and says so in the log.`;
 
 function parse(argv) {
   const out = { _: [], footage: [], notes: [], phrasing: [], pin: [] };
@@ -230,6 +230,7 @@ async function main(argv) {
       const d = await startDaemon({
         port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
+        verifyFull: a['verify-full'] === true,
         backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
         cacheDir: typeof a.cache === 'string' ? a.cache : undefined,
         qos: a.qos === 'off' ? null : typeof a.qos === 'string' ? a.qos : undefined,

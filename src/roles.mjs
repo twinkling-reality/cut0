@@ -294,16 +294,32 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     const works = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC LIMIT ?`, ...group, n).map(workOut);
     // The calls of each lane while it had this role: from its join to its next one. A lane's first
     // join also takes the calls it made before.
-    const rows = all(`WITH w AS (
-        SELECT r.lane,
-          CASE WHEN EXISTS (SELECT 1 FROM role_joins p WHERE p.lane = r.lane AND p.event < r.event) THEN r.at ELSE '' END AS since,
-          coalesce((SELECT x.at FROM role_joins x WHERE x.lane = r.lane AND x.event > r.event ORDER BY x.event LIMIT 1), '${LATER}') AS until
-        FROM role_joins r WHERE r.role IN (${qs})),
-      c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until),
-      d AS (SELECT id FROM c UNION SELECT l.other FROM call_links l JOIN c ON l.call = c.id)
-      SELECT r.record, r.change, r.kind, r.call, x.time, x.lane, x.project FROM call_records r JOIN d ON r.call = d.id JOIN calls x ON x.id = r.call
-      WHERE r.change IN ('created', 'changed', 'pushed') AND coalesce(r.kind, '') NOT IN (${OWN_KINDS.map((k) => `'${k}'`).join(', ')})
-      ORDER BY r.call DESC LIMIT 5000`, ...group);
+    const ownKindsSql = OWN_KINDS.map((k) => `'${k}'`).join(', ');
+    const callIds = works.length
+      ? all(`WITH w AS (
+            SELECT r.lane,
+              CASE WHEN EXISTS (SELECT 1 FROM role_joins p WHERE p.lane = r.lane AND p.event < r.event) THEN r.at ELSE '' END AS since,
+              coalesce((SELECT x.at FROM role_joins x WHERE x.lane = r.lane AND x.event > r.event ORDER BY x.event LIMIT 1), '${LATER}') AS until
+            FROM role_joins r WHERE r.role IN (${qs})),
+          c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until)
+          SELECT id FROM c UNION SELECT l.other AS id FROM call_links l JOIN c ON l.call = c.id`, ...group).map((r) => r.id)
+      : [];
+    const rows = !callIds.length ? []
+      : callIds.length <= 500
+        ? all(`SELECT r.record, r.change, r.kind, r.call, x.time, x.lane, x.project FROM call_records r JOIN calls x ON x.id = r.call
+            WHERE r.call IN (${callIds.map(() => '?').join(', ')})
+            AND r.change IN ('created', 'changed', 'pushed') AND coalesce(r.kind, '') NOT IN (${ownKindsSql})
+            ORDER BY r.call DESC LIMIT 5000`, ...callIds)
+        : all(`WITH w AS (
+            SELECT r.lane,
+              CASE WHEN EXISTS (SELECT 1 FROM role_joins p WHERE p.lane = r.lane AND p.event < r.event) THEN r.at ELSE '' END AS since,
+              coalesce((SELECT x.at FROM role_joins x WHERE x.lane = r.lane AND x.event > r.event ORDER BY x.event LIMIT 1), '${LATER}') AS until
+            FROM role_joins r WHERE r.role IN (${qs})),
+          c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until),
+          d AS (SELECT id FROM c UNION SELECT l.other FROM call_links l JOIN c ON l.call = c.id)
+          SELECT r.record, r.change, r.kind, r.call, x.time, x.lane, x.project FROM call_records r JOIN d ON r.call = d.id JOIN calls x ON x.id = r.call
+          WHERE r.change IN ('created', 'changed', 'pushed') AND coalesce(r.kind, '') NOT IN (${ownKindsSql})
+          ORDER BY r.call DESC LIMIT 5000`, ...group);
     const touched = new Map();
     const pushed = new Map();
     for (const r of rows) {

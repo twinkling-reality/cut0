@@ -669,16 +669,32 @@ export function createIngest({
   function backfillMeta() {
     const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset
       WHERE p.path LIKE '/%' AND a.type IN ('video', 'image', 'audio')
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'meta' AND j.ref = p.asset AND j.project = p.project AND j.status IN ('queued', 'running'))
       AND NOT EXISTS (SELECT 1 FROM observations o JOIN runs r ON r.id = o.run WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera'
         AND (json_extract(o.value, '$.make') IS NOT NULL OR json_extract(o.value, '$.model') IS NOT NULL OR coalesce(json_extract(r.params, '$.reader'), 1) >= ?))`).all(META_READER);
-    const seen = new Map();
-    let n = 0;
-    for (const r of rows) {
-      if (!canMeta(r.project, { id: r.asset, type: r.type }, seen)) continue;
-      store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
-      n++;
+    if (!rows.length) return 0;
+    const byAsset = new Map();
+    for (const ap of store.db.prepare("SELECT asset, project, path FROM asset_paths WHERE path LIKE '/%' ORDER BY event").all()) {
+      let arr = byAsset.get(ap.asset);
+      if (!arr) { arr = []; byAsset.set(ap.asset, arr); }
+      arr.push(ap);
     }
-    return n;
+    const seen = new Map();
+    const toQueue = [];
+    for (const r of rows) {
+      if (!META_TYPES.has(r.type)) continue;
+      const paths = byAsset.get(r.asset) ?? [];
+      let file = null;
+      for (const ap of paths) if (ap.project === r.project && ownFile(ap.path, seen)) { file = ap.path; break; }
+      if (!file) for (const ap of paths) if (ap.project !== r.project && ownFile(ap.path, seen)) { file = ap.path; break; }
+      if (!file || store.holdOf(r.asset, file) === true) continue;
+      toQueue.push(r);
+    }
+    if (!toQueue.length) return 0;
+    store.atomic(() => {
+      for (const r of toQueue) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
+    });
+    return toQueue.length;
   }
   // Videos and stills ingested before frame prints existed: print them too, once.
   function backfillPrints() {

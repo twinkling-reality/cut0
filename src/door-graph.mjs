@@ -105,13 +105,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
-  const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']));
+  const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
   const claimSeen = (c) => {
     if (!c || c.class === 'N' || !allows(c.class)) return false;
     if (c.class === 'D') return true;
     if (!c.project) return false;
-    const set = store.settingsOf(c.project);
-    return isSceneClaim(c) ? !!set['share.private'] : !!set['share.speech'];
+    return isSceneClaim(c) ? !!store.settingOf(c.project, 'share.private') : !!store.settingOf(c.project, 'share.speech');
   };
   const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
   const noteCache = new Map();
@@ -145,7 +144,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
   const seenRuling = (id) => { const x = store.getPrecedent(id); return !!x && seen(x.project, x.class); };
   function precedentView(p) {
     if (!p || !seen(p.project, p.class)) return null;
-    const v = { ...p, supersedes: p.supersedes.filter(seenRuling), superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null };
+    const v = p.supersedes.length || p.superseded_by
+      ? { ...p, supersedes: p.supersedes.length ? p.supersedes.filter(seenRuling) : p.supersedes, superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null }
+      : p;
     return { ...v, line: precedentLine(v) };
   }
   function branchView(b) {
@@ -192,14 +193,16 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const lv = p.level && p.level !== 'work' ? ` [level ${p.level}${p.lock === 'locked' ? ', locked' : ''}]` : '';
     return `${what}${q}${words}${st}${lv}`;
   }
-  const compact = (p) => ({
-    id: p.id, uri: p.uri, line: p.line ?? precedentLine(p), kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
+  const compactLine = (p, line) => ({
+    id: p.id, uri: p.uri, line, kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
     scene: p.scene, topics: p.topics, voice: p.voice, words: p.words, ...(p.decision ? { decision: p.decision } : {}),
     level: p.level ?? 'work', ...(p.level && p.level !== 'work' ? { from: p.project } : {}), ...(p.identity ? { identity: p.identity } : {}), ...(p.outlet ? { outlet: p.outlet } : {}), ...(p.lock ? { lock: p.lock } : {}),
   });
+  const compact = (p) => compactLine(p, p.line ?? precedentLine(p));
   // A pushed precedent says when an override in this work or its outlet sets it aside here.
   const overriddenIn = (project) => {
     const o = store.overridesIn(project);
+    if (!o.size) return (p) => p;
     return (p) => (o.has(p.id) ? { ...p, overridden_here: o.get(p.id) } : p);
   };
 
@@ -265,12 +268,34 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
   }
   // Every live precedent of a project that reaches past one item, and those about the whole film,
-  // then those lifted to a level that reaches it from other works.
+  // then those lifted to a level that reaches it from other works. Memoized per log head and caller
+  // class cap so repeated brief/markdown reads skip re-parsing unchanged standing rules.
+  let standingAllMemo = { head: null, byKey: new Map() };
   function standingAll(project) {
-    const own = store.listPrecedents({ project, status: ['standing', 'open'] })
-      .filter((p) => p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || (!p.scene && !p.thread) || p.scene === FILM);
-    const above = store.standingFor({ project, scene: null, topics: [], projects: seen }).filter((p) => p.project !== project);
-    return [...own, ...above].map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
+    const head = store.head().hash;
+    if (standingAllMemo.head !== head) standingAllMemo = { head, byKey: new Map() };
+    const capKey = `${project}\n${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
+    const hit = standingAllMemo.byKey.get(capKey);
+    if (hit) return hit;
+    const ownClasses = ['D', 'P'].filter((c) => seen(project, c));
+    const own = ownClasses.length ? store.listPrecedents({ project, status: ['standing', 'open'], wideOnly: true, classes: ownClasses }) : [];
+    const above = store.standingFor({ project, scene: null, topics: [], projects: seen, otherOnly: true });
+    const o = store.overridesIn(project);
+    const out = [];
+    const pushCompact = (p) => {
+      if (!seen(p.project, p.class)) return;
+      const v = p.supersedes.length || p.superseded_by
+        ? { ...p, supersedes: p.supersedes.length ? p.supersedes.filter(seenRuling) : p.supersedes, superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null }
+        : p;
+      const c = compactLine(v, precedentLine(v));
+      out.push(o.size && o.has(c.id) ? { ...c, overridden_here: o.get(c.id) } : c);
+    };
+    for (const p of own) {
+      if (p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || (!p.scene && !p.thread) || p.scene === FILM) pushCompact(p);
+    }
+    for (const p of above) pushCompact(p);
+    standingAllMemo.byKey.set(capKey, out);
+    return out;
   }
 
   // ---------- levels ----------
@@ -514,16 +539,17 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       const allowedScenes = !scene && laneScope && laneScope.project === project ? laneScope.scenes : null;
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
+    const levels = levelsView(project);
     return {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       scenes: scenesOf(project),
-      levels: levelsView(project),
+      levels,
       continuity,
       read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, continuity.uri],
-      line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${store.levelsOf(project).line}`,
+      line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
     };
   };
   function precedentsOf(project, sceneText) {
@@ -542,7 +568,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       project, scene,
       precedents: [...live, ...replaced].map((p) => ({ ...p, source: located(p.source), counts: counts.get(p.id) ?? { pushed: 0, followed: 0, edited: 0, overridden: 0 } })),
       // Rules of other works lifted to a level that reaches this one: its outlet, identity, the person.
-      from_levels: store.standingFor({ project, scene: null, topics: [], projects: seen }).filter((p) => p.project !== project).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)),
+      from_levels: store.standingFor({ project, scene: null, topics: [], projects: seen, otherOnly: true }).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)),
       open_decisions: open.map((x) => lineOf.decision(x)),
       search: `find {"project": "${project}"${scene ? `, "scene": "${scene}"` : ''}, "phrasings": ["...", "..."], "topics": [...]}`,
     };

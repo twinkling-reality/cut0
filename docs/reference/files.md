@@ -22,6 +22,7 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
 
 - the log key, for the HMAC-SHA256 chain of the event log;
 - the log head: the newest event's id and hash;
+- `checkpoint.json`: an HMAC-authenticated startup checkpoint (mode 600, written atomically on clean close with `log.key`) binding the log head, schema version and hash, view commitment, database size and SHA-256 of `cut0.db`. Any mismatch, non-empty WAL, symlink, loose permissions or `--verify-full` falls back to full chain verification and view rebuild;
 - the owner's session secret, made new at each start;
 - the board link, with its one-time code;
 - the Fireworks key, `fireworks.key`, when the owner puts one there; cut0 only reads it, and

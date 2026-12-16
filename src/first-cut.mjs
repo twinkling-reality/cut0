@@ -248,7 +248,7 @@ export function suggestionsFor(store, project, film, n, reader = { owner: false,
       for (const g of m.gaps) add(g.out, 'gap');
       for (const x of m.markers) if (x.kind === 'chapter' || x.kind === 'marker') add(x.t, x.kind);
       for (const x of m.transitions) add(x.in.add(x.out.sub(x.in).div(2)), 'transition');
-      for (const x of songs.get(seg.asset) ?? []) add(x.t, x.basis, true);
+      for (const x of songs(seg.asset)) add(x.t, x.basis, true);
     }
     at = at.add(seg.out.sub(seg.in));
   }
@@ -288,8 +288,13 @@ export function suggestionsFor(store, project, film, n, reader = { owner: false,
   });
 }
 
+// Song sections and stops on the media a project plays, as times on the project: lazy lookup
+// sequence -> [{ t, basis }]. Each observation is on a file or a media asset; an item that plays
 // that part of it places it. Cached per (film, reader) so owner results are never shared with
+// non-owner readers, holds + observation classes are enforced for non-owner readers, and unchosen
+// projects are never read.
 const songCache = new WeakMap();
+const EMPTY_MARKS = Object.freeze([]);
 function songMarks(store, project, film, reader = { owner: false, seen: () => false, shown: () => false }) {
   let byReader = songCache.get(film);
   if (!byReader) {
@@ -316,15 +321,19 @@ function songMarks(store, project, film, reader = { owner: false, seen: () => fa
       const outS = o.about.out_s ?? (o.about.out !== null && o.about.out !== undefined ? seconds(o.about.out).toNumber() : inS);
       return reader.shown({ asset: o.about.asset, in_s: inS, out_s: outS });
     });
-  const out = new Map();
-  if (reader && typeof reader === 'object') byReader.set(reader, out);
-  if (!list.length) return out;
+  if (!list.length) {
+    const empty = () => EMPTY_MARKS;
+    if (reader && typeof reader === 'object') byReader.set(reader, empty);
+    return empty;
+  }
   // The marks of each asset, their times read once.
   const onAsset = new Map();
   for (const { o, basis } of list) {
     const t = seconds(o.about.in);
     const dur = o.about.out !== null && o.about.out !== undefined ? qmax(ZERO, seconds(o.about.out).sub(t)) : ZERO;
-    onAsset.set(o.about.asset, [...(onAsset.get(o.about.asset) ?? []), { t, dur, obs: o, basis }]);
+    let arr = onAsset.get(o.about.asset);
+    if (!arr) { arr = []; onAsset.set(o.about.asset, arr); }
+    arr.push({ t, dur, obs: o, basis });
   }
   const seqHeldAt = (asset, tNum) => {
     if (reader.owner) return false;
@@ -348,10 +357,18 @@ function songMarks(store, project, film, reader = { owner: false, seen: () => fa
     return false;
   };
   const refCache = new Map();
-  for (const x of film.fc.projects()) {
-    if (!reader.owner && (heldOf(x.sequence) === true || !reader.shown({ asset: x.sequence, in_s: null, out_s: null }))) continue;
-    const r = film.fc.read(x.sequence);
-    if (!r) continue;
+  const bySeq = new Map();
+  const lookup = (seq) => {
+    if (bySeq.has(seq)) return bySeq.get(seq);
+    if (!reader.owner && (heldOf(seq) === true || !reader.shown({ asset: seq, in_s: null, out_s: null }))) {
+      bySeq.set(seq, EMPTY_MARKS);
+      return EMPTY_MARKS;
+    }
+    const r = film.fc.read(seq);
+    if (!r) {
+      bySeq.set(seq, EMPTY_MARKS);
+      return EMPTY_MARKS;
+    }
     const budget = { count: 0, limit: MAX_EXPANDED_ITEMS, exceeded: false };
     const marks = [];
     const scanPlacement = (o, from, to, ctx, depth, seen) => {
@@ -404,17 +421,20 @@ function songMarks(store, project, film, reader = { owner: false, seen: () => fa
         }
       }
     };
-    const rootSeen = new Set([x.sequence]);
+    const rootSeen = new Set([seq]);
     const rootCtx = {
       run: r.run,
       toProject: (t) => t,
       retimed: false,
-      heldAt: (t) => seqHeldAt(x.sequence, t.toNumber()),
+      heldAt: (t) => seqHeldAt(seq, t.toNumber()),
     };
     for (const o of r.placements) scanPlacement(o, o.tin, o.tout, rootCtx, 0, rootSeen);
-    if (marks.length) out.set(x.sequence, marks);
-  }
-  return out;
+    const result = marks.length ? marks : EMPTY_MARKS;
+    bySeq.set(seq, result);
+    return result;
+  };
+  if (reader && typeof reader === 'object') byReader.set(reader, lookup);
+  return lookup;
 }
 
 // The owner's board: the projects and one scene laid out.

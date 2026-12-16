@@ -22,7 +22,7 @@ import { extractorActor, requestMeta } from './store.mjs';
 import { checkShape } from './door.mjs';
 import { lineFor } from './activity-lines.mjs';
 import { RATE, createMeter, measureClip } from './listen-measure.mjs';
-import { startChrome, sweepProfiles, CHROME, PLAYER_ERROR, OWNER_WAY } from './listen-browser.mjs';
+import { startChrome, sweepProfilesAsync, CHROME, PLAYER_ERROR, OWNER_WAY } from './listen-browser.mjs';
 import { checkPublicUrl, NOT_PUBLIC } from './listen-address.mjs';
 import { startProxy } from './listen-proxy.mjs';
 
@@ -623,7 +623,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
   const captureCmd = async () => capture ?? [await built()];
   // Built when the daemon starts with a separation set up, never on an agent's ask.
   if (separate && !capture) built().catch((e) => log(`listen: building the capture tool: ${e.message}`));
-  try { sweepProfiles(); } catch { /* best effort */ }
+  sweepProfilesAsync().catch(() => {});
   const listens = new Map();
   let counter = 0;
   const db = store.db;

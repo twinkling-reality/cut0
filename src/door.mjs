@@ -417,6 +417,11 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     if (finder.values === values) return finder.find;
     const all = new Set();
     for (const v of values) { all.add(v); if (ESCAPED.test(v)) all.add(JSON.stringify(v).slice(1, -1)); }
+    if (!all.size) {
+      const find = () => false;
+      finder = { values, find };
+      return find;
+    }
     const tail = (p) => Math.max(0, p.length - GRAM - 11);
     const shared = new Map();
     for (const p of all) for (let i = tail(p); i + GRAM <= p.length; i++) { const g = p.slice(i, i + GRAM); shared.set(g, (shared.get(g) ?? 0) + 1); }
@@ -429,10 +434,24 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (!at.has(g)) at.set(g, []);
       at.get(g).push([p, best]);
     }
+    const shift = new Uint8Array(65536);
+    shift.fill(GRAM - 1);
+    for (const g of at.keys()) {
+      for (let j = 0; j <= GRAM - 2; j++) {
+        const k = ((g.charCodeAt(j) & 0xff) << 8) | (g.charCodeAt(j + 1) & 0xff);
+        const d = (GRAM - 2) - j;
+        if (d < shift[k]) shift[k] = d;
+      }
+    }
     const find = (text) => {
-      for (let i = 0; i + GRAM <= text.length; i++) {
+      const end = text.length - GRAM;
+      for (let i = 0; i <= end;) {
+        const k = ((text.charCodeAt(i + 3) & 0xff) << 8) | (text.charCodeAt(i + 4) & 0xff);
+        const d = shift[k];
+        if (d > 0) { i += d; continue; }
         const hits = at.get(text.slice(i, i + GRAM));
-        if (hits) for (const [p, k] of hits) if (i >= k && text.startsWith(p, i - k)) return true;
+        if (hits) for (const [p, off] of hits) if (i >= off && text.startsWith(p, i - off)) return true;
+        i += 1;
       }
       return false;
     };
@@ -535,9 +554,9 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     done(out, null);
     return out;
   }
-  const classes = (project) => (store.settingsOf(project)['share.speech'] ? ['D', 'P'] : ['D']);
-  const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && classes(project).includes('P')));
-  const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingsOf(project)['share.private']));
+  const classes = (project) => (store.settingOf(project, 'share.speech') ? ['D', 'P'] : ['D']);
+  const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!store.settingOf(project, 'share.speech')));
+  const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
   const claimAllowed = (c) => (isSceneClaim(c) ? privateAllowed(c.class, c.project) : allowed(c.class, c.project));
   const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
   const claimWithheld = (c) => (c.class === 'N' ? withheld('N') : c.class === 'P' && !claimAllowed(c) ? (isSceneClaim(c) ? PRIVATE : withheld('P')) : withheld('held'));
