@@ -95,7 +95,8 @@ export async function sweepProfilesAsync(dir = os.tmpdir(), olderMs = 60000) {
     if (!f.startsWith(PROFILE_PREFIX)) continue;
     const p = path.join(dir, f);
     try {
-      const st = await fs.promises.stat(p);
+      const st = await fs.promises.lstat(p);
+      if (!st.isDirectory()) continue;
       if (Date.now() - st.mtimeMs > olderMs && !(await running(p))) {
         await fs.promises.rm(p, { recursive: true, force: true });
         n++;

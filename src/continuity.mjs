@@ -395,14 +395,16 @@ export function continuityOf(store, project, { scene = null, loudnessLu = DEFAUL
 // Compact issue counts for agent brief (structured + markdown.brief), strictly filtered for holds and Class P.
 // Memoized per log head hash and effective reader visibility/scope (same invalidation model as reasons.mjs).
 const summaryCache = new WeakMap();
+const SUMMARY_CACHE_MAX = 500;
 export function continuitySummary(store, project, { scene = null, reader, allowedScenes = null } = {}) {
+  if (!reader) throw new Error('continuityOf needs a reader');
   const head = store.head().hash;
   let m = summaryCache.get(store);
   if (!m || m.head !== head) summaryCache.set(store, (m = { head, entries: new Map() }));
-  const isOwner = !!reader?.owner;
-  const scope = !isOwner && typeof reader?.lane === 'string' ? scopeOf(store, reader.lane) : null;
+  const isOwner = !!reader.owner;
+  const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
   const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
-  const visKey = isOwner ? 'O' : `${reader?.seen?.(project, 'D') ? 1 : 0}${reader?.seen?.(project, 'P') ? 1 : 0}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}`;
   const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
   const key = `${project}\n${scene ?? ''}\n${visKey}\n${scopeKey}\n${allowKey}`;
   const hit = m.entries.get(key);
@@ -423,6 +425,7 @@ export function continuitySummary(store, project, { scene = null, reader, allowe
     total_issues: full.counts.total_issues,
     uri: `cut0://continuity/${project}${full.scene ? `/${full.scene}` : ''}`,
   };
+  if (m.entries.size >= SUMMARY_CACHE_MAX) m.entries.clear();
   m.entries.set(key, out);
   return { ...out, beat_sync: { ...out.beat_sync } };
 }

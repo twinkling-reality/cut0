@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { openStore, DAEMON } from './store.mjs';
+import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
@@ -159,16 +159,7 @@ export async function startDaemon(opts = {}) {
   const key = fresh ? crypto.randomBytes(32) : Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
   if (key.length !== 32) throw new Error(`cut0 will not start: ${keyFile} is not a 32-byte key.`);
   const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
-  let keptHead = null;
-  if (!fresh && !opts.acceptLog) {
-    try {
-      const hst = fs.lstatSync(headFile);
-      if (hst.isFile()) {
-        const parsed = JSON.parse(fs.readFileSync(headFile, 'utf8'));
-        if (parsed && typeof parsed === 'object' && Number.isSafeInteger(parsed.id) && typeof parsed.hash === 'string') keptHead = parsed;
-      }
-    } catch { keptHead = null; }
-  }
+  const keptHead = !fresh && !opts.acceptLog ? readHeadFile(headFile) : null;
   let stream = null;
   const store = openStore(path.join(realData, 'cut0.db'), {
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
@@ -198,12 +189,16 @@ export async function startDaemon(opts = {}) {
       chain = store.verifyChain();
       if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: it was changed outside the daemon.`);
       const now = store.head();
-      const kept = fs.existsSync(headFile) ? JSON.parse(fs.readFileSync(headFile, 'utf8')) : null;
+      const kept = readHeadFile(headFile);
       if (kept) {
         const at = kept.id > 0 ? store.db.prepare('SELECT hash FROM events WHERE id = ?').get(kept.id) : null;
         if (kept.id > now.id) stop(`the event log ends at event ${now.id}, but the head kept in the key folder is event ${kept.id}: events were cut off the end.`);
         else if (kept.id > 0 && at?.hash !== kept.hash) stop(`event ${kept.id} no longer matches the head kept in the key folder.`);
-      } else if (!fresh && now.id > 0) stop('the log head kept in the key folder is missing.');
+      } else if (!fresh && now.id > 0) {
+        let hasHead = false;
+        try { fs.lstatSync(headFile); hasHead = true; } catch { hasHead = false; }
+        stop(hasHead ? 'the log head kept in the key folder is unreadable or not a regular file.' : 'the log head kept in the key folder is missing.');
+      }
       if (fresh) {
         writeSecret(keyFile, `${key.toString('hex')}\n`);
         if (now.id > 0) log(`made a log key; the ${now.id} events before it are chained with SHA-256 and anchored by the head`);

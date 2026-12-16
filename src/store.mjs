@@ -317,10 +317,12 @@ function emptySidecar(file) {
   }
 }
 
+const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK ?? 0);
+
 function hashDbFile(file, expectedSize = null) {
   let fd = null;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    fd = fs.openSync(file, READ_NOFOLLOW_FLAGS);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size <= 0) return null;
     if (expectedSize !== null && st.size !== expectedSize) return null;
@@ -333,7 +335,7 @@ function hashDbFile(file, expectedSize = null) {
       total += n;
     }
     if (total !== st.size) return null;
-    return { size: st.size, sha256: hash.digest('hex') };
+    return { size: st.size, sha256: hash.digest('hex'), mtimeMs: st.mtimeMs, ino: st.ino, dev: st.dev };
   } catch {
     return null;
   } finally {
@@ -344,7 +346,7 @@ function hashDbFile(file, expectedSize = null) {
 function readCheckpoint(cpFile, hmacKey) {
   let fd = null;
   try {
-    fd = fs.openSync(cpFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    fd = fs.openSync(cpFile, READ_NOFOLLOW_FLAGS);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size <= 0 || st.size > CHECKPOINT_MAX_BYTES) return null;
     if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return null;
@@ -371,10 +373,10 @@ function readCheckpoint(cpFile, hmacKey) {
   }
 }
 
-function readHeadFile(headFile) {
+export function readHeadFile(headFile) {
   let fd = null;
   try {
-    fd = fs.openSync(headFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    fd = fs.openSync(headFile, READ_NOFOLLOW_FLAGS);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size <= 0 || st.size > CHECKPOINT_MAX_BYTES) return null;
     const h = JSON.parse(fs.readFileSync(fd, 'utf8'));
@@ -395,7 +397,11 @@ function writeCheckpointAtomic(keyDir, cp) {
   try {
     fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     const data = Buffer.from(`${JSON.stringify(cp)}\n`, 'utf8');
-    fs.writeSync(fd, data, 0, data.length, 0);
+    for (let off = 0; off < data.length;) {
+      const written = fs.writeSync(fd, data, off, data.length - off, off);
+      if (written <= 0) throw new Error('short write');
+      off += written;
+    }
     fs.fchmodSync(fd, 0o600);
     fs.fsyncSync(fd);
     fs.closeSync(fd);
@@ -499,6 +505,7 @@ export function openStore(file, {
   db.exec('PRAGMA synchronous = FULL');
 
   let fastCp = null;
+  let verifiedDv = null;
   if (cpFile && hmacKey && !verifyFull) {
     const cp = readCheckpoint(cpFile, hmacKey);
     if (cp) {
@@ -525,19 +532,28 @@ export function openStore(file, {
             inReadTx = true;
             const dbHead = db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1').get() ?? { id: 0, hash: ZERO };
             const dv1 = db.prepare('PRAGMA data_version').get().data_version;
+            let matched = false;
             if (dbHead.id === cp.last_event_id && dbHead.hash === cp.last_event_hash && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
               const hashed = hashDbFile(file, cp.db_size);
-              const dv2 = db.prepare('PRAGMA data_version').get().data_version;
-              if (hashed && sameHex(hashed.sha256, cp.db_sha256) && dv1 === dv2 && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
-                fastCp = cp;
+              if (hashed && sameHex(hashed.sha256, cp.db_sha256) && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+                matched = true;
               }
             }
             db.exec('COMMIT');
             inReadTx = false;
+            // PRAGMA data_version only reflects concurrent external commits after COMMIT; check it now.
+            if (matched) {
+              const dvPost = db.prepare('PRAGMA data_version').get().data_version;
+              if (dvPost === dv1 && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+                fastCp = cp;
+                verifiedDv = dv1;
+              }
+            }
           }
         } catch {
           if (inReadTx) { try { db.exec('ROLLBACK'); } catch { /* ignore */ } }
           fastCp = null;
+          verifiedDv = null;
         }
       }
     }
@@ -588,7 +604,7 @@ export function openStore(file, {
   let checkpointBlocked = false;
   let cachedViewDigestsHash = fastCp ? fastCp.view_digests_hash : null;
   let cachedViewDigestsAt = fastCp ? fastCp.last_event_hash : null;
-  let initialDataVersion = fastPath ? db.prepare('PRAGMA data_version').get().data_version : null;
+  let initialDataVersion = fastPath ? verifiedDv : null;
   let closed = false;
 
   const q = {
@@ -1982,46 +1998,57 @@ export function openStore(file, {
     atomic(fn) { return tx(fn); },
     close() {
       if (closed) return;
-      let cpMeta = null;
+      let cpPayload = null;
+      let preCloseStat = null;
       const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked;
       if (eligible) {
         try {
-          const dv = db.prepare('PRAGMA data_version').get().data_version;
+          const dv1 = db.prepare('PRAGMA data_version').get().data_version;
           const dbHead = q.head.get() ?? { id: 0, hash: ZERO };
-          if (initialDataVersion !== null && dv === initialDataVersion && dbHead.id === head.id && dbHead.hash === head.hash) {
+          if (initialDataVersion !== null && dv1 === initialDataVersion && dbHead.id === head.id && dbHead.hash === head.hash) {
             const wc = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
-            if (wc && wc.busy === 0) {
+            if (wc && wc.busy === 0 && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
               const viewHash = cachedViewDigestsAt === head.hash && cachedViewDigestsHash
                 ? cachedViewDigestsHash
                 : fastViewCommitment(db, head.hash, cachedViewDigestsHash);
-              const keyedNow = verified.keyed || (head.id > verified.id && !!hmacKey);
-              cpMeta = {
-                v: CHECKPOINT_VERSION,
-                last_event_id: head.id,
-                last_event_hash: head.hash,
-                keyed: keyedNow,
-                schema_version: SCHEMA_KEYED,
-                schema_hash: SCHEMA_HASH,
-                view_digests_hash: viewHash,
-              };
+              const hashed = hashDbFile(file);
+              const dv2 = db.prepare('PRAGMA data_version').get().data_version;
+              if (hashed && dv2 === initialDataVersion && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+                const keyedNow = verified.keyed || (head.id > verified.id && !!hmacKey);
+                const payload = {
+                  v: CHECKPOINT_VERSION,
+                  last_event_id: head.id,
+                  last_event_hash: head.hash,
+                  keyed: keyedNow,
+                  schema_version: SCHEMA_KEYED,
+                  schema_hash: SCHEMA_HASH,
+                  view_digests_hash: viewHash,
+                  db_size: hashed.size,
+                  db_sha256: hashed.sha256,
+                };
+                payload.hmac = checkpointMac(hmacKey, payload);
+                cpPayload = payload;
+                preCloseStat = hashed;
+              }
             }
           }
         } catch {
-          cpMeta = null;
+          cpPayload = null;
+          preCloseStat = null;
         }
       }
       closed = true;
       db.close();
-      if (cpMeta) {
-        if (emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
-          const hashed = hashDbFile(file);
-          if (hashed) {
-            const payload = { ...cpMeta, db_size: hashed.size, db_sha256: hashed.sha256 };
-            payload.hmac = checkpointMac(hmacKey, payload);
-            if (!writeCheckpointAtomic(realKeyDir, payload)) removeCheckpoint(cpFile);
-          } else {
-            removeCheckpoint(cpFile);
-          }
+      if (cpPayload && preCloseStat) {
+        let postStat = null;
+        try { postStat = fs.lstatSync(file); } catch { postStat = null; }
+        const unchanged = postStat && postStat.isFile()
+          && postStat.size === preCloseStat.size
+          && postStat.mtimeMs === preCloseStat.mtimeMs
+          && postStat.ino === preCloseStat.ino
+          && postStat.dev === preCloseStat.dev;
+        if (unchanged && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
+          if (!writeCheckpointAtomic(realKeyDir, cpPayload)) removeCheckpoint(cpFile);
         } else {
           removeCheckpoint(cpFile);
         }

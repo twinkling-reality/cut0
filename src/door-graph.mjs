@@ -276,7 +276,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if (standingAllMemo.head !== head) standingAllMemo = { head, byKey: new Map() };
     const capKey = `${project}\n${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
     const hit = standingAllMemo.byKey.get(capKey);
-    if (hit) return hit;
+    if (hit) return [...hit];
     const ownClasses = ['D', 'P'].filter((c) => seen(project, c));
     const own = ownClasses.length ? store.listPrecedents({ project, status: ['standing', 'open'], wideOnly: true, classes: ownClasses }) : [];
     const above = store.standingFor({ project, scene: null, topics: [], projects: seen, otherOnly: true });
@@ -295,7 +295,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     }
     for (const p of above) pushCompact(p);
     standingAllMemo.byKey.set(capKey, out);
-    return out;
+    return [...out];
   }
 
   // ---------- levels ----------
