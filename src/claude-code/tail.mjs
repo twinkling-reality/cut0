@@ -5,29 +5,33 @@
 import fs from 'node:fs';
 
 export const READ_MAX = 4 * 1024 * 1024;
-export const LINE_MAX = 64 * 1024 * 1024;
+export const LINE_MAX = 8 * 1024 * 1024;
 
 // state: { ino, dev, offset, skipping } from the read before, or {} for a new file. Returns
 // { state, lines, bytes, restarted, skipped, gone }.
 export function readNew(file, state = {}, { maxBytes = READ_MAX, lineMax = LINE_MAX } = {}) {
-  let st;
-  try { st = fs.lstatSync(file); } catch { return { state, lines: [], bytes: 0, gone: true }; }
-  if (!st.isFile()) return { state, lines: [], bytes: 0, gone: true };
-  let offset = Number.isInteger(state.offset) && state.offset >= 0 ? state.offset : 0;
-  let skipping = state.skipping === true;
-  let restarted = false;
-  if ((state.ino !== undefined && (state.ino !== st.ino || state.dev !== st.dev)) || st.size < offset) {
-    offset = 0;
-    skipping = false;
-    restarted = true;
-  }
-  const next = (o, extra = {}) => ({ ino: st.ino, dev: st.dev, offset: o, size: st.size, mtimeMs: st.mtimeMs, skipping, ...extra });
-  if (st.size === offset) return { state: next(offset), lines: [], bytes: 0, restarted };
-  const lines = [];
-  let skipped = 0;
-  let read = 0;
-  const fd = fs.openSync(file, 'r');
+  let fd;
   try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch {
+    return { state, lines: [], bytes: 0, gone: true };
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { state, lines: [], bytes: 0, gone: true };
+    let offset = Number.isInteger(state.offset) && state.offset >= 0 ? state.offset : 0;
+    let skipping = state.skipping === true;
+    let restarted = false;
+    if ((state.ino !== undefined && (state.ino !== st.ino || state.dev !== st.dev)) || st.size < offset) {
+      offset = 0;
+      skipping = false;
+      restarted = true;
+    }
+    const next = (o, extra = {}) => ({ ino: st.ino, dev: st.dev, offset: o, size: st.size, mtimeMs: st.mtimeMs, skipping, ...extra });
+    if (st.size === offset) return { state: next(offset), lines: [], bytes: 0, restarted };
+    const lines = [];
+    let skipped = 0;
+    let read = 0;
     let want = Math.min(maxBytes, st.size - offset);
     for (;;) {
       const buf = Buffer.allocUnsafe(want);
@@ -58,8 +62,10 @@ export function readNew(file, state = {}, { maxBytes = READ_MAX, lineMax = LINE_
       }
       want = Math.min(lineMax, want * 2, st.size - offset);
     }
+    return { state: next(offset), lines, bytes: read, restarted, skipped };
+  } catch {
+    return { state, lines: [], bytes: 0, gone: true };
   } finally {
     fs.closeSync(fd);
   }
-  return { state: next(offset), lines, bytes: read, restarted, skipped };
 }

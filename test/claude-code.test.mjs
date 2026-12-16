@@ -9,10 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { startTestDaemon, tmpDir, boardGet, ownerPost, request, mint, bearer, board, tool } from './helpers.mjs';
 import { DAEMON, openStore } from '../src/store.mjs';
 import { itemsOf, outputOf, endingOf, parseLine } from '../src/claude-code/transcript.mjs';
-import { readNew } from '../src/claude-code/tail.mjs';
+import { readNew, LINE_MAX } from '../src/claude-code/tail.mjs';
 import { laneOf, folderNameOf } from '../src/claude-code/connector.mjs';
 import { validateConnector, readSwitches, whileOff } from '../src/claude-code/settings.mjs';
 import { agrees } from '../src/claude-code/link.mjs';
@@ -625,6 +626,31 @@ test('a folder turned on reads the sessions of the day before; older ones only o
   assert.deepEqual(calls({ lane: laneOf(old) }).map((c) => c.args.command).sort(), ['echo again', 'echo old']);
   const st = d.claudeCode.status();
   assert.equal(st.folders.find((f) => f.name === '-synthetic-linked').found, false);
+});
+
+test('tail caps single lines at 8 MiB and refuses symlinks, FIFOs and symlinked subagents folders', () => {
+  assert.equal(LINE_MAX, 8 * 1024 * 1024);
+  const dir = tmpDir('tail-harden');
+  const outside = path.join(dir, 'outside.jsonl');
+  fs.writeFileSync(outside, '{"secret":1}\n');
+  const link = path.join(dir, 'link.jsonl');
+  fs.symlinkSync(outside, link);
+  assert.equal(readNew(link, {}).gone, true);
+  const fifo = path.join(dir, 'pipe.jsonl');
+  execFileSync('mkfifo', [fifo]);
+  assert.equal(readNew(fifo, {}).gone, true);
+  // A symlinked subagents folder under a session is never followed.
+  const subSession = '0f0f0f0f-0000-4000-8000-00000000000f';
+  const sessionDir = path.join(root, FOLDER, subSession);
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const extSub = tmpDir('cc-sub-outside');
+  fs.writeFileSync(path.join(extSub, 'agent-evil0001.jsonl'), jsonl(
+    use(subSession, 'toolu_sub_link_1', 'Bash', { command: 'echo leaked' }, { isSidechain: true, agentId: 'evil0001' }),
+    result(subSession, 'toolu_sub_link_1', 'x', { extra: { isSidechain: true, agentId: 'evil0001' } }),
+  ));
+  fs.symlinkSync(extSub, path.join(sessionDir, 'subagents'));
+  d.claudeCode.tick();
+  assert.equal(calls({ lane: laneOf(subSession, 'evil0001') }).length, 0, 'symlinked subagents folder must not be read');
 });
 
 test('the daemon reads on its own every few seconds once started', async () => {

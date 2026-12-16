@@ -167,8 +167,12 @@ export function createClaudeCode({
     }
     for (const e of entries) {
       if (!e.isDirectory() || !SESSION.test(e.name)) continue;
+      const subDir = path.join(folderDir, e.name, 'subagents');
+      let st;
+      try { st = fs.lstatSync(subDir); } catch { continue; }
+      if (!st.isDirectory()) continue;
       let subs = [];
-      try { subs = fs.readdirSync(path.join(folderDir, e.name, 'subagents'), { withFileTypes: true }); } catch { continue; }
+      try { subs = fs.readdirSync(subDir, { withFileTypes: true }); } catch { continue; }
       for (const s of subs) {
         const m = s.isFile() ? AGENT_FILE.exec(s.name) : null;
         if (m) subagents.push({ rel: `${e.name}/subagents/${s.name}`, session: e.name, agent: m[1] });
@@ -208,7 +212,7 @@ export function createClaudeCode({
     if (!t.agent) return;
     const k = `${t.session}:${t.agent}`;
     let fd;
-    try { fd = fs.openSync(path.join(folderDir, path.dirname(t.rel), `agent-${t.agent}.meta.json`), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return; }
+    try { fd = fs.openSync(path.join(folderDir, path.dirname(t.rel), `agent-${t.agent}.meta.json`), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return; }
     try {
       const st = fs.fstatSync(fd);
       const had = state.metas[k];
