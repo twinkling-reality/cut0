@@ -583,7 +583,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
       if (!hold) return null;
       if (hold === true) return 403;
       const p = rec.params ?? {};
-      return ('heard_music' in p || 'pieces' in p) && heardHeld(hold, p.muted) ? 403 : null;
+      return (rec.extractor === 'cut0.speech' || 'heard_music' in p || 'pieces' in p) && heardHeld(hold, p.muted) ? 403 : null;
     }
     if (rec.class === 'N') return 404;
     if (rec.id.startsWith('c')) return !claimAllowed(rec) ? 404 : visible(rec.about) ? null : 403;
@@ -762,7 +762,7 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
         const info = await inspect(real, field, { id }).catch(() => { throw nowhere(); });
         if (m.hold) holds.push({ asset: id, path: real, hold: checkHold(m.hold, `media[${i}].hold`) });
         const served = real;
-        const mine = holds.filter((h) => h.asset === id).reduce((h, x) => mergeHolds(h, x.hold), null);
+        const mine = holds.filter((h) => h.asset === id).reduce((h, x) => mergeHolds(h, x.hold, { cap: false }), null);
         const hold = mergeHolds(store.holdOf(id, real), checkRanges(store.holdOf(id, real), mine, `media[${i}].hold`));
         if (Array.isArray(hold) && info.type === 'image') throw new Refusal({ field: `media[${i}].hold`, fix: 'hold ranges apply to video or sound; for a still use "hold": true.' });
         const item = withHold({ ...info, path: served, hold: hold ?? undefined });

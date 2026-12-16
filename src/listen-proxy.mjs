@@ -92,8 +92,12 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
     client.on('close', () => up.destroy());
   };
   const deny = (client, status = '403 Forbidden') => {
-    dropUnauth(client);
-    try { client.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n${status.startsWith('407') ? 'Proxy-Authenticate: Basic realm="cut0"\r\n' : ''}\r\n`); } catch { client.destroy(); }
+    try {
+      client.end(
+        `HTTP/1.1 ${status}\r\nConnection: close\r\n${status.startsWith('407') ? 'Proxy-Authenticate: Basic realm="cut0"\r\n' : ''}\r\n`,
+        () => client.destroy(),
+      );
+    } catch { client.destroy(); }
   };
 
   const server = http.createServer((req, res) => {
@@ -101,8 +105,8 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
       const t = target(req.url);
       heard(req, t);
       if (!allowed(req)) {
-        dropUnauth(req.socket);
-        res.writeHead(407, { 'proxy-authenticate': 'Basic realm="cut0"', connection: 'close' }).end();
+        const sock = req.socket;
+        res.writeHead(407, { 'proxy-authenticate': 'Basic realm="cut0"', connection: 'close' }).end(() => sock?.destroy());
         return;
       }
       const addr = t && await resolve(t.host, t.port);
@@ -145,7 +149,12 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
     })().catch(() => client.destroy());
   });
   server.on('connection', (s) => { track(s); watchUnauth(s); });
-  server.on('clientError', (e, s) => { try { if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\n\r\n'); else s.destroy(); } catch { /* gone */ } });
+  server.on('clientError', (e, s) => {
+    try {
+      if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n', () => s.destroy());
+      else s.destroy();
+    } catch { s.destroy(); }
+  });
   server.on('error', (e) => log(`listen: proxy: ${e.message}`));
   server.maxConnections = MAX_CONNECTIONS;
   server.headersTimeout = 10000;

@@ -288,3 +288,45 @@ test('an unauthenticated local connection flood cannot exhaust proxy slots or st
     local.close();
   }
 });
+
+test('a half-open unauthenticated CONNECT, HTTP 407, or malformed flood cannot wedge proxy slots', async () => {
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise((r) => local.listen(0, '127.0.0.1', r));
+  const lp = local.address().port;
+  const proxy = await startProxy({ lookup: async () => [{ address: '93.184.215.14', family: 4 }], connect: loopbackOnly, testHost: `127.0.0.1:${lp}`, unauthTimeoutMs: 400 });
+  const flood = [];
+  let ended = 0;
+  let closed = 0;
+  try {
+    // Open 260 half-open unauthenticated CONNECT sockets (exceeding MAX_CONNECTIONS = 256) plus
+    // half-open unauthenticated HTTP GET and malformed clientError sockets, never closing client write side.
+    const rawConnect = `CONNECT 127.0.0.1:${lp} HTTP/1.1\r\nHost: 127.0.0.1:${lp}\r\n\r\n`;
+    const rawGet = `GET http://127.0.0.1:${lp}/nope HTTP/1.1\r\nHost: 127.0.0.1:${lp}\r\n\r\n`;
+    const rawBad = 'BAD REQUEST LINE\r\n\r\n';
+    for (let i = 0; i < 280; i++) {
+      const payload = i < 260 ? rawConnect : i < 270 ? rawGet : rawBad;
+      const s = net.connect({ port: proxy.port, host: '127.0.0.1', allowHalfOpen: true }, () => s.write(payload));
+      s.resume();
+      s.on('end', () => { ended++; });
+      s.on('error', () => {});
+      s.on('close', () => { closed++; });
+      flood.push(s);
+    }
+    assert.ok(await until(() => ended >= 280, 1500), `expected all 280 responses to finish, ended=${ended}`);
+    const status = await Promise.race([
+      viaProxy(proxy, `CONNECT 127.0.0.1:${lp} HTTP/1.1\r\nHost: 127.0.0.1:${lp}\r\n\r\n`),
+      new Promise((r) => setTimeout(() => r('TIMEOUT'), 1500)),
+    ]);
+    assert.equal(status, 'HTTP/1.1 200 Connection Established', 'authenticated CONNECT must succeed after half-open unauth flood');
+    // Two probes on the half-open sockets trigger TCP RST -> EPIPE -> close only if the server
+    // truly destroyed every socket (not merely half-closed with end()).
+    for (const s of flood) if (!s.destroyed) s.write('x');
+    await new Promise((r) => setTimeout(r, 50));
+    for (const s of flood) if (!s.destroyed) s.write('y');
+    assert.ok(await until(() => closed >= 280, 1500), `all 280 server sockets must be destroyed, closed=${closed}`);
+  } finally {
+    for (const s of flood) s.destroy();
+    await proxy.close();
+    local.close();
+  }
+});
