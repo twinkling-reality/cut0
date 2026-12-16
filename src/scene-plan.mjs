@@ -39,14 +39,14 @@
 // material there.
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
-import { readTime, round6, checkSceneRole, checkDirection, rangeUri } from './records.mjs';
+import { readTime, round6, checkSceneRole, checkSceneLine, checkDirection, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
 
 export const MAX_SCENES = 200;
 export const REASON_MAX = 2000;
 // The fields a change is asked for with, as a proposal keeps them.
-const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'parts', 'role'];
+const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'parts', 'role', 'line'];
 const MAX_SECTIONS = 50;
 const secs = (q) => round6(q.toNumber());
 const cutOf = (segs) => {
@@ -167,11 +167,13 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       }
       const cls = classOf(input.class, 'D');
       const name = nameOf('name', input.name, cls);
+      const line = input.line === undefined || input.line === null ? null : checkSceneLine(input.line, 'line');
+      if (line !== null && cls === 'P') privatePlan = true;
       const after = at === 0 ? 'start' : ids[at - 1];
       ids.splice(at, 0, 'new:1');
-      patch.create.push({ n: 1, parent: parent.id, position: at, name, class: cls, cut: null, made: 'empty', from: [] });
+      patch.create.push({ n: 1, parent: parent.id, position: at, name, class: cls, cut: null, made: 'empty', from: [], ...(line ? { line, line_class: cls } : {}) });
       patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'));
-      Object.assign(fields, { parent: parent.id, after, name, class: cls });
+      Object.assign(fields, { parent: parent.id, after, name, class: cls, ...(line ? { line } : {}) });
       break;
     }
     case 'rename': {
@@ -192,6 +194,15 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       if (role !== null && cls === 'P') privatePlan = true;
       patch.set.push({ id: n.id, role, role_class: role === null ? null : cls, was_role: n.row.role ?? null });
       Object.assign(fields, { scene: n.id, role, class: cls });
+      break;
+    }
+    case 'line': {
+      const n = node('scene', input.scene);
+      const line = input.line === undefined || input.line === null ? null : checkSceneLine(input.line, 'line');
+      const cls = classOf(input.class, 'D');
+      if (line !== null && cls === 'P') privatePlan = true;
+      patch.set.push({ id: n.id, line, line_class: line === null ? null : cls, was_line: n.row.line ?? null });
+      Object.assign(fields, { scene: n.id, line, class: cls });
       break;
     }
     case 'split': {
@@ -485,6 +496,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   const seenCurrent = new Set();
   const branches = [];
   const roles = [];
+  const lines = [];
   const partsSummary = [];
   let privatePlan = false;
 
@@ -510,6 +522,12 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     if (part.role !== undefined && part.role !== null) {
       role = checkSceneRole(part.role, `${f}.role`);
       if (owner && roleCls === 'P') privatePlan = true;
+    }
+    let line = null;
+    const lineCls = part.class === 'P' ? 'P' : 'D';
+    if (part.line !== undefined && part.line !== null) {
+      line = checkSceneLine(part.line, `${f}.line`);
+      if (owner && lineCls === 'P') privatePlan = true;
     }
 
     let rawVersions = [];
@@ -584,10 +602,12 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       cut: { pieces: [{ kind: 'final-cut', sequence: current, in: 'start', out: 'end' }] },
       made: 'final-cut', from: [],
       ...(owner && role ? { role, role_class: roleCls } : {}),
+      ...(owner && line ? { line, line_class: lineCls } : {}),
     });
     if (!owner && role) roles.push({ partIndex: i, text: role, class: roleCls });
+    if (!owner && line) lines.push({ partIndex: i, text: line, class: lineCls });
     partsSummary.push({
-      name: chosenName.name, current, ...(role ? { role } : {}),
+      name: chosenName.name, current, ...(role ? { role } : {}), ...(line ? { line } : {}),
       versions: normVersions.map(({ v }) => v.sequence),
     });
   });
@@ -601,6 +621,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     class: privatePlan || named.some((x) => x.cls === 'P') ? 'P' : 'D',
     branches,
     roles,
+    lines,
   };
 }
 

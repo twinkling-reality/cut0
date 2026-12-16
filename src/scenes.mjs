@@ -35,7 +35,7 @@ export const SCENE_ID = /^(?:film|sc\d{1,12}(?:-\d{1,3})?)$/;
 // Who is naming scenes, while an agent's call runs (door-graph.mjs): a function of a project,
 // whether the caller may read class P names in it. Outside an agent's call, every name is found.
 const nameReader = new AsyncLocalStorage();
-export const SCENE_ACTIONS = ['add', 'rename', 'role', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
+export const SCENE_ACTIONS = ['add', 'rename', 'role', 'line', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
 export const PROPOSAL_ID = /^sp\d{1,12}$/;
 export const THREAD_ID = /^th\d{1,12}$/;
 export const THREAD_KINDS = Object.freeze(['song', 'clip sound', 'voice', 'look']);
@@ -47,7 +47,8 @@ export const SCENE_VIEWS = `
 CREATE TABLE IF NOT EXISTS scenes (project TEXT NOT NULL, id TEXT NOT NULL, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL,
   parent TEXT, position INTEGER, name TEXT NOT NULL, key TEXT NOT NULL, name_key TEXT NOT NULL, class TEXT NOT NULL, status TEXT NOT NULL, cut TEXT, made TEXT NOT NULL,
   ended TEXT, carried TEXT NOT NULL DEFAULT '[]', came_from TEXT NOT NULL DEFAULT '[]',
-  role TEXT, role_class TEXT, role_by TEXT, role_time TEXT, role_event INTEGER, PRIMARY KEY (project, id));
+  role TEXT, role_class TEXT, role_by TEXT, role_time TEXT, role_event INTEGER,
+  line TEXT, line_class TEXT, line_by TEXT, line_time TEXT, line_event INTEGER, PRIMARY KEY (project, id));
 CREATE INDEX IF NOT EXISTS scenes_parent ON scenes (project, parent, status);
 CREATE INDEX IF NOT EXISTS scenes_key ON scenes (project, name_key, status);
 CREATE TABLE IF NOT EXISTS scene_changes (event INTEGER PRIMARY KEY, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL, action TEXT NOT NULL,
@@ -140,10 +141,13 @@ function applyChange(db, ev, p) {
     const id = idOf(`new:${c.n}`);
     const cls = c.class === 'P' ? 'P' : 'D';
     const hasRole = c.role !== undefined && c.role !== null;
-    db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, name, key, name_key, class, status, cut, made, came_from, role, role_class, role_by, role_time, role_event)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?, ?, ?, ?, ?, ?)`).run(project, id, ev.id, ev.time, ev.actor, idOf(c.parent), c.position ?? null, c.name, keyFor(id, c.name, cls), nameKey(id, c.name), cls,
+    const hasLine = c.line !== undefined && c.line !== null;
+    db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, name, key, name_key, class, status, cut, made, came_from,
+      role, role_class, role_by, role_time, role_event, line, line_class, line_by, line_time, line_event)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(project, id, ev.id, ev.time, ev.actor, idOf(c.parent), c.position ?? null, c.name, keyFor(id, c.name, cls), nameKey(id, c.name), cls,
       c.cut ? JSON.stringify(c.cut) : null, c.made, JSON.stringify(c.from ?? []),
-      hasRole ? c.role : null, hasRole ? (c.role_class === 'P' ? 'P' : 'D') : null, hasRole ? ev.actor : null, hasRole ? ev.time : null, hasRole ? ev.id : null);
+      hasRole ? c.role : null, hasRole ? (c.role_class === 'P' ? 'P' : 'D') : null, hasRole ? ev.actor : null, hasRole ? ev.time : null, hasRole ? ev.id : null,
+      hasLine ? c.line : null, hasLine ? (c.line_class === 'P' ? 'P' : 'D') : null, hasLine ? ev.actor : null, hasLine ? ev.time : null, hasLine ? ev.id : null);
   }
   for (const m of patch.move ?? []) db.prepare('UPDATE scenes SET parent = ?, position = ? WHERE project = ? AND id = ?').run(idOf(m.parent), m.position, project, idOf(m.id));
   for (const s of patch.set ?? []) {
@@ -160,6 +164,11 @@ function applyChange(db, ev, p) {
       const rCls = s.role === null ? null : (s.role_class === 'P' ? 'P' : 'D');
       db.prepare('UPDATE scenes SET role = ?, role_class = ?, role_by = ?, role_time = ?, role_event = ? WHERE project = ? AND id = ?')
         .run(s.role, rCls, ev.actor, ev.time, ev.id, project, id);
+    }
+    if (Object.hasOwn(s, 'line')) {
+      const lCls = s.line === null ? null : (s.line_class === 'P' ? 'P' : 'D');
+      db.prepare('UPDATE scenes SET line = ?, line_class = ?, line_by = ?, line_time = ?, line_event = ? WHERE project = ? AND id = ?')
+        .run(s.line, lCls, ev.actor, ev.time, ev.id, project, id);
     }
   }
   for (const e of patch.end ?? []) {
@@ -277,6 +286,7 @@ const sceneOut = (r) => r && {
   project: r.project, id: r.id, event: r.event, time: r.time, author: r.author, parent: r.parent, position: r.position, name: r.name, key: r.key,
   class: r.class, status: r.status, cut: json(r.cut), made: r.made, ended: json(r.ended), carried: json(r.carried, []), from: json(r.came_from, []),
   role: r.role ?? null, role_class: r.role_class ?? null, role_by: r.role_by ?? null, role_time: r.role_time ?? null, role_event: r.role_event ?? null,
+  line: r.line ?? null, line_class: r.line_class ?? null, line_by: r.line_by ?? null, line_time: r.line_time ?? null, line_event: r.line_event ?? null,
 };
 
 const threadOut = (r) => r && {
@@ -385,6 +395,15 @@ export function sceneStore({ db, tx, append }) {
             { subject: `cut0://scene/${project}/${scene}`, predicate: 'scene.role', value: r.text, confidence: 0.8, basis: 'judged', how: 'film_parts', evidence: [], supersedes: null },
           ).ref;
           claims.push({ id: ref, scene, role: r.text });
+        }
+        for (const l of plan.lines ?? []) {
+          const scene = newSceneId(ev.id, l.partIndex + 1);
+          const ref = append(
+            { ...env, project, ref: (id) => `c${id}`, class: l.class },
+            'claim',
+            { subject: `cut0://scene/${project}/${scene}`, predicate: 'scene.line', value: l.text, confidence: 0.8, basis: 'judged', how: 'film_parts', evidence: [], supersedes: null },
+          ).ref;
+          claims.push({ id: ref, scene, line: l.text });
         }
         return { event: ev.id, scenes, branches, claims };
       });

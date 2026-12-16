@@ -17,7 +17,7 @@ import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refus
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
-  mergeHolds, checkHold, checkRanges, round6, checkSceneRole,
+  mergeHolds, checkHold, checkRanges, round6, checkSceneRole, checkSceneLine,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
@@ -292,7 +292,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('threads', 'kind')) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind')) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
@@ -741,6 +741,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const row = q.claim.get(v.target);
       if (!row) throw new Refusal({ field: 'target', fix: `claim ${v.target} does not exist.` }, 404);
       if (v.verdict === 'edit' && row.predicate === 'scene.role') v.value = checkSceneRole(v.value, 'value');
+      if (v.verdict === 'edit' && row.predicate === 'scene.line') v.value = checkSceneLine(v.value, 'value');
       return { kind: 'verdict', project: row.project, ref: v.target, about: row.asset ? { asset: row.asset, in: row.t_in, out: row.t_out } : null, class: 'D', payload: { ...v, request: requestMeta(request) } };
     },
     words: (input, request) => wordsDraft(OWNER, input, request),
@@ -1076,6 +1077,12 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
             throw new Refusal({ field: `claims[${i}].subject`, fix: 'scene.role claims apply to a scene inside the film: use "cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}.' });
           }
           v.value = checkSceneRole(v.value, `claims[${i}].value`);
+        }
+        if (v.predicate === 'scene.line') {
+          if (!s.scene || s.scene === 'film') {
+            throw new Refusal({ field: `claims[${i}].subject`, fix: 'scene.line claims apply to a scene inside the film: use "cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}.' });
+          }
+          v.value = checkSceneLine(v.value, `claims[${i}].value`);
         }
         if (v.supersedes) {
           const old = q.claim.get(v.supersedes);

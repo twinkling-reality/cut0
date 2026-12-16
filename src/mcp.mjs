@@ -117,7 +117,7 @@ export const TOOLS = [
       + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
       + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}; '
       + 'scenes {action, ..., reason} (a change to the film\'s scenes, as cut0://story shows them: split {scene, at_s, names}, divide {scene, at_s: [...], names}, merge {scenes, name}, boundary {scenes: [a, b], at_s}, '
-      + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after}, rename {scene, name}, role {scene, role}, remove {scene}; it changes nothing until the owner accepts it). '
+      + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after, line}, rename {scene, name}, role {scene, role}, line {scene, line}, remove {scene}; it changes nothing until the owner accepts it). '
       + 'threads {action, ...} (what runs across scenes, as you name it: add {name, purpose, kind: song | clip sound | voice | look, spans: [{scene, line}]}; rename, purpose, kind, span, unspan {scenes} and end {thread} change a thread your lane made). '
       + 'Only the owner records precedents, lifts them and overrides rules.',
     inputSchema: {
@@ -286,6 +286,7 @@ export const TOOLS = [
             properties: {
               name: { type: 'string', maxLength: 200 },
               role: { type: 'string', maxLength: 60, description: 'what this scene does in the story (1 to 3 words)' },
+              line: { type: 'string', maxLength: 300, description: 'one short line (1 to 300 characters) saying why this scene is in the story' },
               current: { type: 'string', description: 'sequence asset id of the current Final Cut project for this part' },
               class: { type: 'string', enum: ['D', 'P'] },
               versions: {

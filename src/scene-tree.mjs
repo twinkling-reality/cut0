@@ -282,7 +282,7 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
   const rows = store.sceneRows(project);
   const nodes = new Map(rows.filter((r) => r.status === 'live').map((r) => [r.id, { id: r.id, row: r, children: [] }]));
   if (!nodes.has(FILM)) {
-    nodes.set(FILM, { id: FILM, row: { project, id: FILM, event: 0, parent: null, position: 0, name: '', key: FILM, class: 'D', status: 'live', cut: null, made: 'film', carried: [], from: [], role: null, role_class: null, role_by: null, role_time: null, role_event: null }, children: [] });
+    nodes.set(FILM, { id: FILM, row: { project, id: FILM, event: 0, parent: null, position: 0, name: '', key: FILM, class: 'D', status: 'live', cut: null, made: 'film', carried: [], from: [], role: null, role_class: null, role_by: null, role_time: null, role_event: null, line: null, line_class: null, line_by: null, line_time: null, line_event: null }, children: [] });
   }
   const root = nodes.get(FILM);
   for (const n of nodes.values()) if (n !== root) (nodes.get(n.row.parent) ?? root).children.push(n);

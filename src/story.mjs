@@ -89,22 +89,25 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const stepsOf = new Map();
   for (const s of store.listSteps({ project })) if (s.branch) stepsOf.set(s.branch, [...(stepsOf.get(s.branch) ?? []), s]);
   const onVersions = standing.filter((p) => p.branches && RULING_STATUS[p.kind]);
+  // Live scene.role and scene.line claims for this project, read in one query for O(1) lookup per scene.
   const roleClaims = new Map();
+  const lineClaims = new Map();
   const verdictTimes = new Map();
-  const roleRows = store.db.prepare("SELECT * FROM claims WHERE project = ? AND predicate = 'scene.role' AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event").all(project);
-  if (roleRows.length) {
-    const vids = [...new Set(roleRows.map((c) => c.verdict_event).filter((v) => v !== null))];
+  const sceneClaimRows = store.db.prepare("SELECT * FROM claims WHERE project = ? AND predicate IN ('scene.role', 'scene.line') AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event").all(project);
+  if (sceneClaimRows.length) {
+    const vids = [...new Set(sceneClaimRows.map((c) => c.verdict_event).filter((v) => v !== null))];
     if (vids.length) {
       for (const v of store.db.prepare(`SELECT event, time FROM verdicts WHERE event IN (${vids.map(() => '?').join(',')})`).all(...vids)) {
         verdictTimes.set(v.event, v.time);
       }
     }
-    for (const c of roleRows) {
+    for (const c of sceneClaimRows) {
       const m = /^cut0:\/\/scene\/[^/]+\/([^/]+)$/.exec(c.subject);
       if (!m) continue;
-      const list = roleClaims.get(m[1]) ?? [];
+      const map = c.predicate === 'scene.line' ? lineClaims : roleClaims;
+      const list = map.get(m[1]) ?? [];
       list.push(c);
-      roleClaims.set(m[1], list);
+      map.set(m[1], list);
     }
   }
 
@@ -393,13 +396,13 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const t = store.tokens().filter((x) => x.lane === lane && !x.revoked).pop();
     return { lane, by: byOf(lane), scene: w.scene, thread: w.thread, since: t?.time ?? null };
   });
-  function roleOfScene(n) {
+  function sceneFieldOf(n, col, claimsMap) {
     const r = n.row;
     let ownerBest = null;
-    if (r.role_by === OWNER.actor && Number.isInteger(r.role_event)) {
-      ownerBest = { event: r.role_event, text: r.role ?? null, cls: r.role_class ?? 'D', by: { owner: true }, time: r.role_time };
+    if (r[`${col}_by`] === OWNER.actor && Number.isInteger(r[`${col}_event`])) {
+      ownerBest = { event: r[`${col}_event`], text: r[col] ?? null, cls: r[`${col}_class`] ?? 'D', by: { owner: true }, time: r[`${col}_time`] };
     }
-    const claims = roleClaims.get(n.id) ?? [];
+    const claims = claimsMap.get(n.id) ?? [];
     for (const c of claims) {
       if (['accepted', 'edited', 'picked'].includes(c.status) && Number.isInteger(c.verdict_event)) {
         const text = c.owner_value !== null ? JSON.parse(c.owner_value) : JSON.parse(c.value);
@@ -428,6 +431,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       ? { text: agentBest.text, by: agentBest.by, time: agentBest.time }
       : { ...PRIVATE, by: agentBest.by, time: agentBest.time };
   }
+  const roleOfScene = (n) => sceneFieldOf(n, 'role', roleClaims);
+  const lineOfScene = (n) => sceneFieldOf(n, 'line', lineClaims);
   let count = 0;
   function sceneOut(n) {
     count++;
@@ -437,6 +442,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     return {
       id: n.id, key: r.key, name: n.id === FILM || reader.seen(project, r.class) ? r.name : PRIVATE, parent: r.parent, depth: n.depth,
       role: roleOfScene(n),
+      line: lineOfScene(n),
       film_in_s: secs(n.film_in), film_out_s: n.film_in === null ? null : secs(n.film_in.add(n.length)), duration_s: secs(n.length),
       plays: {
         from: n.plays, ...(n.pick ? { version: n.pick.version, ruling: reader.seen(project, ruling.class) ? ruling.id : PRIVATE } : {}),

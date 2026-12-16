@@ -40,7 +40,7 @@ import { callLine } from './activity-lines.mjs';
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
 const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
-const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'sequences'];
+const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
 const STATES = ['running', 'agents', 'waiting', 'jobs'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
 const ON_EVENT = ['agents', 'waiting'];

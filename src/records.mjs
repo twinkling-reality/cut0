@@ -59,6 +59,15 @@ export function checkSceneRole(text, field = 'role') {
   return words.join(' ');
 }
 
+// One short line per scene (1 to 300 characters, single line; control characters collapsed to spaces).
+export function checkSceneLine(text, field = 'line') {
+  const fix = `${field} is one short line of 1 to 300 characters saying why this scene is in the story.`;
+  if (typeof text !== 'string' || text.length > 2000) throw new Refusal({ field, fix });
+  const cleaned = text.normalize('NFKC').replace(/\p{C}+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > 300) throw new Refusal({ field, fix });
+  return cleaned;
+}
+
 // A time given as seconds (a number), or exactly as "1001/30000" or "1001/30000s".
 export function readTime(x) {
   // A number as large as an exact time may be (fifteen digits), no larger.
