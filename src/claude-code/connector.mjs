@@ -38,7 +38,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal } from '../refusal.mjs';
-import { lineFor, stepLine, splitTool, word } from '../activity-lines.mjs';
+import { lineFor, stepLine, callLine, splitTool, word } from '../activity-lines.mjs';
 import { redactInput, redactText, textField, sha256 } from '../redact.mjs';
 import { parseLine, itemsOf, outputOf, endingOf } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
@@ -51,6 +51,9 @@ export const EVERY_MS = 2000;
 export const LOOKBACK_MS = 24 * 3600 * 1000;
 // A call with no result after this long is kept as "no result seen".
 export const STALE_MS = 6 * 3600 * 1000;
+// The owner's stream sends the sessions with a step this recent, at most this many.
+export const FOLLOWED_MS = 3600 * 1000;
+const FOLLOWED_MAX = 8;
 const TICK_BYTES = 8 * 1024 * 1024;
 const BUSY_BYTES = 512 * 1024;
 const PENDING_MAX = 2000;
@@ -70,6 +73,47 @@ export const keyOf = (toolUseId) => `${VIA}:${toolUseId}`;
 // The name Claude Code gives the folder of a working folder: each character that is not a letter
 // or a digit becomes a dash.
 export const folderNameOf = (dir) => String(dir).replace(/[^a-zA-Z0-9]/g, '-');
+
+// A session's task list as it stands after its task-list calls (rows as planRows gives them,
+// oldest first): a full list (TodoWrite's todos, update_plan's items) replaces it; then update_plan's
+// done (1-based) completes those items, start (1-based) starts one, and advance completes the one in
+// progress and starts the next pending. A call that failed changes nothing. Each item's text is null
+// where its words were withheld (rows kept before the words were kept, or words too long).
+export function foldPlan(rows) {
+  let plan = null;
+  const at = (n) => (Number.isInteger(n) && n >= 1 ? plan.items[n - 1] : undefined);
+  const text = (v) => (typeof v === 'string' ? v : null);
+  for (const r of rows) {
+    if (r.status >= 400) continue;
+    const a = r.args && typeof r.args === 'object' && !Array.isArray(r.args) ? r.args : {};
+    const list = r.tool === 'TodoWrite' ? a.todos : a.items;
+    let changed = false;
+    if (Array.isArray(list)) {
+      plan = {
+        time: r.time, intro: r.tool === 'TodoWrite' ? null : text(a.intro),
+        items: list.filter((x) => x && typeof x === 'object' && !Array.isArray(x) && x.withheld !== 'items').map((x) => ({
+          text: text(x.content), status: word(x.status) || null, ...(typeof x.activeForm === 'string' ? { active: x.activeForm } : {}),
+        })),
+      };
+      changed = true;
+    }
+    if (!plan) continue;
+    for (const n of Array.isArray(a.done) ? a.done : []) { const it = at(n); if (it) { it.status = 'completed'; changed = true; } }
+    const started = at(a.start);
+    if (started) { started.status = 'in_progress'; changed = true; }
+    if (a.advance === true) {
+      const i = plan.items.findIndex((x) => x.status === 'in_progress');
+      if (i >= 0) plan.items[i].status = 'completed';
+      const pending = (x) => x.status === 'pending';
+      const next = plan.items.findIndex((x, j) => j > i && pending(x));
+      const j = next >= 0 ? next : plan.items.findIndex(pending);
+      if (j >= 0) plan.items[j].status = 'in_progress';
+      changed ||= i >= 0 || j >= 0;
+    }
+    if (changed) plan.time = r.time;
+  }
+  return plan;
+}
 
 function writeFile(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
@@ -503,15 +547,73 @@ export function createClaudeCode({
     return { folder: name, on: !!sw?.on, project: sw?.on ? sw.project : null, ...(skipped(name) ? { skipped: true } : {}), sessions: list.slice(0, 500), more: list.length > 500 };
   }
 
+  // One followed session as the board shows it: its lanes (the session's own, then each subagent's
+  // by its first step) and its task list as it stands now, folded from the session's own task-list
+  // calls. Null for a session cut0 never followed and never kept a step of.
+  function sessionView(session) {
+    const files = Object.values(state.files).filter((f) => f.session === session);
+    const main = laneOf(session);
+    const agentIds = new Map();
+    for (const f of files) if (f.agent) agentIds.set(laneOf(session, f.agent), f.agent);
+    for (const p of Object.values(state.pending)) if (p.session === session && p.agent) agentIds.set(p.lane, p.agent);
+    const tally = new Map(store.activity.tally(main).map((t) => [t.lane, t]));
+    if (!files.length && !tally.size) return null;
+    const flying = running().filter((r) => r.team === session);
+    const laneOut = (lane) => {
+      const id = lane === main ? null : agentIds.get(lane) ?? null;
+      const a = id ? agentOf(session, id) : null;
+      // Finished: as its meta.json says, else whether its parent's call has its result.
+      const call = id ? state.agents[`${session}:${id}`]?.call : null;
+      const t = tally.get(lane);
+      return {
+        lane, agent: id, title: a?.description ?? null, type: a?.type ?? null,
+        finished: typeof a?.finished === 'boolean' ? a.finished : call ? !state.pending[call] : null,
+        steps: t?.steps ?? 0, first: t?.first ?? null, last: t?.last ?? null, line: t?.last_call ? callLine(t.last_call) : null,
+        in_flight: flying.filter((r) => r.lane === lane).map((r) => ({ tool: r.tool, line: r.line, since: r.since })),
+      };
+    };
+    const subs = [...new Set([...agentIds.keys(), ...tally.keys()])].filter((l) => l !== main).map(laneOut)
+      .sort((x, y) => String(x.first ?? x.in_flight.at(-1)?.since ?? '').localeCompare(String(y.first ?? y.in_flight.at(-1)?.since ?? '')) || x.lane.localeCompare(y.lane));
+    const folder = files[0]?.folder ?? null;
+    const sw = folder ? switches.folders.get(folder) : null;
+    return {
+      session, folder, on: !!sw?.on && !skipped(folder), project: sw?.on ? sw.project ?? null : null,
+      full_text: switches.sessions.get(session)?.full_text === true,
+      lanes: [laneOut(main), ...subs], plan: foldPlan(store.activity.planRows(main)),
+    };
+  }
+  function session(q) {
+    const id = q.get('session');
+    if (typeof id !== 'string' || !SESSION.test(id)) throw new Refusal({ field: 'session', fix: 'session is the id of one Claude Code session, as /api/board/claude-code/sessions lists it.' });
+    readSwitches(store.db, switches);
+    const v = sessionView(id);
+    if (!v) throw new Refusal({ field: 'session', fix: `cut0 has not followed a session ${JSON.stringify(id)}: turn its folder on first.` }, 404);
+    return { time: iso(now()), ...v };
+  }
+  // The sessions of the folders that are on with a step kept in the last FOLLOWED_MS, or a call in
+  // flight, newest first, at most FOLLOWED_MAX: what the owner's stream sends as followed.
+  function followed() {
+    const on = new Set(onFolders().map(([name]) => name));
+    const byLane = new Map();
+    for (const f of Object.values(state.files)) if (on.has(f.folder)) byLane.set(laneOf(f.session), f.session);
+    const latest = new Map();
+    const seen = (sessionId, t) => { if (sessionId && String(t ?? '') > String(latest.get(sessionId) ?? '')) latest.set(sessionId, t); };
+    for (const r of store.activity.recentLanes(VIA, iso(now() - FOLLOWED_MS))) seen(byLane.get(r.lane.split('.')[0]), r.last);
+    for (const r of running()) seen(r.team, r.since);
+    return [...latest].sort((x, y) => String(y[1]).localeCompare(String(x[1]))).slice(0, FOLLOWED_MAX).map(([id]) => sessionView(id)).filter(Boolean);
+  }
+
   return {
     tick,
     status,
     running,
+    followed,
     skipWorkingFolder,
     // The answer for one board path, or undefined when the path is not one of these.
     route(p, q) {
       if (p === '/api/board/claude-code') return status();
       if (p === '/api/board/claude-code/sessions') return sessions(q);
+      if (p === '/api/board/claude-code/session') return session(q);
       return undefined;
     },
     start() {

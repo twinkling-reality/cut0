@@ -386,6 +386,11 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const exists = db.prepare('SELECT 1 FROM calls WHERE id = ?');
   const afterQ = db.prepare('SELECT * FROM calls WHERE id > ? ORDER BY id LIMIT ?');
   const lastProjectQ = db.prepare('SELECT time FROM calls WHERE project = ? ORDER BY id DESC LIMIT 1');
+  // A lane and the lanes under it (<lane>.<sub>): '/' is the character after '.'.
+  const tallyQ = db.prepare('SELECT lane, count(*) AS steps, min(time) AS first, max(time) AS last, max(id) AS id FROM calls WHERE lane = ? OR (lane >= ? AND lane < ?) GROUP BY lane');
+  const byId = db.prepare('SELECT * FROM calls WHERE id = ?');
+  const planRowsQ = db.prepare("SELECT id, time, tool, args, status FROM calls WHERE lane = ? AND (tool = 'TodoWrite' OR tool LIKE '%update_plan') ORDER BY id DESC LIMIT ?");
+  const recentLanesQ = db.prepare('SELECT lane, max(time) AS last FROM calls WHERE time >= ? AND via = ? AND lane IS NOT NULL GROUP BY lane');
   // A lane's oldest rows for each kind of prune; never the newest row of the log.
   const oldestRefused = db.prepare(`SELECT id, ${ROW_BYTES} AS bytes FROM calls INDEXED BY calls_refused WHERE lane IS ? AND status >= 400 AND records = 0
     AND ${PRUNABLE} AND id < (SELECT max(id) FROM calls) ORDER BY id LIMIT ?`);
@@ -896,6 +901,19 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // Calls after a call id, oldest first, as the calls list shows each one: where a reader of new rows goes on.
     after(id, limit = 100) { return afterQ.all(id, limit).map((r) => callOut(r)); },
     lastProjectTime(project) { return lastProjectQ.get(project)?.time ?? null; },
+    // A lane and each lane under it (<lane>.<sub>): its steps kept, the times of its first and last,
+    // and its last step as the calls list shows it.
+    tally(lane) {
+      return tallyQ.all(lane, `${lane}.`, `${lane}/`).map((r) => ({ lane: r.lane, steps: r.steps, first: r.first, last: r.last, last_call: callOut(byId.get(r.id), { records: 0 }) }));
+    },
+    // A lane's task-list calls (TodoWrite, and tools whose name ends in update_plan), the newest
+    // limit of them, oldest first.
+    planRows(lane, limit = 200) {
+      return planRowsQ.all(lane, limit).filter((r) => r.tool === 'TodoWrite' || r.tool.endsWith('update_plan')).reverse()
+        .map((r) => ({ id: r.id, time: r.time, tool: r.tool, args: json(r.args), status: r.status === 0 ? null : r.status }));
+    },
+    // The lanes of one via with a call kept since a time, each with its newest call's time.
+    recentLanes(via, since) { return recentLanesQ.all(since, via); },
 
     // Calls newest first: by lane, tool, project, time (since and until, ISO times), a record they
     // touched, and before a call id (to page back). A call seen from both sides shows once: as the

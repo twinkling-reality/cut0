@@ -10,11 +10,12 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { Writable } from 'node:stream';
 import { startTestDaemon, tmpDir, boardGet, ownerPost, request, mint, bearer, board, tool } from './helpers.mjs';
 import { DAEMON, openStore } from '../src/store.mjs';
 import { itemsOf, outputOf, endingOf, parseLine } from '../src/claude-code/transcript.mjs';
 import { readNew, LINE_MAX } from '../src/claude-code/tail.mjs';
-import { laneOf, folderNameOf } from '../src/claude-code/connector.mjs';
+import { laneOf, folderNameOf, foldPlan } from '../src/claude-code/connector.mjs';
 import { validateConnector, readSwitches, whileOff } from '../src/claude-code/settings.mjs';
 import { agrees } from '../src/claude-code/link.mjs';
 import { redactValue, redactInput } from '../src/redact.mjs';
@@ -348,6 +349,82 @@ test('a task list keeps its words when short, with secrets and paths out; long o
   assert.equal(redactInput('mcp__x__update_planner', { items: [{ content: 'a' }] }).items[0].content.withheld, 'text');
   assert.deepEqual(redactInput('TodoWrite', { todos: [{ content: 'a' }] }, { full: true }), redactValue({ todos: [{ content: 'a' }] }, { full: true }));
   assert.deepEqual(redactInput('TodoWrite', { todos: 'odd' }), redactValue({ todos: 'odd' }));
+});
+
+test('a task list is folded from its calls in order: a full list replaces, done and start are 1-based, advance moves on', () => {
+  const row = (tool, args, extra = {}) => ({ time: at(), tool, args, status: 200, ...extra });
+  const plan = 'mcp__ccd_turn__update_plan';
+  assert.equal(foldPlan([]), null);
+  assert.equal(foldPlan([row(plan, { advance: true })]), null, 'nothing to move on before a list');
+  const rows = [
+    row('TodoWrite', { todos: [{ content: 'Old', status: 'pending', activeForm: 'Doing old' }] }),
+    row(plan, { intro: 'Cutting', items: [{ content: 'One', status: 'in_progress' }, { content: { withheld: 'text', bytes: 300, sha256: 'x' }, status: 'pending' }, { content: 'Three', status: 'pending' }], scope: 'turn' }),
+    row(plan, { advance: true }),
+  ];
+  assert.deepEqual(foldPlan(rows), { time: rows[2].time, intro: 'Cutting', items: [{ text: 'One', status: 'completed' }, { text: null, status: 'in_progress' }, { text: 'Three', status: 'pending' }] });
+  const more = [...rows, row(plan, { done: [2], start: 3 }), row(plan, { advance: true }, { status: 500 }), row(plan, { done: [9], start: 0 })];
+  assert.deepEqual(foldPlan(more), { time: more[3].time, intro: 'Cutting', items: [{ text: 'One', status: 'completed' }, { text: null, status: 'completed' }, { text: 'Three', status: 'in_progress' }] });
+  // advance with nothing in progress starts the first pending; at the end it only completes.
+  assert.deepEqual(foldPlan([row('TodoWrite', { todos: [{ content: 'A', status: 'completed', activeForm: 'Doing A' }, { content: 'B', status: 'pending' }] }), row(plan, { advance: true })]).items,
+    [{ text: 'A', status: 'completed', active: 'Doing A' }, { text: 'B', status: 'in_progress' }]);
+  assert.deepEqual(foldPlan([row(plan, { items: [{ content: 'A', status: 'in_progress' }] }), row(plan, { advance: true })]).items, [{ text: 'A', status: 'completed' }]);
+});
+
+test('one read for a followed session: its lanes with titles and state, and its task list now; also on the owner\'s stream', async () => {
+  const s = '5f5f5f5f-0000-4000-8000-00000000005f';
+  const X = 'fa11fa11fa11fa11';
+  const main = path.join(root, FOLDER, `${s}.jsonl`);
+  const sub = path.join(root, FOLDER, s, 'subagents');
+  fs.mkdirSync(sub, { recursive: true });
+  const plan = 'mcp__ccd_turn__update_plan';
+  fs.writeFileSync(main, jsonl(
+    prompt(s, 'cut the film'),
+    use(s, 'toolu_f_1', 'TodoWrite', { todos: [{ content: 'Look', status: 'in_progress', activeForm: 'Looking' }] }), result(s, 'toolu_f_1', 'ok'),
+    use(s, 'toolu_f_2', plan, { intro: 'Cutting the trip', items: [{ content: 'Lay out the scenes', status: 'in_progress' }, { content: 'Trim the drive', status: 'pending' }, { content: 'Pick the music', status: 'pending' }], scope: 'turn' }), result(s, 'toolu_f_2', 'ok'),
+    use(s, 'toolu_f_3', plan, { advance: true }), result(s, 'toolu_f_3', 'ok'),
+    use(s, 'toolu_f_4', plan, { done: [2], start: 3 }), result(s, 'toolu_f_4', 'ok'),
+    use(s, 'toolu_f_5', plan, { advance: true }), result(s, 'toolu_f_5', '<tool_use_error>no</tool_use_error>', { error: true }),
+    use(s, 'toolu_f_task', 'Agent', { subagent_type: 'Explore', description: 'Find the cuts', prompt: 'private brief for the cuts' }),
+    use(s, 'toolu_f_6', 'Bash', { command: 'osascript render.scpt', description: 'Render the cut' }),
+  ));
+  const side = { isSidechain: true, agentId: X };
+  fs.writeFileSync(path.join(sub, `agent-${X}.jsonl`), jsonl(
+    prompt(s, 'private brief for the cuts', side),
+    use(s, 'toolu_fx_1', 'Glob', { pattern: 'src/**' }, side), result(s, 'toolu_fx_1', 'x', { extra: side })));
+  d.claudeCode.tick();
+  const r = await boardGet(d, `/api/board/claude-code/session?session=${s}`);
+  assert.equal(r.status, 200, r.text);
+  const v = r.json;
+  assert.deepEqual([v.session, v.folder, v.on, v.project, v.full_text], [s, FOLDER, true, 'film', false]);
+  assert.deepEqual(v.plan.items, [{ text: 'Lay out the scenes', status: 'completed' }, { text: 'Trim the drive', status: 'completed' }, { text: 'Pick the music', status: 'in_progress' }]);
+  assert.equal(v.plan.intro, 'Cutting the trip');
+  assert.equal(v.plan.time, calls({ lane: laneOf(s), tool: plan }).find((c) => c.args.start === 3).time);
+  const [me, x] = v.lanes;
+  assert.equal(v.lanes.length, 2);
+  assert.deepEqual([me.lane, me.agent, me.title, me.type, me.finished, me.steps], [laneOf(s), null, null, null, null, 5]);
+  assert.equal(me.line, 'Used update_plan on ccd_turn (failed)');
+  assert.deepEqual(me.in_flight.map((f) => f.line).sort(), ['Render the cut', 'Started a subagent (Explore)']);
+  assert.ok(me.first <= me.last);
+  assert.deepEqual([x.lane, x.agent, x.title, x.type, x.finished, x.steps, x.line, x.in_flight], [laneOf(s, X), X, 'Find the cuts', 'Explore', false, 1, 'Listed files matching "src/**"', []]);
+  // On the owner's stream: the followed state, sent again when it changes.
+  const chunks = [];
+  const out = new Writable({ write(c, e, cb) { chunks.push(c.toString('utf8')); cb(); } });
+  d.stream.attach(out);
+  const followedNow = () => chunks.join('').split('\n\n').filter((b) => b.startsWith('event: followed')).map((b) => JSON.parse(b.slice(b.indexOf('data: ') + 6)));
+  const mine = (m) => m.sessions.find((x2) => x2.session === s);
+  assert.deepEqual(mine(followedNow().at(-1)).plan.items.map((i) => i.status), ['completed', 'completed', 'in_progress']);
+  append(main, result(s, 'toolu_f_task', 'done', { toolUseResult: { agentId: X, status: 'completed' } }), result(s, 'toolu_f_6', 'ok'),
+    use(s, 'toolu_f_7', plan, { advance: true }), result(s, 'toolu_f_7', 'ok'));
+  d.claudeCode.tick();
+  for (let i = 0; i < 50 && mine(followedNow().at(-1))?.plan.items[2].status !== 'completed'; i++) await new Promise((res) => { setImmediate(res); });
+  const last = mine(followedNow().at(-1));
+  assert.deepEqual(last.plan.items.map((i) => i.status), ['completed', 'completed', 'completed']);
+  assert.deepEqual([last.lanes[0].in_flight, last.lanes[1].finished], [[], true]);
+  out.destroy();
+  assert.ok(!chunks.join('').includes('private brief'), 'a subagent\'s prompt never goes out');
+  // A session id of another shape, or one cut0 never followed.
+  assert.equal((await boardGet(d, '/api/board/claude-code/session?session=../x')).status, 422);
+  assert.equal((await boardGet(d, '/api/board/claude-code/session?session=00000000-0000-4000-8000-000000000000')).status, 404);
 });
 
 test('followed as it grows: a half-written line waits, a replaced file is not kept twice', () => {

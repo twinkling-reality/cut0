@@ -245,7 +245,7 @@ export async function startDaemon(opts = {}) {
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
   const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), ...(opts.agent ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, log, ...(opts.stream ?? {}) });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner });
   createScenePlans({ store });

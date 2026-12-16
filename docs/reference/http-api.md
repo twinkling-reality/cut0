@@ -84,6 +84,7 @@ connections to one host, so a board shares one stream across its tabs. See
 | `agents` | no | `{agents}`: the roster, each role with `role`, `name`, `mark`, `state`, `doing`, `title`, `team`, `lane` and `last_seen`, as `/api/board/agents` gives them. |
 | `waiting` | no | `{decisions, runs, scenes}`: open decision posts, runs whose plan waits for a yes (`needs: "plan"`) or whose versions wait for a pick (`needs: "pick"`), and agents' scene changes waiting for an answer (`{proposal, project, lane, action, time}`). |
 | `jobs` | no | Ingest progress: `{total, finished, idle, by_status, running}`. |
+| `followed` | no | `{sessions}`: the Claude Code sessions of the folders that are on with a step kept in the last hour or a call in flight, newest first, at most 8, each as `/api/board/claude-code/session` gives it (without `time`). Sent again when a row is kept or a call in flight starts or ends and it changed, so the board need not poll. |
 | `resync` | yes | `{reason, skipped, line}`: the stream cannot go on from the client's id, `unknown` (an id of another log, or one ahead of this log) or `behind` (more than 1000 changes behind). Read the views again; the stream goes on from the head. |
 | `close` | no | cut0 is stopping; the response ends. |
 
@@ -108,6 +109,7 @@ is disconnected. Class N never goes out.
 | `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget and the model a lane declared; one profile with its recent calls. `<lane>` may be `cut0:revoked`, which holds what revoked heads read (see [Retention](../explanation/activity.md#retention)). |
 | `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles; one role's history. |
 | `/api/board/claude-code`, `/api/board/claude-code/sessions?folder=` | Claude Code folders and their sessions. |
+| `/api/board/claude-code/session?session=<id>` | One followed Claude Code session: its lanes and its task list now. See [One followed session](#one-followed-session). |
 | `/api/board/runs`, `/api/board/runs/<run>?after=<id>` | Runs (each with `starts_at` and `held` for waiting plans), and one run's plan, reply (with option `direction` and revealed `why`), version, work, `subagents`, `running` calls in flight, and `steps` (with `started`, `ended`, `parent_lane`, `parent_call`, `use_id`/`parent_use`, craft `concept` id, and exact rational `film_range`, including minted child lanes in global id order). |
 | `/api/board/story?project=&scene=` | The film as a tree of scenes, the threads across them, each scene's choices and versions, and who works where. A `part` is refused with the fix to send `scene`. See [Story read](story.md). |
 | `/api/board/scene?project=&scene=` | One scene's cut laid out as ranges. See [Story read](story.md#the-first-cut). |
@@ -118,6 +120,51 @@ is disconnected. Class N never goes out.
 | `/api/board/base?project=`, `/api/board/base/folder` | A project's newest base of each timeline, newest first; the folders cut0 looks in, with how many files each took and how many it refused or could not read. |
 | `/api/board/checks?project=`, `/api/board/suggestions?project=` | The owner's checks; rules or checks the board may offer the owner. |
 | `/api/board/preview/<id>`, `/api/board/previews?project=` | One preview with a URL on the board's origin, signed with the owner session, that expires in an hour; a project's newest previews. |
+
+### One followed session
+
+`GET /api/board/claude-code/session?session=<id>` gives, for one session the Claude Code connector
+followed, what the board needs to show it in one read. 422 (`session`) for an id of another shape,
+404 for a session cut0 never followed and never kept a step of.
+
+```json
+{
+  "time": "2026-12-16T14:02:10.000Z",
+  "session": "5f5f5f5f-0000-4000-8000-00000000005f",
+  "folder": "-synthetic-work-alpha", "on": true, "project": "film", "full_text": false,
+  "lanes": [
+    { "lane": "claude-code:5f5f5f5f", "agent": null, "title": null, "type": null, "finished": null,
+      "steps": 5, "first": "2026-12-16T13:01:02.000Z", "last": "2026-12-16T13:58:40.000Z",
+      "line": "Trim the drive", "in_flight": [{ "tool": "Bash", "line": "Render the cut", "since": "2026-12-16T14:01:55.000Z" }] },
+    { "lane": "claude-code:5f5f5f5f.fa11fa11", "agent": "fa11fa11fa11fa11", "title": "Find the cuts", "type": "Explore",
+      "finished": false, "steps": 1, "first": "2026-12-16T13:20:00.000Z", "last": "2026-12-16T13:20:00.000Z",
+      "line": "Listed files matching \"src/**\"", "in_flight": [] }
+  ],
+  "plan": {
+    "time": "2026-12-16T13:58:40.000Z", "intro": "Cutting the film",
+    "items": [
+      { "text": "Lay out the scenes", "status": "completed" },
+      { "text": null, "status": "completed" },
+      { "text": "Pick the music", "status": "in_progress" }
+    ]
+  }
+}
+```
+
+- `lanes`: the session's own lane first, then each subagent's by its first step. `agent`, `title`
+  (the description its parent gave it) and `type` are null for the session's own lane. `finished`
+  is what the subagent's `meta.json` says, else whether its parent's call has its result, else
+  null. `steps`, `first` and `last` count the rows kept (after any retention); `line` is the plain
+  line of its last step; `in_flight` its calls still waiting for a result, newest first.
+- `plan`: the session's task list as it stands now, or null when it has none, folded in order from
+  the task-list calls of the session's own lane that did not fail (`TodoWrite`, and any tool whose
+  name ends in `update_plan`): a full list (`todos` or `items`) replaces it; then `done` completes
+  those items and `start` starts one (both 1-based), and `advance: true` completes the one in
+  progress and starts the next pending. `time` is when it last changed; `intro` is `update_plan`'s,
+  null for `TodoWrite`. An item's `text` is null where its words were withheld (too long, or a row
+  kept before the words were kept); a `TodoWrite` item also has `active`, its `activeForm`, when kept.
+
+The owner's stream sends the same for the sessions followed now as its `followed` state.
 
 ## Media routes (board origin)
 

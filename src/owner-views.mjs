@@ -24,8 +24,8 @@
 //                                  moments, the owner's words, claims and notes, per asset, ranked
 //                                  (see moment-search.mjs)
 //
-// The Claude Code connector answers /api/board/claude-code and /api/board/claude-code/sessions
-// (claude-code/connector.mjs).
+// The Claude Code connector answers /api/board/claude-code, /api/board/claude-code/sessions and
+// /api/board/claude-code/session (claude-code/connector.mjs).
 //
 // These are the owner's views, so they show class N and P too: a file's place and paths, and names.
 import { Refusal, checkProjectId } from './refusal.mjs';

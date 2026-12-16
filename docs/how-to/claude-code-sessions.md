@@ -43,4 +43,6 @@ These are options of `cut0 serve`:
 
 The board reads `GET /api/board/claude-code` for the folders, and
 `GET /api/board/claude-code/sessions?folder=<name>` for a folder's sessions and the calls still
-waiting for a result.
+waiting for a result. For one session, `GET /api/board/claude-code/session?session=<id>` gives its lanes
+(with each subagent's title and whether it finished) and its task list as it stands now; the owner's
+stream sends the same for the sessions followed now as its `followed` state.

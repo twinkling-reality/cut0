@@ -18,6 +18,10 @@
 //            pick, agents' scene changes waiting for an answer,
 //            and agents' requests to listen to a clip
 //   jobs     ingest progress
+//   followed the Claude Code sessions followed now, each with its lanes and its task list (only
+//            when the daemon gives a source of them)
+// running and followed are made again when the activity log's watchers are told (a row, a link, a
+// call in flight starting or ending); agents and waiting also after each event, and agents on a slow timer, for a
 // role going from active to idle; jobs each second.
 //
 // A wake-up reads what comes after each client's cursor from the database, so live delivery and
@@ -71,8 +75,11 @@ export function parseCursor(text) {
 const frame = ({ id, event, data, retry }) => `${retry ? `retry: ${retry}\n` : ''}${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${data}\n\n`;
 
 // guard: the door's output filter. waiting(): the runs waiting on the owner (runner.mjs);
-export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], log = () => {}, ...options } = {}) {
+// listens(): the listens waiting for a yes (listen.mjs); followed(): the Claude Code sessions
+export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, log = () => {}, ...options } = {}) {
   const o = { ...STREAM, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
+  const states = followed ? [...STATES, 'followed'] : STATES;
+  const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
   const db = store.db;
   const q = {
     events: db.prepare(`SELECT id, time, kind, project, actor, ref, class, payload FROM events WHERE id > ? AND id <= ? AND kind IN (${KINDS_SQL}) AND class != 'N' ORDER BY id LIMIT ?`),
@@ -164,6 +171,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       const j = store.jobSummary();
       return { total: j.total, finished: j.finished, idle: j.idle, by_status: j.by_status, running: j.running };
     },
+    followed: () => ({ sessions: followed() }),
   };
   // A state is filtered again only when its source gives another value or the head moved (a path
   // the filter must catch may have come in). A source that fails keeps its last state.
@@ -208,7 +216,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     return false;
   }
   function sendState(c) {
-    for (const k of STATES) {
+    for (const k of states) {
       if (c.blocked) return;
       if (current[k] === undefined || c.sent[k] === current[k]) continue;
       c.sent[k] = current[k];
@@ -265,7 +273,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     scheduled = true;
     setImmediate(flush);
   }
-  const onCall = () => wake(ON_CALL);
+  const onCalls = () => wake(onCall);
   function tick() {
     if (stopped) return;
     compute(['jobs']);
@@ -320,7 +328,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       data: JSON.stringify({ line: 'What agents are doing, as it happens. Send the id of the last message read back as Last-Event-ID to go on from there.', resumed: !!after && !why, heartbeat_s: o.heartbeatMs / 1000 }),
     }));
     if (why) resync(c, why, skipped);
-    compute(STATES);
+    compute(states);
     sendState(c);
     pump(c);
   }
@@ -340,7 +348,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     return c;
   }
 
-  store.activity.watch(onCall);
+  store.activity.watch(onCalls);
   return {
     wake,
     tick,
@@ -359,7 +367,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     stop() {
       if (stopped) return;
       stopped = true;
-      store.activity.unwatch(onCall);
+      store.activity.unwatch(onCalls);
       const bye = frame({ event: 'close', data: JSON.stringify({ line: 'cut0 is stopping: open the stream again once it has started.' }) });
       for (const c of [...clients]) {
         safely(c, () => c.out.end(bye));
