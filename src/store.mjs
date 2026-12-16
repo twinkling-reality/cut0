@@ -33,7 +33,6 @@ import { SCENE_KINDS, SCENE_VIEWS, SCENE_TABLES, applyScenes, sceneStore } from 
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
-// run_decision: the owner's yes to a run's plan, or pick of one of its two versions (runner.mjs).
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];

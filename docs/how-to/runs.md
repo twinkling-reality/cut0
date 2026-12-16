@@ -33,7 +33,9 @@ changes until the owner answers:
 
 - `POST /api/owner/run/go {"run", "plan"?, "versions"?}` agrees to the plan, or to the owner's own
   words in `plan`, and starts the change; `versions` sets how many versions it may export.
-- `POST /api/owner/run/stop {"run"}` says no to a plan waiting, or stops a run that is going.
+- `POST /api/owner/run/decline {"run"}` (or `POST /api/owner/run/stop {"run"}` while waiting) says
+  no to a waiting plan and writes a `run_decision` event.
+- `POST /api/owner/run/stop {"run"}` stops a run that is going.
 - `POST /api/owner/run/pick {"run", "version"}` picks one of two versions and returns its reason.
 
 The change arrives as a new timeline version: an FCPXML file that opens as a new project in Final
@@ -76,12 +78,15 @@ by default):
 
 ## With a passkey enrolled
 
-The yes and the pick are owner events (`run_decision`). Without a passkey, `run/go` and `run/pick`
-write them with the session. Once one is enrolled, those two routes are refused (401,
-`passkey-required`). The board sends `{"op": "run_go", "run", "plan"?}` or
+The yes, the decline of a waiting plan, and the pick are owner events (`run_decision`). Without a
+passkey, `run/go`, `run/decline` (and `run/stop` on a waiting plan), and `run/pick` write them with
+the session. Once a passkey is enrolled, those routes are refused (401, `passkey-required`). The
+board sends `{"op": "run_go", "run", "plan"?}`, `{"op": "run_decline", "run"}`, or
 `{"op": "run_pick", "run", "version"}` through `POST /api/owner/begin`, signs the challenge with
 the passkey, and the reply of `POST /api/owner/finish` carries what the run did in `runs`.
-Starting and stopping a run stay session actions.
+Starting a run (`POST /api/owner/run`), holding a waiting plan (`POST /api/owner/run/hold`), and
+stopping a running run (`POST /api/owner/run/stop` while live) stay session actions: starting a run
+spends budget only, writes nothing to the log of record, and the owner sees and can stop it.
 
 ## Follow a run
 

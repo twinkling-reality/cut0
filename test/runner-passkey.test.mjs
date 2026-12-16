@@ -120,3 +120,29 @@ test('the pick of two versions needs the passkey too, and gives the reason once 
   assert.equal(after.steps.at(-1).args.guide, r.json.runs[0].guide);
   assert.equal(decision(r.json.id).action, 'pick');
 });
+
+test('declining a waiting plan needs the passkey and writes run_decision, while stopping a live run stays a session action', async () => {
+  script('decline-me.plan', [init, result('Trim clip 1 to 1 s.')]);
+  const run = await planned(script('decline-me', [init, result('Unused.')]));
+  const bareStop = await post('/api/owner/run/stop', { run });
+  assert.deepEqual([bareStop.status, bareStop.json.problems[0].code], [401, 'passkey-required']);
+  assert.match(bareStop.json.problems[0].fix, /"op": "run_decline"/);
+  const bareDecline = await post('/api/owner/run/decline', { run });
+  assert.deepEqual([bareDecline.status, bareDecline.json.problems[0].code], [401, 'passkey-required']);
+  assert.equal((await view(run)).status, 'planned', 'plan still waiting after refused session decline');
+
+  const r = await signed([{ op: 'run_decline', run }]);
+  assert.equal(r.status, 201, r.text);
+  assert.deepEqual([r.json.runs[0].run, r.json.runs[0].status], [run, 'declined']);
+  const after = await view(run);
+  assert.equal(after.status, 'declined');
+  assert.deepEqual([after.steps.at(-1).args.by, after.steps.at(-1).args.event, after.steps.at(-1).args.signed], ['owner', r.json.id, 'passkey']);
+  const ev = decision(r.json.id);
+  assert.deepEqual([ev.kind, ev.ref, ev.action, ev.owner.proof.type], ['run_decision', run, 'decline', 'passkey']);
+
+  // Stopping a live run stays a session action even with a passkey enrolled.
+  const liveRun = await post('/api/owner/run', { mode: 'ask', project: 'demo', text: script('live-stop', [init, { stub: 'hang' }]) });
+  assert.equal(liveRun.status, 202, liveRun.text);
+  const stopped = await post('/api/owner/run/stop', { run: liveRun.json.run });
+  assert.deepEqual([stopped.status, stopped.json.status], [200, 'stopped']);
+});

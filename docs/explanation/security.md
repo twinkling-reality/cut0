@@ -30,6 +30,13 @@ be checked against the enrolled key later, with `cut0 passkeys verify`. The pass
 events of kind `passkey` in the log, read from it at every start; only the owner can write them.
 See [Enrol and manage passkeys](../how-to/passkeys.md).
 
+A few actions stay session actions even with a passkey enrolled because they write nothing to the
+log of record: starting a run (`POST /api/owner/run`, which spends model budget only and is visible
+to the owner and stoppable at once), stopping a running run (`POST /api/owner/run/stop` on a live
+run), holding an auto-starting plan (`POST /api/owner/run/hold`), and revealing hidden reasons
+(`reveal`). Agreeing to a plan (`run_go`), declining a waiting plan (`run_decline`), and picking a
+version (`run_pick`) write `run_decision` events to the log and require the passkey once enrolled.
+
 ## What this does not cover
 
 - Until a passkey is enrolled, owner events record proof `"session"`, and any program that can

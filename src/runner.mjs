@@ -1103,30 +1103,21 @@ export function createRunner({
     return { run: id, status: 'planned', held: true, starts_at: null, line };
   }
 
-  async function stop(body) {
+  async function stop(body, request) {
     const id = body?.run;
     const start = needRun(id);
-    clearAutoStart(id);
     const run = live.get(id);
     if (run) {
+      clearAutoStart(id);
       kill(run, 'stopped');
       const out = await run.done;
       return run.ending === 'stopped' ? { ...out, line: `Stopped ${id}.` } : out;
     }
     const s = stateOf(id);
     if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has ended already.` }, 409);
-    // No to the plan: the run ends here, and nothing changed.
-    const a = argsOf(start);
-    const t = touched(id);
-    const line = note(runOf(start), 'run_end', {
-      run: id, project: start.project, mode: a.mode, phase: 'plan', status: 'declined', version: null, exports: [], steps: q.steps.get(id).n, ...t,
-    }, { key: `${id}:end` });
-    return { run: id, status: 'declined', line };
+    return decline(body, request);
   }
 
-  // The owner's yes to a plan (run_go) and pick of a version (run_pick) are owner ops: each builds
-  // a run_decision event at begin, written at finish with the session or, once one is enrolled,
-  // a passkey's signature. Nothing happens to the run until the event is written.
   function madeWherePlanned(id, start, provider) {
     if (provider.route === 'fireworks' && argsOf(start).provider?.route !== 'fireworks') {
       throw new Refusal({ field: 'route', fix: `${id} was planned on the default route, where its plan could read transcript lines and private records, and they never go to Fireworks: start the run again to plan it on Fireworks, or set run.route to "anthropic" to make it as planned.` }, 409);
@@ -1150,6 +1141,13 @@ export function createRunner({
     busy();
     madeWherePlanned(id, start, providerFor(start.project));
     return { kind: 'run_decision', project: start.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), ...(versions !== undefined ? { versions } : {}), request: requestMeta(request) } };
+  }
+  function declineDraft(input, request) {
+    const id = input?.run;
+    const start = needRun(id);
+    const s = stateOf(id);
+    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    return { kind: 'run_decision', project: start.project, ref: id, about: null, class: 'D', payload: { action: 'decline', run: id, request: requestMeta(request) } };
   }
   function pickDraft(input, request) {
     const id = input?.run;
@@ -1183,6 +1181,7 @@ export function createRunner({
     return { kind: 'allow', project: start.project, ref: ruling, about: null, class: 'D', payload: { ruling, run: id, request: requestMeta(request) }, check: still };
   }
   store.ownerOp?.('run_go', goDraft);
+  store.ownerOp?.('run_decline', declineDraft);
   store.ownerOp?.('run_pick', pickDraft);
   store.ownerOp?.('allow', allowDraft);
 
@@ -1242,6 +1241,21 @@ export function createRunner({
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
   }
 
+  function applyDecline(p, ev) {
+    const id = p.run;
+    const start = q.start.get(id);
+    const s = stateOf(id);
+    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    clearAutoStart(id);
+    const a = argsOf(start);
+    const t = touched(id);
+    const line = note(runOf(start), 'run_end', {
+      run: id, project: start.project, mode: a.mode, phase: 'plan', status: 'declined',
+      by: 'owner', event: ev.id, signed: ev.signed, version: null, exports: [], steps: q.steps.get(id).n, ...t,
+    }, { key: `${id}:end` });
+    return { run: id, status: 'declined', line };
+  }
+
   const picking = new Set();
   async function applyPick(p, ev) {
     const id = p.run;
@@ -1268,7 +1282,7 @@ export function createRunner({
       if (row?.kind !== 'run_decision') continue;
       const p = json(row.payload);
       const ev = { id: row.id, signed: p.owner?.proof?.type ?? null };
-      try { out.push(p.action === 'go' ? applyGo(p, ev) : await applyPick(p, ev)); } catch (e) {
+      try { out.push(p.action === 'go' ? applyGo(p, ev) : p.action === 'decline' ? applyDecline(p, ev) : await applyPick(p, ev)); } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         out.push({ run: p.run, refused: e.problems, status: e.status, line: e.problems?.[0]?.fix ?? 'refused' });
       }
@@ -1292,6 +1306,7 @@ export function createRunner({
     return out;
   }
   const go = (body, request) => decide('run_go', body, request);
+  const decline = (body, request) => decide('run_decline', body, request);
   const pick = (body, request) => decide('run_pick', body, request);
 
   const DOING = {
@@ -1692,15 +1707,16 @@ export function createRunner({
 
   return {
     // limits: the time limit of each phase in seconds (ask, plan, agent), read when a phase starts.
-    start, stop, hold, go, pick, view, live, limits: limitsS, guideAgain,
+    start, stop, hold, go, decline, pick, view, live, limits: limitsS, guideAgain,
     // After POST /api/owner/finish: the run decisions among the events written, carried out.
     async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
     async owner(what, body, request) {
       if (what === 'run') return { status: 202, body: start(body) };
       if (what === 'run/go') return { status: 202, body: await go(body ?? {}, request) };
+      if (what === 'run/decline') return { status: 200, body: await decline(body ?? {}, request) };
       if (what === 'run/pick') return { status: 200, body: await pick(body ?? {}, request) };
       if (what === 'run/hold') return { status: 200, body: hold(body ?? {}) };
-      if (what === 'run/stop') return { status: 200, body: await stop(body) };
+      if (what === 'run/stop') return { status: 200, body: await stop(body, request) };
       return undefined;
     },
     waiting() {
