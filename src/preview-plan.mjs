@@ -332,6 +332,10 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
         if (!x.angle_id) { candidates.push(x); continue; }
         const keepVideo = x.angle_id === activeVideo;
         const keepAudio = activeAudio.has(x.angle_id);
+        if (!x.picture && !x.sound && !x.opaque) {
+          if (keepVideo || keepAudio) candidates.push(x);
+          continue;
+        }
         const picture = keepVideo ? x.picture : false;
         const still = keepVideo ? x.still : false;
         const opaque = keepVideo ? x.opaque : false;
@@ -384,13 +388,14 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
         keyframed: it.keyframed || x.keyframed,
         fades,
         fadeSpan,
-        angle_id: null,
+        angle_id: it.angle_id ?? null,
       });
     }
     if (it.effects.length || it.adjusted.length || it.conform) {
       finalItems.push(blankItem({
         id: it.id, kind: 'expanded', lane: it.lane, at: it.at, end: it.end, tc: it.tc, enabled: it.enabled,
         effects: it.effects, adjusted: it.adjusted, conform: it.conform,
+        ...(it.angle_id ? { angle_id: it.angle_id } : {}),
       }));
     }
   }

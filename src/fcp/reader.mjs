@@ -361,6 +361,7 @@ function extractMulticamAngles(st, pk, isMulticamRef) {
   pullExplicitAudio(m);
   for (const med of st.rel(pk, 'media')) {
     const mm = st.meta(med);
+    if (!isEnabledMap(mm)) continue;
     if (!videoAngle) { const v = firstKey(mm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
     pullExplicitAudio(mm);
   }
@@ -374,7 +375,9 @@ function extractMulticamAngles(st, pk, isMulticamRef) {
     const hit = firstKey(cm, AUDIO_COMPONENT_ANGLE_KEYS);
     if (hit) { audioAngles.push(hit); return; }
     for (const med of st.rel(c, 'media')) {
-      const mh = firstKey(st.meta(med), AUDIO_COMPONENT_ANGLE_KEYS);
+      const mm = st.meta(med);
+      if (!isEnabledMap(mm)) continue;
+      const mh = firstKey(mm, AUDIO_COMPONENT_ANGLE_KEYS);
       if (mh) audioAngles.push(mh);
     }
   };
@@ -389,30 +392,40 @@ function extractMulticamAngles(st, pk, isMulticamRef) {
     const cm = st.meta(c);
     if (AUDIO_SOURCE_TYPES.has(ct)) { visitAudioSource(c); continue; }
     if (ct !== 'FFAnchoredMediaComponent') continue;
-    if (!videoAngle) { const v = firstKey(cm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
-    pullExplicitAudio(cm);
-    for (const med of st.rel(c, 'media')) {
-      const mm = st.meta(med);
-      if (!videoAngle) { const v = firstKey(mm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
-      pullExplicitAudio(mm);
-    }
-    if (isMulticamRef && isEnabledMap(cm)) {
-      const psk = String(get(cm, 'providerSourceKey') ?? '').toLowerCase();
-      const isAudioComp = psk.includes('audio') || psk === 'a' || (cm.has('anchoredLane') && Number(cm.get('anchoredLane')) < 0);
-      const gid = firstKey(cm, GENERIC_ANGLE_KEYS);
-      if (gid) {
-        if (isAudioComp) audioAngles.push(gid);
-        else if (!videoAngle) videoAngle = gid;
+    if (isEnabledMap(cm)) {
+      if (!videoAngle) { const v = firstKey(cm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
+      pullExplicitAudio(cm);
+      for (const med of st.rel(c, 'media')) {
+        const mm = st.meta(med);
+        if (!isEnabledMap(mm)) continue;
+        if (!videoAngle) { const v = firstKey(mm, EXPLICIT_VIDEO_ANGLE_KEYS); if (v) { videoAngle = v; hasHint = true; } }
+        pullExplicitAudio(mm);
+      }
+      if (isMulticamRef) {
+        const psk = String(get(cm, 'providerSourceKey') ?? '').toLowerCase();
+        const isAudioComp = psk.includes('audio') || psk === 'a' || (cm.has('anchoredLane') && Number(cm.get('anchoredLane')) < 0);
+        const gid = firstKey(cm, GENERIC_ANGLE_KEYS);
+        if (gid) {
+          if (isAudioComp) audioAngles.push(gid);
+          else if (!videoAngle) videoAngle = gid;
+        }
       }
     }
     for (const a of st.rel(c, 'anchoredItems')) {
       const at = st.type(a);
       if (AUDIO_SOURCE_TYPES.has(at)) { visitAudioSource(a); continue; }
-      if (isMulticamRef && at === 'FFAnchoredMediaComponent') {
+      if (at === 'FFAnchoredMediaComponent') {
         const am = st.meta(a);
         if (isEnabledMap(am)) {
-          const gid = firstKey(am, GENERIC_ANGLE_KEYS);
-          if (gid) audioAngles.push(gid);
+          pullExplicitAudio(am);
+          for (const med of st.rel(a, 'media')) {
+            const mm = st.meta(med);
+            if (isEnabledMap(mm)) pullExplicitAudio(mm);
+          }
+          if (isMulticamRef) {
+            const gid = firstKey(am, GENERIC_ANGLE_KEYS);
+            if (gid) audioAngles.push(gid);
+          }
         }
       }
     }

@@ -878,3 +878,231 @@ test('depth past MAX_REF_DEPTH, multicam default enabled angle, Flexo audio sour
   const [mcDefPlace] = d.store.listObservations({ project: 'film', asset: sequenceAssetId('P-MC-DEFAULT'), name: 'fcp.placement', full: true });
   assert.deepEqual(mcDefPlace.value.audio_angles, ['ANG-EN1']);
 });
+
+test('multicam angles containing compound and sync clips preserve angle_id, angle origins, effect notes, and hold isolation; disabled media components never leak explicit angle keys', async () => {
+  const bDir = path.join(dir, 'McNested', 'McNested.fcpbundle');
+  fs.mkdirSync(bDir, { recursive: true });
+  fs.writeFileSync(path.join(bDir, 'CurrentVersion.plist'), xmlPlist('<dict><key>catalogVersion</key><integer>1220</integer><key>catalogVersionBase</key><integer>1220</integer></dict>'));
+  fs.writeFileSync(path.join(bDir, 'Settings.plist'), xmlPlist('<dict><key>libraryID</key><string>3F3F3F3F-0000-4000-8000-000000000003</string></dict>'));
+
+  const lib = new ObjectDb();
+  lib.obj('FFLibrary', {});
+  const pDefs = [
+    ['P-MC-COMP-SPLIT', 'ProjMcCompSplit'],
+    ['P-MC-COMP-HELD', 'ProjMcCompHeld'],
+    ['P-MC-COMP-BONLY', 'ProjMcCompBOnly'],
+    ['P-MC-DIS-COMP', 'ProjMcDisComp'],
+  ];
+  const recs = pDefs.map(([id, folder]) => lib.obj('FFSequenceRecord', { metadata: { 'FFLibraryItem.identifier': id }, relativePath: folder }));
+  const ev = lib.obj('FFEventRecord', { metadata: { 'FFLibraryItem.identifier': 'EV-MCNEST' }, relativePath: 'Event 1' });
+  lib.rel(ev, 'childItems', recs);
+  lib.write(path.join(bDir, 'CurrentVersion.flexolibrary'));
+
+  const event = new ObjectDb();
+  event.obj('FFMediaEventProject', { displayName: 'McNested Event' });
+  const mkAsset = (uid, name, uttype, { video = true, audio = true } = {}) => event.obj('FFAsset', {
+    mediaIdentifier: uid, displayName: name, mediaRange: '{(0s),(8s)}', timecodeFrameDuration: '1/25s', uttype,
+    hasVideo: video ? 1 : 0, hasAudio: audio ? 1 : 0, audioSampleRate: 48000, audioChannelCount: 2,
+  });
+  const aMap = {
+    'blue.mp4': mkAsset(CIDS.blue, 'Blue', 'public.mpeg-4'),
+    'yellow.mp4': mkAsset(CIDS.yellow, 'Yellow', 'public.mpeg-4'),
+    'tone.wav': mkAsset(CIDS.tone, 'Tone', 'com.microsoft.waveform-audio', { video: false, audio: true }),
+    'ramp.mp4': mkAsset(CIDS.ramp, 'Ramp', 'public.mpeg-4', { video: true, audio: false }),
+  };
+  fs.mkdirSync(path.join(bDir, 'Event 1', 'Original Media'), { recursive: true });
+  for (const [fn, pk] of Object.entries(aMap)) {
+    const rep = event.obj('FFMediaRep', { projectRelativePath: `Original Media/${fn}`, remoteURL: null, fileSize: fs.statSync(files[fn]).size, repType: 'original-media' });
+    event.rel(pk, 'originalMediaRep', [rep]);
+    fs.symlinkSync(files[fn], path.join(bDir, 'Event 1', 'Original Media', fn));
+  }
+
+  const addEffect = (db, clipPk, id, name) => {
+    const fx = db.obj('FFEffect', { effectID: `FxPlug:${id}`, displayName: name, effectType: 'effect.video.filter' });
+    const stack = db.obj('FFEffectStack', {});
+    db.rel(stack, 'effects', [fx]);
+    db.rel(clipPk, 'effectStack', [stack]);
+  };
+
+  // Compound A: ramp.mp4 (0..6s) + tone.wav (660 Hz, lane -1, 0..6s).
+  {
+    const aTone = addMediaClip(event, CIDS.tone, '0s', '6s', { id: 'MCA-TONE', lane: -1, anchor: '{(0s),(0s)}' });
+    const aRamp = addMediaClip(event, CIDS.ramp, '0s', '6s', { id: 'MCA-RAMP', connected: [aTone] });
+    const prim = event.obj('FFAnchoredCollection', { isCompoundClip: 1, isSpine: 1, unclippedStart: '0s' });
+    event.rel(prim, 'containedItems', [aRamp]);
+    const seq = event.obj('FFAnchoredSequence', { mediaIdentifier: 'REF-COMP-A' });
+    event.rel(seq, 'primaryObject', [prim]);
+  }
+  // Sync B: blue.mp4 (blue + 880 Hz, 0..6s).
+  {
+    const bBlue = addMediaClip(event, CIDS.blue, '0s', '6s', { id: 'MCB-BLUE' });
+    const prim = event.obj('FFAnchoredCollection', { isSyncronized: 1, isSpine: 1, unclippedStart: '0s' });
+    event.rel(prim, 'containedItems', [bBlue]);
+    const seq = event.obj('FFAnchoredSequence', { mediaIdentifier: 'REF-SYNC-B' });
+    event.rel(seq, 'primaryObject', [prim]);
+  }
+  // Compound C (HELD): yellow.mp4 (held + 550 Hz, 0..6s).
+  {
+    const cHeld = addMediaClip(event, CIDS.yellow, '0s', '6s', { id: 'MCC-HELD' });
+    const prim = event.obj('FFAnchoredCollection', { isCompoundClip: 1, isSpine: 1, unclippedStart: '0s' });
+    event.rel(prim, 'containedItems', [cHeld]);
+    const seq = event.obj('FFAnchoredSequence', { mediaIdentifier: 'REF-COMP-HELD' });
+    event.rel(seq, 'primaryObject', [prim]);
+  }
+  // Multicam with stack origin 0s, Angle A origin 100s (compound A + BlurA), Angle B origin 101s (sync B + BloomB), Angle C origin 100s (held compound C + HeldFxC).
+  {
+    const refA = addRefClip(event, 'REF-COMP-A', '0s', '6s', { id: 'ANG-A-COMP' });
+    addEffect(event, refA, 'BLURA', 'BlurA');
+    const aA = event.obj('FFAnchoredAngle', { angleID: 'MC-COMP-A', unclippedStart: '100s' });
+    event.rel(aA, 'containedItems', [refA]);
+
+    const refB = addRefClip(event, 'REF-SYNC-B', '0s', '6s', { id: 'ANG-B-SYNC' });
+    addEffect(event, refB, 'BLOOMB', 'BloomB');
+    const aB = event.obj('FFAnchoredAngle', { angleID: 'MC-COMP-B', unclippedStart: '101s' });
+    event.rel(aB, 'containedItems', [refB]);
+
+    const refC = addRefClip(event, 'REF-COMP-HELD', '0s', '6s', { id: 'ANG-C-HELD' });
+    addEffect(event, refC, 'HELDFXC', 'HeldFxC');
+    const aC = event.obj('FFAnchoredAngle', { angleID: 'MC-COMP-C', unclippedStart: '100s' });
+    event.rel(aC, 'containedItems', [refC]);
+
+    const stack = event.obj('FFAnchoredStack', { unclippedStart: '0s' });
+    event.rel(stack, 'multiCamItems', [aA, aB, aC]);
+    const info = event.obj('FFSequenceInfo', { mediaRange: '{(0s),(6s)}', timecodeFrameDuration: '1/25s', videoFormatKey: 'FFVideoFormat1080p25', audioSampleRate: 48000 });
+    const seq = event.obj('FFAnchoredSequence', { mediaIdentifier: 'REF-MC-COMP' });
+    event.rel(seq, 'primaryObject', [stack]);
+    event.rel(seq, 'sequenceInfo', [info]);
+  }
+  event.write(path.join(bDir, 'Event 1', 'CurrentVersion.fcpevent'));
+
+  const writeP = (folder, pid, build) => {
+    const p = new ObjectDb();
+    const spine = p.obj('FFAnchoredCollection', { isSpine: 1, unclippedStart: '0s' });
+    p.rel(spine, 'containedItems', build(p));
+    const info = p.obj('FFSequenceInfo', { mediaRange: '{(0s),(3s)}', timecodeFrameDuration: '1/25s', videoFormatKey: 'FFVideoFormat1080p25', audioSampleRate: 48000 });
+    const seq = p.obj('FFAnchoredSequence', { displayName: pid, mediaIdentifier: `SEQ-${pid}` });
+    p.rel(seq, 'primaryObject', [spine]);
+    p.rel(seq, 'sequenceInfo', [info]);
+    p.write(path.join(bDir, 'Event 1', folder, 'CurrentVersion.fcpevent'));
+  };
+
+  // Split video/audio: video Angle A (origin 100s -> 102s-100s = 2s into ramp, frame 50 -> lum 144), audio Angle B (origin 101s -> 102s-101s = 1s into blue 880 Hz).
+  writeP('ProjMcCompSplit', 'P-MC-COMP-SPLIT', (p) => [
+    addRefClip(p, 'REF-MC-COMP', '102s', '3s', { id: 'MC-SPLIT', extra: { activeVideoAngleID: 'MC-COMP-A', activeAudioAngleID: 'MC-COMP-B' } }),
+  ]);
+  // Active held Angle C: must stay held, never fall through to Angle A or B.
+  writeP('ProjMcCompHeld', 'P-MC-COMP-HELD', (p) => [
+    addRefClip(p, 'REF-MC-COMP', '102s', '3s', { id: 'MC-HELD', extra: { activeVideoAngleID: 'MC-COMP-C', activeAudioAngleID: 'MC-COMP-C' } }),
+  ]);
+  // Angle B only: blue video + 880 Hz audio, only BloomB in lines (no BlurA, no HeldFxC).
+  writeP('ProjMcCompBOnly', 'P-MC-COMP-BONLY', (p) => [
+    addRefClip(p, 'REF-MC-COMP', '102s', '3s', { id: 'MC-BONLY', extra: { activeVideoAngleID: 'MC-COMP-B' } }),
+  ]);
+  // Disabled FFAnchoredMediaComponent with explicit video & audio angle keys pointing at held Angle C, alongside enabled component pointing at Angle B video + Angle A audio.
+  writeP('ProjMcDisComp', 'P-MC-DIS-COMP', (p) => {
+    const col = p.obj('FFAnchoredCollection', { clippedRange: '{(102s),(3s)}' }, 'MC-DIS-COL');
+    const disComp = p.obj('FFAnchoredMediaComponent', { playEnable: 0, activeVideoAngleID: 'MC-COMP-C', audioAngleID: 'MC-COMP-C' });
+    p.rel(disComp, 'media', [p.obj('FFClipRef', { mediaIdentifier: 'REF-MC-COMP', activeAudioAngleID: 'MC-COMP-C' })]);
+    const enComp = p.obj('FFAnchoredMediaComponent', { activeVideoAngleID: 'MC-COMP-B', audioAngleID: 'MC-COMP-A' });
+    p.rel(enComp, 'media', [p.obj('FFClipRef', { mediaIdentifier: 'REF-MC-COMP' })]);
+    p.rel(col, 'containedItems', [disComp, enComp]);
+    return [col];
+  });
+
+  // Verify reader ignores disabled FFAnchoredMediaComponent explicit angle keys.
+  const doc = JSON.parse(toJson(readLibrary(bDir)));
+  const disItem = doc.projects.find((p) => p.id === 'P-MC-DIS-COMP').timeline[0];
+  assert.equal(disItem.videoAngle, 'MC-COMP-B', `disabled component leaked videoAngle: ${disItem.videoAngle}`);
+  assert.deepEqual(disItem.audioAngles, ['MC-COMP-A'], `disabled component leaked audioAngles: ${JSON.stringify(disItem.audioAngles)}`);
+
+  // Import into a dedicated project so we can also test sceneRanges on these sequences.
+  d.store.createProject(DAEMON, { id: 'mcnest' });
+  d.store.addFolder(DAEMON, 'mcnest', { path: path.join(dir, 'footage') });
+  const env = extractorActor('probe', 'ffprobe', 'test');
+  for (const name of ['blue.mp4', 'yellow.mp4', 'tone.wav', 'ramp.mp4']) {
+    const info = await inspect(files[name]);
+    d.store.recordAsset(env, 'mcnest', { id: info.hash, path: files[name], type: info.type, probe: probeOf(info) });
+    if (name !== 'tone.wav') d.store.assetMedia(env, info.hash, { status: 'ready', serve: files[name], proxy: false });
+  }
+  const imp = await request(`http://127.0.0.1:${d.port}/api/import/fcp`, {
+    method: 'POST', headers: bearer(d.leadToken), body: { project: 'mcnest', bundle: bDir },
+  });
+  assert.equal(imp.status, 201, imp.text);
+
+  const holdOf = (f) => d.store.heldOf(f);
+  const runId = d.store.listObservations({ project: 'mcnest', asset: sequenceAssetId('P-MC-COMP-SPLIT'), name: 'fcp.sequence' })[0].run;
+
+  // 1) Split video (Angle A, origin 100s) + audio (Angle B, origin 101s), inactive held Angle C isolated.
+  const vSplit = sequenceVersion(d.store, 'mcnest', sequenceAssetId('P-MC-COMP-SPLIT'), runId);
+  const wSplit = cutWindow(vSplit, seconds(0), seconds(3), { holdOf });
+  assert.equal(wSplit.pictures.length, 1);
+  assert.equal(wSplit.pictures[0].black, undefined, `inactive held angle leaked into active video: ${wSplit.pictures.map((p) => p.black ?? p.file).join(', ')}`);
+  assert.equal(wSplit.pictures[0].file, ids['ramp.mp4']);
+  assert.equal(wSplit.pictures[0].src.toString(), '2', 'angle A origin 100s: 102s - 100s = 2s');
+  assert.equal(wSplit.sounds.length, 1);
+  assert.equal(wSplit.sounds[0].file, ids['blue.mp4'], 'audio from Angle B only');
+  assert.equal(wSplit.sounds[0].src.toString(), '1', 'angle B origin 101s: 102s - 101s = 1s');
+  const splitLines = wSplit.lines.join('\n');
+  assert.match(splitLines, /BlurA/, 'active video angle effect kept');
+  assert.match(splitLines, /BloomB/, 'active audio angle effect kept');
+  assert.doesNotMatch(splitLines, /HeldFxC|held media/, 'inactive held angle effect and hold must not leak');
+
+  // 2) Active held Angle C stays held, never falls through to Angle A or B.
+  const vHeld = sequenceVersion(d.store, 'mcnest', sequenceAssetId('P-MC-COMP-HELD'), runId);
+  const wHeld = cutWindow(vHeld, seconds(0), seconds(3), { holdOf });
+  assert.deepEqual(wHeld.pictures.map((p) => p.black), ['held']);
+  assert.deepEqual(wHeld.sounds, []);
+  assert.doesNotMatch(wHeld.lines.join('\n'), /BlurA|BloomB/);
+
+  // 3) Angle B only: only BloomB in lines, blue video + 880 Hz audio.
+  const vBOnly = sequenceVersion(d.store, 'mcnest', sequenceAssetId('P-MC-COMP-BONLY'), runId);
+  const wBOnly = cutWindow(vBOnly, seconds(0), seconds(3), { holdOf });
+  assert.equal(wBOnly.pictures[0].file, ids['blue.mp4']);
+  assert.equal(wBOnly.sounds[0].file, ids['blue.mp4']);
+  assert.match(wBOnly.lines.join('\n'), /BloomB/);
+  assert.doesNotMatch(wBOnly.lines.join('\n'), /BlurA|HeldFxC/);
+
+  // 4) Disabled component project: Angle B blue video + Angle A 660 Hz tone, no held leak.
+  const vDis = sequenceVersion(d.store, 'mcnest', sequenceAssetId('P-MC-DIS-COMP'), runId);
+  const wDis = cutWindow(vDis, seconds(0), seconds(3), { holdOf });
+  assert.equal(wDis.pictures[0].file, ids['blue.mp4']);
+  assert.equal(wDis.sounds[0].file, ids['tone.wav']);
+  assert.doesNotMatch(wDis.lines.join('\n'), /HeldFxC|held media/);
+
+  // 5) Live stills + rendered preview verification.
+  const ask = (pid) => ({ project: 'mcnest', recipe: 'range', of: { asset: sequenceAssetId(pid), in: 0, out: 3 } });
+  const [stSplit, stHeld, stDis] = await settledStills([ask('P-MC-COMP-SPLIT'), ask('P-MC-COMP-HELD'), ask('P-MC-DIS-COMP')]);
+  assert.equal(stSplit.status, 'ready', JSON.stringify(stSplit));
+  const splitRgb = await meanOf(await fetchStill(stSplit.url, 'mc-comp-split.jpg'));
+  assert.ok(Math.abs(splitRgb[0] - ((50 * 8) % 256)) < 24, `ramp frame 50 luminance: ${splitRgb}`);
+  assert.deepEqual([stHeld.status, stHeld.why], ['none', 'held']);
+  assert.equal(stDis.status, 'ready', JSON.stringify(stDis));
+  assert.equal(nameOf(await meanOf(await fetchStill(stDis.url, 'mc-dis-comp.jpg'))), 'blue');
+
+  const prev = await api('/api/board/preview', { method: 'POST', headers: board(d), body: ask('P-MC-COMP-SPLIT') });
+  assert.equal(prev.status, 201, prev.text);
+  await d.previews.idle();
+  assert.equal(toneAt(await soundOf(d.previews.status(prev.json.id).file), 1), 880, 'split preview audio is 880 Hz from Angle B sync clip');
+
+  // 6) sceneRanges through agent door: split scene exposes only Angle A & B (never Angle C held); held scene withholds Angle C with zero leak.
+  assert.equal((await ownerPost(d, 'film', {
+    project: 'mcnest',
+    sequences: ['P-MC-COMP-SPLIT', 'P-MC-COMP-HELD'].map(sequenceAssetId),
+    names: ['Split Angle Comp', 'Held Angle Comp'],
+  })).status, 201);
+  const mStory = (await api('/api/board/story?project=mcnest', { headers: board(d) })).json;
+  const [splitSc, heldSc] = mStory.film.children;
+  const agent = await mint(d, 'agent-mcnest', ['read']);
+  const agSplit = await tool(d, agent, 'read', { uri: `cut0://scene/mcnest/${splitSc.id}` });
+  assert.equal(agSplit.status, 200, agSplit.text);
+  assert.ok(!agSplit.text.includes(ids['yellow.mp4']) && !agSplit.text.includes(mediaAssetId(CIDS.yellow)), 'inactive held angle must not leak in sceneRanges');
+  assert.ok(agSplit.json.ranges.every((r) => !r.withheld), `inactive held angle should not produce withheld entry: ${agSplit.text}`);
+  assert.ok(agSplit.json.ranges.some((r) => r.files.some((u) => u.includes(`${ids['ramp.mp4']}/2-5`))), agSplit.text);
+  assert.ok(agSplit.json.ranges.some((r) => r.files.some((u) => u.includes(`${ids['blue.mp4']}/1-4`))), agSplit.text);
+
+  const agHeld = await tool(d, agent, 'read', { uri: `cut0://scene/mcnest/${heldSc.id}` });
+  assert.equal(agHeld.status, 200, agHeld.text);
+  assert.ok(!agHeld.text.includes(ids['yellow.mp4']) && !agHeld.text.includes(mediaAssetId(CIDS.yellow)));
+  assert.ok(!agHeld.text.includes(ids['ramp.mp4']) && !agHeld.text.includes(ids['blue.mp4']), 'inactive angles must not appear in held scene');
+  assert.ok(agHeld.json.ranges.length === 1 && agHeld.json.ranges[0].withheld, agHeld.text);
+});
