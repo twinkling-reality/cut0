@@ -80,7 +80,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   }
   // An agent's reader counts only the rulings it may see (reasons.mjs).
   const revealed = shownIn(store, project, reader.owner ? null : ['D', 'P'].filter((c) => reader.seen(project, c)));
-  const mine = (author) => !reader.owner && typeof reader.lane === 'string' && author === reader.lane;
+  // An agent reads its own reasons (reasons.mjs); the owner reads their own branches' reasons.
+  const mine = (author) => (reader.owner && author === OWNER.actor) || (!reader.owner && typeof reader.lane === 'string' && author === reader.lane);
   // Each record is read once a story: assets, roles, steps by branch, standing rulings on versions.
   const once = (fn) => { const m = new Map(); return (k) => { if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
   const sequence = once((asset) => typeof asset === 'string' && store.getAsset(asset)?.type === 'sequence');
@@ -130,8 +131,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const held = !reader.owner && shownSide && heldIn(o.list);
     const steps = o.branch ? (stepsOf.get(o.branch.id) ?? []).filter((s) => reader.seen(s.project, s.class)) : [];
     const length = o.list.length ? rangesVersion(store, o.list).length.toNumber() : null;
+    const why = o.branch && (told || mine(o.branch.author)) ? (o.branch.why ?? o.branch.rationale ?? null) : null;
     return {
-      id: o.id, label: o.label, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
+      id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
       ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
@@ -171,6 +173,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       recommended: !o ? false : may(asker) ? o.recommended === true : HIDDEN,
       note: !o ? null : may(asker) ? o.note ?? null : HIDDEN,
       rationale: !b ? null : may(b.author) ? b.rationale ?? null : HIDDEN,
+      why: !b ? null : may(b.author) ? (b.why ?? b.rationale ?? null) : HIDDEN,
       steps: steps.map((s) => ({ id: s.id, why: may(s.author) ? s.why ?? null : HIDDEN })),
     };
   };
@@ -219,7 +222,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const options = x.options.map((o) => {
         const ex = store.getExport(o.version);
         return {
-          id: o.key, label: o.label, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), side: { export: o.version },
+          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), side: { export: o.version },
           duration_s: ex ? round6(exportVersion(store, ex).length.toNumber()) : null, steps: [],
           preview: previewOf({ project, recipe: 'range', of: { export: o.version } }), status: done ? (x.version === o.version ? 'picked' : 'not picked') : 'open', reasons: null,
         };

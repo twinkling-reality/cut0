@@ -106,7 +106,7 @@ export const TOOLS = [
       + 'basis ("measured" from observations or "judged"), how (short text), evidence (ids it rests on), and supersedes (your own earlier claim with no verdict yet). '
       + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status. '
       + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
-      + 'branches {scene, label, parent, rationale, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
+      + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, ranges, song, option: {decision, option}}; concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, decision, branch, evidence}; '
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '

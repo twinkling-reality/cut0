@@ -56,10 +56,15 @@ test('each phase gets its own tools and prompt; the request and plan go on stdin
 
 test('the last message is read by fixed rules: the reply line, its reason, a clip, two versions', () => {
   assert.deepEqual(parseReply('**Slip on clip 3, 4 frames later.**\nWhy: the cut lands on the beat.\nMore words.'), {
-    line: 'Slip on clip 3, 4 frames later.', why: 'the cut lands on the beat.', clip: null, options: [], rest: ['More words.'],
+    line: 'Slip on clip 3, 4 frames later.', direction: null, why: 'the cut lands on the beat.', clip: null, options: [], rest: ['More words.'],
   });
-  const two = parseReply('Made two versions.\nA: "J-cut"\nB: hard cut\nWhy A: the voice leads in.\nWhy B: it lands on the clap.');
-  assert.deepEqual(two.options, [{ key: 'A', label: 'J-cut', why: 'the voice leads in.' }, { key: 'B', label: 'hard cut', why: 'it lands on the clap.' }]);
+  const singleDir = parseReply('Slip on clip 3.\nDirection: one two three four five six seven eight nine ten\nWhy: lands on beat.');
+  assert.equal(singleDir.direction, 'one two three four five six seven eight');
+  const two = parseReply('Made two versions.\nA: "J-cut"\nB: hard cut\nDirection A: Voice enters before picture cuts\nDirection B: Picture and voice cut together cleanly on the exact beat\nWhy A: the voice leads in.\nWhy B: it lands on the clap.');
+  assert.deepEqual(two.options, [
+    { key: 'A', label: 'J-cut', direction: 'Voice enters before picture cuts', why: 'the voice leads in.' },
+    { key: 'B', label: 'hard cut', direction: 'Picture and voice cut together cleanly on the', why: 'it lands on the clap.' },
+  ]);
   assert.deepEqual(parseReply('One version.\nA: only one').options, [], 'one label is no choice');
   assert.equal(parseReply(`Quiet at 2 s.\nClip: cut0://range/${A}/2-4`).clip, `cut0://range/${A}/2-4`);
   assert.equal(parseReply('').line, null);

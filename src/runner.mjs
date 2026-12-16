@@ -123,8 +123,8 @@ export const SYSTEM = {
     'Propose what you conclude as claims with evidence. Then call export_fcpxml once with the ranges of the new version in order, named for what changed.',
     'Export no more versions than the plan the owner agreed to says: cut0 refuses any more. To try an export without making it, call export_fcpxml with dry_run true.',
     'If the plan leaves the owner a call between two techniques, export two versions instead, each named by its technique alone (for example "J-cut" and "hard cut").',
-    'Your last message: line 1 is what you did in Final Cut Pro\'s own words, naming the control and the value (for example "Slip on clip 3, 4 frames later"). Then a line "Why: " with the reason.',
-    'With two versions, instead of the "Why: " line: "A: <name of the first version>", "B: <name of the second>", "Why A: <reason>", "Why B: <reason>".',
+    'Your last message: line 1 is what you did in Final Cut Pro\'s own words, naming the control and the value (for example "Slip on clip 3, 4 frames later"). Optionally add "Direction: <at most 8 words>" on what this version does differently, then a line "Why: " with the reason.',
+    'With two versions, instead of the "Why: " line: "A: <name of the first version>", "B: <name of the second>", "Direction A: <at most 8 words>", "Direction B: <at most 8 words>", "Why A: <reason>", "Why B: <reason>".',
     'If you cannot make the change from what cut0 holds, say so in one line and do not export.',
     'If cut0 refuses an export because the owner said no to the change, do not work around it: end, and say in one line which no stands in the way.',
     NO_EXTRAS,
@@ -224,12 +224,14 @@ export function stepsOf(ev, { routed = false } = {}) {
 const clean = (l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '').trim();
 const cap = (s, n = LINE_MAX) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') || s.slice(0, n) : s);
 const unquote = (s) => s.replace(/^["'“‘]+|["'”’]+$/g, '').trim();
+const capDirection = (s) => {
+  const words = unquote(String(s ?? '')).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 8);
+  return words.length ? cap(words.join(' '), 120) : null;
+};
 
 // The agent's last message, read by fixed rules: the first plain line is the reply (the answer,
-// or the done line); "Why:" is the reason, kept behind it; "Clip:" names a range; "A:" and "B:"
-// name two versions, and "Why A:" and "Why B:" their reasons. Other lines are kept as the rest.
 export function parseReply(text) {
-  const out = { line: null, why: null, clip: null, options: [], rest: [] };
+  const out = { line: null, direction: null, why: null, clip: null, options: [], rest: [] };
   const opts = {};
   for (const raw of String(text ?? '').split('\n')) {
     const l = clean(raw);
@@ -237,12 +239,14 @@ export function parseReply(text) {
     let m;
     if ((m = /^why\s+([ab])\s*[:.)-]\s*(.+)$/i.exec(l))) (opts[m[1].toUpperCase()] ??= {}).why = cap(m[2], 1000);
     else if ((m = /^why\s*:\s*(.+)$/i.exec(l))) out.why = cap(out.why ? `${out.why} ${m[1]}` : m[1], 1000);
+    else if ((m = /^direction\s+([ab])\s*[:.)-]\s*(.+)$/i.exec(l))) (opts[m[1].toUpperCase()] ??= {}).direction = capDirection(m[2]);
+    else if ((m = /^direction\s*:\s*(.+)$/i.exec(l))) out.direction = capDirection(m[1]);
     else if ((m = /^(?:version\s+)?([AB])\s*[:.)]\s*(.+)$/.exec(l))) (opts[m[1]] ??= {}).label = cap(unquote(m[2]), 80);
     else if ((m = /^clip\s*:\s*(\S+)/i.exec(l))) out.clip = m[1];
     else if (out.line === null) out.line = cap(l);
     else out.rest.push(l);
   }
-  out.options = ['A', 'B'].filter((k) => opts[k]?.label).map((k) => ({ key: k, label: opts[k].label, why: opts[k].why ?? null }));
+  out.options = ['A', 'B'].filter((k) => opts[k]?.label).map((k) => ({ key: k, label: opts[k].label, direction: opts[k].direction ?? null, why: opts[k].why ?? null }));
   if (out.options.length < 2) out.options = [];
   return out;
 }
@@ -696,7 +700,7 @@ export function createRunner({
       const clip = clipOf(run, reply.clip ?? text);
       note(run, 'run_answer', {
         run: run.id, project: run.project, mode: run.mode, phase: run.phase, answer: text,
-        reply: { line: reply.line, why: reply.why ?? (run.mode === 'ask' && reply.rest.length ? cap(reply.rest.join(' '), 1000) : null), options: reply.options }, clip,
+        reply: { line: reply.line, direction: reply.direction ?? null, why: reply.why ?? (run.mode === 'ask' && reply.rest.length ? cap(reply.rest.join(' '), 1000) : null), options: reply.options }, clip,
       }, { cls: 'P', model: run.agentModel });
     }
     const exports = run.phase === 'make' ? q.exports.all(run.id).map((r) => r.record) : [];
@@ -707,7 +711,7 @@ export function createRunner({
       options = reply.options.map((o) => {
         const i = free.findIndex((x) => x.name.trim().toLowerCase() === o.label.trim().toLowerCase());
         const x = i >= 0 ? free.splice(i, 1)[0] : null;
-        return { key: o.key, label: o.label, version: x?.id ?? null };
+        return { key: o.key, label: o.label, direction: o.direction ?? null, version: x?.id ?? null };
       });
       // Labels that name no version take the versions left, in the order they were made.
       for (const o of options) if (!o.version) o.version = free.shift()?.id ?? null;
@@ -1152,6 +1156,8 @@ export function createRunner({
     const e = s.end ?? {};
     const ready = argsOf(q.newest.get(row.lane, 'run_ready'));
     const version = s.pick?.version ?? e.version ?? null;
+    const ansOpts = e.options ? (argsOf(q.newest.get(row.lane, 'run_answer'))?.reply?.options ?? null) : null;
+    const revealedRun = e.options ? store.listReveals(row.project).some((r) => r.choice === `run:${row.lane}`) : false;
     return {
       run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane, ...(a.agent?.role ? { role: a.agent.role } : {}) }, team: team ? { id: team.id, name: teamName } : null,
       title: q.title.get(row.lane)?.title ?? a.title ?? null,
@@ -1160,7 +1166,16 @@ export function createRunner({
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
       version, version_downloaded: downloadedOf(version),
-      ...(e.options ? { options: e.options.map((o) => ({ ...o, downloaded: downloadedOf(o.version) })) } : {}),
+      ...(e.options ? {
+        options: e.options.map((o) => {
+          const picked = s.pick?.version === o.version;
+          const ansWhy = ansOpts?.find((x) => x.key === o.key)?.why ?? null;
+          return {
+            ...o, direction: o.direction ?? null, downloaded: downloadedOf(o.version),
+            ...(picked ? { why: s.pick.why ?? ansWhy ?? null } : revealedRun ? { why: ansWhy ?? null } : {}),
+          };
+        }),
+      } : {}),
       provider: ready.provider ?? a.provider ?? null,
       served: ready.provider ? servedWords(ready.provider, [...argsOf(q.newest.get(row.lane, 'run_plan')).models ?? [], ...e.models ?? []], ready.model ?? a.model) : null,
       steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: q.newest.get(row.lane, 'run_end')?.time ?? null,
@@ -1374,6 +1389,7 @@ export function createRunner({
     const goArgs = go ? argsOf(go) : null;
     const endRow = ['versions', 'standing-noes'].includes(s.end?.reason) ? q.newest.get(lane, 'run_end') : null;
     const said = endRow ? lineOf({ ...endRow, args: json(endRow.args), result: json(endRow.result) }) : null;
+    const revealedRun = store.listReveals(start.project).some((r) => r.choice === `run:${lane}`);
     return {
       ...sum,
       plan: pa ? {
@@ -1382,9 +1398,19 @@ export function createRunner({
       } : null,
       reply: aa ? {
         ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
+        direction: aa.reply?.direction ?? null,
         why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
         ...(version ? { version: { id: version.id, name: version.name, downloaded: version.downloaded ?? null } } : {}),
-        ...(s.end?.options ? { options: s.end.options.map((o) => ({ ...o, downloaded: downloadedOf(o.version), ...(s.pick?.version === o.version ? { picked: true, why: s.pick.why ?? null } : {}) })) } : {}),
+        ...(s.end?.options ? {
+          options: s.end.options.map((o) => {
+            const picked = s.pick?.version === o.version;
+            const ansWhy = aa.reply?.options?.find((x) => x.key === o.key)?.why ?? null;
+            return {
+              ...o, direction: o.direction ?? null, downloaded: downloadedOf(o.version),
+              ...(picked ? { picked: true, why: s.pick.why ?? ansWhy ?? null } : revealedRun && !hide ? { why: ansWhy ?? null } : {}),
+            };
+          }),
+        } : {}),
       } : null,
       answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null } : null,
       work: work(lane, sum, hide),

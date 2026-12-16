@@ -133,7 +133,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if (!b || !seen(b.project, b.class)) return null;
     return {
       ...b,
-      ...(reasons(b.project).branch(b) ? {} : waiting(['rationale'])),
+      ...(reasons(b.project).branch(b) ? {} : waiting(['rationale', 'why'])),
       ranges: b.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r : HELD)),
       ...(b.song && heldOf(b.song.asset) ? { song: HELD } : {}),
     };

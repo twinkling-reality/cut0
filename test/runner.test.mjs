@@ -625,3 +625,45 @@ test('tools named like run_ in another case are counted as steps', async () => {
   const listed = (await boardGet(d, '/api/board/runs?project=demo&limit=200')).json.runs.find((x) => x.run === run);
   assert.equal(listed.steps, 2);
 });
+
+test('a choose run exposes option directions right away while why waits until revealed or picked', async () => {
+  const marker = script('choose-dir', [
+    init(),
+    say('Exporting J-cut.', [['e1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'J-cut', ranges: [{ asset, in: 0, out: 1 }] }]]),
+    say('Exporting hard cut.', [['e2', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'hard cut', ranges: [{ asset, in: 0, out: 2 }] }]]),
+    result('Two cuts ready.\nA: J-cut\nB: hard cut\nDirection A: Lead voice over the outgoing shot\nDirection B: Snap picture and audio together\nWhy A: SECRET-DIR-WHY-A\nWhy B: SECRET-DIR-WHY-B'),
+  ]);
+  script('choose-dir.plan', [init(), result('Try both a J-cut and a hard cut.\nVersions: 2')]);
+  const { run } = await planned({ mode: 'agent', project: 'demo', text: `Compare cuts. ${marker}` });
+  const v = await agreed(run, null, { versions: 2 });
+  assert.equal(v.status, 'choose');
+  assert.deepEqual(v.options.map((o) => [o.key, o.direction, o.why]), [
+    ['A', 'Lead voice over the outgoing shot', undefined],
+    ['B', 'Snap picture and audio together', undefined],
+  ]);
+  assert.deepEqual(v.reply.options.map((o) => [o.key, o.direction, o.why]), [
+    ['A', 'Lead voice over the outgoing shot', undefined],
+    ['B', 'Snap picture and audio together', undefined],
+  ]);
+  const storyBefore = (await boardGet(d, '/api/board/story?project=demo')).json;
+  const runChoiceBefore = storyBefore.unplaced.find((c) => c.id === `run:${run}`);
+  assert.deepEqual(runChoiceBefore.options.map((o) => [o.id, o.direction, o.why]), [
+    ['A', 'Lead voice over the outgoing shot', null],
+    ['B', 'Snap picture and audio together', null],
+  ]);
+  assert.ok(!JSON.stringify(storyBefore).includes('SECRET-DIR-WHY-A'));
+  // Reveal run:<run> exposes why on both options.
+  const rev = await ownerPost(d, 'reveal', { project: 'demo', choice: `run:${run}` });
+  assert.equal(rev.status, 201, rev.text);
+  const afterReveal = (await boardGet(d, `/api/board/runs/${run}`)).json;
+  assert.deepEqual(afterReveal.reply.options.map((o) => [o.key, o.direction, o.why]), [
+    ['A', 'Lead voice over the outgoing shot', 'SECRET-DIR-WHY-A'],
+    ['B', 'Snap picture and audio together', 'SECRET-DIR-WHY-B'],
+  ]);
+  const storyAfter = (await boardGet(d, '/api/board/story?project=demo')).json;
+  const runChoiceAfter = storyAfter.unplaced.find((c) => c.id === `run:${run}`);
+  assert.deepEqual(runChoiceAfter.options.map((o) => [o.id, o.direction, o.why]), [
+    ['A', 'Lead voice over the outgoing shot', 'SECRET-DIR-WHY-A'],
+    ['B', 'Snap picture and audio together', 'SECRET-DIR-WHY-B'],
+  ]);
+});

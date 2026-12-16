@@ -37,6 +37,17 @@ const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
 
 export const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
+// A short one-line direction on a version (1 to 8 words, at most 120 characters).
+export function checkDirection(text, field = 'direction') {
+  const fix = `${field} is one short line of 1 to 8 words (at most 120 characters) on what this version does differently.`;
+  if (typeof text !== 'string' || /[\r\n]/.test(text)) throw new Refusal({ field, fix });
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 120) throw new Refusal({ field, fix });
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 8) throw new Refusal({ field, fix });
+  return words.join(' ');
+}
+
 // A time given as seconds (a number), or exactly as "1001/30000" or "1001/30000s".
 export function readTime(x) {
   // A number as large as an exact time may be (fifteen digits), no larger.

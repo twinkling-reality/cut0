@@ -12,7 +12,7 @@
 // - The daemon seeds concepts from a glossary.
 import crypto from 'node:crypto';
 import { Refusal, isStr, isNum, isBool } from './refusal.mjs';
-import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6 } from './records.mjs';
+import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
 import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
@@ -255,8 +255,8 @@ export function applyGraph(ctx, ev, p) {
     case 'branch':
       run('INSERT INTO branches (id, event, time, project, author, scene, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, scene ?? FILM, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
-      index(`${p.label}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
-      indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
+      index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
+      indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
       break;
     case 'concept': {
       run('INSERT OR REPLACE INTO concepts (id, event, time, author, label, digest, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -566,7 +566,17 @@ export function graphStore(ctx) {
     if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
     const scene = sceneField(project, input, c);
     const label = c.text(input.label, 'label', { required: true, max: 300, fix: 'add label: a short name for this version, e.g. "Opening v2, warmer".' });
-    const rationale = c.text(input.rationale, 'rationale', { required: env.type === 'agent', max: 8000, fix: 'add rationale: why this version exists, what it changes from its parent.' });
+    let direction;
+    if (input.direction !== undefined && input.direction !== null) {
+      try { direction = checkDirection(input.direction, 'direction'); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    const why = c.text(input.why, 'why', { max: 8000 });
+    const hasWhy = input.why !== undefined && input.why !== null && input.why !== '';
+    const rationale = c.text(input.rationale, 'rationale', { required: env.type === 'agent' && !hasWhy, max: 8000, fix: 'add rationale: why this version exists, what it changes from its parent.' });
+    const effectiveRationale = rationale ?? why;
     let parent = null;
     if (input.parent !== undefined && input.parent !== null) {
       const b = typeof input.parent === 'string' ? get('SELECT id, project FROM branches WHERE id = ?', input.parent) : null;
@@ -599,7 +609,7 @@ export function graphStore(ctx) {
     return {
       class: cls,
       payload: {
-        ...scene, label, parent, ...(rationale ? { rationale } : {}), ranges, duration_s: round6(duration),
+        ...scene, label, parent, ...(direction ? { direction } : {}), ...(effectiveRationale ? { rationale: effectiveRationale } : {}), ...(why ? { why } : {}), ranges, duration_s: round6(duration),
         ...(sg ? { song: sg } : {}), ...(option ? { option } : {}), ...(post ? { post } : {}), ...(source ? { source, src } : {}),
       },
     };
