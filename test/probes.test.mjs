@@ -76,7 +76,7 @@ test('2: board reads and media need the session or a URL it signed; the page lis
   assert.match(card.url, /sig=/);
   // A <video> element sends no custom header: the signed URL is enough, and only it.
   assert.equal((await request(`http://127.0.0.1:${d.port}${card.url}`, { headers: { ...forged(d), range: 'bytes=0-1' } })).status, 206);
-  const bad = card.url.replace(/sig=([^&]+)/, (m, s) => `sig=${s.slice(0, -2)}AA`);
+  const bad = card.url.replace(/sig=([^&]+)/, (m, s) => `sig=${s.slice(0, -1)}${s.endsWith('A') ? 'B' : 'A'}`);
   assert.equal((await request(`http://127.0.0.1:${d.port}${bad}`, { headers: { ...forged(d), range: 'bytes=0-1' } })).status, 401);
   const other = card.url.replace(id, await idOf(media['tone.wav']));
   assert.equal((await request(`http://127.0.0.1:${d.port}${other}`, { headers: { ...forged(d), range: 'bytes=0-1' } })).status, 401, 'a signature covers one path');

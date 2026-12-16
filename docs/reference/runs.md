@@ -39,9 +39,10 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   Pro guide for each (`guide` for the last, and `guides` with each version's when there are more).
 - An export that plays what one the run made already plays, that one laid again at this export's
   sequence rate and compared frame by frame, its sound within a sequence frame (see
-  [Why a no holds](../explanation/story-records.md#why-a-no-holds)), is not another version: it is refused (409, field `ranges`, code `same-version`, naming the export
-  it repeats) and uses none. So the same clips at another sequence rate, or a clip cut in two, are
-  the same version. Outside a run, the same ranges may be exported again.
+  [Why a no holds](../explanation/story-records.md#why-a-no-holds)), is not another version: it is
+  refused (409, field `ranges`, code `same-version`, naming the export it repeats) and uses none. So
+  the same clips at another sequence rate, or a clip cut in two, are the same version. Outside a
+  run, the same ranges may be exported again.
 - A run's exports are made one at a time: the count, the checks, the write and the record of one
   export end before the next begins, so exports sent at once each take their own place in the count.
 - An export's file exists only with its record: it is written under a hidden name, recorded, then
@@ -178,8 +179,8 @@ Nexus Auto. What it carries of Anthropic's credentials is in
 - The key is best kept in the file `fireworks.key` in the key folder, owned by the daemon's user
   and readable by that user alone (mode 600 or 400). cut0 opens it once at start and checks the
   open file. A file it cannot read, one that is not a regular file, one of another user, one
-  others can read, or one over 1 KB (read no further) is no key, and runs on the route are refused with that fix; the daemon starts
-  all the same.
+  others can read, or one over 1 KB (read no further) is no key, and runs on the route are refused
+  with that fix; the daemon starts all the same.
 - `CUT0_FIREWORKS_KEY` in the daemon's environment wins over the file; blank, it counts as unset.
   The daemon takes it out of its environment once read, so no child it starts inherits it, but the
   process listing of the same user still shows the environment the daemon started with for as long
@@ -229,8 +230,8 @@ reached the door, the plan, the owner's yes or pick, the answer, and the end wit
 the new version.
 
 A phase keeps its first 500 tool calls as steps, each with its stated intent; past them it only
-counts them (the end's `phase_steps`), drops the words before them, and one line says so. A tool call named like one of the runner's own rows
-(`run_...`) is kept as `agent:<name>`.
+counts them (the end's `phase_steps`), drops the words before them, and one line says so. A tool
+call named like one of the runner's own rows (`run_...`) is kept as `agent:<name>`.
 
 Each step returned by `GET /api/board/runs/<run>` carries timing and sub-agent linkage:
 
