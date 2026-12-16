@@ -259,6 +259,6 @@ export function makeLibrary(dir, opts = {}) {
   fs.mkdirSync(path.join(dir, 'Event 1', 'Original Media'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'Event 1', 'Original Media', 'clip.mov'), 'not media');
   fs.symlinkSync(path.join(dir, 'Event 1', 'Original Media', 'clip.mov'), path.join(dir, 'Event 1', 'link.mov'));
-  for (const [file, name] of links) fs.symlinkSync(file, path.join(dir, 'Event 1', 'Original Media', name));
+  for (const [file, name] of links) fs.copyFileSync(file, path.join(dir, 'Event 1', 'Original Media', name));
   return dir;
 }

@@ -156,8 +156,7 @@ test('only the lead imports; one source at a time; nothing under ~/Movies is rea
   assert.equal((await importFcp({ project: 'film', copy: dir })).status, 422, 'a folder that is not a copy');
 });
 
-// Synthetic media behind a library: the files its media reps point at, through links in its
-// "Original Media" folder, as Final Cut keeps them.
+// Synthetic media inside a library: regular files in its "Original Media" folder.
 async function liveLibrary(where) {
   const media = await makeMedia(path.join(dir, 'media'), ['clip2398.mov', 'clip30.mp4', 'still.jpg']);
   const files = { m1: media['clip2398.mov'], m2: media['clip30.mp4'], still: media['still.jpg'] };

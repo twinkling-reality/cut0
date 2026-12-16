@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parsePlist, parseBinaryPlist, UID, PlistError, MAX_PLIST_BYTES } from '../src/fcp/plist.mjs';
+import { parsePlist, parseBinaryPlist, UID, PlistError, MAX_PLIST_BYTES, MAX_PLIST_NODES } from '../src/fcp/plist.mjs';
 import { createFcpWatch } from '../src/fcp/watch.mjs';
 import { nskaDecode, NskaError, MAX_NSKA_NODES } from '../src/fcp/nska.mjs';
 import { parseXml, find, findall, findtext, attr } from '../src/fcp/xml.mjs';
@@ -172,7 +172,7 @@ test('binary plist: refuses L > 4 integer markers, duplicate offsets, oversized 
   assert.throws(() => parsePlist(Buffer.from(tooBigXml)), PlistError);
 
   // Watch tick facing two 34 KB aliased big-integer plists returns immediately without stalling
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fcp-watch-m2-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fcp-watch-plist-'));
   try {
     const root = path.join(tmp, 'backups');
     const b = path.join(root, 'Lib', '20261201_1000_GMT.fcpbundle');
@@ -189,6 +189,40 @@ test('binary plist: refuses L > 4 integer markers, duplicate offsets, oversized 
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('binary plist: distinct-offset non-cyclic 26-layer DAG bomb is refused immediately by MAX_PLIST_NODES', () => {
+  assert.equal(MAX_PLIST_NODES, 100000);
+  // 26 layers of distinct-offset 2-element arrays [i+1, i+1] ending in a scalar leaf:
+  // 27 objects total (~150 bytes), 0 duplicate offsets, 0 cycles, depth 26 << 128, 2^26 expanded leaves.
+  const layers = 26;
+  const numObjects = layers + 1;
+  const head = Buffer.from('bplist00', 'latin1');
+  const chunks = [head];
+  const offsets = [];
+  let pos = head.length;
+  for (let i = 0; i < layers; i++) {
+    offsets.push(pos);
+    const obj = Buffer.from([0xa2, i + 1, i + 1]);
+    chunks.push(obj);
+    pos += obj.length;
+  }
+  offsets.push(pos);
+  chunks.push(Buffer.from([0x10, 0x01]));
+  pos += 2;
+  const tableOff = pos;
+  const table = Buffer.from(offsets);
+  const trailer = Buffer.alloc(32);
+  trailer[6] = 1; // offsetSize
+  trailer[7] = 1; // refSize
+  trailer.writeBigUInt64BE(BigInt(numObjects), 8);
+  trailer.writeBigUInt64BE(0n, 16);
+  trailer.writeBigUInt64BE(BigInt(tableOff), 24);
+  const dag = Buffer.concat([...chunks, table, trailer]);
+  assert.ok(dag.length < 250, `compact DAG size ${dag.length}`);
+  const t0 = performance.now();
+  assert.throws(() => parsePlist(dag), (e) => e instanceof PlistError && e.limit === true && /node limit/.test(e.message));
+  assert.ok(performance.now() - t0 < 50, 'binary plist DAG bomb refused immediately');
 });
 
 test('XML plist: signed or malformed hex integers throw PlistError, never SyntaxError', () => {

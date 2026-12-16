@@ -46,9 +46,38 @@ export function mediaRepsOf(copyFolder) {
   return out;
 }
 
+function safeBundleFile(liveRoot, realRoot, ...relParts) {
+  const segs = relParts.flatMap((p) => String(p).split('/')).filter(Boolean);
+  if (!segs.length) return null;
+  let cur = liveRoot;
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg === '.' || seg === '..' || seg.includes('\0')) return null;
+    cur = path.join(cur, seg);
+    let lst;
+    try { lst = fs.lstatSync(cur); } catch { return null; }
+    if (lst.isSymbolicLink()) return null;
+    if (i < segs.length - 1 ? !lst.isDirectory() : !lst.isFile()) return null;
+  }
+  let real;
+  try { real = fs.realpathSync(cur); } catch { return null; }
+  if (!realRoot || !real.startsWith(realRoot + path.sep)) return null;
+  let fd;
+  try {
+    fd = fs.openSync(cur, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return null;
+    return { file: real, st };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
 // Content ids of the media files, with a cache of earlier answers by file identity (device, inode,
 // size, modification time), so a library read every few minutes does not reread the footage.
-export async function mediaIdsOf(copyFolder, live, { cacheFile = null, followLinks = true } = {}) {
+export async function mediaIdsOf(copyFolder, live, { cacheFile = null } = {}) {
   const cache = (() => { try { return cacheFile ? JSON.parse(fs.readFileSync(cacheFile, 'utf8')) : {}; } catch { return {}; } })();
   const next = {};
   const ids = {};
@@ -58,22 +87,9 @@ export async function mediaIdsOf(copyFolder, live, { cacheFile = null, followLin
   const reps = mediaRepsOf(copyFolder);
   for (const [uid, rep] of reps) {
     if (!liveRoot) { missing++; continue; }
-    const at = path.resolve(liveRoot, rep.folder, rep.rel);
-    if (!at.startsWith(liveRoot + path.sep)) { missing++; continue; }
-    let file; let st;
-    try {
-      if (!followLinks) {
-        const lst = fs.lstatSync(at);
-        if (lst.isSymbolicLink() || !lst.isFile()) { missing++; continue; }
-        file = fs.realpathSync(at);
-        if (!realRoot || !file.startsWith(realRoot + path.sep)) { missing++; continue; }
-        st = lst;
-      } else {
-        file = fs.realpathSync(at);
-        st = fs.statSync(file);
-      }
-    } catch { missing++; continue; }
-    if (!st.isFile()) { missing++; continue; }
+    const resolved = safeBundleFile(liveRoot, realRoot, rep.folder, rep.rel);
+    if (!resolved) { missing++; continue; }
+    const { file, st } = resolved;
     const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`;
     let id = cache[uid]?.key === key ? cache[uid].id : null;
     if (!id) {

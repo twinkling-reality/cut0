@@ -172,15 +172,16 @@ previews).
 
 The changes since the last read become **observed steps**, each with its C2PA action and no made-up
 why. Names, marker text, and owner-chosen Motion template or custom effect names are read only when
-the owner turns on `share.private`, and are class P; built-in Apple and Final Cut Pro effect and
-template names remain class D so step classification and guides stay accurate.
+the owner turns on `share.private`, and are class P; custom template and effect parameter names are
+redacted from class D observations even when `share.private` is on. Built-in Apple and Final Cut
+Pro effect and template names remain class D so step classification and guides stay accurate.
 
 Each media file the library links to gets cut0's content id, so the library's asset is joined to
 the asset ingested from the same bytes. That asset then knows each range of it the film uses and
-where it sits (`fcp.use`). Media files are resolved only inside the copied library bundle (or inside
-the backup bundle the copy came from); `__BackupInfo.plist`'s `originalURL` is never followed to
-arbitrary paths on the Mac. Paths are read only to find the files and never leave the reading
-process.
+where it sits (`fcp.use`). Media files are resolved only as regular files inside the copied or
+named library bundle; symbolic links inside the bundle are never followed, and
+`__BackupInfo.plist`'s `originalURL` is never followed to arbitrary paths on the Mac. Paths are
+read only to find the files and never leave the reading process.
 
 Library copies, SQLite reads, property lists, NSKeyedArchiver blobs and read-child processes are
 bounded in bytes, file count, object count, memory and time, with views, triggers, virtual tables,

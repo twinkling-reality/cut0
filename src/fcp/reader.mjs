@@ -61,21 +61,23 @@ const BUILTIN_MOTION_TEMPLATES = new Set([
   'Standard', 'Star', 'Stars', 'Swap', 'Swirl', 'Ticker', 'Timecode', 'Twist', 'Underwater',
   'Vignette', 'Whirlpool', 'Wipe', 'Zoom',
 ]);
+const BUILTIN_MOTION_ROOTS = new Set(['Titles', 'Effects', 'Generators', 'Transitions']);
+const stripLocalized = (s) => s.replace(/\.localized$/i, '');
 // An effect or template that comes with Final Cut Pro (or a plug-in), by its id; any other is a
 // template or custom effect of the owner's own, whose name is class P.
 export function builtInEffect(id) {
   if (typeof id !== 'string' || !id) return false;
+  if (id === 'FFEffect' || id === 'FFMotionEffect') return false;
   if (['FxPlug:', 'AudioUnit:', 'FF', 'HE'].some((x) => id.startsWith(x)) || id.endsWith('.effectBundle')) return true;
   if (!id.startsWith('.../')) return false;
-  const parts = id.slice(4).split('/').filter(Boolean);
-  if (!parts.length) return false;
+  const parts = id.slice(4).split('/');
+  if (parts.some((p) => !p || p === '.' || p === '..')) return false;
+  if (!BUILTIN_MOTION_ROOTS.has(stripLocalized(parts[0]))) return false;
   const leaf = parts[parts.length - 1].replace(/\.(moef|motn|moti|motr|mot)$/i, '');
   if (!BUILTIN_MOTION_TEMPLATES.has(leaf)) return false;
-  if (parts.length >= 4) {
-    const cat = parts[1].replace(/\.localized$/i, '');
-    if (!BUILTIN_MOTION_CATEGORIES.has(cat)) return false;
-  }
-  return true;
+  if (parts.length === 3) return stripLocalized(parts[1]) === leaf;
+  if (parts.length === 4) return BUILTIN_MOTION_CATEGORIES.has(stripLocalized(parts[1])) && stripLocalized(parts[2]) === leaf;
+  return false;
 }
 
 export function realish(p) {
@@ -221,7 +223,7 @@ export class Store {
     try {
       const bad = db.prepare("SELECT type FROM sqlite_master WHERE type IN ('view', 'trigger') LIMIT 1").get();
       if (bad) throw new Error(`library database contains a ${bad.type}, which Final Cut Pro databases do not use`);
-      const vtab = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%' LIMIT 1").get();
+      const vtab = db.prepare("SELECT 1 FROM pragma_table_list WHERE type = 'virtual' LIMIT 1").get();
       if (vtab) throw new Error('library database contains a virtual table, which Final Cut Pro databases do not use');
       this.quickCheck = Object.values(db.prepare('pragma quick_check').get())[0];
       this.rows = new Map();
@@ -831,24 +833,26 @@ export class Library {
     }
     const e = this.effectsUsed.get(key);
     e.count += 1;
-    for (const p of ent.params) ('keyframes' in p ? e.keyframedParams : e.paramsChanged).add(p.param);
+    for (const p of ent.params) if (p.param != null) ('keyframes' in p ? e.keyframedParams : e.paramsChanged).add(p.param);
   }
 
   // one effect object: id, name, type, stored parameters (and, unless compat, Motion-template numbers)
   effectEntry(st, pk) {
     const m = st.meta(pk);
-    const eid = or(get(m, 'effectID'), st.type(pk));
-    const isBuiltIn = builtInEffect(eid);
+    const rawEid = get(m, 'effectID');
+    const eid = or(rawEid, st.type(pk));
+    const isBuiltIn = builtInEffect(rawEid);
     let rawShort = typeof eid === 'string' ? eid.split('/').pop() : pyStr(eid);
     rawShort = rawShort.replace(/\.(moef|motn|moti|motr|mot)$/i, '');
-    const isTemplateFile = typeof eid === 'string' && /\.(moef|motn|moti|motr|mot)$/i.test(eid);
+    const isTemplateFile = typeof rawEid === 'string' && /\.(moef|motn|moti|motr|mot)$/i.test(rawEid);
     const kindTag = isTemplateFile || st.type(pk) === 'FFMotionEffect' ? 'template' : 'effect';
-    const placeholder = this._privateNames.name(kindTag, eid, rawShort);
+    const placeholder = this._privateNames.name(kindTag, or(rawEid, st.ident(pk), pk), rawShort);
     const short = isBuiltIn ? rawShort : (this.keep ? rawShort : placeholder);
     const rawName = get(m, 'displayName');
     const name = isBuiltIn ? rawName : (this.keep ? rawName : null);
     let params = ozmlParams(get(m, 'channelData'), { interp: !this.compat });
     for (const inner of st.rel(pk, 'innerCorrection')) params = params.concat(ozmlParams(get(st.meta(inner), 'channelData'), { interp: !this.compat }));
+    if (!isBuiltIn && !this.keep) params = params.map((p) => (p.error ? p : { ...p, param: null }));
     const parts = [];
     for (const part of st.rel(pk, 'effectBundleParts')) {
       for (const e of st.rel(part, 'effects')) {

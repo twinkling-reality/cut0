@@ -12,6 +12,7 @@ libraries (tens of projects, hundreds of media files, and multi-thousand-item ti
 | Input size (`MAX_PLIST_BYTES`) | 1 MiB (1,048,576 bytes) | `PlistError` (limit refusal) | Remove or inspect oversized plist files before reading. |
 | Binary integer width | 16 bytes (`L <= 4`) | `PlistError` | Export a valid property list; markers past 16 bytes are invalid. |
 | Binary object offsets | Unique per object | `PlistError` | Duplicate object offsets indicate a malformed or aliased plist. |
+| Expanded node visits (`MAX_PLIST_NODES`) | 100,000 nodes | `PlistError` (limit refusal) | Reduce shared DAG expansion or plist object count before reading. |
 | Container nesting depth | 128 levels | `PlistError` (limit refusal) | Reduce plist nesting depth. |
 | XML `<integer>` format | Signed decimal or unsigned `0x...` hex | `PlistError` | Fix malformed integer literals such as signed hex strings (`-0x1`). |
 
@@ -66,13 +67,14 @@ temporary directory under `fcp-copies/` in a `finally` cleanup path.
 | Read-child stdout size (`MAX_CHILD_STDOUT`) | 64 MiB | Child killed; read refused | Split the library so the serialized read fits within 64 MiB. |
 | Read-child heap (`CHILD_HEAP_MB`) | 512 MiB (`--max-old-space-size=512`) | Child exits; read refused | Split large libraries before importing. |
 | Read-child timeout (`CHILD_TIMEOUT_MS`) | 60 seconds | Child killed; read refused | Retry on a smaller or idle library bundle. |
-| Active library watches (`MAX_WATCHES`) | 32 watches | Refusal (409) | Stop an unused library watch before starting another. |
+| Active library watches (`MAX_WATCHES`) | 32 watches | Refusal (422) | Stop an unused library watch before starting another. |
 | Media content-id cache files kept | 64 newest `.media-*.json` files | Oldest caches pruned | Automatic cleanup; no owner action needed. |
 
 Relationships in `Z_13ANCHOREDITEMS` and other join tables are deduplicated per parent, and
 placement traversal tracks visited items and storylines so shared references cannot amplify output.
-Media files are resolved only inside the copied library bundle (or inside the source bundle for a
-copied backup); `__BackupInfo.plist`'s `originalURL` is never followed to paths outside the bundle.
+Media files are resolved only as regular files inside the copied or named library bundle; symbolic
+links inside the bundle are never followed, and `__BackupInfo.plist`'s `originalURL` is never
+followed to paths outside the bundle.
 
 ## Timeline diff and guides (`diff`, `steps`, `guides`)
 

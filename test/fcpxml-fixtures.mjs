@@ -36,7 +36,7 @@ export function doc(g, spine, { drop = false, tcStart, effects = [], media = MED
       const { src = `file:///Volumes/Footage/shot-${i + 1}.mov`, ...a } = assets[`m${i + 1}`] ?? {};
       return el('asset', { id: `m${i + 1}`, name: `shot ${i + 1}`, start: '0s', duration: '3600s', hasVideo: '1', hasAudio: '1', format: 'f1', ...a }, el('media-rep', { kind: 'original-media', src }));
     }),
-    ...effects.map(([id, name, u]) => el('effect', { id, name, uid: u ?? `.../${name}` })),
+    ...effects.map(([id, name, u]) => el('effect', { id, name, uid: u ?? `.../Titles.localized/${name}.localized/${name}.moti` })),
     ...more,
   ];
   return [

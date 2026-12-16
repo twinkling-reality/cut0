@@ -274,9 +274,11 @@ export function recordsOf(doc, { keepNames = false, files = {}, maxObservations 
         ...(it.rateConform ? { rate_conform: it.rateConform } : {}), ...(it.components ? { components: it.components } : {}), ...(audio ? { audio } : {}),
       },
     });
+    const redactParams = (list) => (list ?? []).map((v) => (v && typeof v === 'object' ? { ...v, param: null } : v));
     if (it.kind === 'title' || it.kind === 'generator') {
       const tpl = it.ownTemplate ? (it.templateRef ?? 'user-template') : (it.template ?? null);
-      pushItem({ name: `fcp.${it.kind}`, about, value: { ...base, template: tpl, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: it.templateValues ?? [] } });
+      const vals = it.ownTemplate ? redactParams(it.templateValues) : (it.templateValues ?? []);
+      pushItem({ name: `fcp.${it.kind}`, about, value: { ...base, template: tpl, template_type: it.templateType ?? null, text_values: it.textValues ?? null, values: vals } });
       if (keepNames && it.ownTemplate && typeof it.template === 'string' && it.template) {
         pushItem({ name: 'fcp.name', about, value: { ...base, name: it.template, of: it.kind }, text: it.template, class: 'P' });
       }
@@ -285,7 +287,7 @@ export function recordsOf(doc, { keepNames = false, files = {}, maxObservations 
       if (typeof e === 'string') {
         pushItem({ name: 'fcp.effect', about, value: { ...base, name: e } });
       } else if (e.own) {
-        pushItem({ name: 'fcp.effect', about, value: { ...base, effect: e.key ?? null, id: e.ref ?? 'user-effect', name: null, type: e.type, params: e.params ?? [], values: e.values ?? [] } });
+        pushItem({ name: 'fcp.effect', about, value: { ...base, effect: e.key ?? null, id: e.ref ?? 'user-effect', name: null, type: e.type, params: redactParams(e.params), values: redactParams(e.values) } });
         const label = e.name ?? e.id;
         if (keepNames && typeof label === 'string' && label) {
           pushItem({ name: 'fcp.name', about, value: { ...base, effect: e.key ?? null, name: label, of: 'effect' }, text: label, class: 'P' });
@@ -429,7 +431,6 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
     const mediaSource = source.bundle || source.copy ? source : (got.mediaRoot ? { sourceBundle: got.mediaRoot } : {});
     const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, mediaSource), {
       cacheFile: path.join(root, `.media-${libKey}.json`),
-      followLinks: !source.copy,
     });
     const digest = hex(digestOf(doc), toJson(Object.keys(files.ids).sort().map((k) => [k, files.ids[k].content_id]), 0));
     const prev = prevs[libraryID] ?? null;

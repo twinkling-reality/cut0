@@ -210,7 +210,7 @@ function makeCompoundLibrary(bundleDir, mediaFiles, { v2 = false } = {}) {
   for (const [fname, file] of Object.entries(mediaFiles)) {
     const rep = event.obj('FFMediaRep', { projectRelativePath: `Original Media/${fname}`, remoteURL: null, fileSize: fs.statSync(file).size, repType: 'original-media' });
     event.rel(assets[fname], 'originalMediaRep', [rep]);
-    fs.symlinkSync(file, path.join(bundleDir, 'Event 1', 'Original Media', fname));
+    fs.copyFileSync(file, path.join(bundleDir, 'Event 1', 'Original Media', fname));
   }
 
   // 1) Referenced compound clip (unclippedStart = 3600s):
@@ -781,7 +781,7 @@ test('depth past MAX_REF_DEPTH, multicam default enabled angle, Flexo audio sour
   for (const [fn, pk] of Object.entries(aMap)) {
     const rep = event.obj('FFMediaRep', { projectRelativePath: `Original Media/${fn}`, remoteURL: null, fileSize: fs.statSync(files[fn]).size, repType: 'original-media' });
     event.rel(pk, 'originalMediaRep', [rep]);
-    fs.symlinkSync(files[fn], path.join(bDir, 'Event 1', 'Original Media', fn));
+    fs.copyFileSync(files[fn], path.join(bDir, 'Event 1', 'Original Media', fn));
   }
 
   // Chain of depth 10: DEEP-0 -> DEEP-1 -> ... -> DEEP-9 -> red.mp4
@@ -914,7 +914,7 @@ test('multicam angles containing compound and sync clips preserve angle_id, angl
   for (const [fn, pk] of Object.entries(aMap)) {
     const rep = event.obj('FFMediaRep', { projectRelativePath: `Original Media/${fn}`, remoteURL: null, fileSize: fs.statSync(files[fn]).size, repType: 'original-media' });
     event.rel(pk, 'originalMediaRep', [rep]);
-    fs.symlinkSync(files[fn], path.join(bDir, 'Event 1', 'Original Media', fn));
+    fs.copyFileSync(files[fn], path.join(bDir, 'Event 1', 'Original Media', fn));
   }
 
   const addEffect = (db, clipPk, id, name) => {

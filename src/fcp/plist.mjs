@@ -23,6 +23,7 @@ export class PlistError extends Error {}
 // 1 MiB leaves more than 100x headroom over real Final Cut plists and metadata archives
 // while bounding memory and parse time on the watch tick and library reader.
 export const MAX_PLIST_BYTES = 1 * 1024 * 1024;
+export const MAX_PLIST_NODES = 100000;
 const MAX_PLIST_DEPTH = 128;
 
 const UTF16 = new TextDecoder('utf-16be', { fatal: true, ignoreBOM: true });
@@ -46,7 +47,7 @@ function intBE(b, off, size, signed) {
   return v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v;
 }
 
-export function parseBinaryPlist(buf) {
+export function parseBinaryPlist(buf, { maxNodes = MAX_PLIST_NODES } = {}) {
   const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   if (b.length > MAX_PLIST_BYTES) throw limitErr(`plist exceeds the ${MAX_PLIST_BYTES} byte limit`);
   if (b.length < 32 + 8) throw new PlistError('too short');
@@ -71,7 +72,14 @@ export function parseBinaryPlist(buf) {
   }
   const UNDEF = Symbol('undef');
   const objects = new Array(numObjects).fill(UNDEF);
+  const sizes = new Map();
   const visiting = new Set();
+  let nodes = 0;
+
+  const charge = (k = 1) => {
+    nodes += k;
+    if (nodes > maxNodes) throw limitErr(`binary plist exceeds the ${maxNodes}-node limit`);
+  };
 
   function size(tokenL, pos) {
     if (tokenL !== 0xf) return [tokenL, pos];
@@ -93,7 +101,12 @@ export function parseBinaryPlist(buf) {
     if (typeof ref !== 'number' || ref < 0 || ref >= numObjects) throw new PlistError('bad ref');
     if (visiting.has(ref)) throw limitErr('cyclic object reference in binary plist');
     const have = objects[ref];
-    if (have !== UNDEF) return have;
+    if (have !== UNDEF) {
+      charge(sizes.get(ref) ?? 1);
+      return have;
+    }
+    const before = nodes;
+    charge(1);
     const off = offsets[ref];
     const token = b[off];
     const H = token & 0xf0; const L = token & 0x0f;
@@ -149,6 +162,7 @@ export function parseBinaryPlist(buf) {
       } finally { visiting.delete(ref); }
     } else throw new PlistError(`unknown marker 0x${token.toString(16)}`);
     objects[ref] = result;
+    sizes.set(ref, Math.max(1, nodes - before));
     return result;
   }
   return read(topObject, 0);
@@ -158,15 +172,17 @@ const B64 = (s) => Uint8Array.from(Buffer.from(s.replace(/\s+/g, ''), 'base64'))
 const DATE_RE = /^(\d\d\d\d)(?:-(\d\d)(?:-(\d\d)(?:T(\d\d)(?::(\d\d)(?::(\d\d))?)?)?)?)?Z/;
 
 // XML plist, the subset plistlib reads: dict, array, key, string, integer, real, true, false, date, data
-export function parseXmlPlist(text) {
+export function parseXmlPlist(text, { maxNodes = MAX_PLIST_NODES } = {}) {
   if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_PLIST_BYTES) throw limitErr(`plist exceeds the ${MAX_PLIST_BYTES} byte limit`);
   if (/<!ENTITY/.test(text)) throw new PlistError('XML entity declarations are not supported in plist files');
   const root = parseXml(text);
   if (root.tag !== 'plist') throw new PlistError('not a plist');
   const kids = root.children;
   if (!kids.length) throw new PlistError('empty plist');
+  let nodes = 0;
   return value(kids[0]);
   function value(el) {
+    if (++nodes > maxNodes) throw limitErr(`XML plist exceeds the ${maxNodes}-node limit`);
     switch (el.tag) {
       case 'dict': {
         const m = new Map();
@@ -205,14 +221,14 @@ export function parseXmlPlist(text) {
 }
 
 // plistlib.loads: binary or XML by the first bytes
-export function parsePlist(buf) {
+export function parsePlist(buf, opts) {
   const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   if (b.length > MAX_PLIST_BYTES) throw limitErr(`plist exceeds the ${MAX_PLIST_BYTES} byte limit`);
   const head = Buffer.from(b.subarray(0, 8)).toString('latin1');
-  if (head === 'bplist00') return parseBinaryPlist(b);
+  if (head === 'bplist00') return parseBinaryPlist(b, opts);
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(b); } catch { throw new PlistError('invalid utf-8'); }
   const t = text.trimStart();
-  if (t.startsWith('<?xml') || t.startsWith('<plist')) return parseXmlPlist(text);
+  if (t.startsWith('<?xml') || t.startsWith('<plist')) return parseXmlPlist(text, opts);
   throw new PlistError('invalid file');
 }
