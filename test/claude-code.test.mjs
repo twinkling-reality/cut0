@@ -17,7 +17,7 @@ import { readNew, LINE_MAX } from '../src/claude-code/tail.mjs';
 import { laneOf, folderNameOf } from '../src/claude-code/connector.mjs';
 import { validateConnector, readSwitches, whileOff } from '../src/claude-code/settings.mjs';
 import { agrees } from '../src/claude-code/link.mjs';
-import { redactValue } from '../src/redact.mjs';
+import { redactValue, redactInput } from '../src/redact.mjs';
 
 // ---------- synthetic transcripts ----------
 
@@ -315,6 +315,39 @@ test('a step reads in its own words: a Bash description or an action_summary, re
   assert.deepEqual(st.json.running.filter((x) => x.team === s).map((x) => x.line), ['Wait a second']);
   append(f, result(s, 'toolu_own_8', ''));
   d.claudeCode.tick();
+});
+
+test('a task list keeps its words when short, with secrets and paths out; long ones, and everything else, stay a size and a hash', () => {
+  const s = '4d4d4d4d-0000-4000-8000-00000000004d';
+  const long = `Recut the second act ${'slowly '.repeat(40)}`;
+  fs.writeFileSync(path.join(root, FOLDER, `${s}.jsonl`), jsonl(
+    prompt(s, 'cut the film'),
+    use(s, 'toolu_todo_1', 'TodoWrite', { todos: [
+      { content: 'Pick the opening shot', activeForm: 'Picking the opening shot', status: 'completed' },
+      { content: `Read ${homeFile} with key ${fakeKey}`, activeForm: 'Reading the notes', status: 'in_progress' },
+      { content: long, activeForm: 'Recutting', status: 'pending' },
+    ] }),
+    result(s, 'toolu_todo_1', 'Todos have been modified'),
+    use(s, 'toolu_plan_1', 'mcp__ccd_turn__update_plan', { intro: 'Cutting the trip film', items: [{ content: 'Lay out the scenes', status: 'in_progress' }, { content: long, status: 'pending' }], scope: 'turn' }),
+    result(s, 'toolu_plan_1', 'ok'),
+    use(s, 'toolu_todo_2', 'Write', { file_path: homeFile, content: 'Pick the opening shot' }),
+    result(s, 'toolu_todo_2', 'ok'),
+  ));
+  d.claudeCode.tick();
+  const [todo, plan, write] = ['TodoWrite', 'mcp__ccd_turn__update_plan', 'Write'].map((t) => calls({ lane: laneOf(s), tool: t })[0].args);
+  assert.deepEqual(todo.todos.map((x) => [x.content, x.activeForm, x.status]).slice(0, 2), [
+    ['Pick the opening shot', 'Picking the opening shot', 'completed'], ['Read <path> with key [secret]', 'Reading the notes', 'in_progress'],
+  ]);
+  assert.deepEqual(todo.todos[2].content, { withheld: 'text', bytes: Buffer.byteLength(long), sha256: crypto.createHash('sha256').update(long).digest('hex') });
+  assert.equal(todo.todos[2].status, 'pending');
+  assert.deepEqual([plan.intro, plan.items[0].content, plan.items[1].content.withheld, plan.scope], ['Cutting the trip film', 'Lay out the scenes', 'text', 'turn']);
+  assert.equal(write.content.withheld, 'text', 'file contents stay a size and a hash, whatever they say');
+  assert.ok(!allLogText().includes(fakeKey) && !allLogText().includes(homeFile));
+  // The same words in any other tool stay withheld; full text is as before.
+  assert.equal(redactInput('Edit', { content: 'Pick the opening shot' }).content.withheld, 'text');
+  assert.equal(redactInput('mcp__x__update_planner', { items: [{ content: 'a' }] }).items[0].content.withheld, 'text');
+  assert.deepEqual(redactInput('TodoWrite', { todos: [{ content: 'a' }] }, { full: true }), redactValue({ todos: [{ content: 'a' }] }, { full: true }));
+  assert.deepEqual(redactInput('TodoWrite', { todos: 'odd' }), redactValue({ todos: 'odd' }));
 });
 
 test('followed as it grows: a half-written line waits, a replaced file is not kept twice', () => {

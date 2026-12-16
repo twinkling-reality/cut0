@@ -24,7 +24,8 @@
 // A subagent joins as its role (roles.mjs) the first time one of its calls is kept: its type, else
 // its description, with the description as the title of its work and the session as its team.
 // With full text on for a session, text is kept instead of its hash, still with secrets and paths
-// taken out. The prompts,
+// taken out. A task list's words (TodoWrite, update_plan) are kept as text when short
+// (redact.mjs, redactInput), so the owner reads what each item is. The prompts,
 // the agent's own text and its thinking are never read into the log. A call to cut0's own tools is
 // linked to the door's row of the same call. Calls still waiting for their result are shown as
 // running in the activity log's "now" view, and its watchers are told when they change.
@@ -38,7 +39,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal } from '../refusal.mjs';
 import { lineFor, stepLine, splitTool, word } from '../activity-lines.mjs';
-import { redactValue, redactText, textField, sha256 } from '../redact.mjs';
+import { redactInput, redactText, textField, sha256 } from '../redact.mjs';
 import { parseLine, itemsOf, outputOf, endingOf } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
 import { SOURCE, FOLDER, SESSION, readSwitches, whileOff } from './settings.mjs';
@@ -312,7 +313,7 @@ export function createClaudeCode({
         if (off) { state.stats.while_off++; dirty = true; continue; }
         if (store.activity.hasExternal(keyOf(it.id))) continue;
         const full = switches.sessions.get(file.session)?.full_text === true;
-        const args = redactValue(it.input, { full, key: tagKey() });
+        const args = redactInput(it.name, it.input, { full, key: tagKey() });
         if (TASK_TOOLS.has(it.name)) {
           const list = state.tasks[file.session] ?? [];
           list.push({

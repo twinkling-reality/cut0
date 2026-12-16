@@ -162,3 +162,26 @@ export function redactValue(v, { full = false, key = null } = {}, depth = 0, fie
   }
   return typeof v === 'number' || typeof v === 'boolean' || v === null ? v : String(v);
 }
+
+// The words of a task list, the owner's progress bar: TodoWrite's items (content, activeForm) and,
+// for any tool whose name ends in update_plan, its items' content. Each is kept as text when it is
+// at most PLAN_WORDS_MAX characters with its secrets and paths taken out; a longer one stays its
+// size and hash. Everything else of the input is kept as redactValue keeps it.
+export const PLAN_WORDS_MAX = 200;
+export const isPlanTool = (tool) => tool === 'TodoWrite' || (typeof tool === 'string' && tool.endsWith('update_plan'));
+export function redactInput(tool, input, opts = {}) {
+  const out = redactValue(input, opts);
+  if (opts.full || !isPlanTool(tool) || !input || typeof input !== 'object' || !out || typeof out !== 'object') return out;
+  const [list, keys] = tool === 'TodoWrite' ? ['todos', ['content', 'activeForm']] : ['items', ['content']];
+  if (!Array.isArray(input[list]) || !Array.isArray(out[list])) return out;
+  input[list].slice(0, 200).forEach((x, i) => {
+    const o = out[list][i];
+    if (!x || typeof x !== 'object' || !o || typeof o !== 'object' || Array.isArray(o)) return;
+    for (const k of keys) {
+      if (typeof x[k] !== 'string' || !Object.hasOwn(o, k)) continue;
+      const w = redactText(x[k]);
+      if (w.length <= PLAN_WORDS_MAX) o[k] = w;
+    }
+  });
+  return out;
+}

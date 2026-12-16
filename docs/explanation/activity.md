@@ -133,6 +133,13 @@ cut0 can follow Claude Code session transcripts, read only, once the owner turns
 The prompts, the agent's own text and its thinking are never read into the log. The owner can keep
 one session's text instead of its hashes, still with secrets and paths taken out.
 
+A session's task list is the one text kept by default, as it is the owner's view of how far the
+session is: the words of each item of `TodoWrite` (`content` and `activeForm`) and of any tool whose
+name ends in `update_plan` (each item's `content`) are kept as text when they are at most 200
+characters once secrets and paths are taken out; longer ones stay their size and SHA-256. Statuses
+are kept as before. Nothing else changes: prompts, file contents, outputs, the agent's own text
+and its thinking are withheld exactly as before, and rows kept before this keep their hashes.
+
 Each row says who made the call: the session as its team, and a subagent by its id with its type,
 description, model, spawn depth and whether it finished, taken from `agent-<id>.meta.json` beside
 its transcript when there is one (never its prompt or prefix file), else from its parent's call.
