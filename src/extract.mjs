@@ -9,7 +9,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6 } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos } from './media.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -98,6 +98,24 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs } = {}) {
   });
 }
 
+// The kernel's path of a descriptor this process holds, as lsof reads it (the same vnode path); null
+const LSOF = '/usr/sbin/lsof';
+function lsofPath(fd) {
+  return new Promise((resolve) => {
+    if (!Number.isInteger(fd) || fd < 0 || !fs.existsSync(LSOF)) return resolve(null);
+    const child = spawn(LSOF, ['-n', '-a', '-p', String(process.pid), '-d', String(fd), '-Fn'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
+    child.stdout.on('data', (c) => { out += c; });
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      const names = out.split('\n').filter((l) => l.startsWith('n'));
+      resolve(names.length === 1 && names[0].length > 1 ? names[0].slice(1) : null);
+    });
+  });
+}
+
 export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), workDir, log = () => {} } = {}) {
   let building = null;
   let versions = null;
@@ -113,7 +131,8 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
       if (fs.existsSync(bin)) return bin;
       const tmp = `${bin}.part-${process.pid}`;
       log(`building cut0-extract (${tag})`);
-      await run(...nicedCmd('swiftc', ['-O', SWIFT_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 });
+      // A build, never at the QoS of what the owner is looking at, whoever asked first.
+      await withQos('utility', () => run(...nicedCmd('swiftc', ['-O', SWIFT_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 }));
       await fsp.rename(tmp, bin);
       return bin;
     })();
@@ -171,9 +190,16 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
   }
 
   // The path of an open file as the kernel has it now, for a descriptor this process holds: the
-  // Swift tool inherits it as its fd 3. Null when the tool cannot tell.
+  // Swift tool inherits it as its fd 3. Null when the tool cannot tell. Until the tool is built (the
+  // first use of a new version builds it, which takes seconds), lsof tells it instead, so nothing
+  // the owner looks at waits on the build.
+  let built = null;
   async function fdPath(fd) {
-    const bin = await tool();
+    if (!built) {
+      tool().then((b) => { built = b; }, () => {});
+      return lsofPath(fd);
+    }
+    const bin = built;
     return new Promise((resolve) => {
       const child = spawn(bin, ['fdpath', '3'], { stdio: ['ignore', 'pipe', 'ignore', fd] });
       let out = '';

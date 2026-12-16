@@ -92,3 +92,21 @@ test('speech: transcribed with word times, only where speech was heard', { skip:
   assert.match(text.toLowerCase(), /quick brown fox/);
   assert.ok(out.files[0].segments[0].words.length >= 5);
 });
+
+test('the kernel\'s path of an open file is known at once, before the tool is built (a new version builds it on first use)', async () => {
+  const fs = await import('node:fs');
+  const dir = tmpDir('fdpath-unbuilt');
+  // A bin folder that cannot be made: the tool is never built, and the path still comes back.
+  fs.writeFileSync(path.join(dir, 'not-a-folder'), '');
+  const x = createExtractor({ binDir: path.join(dir, 'not-a-folder', 'bin'), workDir: path.join(dir, 'work') });
+  const file = path.join(dir, 'a file with spaces.txt');
+  fs.writeFileSync(file, 'x');
+  const fh = await fs.promises.open(file);
+  try {
+    const t0 = performance.now();
+    const at = await x.fdPath(fh.fd);
+    assert.equal(fs.realpathSync(at), fs.realpathSync(file));
+    assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`);
+    assert.equal(await x.fdPath(-1), null);
+  } finally { await fh.close(); }
+});
