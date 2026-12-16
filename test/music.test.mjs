@@ -267,17 +267,17 @@ test('outside the muted ranges, the muted decode is the unmuted one sample for s
   assert.deepEqual(bad, []);
 });
 
-test('held sound does not reach the decode the analysis reads, past the resampler or a lossy codec: WAV, FLAC and MP3 sources that differ only in a held range decode the same', { timeout: 180000 }, async () => {
+test('held sound does not reach the decode the analysis reads, past the resampler or a lossy codec: WAV (down to 500 Hz), FLAC and MP3 sources that differ only in a held range decode the same', { timeout: 180000 }, async () => {
   const held = [[1.5, 2.5], [3, 10240 / 22050 + 3]];
   const bad = [];
-  for (const [name, rate, enc, ext, pad] of [['WAV', 44100, ['-c:a', 'pcm_s16le'], '.wav', 0], ['WAV', 8000, ['-c:a', 'pcm_s16le'], '.wav', 0], ['WAV', 7350, ['-c:a', 'pcm_s16le'], '.wav', 0],
+  for (const [name, rate, enc, ext, pad] of [['WAV', 44100, ['-c:a', 'pcm_s16le'], '.wav', 0], ['WAV', 8000, ['-c:a', 'pcm_s16le'], '.wav', 0], ['WAV', 7350, ['-c:a', 'pcm_s16le'], '.wav', 0], ['WAV', 1000, ['-c:a', 'pcm_s16le'], '.wav', 0], ['WAV', 500, ['-c:a', 'pcm_s16le'], '.wav', 0],
     ['FLAC', 44100, ['-c:a', 'flac'], '.flac', 0], ['MP3', 44100, ['-c:a', 'libmp3lame', '-b:a', '320k', '-reservoir', '0'], '.mp3', 0.25]]) {
     const decoded = [];
-    for (const inside of ['0', '0.6*sin(2*PI*997*t)']) {
+    for (const inside of ['0', `0.6*sin(2*PI*${Math.min(997, Math.round(0.23 * rate))}*t)`]) {
       const file = path.join(dir, `leak-${name}-${rate}-${decoded.length}${ext}`);
       const loud = held.map(([a, b]) => `between(t,${a},${b})`).join('+');
-      await ffmpegRun('-f', 'lavfi', '-i', `aevalsrc='if(${loud},${inside},0.3*sin(2*PI*440*t))':s=${rate}:d=5`, ...enc, file);
-      const { mute, muted } = muteSpan(held, { pad, rate: 22050 });
+      await ffmpegRun('-f', 'lavfi', '-i', `aevalsrc='if(${loud},${inside},0.3*sin(2*PI*${Math.min(440, Math.round(0.11 * rate))}*t))':s=${rate}:d=5`, ...enc, file);
+      const { mute, muted } = muteSpan(held, { pad, rate: 22050, sourceRate: rate });
       const out = samples(await ex.wav(file, `leak-${name}-${rate}-${decoded.length}`, { rate: 22050, mute }));
       for (let i = 0; i < out.length; i++) if (nearAny(i / 22050, muted, 0) && out[i] !== 0) { bad.push(`${name} ${rate}: sample at ${i / 22050} s in muted is heard`); break; }
       for (const [a, b] of held) assert.ok(muted.some(([s, e]) => s <= a - pad && e >= b + pad), `${name}: muted ${JSON.stringify(muted)} covers ${a} to ${b} padded by ${pad}`);

@@ -21,20 +21,24 @@ export const MUSIC_RATE = 22050; // a song is decoded to this rate (mono) for th
 export const MUSIC_MAX_S = 1800; // and at most this much of it: a sound longer than this is a recording, not a song
 const MUSIC_TIMEOUT_MS = 10 * 60 * 1000; // the music analysis of one song is stopped after this long
 const MUTE_FRAME = 128; // samples per frame of a decode with ranges muted (see wav)
+// Held sound spreads past a range through the resampler by at most RESAMPLE_PAD_S, or, from a
 const RESAMPLE_PAD_S = 0.01;
+const RESAMPLE_TAPS = 20;
 
 // The ranges to silence in the decode the music analysis reads, and the ranges then silent in it.
+// Held sound spreads past a range: through the resampler (RESAMPLE_PAD_S, RESAMPLE_TAPS at the
+// source's rate) and, from a lossy codec,
 // over its priming and a decoded frame (pad, as the held copy pads it: padOf in media.mjs). So each
 // range is silenced widened by both (mute), in frames of MUTE_FRAME samples at `rate` (see wav):
 // muted is every sample time silent in the decode, from the first silent frame to the last, closed.
-export function muteSpan(ranges, { pad = 0, rate = MUSIC_RATE } = {}) {
+export function muteSpan(ranges, { pad = 0, rate = MUSIC_RATE, sourceRate } = {}) {
   const join = (list) => list.slice().sort((x, y) => x[0] - y[0]).reduce((out, [a, b]) => {
     const last = out[out.length - 1];
     if (last && a <= last[1]) last[1] = Math.max(last[1], b);
     else out.push([a, b]);
     return out;
   }, []);
-  const w = pad + RESAMPLE_PAD_S;
+  const w = pad + Math.max(RESAMPLE_PAD_S, RESAMPLE_TAPS / (sourceRate > 0 ? sourceRate : 1000));
   const mute = join((ranges ?? []).map(([a, b]) => [Math.max(0, down6(a - w)), up6(b + w)]));
   const d = MUTE_FRAME / rate;
   // The frames whose start is within [a - d, b], as whileIn writes the bounds; counted so as to say
@@ -291,12 +295,13 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), w
     // The shape of a song (cut0-extract music): tempo, beats, downbeats, sections, stops, lifts
     // and drops. The sound stream is decoded to MUSIC_RATE mono first (any format ffmpeg reads), at
     // most MUSIC_MAX_S of it, with the ranges in `mute` silent, and the sound a decode can carry out
+    // of them (pad, sourceRate: see muteSpan), so the analysis never hears them; what was silent comes back as
     // muted. The decoded file is deleted after, and one left from before first (it may have other
     // ranges silent). The analysis is stopped after MUSIC_TIMEOUT_MS.
-    async music(file, { key, stream = 0, mute = [], pad = 0, onProgress } = {}) {
+    async music(file, { key, stream = 0, mute = [], pad = 0, sourceRate, onProgress } = {}) {
       const bin = await tool();
       await dropWav(`${key}-music`);
-      const span = muteSpan(mute, { pad, rate: MUSIC_RATE });
+      const span = muteSpan(mute, { pad, rate: MUSIC_RATE, sourceRate });
       const decoded = await wav(file, `${key}-music`, { stream, rate: MUSIC_RATE, duration: MUSIC_MAX_S, mute: span.mute });
       try {
         const { done } = await runLines(bin, ['music', decoded], { onProgress, timeoutMs: MUSIC_TIMEOUT_MS });

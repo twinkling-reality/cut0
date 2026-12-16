@@ -103,10 +103,11 @@ With no steady beat there are no beats, sections or marks. A sound file SoundAna
 speech in at least half of its windows and as music in fewer than half, or as music in under a
 quarter of them, is not analysed as a song, and nor is a file over 30 minutes or footage; for such
 a sound file, a run with no beats says why. A held file is not analysed. A held range is silent in
-what the analysis hears, with the sound a decode can carry out of it: 10 ms more on each side, and
-for a lossy file at least a quarter second, as the copy cut0 serves pads it. Outside that the
-decode is the one an unheld song gets, sample for sample. A run records what was silent, and
-nothing told from a silent second is kept, its ends included, so nothing it reports depends on what
+what the analysis hears, with the sound a decode can carry out of it: 10 ms more on each side (20
+samples of the file, if that is longer, for a file under 2 kHz), and for a lossy file at least a
+quarter second, as the copy cut0 serves pads it. Outside that the decode is the one an unheld song
+gets, sample for sample. A run records what was silent, and nothing told from a silent second is
+kept, its ends included, so nothing it reports depends on what
 is held: a hold added, changed or
 released after a song was measured, by the owner or by an agent's post, has it measured again with
 what is held then silent, and nothing of the earlier measurement is given out under a hold it did

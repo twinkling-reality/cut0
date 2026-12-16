@@ -420,7 +420,7 @@ export function createIngest({
     const stream = why ? null : await streamFor(asset, file);
     if (!why && stream === null) return NO_SOUND;
     const out = why ? { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null }
-      : await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad: padOf({ ...asset, path: file }, file), onProgress: progress(job) });
+      : await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad: padOf({ ...asset, path: file }, file), sourceRate: asset.sound?.rate, onProgress: progress(job) });
     const held = Array.isArray(hold) ? hold : [];
     const silent = Array.isArray(hold) ? out.muted ?? hold : null;
     const env = await actor('music', 'cut0 music (Accelerate): spectral flux, Ellis 2007 beats, Foote 2000 novelty');
