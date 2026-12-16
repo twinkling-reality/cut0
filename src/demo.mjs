@@ -140,7 +140,7 @@ export async function createDemo(opts = {}) {
 
     // 1. Ingest synthetic footage and wait for probes.
     await daemon.door.call('ingest', leadCtx, { project, folder: footageDir, title });
-    await waitFor(() => store.listAssets(project).length === DEMO_CLIPS.length, { timeoutMs: 30000 });
+    await waitFor(() => store.listAssets(project).length === DEMO_CLIPS.length, { timeoutMs: 90000 });
     const byName = {};
     for (const a of store.listAssets(project)) {
       const p = store.assetPaths(a.id, project)[0]?.path ?? '';

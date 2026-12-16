@@ -82,7 +82,7 @@ test('speech remake cuts and silences padded held ranges, records muted/held, co
     },
   };
 
-  const ingest = createIngest({ store, extractor: stubExtractor, dataDir: dir, pollMs: 50 });
+  const ingest = createIngest({ store, extractor: stubExtractor, dataDir: dir, pollMs: 50, loadLimit: Infinity, pressure: async () => 1 });
   ingest.start();
   try {
     // 1. Initial transcription with no hold.

@@ -297,7 +297,7 @@ test('ingest.stop() aborts an in-flight child process promptly and requeues the 
     },
     async dropWav() {},
   };
-  const ingest = createIngest({ store, extractor: stubExtractor, dataDir: dir, pollMs: 20 });
+  const ingest = createIngest({ store, extractor: stubExtractor, dataDir: dir, pollMs: 20, loadLimit: Infinity, pressure: async () => 1 });
   ingest.start();
   try {
     const job = store.enqueueJob({ project: 'demo', ref: id, kind: 'loudness' });

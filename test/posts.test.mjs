@@ -151,6 +151,9 @@ test('a board_post with 4 media items makes all 4 ready, not just the first', as
 
 test('a single board_post merges repeated media holds against existing holds before capping at 64', async () => {
   const ranges = (start, n) => Array.from({ length: n }, (_, i) => [+(start + i * 0.005).toFixed(4), +(start + i * 0.005 + 0.002).toFixed(4)]);
+  const clipAssetId = d.store.listAssets('demo').find((a) => d.store.assetPaths(a.id, 'demo').some((p) => p.path === media['clip30.mp4']))?.id;
+  if (clipAssetId) await ownerPost(d, 'hold', { asset: clipAssetId, hold: [[0.5, 1]] });
+  // clip30.mp4 carries owner hold [[0.5, 1]]; two items adding 40 + 40 sub-ranges inside it stay merged.
   const ok = await tool(d, tok, 'board_post', {
     project: 'demo', kind: 'comparison', title: 'nested sub-holds', made: honest, key: 'nested-sub-holds',
     media: [
