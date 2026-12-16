@@ -38,14 +38,14 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `id` | `film`, or `sc<n>` (`sc<n>-<k>` for the second and later scene one change made). |
 | `key` | The name as a slug, for agents to name the scene by; the id when the name is class P or has no letters or digits. |
 | `name` | The name (empty for the film). Withheld from an agent when it is class P and not shared. |
-| `role` | What the scene does in the story (1 to 3 words, from no fixed list): `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `role` action, `film` `parts[].role`, or an owner verdict accepting or editing a `scene.role` claim) or proposed by an agent (`scene.role` claim on `cut0://scene/<project>/<scene>`). An owner-set or owner-cleared role takes precedence over agent claims. |
-| `line` | One short line (1 to 300 characters) explaining why the scene is in the story: `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `line` action, `scene` `add` with `line`, `film` `parts[].line`, or an owner verdict on a `scene.line` claim) or proposed by an agent (`scene.line` claim on `cut0://scene/<project>/<scene>` or `film_parts` `parts[].line`). An owner-set or owner-cleared line takes precedence over agent claims. |
+| `role` | What the scene does in the story (1 to 3 words, from no fixed list): `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `role` action, `film` `parts[].role` or `patch` `upsert_part`, or an owner verdict accepting or editing a `scene.role` claim) or proposed by an agent (`scene.role` claim on `cut0://scene/<project>/<scene>` or `film_parts` `parts`/`patch`). An owner-set or owner-cleared role takes precedence over agent claims. |
+| `line` | One short line (1 to 300 characters) explaining why the scene is in the story: `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `line` action, `scene` `add` with `line`, `film` `parts[].line` or `patch` `upsert_part`, or an owner verdict on a `scene.line` claim) or proposed by an agent (`scene.line` claim on `cut0://scene/<project>/<scene>` or `film_parts` `parts`/`patch`). An owner-set or owner-cleared line takes precedence over agent claims. |
 | `parent` | The scene it sits in; null for the film. |
 | `depth` | 0 for the film, 1 to 4 below it. |
 | `film_in_s`, `film_out_s`, `duration_s` | Where it sits in the film as it plays, in seconds. The film times are null for a scene inside one whose pick plays instead. |
 | `plays` | What it plays: `{"from": "pick", "version", "ruling"}` (`version` is `{"branch"}` or `{"decision", "option"}`), `{"from": "scenes"}` (the scenes inside it, in order), `{"from": "cut"}` or `{"from": "nothing"}`; with `covered_by`, the scene around it whose pick plays instead. |
 | `cut` | What it plays when nothing is picked: `{"pieces": [...], "duration_s", "made"}` (below). Null for a scene with scenes inside it, and for one with no cut. |
-| `preview` | A preview of what it plays (its first 60 seconds, to the last frame at or before 60 s at the frame rate of the first video or project in it): `{request, id, status, url, line}`, as an option's. The owner's read of one scene (`&scene=`) queues that scene's when it is not made yet and answers at once. A read of the whole film, and the scenes inside the one read, only look previews up. An agent's read queues nothing and gets no `url`. `status` is one of: `not made` (nothing has asked for it yet), `pending` (queued or being made), `waiting` (the owner's queue is full for now: it joins the queue by itself, with `line`), `ready` (with `url` for the owner), `failed`, or `none` (it cannot be shown, with `line`). Null when the scene plays nothing, and for an agent when it plays held media. |
+| `preview` | A preview of what it plays (its first 60 seconds, to the last frame at or before 60 s at the frame rate of the first video or project in it): `{request, id, status, url, line}`, as an option's. The owner's read of one scene (`&scene=`) queues that scene's when it is not made yet and answers at once. A read of the whole film, and the scenes inside the one read, only look previews up. An agent's read queues nothing and gets no `url`. Unfinished preview and still requests persist across daemon restarts and resume on startup, re-checked against current holds, with owner-QoS renders running strictly ahead of agent renders. `status` is one of: `not made` (nothing has asked for it yet), `pending` (queued or being made), `waiting` (the owner's queue is full for now: it joins the queue by itself, with `line`), `ready` (with `url` for the owner), `failed`, or `none` (it cannot be shown, with `line`). Null when the scene plays nothing, and for an agent when it plays held media. |
 | `choices` | Its choices (below): decisions on it, `versions:<id>`, `order:<id>`. |
 | `notes` | Its standing notes (below), with those on the scenes a change ended whose material it now holds. The film's are the notes on neither a scene nor a thread. |
 | `threads` | The ids of the live threads that span it or a scene around it. |
@@ -110,8 +110,8 @@ holds the scene's current order and each agent's proposed order for it, and is a
 wrote the record: `{"owner": true}` for the owner's, else the lane's or the run's `{lane, role,
 name, mark}`, whatever it plays (a version of one range of the owner's timeline is still the lane's
 that made it). `branch` and `parent` come with a version; `sequence` (the Final Cut sequence asset
-id) and `current` (boolean) appear on Final Cut project versions grouped through `film` `parts` or
-`film_parts`. A `"not built"` version with no sequence yet has `side: null`, `preview: null`, and
+id) and `current` (boolean) appear on Final Cut project versions grouped or patched through `film`
+(`parts` or `patch`) or `film_parts` (`parts` or `patch`). A `"not built"` version with no sequence yet has `side: null`, `preview: null`, and
 its planned `duration_s` (or null). `side` is what a preview shows, withheld when it
 holds media the owner holds. `steps` are the `{id, do}` of the steps made for it. `reasons` is
 `{recommended, note, rationale, why, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
@@ -179,8 +179,8 @@ sections (the newest project of each event folder, the folders in the order the 
 them, never sorted by name; with no names, the longest project) and the `film` op that would choose
 them; null once the film is chosen. The owner sets the order in the `sequences` of that op.
 `chosen` lists the scenes that play a Final Cut project. Nothing is chosen until the owner sends
-the `film` op (with `sequences` or `parts`) or an agent groups parts with `film_parts` before the
-owner arranges scenes.
+the `film` op (with `sequences`, `parts` or `patch`) or an agent groups or patches parts with
+`film_parts` before the owner arranges or rules on scenes.
 
 `GET /api/board/scene?project=&scene=` and `cut0://scene/<project>/<scene>` lay one scene's cut out
 as ranges: `{project, scene, name, plays, film_in_s, duration_s, ranges, line}`, with `plays` one of
