@@ -358,12 +358,29 @@ test('undecodable sound: codecs without an ffmpeg decoder, stale probes, runtime
   assert.deepEqual((await probe(fallback.out)).streams.map((x) => x.codec_type), ['video']);
 
   // serveMedia answers a 'no decoder' status with 422 JSON, never 500.
-  let outBody = '';
-  const res = { statusCode: 0, writeHead(code) { this.statusCode = code; return this; }, end(buf) { outBody = String(buf || ''); } };
-  serveMedia({ method: 'GET', headers: {} }, res, { status: 'no decoder', sound_status: 'no decoder', note: 'sound cannot be decoded' }, 'file', { roots: [dir] });
-  assert.equal(res.statusCode, 422);
-  assert.equal(JSON.parse(outBody).status, 'no decoder');
-  assert.equal(JSON.parse(outBody).sound_status, 'no decoder');
+  const callServe = (m0, which, opts) => {
+    let outBody = '';
+    const r = { statusCode: 0, writeHead(code) { this.statusCode = code; return this; }, end(buf) { outBody = String(buf || ''); } };
+    serveMedia({ method: 'GET', headers: {} }, r, m0, which, { roots: [dir], ...opts });
+    return { status: r.statusCode, json: JSON.parse(outBody) };
+  };
+  const noDec = { status: 'no decoder', sound_status: 'no decoder', note: 'sound cannot be decoded' };
+  const plain = callServe(noDec, 'file');
+  assert.equal(plain.status, 422);
+  assert.equal(plain.json.status, 'no decoder');
+  assert.equal(plain.json.sound_status, 'no decoder');
+  // Part-held undecodable audio-only asset returns 422 (and 404 for poster) without calling onStale; whole-held still returns 403.
+  let staleCalls = 0;
+  const partHeld = callServe(noDec, 'file', { hold: [[0, 1]], onStale: () => { staleCalls++; } });
+  assert.equal(partHeld.status, 422);
+  assert.equal(partHeld.json.status, 'no decoder');
+  const partPoster = callServe(noDec, 'poster', { hold: [[0, 1]], onStale: () => { staleCalls++; } });
+  assert.equal(partPoster.status, 404);
+  assert.equal(staleCalls, 0);
+  const wholeHeld = callServe(noDec, 'file', { hold: true, onStale: () => { staleCalls++; } });
+  assert.equal(wholeHeld.status, 403);
+  assert.equal(wholeHeld.json.held, true);
+  assert.equal(staleCalls, 0);
 });
 
 test('held sound muting leaves zero held tone across mono, stereo, 5.1, lossless/lossy codecs, and 64 ranges', { timeout: 60000 }, async () => {

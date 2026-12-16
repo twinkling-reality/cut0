@@ -1036,6 +1036,10 @@ export const holdTag = (hold) => crypto.createHash('sha1').update(`${HELD_COPY}\
 export function serveMedia(req, res, m, which, { hold = null, roots, onStale, pathOf } = {}) {
   if (!m) return sendJson(res, 404, { error: 'no such media' });
   if (hold === true) return sendJson(res, 403, { held: true, line: 'This media is held: it is never shown or served.' });
+  if (m.status === 'no decoder') {
+    if (which === 'poster') return sendJson(res, 404, { error: 'no poster for this media', status: m.poster_status });
+    return sendJson(res, 422, { status: 'no decoder', sound_status: m.sound_status ?? 'no decoder', line: m.note || 'This file has sound ffmpeg cannot decode.' });
+  }
   if (Array.isArray(hold) && m.held_tag !== holdTag(hold)) {
     onStale?.();
     return sendJson(res, 503, { status: 'pending', line: 'A hold changed; a copy with the held ranges blacked out is being made.' }, { 'retry-after': '2' });
@@ -1046,7 +1050,6 @@ export function serveMedia(req, res, m, which, { hold = null, roots, onStale, pa
     return serveFile(req, res, m.poster, 'image/jpeg', { roots, pathOf });
   }
   if (m.status === 'pending') return sendJson(res, 503, { status: 'pending', line: 'The proxy is being made; try again in a few seconds.' }, { 'retry-after': '2' });
-  if (m.status === 'no decoder') return sendJson(res, 422, { status: 'no decoder', sound_status: m.sound_status ?? 'no decoder', line: m.note || 'This file has sound ffmpeg cannot decode.' });
   if (m.status === 'failed') return sendJson(res, 500, { status: 'failed', error: m.error });
   if (m.status !== 'ready') return sendJson(res, 404, { error: 'not ready', status: m.status });
   const file = m.serve || m.path;
