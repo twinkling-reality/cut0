@@ -703,6 +703,579 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   };
 }
 
+const PATCH_OPS = ['upsert_part', 'add_version', 'set_current', 'reorder_parts'];
+const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'duration_s', 'planned_s', 'class'];
+
+// Incrementally patch film parts (scenes) and their version branches without wiping untouched
+// parts. Supports upsert_part, add_version, set_current and reorder_parts. Used by both owner
+// op `film` (with `patch`) and agent tool `film_parts` (with `patch`).
+export function planFilmPatch(store, project, input, { owner = true } = {}) {
+  checkProjectId(project, 'project');
+  store.needProject(project);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('patch', 'patch is a list of 1 to 50 patch operations.');
+  if (input.parts !== undefined) fail('patch', 'give patch or parts, not both.');
+  if (input.sequences !== undefined) fail('patch', 'give patch or sequences, not both.');
+  if (input.replace !== undefined) fail('replace', 'replace applies to parts or sequences, not patch.');
+  if (input.prior_routes !== undefined) fail('prior_routes', 'prior_routes applies to parts, not patch.');
+  if (input.names !== undefined) fail('names', 'names applies to sequences, not patch.');
+  if (!Array.isArray(input.patch) || !input.patch.length || input.patch.length > MAX_SECTIONS) {
+    fail('patch', `patch lists 1 to ${MAX_SECTIONS} operations (${PATCH_OPS.join(', ')}).`);
+  }
+  // Check top-level shape and unknown fields on every patch op before scene resolution and lock checks.
+  for (let i = 0; i < input.patch.length; i++) {
+    const entry = input.patch[i];
+    const pf = `patch[${i}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      fail(pf, `${pf} is an object with op (${PATCH_OPS.join(', ')}).`);
+    }
+    if (!PATCH_OPS.includes(entry.op)) {
+      fail(`${pf}.op`, `${pf}.op is one of ${PATCH_OPS.join(', ')}.`);
+    }
+    const allowed = entry.op === 'upsert_part'
+      ? ['op', 'scene', 'name', 'role', 'line', 'current', 'versions', 'class']
+      : entry.op === 'add_version'
+        ? ['op', 'scene', 'current', ...VERSION_FIELDS]
+        : entry.op === 'set_current'
+          ? ['op', 'scene', 'branch', 'sequence']
+          : ['op', 'order'];
+    const bad = unknownFields(entry, allowed, { prefix: pf, what: entry.op });
+    if (bad.length) throw new Refusal(bad);
+    if (entry.op === 'upsert_part' && Array.isArray(entry.versions)) {
+      entry.versions.forEach((raw, j) => {
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const vBad = unknownFields(raw, VERSION_FIELDS, { prefix: `${pf}.versions[${j}]`, what: 'a part version' });
+          if (vBad.length) throw new Refusal(vBad);
+        }
+      });
+    }
+  }
+  if (!owner && ownerSceneLock(store.db, project)) {
+    fail('project', 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.', 409);
+  }
+
+  const film = filmOf(store, project);
+  const { root, nodes } = film;
+  const known = new Map(film.fc.projects().map((x) => [x.sequence, x]));
+  const seesP = owner ? true : store.seesPrivateNames(project);
+
+  const existingBranches = store.listBranches({ project });
+  const branchesById = new Map(existingBranches.map((b) => [b.id, b]));
+  const branchesByScene = new Map();
+  for (const b of existingBranches) {
+    const list = branchesByScene.get(b.scene) ?? [];
+    list.push({ id: b.id, newIdx: null, sequence: b.sequence ?? null, label: b.label, cls: b.class, current: b.current === true });
+    branchesByScene.set(b.scene, list);
+  }
+
+  const topOrder = root.children.map((c) => c.id);
+  const working = new Map();
+  for (const n of nodes.values()) {
+    if (n === root) continue;
+    const cut = n.row.cut;
+    const currentSeq = cut?.pieces?.length === 1 && cut.pieces[0].kind === 'final-cut' ? cut.pieces[0].sequence : null;
+    working.set(n.id, {
+      id: n.id, isNew: false, newN: null, parent: n.row.parent,
+      name: n.row.name, key: sceneKey(n.row.name), cls: n.row.class,
+      hasChildren: n.children.length > 0, cut, made: n.row.made,
+      currentSeq, hadPosition: n.row.position !== null,
+    });
+  }
+
+  const creates = [];
+  const sets = new Map();
+  const touched = new Set();
+  const currentOverrides = new Map();
+  const newBranches = [];
+  const roles = [];
+  const lines = [];
+  const summary = [];
+  let orderChanged = false;
+  let privatePlan = false;
+
+  const setFor = (target) => {
+    if (target.isNew) return creates[target.newN - 1];
+    if (!sets.has(target.id)) sets.set(target.id, { id: target.id });
+    return sets.get(target.id);
+  };
+  function badName(field, name) {
+    const key = sceneKey(name);
+    if (!key) return `${field} has no letters or digits to name a scene by.`;
+    if (key === FILM || key === 'whole-film') return `"${name}" names the film itself: give the scene another name.`;
+    if (SCENE_ID.test(key)) return `"${name}" reads as a scene's id: give the scene a name with words, so it is found by its name.`;
+    return null;
+  }
+  function classOf(v, dflt, field = 'class') {
+    if (v === undefined || v === null) return dflt;
+    if (v !== 'D' && v !== 'P') fail(field, `${field} is "D", or "P" for a name that stays with the owner.`);
+    return v;
+  }
+  function checkName(field, v, cls, excludeId = null) {
+    if (!isStr(v) || v.length > NAME_MAX) fail(field, `${field} is a name of up to ${NAME_MAX} characters.`);
+    const name = cleanName(v);
+    const key = sceneKey(name);
+    const bad = badName(field, name);
+    if (bad) fail(field, bad);
+    const clash = [...working.values()].find((w) => w.id !== excludeId && (seesP || w.cls !== 'P') && w.key === key);
+    if (clash) fail(field, `${clash.id} is named ${key} already: give another name, or rename ${clash.id} first.`, 409);
+    if (cls === 'P') privatePlan = true;
+    return { name, key, cls };
+  }
+  function autoName(field, base, cls, { plain = false, from = 1 } = {}) {
+    const taken = (key) => [...working.values()].some((w) => (seesP || w.cls !== 'P') && w.key === key);
+    const free = (name) => !badName(field, name) && !taken(sceneKey(name));
+    for (const stem of [...new Set([cleanName(base, NAME_MAX - 8), 'Scene'])].filter(Boolean)) {
+      if (plain && free(stem)) return checkName(field, stem, cls);
+      for (let i = plain ? 2 : from; i < from + 1000; i++) if (free(`${stem} ${i}`)) return checkName(field, `${stem} ${i}`, cls);
+    }
+    fail(field, 'no free names are left for this part: give name yourself.', 409);
+  }
+  function resolveScene(v, field) {
+    if (!isStr(v) || v.length > NAME_MAX) fail(field, `${field} is a scene's id ("sc12") or key.`);
+    const s = v.trim();
+    const k = sceneKey(s);
+    if (!k) fail(field, `${field} has no letters or digits to name a scene by.`);
+    if (s === FILM || k === FILM || k === 'whole-film') fail(field, 'the film itself cannot be changed this way: name a scene inside it.');
+    if (SCENE_ID.test(s)) {
+      if (working.has(s)) return working.get(s);
+      store.sceneFor(project, s, field);
+      fail(field, `no scene ${s} in project ${project}.`, 404);
+    }
+    const hits = [...working.values()].filter((w) => (seesP || w.cls !== 'P') && w.key === k);
+    if (hits.length > 1) fail(field, `${hits.length} scenes are named ${k}: name one by its id (${hits.map((h) => h.id).join(', ')}).`, 409);
+    if (hits.length === 1) return hits[0];
+    fail(field, `no scene named ${JSON.stringify(v)} in project ${project}.`, 404);
+  }
+  function findByName(v, field) {
+    const k = sceneKey(v);
+    if (!k) return null;
+    const hits = [...working.values()].filter((w) => (seesP || w.cls !== 'P') && w.key === k);
+    if (hits.length > 1) fail(field, `${hits.length} scenes are named ${k}: name one by its id (${hits.map((h) => h.id).join(', ')}).`, 409);
+    return hits[0] ?? null;
+  }
+  function checkSeq(seq, field) {
+    if (!isStr(seq) || !known.has(seq)) {
+      fail(field, `${JSON.stringify(seq)} is not a project of the newest library read of ${project}: read /api/board/film?project=${project} for them.`, 404);
+    }
+    return seq;
+  }
+  function addVersionBranch(target, v, vf) {
+    const hasSeq = v.sequence !== undefined && v.sequence !== null;
+    if (hasSeq) {
+      checkSeq(v.sequence, `${vf}.sequence`);
+    } else {
+      if (v.state !== 'not built') fail(`${vf}.sequence`, `${vf}.sequence is required unless state is "not built".`);
+      if (!isStr(v.label) || !v.label.trim() || v.label.length > 300) {
+        fail(`${vf}.label`, `${vf}.label is required (1 to 300 characters) for a not built version.`);
+      }
+    }
+    const list = branchesByScene.get(target.id) ?? [];
+    let label;
+    let vCls;
+    if (v.label !== undefined && v.label !== null) {
+      if (!isStr(v.label) || !v.label.trim() || v.label.length > 300) fail(`${vf}.label`, `${vf}.label is text of 1 to 300 characters.`);
+      label = v.label.trim();
+      vCls = classOf(v.class, 'D', `${vf}.class`);
+    } else {
+      const own = seesP ? known.get(v.sequence).name : null;
+      if (own) { label = own; vCls = 'P'; }
+      else { label = `Version ${list.length + 1}`; vCls = classOf(v.class, 'D', `${vf}.class`); }
+    }
+    let direction;
+    if (v.direction !== undefined && v.direction !== null) direction = checkDirection(v.direction, `${vf}.direction`);
+    let why;
+    if (v.why !== undefined && v.why !== null) {
+      if (!isStr(v.why) || v.why.length > 8000) fail(`${vf}.why`, `${vf}.why is text of up to 8000 characters.`);
+      if (v.why) why = v.why;
+    }
+    let rationale;
+    if (v.rationale !== undefined && v.rationale !== null) {
+      if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
+      if (v.rationale) rationale = v.rationale;
+    }
+    const vState = checkVersionState(v, vf);
+    let plannedS;
+    if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
+    let explicitDur;
+    if (v.duration_s !== undefined && v.duration_s !== null) explicitDur = checkDurationSeconds(v.duration_s, `${vf}.duration_s`);
+    const effectiveRationale = rationale ?? why;
+    const loc = target.isNew ? { newN: target.newN } : { scene: target.id };
+    let branchEntry;
+    if (hasSeq) {
+      const len = known.get(v.sequence).length;
+      const hasLen = len.cmp(ZERO) > 0;
+      const ranges = hasLen
+        ? [{ uri: rangeUri(v.sequence, '0', len.toString()), asset: v.sequence, in: '0', out: len.toString() }]
+        : [{ uri: `cut0://asset/${v.sequence}`, asset: v.sequence, in: null, out: null }];
+      const about = hasLen ? { asset: v.sequence, in: '0', out: len.toString() } : { asset: v.sequence };
+      branchEntry = {
+        ...loc,
+        class: vCls,
+        about,
+        payload: {
+          label, parent: null,
+          ...(direction ? { direction } : {}),
+          ...(effectiveRationale ? { rationale: effectiveRationale } : {}),
+          ...(why ? { why } : {}),
+          ...vState,
+          ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+          ranges, duration_s: round6(len.toNumber()),
+          sequence: v.sequence, current: false,
+        },
+      };
+    } else {
+      branchEntry = {
+        ...loc,
+        class: vCls,
+        about: null,
+        payload: {
+          label, parent: null,
+          ...(direction ? { direction } : {}),
+          ...(effectiveRationale ? { rationale: effectiveRationale } : {}),
+          ...(why ? { why } : {}),
+          ...vState,
+          ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+          ranges: [], duration_s: explicitDur ?? plannedS ?? null,
+          sequence: null, current: false,
+        },
+      };
+    }
+    const newIdx = newBranches.length;
+    newBranches.push(branchEntry);
+    list.push({ id: null, newIdx, sequence: hasSeq ? v.sequence : null, label, cls: vCls, current: false });
+    branchesByScene.set(target.id, list);
+    return newIdx;
+  }
+
+  input.patch.forEach((entry, i) => {
+    const pf = `patch[${i}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      fail(pf, `${pf} is an object with op (${PATCH_OPS.join(', ')}).`);
+    }
+    if (!PATCH_OPS.includes(entry.op)) {
+      fail(`${pf}.op`, `${pf}.op is one of ${PATCH_OPS.join(', ')}.`);
+    }
+    switch (entry.op) {
+      case 'upsert_part': {
+        const bad = unknownFields(entry, ['op', 'scene', 'name', 'role', 'line', 'current', 'versions', 'class'], { prefix: pf, what: 'upsert_part' });
+        if (bad.length) throw new Refusal(bad);
+        let target = null;
+        if (entry.scene !== undefined && entry.scene !== null) target = resolveScene(entry.scene, `${pf}.scene`);
+        else if (isStr(entry.name)) target = findByName(entry.name, `${pf}.name`);
+
+        const partCls = classOf(entry.class, target ? target.cls : 'D', `${pf}.class`);
+        const hasCurrent = entry.current !== undefined;
+        if (hasCurrent && entry.current !== null) checkSeq(entry.current, `${pf}.current`);
+
+        let roleVal;
+        const roleCls = entry.class === 'P' ? 'P' : 'D';
+        if (entry.role !== undefined) {
+          if (entry.role === null) {
+            if (!owner) fail(`${pf}.role`, 'role is 1 to 3 words; only the owner clears a scene role.');
+            roleVal = null;
+          } else {
+            roleVal = checkSceneRole(entry.role, `${pf}.role`);
+            if (owner && roleCls === 'P') privatePlan = true;
+          }
+        }
+        let lineVal;
+        const lineCls = entry.class === 'P' ? 'P' : 'D';
+        if (entry.line !== undefined) {
+          if (entry.line === null) {
+            if (!owner) fail(`${pf}.line`, 'line is 1 to 300 characters; only the owner clears a scene line.');
+            lineVal = null;
+          } else {
+            lineVal = checkSceneLine(entry.line, `${pf}.line`);
+            if (owner && lineCls === 'P') privatePlan = true;
+          }
+        }
+        let rawVersions = [];
+        if (entry.versions !== undefined && entry.versions !== null) {
+          if (!Array.isArray(entry.versions) || entry.versions.length > MAX_SECTIONS) {
+            fail(`${pf}.versions`, `${pf}.versions lists up to ${MAX_SECTIONS} versions.`);
+          }
+          rawVersions = entry.versions;
+        }
+        const seenSeq = new Set();
+        const normVersions = rawVersions.map((raw, j) => {
+          const vf = `${pf}.versions[${j}]`;
+          const v = isStr(raw) ? { sequence: raw } : raw;
+          if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or a version object.`);
+          if (!isStr(raw)) {
+            const vBad = unknownFields(v, VERSION_FIELDS, { prefix: vf, what: 'a part version' });
+            if (vBad.length) throw new Refusal(vBad);
+          }
+          if (v.sequence !== undefined && v.sequence !== null) {
+            checkSeq(v.sequence, `${vf}.sequence`);
+            if (seenSeq.has(v.sequence)) fail(`${vf}.sequence`, `sequence ${v.sequence} is listed twice in ${pf}.versions.`);
+            seenSeq.add(v.sequence);
+          }
+          return { v, vf };
+        });
+
+        if (target) {
+          if (entry.name === undefined && entry.role === undefined && entry.line === undefined && entry.current === undefined && entry.versions === undefined) {
+            fail(pf, 'upsert_part on an existing scene needs at least one of name, role, line, current or versions.');
+          }
+          if (!target.isNew) touched.add(target.id);
+          if (target.hasChildren && hasCurrent) {
+            fail(`${pf}.scene`, `${target.id} has scenes inside it: unnest or change its child scenes instead.`, 409);
+          }
+          const rec = setFor(target);
+          if (entry.name !== undefined && entry.name !== null) {
+            const chosen = checkName(`${pf}.name`, entry.name, partCls, target.id);
+            target.name = chosen.name;
+            target.key = chosen.key;
+            target.cls = chosen.cls;
+            rec.name = chosen.name;
+            rec.class = chosen.cls;
+          }
+          if (roleVal !== undefined) {
+            if (owner) { rec.role = roleVal; rec.role_class = roleVal === null ? null : roleCls; }
+            else roles.push({ ...(target.isNew ? { newN: target.newN } : { scene: target.id }), text: roleVal, class: roleCls });
+          }
+          if (lineVal !== undefined) {
+            if (owner) { rec.line = lineVal; rec.line_class = lineVal === null ? null : lineCls; }
+            else lines.push({ ...(target.isNew ? { newN: target.newN } : { scene: target.id }), text: lineVal, class: lineCls });
+          }
+          const addedBySeq = new Map();
+          for (const { v, vf } of normVersions) {
+            const idx = addVersionBranch(target, v, vf);
+            if (v.sequence) addedBySeq.set(v.sequence, idx);
+          }
+          if (hasCurrent) {
+            if (entry.current === null) {
+              target.cut = null;
+              target.made = 'empty';
+              target.currentSeq = null;
+              rec.cut = null;
+              rec.made = 'empty';
+              currentOverrides.set(target.id, { branch: null, newBranchIdx: null });
+            } else {
+              const cut = { pieces: [{ kind: 'final-cut', sequence: entry.current, in: 'start', out: 'end' }] };
+              target.cut = cut;
+              target.made = 'final-cut';
+              target.currentSeq = entry.current;
+              rec.cut = cut;
+              rec.made = 'final-cut';
+              if (addedBySeq.has(entry.current)) {
+                currentOverrides.set(target.id, { branch: null, newBranchIdx: addedBySeq.get(entry.current) });
+              } else {
+                const match = [...(branchesByScene.get(target.id) ?? [])].reverse().find((b) => b.sequence === entry.current);
+                if (match && match.id) currentOverrides.set(target.id, { branch: match.id, newBranchIdx: null });
+                else if (match && match.newIdx !== null) currentOverrides.set(target.id, { branch: null, newBranchIdx: match.newIdx });
+                else {
+                  const idx = addVersionBranch(target, { sequence: entry.current }, `${pf}.current`);
+                  currentOverrides.set(target.id, { branch: null, newBranchIdx: idx });
+                }
+              }
+            }
+          }
+          summary.push({ op: 'upsert_part', scene: target.id, name: target.name, current: target.currentSeq });
+        } else {
+          const current = hasCurrent ? entry.current : null;
+          let chosen;
+          if (entry.name !== undefined && entry.name !== null) chosen = checkName(`${pf}.name`, entry.name, partCls);
+          else if (current === null) fail(`${pf}.name`, `add ${pf}.name: a part with current: null needs a name.`);
+          else {
+            const own = seesP ? known.get(current).name : null;
+            chosen = own ? autoName(`${pf}.name`, own, 'P', { plain: true }) : autoName(`${pf}.name`, 'Section', 'D', { plain: false, from: topOrder.length + 1 });
+          }
+          const newN = creates.length + 1;
+          const tempId = `new:${newN}`;
+          const cut = current !== null ? { pieces: [{ kind: 'final-cut', sequence: current, in: 'start', out: 'end' }] } : null;
+          const made = current !== null ? 'final-cut' : 'empty';
+          const createObj = {
+            n: newN, parent: FILM, position: topOrder.length, name: chosen.name, class: chosen.cls, cut, made, from: [],
+            ...(owner && roleVal ? { role: roleVal, role_class: roleCls } : {}),
+            ...(owner && lineVal ? { line: lineVal, line_class: lineCls } : {}),
+          };
+          creates.push(createObj);
+          const created = {
+            id: tempId, isNew: true, newN, parent: FILM,
+            name: chosen.name, key: chosen.key, cls: chosen.cls,
+            hasChildren: false, cut, made, currentSeq: current, hadPosition: true,
+          };
+          working.set(tempId, created);
+          topOrder.push(tempId);
+          branchesByScene.set(tempId, []);
+          if (!owner && roleVal) roles.push({ newN, text: roleVal, class: roleCls });
+          if (!owner && lineVal) lines.push({ newN, text: lineVal, class: lineCls });
+
+          const addedBySeq = new Map();
+          for (const { v, vf } of normVersions) {
+            const idx = addVersionBranch(created, v, vf);
+            if (v.sequence) addedBySeq.set(v.sequence, idx);
+          }
+          if (current !== null) {
+            const curIdx = addedBySeq.has(current) ? addedBySeq.get(current) : addVersionBranch(created, { sequence: current }, `${pf}.current`);
+            currentOverrides.set(tempId, { branch: null, newBranchIdx: curIdx });
+          }
+          summary.push({ op: 'upsert_part', scene: tempId, name: chosen.name, current });
+        }
+        break;
+      }
+      case 'add_version': {
+        const bad = unknownFields(entry, ['op', 'scene', 'current', ...VERSION_FIELDS], { prefix: pf, what: 'add_version' });
+        if (bad.length) throw new Refusal(bad);
+        const target = resolveScene(entry.scene, `${pf}.scene`);
+        if (!target.isNew) touched.add(target.id);
+        if (entry.current !== undefined && typeof entry.current !== 'boolean') fail(`${pf}.current`, `${pf}.current is true or false.`);
+        const hasSeq = entry.sequence !== undefined && entry.sequence !== null;
+        if (entry.current === true && !hasSeq) fail(`${pf}.current`, 'a not built version with no sequence cannot be set current.');
+        if (entry.current === true && target.hasChildren) fail(`${pf}.scene`, `${target.id} has scenes inside it: unnest or change its child scenes instead.`, 409);
+        const idx = addVersionBranch(target, entry, pf);
+        if (entry.current === true) {
+          const cut = { pieces: [{ kind: 'final-cut', sequence: entry.sequence, in: 'start', out: 'end' }] };
+          target.cut = cut;
+          target.made = 'final-cut';
+          target.currentSeq = entry.sequence;
+          const rec = setFor(target);
+          rec.cut = cut;
+          rec.made = 'final-cut';
+          currentOverrides.set(target.id, { branch: null, newBranchIdx: idx });
+        }
+        summary.push({ op: 'add_version', scene: target.id, sequence: hasSeq ? entry.sequence : null, current: entry.current === true });
+        break;
+      }
+      case 'set_current': {
+        const bad = unknownFields(entry, ['op', 'scene', 'branch', 'sequence'], { prefix: pf, what: 'set_current' });
+        if (bad.length) throw new Refusal(bad);
+        const target = resolveScene(entry.scene, `${pf}.scene`);
+        if (!target.isNew) touched.add(target.id);
+        if (target.hasChildren) fail(`${pf}.scene`, `${target.id} has scenes inside it: unnest or change its child scenes instead.`, 409);
+        const hasBranch = entry.branch !== undefined;
+        const hasSeq = entry.sequence !== undefined;
+        if (hasBranch && hasSeq) fail(pf, 'give branch or sequence, not both.');
+        if (!hasBranch && !hasSeq) fail(pf, 'give branch or sequence.');
+        const rec = setFor(target);
+        if (hasBranch) {
+          const b = isStr(entry.branch) && /^b\d+$/.test(entry.branch) ? branchesById.get(entry.branch) : null;
+          if (!b || (!owner && !seesP && b.class === 'P')) fail(`${pf}.branch`, `${JSON.stringify(entry.branch)} is not a branch of project ${project}.`, 404);
+          if (b.scene !== target.id) fail(`${pf}.branch`, `branch ${b.id} belongs to scene ${b.scene}, not ${target.id}.`, 409);
+          if (b.sequence) {
+            checkSeq(b.sequence, `${pf}.branch`);
+            const cut = { pieces: [{ kind: 'final-cut', sequence: b.sequence, in: 'start', out: 'end' }] };
+            target.cut = cut;
+            target.made = 'final-cut';
+            target.currentSeq = b.sequence;
+            rec.cut = cut;
+            rec.made = 'final-cut';
+          } else if (Array.isArray(b.ranges) && b.ranges.length) {
+            const cut = { pieces: [{ kind: 'ranges', ranges: b.ranges.map((x) => x.uri) }] };
+            target.cut = cut;
+            target.made = 'ranges';
+            target.currentSeq = null;
+            rec.cut = cut;
+            rec.made = 'ranges';
+          } else {
+            target.cut = null;
+            target.made = 'empty';
+            target.currentSeq = null;
+            rec.cut = null;
+            rec.made = 'empty';
+          }
+          currentOverrides.set(target.id, { branch: b.id, newBranchIdx: null });
+          summary.push({ op: 'set_current', scene: target.id, branch: b.id });
+        } else if (entry.sequence === null) {
+          target.cut = null;
+          target.made = 'empty';
+          target.currentSeq = null;
+          rec.cut = null;
+          rec.made = 'empty';
+          currentOverrides.set(target.id, { branch: null, newBranchIdx: null });
+          summary.push({ op: 'set_current', scene: target.id, sequence: null });
+        } else {
+          checkSeq(entry.sequence, `${pf}.sequence`);
+          const cut = { pieces: [{ kind: 'final-cut', sequence: entry.sequence, in: 'start', out: 'end' }] };
+          target.cut = cut;
+          target.made = 'final-cut';
+          target.currentSeq = entry.sequence;
+          rec.cut = cut;
+          rec.made = 'final-cut';
+          const match = [...(branchesByScene.get(target.id) ?? [])].reverse().find((b) => b.sequence === entry.sequence);
+          if (match && match.id) currentOverrides.set(target.id, { branch: match.id, newBranchIdx: null });
+          else if (match && match.newIdx !== null) currentOverrides.set(target.id, { branch: null, newBranchIdx: match.newIdx });
+          else {
+            const idx = addVersionBranch(target, { sequence: entry.sequence }, `${pf}.sequence`);
+            currentOverrides.set(target.id, { branch: null, newBranchIdx: idx });
+          }
+          summary.push({ op: 'set_current', scene: target.id, sequence: entry.sequence });
+        }
+        break;
+      }
+      case 'reorder_parts': {
+        const bad = unknownFields(entry, ['op', 'order'], { prefix: pf, what: 'reorder_parts' });
+        if (bad.length) throw new Refusal(bad);
+        if (!Array.isArray(entry.order) || !entry.order.length || entry.order.length > MAX_SCENES) {
+          fail(`${pf}.order`, `${pf}.order lists every top-level part, each once, in the new order.`);
+        }
+        const resolved = entry.order.map((x, j) => resolveScene(x, `${pf}.order[${j}]`));
+        const ids = resolved.map((w) => w.id);
+        if (new Set(ids).size !== ids.length) fail(`${pf}.order`, 'a part is listed twice.');
+        for (const w of resolved) {
+          if (w.parent !== FILM) fail(`${pf}.order`, `${w.id} is not a top-level part of the film.`);
+        }
+        if (ids.length !== topOrder.length || topOrder.some((id) => !ids.includes(id))) {
+          fail(`${pf}.order`, `order lists every top-level part of the film, each once: ${topOrder.join(', ')}.`);
+        }
+        topOrder.splice(0, topOrder.length, ...ids);
+        orderChanged = true;
+        for (const id of ids) if (!id.startsWith('new:')) touched.add(id);
+        summary.push({ op: 'reorder_parts', order: ids });
+        break;
+      }
+    }
+  });
+
+  if (!owner && ownerSceneLock(store.db, project, [...touched])) {
+    fail('project', 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.', 409);
+  }
+
+  // Ensure no two live parts share the same non-null current sequence.
+  const seenCurrent = new Set();
+  for (const w of working.values()) {
+    if (!w.currentSeq) continue;
+    if (seenCurrent.has(w.currentSeq)) fail('patch', `sequence ${w.currentSeq} is listed as current for two parts.`);
+    seenCurrent.add(w.currentSeq);
+  }
+
+  const patch = { create: creates, move: [], set: [], current: [] };
+  for (const c of creates) c.position = topOrder.indexOf(`new:${c.n}`);
+  const needsMove = orderChanged || (creates.length > 0 && topOrder.some((id) => !id.startsWith('new:') && !working.get(id).hadPosition));
+  if (needsMove) {
+    topOrder.forEach((id, position) => {
+      if (!id.startsWith('new:')) patch.move.push({ id, parent: FILM, position });
+    });
+  }
+  for (const s of sets.values()) {
+    if (Object.keys(s).length > 1) patch.set.push(s);
+  }
+  for (const [sid, ov] of currentOverrides) {
+    for (let idx = 0; idx < newBranches.length; idx++) {
+      const b = newBranches[idx];
+      const bSid = b.scene ?? `new:${b.newN}`;
+      if (bSid === sid) b.payload.current = ov.newBranchIdx === idx;
+    }
+    if (!sid.startsWith('new:')) {
+      patch.current.push({ scene: sid, branch: ov.newBranchIdx !== null ? null : ov.branch });
+    }
+  }
+  for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
+
+  return {
+    action: 'film',
+    patch_mode: true,
+    fields: { patch_ops: summary },
+    patch,
+    touched_scenes: [...touched],
+    class: privatePlan ? 'P' : 'D',
+    branches: newBranches,
+    roles,
+    lines,
+    prior_routes: [],
+  };
+}
+
 // An agent's change: worked out as the owner's would be, and kept with its reason as a proposal.
 export function proposeScene(store, env, project, item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) fail('scene', 'a scene change is an object: {"action", ..., "reason"}, as the owner op scene takes it.');
@@ -752,8 +1325,10 @@ export function createScenePlans({ store }) {
   }
   function filmDrafts(input, request) {
     const { project, ...rest } = input ?? {};
-    if (rest.parts === undefined) return sceneDraft({ ...input, action: 'film' }, request, ['film']);
-    const plan = () => planFilmParts(store, project, rest, { owner: true });
+    if (rest.parts === undefined && rest.patch === undefined) return sceneDraft({ ...input, action: 'film' }, request, ['film']);
+    const plan = () => (rest.patch !== undefined
+      ? planFilmPatch(store, project, rest, { owner: true })
+      : planFilmParts(store, project, rest, { owner: true }));
     const p = plan();
     const signed = JSON.stringify({ patch: p.patch, branches: p.branches, prior_routes: p.prior_routes });
     const reqMeta = requestMeta(request);
@@ -782,7 +1357,11 @@ export function createScenePlans({ store }) {
       },
       ...p.branches.map((b, idx) => ({
         kind: 'branch', project, ref: null, ref_prefix: 'b', about: b.about, class: b.class,
-        payload: { scene_ref: { back: idx + 1, n: b.partIndex + 1 }, ...b.payload, request: reqMeta },
+        payload: {
+          ...(b.scene ? { scene: b.scene } : { scene_ref: { back: idx + 1, n: b.newN ?? (b.partIndex + 1) } }),
+          ...b.payload,
+          request: reqMeta,
+        },
       })),
       ...p.prior_routes.map((rt, idx) => {
         const back = branchCount + idx + 1;

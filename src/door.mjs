@@ -35,7 +35,7 @@ import { createRulings, ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
 import { BOUND, boundGate } from './bound.mjs';
 import { FILM } from './scenes.mjs';
-import { planFilmParts } from './scene-plan.mjs';
+import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 
 export const SCOPES = ['read', 'propose', 'post', 'ingest', 'export', 'relay', 'tokens'];
 export const LANE_SCOPES = ['read', 'propose', 'post', 'export'];
@@ -1132,21 +1132,24 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     film_parts(ctx, a = {}) {
       need(ctx, 'propose');
       sameLane(ctx, a);
-      const bad = unknownFields(a, ['project', 'parts', 'replace', 'prior_routes', 'lane'], { what: 'film_parts' });
+      const bad = unknownFields(a, ['project', 'parts', 'patch', 'replace', 'prior_routes', 'lane'], { what: 'film_parts' });
       if (bad.length) throw new Refusal(bad);
       checkShape(a, 'film_parts');
       const project = a.project;
       checkProjectId(project, 'project');
       store.needProject(project);
-      const plan = planFilmParts(store, project, a, { owner: false });
+      const plan = a.patch !== undefined
+        ? planFilmPatch(store, project, a, { owner: false })
+        : planFilmParts(store, project, a, { owner: false });
       const res = store.addFilmParts(env(ctx), project, plan);
+      const verb = plan.patch_mode ? 'Patched' : 'Grouped';
       return {
         project,
         scenes: res.scenes,
         branches: res.branches,
         claims: res.claims,
         prior_routes: res.prior_routes,
-        line: `Grouped ${res.scenes.length} scene${res.scenes.length === 1 ? '' : 's'} and ${res.branches.length} version${res.branches.length === 1 ? '' : 's'} in ${project}.`,
+        line: `${verb} ${res.scenes.length} scene${res.scenes.length === 1 ? '' : 's'} and ${res.branches.length} version${res.branches.length === 1 ? '' : 's'} in ${project}.`,
       };
     },
   };

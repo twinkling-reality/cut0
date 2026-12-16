@@ -181,6 +181,18 @@ function applyChange(db, ev, p) {
     db.prepare("UPDATE scenes SET status = 'ended', ended = ? WHERE project = ? AND id = ?")
       .run(JSON.stringify({ action: p.action, event: ev.id, time: ev.time, into: (e.into ?? []).map(idOf) }), project, idOf(e.id));
   }
+  for (const cur of patch.current ?? []) {
+    const sid = idOf(cur.scene);
+    const rows = db.prepare('SELECT id, data FROM branches WHERE project = ? AND scene = ? ORDER BY event').all(project, sid);
+    for (const row of rows) {
+      const d = JSON.parse(row.data);
+      const match = cur.branch ? row.id === cur.branch : false;
+      if (d.current !== match && (d.current === true || match)) {
+        d.current = match;
+        db.prepare('UPDATE branches SET data = ? WHERE id = ?').run(JSON.stringify(d), row.id);
+      }
+    }
+  }
   db.prepare('INSERT INTO scene_changes (event, time, project, author, action, class, data) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(ev.id, ev.time, project, ev.actor, p.action, ev.class, JSON.stringify(p));
 }
@@ -434,11 +446,29 @@ export function sceneStore({ db, tx, append }) {
     // the scenes, each version as a branch, and each part's role as a scene.role claim in one tx.
     addFilmParts(env, project, plan) {
       return tx(() => {
-        const ev = append({ ...env, project, ref: null, class: plan.class }, 'film_parts', { action: 'film', ...plan.fields, patch: plan.patch });
-        const scenes = (plan.patch.create ?? []).map((c) => ({ id: newSceneId(ev.id, c.n), name: c.name, current: c.cut?.pieces?.[0]?.sequence ?? null }));
+        const payload = {
+          action: 'film', ...plan.fields, patch: plan.patch,
+          ...(plan.touched_scenes?.length ? { touched_scenes: plan.touched_scenes } : {}),
+        };
+        const ev = append({ ...env, project, ref: null, class: plan.class }, 'film_parts', payload);
+        const sceneOf = (item) => item.scene ?? newSceneId(ev.id, item.newN ?? (item.partIndex + 1));
+        const created = (plan.patch.create ?? []).map((c) => ({ id: newSceneId(ev.id, c.n), name: c.name, current: c.cut?.pieces?.[0]?.sequence ?? null }));
+        const scenes = [...created];
+        if (plan.patch_mode && plan.touched_scenes?.length) {
+          const seen = new Set(scenes.map((s) => s.id));
+          for (const sid of plan.touched_scenes) {
+            if (seen.has(sid)) continue;
+            const row = get('SELECT id, name, class, cut FROM scenes WHERE project = ? AND id = ?', project, sid);
+            if (!row) continue;
+            seen.add(sid);
+            const cut = json(row.cut);
+            const seesP = self.seesPrivateNames(project);
+            scenes.push({ id: row.id, name: row.class === 'P' && !seesP ? null : row.name, current: cut?.pieces?.[0]?.sequence ?? null });
+          }
+        }
         const branches = [];
         for (const b of plan.branches ?? []) {
-          const scene = newSceneId(ev.id, b.partIndex + 1);
+          const scene = sceneOf(b);
           const ref = append(
             { ...env, project, ref: (id) => `b${id}`, class: b.class, about: b.about ?? undefined },
             'branch',
@@ -448,7 +478,7 @@ export function sceneStore({ db, tx, append }) {
         }
         const claims = [];
         for (const r of plan.roles ?? []) {
-          const scene = newSceneId(ev.id, r.partIndex + 1);
+          const scene = sceneOf(r);
           const ref = append(
             { ...env, project, ref: (id) => `c${id}`, class: r.class },
             'claim',
@@ -457,7 +487,7 @@ export function sceneStore({ db, tx, append }) {
           claims.push({ id: ref, scene, role: r.text });
         }
         for (const l of plan.lines ?? []) {
-          const scene = newSceneId(ev.id, l.partIndex + 1);
+          const scene = sceneOf(l);
           const ref = append(
             { ...env, project, ref: (id) => `c${id}`, class: l.class },
             'claim',

@@ -92,9 +92,15 @@ export function relayGuard(store) {
     if (kind === 'placement' && by('SELECT author FROM placements WHERE project = ?', p.project)) return `the placement of work ${p.project}`;
     if (kind === 'film_parts') {
       const proj = p.project ?? env?.project;
-      const endIds = Array.isArray(p.patch?.end) ? p.patch.end.map((e) => e?.id).filter(Boolean) : [];
+      const touched = [
+        ...(Array.isArray(p.patch?.end) ? p.patch.end.map((e) => e?.id) : []),
+        ...(Array.isArray(p.patch?.set) ? p.patch.set.map((s) => s?.id) : []),
+        ...(Array.isArray(p.patch?.move) ? p.patch.move.map((m) => m?.id) : []),
+        ...(Array.isArray(p.patch?.current) ? p.patch.current.map((c) => c?.scene) : []),
+        ...(Array.isArray(p.touched_scenes) ? p.touched_scenes : []),
+      ].filter((x) => typeof x === 'string' && x && !x.startsWith('new:'));
       if (typeof proj === 'string') {
-        const locked = ownerSceneLock(db, proj, endIds);
+        const locked = ownerSceneLock(db, proj, touched);
         if (locked) return locked;
       }
     }
@@ -127,7 +133,7 @@ export function relayGuard(store) {
       const w = RELAY_WRITES[kind];
       if (!w) throw new Refusal({ field: kind, fix: `${kind} is not a record cut0 lets a lane or a relay write.` }, 403);
       const mine = owned(kind, p ?? {}, env);
-      if (mine) throw new Refusal({ field: kind, fix: `${mine} was set by the owner, and a relay never replaces what the owner set: ${STRICTER}` });
+      if (mine) throw new Refusal({ field: kind, fix: `${mine} was set by the owner, and a relay never replaces what the owner set: ${STRICTER}` }, kind === 'film_parts' ? 409 : 422);
       if (!w.reach) return null;
       const works = [...new Set(w.works(env, p ?? {}, db))];
       return works.length ? { kind, works, was: works.map(snapshot) } : null;

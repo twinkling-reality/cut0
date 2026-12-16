@@ -376,12 +376,13 @@ export const TOOLS = [
   {
     name: 'film_parts', title: 'Group Final Cut projects into parts and versions',
     description: 'Group Final Cut projects from the newest library read into ordered scenes (parts), setting each scene\'s current project and recording all versions as branches with optional labels, one-line direction (1 to 8 words), why, and scene role (1 to 3 words). '
-      + 'Refused once the owner has chosen or arranged scenes on the project. Pass replace: true to regroup parts that only agents have grouped.',
+      + 'Either pass parts (full grouping, with optional replace: true and prior_routes) or patch (incremental operations without wiping untouched parts: upsert_part, add_version, set_current, reorder_parts; mutually exclusive with parts and replace). '
+      + 'Refused (409) once the owner has chosen, arranged or ruled on scenes on the project.',
     inputSchema: {
       type: 'object',
       properties: {
         project: { type: 'string' },
-        replace: { type: 'boolean', description: 'true to replace an earlier agent-only grouping (never replaces owner-arranged scenes)' },
+        replace: { type: 'boolean', description: 'true to replace an earlier agent-only grouping (never replaces owner-arranged scenes; not valid with patch)' },
         parts: {
           type: 'array', minItems: 1, maxItems: 50,
           items: {
@@ -423,13 +424,103 @@ export const TOOLS = [
             additionalProperties: false,
           },
         },
+        patch: {
+          type: 'array', minItems: 1, maxItems: 50,
+          description: 'incremental patch operations (mutually exclusive with parts, replace and prior_routes)',
+          items: {
+            anyOf: [
+              {
+                type: 'object',
+                properties: {
+                  op: { const: 'upsert_part' },
+                  scene: { type: 'string', maxLength: 200 },
+                  name: { type: 'string', maxLength: 200 },
+                  role: { type: 'string', maxLength: 60 },
+                  line: { type: 'string', maxLength: 300 },
+                  current: { type: ['string', 'null'] },
+                  class: { type: 'string', enum: ['D', 'P'] },
+                  versions: {
+                    type: 'array', maxItems: 50,
+                    items: {
+                      anyOf: [
+                        { type: 'string', description: 'sequence asset id' },
+                        {
+                          type: 'object',
+                          properties: {
+                            sequence: { type: ['string', 'null'] },
+                            label: { type: 'string', maxLength: 300 },
+                            direction: { type: 'string', maxLength: 120 },
+                            why: { type: 'string', maxLength: 8000 },
+                            rationale: { type: 'string', maxLength: 8000 },
+                            state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
+                            built_s: { type: 'number', minimum: 0 },
+                            row: { type: ['string', 'integer'] },
+                            held: { type: ['string', 'null'], maxLength: 500 },
+                            duration_s: { type: 'number', minimum: 0 },
+                            planned_s: { type: 'number', minimum: 0 },
+                            class: { type: 'string', enum: ['D', 'P'] },
+                          },
+                          additionalProperties: false,
+                        },
+                      ],
+                    },
+                  },
+                },
+                required: ['op'],
+                additionalProperties: false,
+              },
+              {
+                type: 'object',
+                properties: {
+                  op: { const: 'add_version' },
+                  scene: { type: 'string', maxLength: 200 },
+                  sequence: { type: ['string', 'null'] },
+                  label: { type: 'string', maxLength: 300 },
+                  direction: { type: 'string', maxLength: 120 },
+                  why: { type: 'string', maxLength: 8000 },
+                  rationale: { type: 'string', maxLength: 8000 },
+                  state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
+                  built_s: { type: 'number', minimum: 0 },
+                  row: { type: ['string', 'integer'] },
+                  held: { type: ['string', 'null'], maxLength: 500 },
+                  duration_s: { type: 'number', minimum: 0 },
+                  planned_s: { type: 'number', minimum: 0 },
+                  current: { type: 'boolean' },
+                  class: { type: 'string', enum: ['D', 'P'] },
+                },
+                required: ['op', 'scene'],
+                additionalProperties: false,
+              },
+              {
+                type: 'object',
+                properties: {
+                  op: { const: 'set_current' },
+                  scene: { type: 'string', maxLength: 200 },
+                  branch: { type: 'string' },
+                  sequence: { type: ['string', 'null'] },
+                },
+                required: ['op', 'scene'],
+                additionalProperties: false,
+              },
+              {
+                type: 'object',
+                properties: {
+                  op: { const: 'reorder_parts' },
+                  order: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'string', maxLength: 200 } },
+                },
+                required: ['op', 'order'],
+                additionalProperties: false,
+              },
+            ],
+          },
+        },
         prior_routes: {
           type: 'array', minItems: 1, maxItems: 20,
           description: 'optional earlier whole-film routes dropped before these parts, with pieces tied to replacement scenes (by new part name or existing scene id/key)',
           items: priorRouteSchema,
         },
       },
-      required: ['project', 'parts'],
+      required: ['project'],
       additionalProperties: false,
     },
   },
