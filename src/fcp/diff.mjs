@@ -24,6 +24,7 @@ import { readFcpxml } from '../fcpxml.mjs';
 import { ratSeconds } from '../time.mjs';
 
 export const CUT0 = 'cut0';
+export const MAX_DIFF_ITEMS = 50000;
 const n = (x) => `${CUT0}.${x}`;
 
 const VIDEO_COLOR = /color|colour|balance|curves|hue|wheels|board|lut/i;
@@ -76,11 +77,12 @@ export function walkItems(timeline, visit) {
   walk(timeline ?? [], null, 'contained');
 }
 
-function flatten(project) {
+function flatten(project, maxItems = MAX_DIFF_ITEMS) {
   const nodes = new Map();
   const seqs = new Map(); // storyline id -> ordered ids of its contained items
   walkItems(project.timeline, (it, { parent, rel }) => {
     if (!it.id) return false;
+    if (nodes.size >= maxItems) throw new Error(`project timeline holds more than ${maxItems} items; split the timeline before comparing`);
     const pid = parent ? parent.id : 'spine';
     nodes.set(it.id, { it, parent: pid, rel });
     if (rel === 'contained') { if (!seqs.has(pid)) seqs.set(pid, []); seqs.get(pid).push(it.id); }
@@ -269,7 +271,8 @@ function addedStep(it, parent) {
 }
 
 export function diffProjects(pa, pb, opts = {}) {
-  const A = flatten(pa); const B = flatten(pb);
+  const maxItems = opts.maxItems ?? MAX_DIFF_ITEMS;
+  const A = flatten(pa, maxItems); const B = flatten(pb, maxItems);
   const frameHeight = frameHeightOf(pb);
   const steps = [];
   const added = [...B.nodes.keys()].filter((id) => !A.nodes.has(id));
@@ -285,13 +288,25 @@ export function diffProjects(pa, pb, opts = {}) {
   // Replace with Gap attaches a clip's connected items to the gap it leaves (remove-clips-from-
   // projects-verc5d34129): a new gap of the primary storyline on a removed item's start, of its length
   const heir = new Map();
-  const gaps = added.filter((a) => B.nodes.get(a).parent === 'spine' && B.nodes.get(a).it.kind === 'gap');
+  const gapKey = (it) => {
+    const s = exact(it.startR); const d = exact(it.durationR);
+    return s && d ? `${s}|${d}` : null;
+  };
+  const gapsByPlace = new Map();
+  for (const a of added) {
+    const nb = B.nodes.get(a);
+    if (nb.parent !== 'spine' || nb.it.kind !== 'gap') continue;
+    const k = gapKey(nb.it);
+    if (!k) continue;
+    if (!gapsByPlace.has(k)) gapsByPlace.set(k, []);
+    gapsByPlace.get(k).push(a);
+  }
   for (const r of removed) {
-    const x = A.nodes.get(r).it;
-    if (A.nodes.get(r).parent !== 'spine' || x.kind === 'gap') continue;
-    const same = (p, q) => (exact(p) && exact(q) ? exact(p).eq(exact(q)) : false);
-    const g = gaps.find((a) => !heir.has(a) && same(B.nodes.get(a).it.startR, x.startR) && same(B.nodes.get(a).it.durationR, x.durationR));
-    if (g) heir.set(g, r);
+    const na = A.nodes.get(r);
+    if (na.parent !== 'spine' || na.it.kind === 'gap') continue;
+    const k = gapKey(na.it);
+    const bucket = k ? gapsByPlace.get(k) : null;
+    if (bucket && bucket.length) heir.set(bucket.shift(), r);
   }
   const place = (x, nodes, own) => {
     const p = nodes.get(x.parent)?.it;
