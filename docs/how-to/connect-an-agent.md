@@ -3,6 +3,44 @@
 Every agent works as a lane, and the lane comes from its token. The lead's token, minted at first
 start into the data folder's `lead.token`, mints and revokes lane tokens.
 
+## Connect a Claude Code chat in one step
+
+```sh
+node bin/cut0.mjs connect --lane editor --title "The film" --project film --data ../cut0-data
+```
+
+`connect` mints the lane's token and prints one line, with the token in place of `<token>`:
+
+```sh
+claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --header "Authorization: Bearer <token>"
+```
+
+Paste it into a terminal in the chat's folder. It adds cut0 to Claude Code's own settings for that
+folder (the local scope, kept in Claude Code's per-user config), so nothing is written into the
+folder. Restart the chat, or open `/mcp` in it, to see cut0. `claude mcp list`, run in the same
+folder, checks that it connects.
+
+The token is printed once, on your terminal. cut0 keeps only its hash, and its logs blank it.
+The pasted line stays in the terminal's history; `cut0 disconnect` (below) makes the token worthless.
+
+The chat needs no telling what to do. cut0's answer to `initialize` tells it to call `lane_resume`
+first, then `brief` for its project; that it proposes and the owner decides, and never edits the
+owner's files; and what a refusal means. `lane_resume` names the lane's work and the project it is
+on (`--title` and `--project` at the mint), and the scene or thread it writes on when it was given
+one, or, with no project, where to find the project ids.
+
+`connect` takes every option of `token mint` (below). For another MCP client, `--json` prints the
+`.mcp.json` entry instead of the line.
+
+To disconnect a chat:
+
+```sh
+node bin/cut0.mjs disconnect --lane editor --data ../cut0-data
+```
+
+It revokes the lane's token and prints `claude mcp remove --scope local cut0`, to paste in the
+same folder.
+
 ## Mint a lane token
 
 ```sh
@@ -24,6 +62,9 @@ Options:
   `owner` and `lead` are no agent's role.
 - `--title <work>` is the title of the lane's work. The lane joins the team of the lane that
   minted it, and `--goal <team goal>` gives that team's goal.
+- `--project <id>` is the project the lane's work is on. It must exist. `lane_resume` tells the
+  lane, so it never has to ask for the id. With it, `--scene <scene>` or `--thread <thread>`
+  gives the lane a scene or a thread (below).
 
 Lanes named `run-...` are cut0's own Ask and Agent runs, and `lead` is the lead's: a token for
 one is never minted by hand, and only the lead revokes the lead's. A lane belongs to the lane that
@@ -69,9 +110,10 @@ node bin/cut0.mjs token revoke --lane editor --data ../cut0-data
 Revoking a lane, or its last live token, also revokes every live lane minted under it, and under
 those in turn. The reply says how many lanes it ended (`ended`), the lane itself counted.
 
-## Connect Claude Code
+## Connect Claude Code by hand
 
-Put the token in `CUT0_LANE_TOKEN` and add the server to `.mcp.json`:
+The line `connect` prints is the whole setup. To write the server into a folder's `.mcp.json`
+instead, keep the token in `CUT0_LANE_TOKEN`:
 
 ```json
 {
@@ -85,9 +127,8 @@ Put the token in `CUT0_LANE_TOKEN` and add the server to `.mcp.json`:
 }
 ```
 
-Point the agent at `cut0://skill` (the same text as
-[skills/cut0/SKILL.md](../../skills/cut0/SKILL.md)). It says how to start a session, follow the
-owner's precedents, search, propose and ask the owner.
+`cut0://skill` (the same text as [skills/cut0/SKILL.md](../../skills/cut0/SKILL.md)) says more on
+how to start a session, follow the owner's precedents, search, propose and ask the owner.
 
 ## Connect any other MCP client
 

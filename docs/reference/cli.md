@@ -8,7 +8,7 @@ node bin/cut0.mjs <command> [options]
 
 Every command but `serve`, `board-link` and `passkeys` talks to the daemon at `--api` (by default
 `http://127.0.0.1:4756`, or `CUT0_API`) with the token in `CUT0_LANE_TOKEN` or `--token`.
-`token`, `backup`, `import-board` and `import-fcp` use the lead's token from
+`token`, `connect`, `disconnect`, `backup`, `import-board` and `import-fcp` use the lead's token from
 `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data` next to the
 repository. `--json` prints the daemon's reply as JSON.
 
@@ -72,11 +72,32 @@ fingerprint kept at enrolment. Reads the database only. See
 ## token
 
 ```sh
-cut0 token mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
+cut0 token mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>] [--project <id> [--scene <scene> | --thread <thread>]]
 cut0 token revoke --lane <name>
 ```
 
 See [Connect an agent](../how-to/connect-an-agent.md).
+
+## connect
+
+```sh
+cut0 connect --lane <name> [--scopes ...] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>] [--project <id> [--scene <scene> | --thread <thread>]] [--json]
+```
+
+Mints the lane's token as `token mint` does, then prints one `claude mcp add` line to paste into a
+terminal in the agent chat's folder. The line adds cut0's MCP server to Claude Code's own settings
+for that folder (local scope), with the token as its bearer header; nothing is written into the
+folder. `--json` prints the `.mcp.json` entry instead, for other MCP clients. The token is printed
+once and kept nowhere. Lead only.
+
+## disconnect
+
+```sh
+cut0 disconnect --lane <name>
+```
+
+Revokes the lane's token, and the lanes minted under it, as `token revoke` does, then prints the
+`claude mcp remove` line to paste in the same folder. Lead only.
 
 ## backup
 
