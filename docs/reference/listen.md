@@ -55,7 +55,10 @@ When the listen starts, the rule is: nothing a page does makes either engine sen
 or UDP, to anything but cut0's proxy. The proxy listens on 127.0.0.1 only, on a port of its own,
 for one listen and only while it runs, and serves only requests that carry that listen's own
 secret as proxy credentials, which only the two engines hold (on the player's standard input and
-over Chrome's DevTools pipe, never in an argument). It checks every field before use and answers
+over Chrome's DevTools pipe, never in an argument). Unauthenticated sockets are capped separately
+(32 of the 256 connection slots, evicting the oldest idle unauthenticated socket) with a 2 s
+handshake timeout and close immediately on auth failure, so an unauthenticated local process cannot
+stall an authenticated listen. It checks every field before use and answers
 anything malformed with an error, so no request can end the daemon. It resolves each name itself
 and connects to the address it checked, so a name that answers with a local address, at once or
 a moment later (DNS rebinding), reaches nothing. In each engine:
@@ -160,7 +163,9 @@ Loudness follows ITU-R BS.1770: K-weighting, 100 ms blocks, momentary loudness o
   one shows, and seeks to `start_s`.
 - **Nothing heard aloud**: the player or Chrome first opens a silent page of cut0's own, so its
   sound process is known to Core Audio; cut0 taps it by process id, and only once the tap is up
-  does the page load. Samples count from when the video plays. If the daemon ends or crashes, or
+  does the page load. Samples count from when the video plays. The capture process leads a detached
+  process group of its own, so even a SIGKILL to the daemon's group leaves it alive to read stdout
+  EOF and keep the tap on until every tapped process is gone, up to 2 s. If the daemon ends or crashes, or
   the terminal closes or Ctrl-C reaches the daemon's group (SIGHUP, SIGINT), the capture keeps the
   tap on until every tapped process is gone, up to 2 s, so it never lets go before the player or
   Chrome has stopped. On Ctrl-C, a stop or the terminal closing, the daemon ends a listen first,

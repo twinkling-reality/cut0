@@ -9,8 +9,8 @@ the ideas behind it.
 | The owner's board | `GET /api/board/story?project=<id>[&scene=<id or key>]` |
 | An agent | `read` of `cut0://story/<project>` or `cut0://story/<project>/<scene>` |
 
-With a scene, the tree starts at that scene; `threads`, `proposals` and `working` keep the ones
-that touch a scene in it, and `earlier` and `unplaced` are empty. Both callers get the same shape.
+With a scene, the tree starts at that scene; `threads`, `proposals`, `earlier`, `prior_routes` and
+`working` keep the ones that touch or led into a scene in it, and `unplaced` is empty. Both callers get the same shape.
 An agent's read follows the door's rules: a class P record it may not see reads as
 `{"withheld": "class P: ..."}`, held media as `{"withheld": "about media the owner holds"}`, and
 reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the owner's only.

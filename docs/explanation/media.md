@@ -107,12 +107,13 @@ quarter of them, is not analysed as a song, and nor is a file over 30 minutes or
 a sound file, a run with no beats says why. A held file is not analysed. A held range is silent in
 what the analysis hears, with the sound a decode can carry out of it: 10 ms more on each side (20
 samples of the file, if that is longer, for a file under 2 kHz), and for a lossy file at least a
-quarter second, as the copy cut0 serves pads it. A file whose rate cannot be read is padded as if
-it were 1 kHz. Outside that the decode is the one an unheld song gets, sample for sample. A run records what was silent, and nothing told from a silent second is
-kept, its ends included.
+quarter second, as the copy cut0 serves pads it. A file whose sample rate cannot be read is padded
+for 100 Hz (200 ms), and music analysis skips a partially held file whose rate cannot be read.
+Outside that the decode is the one an unheld song gets, sample for sample. A run records what was
+silent, and nothing told from a silent second is kept, its ends included.
 
 What a run reports never depends on what is inside a held range for a lossless file (PCM, FLAC,
-ALAC), and the same holds for a lossy one whose encoder coded each frame on its own. A lossy file
+ALAC, WavPack, TTA), and the same holds for a lossy one whose encoder coded each frame on its own. A lossy file
 was encoded with what is held in it, though, and an encoder with a bit reservoir or rate control
 across the file (AAC, Opus, MP3 with its reservoir) can let it shape the rest: in tests, traces 10
 to 63 dB under the sound around them (36 to 63 dB on a song), up to the whole file away. That is in the file before cut0 reads
@@ -128,9 +129,10 @@ silence. In tests a 50 ms hold moved a section boundary 20 s away by half a seco
 and one beat by 621 ms; and a held verse turned the drop after it into a lift.
 
 A hold added, changed or
-released after a song was measured, by the owner or by an agent's post, has it measured again with
-what is held then silent, and nothing of the earlier measurement is given out under a hold it did
-not have silent. A post whose hold the song already has, or a post that is refused, changes no hold
+released after a song was measured or speech was transcribed, by the owner or by an agent's post,
+has it measured again with what is held silent (and cut out before transcription), and nothing of
+an earlier run is given out under a hold it did not have silent. Stale runs are checked again at
+daemon start. A post whose hold the file already has, or a post that is refused, changes no hold
 and has nothing measured again. Nothing
 inside a held range is kept, nor a mark whose 4.5 s
 on either side touch one, nor a section whose bounds' 6 s do. A

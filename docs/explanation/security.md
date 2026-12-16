@@ -86,15 +86,19 @@ only the owner's own views show it.
 ## Holds
 
 A hold covers the file and everything made from it. A held file, or a held range, is not analysed,
-and no observation, moment, transcript line or claim about it reaches an agent, including
-transcript lines made before the hold, nor goes into an export by its id. A series over the whole
+and no observation, placement, moment, transcript line or claim about it reaches an agent,
+including transcript lines made before the hold, nor goes into an export by its id. A transcription
+run records the padded ranges it had silent (`muted`) and gives out lines only while every active
+hold sits inside them; a hold change or release remakes transcription with padded held ranges
+silenced and cut out. A series over the whole
 file loses its samples inside a held range and any sample measured from one, such as the motion of
 the first frame after it. The copy cut0 serves of a file with held ranges is black over them, and
-silent sample by sample; sound from a lossy codec, which can come late by its encoder's priming and
+silences every short decoded frame touching a padded held range; sound from a lossy codec, which can come late by its encoder's priming and
 spreads over a decoded frame, is silent from 12,000 samples at its rate before each range to as many
 after it, and never less than a quarter second. A preview or an export of a range shows what is
 held of it as black and silent: an export lays it as a gap, widened to whole frames so no held frame
-is in the file, and does not name a file held whole. A file holds at most 64 ranges: an agent's hold
+is in the file, and does not name a file held whole. A file holds at most 64 ranges across its
+merged asset and path holds: an agent's hold
 that would give it more is refused, and the owner's holds the whole file. An agent's post and its
 holds are written together or not at all. A hold follows the content id, so the same bytes under
 another name or in another folder stay held, and a hold on a path holds, by its content id, the file
