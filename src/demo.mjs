@@ -81,6 +81,9 @@ function buildLibraryDoc() {
       proj('P-TURN-V1', 'Turn v1', '03 Turn', 75, '2026-06-03T10:00:00Z', [clip('t1a', 0, 75, 0, 'U-TURN')]),
       proj('P-TURN-V2', 'Turn v2', '03 Turn', 90, '2026-06-03T11:00:00Z', [clip('t2a', 0, 45, 15, 'U-TURN'), clip('t2b', 45, 45, 0, 'U-DUSK')]),
       proj('P-END-V1', 'Ending v1', '04 Ending', 90, '2026-06-04T10:00:00Z', [clip('e1a', 0, 90, 0, 'U-DUSK')]),
+      proj('P-ROUGH-V1', 'Harbor Rough Cut v1', '00 Archive', 240, '2026-05-28T10:00:00Z', [
+        clip('r1a', 0, 60, 0, 'U-DAWN'), clip('r1b', 60, 60, 0, 'U-HARBOR'), clip('r1c', 120, 60, 0, 'U-TURN'), clip('r1d', 180, 60, 0, 'U-DUSK'),
+      ]),
     ],
   };
 }
@@ -160,36 +163,54 @@ export async function createDemo(opts = {}) {
     const TURN_V1 = seq('P-TURN-V1');
     const TURN_V2 = seq('P-TURN-V2');
     const END_V1 = seq('P-END-V1');
+    const ROUGH_V1 = seq('P-ROUGH-V1');
 
+    // 3. Group the film into 4 ordered scenes with roles, lines, version states, and a prior route.
     ownerCommit(store, [{
       op: 'film',
       project,
       parts: [
         {
-          name: 'Opening', role: 'hook', current: OPEN_V2,
+          name: 'Opening', role: 'hook', line: 'Establish morning motion before the first spoken line.', current: OPEN_V2,
           versions: [
-            { sequence: OPEN_V1, label: 'Opening v1', direction: 'Hold wide shot before voice enters', why: 'Builds calm before the first cut.' },
-            { sequence: OPEN_V2, label: 'Opening v2', direction: 'Drop straight into morning motion', why: 'Tighter hook keeps momentum from frame one.' },
+            { sequence: OPEN_V1, label: 'Opening v1', state: 'superseded', direction: 'Hold wide shot before voice enters', why: 'Builds calm before the first cut.' },
+            { sequence: OPEN_V2, label: 'Opening v2', state: 'done', built_s: 3, direction: 'Drop straight into morning motion', why: 'Tighter hook keeps momentum from frame one.' },
           ],
         },
         {
-          name: 'Middle', role: 'build', current: MID_V2,
+          name: 'Middle', role: 'build', line: 'Let harbor rhythm tighten across the middle cuts.', current: MID_V2,
           versions: [
-            { sequence: MID_V1, label: 'Middle v1', direction: 'Steady harbor rhythm across frames', why: 'Even pacing gives the middle breathing room.' },
-            { sequence: MID_V2, label: 'Middle v2', direction: 'Accelerate cuts toward the turn', why: 'Builds pace leading into the turn.' },
+            { sequence: MID_V1, label: 'Middle v1', state: 'superseded', direction: 'Steady harbor rhythm across frames', why: 'Even pacing gives the middle breathing room.' },
+            { sequence: MID_V2, label: 'Middle v2', state: 'building', built_s: 2, planned_s: 3.5, row: 'Row 6', held: 'owner go', direction: 'Accelerate cuts toward the turn', why: 'Builds pace leading into the turn.' },
           ],
         },
         {
-          name: 'Turn', role: 'turn', current: TURN_V2,
+          name: 'Turn', role: 'turn', line: 'Shift perspective early with an audio lead.', current: TURN_V2,
           versions: [
-            { sequence: TURN_V1, label: 'Turn v1', direction: 'Hard cut straight on the turn', why: 'Crisp visual snap marks the shift.' },
-            { sequence: TURN_V2, label: 'Turn v2', direction: 'Lead sound ahead of visual turn', why: 'Audio lead preps the shift half a second early.' },
+            { sequence: TURN_V1, label: 'Turn v1', state: 'superseded', direction: 'Hard cut straight on the turn', why: 'Crisp visual snap marks the shift.' },
+            { sequence: TURN_V2, label: 'Turn v2', state: 'done', built_s: 3, direction: 'Lead sound ahead of visual turn', why: 'Audio lead preps the shift half a second early.' },
           ],
         },
         {
-          name: 'Ending', role: 'payoff', current: END_V1,
+          name: 'Ending', role: 'payoff', line: 'Give the closing dusk frame room to settle.', current: END_V1,
           versions: [
-            { sequence: END_V1, label: 'Ending v1', direction: 'Linger on dusk tone to close', why: 'Gives the final frame time to settle.' },
+            { sequence: END_V1, label: 'Ending v1', state: 'superseded', direction: 'Linger on dusk tone to close', why: 'Gives the final frame time to settle.' },
+            { label: 'Ending v2', state: 'not built', planned_s: 3.5, held: 'closing title card', direction: 'Hold dusk frame for closing titles', why: 'Planned v2 closing awaits the title card.' },
+          ],
+        },
+      ],
+      prior_routes: [
+        {
+          name: 'Harbor Rough Cut v1',
+          sequence: ROUGH_V1,
+          dropped_at: '2026-06-01',
+          why: 'Replaced the slow chronological rough cut with four focused arc parts.',
+          pieces: [
+            { name: 'Dawn arrival', sequence: OPEN_V1, replaced_by: 'Opening', why: 'Tightened into immediate motion.' },
+            { name: 'Harbor walk', sequence: MID_V1, replaced_by: 'Middle' },
+            { name: 'Midday shift', sequence: TURN_V1, replaced_by: 'Turn' },
+            { name: 'Closing dock', sequence: END_V1, replaced_by: 'Ending' },
+            { name: 'Post-credit tag', duration_s: 1.5, replaced_by: null, why: 'Dropped tag in v2.' },
           ],
         },
       ],
@@ -201,13 +222,22 @@ export async function createDemo(opts = {}) {
     const scTurn = sceneByName('Turn');
     const scEnd = sceneByName('Ending');
 
+    // 4. Add threads spanning scenes (covering all four kinds) and a standing owner note.
     const thLight = ownerCommit(store, [{
-      op: 'thread', project, action: 'add', name: 'Morning light', purpose: 'Track color shift from dawn through dusk',
+      op: 'thread', project, action: 'add', name: 'Morning light', kind: 'look', purpose: 'Track color shift from dawn through dusk',
       spans: [{ scene: scOpen, line: 'cool dawn bars' }, { scene: scMid, line: 'bright harbor contrast' }, { scene: scEnd, line: 'warm closing frame' }],
     }])[0].ref;
     const thSound = ownerCommit(store, [{
-      op: 'thread', project, action: 'add', name: 'Harbor soundscape', purpose: 'Carry continuous tone across cuts',
+      op: 'thread', project, action: 'add', name: 'Harbor soundscape', kind: 'clip sound', purpose: 'Carry continuous tone across cuts',
       spans: [{ scene: scOpen, line: 'low opening tone' }, { scene: scTurn, line: 'rising pitch shift' }, { scene: scEnd, line: 'settling tail' }],
+    }])[0].ref;
+    const thSong = ownerCommit(store, [{
+      op: 'thread', project, action: 'add', name: 'Harbor theme', kind: 'song', purpose: 'Drive momentum from opening through the turn',
+      spans: [{ scene: scOpen, line: 'soft entrance' }, { scene: scMid, line: 'full pulse' }, { scene: scTurn, line: 'fade under turn' }],
+    }])[0].ref;
+    const thVoice = ownerCommit(store, [{
+      op: 'thread', project, action: 'add', name: 'Opening voice', kind: 'voice', purpose: 'Frame the journey with two short spoken lines',
+      spans: [{ scene: scOpen, line: 'first line over dawn' }, { scene: scEnd, line: 'closing line over dusk' }],
     }])[0].ref;
     ownerCommit(store, [{ op: 'precedent', project, kind: 'note', scene: scOpen, text: 'Keep the opening crisp and let sound carry across the first join.' }]);
 
@@ -227,7 +257,7 @@ export async function createDemo(opts = {}) {
     const openBranch = (await daemon.door.call('propose', paceCtx, {
       project,
       branches: [{
-        scene: scOpen, label: 'Snappy opener', direction: 'Cut on first motion peak', why: 'Shaves half a second of stillness off the head.',
+        scene: scOpen, label: 'Snappy opener', state: 'done', built_s: 3, direction: 'Cut on first motion peak', why: 'Shaves half a second of stillness off the head.',
         ranges: [{ asset: dawn, in: '1/2', out: '2' }, { asset: harbor, in: 0, out: '3/2' }],
       }],
     })).records.branches[0];
@@ -239,7 +269,7 @@ export async function createDemo(opts = {}) {
     const midBranch = (await daemon.door.call('propose', soundCtx, {
       project,
       branches: [{
-        scene: scMid, label: 'Audio bridge middle', direction: 'Lead harbor tone before cut', why: 'Ear anticipates the harbor shot before picture changes.',
+        scene: scMid, label: 'Audio bridge middle', state: 'done', built_s: 3, direction: 'Lead harbor tone before cut', why: 'Ear anticipates the harbor shot before picture changes.',
         ranges: [{ asset: harbor, in: '1/2', out: '5/2' }, { asset: turn, in: 0, out: 1 }],
       }],
     })).records.branches[0];
@@ -251,7 +281,7 @@ export async function createDemo(opts = {}) {
     const endBranch = (await daemon.door.call('propose', paceCtx, {
       project,
       branches: [{
-        scene: scEnd, label: 'Crisp closing cut', direction: 'Snap straight to closing dusk frame', why: 'Clean hard cut gives the ending punctuation.',
+        scene: scEnd, label: 'Crisp closing cut', state: 'done', built_s: 3, direction: 'Snap straight to closing dusk frame', why: 'Clean hard cut gives the ending punctuation.',
         ranges: [{ asset: turn, in: 2, out: 3 }, { asset: dusk, in: 0, out: 2 }],
       }],
     })).records.branches[0];
@@ -290,7 +320,7 @@ export async function createDemo(opts = {}) {
       boardLink: daemon.bootstrap,
       url: daemon.origin,
       scenes: { opening: scOpen, middle: scMid, turn: scTurn, ending: scEnd },
-      threads: [thLight, thSound],
+      threads: [thLight, thSound, thSong, thVoice],
       runs: { completed, live: liveRun },
       async stop() { await daemon.stop(); },
     };

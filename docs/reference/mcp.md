@@ -28,8 +28,8 @@ owner's files, and what a refusal means, followed by what cut0 holds and how to 
 | `lane_resume` | read | The lane's work (role, title, team goal and project, as minted), its last checkpoint, its posts, and what the owner said since its cursor. |
 | `frame_lookup` | read | Finds the clip, source time and frame a picture shows, how sure, and where the film uses it. |
 | `preview` | read | Makes a short MP4 for the owner; the agent gets its id and what it does not show. |
-| `propose` | propose | Adds claims (including `scene.role` claims on `cut0://scene/<project>/<scene>` or `{"scene": "<id or key>"}`, 1 to 3 words) and story records (branches with optional 1 to 8 word `direction` and `why`, steps with optional exact rational `film_range: {in, out}`), scene changes for the owner to answer, and threads. They land together or not at all. |
-| `film_parts` | propose | Groups Final Cut projects from the newest library read into ordered scenes (`parts`) with `current`, version branches (`versions`, optional `label`, `direction`, `why`), and optional scene `role` claims, before the owner arranges scenes. Refused (409) once the owner has chosen the film or written any owner scene event on that project, and refused (403) for scene- or thread-scoped lanes. |
+| `propose` | propose | Adds claims (including `scene.role` claims of 1 to 3 words and `scene.line` claims of 1 to 300 characters on `cut0://scene/<project>/<scene>` or `{"scene": "<id or key>"}`) and story records (branches with optional 1 to 8 word `direction`, `why`, and version state `state`/`built_s`/`row`/`held`/`planned_s`, live `version_states` updates on branches the lane authored, steps with optional exact rational `film_range: {in, out}`), scene changes for the owner to answer, threads (with optional `kind`: `"song"`, `"clip sound"`, `"voice"`, `"look"`), and `prior_routes`. They land together or not at all. |
+| `film_parts` | propose | Groups Final Cut projects from the newest library read into ordered scenes (`parts`) with `current` (a sequence asset id or `null` with `name` for an unbuilt part), version branches (`versions`, optional `label`, `direction`, `why`, `state`, `built_s`, `row`, `held`, `duration_s`, `planned_s`, and `"not built"` versions without `sequence`), optional scene `role` and `line` claims, and optional `prior_routes`, before the owner arranges or rules on scenes. Refused (409) once the owner has chosen the film, written any owner scene event, or attached an owner pick, note, ruling, verdict, words, thread, version state, or prior route to the grouped scenes, and refused (403) for scene- or thread-scoped lanes. |
 | `listen` | propose | Asks to measure the sound of a public video page while it plays, given the page and a length; it runs once the owner says yes, and gives numbers only. See [Listen](listen.md). |
 | `board_post` | post | Posts a preview, comparison, decision, recipe or document to the owner's board. |
 | `lane_checkpoint` | post | Saves where the lane is. |
@@ -43,14 +43,22 @@ owner's files, and what a refusal means, followed by what cut0 holds and how to 
 is class P is found by that name only by a lane that may read class P; to any other, the name is no
 scene's.
 
-### Scenes and threads in `propose`
+### Scenes, threads, version states and prior routes in `propose`
 
 - `scenes`: changes to the film's scenes, each `{"action", ..., "reason"}` with the fields the
   owner's `scene` op takes (see [Owner actions](owner-actions.md#scene-changes)) and the reason in
   up to 2000 characters. Each is kept as a proposal `sp<n>` and changes nothing until the owner
   answers it. Its reason is hidden from other lanes until the owner answers or looks.
 - `threads`: threads across scenes, each `{"action", ...}` as the owner's `thread` op takes it
-  (see [Owner actions](owner-actions.md#threads)). A lane changes only the threads it made.
+  (see [Owner actions](owner-actions.md#threads)), including optional `kind` (`"song"`,
+  `"clip sound"`, `"voice"`, `"look"`). A lane changes only the threads it made.
+- `version_states`: live updates to a version branch's `state`, `built_s`, `row`, or `held`
+  (`{"branch", "state"?, "built_s"?, "row"?, "held"?, "class"?}`, `null` clears a field). A lane
+  updates only branches it authored, within its work scope, and never overwrites or clears a
+  `version_state` set by the owner (403/409).
+- `prior_routes`: earlier whole-film routes (`add`, `update`, `end`), as the owner's `prior_route`
+  op takes them (see [Owner actions](owner-actions.md#prior-routes)). A lane updates or ends only
+  the prior routes it made (403).
 
 A lane given a scene or a thread (when its token was minted, or its run started) reads the whole
 film, and writes only inside that work. Every tool and route is a read or a write, and cut0 works

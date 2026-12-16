@@ -37,20 +37,41 @@ test('createDemo builds a synthetic film with parts, roles, versions, threads, a
     assert.deepEqual(story.film.children.map((c) => c.name), ['Opening', 'Middle', 'Turn', 'Ending']);
     assert.deepEqual(story.film.children.map((c) => c.role?.text), ['hook', 'build', 'turn', 'payoff']);
     assert.ok(story.film.children.every((c) => c.role?.by?.owner === true));
+    assert.ok(story.film.children.every((c) => typeof c.line?.text === 'string' && c.line.text.length > 0 && c.line.by?.owner === true));
 
     const opening = story.film.children[0];
     const openVersions = opening.choices.find((c) => c.id === `versions:${opening.id}`);
     assert.ok(openVersions && openVersions.options.length === 3, '2 FCP project versions + 1 agent version on Opening');
     assert.ok(openVersions.options.every((o) => typeof o.direction === 'string' && o.direction.split(/\s+/).length <= 8));
-    assert.ok(openVersions.options.some((o) => o.sequence && o.current === true));
-    assert.ok(openVersions.options.some((o) => o.sequence && o.current === false));
+    assert.ok(openVersions.options.some((o) => o.sequence && o.current === true && o.state === 'done'));
+    assert.ok(openVersions.options.some((o) => o.sequence && o.current === false && o.state === 'superseded'));
     assert.ok(openVersions.options.some((o) => o.by?.lane === 'pace-editor'));
     assert.ok(openVersions.options.every((o) => o.preview?.request?.recipe === 'range' && o.duration_s > 0));
     assert.ok(openVersions.compare && openVersions.compare.options.length === 3 && openVersions.compare.request.recipe === 'grid');
 
-    assert.equal(story.threads.length, 2);
-    assert.deepEqual(story.threads.map((t) => t.name), ['Morning light', 'Harbor soundscape']);
-    assert.ok(story.threads.every((t) => t.spans.length === 3));
+    // Middle has a building version with built_s, row and held; Ending has a not-built version with held.
+    const midVersions = story.film.children[1].choices.find((c) => c.kind === 'versions').options;
+    const building = midVersions.find((o) => o.state === 'building');
+    assert.ok(building && building.built_s === 2 && building.row === 'Row 6' && building.held === 'owner go');
+    const endVersions = story.film.children[3].choices.find((c) => c.kind === 'versions').options;
+    const notBuilt = endVersions.find((o) => o.state === 'not built');
+    assert.ok(notBuilt && notBuilt.duration_s === 3.5 && notBuilt.held === 'closing title card' && notBuilt.side === null);
+
+    // Prior route carries replaced pieces and one dropped piece.
+    assert.equal(story.prior_routes.length, 1);
+    assert.equal(story.prior_routes[0].name, 'Harbor Rough Cut v1');
+    assert.equal(story.prior_routes[0].pieces.length, 5);
+    assert.equal(story.prior_routes[0].pieces[0].replaced_by, opening.id);
+    assert.equal(story.prior_routes[0].pieces[4].replaced_by, null);
+
+    // Threads cover all four kinds: look, clip sound, song, voice.
+    assert.equal(story.threads.length, 4);
+    assert.deepEqual(story.threads.map((t) => [t.name, t.kind]), [
+      ['Morning light', 'look'],
+      ['Harbor soundscape', 'clip sound'],
+      ['Harbor theme', 'song'],
+      ['Opening voice', 'voice'],
+    ]);
 
     // 2. Concepts read on board serves seeded concepts.
     const conceptsRes = await boardGet(demo.daemon, '/api/board/concepts');

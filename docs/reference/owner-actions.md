@@ -24,7 +24,9 @@ A refused action says which field to fix.
 | `scene` | Change the film's scenes, by `action` (below). Scenes are named by id or key. One scene change goes in a batch; it is worked out when asked for and again as it is written, and refused (409) when the film changed in between. |
 | `scene_answer` | Answer an agent's scene change: `{"op": "scene_answer", "project", "proposal": "sp40", "answer": "accept" or "decline", "text"?}`. An accepted one is worked out again on the film as it is, and refused (409), with the changes since, when it no longer makes the change it made. |
 | `thread` | Make or change a thread across scenes, by `action` (below). The owner changes any thread. |
-| `film` | Choose the film's sections from the newest Final Cut read, in order: either `{"op": "film", "project", "sequences": [<sequence asset id>, ...], "names"?, "replace"?}` or `{"op": "film", "project", "parts": [{name?, role?, current, versions?, class?}, ...], "replace"?}`, 1 to 50 items. Each entry creates a scene under the film whose cut is its project's timeline (`current` for `parts`); scenes made earlier move after them. With `parts`, each version listed in `versions` (plus `current` if omitted) is recorded as a version branch on that scene carrying `sequence`, `current`, optional `label`, optional `direction` (1 to 8 words), and optional `why`/`rationale`, and optional `role` (1 to 3 words) sets the scene's role as the owner. Without explicit names or labels, each uses its Final Cut project name (class P) or `Section <n>` / `Version <k>`. Cleanly supersedes an agent-only `film_parts` grouping; refused (409) once chosen by the owner unless `replace: true` is sent. |
+| `prior_route` | Record, update or end an earlier whole-film route (`add`, `update`, `end`), with its pieces in order and the scene that replaced each piece (below). |
+| `version_state` | Update a version branch's explicit build state: `{"op": "version_state", "project", "branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "class"?}`. At least one of `state` (`"done"`, `"building"`, `"not built"`, `"superseded"`), `built_s` (non-negative seconds), `row` (short string or non-negative integer), or `held` (what it waits on) is required; pass `null` to clear any field. Once the owner writes `version_state` on a branch, agents cannot overwrite or clear it. |
+| `film` | Choose the film's sections from the newest Final Cut read, in order: either `{"op": "film", "project", "sequences": [<sequence asset id>, ...], "names"?, "replace"?}` or `{"op": "film", "project", "parts": [{name?, role?, line?, current, versions?, class?}, ...], "prior_routes"?, "replace"?}`, 1 to 50 items. Each entry creates a scene under the film whose cut is its project's timeline (`current` for `parts`, or `current: null` with a `name` for a part not built yet, creating an empty scene `cut: null, made: "empty"`). With `parts`, each version listed in `versions` (plus non-null `current` if omitted) is recorded as a version branch on that scene carrying `sequence` (or omitted/null with `label` and `state: "not built"`), `current`, optional `label`, optional `direction` (1 to 8 words), optional `why`/`rationale`, optional `state`/`built_s`/`row`/`held`, and optional `duration_s`/`planned_s`; optional `role` (1 to 3 words) and `line` (1 to 300 characters) set the scene's role and line as the owner. Optional `prior_routes` attaches earlier routes referencing the newly created parts or existing scenes. Without explicit names or labels, sequence-backed items use their Final Cut project name (class P) or `Section <n>` / `Version <k>`. Cleanly supersedes an agent-only `film_parts` grouping; refused (409) once chosen by the owner unless `replace: true` is sent. |
 | `practice` | How a guide's step went for the owner. |
 | `link` | A link from a record or a range to a concept. |
 | `check` | A measurable rule made from a precedent, or a change to one. `asset` (optional) holds it for one clip's shots alone, for any measure but `export.duration`. A check made from a standing no refuses an export that breaks it. |
@@ -59,9 +61,10 @@ again as it is written when the log moved in between; one the film moved past is
 
 | Action | Fields | What it does |
 | --- | --- | --- |
-| `add` | `name`, `parent`?, `after`?, `class`? | An empty scene inside `parent` (the film by default), after the scene named in `after`, or first with `"start"`, or last. Not inside a scene that plays its cut, nor deeper than 4 levels. |
+| `add` | `name`, `parent`?, `after`?, `line`?, `class`? | An empty scene inside `parent` (the film by default), after the scene named in `after`, or first with `"start"`, or last, with an optional single-line `line` (1 to 300 characters). Not inside a scene that plays its cut, nor deeper than 4 levels. |
 | `rename` | `scene`, `name`, `class`? | A new name. |
 | `role` | `scene`, `role` (1 to 3 words on one line, or `null` to clear), `class`? | Sets or clears what the scene does in the story (no fixed list). Takes precedence over agent `scene.role` claims. |
+| `line` | `scene`, `line` (1 to 300 characters on one line, or `null` to clear), `class`? | Sets or clears why the scene is in the story. Takes precedence over agent `scene.line` claims. |
 | `split` | `scene`, `at_s`, `names`? | Two scenes side by side in place of one that plays its cut (`names` gives both). |
 | `divide` | `scene`, `at_s` (a list, in order), `names`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. Accepting a list of times (including exact fraction strings from `suggested[].at`, or sending `scene.suggested_op` directly) accepts all of a scene's suggested boundaries in one owner act. |
 | `merge` | `scenes` (side by side, in one scene), `name`?, `class`? | One scene in place of several: scenes that each play a cut, or scenes that each have scenes inside them. |
@@ -80,12 +83,28 @@ thread ended in between) is refused with 409.
 
 | Action | Fields |
 | --- | --- |
-| `add` | `name`, `purpose`?, `spans`?, `class`? |
+| `add` | `name`, `purpose`?, `kind`? (`"song"`, `"clip sound"`, `"voice"`, `"look"`), `spans`?, `class`? |
 | `rename` | `thread`, `name` |
 | `purpose` | `thread`, `purpose` |
+| `kind` | `thread`, `kind` (`"song"`, `"clip sound"`, `"voice"`, `"look"`, or `null` to clear) |
 | `span` | `thread`, `spans` (new ones, or new lines for scenes it spans) |
 | `unspan` | `thread`, `scenes` |
 | `end` | `thread` |
+
+### Prior routes
+
+Each is `{"op": "prior_route", "project", "action", ...}`. `pieces` is an ordered list of 1 to 100
+objects `{"name", "sequence"?, "duration_s"?, "replaced_by"?, "why"?}` where `sequence` is a sequence
+asset id in the project, `replaced_by` is a live scene id or key (or `null` when dropped with no
+replacement), and `why` is up to 500 characters. `dropped_at` is an ISO date or timestamp up to 64
+characters (defaulting to the event time on `add`). As with a thread change, one the film or route
+moved past between begin and finish is refused with 409.
+
+| Action | Fields |
+| --- | --- |
+| `add` | `name`, `sequence`?, `duration_s`?, `dropped_at`?, `why`, `pieces`, `class`? |
+| `update` | `route`, and at least one of `name`, `sequence`, `duration_s`, `dropped_at`, `why`, `pieces`, `class` |
+| `end` | `route` |
 
 ## Proof
 

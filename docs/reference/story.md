@@ -25,6 +25,7 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `threads` | The live threads (below). |
 | `proposals` | Agents' scene changes waiting for the owner (below). |
 | `earlier` | Scenes a change ended, with where their material went (below). |
+| `prior_routes` | Earlier whole-film routes dropped before the active structure, with each piece tied to the scene that replaced it (below). |
 | `working` | Who works where (below). |
 | `connected` | On a read of the whole film: the chats connected to this work, each lane with a live token that writes only here, as `{lane, by, scene, thread, since}`. Never a token. The owner's `disconnect` action ends one. |
 | `unplaced` | Choices on no scene, decisions the reader may not see, and, for the owner, the two versions of each run started on no scene (`run:<run>`). A run the owner started on a scene has its choice in that scene's `choices`, its options carrying a `preview` as a version's do; agents never read a run's choice. |
@@ -37,7 +38,8 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `id` | `film`, or `sc<n>` (`sc<n>-<k>` for the second and later scene one change made). |
 | `key` | The name as a slug, for agents to name the scene by; the id when the name is class P or has no letters or digits. |
 | `name` | The name (empty for the film). Withheld from an agent when it is class P and not shared. |
-| `role` | What the scene does in the story (1 to 3 words, from no fixed list): `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `role` action, `film` `parts[].role`, or an owner verdict accepting or editing a `scene.role` claim) or proposed by an agent (`scene.role` claim on `cut0://scene/<project>/<scene>`). An owner-set role takes precedence over agent claims. |
+| `role` | What the scene does in the story (1 to 3 words, from no fixed list): `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `role` action, `film` `parts[].role`, or an owner verdict accepting or editing a `scene.role` claim) or proposed by an agent (`scene.role` claim on `cut0://scene/<project>/<scene>`). An owner-set or owner-cleared role takes precedence over agent claims. |
+| `line` | One short line (1 to 300 characters) explaining why the scene is in the story: `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `line` action, `scene` `add` with `line`, `film` `parts[].line`, or an owner verdict on a `scene.line` claim) or proposed by an agent (`scene.line` claim on `cut0://scene/<project>/<scene>` or `film_parts` `parts[].line`). An owner-set or owner-cleared line takes precedence over agent claims. |
 | `parent` | The scene it sits in; null for the film. |
 | `depth` | 0 for the film, 1 to 4 below it. |
 | `film_in_s`, `film_out_s`, `duration_s` | Where it sits in the film as it plays, in seconds. The film times are null for a scene inside one whose pick plays instead. |
@@ -104,12 +106,13 @@ holds the scene's current order and each agent's proposed order for it, and is a
 
 ### An option
 
-`{id, label, direction, why, by, branch, parent, sequence?, current?, side, duration_s, steps, preview, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `by` is who
+`{id, label, direction, why, by, branch, parent, sequence?, current?, state, built_s, row, held, side, duration_s, steps, preview, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `state` (`"done"`, `"building"`, `"not built"`, `"superseded"`, or null), `built_s` (seconds built so far, or null), `row` (short string naming the row or step being built, or null), and `held` (short string naming what the version waits on, or null) are set explicitly by the owner or the version's authoring lane and are never guessed by the daemon. When a `version_state` event is class P, `row` and `held` read as withheld for agents until the owner turns on `share.private`; a class P version branch is withheld as a whole. `by` is who
 wrote the record: `{"owner": true}` for the owner's, else the lane's or the run's `{lane, role,
 name, mark}`, whatever it plays (a version of one range of the owner's timeline is still the lane's
 that made it). `branch` and `parent` come with a version; `sequence` (the Final Cut sequence asset
 id) and `current` (boolean) appear on Final Cut project versions grouped through `film` `parts` or
-`film_parts`. `side` is what a preview shows, withheld when it
+`film_parts`. A `"not built"` version with no sequence yet has `side: null`, `preview: null`, and
+its planned `duration_s` (or null). `side` is what a preview shows, withheld when it
 holds media the owner holds. `steps` are the `{id, do}` of the steps made for it. `reasons` is
 `{recommended, note, rationale, why, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
 until the owner picks or looks; a lane reads its own. `status` is `open`, `picked`, `not picked`,
@@ -131,11 +134,16 @@ on the live scenes its material went to, and still reaches the lanes that work t
 
 ## A thread
 
-`{id, name, purpose, by, status, spans: [{scene, line}], film: [[in_s, out_s], ...], notes,
-working}`. `spans` are the scenes it spans as they are: a span on a scene a change ended reads as
+`{id, name, purpose, kind, by, status, spans: [{scene, line}], film: [[in_s, out_s], ...], notes,
+working}`. `kind` is one of `"song"`, `"clip sound"`, `"voice"`, `"look"`, or null when unset.
+`spans` are the scenes it spans as they stand: a span on a scene a change ended reads as
 the scenes its material went to. `film` is where those scenes play in the film, joined where they
 touch. `by` is `{"owner": true}` or the lane's `{lane, role, name, mark}`. A class P thread reads
-for an agent as `withheld` in place of its name and purpose, with its spans' scenes only.
+for an agent as `withheld` in place of its name, purpose and kind, with its spans' scenes only.
+
+## A prior route
+
+`{id, name, sequence, duration_s, dropped_at, why, pieces: [{name, sequence, duration_s, replaced_by, live_replaced_by, why}], by, time, class}`: an earlier whole-film route dropped before the active structure. `sequence` is the route's sequence asset id in the project, or null; `duration_s` is its length in seconds (from input or the library read of `sequence`), or null; `dropped_at` is the date or ISO timestamp when it was dropped (defaulting to the event time); `why` explains why it was dropped. Each entry in `pieces` holds its ordered `name`, optional `sequence`, `duration_s`, `replaced_by` (the scene id that replaced it, or null when dropped without replacement), `live_replaced_by` (the live scene ids after any subsequent split, merge or unnest), and optional `why`. A class P prior route reads for an agent as `{id, by, time, class, withheld}` until the owner turns on `share.private`. On a single-scene story read, `prior_routes` keeps routes whose pieces resolve into that subtree.
 
 ## A proposal
 
