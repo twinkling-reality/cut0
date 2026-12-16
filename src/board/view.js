@@ -57,7 +57,20 @@ function frame(W, H, level, lanes, takes = 1) {
   return { inner, pic: at(Math.max(beside, under)), cols, beside: beside > under, tile: TILE.scene };
 }
 
-function picture(cache, key, url, status, size, label) {
+function stillImage(cache, key, still, size, cls) {
+  const path = still.split('?')[0];
+  let img = cache.get(`still:${key}`);
+  if (!img || img.dataset.path !== path) {
+    img = h('img', { class: cls, alt: '', 'aria-hidden': 'true', decoding: 'async' });
+    img.dataset.path = path;
+    img.src = still;
+    cache.set(`still:${key}`, img);
+  }
+  Object.assign(img.style, { width: `${size.w}px`, height: `${size.h}px` });
+  return img;
+}
+function picture(cache, key, url, status, size, label, still = null) {
+  if (!url && still) return stillImage(cache, key, still, size, 'picture still');
   if (!url) {
     const why = { pending: '', waiting: '', 'not made': 'No preview yet', failed: 'The preview could not be made', none: 'This cannot be shown' }[status] ?? (status === 'held' ? 'Held back' : 'Plays nothing yet');
     return h('div', { class: 'picture empty', style: { width: `${size.w}px`, height: `${size.h}px` } }, why ? h('span', { text: why }) : null);
@@ -72,6 +85,7 @@ function picture(cache, key, url, status, size, label) {
     v.src = url;
     cache.set(key, v);
   }
+  if (still && !v.getAttribute('poster')) v.poster = still;
   Object.assign(v.style, { width: `${size.w}px`, height: `${size.h}px` });
   return v;
 }
@@ -139,7 +153,7 @@ function filmStage(st, on, size) {
   const len = n ? n.out - n.in : 0;
   const thread = st.sel.kind === 'thread' ? st.film.threadById.get(st.sel.id) : null;
   const watch = h('div', { class: 'watch', style: { width: `${size.pic.w}px` } },
-    n ? picture(st.media, `scene:${n.id}`, n.preview?.url, n.plays === 'nothing' ? null : n.preview?.status, size.pic, n.name) : h('div', { class: 'picture empty', style: { width: `${size.pic.w}px`, height: `${size.pic.h}px` } }),
+    n ? picture(st.media, `scene:${n.id}`, n.preview?.url, n.plays === 'nothing' ? null : n.preview?.status, size.pic, n.name, st.stills.get(n.preview?.id)?.url) : h('div', { class: 'picture empty', style: { width: `${size.pic.w}px`, height: `${size.pic.h}px` } }),
     n ? clockRow(st, on, len, n.children.slice(1).map((c) => c.in - n.in), n.suggested.map((x) => x.at), thread ? [] : [
       button('Split', 'split', on.split, { title: 'Split at the playhead (⌘B)' }),
       button('Merge', 'merge', on.merge, { title: 'Merge with the scene before it', disabled: n.index === 0 }),
@@ -191,7 +205,7 @@ function sceneStage(st, on, size) {
     ...versions.map((v) => {
       const heard = v.id === st.heard;
       return h('figure', { class: `take${heard ? ' heard' : ''}`, role: 'option', 'aria-selected': String(heard), tabindex: heard ? 0 : -1, 'data-key': `take:${v.id}`, onclick: () => on.hear(v.id) },
-        picture(st.media, `take:${v.id}`, v.url, v.held ? 'held' : v.previewStatus, size.pic, `${maker(v.by)}'s version`),
+        picture(st.media, `take:${v.id}`, v.url, v.held ? 'held' : v.previewStatus, size.pic, `${maker(v.by)}'s version`, st.stills.get(v.preview?.id)?.url),
         h('figcaption', {},
           h('p', { class: 'who' }, v.by.owner ? null : mark(v.by), h('span', { text: maker(v.by) }), h('span', { class: 'small quiet', text: clock(v.duration) })),
           v.status === 'picked' ? h('p', { class: 'quiet', text: 'Chosen' })
@@ -218,8 +232,9 @@ function strip(st, on, inner, tileH) {
   const tiles = lay.tiles.map((t) => {
     const n = t.node;
     const selected = st.sel.kind === 'scene' && st.scene === n.id;
-    const poster = level === 'film' && n.preview?.url ? picture(st.media, `tile:${n.id}`, `${n.preview.url}#t=0.5`, 'ready', { w: t.w, h: tileH - 24 }, '') : null;
-    if (poster) { poster.preload = 'metadata'; poster.muted = true; poster.tabIndex = -1; poster.setAttribute('aria-hidden', 'true'); }
+    const still = level === 'film' ? st.stills.get(n.preview?.id)?.url : null;
+    const poster = still ? stillImage(st.media, `tile:${n.id}`, still, { w: t.w, h: tileH - 24 }, 'poster') : level === 'film' && n.preview?.url ? picture(st.media, `tile:${n.id}`, `${n.preview.url}#t=0.5`, 'ready', { w: t.w, h: tileH - 24 }, '') : null;
+    if (poster && !still) { poster.preload = 'metadata'; poster.muted = true; poster.tabIndex = -1; poster.setAttribute('aria-hidden', 'true'); }
     const shown = n.versions.slice(0, SHOWN);
     return h('div', {
       class: `tile${selected ? ' selected' : ''}${n.pending ? ' pending' : ''}`, role: 'option', id: `tile-${n.id}`, 'data-key': `tile:${n.id}`, 'data-id': n.id,

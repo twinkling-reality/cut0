@@ -11,7 +11,7 @@ const MOST = 4;
 const st = {
   project: null, read: null, film: normalize(null), level: 'film', sel: { kind: 'scene', id: null }, scene: null, at: 0,
   shown: [], every: false, heard: null, t: 0, playing: false, said: '', draft: '', media: new Map(), live: createLive(), gone: false,
-  made: new Map(),
+  made: new Map(), stills: new Map(),
 };
 
 const videos = () => [...root.querySelectorAll('video.picture:not([aria-hidden])')];
@@ -26,6 +26,7 @@ function draw() {
     if (!v.dataset.bound) { v.dataset.bound = '1'; v.addEventListener('loadedmetadata', () => sync(true)); }
   }
   sync(true);
+  askStillsSoon();
 }
 
 function zoom(change, after) {
@@ -108,6 +109,62 @@ async function askPreviews() {
   const next = Math.min(...waits, ...exp);
   if (Number.isFinite(next)) asking = setTimeout(askPreviews, Math.max(1000, next));
 }
+
+const STILLS_ASKED = 24;
+const REST_MS = 120;
+const stillLater = new Map(); // preview id: when to ask again, in ms
+let stillTimer = null;
+let stillsBusy = false;
+function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
+function inView() {
+  const box = root.querySelector('.film')?.getBoundingClientRect();
+  if (!box) return [];
+  const right = Math.min(box.right, innerWidth);
+  return [...root.querySelectorAll('.tile[data-id]')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > Math.max(0, box.left) && r.left < right && r.bottom > 0 && r.top < innerHeight; })
+    .map((e) => st.film.byId.get(e.dataset.id)?.preview);
+}
+async function askStills() {
+  if (stillsBusy || st.gone || !st.project || document.hidden) return;
+  const now = Date.now();
+  const n = st.film.byId.get(st.scene);
+  const shown = st.level === 'scene' && n ? n.versions.filter((v) => st.shown.includes(v.id)).map((v) => v.preview) : [];
+  // When each still in sight is next due: now for one not asked for, later for one waiting or
+  // with none, and two minutes before a URL expires.
+  const when = (p) => {
+    if (!p?.id || !p.ask) return Infinity;
+    const s = st.stills.get(p.id);
+    const again = stillLater.get(p.id) ?? 0;
+    return s?.status === 'ready' ? Math.max(again, s.exp ? s.exp * 1000 - 120000 : Infinity) : again;
+  };
+  const due = (p) => when(p) <= now;
+  const sight = [n?.preview, ...shown, ...inView()];
+  const want = [];
+  for (const p of sight) if (due(p) && !want.some((x) => x.id === p.id)) want.push(p);
+  if (!want.length) {
+    const next = Math.min(...sight.map(when));
+    if (Number.isFinite(next)) { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, Math.max(REST_MS, next - now)); }
+    return;
+  }
+  const ask = due(n?.preview) ? [want[0]] : want.slice(0, STILLS_ASKED);
+  stillsBusy = true;
+  for (const p of ask) stillLater.set(p.id, now + 2000);
+  try {
+    const r = await api.post('/api/board/stills', { stills: ask.map((p) => p.ask) });
+    (r?.stills ?? []).forEach((x, i) => {
+      const id = ask[i].id;
+      const status = typeof x?.status === 'string' ? x.status : 'failed';
+      const exp = Number(new URL(x?.url ?? '/', location.href).searchParams.get('exp')) || null;
+      if (status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) st.stills.set(id, { status, url: x.url, exp });
+      else if (status !== 'ready' && st.stills.get(id)?.status !== 'ready') st.stills.set(id, { status, url: null, exp: null });
+      stillLater.set(id, Date.now() + (status === 'ready' ? 0 : status === 'waiting' ? 1000 : status === 'none' ? 60000 : 15000));
+    });
+  } catch (e) {
+    if (e instanceof Refused && e.gone) { st.gone = true; stillsBusy = false; draw(); return; }
+  }
+  stillsBusy = false;
+  draw();
+}
+addEventListener('scroll', askStillsSoon, true);
 
 // An act: shown at once on a copy of the read, sent, and put back with cut0's own words if refused;
 // the story is then read again, so nothing newer is lost and nothing of the act is left behind.
