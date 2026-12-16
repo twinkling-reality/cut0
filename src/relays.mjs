@@ -61,7 +61,7 @@ export const RELAY_WRITES = Object.freeze({
   prior_route: { reach: false, why: 'records an earlier whole-film route and its pieces; a lane never changes or ends a prior route set by the owner' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
-export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect']);
+export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect', 'batch']);
 // What the relay tool takes, and the kind it writes.
 export const RELAY_TOOL = Object.freeze({
   precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',

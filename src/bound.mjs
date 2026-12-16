@@ -45,6 +45,7 @@ export const BOUND = Object.freeze({
     'GET /api/board/base': 'session', 'POST /api/board/base': 'session', 'GET /api/board/base/folder': 'session', 'POST /api/board/base/folder': 'session',
     // The listens waiting for the owner, and the owner's yes or no to one (listen.mjs).
     'GET /api/board/listens': 'session', 'POST /api/owner/listen/go': 'session', 'POST /api/owner/listen/stop': 'session',
+    'GET /api/board/batches': 'session', 'GET /api/board/batches/*': 'session', 'POST /api/board/seen': 'session',
     // The board's own page and script: no records.
     'GET /': 'shared', 'GET /index.html': 'shared', 'GET /board.js': 'shared', 'GET /*': 'shared',
   },

@@ -58,12 +58,41 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   or `Direction B:` in the agent's final reply, trimmed and capped to 8 words, or null). Option
   reasons (`why`) remain hidden until the owner picks a version or reveals `run:<run>`.
 - When the project setting `run.start_after_s` is greater than 0, a run entering `status: "planned"`
-  records `starts_at` (ISO timestamp) and starts its make phase automatically after that delay
-  using the plan and `plan.versions` as written, without altering the plan or allowing any standing
-  no. `POST /api/owner/run/hold` with `{"run": "<id>"}` (owner board origin and session) cancels
-  the timer and keeps the plan waiting (`held: true`, `starts_at: null`), refusing (409) if the run
-  is not in `status: "planned"`. Both `starts_at` and `held` appear on `/api/board/runs` and
-  `/api/board/runs/<run>`.
+  persists `starts_at` (ISO timestamp) on `run_plan` and starts its make phase automatically after
+  that delay using the plan and `plan.versions` as written, without altering the plan or allowing
+  any standing no. If the daemon restarts while a plan is unheld and `starts_at` has not expired,
+  `recover()` re-arms the timer automatically; held or expired plans stay waiting on the owner. If
+  the plan already conflicts with a standing no (`rulings.list.length > 0`) that has not been
+  allowed for the run, `autoGo()` clears `starts_at` and parks the plan waiting on the owner
+  (`held: true`, `parked_reason: "ruling-conflict"`, `parked_rulings: [...]`) rather than starting
+  into a guaranteed 409. `POST /api/owner/run/hold` with `{"run": "<id>"}` (owner board origin and
+  session) cancels the timer and keeps the plan waiting (`held: true`, `starts_at: null`), refusing
+  (409) if the run is not in `status: "planned"`. `starts_at`, `held`, and `parked_reason` appear
+  on `/api/board/runs` and `/api/board/runs/<run>`.
+- When `run.keep_awake` is `true` for a project (default `false`), or when an active batch opts in
+  with `policy.keep_awake: true`, cut0 spawns `/usr/bin/caffeinate -i -s -w <pid>` only while runs
+  or an active batch are running, releasing it immediately via `SIGTERM` on idle or daemon stop.
+
+## Unattended batches
+
+- The owner op `batch` (`start`, `pause`, `resume`, `stop`, signed with a passkey once enrolled)
+  queues an ordered, dependency-aware list of scoped runs (`bt<event>`) with hard ceilings
+  (`max_runs`, `max_minutes`, `stop_at`, `max_cost_usd`, `max_versions`,
+  `max_consecutive_failures`, `max_retries`, `min_free_gb`) and policy (`auto_go`,
+  `park_on_ruling_conflict`, `prerender`, `keep_awake`, `on_battery`).
+- Tasks execute sequentially (concurrency 1) in dependency order (`after[]`). Before every task,
+  cut0 checks disk space (`statfs`), battery state (`pmset -g batt` when `on_battery: "pause"`),
+  and every cumulative ceiling. Transient provider `turn` failures (`429`, `502`, `503`, `529`)
+  retry up to `max_retries` with bounded exponential backoff. Standing no conflicts, ruling
+  conflicts, and held or missing inputs park a task as `blocked` naming exact `ruling` or `held`
+  reasons and advance immediately to independent tasks; dependent tasks cascade-skip naming their
+  unmet dependency.
+- All batch and task state is written through the hash-chained event log (`batch` and
+  `batch_state`), surviving daemon restarts and `rebuildViews()` without re-running completed tasks
+  or duplicating exports. When a task exports versions and `policy.prerender` is `true`, cut0
+  enqueues background-QoS still and audition preview renders through `previews` without bypassing
+  holds or owner-QoS priority. Read the morning digest at `GET /api/board/batches?project=<id>` and
+  `GET /api/board/batches/<id>`, and advance the per-project watermark with `POST /api/board/seen`.
 
 ## Standing noes
 

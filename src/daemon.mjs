@@ -42,6 +42,8 @@ import { createFirstCut } from './first-cut.mjs';
 import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
 import { createListener } from './listen.mjs';
+import { createKeepAwake } from './keep-awake.mjs';
+import { createBatches } from './batches.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -244,8 +246,28 @@ export async function startDaemon(opts = {}) {
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.
   const connect = createConnect({ store, door, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
+  // Sleep assertion held only while runs or active batches opting into keep-awake are running.
+  const keepAwake = createKeepAwake({ log, ...(opts.keepAwake ?? {}) });
+  let runner = null;
+  let batches = null;
+  const syncKeepAwake = () => {
+    let needed = 0;
+    if (runner) {
+      for (const run of runner.live.values()) {
+        if (store.settingsOf(run.project)['run.keep_awake'] === true) needed += 1;
+      }
+    }
+    if (batches) {
+      for (const b of batches.active()) {
+        if (b.policy?.keep_awake === true || store.settingsOf(b.project)['run.keep_awake'] === true) needed += 1;
+      }
+    }
+    keepAwake.sync(needed, needed > 0);
+  };
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
-  const runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), ...(opts.agent ?? {}) });
+  runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), onLiveChange: syncKeepAwake, ...(opts.agent ?? {}) });
+  // Durable unattended batches driven sequentially by the daemon (batches.mjs).
+  batches = createBatches({ store, runner, previews, door, dataDir: realData, log, onActiveChange: syncKeepAwake, ...(opts.batches ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
   stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
@@ -453,12 +475,13 @@ export async function startDaemon(opts = {}) {
         if (what === 'finish') {
           const written = store.ownerFinish(body, passkeys.proof(body));
           for (const ev of body.events) {
+            if (ev.kind === 'setting') { syncKeepAwake(); continue; }
             if (ev.kind !== 'hold') continue;
             const assets = ev.payload?.asset ? [ev.payload.asset]
               : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...listener.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
@@ -489,22 +512,31 @@ export async function startDaemon(opts = {}) {
         return sendJson(res, 201, door.bases.setFolder(checkProjectId(a.project, 'project'), a.folder ?? null));
       }
 
+      if (p === '/api/board/seen') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        return sendJson(res, 200, batches.markSeen(await readJson(req)));
+      }
+
       if (p.startsWith('/api/board/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? listener.view(p);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
+          const projects = store.listProjects();
           return sendJson(res, 200, {
-            projects: store.listProjects(), queue: store.queue(project).map(present),
+            projects, queue: store.queue(project).map(present),
             posts: store.listPosts({ project }).slice(-200).map(present),
             assets: project ? store.listAssets(project).map((a) => assetCard(a, project)) : [],
             claims: project ? store.listClaims({ project, limit: 1000 }) : [],
             jobs: store.jobSummary(project), exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
+            since_seen: project ? store.sinceSeen(project) : Object.fromEntries(projects.map((x) => [x.id, store.sinceSeen(x.id)])),
           });
         }
         let m = /^\/api\/board\/post\/(p\d+)$/.exec(p);
@@ -639,7 +671,9 @@ export async function startDaemon(opts = {}) {
     backups?.stop();
     // A listen first: its page closes while its tap still holds the sound.
     await listener.stopAll();
+    await batches.stopAll();
     await runner.stopAll();
+    await keepAwake.stop();
     fcpWatch.stop();
     await door.bases.stop();
     claudeCode.stop();
@@ -652,6 +686,7 @@ export async function startDaemon(opts = {}) {
     for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
+    batches.start();
     if (opts.fcpWatch !== false) fcpWatch.start();
     if (opts.fcpBases !== false) door.bases.start();
     if (opts.claudeCode !== false) claudeCode.start();
@@ -664,7 +699,7 @@ export async function startDaemon(opts = {}) {
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, listener, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     ownerSession: session, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),

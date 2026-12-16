@@ -30,18 +30,19 @@ import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES, applyLevels, le
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES, applyRoles, roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
 import { SCENE_KINDS, SCENE_VIEWS, SCENE_TABLES, applyScenes, sceneStore } from './scenes.mjs';
+import { BATCH_KINDS, BATCH_VIEWS, BATCH_TABLES, SEEN_TABLE, applyBatches, batchStore } from './batches.mjs';
 
 export const VERSION = '0.1.0';
 // connector: the owner turning a connector on or off (claude-code/settings.mjs).
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect'];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner];
 export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent];
 const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 const STEP_EXTRACTORS = ['cut0.fcp-library'];
-const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon];
+const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 export const DAEMON = Object.freeze({ actor: 'cut0.daemon', type: 'daemon', tool: 'cut0', version: VERSION });
@@ -87,8 +88,8 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
-  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey') AND NEW.actor_type <> 'owner'
-  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings and comments, and enrols passkeys'); END;
+  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch') AND NEW.actor_type <> 'owner'
+  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments and batches, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
   BEGIN SELECT RAISE(ABORT, 'answers and owner words are the owner''s, or relayed'); END;
@@ -152,7 +153,8 @@ ${CHECK_VIEWS}
 ${LEVEL_VIEWS}
 ${ROLE_VIEWS}
 ${SCENE_VIEWS}
-${GRAPH_VIEWS}`;
+${GRAPH_VIEWS}
+${BATCH_VIEWS}`;
 
 // Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
 const VIEW_INDEXES = `
@@ -228,7 +230,7 @@ function migrateJobs(db) {
   }
 }
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES];
 const FINISHED = new Set(['done', 'failed', 'skipped']);
 // What a browser sends with every fetch; a request made by a script outside a browser usually lacks it.
 // The owner's level ops and the kind of event each writes.
@@ -318,9 +320,10 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hadEvents = !!db.prepare('SELECT 1 FROM events LIMIT 1').get();
   const hadBranchStates = hasTable('branch_states');
   const hadPriorRoutes = hasTable('prior_routes');
+  const hadBatches = hasTable('batches');
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || (hadEvents && (!hadBranchStates || !hadPriorRoutes))) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('threads', 'kind') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
@@ -337,6 +340,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
   db.exec(JOB_INDEXES);
   db.exec(PREVIEW_QUEUE);
+  db.exec(SEEN_TABLE);
   db.exec(CALLS);
   syncTriggers(db, CALLS);
 
@@ -628,6 +632,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
         applyLevels(db, ev, p);
         applyRoles(db, ev, p);
         applyScenes(db, ev, p);
+        applyBatches(db, ev, p);
         break;
     }
     if (ev.project && ev.kind !== 'project') {
@@ -1633,6 +1638,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   store.activity = createActivity(db, store, { maxBytes: activityBytes, totalBytes: activityTotal });
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
   Object.assign(store, sceneStore({ db, tx, append }));
+  Object.assign(store, batchStore({ db, tx, append, needProject, head: () => head, daemon: DAEMON }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

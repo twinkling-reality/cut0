@@ -41,6 +41,7 @@ A refused action says which field to fix.
 | `disconnect` | Revoke a chat's token, and the lanes minted under it: `{"op": "disconnect", "lane"}`. The finish answers `disconnect: {lane, ended, line}`, `line` being `claude mcp remove --scope local cut0`. A lane with no live token is refused (404), and so are `lead` and `run-...` lanes (403). |
 | `passkey` | `authorise` a second passkey, make new recovery `codes`, or `remove` one. |
 | `run_go`, `run_decline`, `run_pick` | Agree to a run's plan, decline a waiting plan, or pick one of its two versions, writing a `run_decision` event (signed with the passkey once enrolled). `run_go` takes `versions`, how many versions the run may export (1 to `run.versions_max`). |
+| `batch` | Start, pause, resume, or stop a durable unattended batch queue (`action`: `"start"`, `"pause"`, `"resume"`, `"stop"`, ids `bt<event>`, signed with the passkey once enrolled). See [Batches](#batches). |
 | `listen_go` | Let cut0 listen to a clip an agent asked for, for example `{"op": "listen_go", "listen": "listen-3"}`. It writes a `listen_decision` event, class P, with the page (its host and full address), the length, the label, the browser where it is the owner's own, and the `consent` line shown before the yes (what saying yes does; in the owner's own browser, that the page plays on after and its tab stays open). A yes covers that listen alone. A yes that could not start it (the listen ended, was declined, or another one runs) is refused and writes no event, and one answer says yes to one listen. One listen runs at a time. `POST /api/owner/listen/go` does the same in one request until a passkey is enrolled; `POST /api/owner/listen/stop` says no to a waiting listen, or stops the running one, and keeps nothing. See [Listen](listen.md). |
 
 ### Scene changes
@@ -106,6 +107,25 @@ moved past between begin and finish is refused with 409.
 | `update` | `route`, and at least one of `name`, `sequence`, `duration_s`, `dropped_at`, `why`, `pieces`, `class` |
 | `end` | `route` |
 
+### Batches
+
+Each is `{"op": "batch", "action", ...}` (`action`: `"start"`, `"pause"`, `"resume"`, or `"stop"`).
+Only the owner writes `batch` events (agents are refused 403 by the daemon, relays, and database
+triggers); once a passkey is enrolled, every batch action requires its signature.
+
+| Action | Fields |
+| --- | --- |
+| `start` | `project`, `title`, `stop_at`? (future ISO 8601 timestamp), `limits`? (`{max_runs, max_minutes, max_cost_usd, max_versions, max_consecutive_failures, max_retries, min_free_gb}`), `policy`? (`{auto_go, park_on_ruling_conflict, prerender, keep_awake, on_battery}`), `tasks` (1 to 100 ordered objects `{key, scene?, thread?, role?, mode: "agent" \| "ask", text, model?, versions_max?, after?: string[]}` with unique keys and an acyclic `after` graph) |
+| `pause` | `batch` (`bt<event>`), `project`? |
+| `resume` | `batch` (`bt<event>`), `project`? |
+| `stop` | `batch` (`bt<event>`), `project`? |
+
+Policy defaults: `auto_go: true`, `park_on_ruling_conflict: true`, `prerender: true`,
+`keep_awake: false`, `on_battery: "continue"` (or `"pause"` to pause dispatch while on battery and
+resume automatically once AC power returns). Limit defaults: `max_runs: 100`, `max_minutes: 240`,
+`max_cost_usd: 25`, `max_versions: 100`, `max_consecutive_failures: 3`, `max_retries: 2`,
+`min_free_gb: 5`.
+
 ## Proof
 
 Each owner event records its proof:
@@ -127,7 +147,8 @@ Settings are per project, written with the `setting` op.
 | `run.provider` | `"anthropic"`, `"any"` | Whether a run may send model calls to a provider other than Anthropic. `"any"` by default. |
 | `run.route` | `"anthropic"`, `"fireworks"` | Where a run sends its model calls: Anthropic, or Fireworks (Nexus Auto). `"anthropic"` by default. See [Runs](runs.md#route). |
 | `run.versions_max` | a whole number, 1 to 10 | The most versions one run may export, whatever its plan says. 4 by default: the board shows up to four versions of a scene side by side. |
-| `run.start_after_s` | a whole number, 0 to 3600 | Seconds after which a waiting plan starts automatically unless held (`POST /api/owner/run/hold`). 0 by default (off). An automatic start runs the plan verbatim and never allows any standing no. |
+| `run.start_after_s` | a whole number, 0 to 3600 | Seconds after which a waiting plan starts automatically unless held (`POST /api/owner/run/hold`). 0 by default (off). An automatic start runs the plan verbatim, never allows any standing no, parks plans that already conflict with a standing no, and re-arms unexpired unheld timers after a daemon restart. |
+| `run.keep_awake` | `true`, `false` | Hold `/usr/bin/caffeinate -i -s -w <pid>` while runs or batches are actively running in this project, releasing immediately on idle or daemon stop. `false` by default. |
 
 `run.route` `"fireworks"` and `share.speech` or `share.private` `true` are never on together for a
 project: the second one set is refused (409, field `value`) with a fix naming the setting to turn
