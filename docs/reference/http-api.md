@@ -11,7 +11,9 @@ There are three kinds of caller:
   `X-Cut0-Session` header. Requests without it get 401.
 - **Media requests** from the board, signed with the owner's session.
 
-Errors are JSON. A refusal says which field to fix and how, in `line` or in its fields.
+Errors are JSON. A refusal says which field to fix and how, in `line` or in its fields. JSON
+request bodies are capped at 1 MiB (413 when larger) and 64 levels of container nesting (400 when
+deeper).
 
 ## Agent and lead routes (bearer token)
 
@@ -21,7 +23,7 @@ Errors are JSON. A refusal says which field to fix and how, in `line` or in its 
 | `POST /api/tools/<name>` | The same tools as MCP, with the arguments as the JSON body. 201 for a write, 200 otherwise. |
 | `GET /api/read?uri=<cut0:// address>` | The `read` tool. |
 | `GET /api/status` | The lane, its scopes, the log chain check, job counts, running jobs, whether ingest is paused, and project ids. Needs `read`. A run's token gets its own project's jobs and id alone. |
-| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?, project?, scene?, thread?}`. With `project` and a `scene` or a `thread`, the lane works there (the reply's `work`): it reads the whole film, and its writes outside are refused. A mint without them ends the lane's work. Needs `tokens`; the scopes are a subset of the caller's, and each count of the budget at most the caller's. 409 while the lane has a live token. Refused for `lead`, `run-...` and a lane another lane minted first (the lead mints those), and for the role `lead` or `owner`. 429 when a caller other than the lead mints in a tree that holds 20 live lanes or minted 60 lanes in the last hour. |
+| `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?, project?, scene?, thread?}`. With `project` and a `scene` or a `thread`, the lane works there (the reply's `work`): it reads the whole film, and its writes outside are refused. A mint without them ends the lane's work. Needs `tokens`; the scopes are a subset of the caller's, and each count of the budget at most the caller's. 409 while the lane has a live token. Refused for `lead`, `run-...`, `chat-<n>` (reserved for board connects, 403), and a lane another lane minted first (the lead mints those), and for the role `lead` or `owner`. 429 when a caller other than the lead mints in a tree that holds 20 live lanes or minted 60 lanes in the last hour. |
 | `POST /api/tokens/revoke` | Revoke `{lane}` (every token of the lane) or `{token}`, and every live lane minted under that lane once it has no live token. Needs `tokens`; by lane, only the lead, the lane's first minter or the lane itself, and `lead` only the lead. Returns `{line, ended}`, `ended` the number of lanes left with no live token. |
 | `POST /api/backup` | A backup now. Lead only. |
 | `POST /api/import/board` | `{project, from}`: import an earlier board. Lead only. |

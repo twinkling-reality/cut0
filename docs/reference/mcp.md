@@ -11,7 +11,11 @@ lane and scopes come from its bearer token. Replies are JSON only.
 - **2025-11-25** and earlier (2025-06-18, 2025-03-26): the client sends `initialize`, and every
   later request is answered statelessly in its revision.
 
-The same tools are on the JSON API at `POST /api/tools/<name>`, with the same token.
+The same tools are on the JSON API at `POST /api/tools/<name>`, with the same token. Write tools
+(`propose`, `board_post`, `lane_checkpoint`, `export_fcpxml`, `ingest`, `relay`, `film_parts`)
+refuse unknown fields with 422 (`code: "unknown-field"`), naming the unknown field and accepted
+fields, and set `additionalProperties: false` in their MCP input schemas. JSON bodies on `/mcp` are
+capped at 1 MiB and 64 levels of nesting (JSON-RPC `-32700` when deeper).
 
 The `instructions` in the answer to `initialize` and `server/discover` tell an agent to call
 `lane_resume` first and `brief` for its project next, that it proposes and never edits the
