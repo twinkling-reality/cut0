@@ -880,6 +880,15 @@ export function createPreviews({
       settle();
     }
   }
+  function stillHeld(sp) {
+    if (sp.card) return false;
+    const h = holdOf(sp.file);
+    if (h === true) return true;
+    if (!Array.isArray(h)) return false;
+    if (sp.still) return h.length > 0;
+    const t = seconds(sp.src).toNumber();
+    return h.some(([a, b]) => t >= a && t < b);
+  }
   async function makeStill(sp) {
     const out = stillOf(sp.key);
     const tmp = `${out}.part-${process.pid}-${++stillsMade}.jpg`;
@@ -890,7 +899,7 @@ export function createPreviews({
     } else {
       const f = fileFor(sp.file);
       if (!f) throw new Error(`no playable file for ${sp.file}`);
-      if (holdOf(sp.file) === true) throw new Error(`${sp.file} is held`);
+      if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
       args = stillArgs(sp, f.path, tmp);
       checkReads = true;
     }
@@ -899,6 +908,7 @@ export function createPreviews({
     try {
       const go = () => ffmpeg(args, { signal: abort.signal });
       await withQos('owner', () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+      if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
       fs.renameSync(tmp, out);
       stillState.made++;
       if (stillState.made % 50 === 0) evictStills();
@@ -933,7 +943,7 @@ export function createPreviews({
           return 'ready';
         }, (e) => {
           if (!stopping) {
-            stillFailures.set(sp.key, Date.now());
+            if (!e?.held) stillFailures.set(sp.key, Date.now());
             for (const pid of stillIds.get(sp.key) ?? []) persistRemove('still', pid);
             stillIds.delete(sp.key);
             log(`still ${sp.key} failed: ${String(e.stderr || e.message).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 200)}`);
@@ -1009,63 +1019,115 @@ export function createPreviews({
   }
 
   // Reload unfinished persisted preview and still render requests from SQLite after a restart,
+  // validating every row and spec before writing to disk, re-planning every item against current
+  // holds, skipping items already ready on disk, enforcing per-lane/global agent queue caps, and
   // starting owner-QoS items strictly ahead of agent/background items.
   async function recover() {
     if (stopping || !store?.listPreviewQueue) return { previews: 0, stills: 0, skipped: 0, dropped: 0 };
-    const rows = store.listPreviewQueue();
+    let rows;
+    try { rows = store.listPreviewQueue(); } catch (e) {
+      log(`preview queue read failed: ${String(e?.message || e).slice(0, 200)}`);
+      return { previews: 0, stills: 0, skipped: 0, dropped: 0 };
+    }
     let previewsRecovered = 0;
     let stillsRecovered = 0;
     let skipped = 0;
     let dropped = 0;
-    const ensureRec = (row) => {
-      let rec = load(row.preview_id);
-      if (!rec && row.spec) {
-        rec = { id: row.preview_id, spec: row.spec, made: row.created ?? new Date().toISOString(), key: null };
-        save(rec);
-      }
-      return rec;
+    const validSide = (project, x) => {
+      if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+      if (typeof x.kind !== 'string' || typeof x.in !== 'string' || typeof x.out !== 'string') return false;
+      try {
+        const len = seconds(x.out).sub(seconds(x.in));
+        if (len.cmp(seconds(0)) <= 0 || len.toNumber() > MAX_RANGE_S) return false;
+      } catch { return false; }
+      if (x.kind === 'asset' || x.kind === 'sequence') return ASSET_ID.test(String(x.asset)) && !!inProjectOf(project, x.asset);
+      if (x.kind === 'export') return typeof x.export === 'string' && store.getExport(x.export)?.project === project;
+      if (x.kind === 'branch') return typeof x.branch === 'string' && store.getBranch(x.branch)?.project === project;
+      if (x.kind === 'option') return typeof x.decision === 'string' && store.getDecision(x.decision)?.project === project;
+      if (x.kind === 'ranges') return Array.isArray(x.ranges) && x.ranges.length > 0 && x.ranges.length <= MAX_RANGES;
+      return false;
     };
+    const validSpec = (s) => !!(
+      s && typeof s === 'object' && !Array.isArray(s)
+      && typeof s.project === 'string' && store.getProject(s.project)
+      && RECIPES.includes(s.recipe)
+      && Array.isArray(s.sides) && s.sides.length > 0 && s.sides.length <= CELLS.length
+      && s.sides.every((x) => validSide(s.project, x))
+    );
+    const candidateRec = (row) => {
+      if (row.invalid || !PREVIEW_ID.test(String(row.preview_id))) return null;
+      const existing = load(row.preview_id);
+      if (existing) return validSpec(existing.spec) ? { rec: existing, persisted: true } : null;
+      if (!validSpec(row.spec) || idOf(row.spec) !== row.preview_id) return null;
+      return { rec: { id: row.preview_id, spec: row.spec, made: row.created ?? new Date().toISOString(), key: null }, persisted: false };
+    };
+    // Phase 1: previews (validated before any disk write, capped, strict owner-first order).
     for (const row of rows) {
       if (row.kind !== 'preview') continue;
-      let rec = ensureRec(row);
-      if (!rec) { persistRemove('preview', row.preview_id); dropped++; continue; }
+      const cand = candidateRec(row);
+      if (!cand) { persistRemove('preview', row.preview_id); dropped++; continue; }
       let plan;
-      try { plan = planOf(rec); } catch {
+      try { plan = planOf(cand.rec); } catch {
         persistRemove('preview', row.preview_id);
         dropped++;
         continue;
       }
-      if (rec.key !== plan.key) {
-        if (rec.key && ![...records.values()].some((r) => r !== rec && r.key === rec.key)) fs.rmSync(fileOf(rec.key), { force: true });
-        save({ ...rec, key: plan.key });
-        rec = records.get(rec.id);
-      }
       if (fs.existsSync(fileOf(plan.key))) {
-        persistRemove('preview', rec.id);
+        if (cand.persisted && cand.rec.key !== plan.key) save({ ...cand.rec, key: plan.key });
+        persistRemove('preview', cand.rec.id);
         skipped++;
         continue;
       }
       if (queued(plan.key) || isLater(plan.key)) continue;
       const isOwner = row.qos === 'owner';
-      if (plan.key !== row.render_key) {
-        persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: row.qos, lane: isOwner ? null : row.lane, wait: row.wait, spec: rec.spec });
-      }
-      if (isOwner && queue.filter((q) => !q.lane).length >= RENDERS_ALL) {
-        if (later.length < LATER_MAX) later.push({ plan, rec, lane: null, owner: true });
-        else { persistRemove('preview', rec.id); dropped++; continue; }
+      const lane = isOwner ? null : (typeof row.lane === 'string' && row.lane ? row.lane : 'agent');
+      if (isOwner) {
+        if (queue.filter((q) => q.owner).length >= RENDERS_ALL && later.length >= LATER_MAX) {
+          if (!cand.persisted) plans.delete(cand.rec.id);
+          persistRemove('preview', cand.rec.id);
+          dropped++;
+          continue;
+        }
       } else {
-        queue.push({ plan, rec, lane: isOwner ? null : row.lane, owner: isOwner });
+        const agents = queue.filter((q) => !q.owner).length;
+        const mine = queue.filter((q) => !q.owner && q.lane === lane).length;
+        if (agents >= RENDERS_ALL || mine >= LANE_RENDERS) {
+          if (!cand.persisted) plans.delete(cand.rec.id);
+          persistRemove('preview', cand.rec.id);
+          dropped++;
+          continue;
+        }
+      }
+      let rec = cand.rec;
+      if (!cand.persisted || rec.key !== plan.key) {
+        if (cand.persisted && rec.key && ![...records.values()].some((r) => r !== rec && r.key === rec.key)) fs.rmSync(fileOf(rec.key), { force: true });
+        save({ ...rec, key: plan.key });
+        rec = records.get(rec.id);
+      }
+      if (plan.key !== row.render_key) {
+        persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: row.qos, lane, wait: row.wait, spec: rec.spec });
+      }
+      if (isOwner && queue.filter((q) => q.owner).length >= RENDERS_ALL) {
+        later.push({ plan, rec, lane: null, owner: true });
+      } else {
+        queue.push({ plan, rec, lane, owner: isOwner });
       }
       previewsRecovered++;
     }
     pump();
+    // Phase 2: stills (validated and re-planned under current holds before any disk write).
     for (const row of rows) {
       if (row.kind !== 'still') continue;
       if (stopping) break;
-      const rec = ensureRec(row);
-      if (!rec) { persistRemove('still', row.preview_id); dropped++; continue; }
+      if (stillsRecovered >= STILLS_AT_ONCE + STILLS_WAITING) {
+        persistRemove('still', row.preview_id);
+        dropped++;
+        continue;
+      }
+      const cand = candidateRec(row);
+      if (!cand) { persistRemove('still', row.preview_id); dropped++; continue; }
       let res;
-      try { res = await stillPlanOf(rec); } catch { res = { sp: null }; }
+      try { res = await stillPlanOf(cand.rec); } catch { res = { sp: null }; }
       if (!res?.sp) {
         persistRemove('still', row.preview_id);
         dropped++;
@@ -1076,7 +1138,8 @@ export function createPreviews({
         skipped++;
         continue;
       }
-      ensureStill(res.sp, { first: row.first, previewId: rec.id, spec: rec.spec });
+      if (!cand.persisted) save(cand.rec);
+      ensureStill(res.sp, { first: row.first, previewId: cand.rec.id, spec: cand.rec.spec });
       stillsRecovered++;
     }
     return { previews: previewsRecovered, stills: stillsRecovered, skipped, dropped };

@@ -415,3 +415,91 @@ test('film_parts patch enforces scene-scoped 403, hides unshared class P names, 
     await d.stop();
   }
 });
+
+test('planFilmPatch never writes a Class P scene name into a Class D event payload, succeeds after scene split, and refuses unknown top-level fields on owner film patch', async () => {
+  const d = await startTestDaemon('film-parts-patch-regressions', { fcpWatch: false });
+  try {
+    seedProject(d.store, 'film');
+    const tokA = await mint(d, 'agent-a', ['read', 'propose']);
+    const tokB = await mint(d, 'agent-b', ['read', 'propose']);
+
+    // 1. Class P name must NEVER leak into a Class D film_parts event payload when touching by scene id without name.
+    const created = await tool(d, tokA, 'film_parts', {
+      project: 'film',
+      patch: [{ op: 'upsert_part', name: 'UltraSecretSceneName42', class: 'P', current: P1A }],
+    });
+    assert.equal(created.status, 201, created.text);
+    const secretId = created.json.scenes[0].id;
+
+    // Agent B (share.private is off) updates the Class P scene by id with only a line (no name passed).
+    const patched = await tool(d, tokB, 'film_parts', {
+      project: 'film',
+      patch: [{ op: 'upsert_part', scene: secretId, line: 'Public line note.' }],
+    });
+    assert.equal(patched.status, 201, patched.text);
+
+    // Check EVERY Class D event in SQLite: none may carry UltraSecretSceneName42!
+    const classDEvents = d.store.db.prepare("SELECT id, kind, class, payload FROM events WHERE project = 'film' AND class = 'D'").all();
+    for (const ev of classDEvents) {
+      assert.ok(!String(ev.payload).includes('UltraSecretSceneName42'), `Class D event ${ev.id} (${ev.kind}) leaked Class P scene name: ${ev.payload}`);
+    }
+
+    // 2. Owner film patch touching a Class P scene must also never put a Class P scene name into a Class D event.
+    const ownerTouch = await ownerPost(d, 'film', {
+      project: 'film',
+      patch: [{ op: 'upsert_part', scene: secretId, line: 'Owner public line.' }],
+    });
+    assert.equal(ownerTouch.status, 201, ownerTouch.text);
+    const classDAfterOwner = d.store.db.prepare("SELECT id, kind, class, payload FROM events WHERE project = 'film' AND class = 'D'").all();
+    for (const ev of classDAfterOwner) {
+      assert.ok(!String(ev.payload).includes('UltraSecretSceneName42'), `Owner Class D event ${ev.id} leaked Class P scene name: ${ev.payload}`);
+    }
+
+    // 3. Owner film patch refuses unknown top-level keys with 422 code 'unknown-field'.
+    const badTop = await request(`${d.api}/api/owner/begin`, {
+      method: 'POST', headers: board(d),
+      body: { ops: [{ op: 'film', project: 'film', patch: [{ op: 'upsert_part', name: 'X', current: null }], bogus: 1 }] },
+    });
+    assert.equal(badTop.status, 422, badTop.text);
+    assert.equal(badTop.json.problems[0].code, 'unknown-field');
+    assert.equal(badTop.json.problems[0].field, 'bogus');
+
+    // 4. Splitting a Final Cut scene MUST NOT break subsequent owner film patch calls!
+    const splitProj = 'split-then-patch';
+    seedProject(d.store, splitProj);
+    const init = await ownerPost(d, 'film', {
+      project: splitProj,
+      parts: [
+        { name: 'Act One', current: P1A },
+        { name: 'Act Two', current: P2A },
+      ],
+    });
+    assert.equal(init.status, 201, init.text);
+    const before = storyOf(d.store, splitProj, { reader: OWNER_READER });
+    const actOneId = before.film.children[0].id;
+    const actTwoId = before.film.children[1].id;
+
+    // Split Act One at 2s into two sub-ranges of P1A.
+    const split = await ownerPost(d, 'scene', { project: splitProj, action: 'split', scene: actOneId, at_s: 2, names: ['Act One A', 'Act One B'] });
+    assert.equal(split.status, 201, split.text);
+
+    // Subsequent owner film patch MUST succeed (previously failed 422 "sequence is listed as current for two parts")!
+    const afterSplit = await ownerPost(d, 'film', {
+      project: splitProj,
+      patch: [
+        { op: 'upsert_part', name: 'Act Three', current: P3A },
+        { op: 'add_version', scene: actTwoId, sequence: P2B, label: 'Alt Act Two', current: true },
+      ],
+    });
+    assert.equal(afterSplit.status, 201, afterSplit.text);
+
+    const story = storyOf(d.store, splitProj, { reader: OWNER_READER });
+    assert.deepEqual(story.film.children.map((c) => c.name), ['Act One A', 'Act One B', 'Act Two', 'Act Three']);
+    assert.equal(story.film.children[2].cut.pieces[0].sequence, P2B);
+    assert.equal(story.film.children[3].cut.pieces[0].sequence, P3A);
+    assert.equal(d.store.verifyChain().ok, true);
+    assert.deepEqual(d.store.rebuildViews().changed, []);
+  } finally {
+    await d.stop();
+  }
+});

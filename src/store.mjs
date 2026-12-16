@@ -1561,10 +1561,23 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const sql = kind
         ? "SELECT * FROM preview_queue WHERE kind = ? ORDER BY (qos = 'owner') DESC, first DESC, id ASC"
         : "SELECT * FROM preview_queue ORDER BY (qos = 'owner') DESC, first DESC, id ASC";
-      return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()).map((r) => ({
-        id: r.id, kind: r.kind, preview_id: r.preview_id, render_key: r.render_key, qos: r.qos,
-        lane: r.lane ?? null, wait: !!r.wait, first: !!r.first, spec: r.spec ? JSON.parse(r.spec) : null, created: r.created,
-      }));
+      return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()).map((r) => {
+        let spec = null;
+        let invalid = false;
+        if (r.spec !== null && r.spec !== undefined) {
+          try {
+            const parsed = JSON.parse(r.spec);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) spec = parsed;
+            else invalid = true;
+          } catch {
+            invalid = true;
+          }
+        }
+        return {
+          id: r.id, kind: r.kind, preview_id: r.preview_id, render_key: r.render_key, qos: r.qos,
+          lane: r.lane ?? null, wait: !!r.wait, first: !!r.first, spec, invalid, created: r.created,
+        };
+      });
     },
 
     // ---------- views and the log ----------

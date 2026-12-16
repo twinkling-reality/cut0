@@ -236,7 +236,7 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
       else it = { ...it, ...kindsOf(libAsset), missing: true };
       if (!lib && !file) it = { ...it, picture: true, sound: false, missing: true };
     } else if (OPAQUE_KINDS.has(it.kind)) it = { ...it, opaque: true };
-    else if (CARD_KINDS.has(it.kind) && it.lane === 0) it = { ...it, opaque: true };
+    else if (it.kind === 'generator' && it.lane === 0) it = { ...it, opaque: true };
     // A split edit (a J or an L cut inside the clip): its sound plays over its own range, from its
     // own source range, and the clip's picture plays without it.
     const sp = v.audio;
@@ -478,6 +478,7 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
     const s = it.src.add(t.sub(it.at)).toNumber();
     return h.some(([a, b]) => s >= a && s < b);
   };
+  const heldVideoAt = (t) => live.find((it) => it.picture && it.file && it.at.cmp(t) <= 0 && it.end.cmp(t) > 0 && heldAt(it, t)) ?? null;
   const pastEnd = (it, t) => !!it.fileEnd && it.src.add(t.sub(it.at)).cmp(it.fileEnd) >= 0;
   const lines = new Set();
   const tops = new Set();
@@ -501,8 +502,11 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
         if (!card || cmp > 0 || (cmp === 0 && it.at.cmp(card.at) > 0)) card = it;
       }
       piece = card ? { from: a, to: b, black: 'not expanded', kind: card.kind } : { from: a, to: b, black: 'nothing' };
-    }
-    else if (top.opaque || top.missing || !top.file) piece = { from: a, to: b, black: top.opaque ? 'not expanded' : 'no file', ...(top.opaque ? { kind: top.kind } : {}) };
+    } else if (top.opaque && CARD_KINDS.has(top.kind)) {
+      const held = heldVideoAt(m);
+      if (held) { piece = { from: a, to: b, black: 'held' }; lines.add(`held media at ${where(held)} (black and silent)`); }
+      else piece = { from: a, to: b, black: 'not expanded', kind: top.kind };
+    } else if (top.opaque || top.missing || !top.file) piece = { from: a, to: b, black: top.opaque ? 'not expanded' : 'no file', ...(top.opaque ? { kind: top.kind } : {}) };
     else if (heldAt(top, m)) { piece = { from: a, to: b, black: 'held' }; lines.add(`held media at ${where(top)} (black and silent)`); }
     else if (pastEnd(top, m)) { piece = { from: a, to: b, black: 'past the end' }; lines.add(`clip at ${where(top)} runs past the end of its file (black after it)`); }
     else piece = { from: a, to: b, file: top.file, src: top.still ? ZERO : top.src.add(a.sub(top.at)), still: top.still };

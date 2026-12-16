@@ -326,3 +326,59 @@ test('live queue runs owner-QoS strictly ahead of waiting agent previews and pro
     await d.stop();
   }
 });
+
+test('recovery handles corrupted JSON, path-traversal ids, unvalidated specs, and caps recovered agent rows without crashing daemon startup', async () => {
+  const dir = tmpDir('preview-queue-hardened');
+  const footage = path.join(dir, 'footage');
+  const dataDir = path.join(dir, 'data');
+  fs.mkdirSync(footage, { recursive: true });
+  await makeClip(path.join(footage, 'clip.mp4'), 'red', 10);
+
+  let d = await startTestDaemon('pq-hard-1', { dataDir, loadLimit: -1, pollMs: 25, fcpWatch: false });
+  let ids;
+  try {
+    ids = await registerClips(d, footage, ['clip.mp4']);
+    const db = d.store.db;
+    const now = new Date().toISOString();
+    const ins = db.prepare('INSERT INTO preview_queue (kind, preview_id, render_key, qos, lane, wait, first, spec, created) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)');
+
+    // 1. Corrupted JSON in spec column (must not crash listPreviewQueue or startDaemon).
+    ins.run('preview', 'v0000000000000001', 'k1', 'owner', null, '{not-valid-json', now);
+    // 2. Path-traversal preview_id (must NEVER write outside previews dir).
+    ins.run('preview', '../escaped-preview', 'k2', 'owner', null, JSON.stringify({ project: 'film', recipe: 'range', sides: [] }), now);
+    // 3. Nested non-existent path preview_id (must NOT crash with ENOENT).
+    ins.run('still', 'nonexistent/dir/x', 'k3', 'owner', null, JSON.stringify({ project: 'film', recipe: 'range', sides: [] }), now);
+    // 4. Well-formed preview_id with invalid spec (unknown project/asset) must NOT write a .json record to disk!
+    const badId = 'v0000000000000004';
+    ins.run('preview', badId, 'k4', 'owner', null, JSON.stringify({ v: 3, project: 'no-such-proj', recipe: 'range', sides: [{ kind: 'asset', asset: 'a0000000000000000', in: '0', out: '1' }] }), now);
+    const badStillId = 'v0000000000000005';
+    ins.run('still', badStillId, 'k5', 'owner', null, JSON.stringify({ v: 3, project: 'film', recipe: 'range', sides: [{ kind: 'asset', asset: 'a0000000000000000', in: '0', out: '1' }] }), now);
+
+    // 5. Insert 4 persisted agent previews for the SAME lane (exceeding LANE_RENDERS = 2) so recovery must cap them.
+    const validIds = [];
+    for (let i = 0; i < 4; i++) {
+      const reqObj = { project: 'film', recipe: 'range', of: { asset: ids['clip.mp4'], in: i, out: i + 1 } };
+      const looked = d.previews.lookup(reqObj);
+      const spec = { v: 3, project: 'film', recipe: 'range', sides: [{ kind: 'asset', asset: ids['clip.mp4'], in: String(i), out: String(i + 1) }] };
+      validIds.push(looked.id);
+      ins.run('preview', looked.id, `kvalid${i}`, 'agent', 'flood-lane', JSON.stringify(spec), now);
+    }
+    await d.stop();
+
+    // Restart daemon: MUST start cleanly without throwing or leaking bound ports!
+    d = await startTestDaemon('pq-hard-2', { dataDir, loadLimit: 1000, pollMs: 25, fcpWatch: false });
+    await d.previews.idle();
+
+    // No path-traversal file written outside previews dir!
+    assert.equal(fs.existsSync(path.join(dataDir, 'escaped-preview.json')), false, 'path traversal blocked');
+    // Invalid specs MUST NOT have persisted .json files on disk!
+    assert.equal(fs.existsSync(path.join(d.previews.dir, `${badId}.json`)), false, 'invalid preview spec not saved to disk');
+    assert.equal(fs.existsSync(path.join(d.previews.dir, `${badStillId}.json`)), false, 'invalid still spec not saved to disk');
+    // Only LANE_RENDERS (2) of the 4 flood-lane agent previews should have been recovered and rendered!
+    assert.equal(d.previews.state.renders, 2, `expected LANE_RENDERS=2 recovered agent renders, got ${d.previews.state.renders}`);
+    // Queue table must be completely clean (all corrupted, invalid, excess, and completed rows deleted).
+    assert.equal(d.store.listPreviewQueue().length, 0, 'all corrupted/excess/completed rows cleaned up');
+  } finally {
+    await d?.stop();
+  }
+});

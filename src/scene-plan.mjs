@@ -718,6 +718,8 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
   if (input.replace !== undefined) fail('replace', 'replace applies to parts or sequences, not patch.');
   if (input.prior_routes !== undefined) fail('prior_routes', 'prior_routes applies to parts, not patch.');
   if (input.names !== undefined) fail('names', 'names applies to sequences, not patch.');
+  const topBad = unknownFields(input, owner ? ['project', 'patch'] : ['project', 'patch', 'lane'], { what: owner ? 'film patch' : 'film_parts' });
+  if (topBad.length) throw new Refusal(topBad);
   if (!Array.isArray(input.patch) || !input.patch.length || input.patch.length > MAX_SECTIONS) {
     fail('patch', `patch lists 1 to ${MAX_SECTIONS} operations (${PATCH_OPS.join(', ')}).`);
   }
@@ -772,7 +774,8 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
   for (const n of nodes.values()) {
     if (n === root) continue;
     const cut = n.row.cut;
-    const currentSeq = cut?.pieces?.length === 1 && cut.pieces[0].kind === 'final-cut' ? cut.pieces[0].sequence : null;
+    const fcPiece = cut?.pieces?.length === 1 && cut.pieces[0].kind === 'final-cut' ? cut.pieces[0] : null;
+    const currentSeq = fcPiece && fcPiece.in === 'start' && fcPiece.out === 'end' ? fcPiece.sequence : null;
     working.set(n.id, {
       id: n.id, isNew: false, newN: null, parent: n.row.parent,
       name: n.row.name, key: sceneKey(n.row.name), cls: n.row.class,
@@ -1070,7 +1073,9 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
               }
             }
           }
-          summary.push({ op: 'upsert_part', scene: target.id, name: target.name, current: target.currentSeq });
+          const summaryName = target.cls === 'P' && !seesP ? null : target.name;
+          if (target.cls === 'P' && summaryName !== null) privatePlan = true;
+          summary.push({ op: 'upsert_part', scene: target.id, ...(summaryName !== null ? { name: summaryName } : {}), current: target.currentSeq });
         } else {
           const current = hasCurrent ? entry.current : null;
           let chosen;

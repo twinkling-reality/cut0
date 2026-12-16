@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import cp from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { tmpDir, startTestDaemon, request, board, forged, ownerPost } from './helpers.mjs';
 import { inspect } from '../src/media.mjs';
@@ -184,6 +186,16 @@ before(async () => {
         { kind: 'title', id: 'T5', lane: 0, startR: '0s', durationR: '2s', tc: '00:00:00:00', template: 'Basic Title' },
         clip('C2', 'U-WIDE', 2, 2, 0),
       ]),
+      // Lane 0 title over held video clip on lane -1: MUST report held, NEVER draw title card!
+      proj('P-TITLE-OVER-HELD-NEG', 3, [1280, 720], [{
+        kind: 'title', id: 'T6', lane: 0, startR: '0s', durationR: '3s', tc: '00:00:00:00', template: 'Basic Title',
+        connected: [clip('HN1', 'U-HELD', 0, 3, 0, { lane: -1 })],
+      }]),
+      // Lane 0 generator over held video clip on lane -1: MUST report held, NEVER draw generator card!
+      proj('P-GEN-OVER-HELD-NEG', 3, [1280, 720], [{
+        kind: 'generator', id: 'G2', lane: 0, startR: '0s', durationR: '3s', tc: '00:00:00:00', template: 'Solids',
+        connected: [clip('HN2', 'U-HELD', 0, 3, 0, { lane: -1 })],
+      }]),
     ],
   };
   const joined = { 'U-PORT': ids['portrait.mp4'], 'U-HELD': ids['held.mp4'], 'U-WIDE': ids['wide169.mp4'] };
@@ -297,4 +309,59 @@ test('primary-storyline generators and titles render readable neutral still card
 
   // Truly unrenderable opaque item (unexpanded sequence with no read) keeps why: 'not drawn'.
   assert.deepEqual(unrendered, { id: unrendered.id, status: 'none', why: 'not drawn' });
+});
+
+test('lane 0 title and generator NEVER shadow a held video clip on lane -1, and in-flight partial holds block still write', async () => {
+  const [titleNeg, genNeg] = await settled([
+    range(sequenceAssetId('P-TITLE-OVER-HELD-NEG'), 0, 3),
+    range(sequenceAssetId('P-GEN-OVER-HELD-NEG'), 0, 3),
+  ]);
+  assert.deepEqual(titleNeg, { id: titleNeg.id, status: 'none', why: 'held' }, 'lane 0 title must not shadow held lane -1 clip');
+  assert.deepEqual(genNeg, { id: genNeg.id, status: 'none', why: 'held' }, 'lane 0 generator must not shadow held lane -1 clip');
+
+  // Preview plans for both sequences must also enforce the hold on lane -1!
+  for (const pid of ['P-TITLE-OVER-HELD-NEG', 'P-GEN-OVER-HELD-NEG']) {
+    const pv = await api('/api/board/preview', { method: 'POST', headers: board(d), body: range(sequenceAssetId(pid), 0, 2) });
+    assert.equal(pv.status, 201, pv.text);
+    assert.match(pv.json.not_shown.join('\n'), /held media/, `${pid} preview must report held media`);
+  }
+
+  // In-flight partial range hold: pause ffmpeg mid-still, place partial hold covering sp.src, resume -> file MUST NOT be written!
+  const beforeFiles = new Set(fs.readdirSync(d.previews.stillsDir).filter((f) => f.endsWith('.jpg') && !f.includes('.part-')));
+  const origSpawn = cp.spawn;
+  let paused = null;
+  let armed = true;
+  cp.spawn = (cmd, args, ...rest) => {
+    const child = origSpawn(cmd, args, ...rest);
+    if (armed && Array.isArray(args) && args.includes('image2')) {
+      armed = false;
+      child.kill('SIGSTOP');
+      paused = child;
+    }
+    return child;
+  };
+  syncBuiltinESMExports();
+  try {
+    const req = range(ids['wide169.mp4'], 1, 2);
+    const pending = await api('/api/board/stills', { method: 'POST', headers: board(d), body: { stills: [req] } });
+    assert.equal(pending.status, 200, pending.text);
+    assert.equal(pending.json.stills[0].status, 'pending');
+    assert.ok(paused, 'still ffmpeg paused in flight');
+
+    // Place a partial hold covering [0.5, 1.5] (includes sp.src = 1) while ffmpeg is paused!
+    assert.equal((await ownerPost(d, 'hold', { asset: ids['wide169.mp4'], hold: [[0.5, 1.5]] })).status, 201);
+    paused.kill('SIGCONT');
+    paused = null;
+    await d.previews.idle();
+
+    const afterFiles = new Set(fs.readdirSync(d.previews.stillsDir).filter((f) => f.endsWith('.jpg') && !f.includes('.part-')));
+    const added = [...afterFiles].filter((f) => !beforeFiles.has(f));
+    assert.deepEqual(added, [], `in-flight partially held still must never be written to disk: ${added}`);
+  } finally {
+    if (paused) { try { paused.kill('SIGCONT'); } catch { /* gone */ } }
+    cp.spawn = origSpawn;
+    syncBuiltinESMExports();
+    // Clean up hold so nothing leaks to any later test.
+    await ownerPost(d, 'release', { asset: ids['wide169.mp4'] });
+  }
 });

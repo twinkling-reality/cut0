@@ -632,15 +632,35 @@ export async function startDaemon(opts = {}) {
     }
   };
 
-  for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
-  ingest.start();
-  await previews.recover();
-  if (opts.fcpWatch !== false) fcpWatch.start();
-  if (opts.fcpBases !== false) door.bases.start();
-  if (opts.claudeCode !== false) claudeCode.start();
-  // A backup every night, into the data folder's backups folder unless --backups names another.
+  let backups = null;
   const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
-  const backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
+  const cleanup = async () => {
+    stream.stop();
+    backups?.stop();
+    // A listen first: its page closes while its tap still holds the sound.
+    await listener.stopAll();
+    await runner.stopAll();
+    fcpWatch.stop();
+    await door.bases.stop();
+    claudeCode.stop();
+    await ingest.stop();
+    await previews.stop();
+    await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
+    store.close();
+  };
+  try {
+    for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
+    ingest.start();
+    try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
+    if (opts.fcpWatch !== false) fcpWatch.start();
+    if (opts.fcpBases !== false) door.bases.start();
+    if (opts.claudeCode !== false) claudeCode.start();
+    // A backup every night, into the data folder's backups folder unless --backups names another.
+    backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
+  } catch (e) {
+    await cleanup().catch(() => {});
+    throw e;
+  }
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
@@ -648,19 +668,6 @@ export async function startDaemon(opts = {}) {
     ownerSession: session, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
-    async stop() {
-      stream.stop();
-      backups?.stop();
-      // A listen first: its page closes while its tap still holds the sound.
-      await listener.stopAll();
-      await runner.stopAll();
-      fcpWatch.stop();
-      await door.bases.stop();
-      claudeCode.stop();
-      await ingest.stop();
-      await previews.stop();
-      await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
-      store.close();
-    },
+    stop: cleanup,
   };
 }
