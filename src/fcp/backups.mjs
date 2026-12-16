@@ -124,7 +124,11 @@ export async function pickNewestBackup(opts = {}) {
       const s3 = fs.existsSync(cand.path) ? snapshot(cand.path) : null;
       same = !!(s3 && s3.key === s2.key && Number(fs.lstatSync(cand.path).ino) === ino2);
     } catch { same = false; }
-    if (same && report.clean) return { picked, attempts, copied: true, copyFolder: path.basename(dest), copy: report };
+    if (same && report.clean) {
+      const res = { picked, attempts, copied: true, copyFolder: path.basename(dest), copy: report };
+      Object.defineProperty(res, '_sourcePath', { value: cand.path, enumerable: false });
+      return res;
+    }
     try { if (fs.existsSync(dest)) removeCopy(dest, allowedRoots); } catch { /* best effort */ }
     attempts.push({ bundle: cand.bundle, result: same ? 'copy not clean' : 'source changed during copy', copyFolder: path.basename(dest) });
   }

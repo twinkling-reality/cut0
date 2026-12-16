@@ -96,7 +96,7 @@ async function copyOf(source, root, { log, wait, copyName = null }) {
     ...(copyName ? { name: copyName } : {}),
     quietSeconds: wait?.quiet, settleSeconds: wait?.settle, maxWaitSeconds: wait?.max,
   });
-  return { folder: path.join(root, r.copyFolder), report: r.copy, picked: r.picked, ours: true };
+  return { folder: path.join(root, r.copyFolder), report: r.copy, picked: r.picked, ours: true, mediaRoot: r._sourcePath ?? null };
 }
 
 // What a read found, without what changes from read to read (when, and where the copy is).
@@ -401,7 +401,11 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
     const library = { catalog: doc.library.catalogVersion ?? null, backup: doc.library.backupDate ?? null, automatic: !!doc.library.isAutomaticBackup };
     if (got.ours) fs.writeFileSync(path.join(got.folder, '.cut0-library'), ownerKey, { mode: 0o600 });
     const libKey = hex('fcp-library', libraryID).slice(0, 16);
-    const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, source), { cacheFile: path.join(root, `.media-${libKey}.json`) });
+    const mediaSource = source.bundle || source.copy ? source : (got.mediaRoot ? { sourceBundle: got.mediaRoot } : {});
+    const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, mediaSource), {
+      cacheFile: path.join(root, `.media-${libKey}.json`),
+      followLinks: !source.copy,
+    });
     const digest = hex(digestOf(doc), toJson(Object.keys(files.ids).sort().map((k) => [k, files.ids[k].content_id]), 0));
     const prev = prevs[libraryID] ?? null;
     const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };

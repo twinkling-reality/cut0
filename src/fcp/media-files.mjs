@@ -1,38 +1,34 @@
 // Which file each media item of a library is. The library keeps, for each asset, a media rep whose
 // projectRelativePath ("Original Media/<file>") is relative to the asset's event folder in the
-// live library, where Final Cut keeps a link to the footage (or the footage itself). The live
-// library is the bundle that was named, or the one a backup's info names. Each file found gets
-// cut0's content id, so a library asset can be joined to the asset cut0 ingested from the same
-// bytes. Paths are class N: they stay in this process, and only content ids and sizes leave it.
+// bundle that was named or copied. Media is resolved only inside that bundle, never through
+// __BackupInfo.plist's originalURL. Each file found gets cut0's content id, so a library asset can
+// be joined to the asset cut0 ingested from the same bytes. Paths are class N: they stay in this
+// process, and only content ids and sizes leave it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Store } from './reader.mjs';
-import { parsePlist } from './plist.mjs';
 import { contentId } from '../media.mjs';
 
-const isMap = (x) => x instanceof Map;
+const safeRel = (s) => typeof s === 'string' && s.length > 0 && !s.startsWith('/') && !s.includes('\0') && !s.split('/').includes('..');
 
-// The live library a copy was made from: the bundle itself, or the original a backup names.
+// The bundle to resolve media inside: only the named or copied bundle, never originalURL.
 export function liveLibraryOf(copyFolder, source = {}) {
   if (source.bundle) return path.resolve(source.bundle);
-  try {
-    const info = parsePlist(fs.readFileSync(path.join(copyFolder, '__BackupInfo.plist')));
-    const url = isMap(info) ? info.get('originalURL') : null;
-    if (typeof url === 'string' && url.startsWith('file://')) return fileURLToPath(url).replace(/\/$/, '');
-  } catch { /* no backup info: a copy of a live library */ }
+  if (source.sourceBundle) return path.resolve(source.sourceBundle);
+  if (source.copy) return path.resolve(source.copy);
   return null;
 }
 
 // uid -> { event folder, projectRelativePath, fileSize } from a copy's databases.
 export function mediaRepsOf(copyFolder) {
   const out = new Map();
-  const lib = new Store(path.join(copyFolder, 'CurrentVersion.flexolibrary'));
+  const root = path.resolve(copyFolder);
+  const lib = new Store(path.join(root, 'CurrentVersion.flexolibrary'));
   for (const ev of lib.ofType('FFEventRecord')) {
     const folder = lib.meta(ev).get('relativePath');
-    if (typeof folder !== 'string' || !folder || folder.includes('..') || folder.startsWith('/')) continue;
-    const file = path.join(copyFolder, folder, 'CurrentVersion.fcpevent');
-    if (!fs.existsSync(file)) continue;
+    if (!safeRel(folder)) continue;
+    const file = path.resolve(root, folder, 'CurrentVersion.fcpevent');
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) continue;
     const st = new Store(file);
     for (const a of st.ofType('FFAsset')) {
       const uid = st.meta(a).get('mediaIdentifier');
@@ -40,7 +36,7 @@ export function mediaRepsOf(copyFolder) {
       for (const r of st.rel(a, 'originalMediaRep')) {
         const m = st.meta(r);
         const rel = m.get('projectRelativePath');
-        if (typeof rel === 'string' && rel && !rel.startsWith('/') && !rel.split('/').includes('..')) {
+        if (safeRel(rel)) {
           out.set(uid, { folder, rel, size: typeof m.get('fileSize') === 'number' ? m.get('fileSize') : null });
           break;
         }
@@ -52,19 +48,30 @@ export function mediaRepsOf(copyFolder) {
 
 // Content ids of the media files, with a cache of earlier answers by file identity (device, inode,
 // size, modification time), so a library read every few minutes does not reread the footage.
-export async function mediaIdsOf(copyFolder, live, { cacheFile = null } = {}) {
+export async function mediaIdsOf(copyFolder, live, { cacheFile = null, followLinks = true } = {}) {
   const cache = (() => { try { return cacheFile ? JSON.parse(fs.readFileSync(cacheFile, 'utf8')) : {}; } catch { return {}; } })();
-  const next = { ...cache };
+  const next = {};
   const ids = {};
   let found = 0; let missing = 0; let hashed = 0;
+  const liveRoot = live ? path.resolve(live) : null;
+  const realRoot = liveRoot ? (() => { try { return fs.realpathSync(liveRoot); } catch { return null; } })() : null;
   const reps = mediaRepsOf(copyFolder);
   for (const [uid, rep] of reps) {
-    if (!live) { missing++; continue; }
-    const at = path.join(live, rep.folder, rep.rel);
+    if (!liveRoot) { missing++; continue; }
+    const at = path.resolve(liveRoot, rep.folder, rep.rel);
+    if (!at.startsWith(liveRoot + path.sep)) { missing++; continue; }
     let file; let st;
     try {
-      file = fs.realpathSync(at);
-      st = fs.statSync(file);
+      if (!followLinks) {
+        const lst = fs.lstatSync(at);
+        if (lst.isSymbolicLink() || !lst.isFile()) { missing++; continue; }
+        file = fs.realpathSync(at);
+        if (!realRoot || !file.startsWith(realRoot + path.sep)) { missing++; continue; }
+        st = lst;
+      } else {
+        file = fs.realpathSync(at);
+        st = fs.statSync(file);
+      }
     } catch { missing++; continue; }
     if (!st.isFile()) { missing++; continue; }
     const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`;
@@ -77,5 +84,5 @@ export async function mediaIdsOf(copyFolder, live, { cacheFile = null } = {}) {
     found++;
   }
   if (cacheFile) fs.writeFileSync(cacheFile, JSON.stringify(next), { mode: 0o600 });
-  return { ids, found, missing, hashed, live: !!live };
+  return { ids, found, missing, hashed, live: !!liveRoot };
 }
