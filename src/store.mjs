@@ -17,7 +17,7 @@ import { Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr } from './refus
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
-  mergeHolds, checkHold, checkRanges, round6,
+  mergeHolds, checkHold, checkRanges, round6, checkSceneRole,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
@@ -292,7 +292,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
   const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded')) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role')) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
@@ -729,7 +729,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
     let s = null;
     if (input.about !== undefined) {
       const getAsset = (id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null);
-      s = parseSubject(input.about, { project, getAsset }, 'about');
+      s = parseSubject(input.about, { project, getAsset, getScene: (val, f) => store.sceneFor(project, val, f) }, 'about');
     }
     const payload = { ...w, ...(s ? { subject: s.subject } : {}), ...(env.type === 'owner' ? { request: requestMeta(request) } : {}) };
     if (env.relayed_by) payload.relayed_by = env.relayed_by;
@@ -740,6 +740,7 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       const v = validateVerdict(input || {});
       const row = q.claim.get(v.target);
       if (!row) throw new Refusal({ field: 'target', fix: `claim ${v.target} does not exist.` }, 404);
+      if (v.verdict === 'edit' && row.predicate === 'scene.role') v.value = checkSceneRole(v.value, 'value');
       return { kind: 'verdict', project: row.project, ref: v.target, about: row.asset ? { asset: row.asset, in: row.t_in, out: row.t_out } : null, class: 'D', payload: { ...v, request: requestMeta(request) } };
     },
     words: (input, request) => wordsDraft(OWNER, input, request),
@@ -1064,9 +1065,16 @@ export function openStore(file, { key = null, onHead = null, now = () => Date.no
       if (!Array.isArray(list) || list.length === 0) throw new Refusal({ field: 'claims', fix: 'claims is a list of one or more claims.' });
       if (list.length > 500) throw new Refusal({ field: 'claims', fix: `send at most 500 claims at once; this had ${list.length}.` });
       const getAsset = (id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null);
+      const getScene = (val, f) => store.sceneFor(project, val, f);
       const clean = list.map((c, i) => {
         const v = validateClaim(c, i);
-        const s = parseSubject(v.subject, { project, getAsset }, `claims[${i}].subject`);
+        const s = parseSubject(v.subject, { project, getAsset, getScene }, `claims[${i}].subject`);
+        if (v.predicate === 'scene.role') {
+          if (!s.scene || s.scene === 'film') {
+            throw new Refusal({ field: `claims[${i}].subject`, fix: 'scene.role claims apply to a scene inside the film: use "cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}.' });
+          }
+          v.value = checkSceneRole(v.value, `claims[${i}].value`);
+        }
         if (v.supersedes) {
           const old = q.claim.get(v.supersedes);
           const fix = (why) => new Refusal({ field: `claims[${i}].supersedes`, fix: why });

@@ -414,7 +414,7 @@ test('remove counts the notes a scene holds from scenes a change ended, and only
 test('each scene change is refused, with the fix, when it would lose material, go too deep, or name what is not there', () => {
   const { s, alpha, detail, beta, gamma, quiet } = changing('scenes-refusals');
   const no = (input, re, status) => assert.throws(() => change(s, input), refusal(re, status), JSON.stringify(input));
-  no({ action: 'cut' }, /action is one of add, rename, split, divide, merge, boundary, order, nest, unnest, remove/);
+  no({ action: 'cut' }, /action is one of add, rename, role, split, divide, merge, boundary, order, nest, unnest, remove/);
   no({ action: 'split' }, /add scene: a scene's id/);
   no({ action: 'split', scene: 'Omega', at_s: 1 }, /no scene named "Omega" in project demo/, 404);
   no({ action: 'split', scene: 'sc999999', at_s: 1 }, /no scene sc999999/, 404);
@@ -613,5 +613,69 @@ test('threads run across scenes, made by the owner or a lane: they span scenes a
   const snap = s.snapshot();
   s.rebuild();
   assert.deepEqual(s.snapshot(), snap);
+  s.close();
+});
+
+test('scene role: owner op and scene.role claims, 1 to 3 arbitrary words, owner precedence, class P withholding, rebuild', () => {
+  const s = fresh('scene-role');
+  createScenePlans({ store: s });
+  const other = agentActor('lane-b', { tool: 'test-model' });
+  const a1 = `sc${change(s, { action: 'add', name: 'Intro Beat' }).id}`;
+  const a2 = `sc${change(s, { action: 'add', name: 'Final Beat' }).id}`;
+  const read = (reader = OWNER_READER) => storyOf(s, 'demo', { reader });
+  const find = (id, reader = OWNER_READER) => read(reader).film.children.find((x) => x.id === id);
+  const agent = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
+
+  assert.equal(find(a1).role, null);
+  // Validation: 1 to 3 words, single line, max 60 chars; no fixed list.
+  for (const bad of ['', '   ', 'one\ntwo', 'one two three four', 'a'.repeat(61), 42]) {
+    assert.throws(() => change(s, { action: 'role', scene: a1, role: bad }), refusal(/role/), JSON.stringify(bad));
+    assert.throws(() => s.propose(lane, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.role', value: bad }]), refusal(/value/), JSON.stringify(bad));
+  }
+  assert.throws(() => s.propose(lane, 'demo', [{ subject: 'project', predicate: 'scene.role', value: 'hook' }]), refusal(/scene\.role/));
+
+  // Agent proposes scene.role via URI and via object { scene: key }.
+  const [c1] = s.propose(lane, 'demo', [{ subject: `cut0://scene/demo/${a1}`, predicate: 'scene.role', value: '  cold   open  ' }]);
+  assert.equal(find(a1).role.text, 'cold open');
+  assert.equal(find(a1).role.by.lane, 'lane-a');
+  assert.equal(typeof find(a1).role.time, 'string');
+  const [c2] = s.propose(other, 'demo', [{ subject: { scene: 'final-beat' }, predicate: 'scene.role', value: 'quiet coda' }]);
+  assert.equal(find(a2).role.text, 'quiet coda');
+  assert.equal(find(a2).role.by.lane, 'lane-b');
+
+  // Owner accepts/edits agent claim: promotes to owner precedence, later agent claim cannot override.
+  owner(s, { op: 'verdict', target: c2, verdict: 'edit', value: 'earned payoff' });
+  assert.deepEqual(find(a2).role.by, { owner: true });
+  assert.equal(find(a2).role.text, 'earned payoff');
+  s.propose(lane, 'demo', [{ subject: { scene: a2 }, predicate: 'scene.role', value: 'wrong guess' }]);
+  assert.equal(find(a2).role.text, 'earned payoff');
+  assert.deepEqual(find(a2).role.by, { owner: true });
+
+  // Owner scene role action overrides agent claim; later agent claim cannot override or clear it.
+  change(s, { action: 'role', scene: a1, role: 'bright spark' });
+  assert.equal(find(a1).role.text, 'bright spark');
+  assert.deepEqual(find(a1).role.by, { owner: true });
+  s.propose(other, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.role', value: 'slow intro' }]);
+  assert.equal(find(a1).role.text, 'bright spark');
+
+  // Class P role is withheld from agents that cannot read class P, keeping by and time.
+  change(s, { action: 'role', scene: a1, role: 'family reveal', class: 'P' });
+  assert.equal(find(a1, OWNER_READER).role.text, 'family reveal');
+  const hidden = find(a1, agent).role;
+  assert.equal(hidden.text, undefined);
+  assert.match(hidden.withheld, /^class P:/);
+  assert.deepEqual(hidden.by, { owner: true });
+  assert.equal(typeof hidden.time, 'string');
+
+  // Owner clears role with null: role becomes null (older agent claims do not resurface).
+  change(s, { action: 'role', scene: a1, role: null });
+  assert.equal(find(a1).role, null);
+
+  // Rebuild matches snapshot and story read identically.
+  const snap = s.snapshot();
+  const beforeRebuild = read();
+  s.rebuild();
+  assert.deepEqual(s.snapshot(), snap);
+  assert.deepEqual(read(), beforeRebuild);
   s.close();
 });

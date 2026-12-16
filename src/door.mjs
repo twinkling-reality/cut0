@@ -240,8 +240,30 @@ export function createDoor({ store, ingest, dataDir, keyDir = null, origin, foot
     const w = isStr(of) ? writeScopeOf(store, of) : null;
     return w ? [{ project: w.project, ...(w.scenes ? { scenes: [...w.scenes] } : {}), field: 'lane' }] : [{ unknown: `${isStr(of) ? of : 'that lane'} has no work inside yours`, field: 'lane' }];
   }
+  const claimScenes = (a) => () => {
+    if (!Array.isArray(a?.claims) || !isStr(a?.project)) return [];
+    const out = [];
+    a.claims.forEach((c, i) => {
+      const sub = c?.subject;
+      let sceneVal = null;
+      if (typeof sub === 'string') {
+        const m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(sub);
+        if (m) {
+          if (m[1] !== a.project) { out.push({ project: m[1], field: `claims[${i}].subject` }); return; }
+          try { sceneVal = decodeURIComponent(m[2]); } catch { out.push({ unknown: 'invalid scene address', field: `claims[${i}].subject` }); return; }
+        }
+      } else if (sub && typeof sub === 'object' && !Array.isArray(sub) && sub.scene !== undefined && sub.asset === undefined) {
+        sceneVal = sub.scene;
+      }
+      if (sceneVal === null) return;
+      const s = store.sceneFor(a.project, sceneVal, `claims[${i}].subject`);
+      if (s?.id) out.push({ project: a.project, scene: s.id, field: `claims[${i}].subject` });
+      else out.push({ unknown: `no scene is named ${JSON.stringify(sceneVal)}`, field: `claims[${i}].subject` });
+    });
+    return out;
+  };
   const LANDS = {
-    propose: (a, ctx) => [here(a), declaredScene(a), ...lists(a, ctx)],
+    propose: (a, ctx) => [here(a), declaredScene(a), claimScenes(a), ...lists(a, ctx)],
     board_post: (a) => [here(a), declaredScene(a)],
     lane_checkpoint: () => OWN,
     ingest: (a) => [here(a)],

@@ -39,14 +39,14 @@
 // material there.
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
-import { readTime, round6 } from './records.mjs';
+import { readTime, round6, checkSceneRole } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
 
 export const MAX_SCENES = 200;
 export const REASON_MAX = 2000;
 // The fields a change is asked for with, as a proposal keeps them.
-const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences'];
+const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'role'];
 const MAX_SECTIONS = 50;
 const secs = (q) => round6(q.toNumber());
 const cutOf = (segs) => {
@@ -150,6 +150,7 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
   const sameClass = (n) => (n.row.class === 'P' ? 'P' : 'D');
   const fields = {};
   const patch = { create: [], move: [], set: [], end: [] };
+  let privatePlan = false;
 
   switch (action) {
     case 'add': {
@@ -182,6 +183,15 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       // The name it had is in the patch: a change asked for on an older name no longer fits.
       patch.set.push({ id: n.id, name, class: cls, was: n.row.name });
       Object.assign(fields, { scene: n.id, name, class: cls });
+      break;
+    }
+    case 'role': {
+      const n = node('scene', input.scene);
+      const role = input.role === undefined || input.role === null ? null : checkSceneRole(input.role, 'role');
+      const cls = classOf(input.class, 'D');
+      if (role !== null && cls === 'P') privatePlan = true;
+      patch.set.push({ id: n.id, role, role_class: role === null ? null : cls, was_role: n.row.role ?? null });
+      Object.assign(fields, { scene: n.id, role, class: cls });
       break;
     }
     case 'split': {
@@ -350,7 +360,7 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
     return sorted.map((x) => parent.children[x]);
   }
   for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
-  return { action, fields, patch, class: named.some((x) => x.cls === 'P') ? 'P' : 'D' };
+  return { action, fields, patch, class: privatePlan || named.some((x) => x.cls === 'P') ? 'P' : 'D' };
 }
 
 // What scenes hold that a removal would leave without a scene: decisions and versions, the owner's

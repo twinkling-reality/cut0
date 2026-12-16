@@ -89,6 +89,24 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const stepsOf = new Map();
   for (const s of store.listSteps({ project })) if (s.branch) stepsOf.set(s.branch, [...(stepsOf.get(s.branch) ?? []), s]);
   const onVersions = standing.filter((p) => p.branches && RULING_STATUS[p.kind]);
+  const roleClaims = new Map();
+  const verdictTimes = new Map();
+  const roleRows = store.db.prepare("SELECT * FROM claims WHERE project = ? AND predicate = 'scene.role' AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event").all(project);
+  if (roleRows.length) {
+    const vids = [...new Set(roleRows.map((c) => c.verdict_event).filter((v) => v !== null))];
+    if (vids.length) {
+      for (const v of store.db.prepare(`SELECT event, time FROM verdicts WHERE event IN (${vids.map(() => '?').join(',')})`).all(...vids)) {
+        verdictTimes.set(v.event, v.time);
+      }
+    }
+    for (const c of roleRows) {
+      const m = /^cut0:\/\/scene\/[^/]+\/([^/]+)$/.exec(c.subject);
+      if (!m) continue;
+      const list = roleClaims.get(m[1]) ?? [];
+      list.push(c);
+      roleClaims.set(m[1], list);
+    }
+  }
 
   // ---------- options ----------
 
@@ -370,6 +388,41 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const t = store.tokens().filter((x) => x.lane === lane && !x.revoked).pop();
     return { lane, by: byOf(lane), scene: w.scene, thread: w.thread, since: t?.time ?? null };
   });
+  function roleOfScene(n) {
+    const r = n.row;
+    let ownerBest = null;
+    if (r.role_by === OWNER.actor && Number.isInteger(r.role_event)) {
+      ownerBest = { event: r.role_event, text: r.role ?? null, cls: r.role_class ?? 'D', by: { owner: true }, time: r.role_time };
+    }
+    const claims = roleClaims.get(n.id) ?? [];
+    for (const c of claims) {
+      if (['accepted', 'edited', 'picked'].includes(c.status) && Number.isInteger(c.verdict_event)) {
+        const text = c.owner_value !== null ? JSON.parse(c.owner_value) : JSON.parse(c.value);
+        if (typeof text === 'string' && (!ownerBest || c.verdict_event > ownerBest.event)) {
+          ownerBest = { event: c.verdict_event, text, cls: c.class, by: { owner: true }, time: verdictTimes.get(c.verdict_event) ?? c.time };
+        }
+      }
+    }
+    if (ownerBest && ownerBest.text !== null) {
+      return reader.seen(project, ownerBest.cls)
+        ? { text: ownerBest.text, by: ownerBest.by, time: ownerBest.time }
+        : { ...PRIVATE, by: ownerBest.by, time: ownerBest.time };
+    }
+    const clearedAt = ownerBest && ownerBest.text === null ? ownerBest.event : 0;
+    let agentBest = null;
+    for (const c of claims) {
+      if (c.status !== 'proposed' || c.event <= clearedAt) continue;
+      if (!reader.owner && c.class === 'N') continue;
+      const text = JSON.parse(c.value);
+      if (typeof text === 'string' && (!agentBest || c.event > agentBest.event)) {
+        agentBest = { event: c.event, text, cls: c.class, by: byOf(c.author), time: c.time };
+      }
+    }
+    if (!agentBest) return null;
+    return reader.seen(project, agentBest.cls)
+      ? { text: agentBest.text, by: agentBest.by, time: agentBest.time }
+      : { ...PRIVATE, by: agentBest.by, time: agentBest.time };
+  }
   let count = 0;
   function sceneOut(n) {
     count++;
@@ -378,6 +431,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const suggested = suggestionsFor(store, project, film, n, reader);
     return {
       id: n.id, key: r.key, name: n.id === FILM || reader.seen(project, r.class) ? r.name : PRIVATE, parent: r.parent, depth: n.depth,
+      role: roleOfScene(n),
       film_in_s: secs(n.film_in), film_out_s: n.film_in === null ? null : secs(n.film_in.add(n.length)), duration_s: secs(n.length),
       plays: {
         from: n.plays, ...(n.pick ? { version: n.pick.version, ruling: reader.seen(project, ruling.class) ? ruling.id : PRIVATE } : {}),

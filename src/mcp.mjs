@@ -48,8 +48,12 @@ const madeSchema = {
   required: ['how', 'basis'],
 };
 const subjectSchema = {
-  description: 'What the claim is about: "project", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", or {"asset", "in", "out"} in seconds (numbers, or exact like "1001/30000").',
-  anyOf: [{ type: 'string' }, { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } }, required: ['asset'] }],
+  description: 'What the claim is about: "project", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", {"asset", "in", "out"} in seconds (numbers, or exact like "1001/30000"), or a scene ("cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}).',
+  anyOf: [
+    { type: 'string' },
+    { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] } }, required: ['asset'] },
+    { type: 'object', properties: { scene: { type: 'string' } }, required: ['scene'] },
+  ],
 };
 
 export const TOOLS = [
@@ -113,7 +117,7 @@ export const TOOLS = [
       + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
       + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}; '
       + 'scenes {action, ..., reason} (a change to the film\'s scenes, as cut0://story shows them: split {scene, at_s, names}, divide {scene, at_s: [...], names}, merge {scenes, name}, boundary {scenes: [a, b], at_s}, '
-      + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after}, rename {scene, name}, remove {scene}; it changes nothing until the owner accepts it). '
+      + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after}, rename {scene, name}, role {scene, role}, remove {scene}; it changes nothing until the owner accepts it). '
       + 'threads {action, ...} (what runs across scenes, as you name it: add {name, purpose, spans: [{scene, line}]}; rename, purpose, span, unspan {scenes} and end {thread} change a thread your lane made). '
       + 'Only the owner records precedents, lifts them and overrides rules.',
     inputSchema: {

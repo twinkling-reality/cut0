@@ -48,6 +48,17 @@ export function checkDirection(text, field = 'direction') {
   return words.join(' ');
 }
 
+// A short scene role (1 to 3 words, at most 60 characters, single line; never a fixed list).
+export function checkSceneRole(text, field = 'role') {
+  const fix = `${field} is 1 to 3 words on one line (at most 60 characters) saying what the scene does in the story.`;
+  if (typeof text !== 'string' || /[\r\n]/.test(text)) throw new Refusal({ field, fix });
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 60) throw new Refusal({ field, fix });
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 3) throw new Refusal({ field, fix });
+  return words.join(' ');
+}
+
 // A time given as seconds (a number), or exactly as "1001/30000" or "1001/30000s".
 export function readTime(x) {
   // A number as large as an exact time may be (fifteen digits), no larger.
@@ -95,13 +106,19 @@ export function toRange(asset, tIn, tOut, field = 'subject') {
 }
 
 // A subject: "project", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>",
-// or { "asset", "in", "out" }. Returns the canonical URI and the range it is about, if any.
-export function parseSubject(input, { project, getAsset }, field = 'subject') {
-  const fix = 'subject is "project", an asset ("cut0://asset/<id>"), or a range: "cut0://range/<asset>/<in>-<out>" or {"asset": "<id>", "in": 3.5, "out": 7.25}.';
+// {"asset", "in", "out"}, or (when getScene is given) "cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}.
+// Returns the canonical URI and the range it is about, if any.
+export function parseSubject(input, { project, getAsset, getScene = null }, field = 'subject') {
+  const fix = 'subject is "project", an asset ("cut0://asset/<id>"), a range ("cut0://range/<asset>/<in>-<out>" or {"asset": "<id>", "in": 3.5, "out": 7.25}), or a scene ("cut0://scene/<project>/<scene>" or {"scene": "<id or key>"}).';
   const asset = (id) => {
     const a = typeof id === 'string' && ASSET_ID.test(id) ? getAsset(id) : null;
     if (!a) throw new Refusal({ field, fix: `asset ${JSON.stringify(id)} is not in project ${project}: find asset ids with find or read("cut0://project/${project}").` }, 404);
     return a;
+  };
+  const scene = (val) => {
+    const s = getScene(val, field);
+    if (!s?.id) throw new Refusal({ field, fix: `no scene ${JSON.stringify(val)} in project ${project}: read cut0://story/${project} for its scenes.` }, 404);
+    return { subject: `cut0://scene/${project}/${s.id}`, about: null, scene: s.id };
   };
   if (input === 'project' || input === `cut0://project/${project}`) return { subject: `cut0://project/${project}`, about: null };
   if (typeof input === 'string') {
@@ -110,11 +127,21 @@ export function parseSubject(input, { project, getAsset }, field = 'subject') {
       const a = asset(m[1]);
       return { subject: `cut0://asset/${a.id}`, about: { asset: a.id, in: null, out: null } };
     }
+    if (getScene) {
+      m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(input);
+      if (m) {
+        if (m[1] !== project) throw new Refusal({ field, fix: `scene ${input} is not in project ${project}.` }, 404);
+        let decoded;
+        try { decoded = decodeURIComponent(m[2]); } catch { throw new Refusal({ field, fix: 'the scene in cut0://scene/<project>/<scene> is a scene id or key.' }); }
+        return scene(decoded);
+      }
+    }
     m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(input);
     if (m) input = { asset: m[1], in: m[2], out: m[3] };
     else throw new Refusal({ field, fix });
   }
   if (input && typeof input === 'object' && !Array.isArray(input)) {
+    if (getScene && input.scene !== undefined && input.asset === undefined) return scene(input.scene);
     const a = asset(input.asset);
     if (input.in === undefined && input.out === undefined) return { subject: `cut0://asset/${a.id}`, about: { asset: a.id, in: null, out: null } };
     const r = toRange(a, input.in, input.out, field);
