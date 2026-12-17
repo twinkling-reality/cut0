@@ -33,7 +33,7 @@ import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
-import { sendJson, serveMedia, inside, setQos, withQos } from './media.mjs';
+import { sendJson, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
@@ -445,14 +445,33 @@ export async function startDaemon(opts = {}) {
         if (p.startsWith('/media/preview/')) return await previews.serve(req, res, url, { session: hasSession(req), pathOf });
         if (p.startsWith('/media/still/')) return await previews.serveStill(req, res, url, { session: hasSession(req), pathOf });
         if (!hasSession(req) && !signedNow(p, url)) return noSession(res);
+        const relocateItem = (item, roots) => {
+          const out = { ...item };
+          const has = (p) => typeof p === 'string' && p.startsWith('/') && fs.existsSync(p) && inside((() => { try { return fs.realpathSync(p); } catch { return ''; } })(), roots);
+          if (typeof out.serve === 'string' && !has(out.serve)) {
+            const rel = (out.proxy || out.remux || out.serve.includes('/proxies/') ? relocateDataPath(out.serve, realData, 'proxies') : null)
+              ?? relocateDataPath(out.serve, realData, 'store');
+            if (rel) out.serve = rel;
+          }
+          if (typeof out.poster === 'string' && !has(out.poster)) {
+            const rel = relocateDataPath(out.poster, realData, 'posters');
+            if (rel) out.poster = rel;
+          }
+          if (typeof out.path === 'string' && !has(out.path)) {
+            const rel = relocateDataPath(out.path, realData, 'store');
+            if (rel) out.path = rel;
+          }
+          return out;
+        };
         let m = /^\/media\/post\/(p\d+)\/(\d+)(\/poster)?$/.exec(p);
         if (m) {
           const post = store.getPost(m[1]);
           const item = post?.media.find((x) => x.n === Number(m[2]));
           if (!item) return sendJson(res, 404, { error: 'no such media' });
           if (item.preview) return m[3] ? sendJson(res, 404, { error: 'a preview has no poster' }) : await previews.serveId(req, res, item.preview, { pathOf });
-          return await serveMedia(req, res, item, m[3] ? 'poster' : 'file', {
-            hold: store.holdOf(item.asset, item.source ?? item.path), roots: mediaRoots(), pathOf,
+          const roots = mediaRoots();
+          return await serveMedia(req, res, relocateItem(item, roots), m[3] ? 'poster' : 'file', {
+            hold: store.holdOf(item.asset, item.source ?? item.path), roots, pathOf,
             onStale: () => ingest.remake('post-media', post.project, post.id, { n: item.n }),
           });
         }
@@ -461,9 +480,10 @@ export async function startDaemon(opts = {}) {
           const a = store.getAsset(m[1]);
           const where = a && store.assetPaths(a.id)[0];
           if (!where) return sendJson(res, 404, { error: 'no such asset' });
-          const item = { ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' };
+          const roots = [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project).map((f) => f.path), ...footage];
+          const item = relocateItem({ ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' }, roots);
           return await serveMedia(req, res, item, m[2] === 'poster' ? 'poster' : 'file', {
-            hold: store.holdOf(a.id, where.path), roots: [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project).map((f) => f.path), ...footage], pathOf,
+            hold: store.holdOf(a.id, where.path), roots, pathOf,
             onStale: () => ingest.remake('proxy', where.project, a.id),
           });
         }

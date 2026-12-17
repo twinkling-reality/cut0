@@ -29,7 +29,7 @@ import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
-import { ffmpeg, run, withQos, inside, sendJson, serveFile, withReadCheck, inputOf, even } from './media.mjs';
+import { ffmpeg, run, withQos, inside, sendJson, serveFile, withReadCheck, inputOf, even, relocateDataPath } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import {
   PLAN_VERSION, CARD_KINDS, displaySizeOf, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
@@ -207,16 +207,33 @@ export function createPreviews({
     return inProject.get(k);
   };
   const viewStore = Object.assign(Object.create(store), { getAsset: assetOf, inProject: inProjectOf });
+  const realDataDir = real(dataDir) ?? dataDir;
   function fileFor(id) {
     const a = ASSET_ID.test(String(id)) ? assetOf(id) : null;
     if (!a || a.type === 'sequence') return null;
     const within = servedRoots();
     const ok = (p) => typeof p === 'string' && p.startsWith('/') && isFile(p) && inside(real(p) ?? '', within);
     const m = a.media ?? {};
+    const sound = m.proxy || m.remux ? 0 : (a.sound?.stream ?? 0);
     // A proxy holds one sound stream; a source played as it is, the one probed at ingest.
-    if (m.status === 'ready' && ok(m.serve)) return { path: m.serve, sound: m.proxy || m.remux ? 0 : (a.sound?.stream ?? 0) };
-    const src = store.assetPaths(id).map((p) => p.path).find(ok);
-    return src ? { path: src, sound: a.sound?.stream ?? 0 } : null;
+    if (m.status === 'ready' && ok(m.serve)) return { path: m.serve, sound };
+    // On a copied or moved data folder, asset_media events in the log keep absolute paths from the
+    // original dataDir. Relocate managed proxies/store files into the current dataDir safely.
+    if (m.status === 'ready' && typeof m.serve === 'string') {
+      const relocated = (m.proxy || m.remux || m.serve.includes('/proxies/') ? relocateDataPath(m.serve, realDataDir, 'proxies') : null)
+        ?? relocateDataPath(m.serve, realDataDir, 'store');
+      if (relocated && ok(relocated)) return { path: relocated, sound };
+    }
+    const paths = store.assetPaths(id).map((p) => p.path);
+    const src = paths.find(ok) ?? paths.map((p) => relocateDataPath(p, realDataDir, 'store')).find((p) => p && ok(p));
+    if (src) return { path: src, sound: a.sound?.stream ?? 0 };
+    // For an unheld still whose original folder is not mounted on a copy, the local poster is the
+    // same still image. Never do this for video (which needs a specific frame timecode).
+    if (a.type === 'image' && m.poster_status === 'ready' && typeof m.poster === 'string' && holdOf(id) !== true) {
+      const poster = ok(m.poster) ? m.poster : relocateDataPath(m.poster, realDataDir, 'posters');
+      if (poster && ok(poster)) return { path: poster, sound: 0 };
+    }
+    return null;
   }
   // Whether cut0 can play a file, asked once a file.
   const playable = (id) => {

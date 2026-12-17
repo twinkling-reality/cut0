@@ -210,6 +210,34 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
   const items = [];
   const byId = new Map();
   const findItem = (v) => byId.get(itemKey(v?.angle_id, v?.item)) ?? byId.get(itemKey(null, v?.item));
+  const runKey = `\u0000runHasFiles\u0000${project}\u0000${run ?? ''}`;
+  let runHasFiles = cache.get(runKey);
+  if (runHasFiles === undefined) {
+    runHasFiles = !!(run && store.db?.prepare("SELECT 1 FROM observations WHERE project = ? AND run = ? AND name = 'fcp.file' LIMIT 1").get(project, run));
+    cache.set(runKey, runHasFiles);
+  }
+  let fallbackFiles = null;
+  const fallbackFor = (libAssetId) => {
+    if (runHasFiles || !libAssetId || !store.db) return null;
+    if (fallbackFiles === null) {
+      const fbKey = `\u0000fallbackFiles\u0000${project}`;
+      fallbackFiles = cache.get(fbKey);
+      if (!fallbackFiles) {
+        fallbackFiles = new Map();
+        const seen = new Set();
+        for (const r of store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project)) {
+          if (!r.asset || seen.has(r.asset)) continue;
+          seen.add(r.asset);
+          try {
+            const target = JSON.parse(r.value)?.asset;
+            if (typeof target === 'string' && ASSET_ID.test(target)) fallbackFiles.set(r.asset, target);
+          } catch { /* ignore */ }
+        }
+        cache.set(fbKey, fallbackFiles);
+      }
+    }
+    return fallbackFiles.get(libAssetId) ?? null;
+  };
   for (const o of list('fcp.placement')) {
     const v = o.value ?? {};
     if (!o.about?.in || !o.about?.out) continue;
@@ -230,12 +258,17 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
       };
     }
     if (MEDIA_KINDS.has(it.kind)) {
-      const file = (v.files ?? []).map(parseRef).find(Boolean);
+      let file = (v.files ?? []).map(parseRef).find(Boolean);
       const lib = (v.sources ?? []).map(parseRef).find(Boolean);
       const libAsset = lib ? store.getAsset(lib.asset) : null;
+      if (!file && lib) {
+        const fbId = fallbackFor(lib.asset);
+        if (fbId) file = { asset: fbId, in: lib.in, out: lib.out };
+      }
       const asset = file ? store.getAsset(file.asset) : null;
       if (file && asset) it = withFile(it, asset, file.in ?? ZERO, { playable, fallback: libAsset });
       else it = { ...it, ...kindsOf(libAsset), missing: true };
+      if (lib?.asset) it.libAsset = lib.asset;
       if (!lib && !file) it = { ...it, picture: true, sound: false, missing: true };
     } else if (OPAQUE_KINDS.has(it.kind)) it = { ...it, opaque: true };
     else if (it.kind === 'generator' && it.lane === 0) it = { ...it, opaque: true };
@@ -243,13 +276,19 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
     // own source range, and the clip's picture plays without it.
     const sp = v.audio;
     if (it.sound && sp && typeof sp.in === 'string' && typeof sp.out === 'string') {
-      const af = (sp.files ?? []).map(parseRef).find(Boolean);
+      let af = (sp.files ?? []).map(parseRef).find(Boolean);
+      const aLib = (sp.sources ?? []).map(parseRef).find(Boolean);
+      if (!af && aLib) {
+        const fbId = fallbackFor(aLib.asset);
+        if (fbId) af = { asset: fbId, in: aLib.in, out: aLib.out };
+      }
       const asset = af ? store.getAsset(af.asset) : null;
       let part = blankItem({
         id: `${it.id}#sound`, kind: 'component', lane: it.lane, at: seconds(sp.in), end: seconds(sp.out), tc: it.tc,
         enabled: it.enabled, connected_to: it.connected_to, ...(angleId ? { angle_id: angleId } : {}),
       });
       part = af && asset ? withFile(part, asset, af.in ?? ZERO, { playable }) : { ...part, sound: true, missing: true };
+      if (aLib?.asset) part.libAsset = aLib.asset;
       part = { ...part, picture: false, still: false, splitOf: it.id };
       it = { ...it, sound: false, split: true };
       items.push(part);
@@ -479,18 +518,25 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
     if (!holds.has(f)) holds.set(f, holdOf(f) ?? null);
     return holds.get(f);
   };
+  const holdForItem = (it) => {
+    const h1 = holdFor(it.file);
+    const h2 = it.libAsset && it.libAsset !== it.file ? holdFor(it.libAsset) : null;
+    if (h1 === true || h2 === true) return true;
+    if (Array.isArray(h1) && Array.isArray(h2)) return [...h1, ...h2];
+    return h1 ?? h2 ?? null;
+  };
   const cuts = [t0, t1];
   for (const it of live) {
     cuts.push(it.at, it.end);
     if (!it.file || !it.src) continue;
-    const h = holdFor(it.file);
+    const h = holdForItem(it);
     if (Array.isArray(h)) for (const [a, b] of h) cuts.push(filmOf(it, a), filmOf(it, b));
     if (it.fileEnd) cuts.push(filmOf(it, it.fileEnd));
   }
   const pts = [];
   for (const t of cuts.filter((x) => x.cmp(t0) >= 0 && x.cmp(t1) <= 0).sort((a, b) => a.cmp(b))) if (!pts.length || !pts[pts.length - 1].eq(t)) pts.push(t);
   const heldAt = (it, t) => {
-    const h = holdFor(it.file);
+    const h = holdForItem(it);
     if (h === true) return true;
     if (!Array.isArray(h)) return false;
     const s = it.src.add(t.sub(it.at)).toNumber();
@@ -538,7 +584,7 @@ export function cutWindow(version, t0, t1, { holdOf = () => null } = {}) {
   const sounds = [];
   for (const it of live) {
     if (!it.sound || !it.file || it.missing) continue;
-    const h = holdFor(it.file);
+    const h = holdForItem(it);
     if (h === true) { lines.add(`held media at ${where(it)} (black and silent)`); continue; }
     let parts = [[qmax(it.at, t0), qmin(it.end, t1)]];
     if (it.fileEnd) parts = parts.map(([x, y]) => [x, qmin(y, filmOf(it, it.fileEnd))]);

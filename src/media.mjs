@@ -300,6 +300,44 @@ export async function resolveAsset(store, real, id, { project = null } = {}) {
 
 export const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
 
+// When a data folder is copied or moved, events in the immutable log still record absolute paths
+// under the original dataDir (proxies/<file>, posters/<file>, store/<id>/<file>). Resolve such a
+// path to its corresponding regular non-symlink file inside the current dataDir's subdir while
+// preserving the exact filename (including any -held-<tag> suffix). Returns the real path or null.
+export function relocateDataPath(recorded, dataDir, subdir) {
+  if (typeof recorded !== 'string' || !recorded || !dataDir) return null;
+  if (subdir !== 'proxies' && subdir !== 'posters' && subdir !== 'store') return null;
+  let realBase;
+  try { realBase = fs.realpathSync(path.join(dataDir, subdir)); } catch { return null; }
+  const marker = `/${subdir}/`;
+  const idx = recorded.lastIndexOf(marker);
+  let relParts;
+  if (idx >= 0) {
+    relParts = recorded.slice(idx + marker.length).split('/').filter(Boolean);
+  } else if (subdir === 'proxies' || subdir === 'posters') {
+    const base = path.basename(recorded);
+    if (!base || base === '.' || base === '..') return null;
+    relParts = [base];
+  } else {
+    return null;
+  }
+  const maxDepth = subdir === 'store' ? 2 : 1;
+  if (!relParts.length || relParts.length > maxDepth) return null;
+  let cur = realBase;
+  for (let i = 0; i < relParts.length; i++) {
+    const seg = relParts[i];
+    if (!seg || seg === '.' || seg === '..' || seg.includes('\0') || seg.includes('\\')) return null;
+    cur = path.join(cur, seg);
+    let lst;
+    try { lst = fs.lstatSync(cur); } catch { return null; }
+    if (lst.isSymbolicLink()) return null;
+    if (i < relParts.length - 1 ? !lst.isDirectory() : !lst.isFile()) return null;
+  }
+  let real;
+  try { real = fs.realpathSync(cur); } catch { return null; }
+  return inside(real, [realBase]) ? real : null;
+}
+
 const OUT_MAX = 256 * 1024 * 1024;
 export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}) {
   const sig = signal ?? jobSignalNow();
