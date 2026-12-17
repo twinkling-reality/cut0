@@ -79,7 +79,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const picksById = new Map(picks.map((p) => [p.id, p]));
   const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
   const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
-  const storyChecks = createStoryChecks(readStore, project, { reader, film, branches });
+  const storyChecks = createStoryChecks(store, readStore, project, { reader, film, branches });
   let top = film.root;
   if (scene !== null) {
     const s = store.sceneFor(project, scene);

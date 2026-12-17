@@ -5,7 +5,7 @@ import { PRIVATE } from './graph.mjs';
 import { round6 } from './records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
-import { ZERO } from './scene-tree.mjs';
+import { ZERO, finalCut } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { Q, seconds } from './time.mjs';
 import {
@@ -1163,11 +1163,21 @@ function dbReadStore(store) {
     },
   });
 }
-const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'fcp.audio_fades', 'fcp.marker', 'fcp.marker_text'];
+const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'fcp.audio_fades', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
+const storyChecksCache = new WeakMap();
 
 // Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
-export function createStoryChecks(readStore, project, { reader = OWNER_READER, film, branches = [] } = {}) {
+// the exact same number of SQL statements and asset lookups as checking 6 versions, and repeated
+// story reads at the same log head reuse the cached checker with zero extra reads.
+export function createStoryChecks(rawStore, readStore, project, { reader = OWNER_READER, film, branches = [] } = {}) {
   const isOwner = !!reader.owner;
+  const head = rawStore.head().hash;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
+  const cacheKey = `${project}\n${visKey}`;
+  let byHead = storyChecksCache.get(rawStore);
+  if (!byHead || byHead.head !== head) storyChecksCache.set(rawStore, (byHead = { head, entries: new Map() }));
+  if (byHead.entries.has(cacheKey)) return byHead.entries.get(cacheKey);
+
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(readStore, reader.lane) : null;
   const branchById = new Map(branches.map((b) => [b.id, b]));
   const exportsList = readStore.listExports(project);
@@ -1218,22 +1228,23 @@ export function createStoryChecks(readStore, project, { reader = OWNER_READER, f
     },
   });
 
+  const bulkFilm = { ...film, fc: finalCut(bulkStore, project) };
   const ctx = createProjectContext(bulkStore, project, reader);
   const helpers = createCheckHelpers(bulkStore, project, ctx, reader);
   const leafItemsByScene = new Map();
-  const leaves = playableLeaves(film.root, scope ? scope.scenes : null);
+  const leaves = playableLeaves(bulkFilm.root, scope ? scope.scenes : null);
   const opsCounter = { count: 0 };
   let cursor = ZERO;
   for (const n of leaves) {
     const startAt = n.film_in ?? cursor;
-    const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
+    const exp = expandSegments(ctx, bulkFilm, n.segs, { startAt, scene: n.id, opsCounter });
     const prev = leafItemsByScene.get(n.id);
     leafItemsByScene.set(n.id, prev ? [...prev, ...exp.items] : exp.items);
     cursor = startAt.add(exp.duration);
   }
-  const preloaded = { ctx, film, helpers, scope, leafItemsByScene };
+  const preloaded = { ctx, film: bulkFilm, helpers, scope, leafItemsByScene };
   const memo = new Map();
-  return {
+  const checker = {
     forVersion(versionRef) {
       if (!versionRef) return null;
       if (memo.has(versionRef)) return memo.get(versionRef);
@@ -1248,6 +1259,9 @@ export function createStoryChecks(readStore, project, { reader = OWNER_READER, f
       return out;
     },
   };
+  if (byHead.entries.size >= SUMMARY_CACHE_MAX) byHead.entries.clear();
+  byHead.entries.set(cacheKey, checker);
+  return checker;
 }
 
 export function versionChecksFor(store, project, versionRef, reader = OWNER_READER) {
