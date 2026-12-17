@@ -9,7 +9,7 @@ import { contentId, inspect, withHold, inside, attachPushedIds } from './media.m
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
-import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim } from './records.mjs';
+import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
@@ -33,7 +33,7 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 
 // What export_fcpxml takes, at the top and on a range given as an object; and a field name that
 // looks like a split edit (sound and picture cut apart), which a range gives as audioStart and audioDuration.
-const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
+const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run', 'answers_notes'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
 const BASE_FIELDS = ['base', 'base_version', 'edits'];
 const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
@@ -331,21 +331,29 @@ export function createDoorTools({
     propose(ctx, a = {}) {
       const b = need(ctx, 'propose');
       sameLane(ctx, a);
-      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
+      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', 'premise', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
       if (bad.length) throw new Refusal(bad);
       const lists = graph.listsIn(a);
       const said = graph.declared(a);
-      if (a.claims === undefined && !lists.length) throw new Refusal({ field: 'claims', fix: `add claims, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
-      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + lists.reduce((s, k) => s + a[k].length, 0);
-      const used = store.countSince(ctx.lane, ['claim', ...Object.values(RECORD_LISTS)], hourAgo());
+      const hasPremise = a.premise !== undefined;
+      if (a.claims === undefined && !lists.length && !hasPremise) throw new Refusal({ field: 'claims', fix: `add claims, premise, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
+      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + (hasPremise ? 1 : 0) + lists.reduce((s, k) => s + a[k].length, 0);
+      const used = store.countSince(ctx.lane, ['claim', 'project_premise', ...Object.values(RECORD_LISTS)], hourAgo());
       if (used + n > b.claims_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims and records in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
       if (Array.isArray(a.claims)) checkShape(a.claims, 'claims');
+      if (hasPremise) checkShape(a.premise, 'premise');
       for (const k of lists) checkShape(a[k], k);
       const who = env({ ...ctx, model: a.model ?? ctx.model });
-      const { ids, records } = store.atomic(() => ({
-        ids: a.claims !== undefined ? store.propose(who, a.project, a.claims) : [],
-        records: lists.length ? graph.writeLists(who, a.project, a, lists) : {},
-      }));
+      const { ids, records, premiseRecorded } = store.atomic(() => {
+        const outIds = a.claims !== undefined ? store.propose(who, a.project, a.claims) : [];
+        const outRecords = lists.length ? graph.writeLists(who, a.project, a, lists) : {};
+        let prem = null;
+        if (hasPremise) {
+          const ev = store.setProjectPremise(who, a.project, a.premise);
+          prem = ev.id;
+        }
+        return { ids: outIds, records: outRecords, premiseRecorded: prem };
+      });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
       let criticHolds = null;
@@ -369,10 +377,11 @@ export function createDoorTools({
       }
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
+        ...(premiseRecorded ? ['film premise'] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}),
+        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}),
         line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}`,
       };
     },
@@ -582,6 +591,12 @@ export function createDoorTools({
       if (!base && !withCutList && (!Array.isArray(a.ranges) || !a.ranges.length)) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}, or give cut_list.' });
       if (a.ranges !== undefined && (!Array.isArray(a.ranges) || !a.ranges.length)) throw new Refusal({ field: 'ranges', fix: 'ranges lists what goes in, in order: claim ids ("c12"), observation ids ("o40"), range URIs, or {"asset", "in", "out"}.' });
       checkShape({ title: a.title, event: a.event, labels: a.labels }, 'export');
+      let exportAnswersNotes;
+      if (a.answers_notes !== undefined && a.answers_notes !== null) {
+        const noteExists = (id) => !!store.db.prepare("SELECT 1 FROM precedents WHERE id = ? AND project = ? AND kind = 'note'").get(id, a.project);
+        const list = checkAnswersNotes(a.answers_notes, 'answers_notes', { noteExists });
+        if (list.length) exportAnswersNotes = list;
+      }
       const getAsset = (id) => (store.inProject(a.project, id) ? store.getAsset(id) : null);
 
       const resolveCutList = (cl) => {
@@ -903,7 +918,7 @@ export function createDoorTools({
         await fsp.writeFile(part, text, { mode: 0o600 });
         exportStep('written');
         await turn();
-        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format, ...(parentBranch ? { parent: parentBranch } : {}) } });
+        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format, ...(parentBranch ? { parent: parentBranch } : {}), ...(exportAnswersNotes?.length ? { answers_notes: exportAnswersNotes } : {}) } });
       } catch (e) {
         await fsp.rm(part, { force: true });
         throw e;
@@ -983,7 +998,7 @@ export function createDoorTools({
     film_parts(ctx, a = {}) {
       need(ctx, 'propose');
       sameLane(ctx, a);
-      const bad = unknownFields(a, ['project', 'parts', 'patch', 'replace', 'prior_routes', 'lane'], { what: 'film_parts' });
+      const bad = unknownFields(a, ['project', 'parts', 'patch', 'replace', 'prior_routes', 'premise', 'lane'], { what: 'film_parts' });
       if (bad.length) throw new Refusal(bad);
       checkShape(a, 'film_parts');
       const project = a.project;

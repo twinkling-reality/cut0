@@ -414,6 +414,7 @@ export function prepApply(db) {
     touchProject: db.prepare('UPDATE projects SET last_worked = CASE WHEN last_worked IS NULL OR last_worked < ? THEN ? ELSE last_worked END WHERE id = ?'),
     project: db.prepare('INSERT OR IGNORE INTO projects (id, event, time, actor, title) VALUES (?, ?, ?, ?, ?)'),
     projectTitle: db.prepare('UPDATE projects SET title = ? WHERE id = ?'),
+    projectPremise: db.prepare('UPDATE projects SET premise = ?, premise_by = ?, premise_by_type = ?, premise_at = ?, premise_class = ?, premise_event = ? WHERE id = ?'),
     setting: db.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)'),
     folder: db.prepare('INSERT OR IGNORE INTO folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)'),
     asset: db.prepare("INSERT OR IGNORE INTO assets (id, event, time, type, data, media) VALUES (?, ?, ?, ?, ?, '{}')"),
@@ -486,6 +487,17 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     case 'project_title':
       vq.projectTitle.run(p.title, ev.project);
+      break;
+    case 'project_premise':
+      vq.projectPremise.run(
+        p.premise ?? null,
+        p.premise === null || p.premise === undefined ? null : ev.actor,
+        p.premise === null || p.premise === undefined ? null : ev.actor_type,
+        p.premise === null || p.premise === undefined ? null : ev.time,
+        p.premise === null || p.premise === undefined ? null : ev.class,
+        p.premise === null || p.premise === undefined ? null : ev.id,
+        ev.project,
+      );
       break;
     case 'setting':
       vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);

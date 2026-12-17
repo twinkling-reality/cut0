@@ -59,6 +59,7 @@ export const RELAY_WRITES = Object.freeze({
   film_parts: { reach: false, why: 'groups Final Cut projects into scenes and versions before the owner arranges the film; never replaces the owner\'s scenes' },
   thread: { reach: false, why: 'a thread across scenes, with its notes; a no on a version or a check does not follow threads' },
   prior_route: { reach: false, why: 'records an earlier whole-film route and its pieces; a lane never changes or ends a prior route set by the owner' },
+  project_premise: { reach: false, why: 'a one-sentence premise for the film; never replaces a premise set by the owner' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
 export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold']);
@@ -90,6 +91,15 @@ export function relayGuard(store) {
     if (kind === 'identity' && by('SELECT author FROM identities WHERE id = ?', p.id)) return `identity ${p.id}`;
     if (kind === 'outlet' && by('SELECT author FROM outlets WHERE id = ?', p.id)) return `outlet ${p.id}`;
     if (kind === 'placement' && by('SELECT author FROM placements WHERE project = ?', p.project)) return `the placement of work ${p.project}`;
+    if (kind === 'project_premise') {
+      const proj = p.project ?? env?.project;
+      if (typeof proj === 'string') {
+        const row = get('SELECT premise, premise_by_type FROM projects WHERE id = ?', proj);
+        if (row?.premise !== null && row?.premise !== undefined && row?.premise_by_type === 'owner') {
+          return `the premise of work ${proj}`;
+        }
+      }
+    }
     if (kind === 'film_parts') {
       const proj = p.project ?? env?.project;
       const touched = [

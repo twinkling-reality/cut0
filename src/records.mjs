@@ -70,6 +70,154 @@ export function checkSceneLine(text, field = 'line') {
   return cleaned;
 }
 
+// One-sentence film premise (1 to 400 characters, single line; owner may pass null to clear).
+export function checkPremise(text, field = 'premise', { allowNull = false } = {}) {
+  if (allowNull && text === null) return null;
+  const fix = `${field} is one plain sentence of 1 to 400 characters stating what the film is about.`;
+  if (typeof text !== 'string' || text.length > 2000) throw new Refusal({ field, fix });
+  const cleaned = singleLine(text);
+  if (!cleaned || cleaned.length > 400) throw new Refusal({ field, fix });
+  return cleaned;
+}
+
+const CONCEPT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const NOTE_ID = /^t\d+$/;
+const REF_ID = /^z\d+$/;
+
+// Craft method/concept links on a version or clip: up to 30 concept ids or { concept, note? }.
+export function checkMethodRefs(value, field = 'methods') {
+  const fix = `${field} is a list of up to 30 concept ids (e.g. "j-cut") or {"concept": "j-cut", "note"?: "..."}.`;
+  if (!Array.isArray(value) || value.length > 30) throw new Refusal({ field, fix });
+  const problems = [];
+  const seen = new Set();
+  const out = [];
+  value.forEach((entry, i) => {
+    const f = `${field}[${i}]`;
+    let concept = null;
+    let note;
+    if (typeof entry === 'string') {
+      concept = entry.trim().toLowerCase();
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      problems.push(...unknownFields(entry, ['concept', 'id', 'note'], { prefix: f, what: 'method link' }));
+      const rawId = entry.concept ?? entry.id;
+      concept = typeof rawId === 'string' ? rawId.trim().toLowerCase() : null;
+      if (entry.note !== undefined && entry.note !== null && entry.note !== '') {
+        if (typeof entry.note !== 'string' || entry.note.length > 2000) {
+          problems.push({ field: `${f}.note`, fix: 'note is text of up to 500 characters.' });
+        } else {
+          const cleaned = singleLine(entry.note);
+          if (!cleaned || cleaned.length > 500) problems.push({ field: `${f}.note`, fix: 'note is text of up to 500 characters.' });
+          else note = cleaned;
+        }
+      }
+    } else {
+      problems.push({ field: f, fix });
+      return;
+    }
+    if (!concept || concept.length > 64 || !CONCEPT_SLUG.test(concept)) {
+      problems.push({ field: f, fix: 'concept is a concept slug like "j-cut" or "match-cut".' });
+      return;
+    }
+    if (seen.has(concept)) return;
+    seen.add(concept);
+    out.push(note ? { concept, note } : { concept });
+  });
+  if (problems.length) throw new Refusal(problems);
+  return out;
+}
+
+// Note precedent ids answered by a version, clip, or export: up to 100 note ids ("t12").
+export function checkAnswersNotes(value, field = 'answers_notes', { noteExists = null } = {}) {
+  const fix = `${field} is a list of up to 100 owner note ids (e.g. ["t12"]).`;
+  if (!Array.isArray(value) || value.length > 100) throw new Refusal({ field, fix });
+  const problems = [];
+  const seen = new Set();
+  const out = [];
+  value.forEach((id, i) => {
+    const f = `${field}[${i}]`;
+    if (typeof id !== 'string' || !NOTE_ID.test(id)) {
+      problems.push({ field: f, fix: 'each answered note is a note precedent id like "t12".' });
+      return;
+    }
+    if (noteExists && !noteExists(id)) {
+      problems.push({ field: f, fix: `note ${id} does not exist in this project.` });
+      return;
+    }
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  });
+  if (problems.length) throw new Refusal(problems);
+  return out;
+}
+
+// Reference link on a version or placed clip: an asset id, level reference id, or { asset?, id?, metric?, note? }.
+export function checkReferenceLink(value, field = 'reference', { assetExists = null, refExists = null } = {}) {
+  const fix = `${field} is a reference asset id ("a..."), lookbook reference id ("z..."), or {"asset"?, "id"?, "metric"?, "note"?}.`;
+  if (typeof value === 'string') {
+    const s = value.trim();
+    if (ASSET_ID.test(s)) {
+      if (assetExists && !assetExists(s)) throw new Refusal({ field, fix: `reference asset ${s} is not in this project.` }, 404);
+      return { asset: s };
+    }
+    if (REF_ID.test(s)) {
+      if (refExists && !refExists(s)) throw new Refusal({ field, fix: `reference ${s} does not exist.` }, 404);
+      return { id: s };
+    }
+    throw new Refusal({ field, fix });
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Refusal({ field, fix });
+  const problems = [...unknownFields(value, ['asset', 'id', 'metric', 'note'], { prefix: field, what: 'reference link' })];
+  const out = {};
+  if (value.asset !== undefined && value.asset !== null) {
+    if (typeof value.asset !== 'string' || !ASSET_ID.test(value.asset)) {
+      problems.push({ field: `${field}.asset`, fix: 'asset is an asset id like a0123456789abcdef.' });
+    } else if (assetExists && !assetExists(value.asset)) {
+      throw new Refusal({ field: `${field}.asset`, fix: `reference asset ${value.asset} is not in this project.` }, 404);
+    } else out.asset = value.asset;
+  }
+  if (value.id !== undefined && value.id !== null) {
+    if (typeof value.id !== 'string' || !REF_ID.test(value.id)) {
+      problems.push({ field: `${field}.id`, fix: 'id is a lookbook reference id like z12.' });
+    } else if (refExists && !refExists(value.id)) {
+      throw new Refusal({ field: `${field}.id`, fix: `reference ${value.id} does not exist.` }, 404);
+    } else out.id = value.id;
+  }
+  if (value.metric !== undefined && value.metric !== null && value.metric !== '') {
+    if (typeof value.metric !== 'string' || value.metric.length > 500) {
+      problems.push({ field: `${field}.metric`, fix: 'metric is short text of up to 120 characters.' });
+    } else {
+      const cleaned = singleLine(value.metric);
+      if (!cleaned || cleaned.length > 120) problems.push({ field: `${field}.metric`, fix: 'metric is short text of up to 120 characters.' });
+      else out.metric = cleaned;
+    }
+  }
+  if (value.note !== undefined && value.note !== null && value.note !== '') {
+    if (typeof value.note !== 'string' || value.note.length > 2000) {
+      problems.push({ field: `${field}.note`, fix: 'note is text of up to 500 characters.' });
+    } else {
+      const cleaned = singleLine(value.note);
+      if (!cleaned || cleaned.length > 500) problems.push({ field: `${field}.note`, fix: 'note is text of up to 500 characters.' });
+      else out.note = cleaned;
+    }
+  }
+  if (!out.asset && !out.id && !out.metric && !out.note) {
+    problems.push({ field, fix });
+  }
+  if (problems.length) throw new Refusal(problems);
+  return out;
+}
+
+// Short open-vocabulary role label for a placed clip (1 to 200 characters, single line).
+export function checkClipRole(text, field = 'role') {
+  const fix = `${field} is one short line of 1 to 200 characters naming what this clip does in the cut.`;
+  if (typeof text !== 'string' || text.length > 2000) throw new Refusal({ field, fix });
+  const cleaned = singleLine(text);
+  if (!cleaned || cleaned.length > 200) throw new Refusal({ field, fix });
+  return cleaned;
+}
+
 export const VERSION_STATES = Object.freeze(['done', 'building', 'not built', 'superseded']);
 export const MAX_VERSION_SECONDS = 86400 * 7;
 const HELD_OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;

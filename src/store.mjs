@@ -22,7 +22,7 @@ import {
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
   SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
-  mergeHolds, capHold, HOLD_RANGES, checkHold, checkRanges, round6, checkSceneRole, checkSceneLine,
+  mergeHolds, capHold, HOLD_RANGES, checkHold, checkRanges, round6, checkSceneRole, checkSceneLine, checkPremise,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
@@ -493,6 +493,15 @@ export function openStore(file, {
       const clean = singleLine(title, 200);
       return { kind: 'project_title', project, ref: project, about: null, class: 'D', payload: { title: clean, request: requestMeta(request) } };
     },
+    project_premise(input, request) {
+      const { project, premise, class: cls } = input ?? {};
+      needProject(project);
+      if (cls !== undefined && cls !== 'D' && cls !== 'P') {
+        throw new Refusal({ field: 'class', fix: 'class is "D" or "P".' });
+      }
+      const clean = checkPremise(premise, 'premise', { allowNull: true });
+      return { kind: 'project_premise', project, ref: project, about: null, class: cls ?? 'D', payload: { premise: clean, request: requestMeta(request) } };
+    },
     connector(input, request) {
       const c = validateConnector(input || {});
       if (c.project) needProject(c.project);
@@ -589,6 +598,27 @@ export function openStore(file, {
       return { id: row.id, title: row.title, actor: row.actor, time: row.time, last_worked, assets: counts, settings: settingsOf(id) };
     },
     listProjects() { return db.prepare('SELECT id FROM projects ORDER BY event').all().map((r) => store.getProject(r.id)); },
+    getProjectPremise(id) {
+      const row = q.project.get(id);
+      if (!row || !row.premise) return null;
+      return {
+        text: row.premise,
+        by: row.premise_by ?? null,
+        by_type: row.premise_by_type ?? null,
+        at: row.premise_at ?? null,
+        class: row.premise_class ?? 'D',
+        event: row.premise_event ?? null,
+      };
+    },
+    setProjectPremise(env, project, input) {
+      needProject(project);
+      const raw = typeof input === 'string' ? { premise: input } : (input ?? {});
+      const textVal = raw.premise !== undefined ? raw.premise : raw.text;
+      const clean = checkPremise(textVal, 'premise', { allowNull: env.type === 'owner' });
+      const cls = raw.class ?? 'D';
+      if (cls !== 'D' && cls !== 'P') throw new Refusal({ field: 'class', fix: 'class is "D" or "P".' });
+      return tx(() => append({ ...env, project, ref: project, class: cls }, 'project_premise', { premise: clean }));
+    },
 
     addFolder(env, project, { path: folderPath, reference = false }) {
       needProject(project);

@@ -70,6 +70,18 @@ const heldOptionsSchema = {
   },
 };
 
+const methodRefSchema = {
+  anyOf: [
+    { type: 'string' },
+    { type: 'object', properties: { concept: { type: 'string' }, id: { type: 'string' }, note: { type: 'string' } }, additionalProperties: false },
+  ],
+};
+const refLinkSchema = {
+  anyOf: [
+    { type: 'string' },
+    { type: 'object', properties: { asset: { type: 'string' }, id: { type: 'string' }, metric: { type: 'string' }, note: { type: 'string' } }, additionalProperties: false },
+  ],
+};
 const songSchema = {
   type: 'object',
   properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } },
@@ -185,6 +197,7 @@ export const TOOLS = [
       properties: {
         project: { type: 'string' },
         model: { type: 'string', description: 'the model you run on, as you know it' },
+        premise: { anyOf: [{ type: 'string', maxLength: 400 }, { type: 'object', properties: { text: { type: 'string', maxLength: 400 }, premise: { type: 'string', maxLength: 400 }, class: { type: 'string', enum: ['D', 'P'] } }, additionalProperties: false }], description: 'optional one-sentence film premise' },
         ...declareProps,
         decisions: {
           type: 'array', minItems: 1, maxItems: 500,
@@ -228,13 +241,22 @@ export const TOOLS = [
                     { type: 'string' },
                     {
                       type: 'object',
-                      properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, note: { type: 'string' } },
+                      properties: {
+                        asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, note: { type: 'string' },
+                        role: { type: 'string' }, reference: refLinkSchema,
+                        answers_notes: { type: 'array', items: { type: 'string' } },
+                        concepts: { type: 'array', items: methodRefSchema },
+                      },
                       required: ['asset'],
                       additionalProperties: false,
                     },
                   ],
                 },
               },
+              methods: { type: 'array', maxItems: 30, items: methodRefSchema },
+              concepts: { type: 'array', maxItems: 30, items: methodRefSchema },
+              answers_notes: { type: 'array', maxItems: 100, items: { type: 'string' } },
+              reference: refLinkSchema,
               song: songSchema,
               option: { type: 'object', properties: { decision: { type: 'string' }, option: { type: 'string' } }, required: ['decision', 'option'], additionalProperties: false },
               post: { type: 'string' }, source: { type: 'object' }, class: { type: 'string', enum: ['D', 'P'] },
@@ -615,6 +637,7 @@ export const TOOLS = [
           },
         },
         labels: { type: 'array', items: { type: 'string' } }, rate: { type: 'string', description: 'e.g. "30000/1001" or "25"' },
+        answers_notes: { type: 'array', maxItems: 100, items: { type: 'string' }, description: 'owner note ids ("t12") this export answers' },
         dry_run: { type: 'boolean', description: 'true: check everything and write nothing; a dry run is not an export and is not counted' },
         base: { type: ['string', 'boolean'], description: 'the owner\'s timeline to export over: a base id ("b3"), or true for the project\'s newest (for a listing or ranges)' },
         base_version: { type: 'string', description: 'with edits: the base_version the listing gave' },
@@ -658,6 +681,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         project: { type: 'string' },
+        premise: { type: 'string', maxLength: 400, description: 'optional one-sentence film premise' },
         replace: { type: 'boolean', description: 'true to replace an earlier agent-only grouping (never replaces owner-arranged scenes; not valid with patch)' },
         parts: {
           type: 'array', minItems: 1, maxItems: 50,
@@ -690,6 +714,10 @@ export const TOOLS = [
                         held_options: heldOptionsSchema,
                         duration_s: { type: 'number', minimum: 0 },
                         planned_s: { type: 'number', minimum: 0 },
+                        methods: { type: 'array', maxItems: 30, items: methodRefSchema },
+                        concepts: { type: 'array', maxItems: 30, items: methodRefSchema },
+                        answers_notes: { type: 'array', maxItems: 100, items: { type: 'string' } },
+                        reference: refLinkSchema,
                         class: { type: 'string', enum: ['D', 'P'] },
                       },
                       additionalProperties: false,
@@ -738,6 +766,10 @@ export const TOOLS = [
                             held_options: heldOptionsSchema,
                             duration_s: { type: 'number', minimum: 0 },
                             planned_s: { type: 'number', minimum: 0 },
+                            methods: { type: 'array', maxItems: 30, items: methodRefSchema },
+                            concepts: { type: 'array', maxItems: 30, items: methodRefSchema },
+                            answers_notes: { type: 'array', maxItems: 100, items: { type: 'string' } },
+                            reference: refLinkSchema,
                             class: { type: 'string', enum: ['D', 'P'] },
                           },
                           additionalProperties: false,
@@ -766,6 +798,10 @@ export const TOOLS = [
                   held_options: heldOptionsSchema,
                   duration_s: { type: 'number', minimum: 0 },
                   planned_s: { type: 'number', minimum: 0 },
+                  methods: { type: 'array', maxItems: 30, items: methodRefSchema },
+                  concepts: { type: 'array', maxItems: 30, items: methodRefSchema },
+                  answers_notes: { type: 'array', maxItems: 100, items: { type: 'string' } },
+                  reference: refLinkSchema,
                   current: { type: 'boolean' },
                   class: { type: 'string', enum: ['D', 'P'] },
                 },
@@ -918,6 +954,8 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://critic/{project}/{version}', name: 'critic review', description: 'Critic stage review of a version against craft checks and project references (?reference=), returning pass/hold verdict, blocking and advisory findings, and hold reason', mimeType: 'application/json' },
   { uriTemplate: 'cut0://faces/{project}', name: 'unnamed face clusters', description: 'Opt-in local unnamed face clusters (?version=&end_s=) for checking whether everyone appears in a version and who is held at the end (off unless setting vision.faces is true)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://assemble/{project}/{song}', name: 'beat-locked assembly', description: 'Deterministic beat-locked rough-cut assembly (?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=) pairing ranked climax moments to song beats and marks with speech-pause cutting, J/L-cut split edits, and dialogue music ducking, emitting a cut_list ready for export_fcpxml', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://explain/{project}', name: 'explain film', description: 'Glass-box explanation of the film (?version=&compare_to=&clip=): premise, ordered arc of parts, craft methods with plain-English definitions, blind-audition-safe reasons (stated/hidden/missing), answered and open owner notes, owner verdicts, structured changed_since_last diff, and on-demand clip detail', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://explain/{project}/{version}', name: 'explain version', description: 'Glass-box explanation of one version of the film (?compare_to=&clip=)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{scene}', name: 'precedents', description: 'The owner\'s precedents for a scene: on it, the scenes around it and the whole film, live ones first', mimeType: 'application/json' },
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },

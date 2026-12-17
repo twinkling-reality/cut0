@@ -3,7 +3,7 @@
 // optional scene roles, lines, version states, held options, and planned_after positions.
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { OWNER } from './store.mjs';
-import { round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkDurationSeconds, rangeUri } from './records.mjs';
+import { round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkDurationSeconds, rangeUri, checkPremise, checkMethodRefs, checkAnswersNotes, checkReferenceLink } from './records.mjs';
 import { FILM, NAME_MAX, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
 import { ZERO, filmOf } from './scene-tree.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
@@ -23,6 +23,13 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   if (!Array.isArray(input.parts) || !input.parts.length || input.parts.length > MAX_SECTIONS) {
     fail('parts', `parts lists 1 to ${MAX_SECTIONS} parts in film order, each with current (a sequence asset id) and optional name, role and versions.`);
   }
+  let premise = undefined;
+  if (input.premise !== undefined) {
+    premise = checkPremise(input.premise, 'premise', { allowNull: owner });
+  }
+  const noteExists = (id) => !!store.db.prepare("SELECT 1 FROM precedents WHERE id = ? AND project = ? AND kind = 'note'").get(id, project);
+  const assetExists = (id) => store.inProject(project, id);
+  const refExists = (id) => !!store.db.prepare("SELECT 1 FROM level_records WHERE id = ? AND kind = 'reference'").get(id);
   const film = filmOf(store, project);
   const { root, nodes } = film;
   const known = new Map(film.fc.projects().map((x) => [x.sequence, x]));
@@ -147,7 +154,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       const v = isStr(entry) ? { sequence: entry } : entry;
       if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence?, label?, direction?, why?, state?, built_s?, row?, held?}.`);
       if (!owner && !isStr(entry)) {
-        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'class'], { prefix: vf, what: 'a part version' });
+        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'class'], { prefix: vf, what: 'a part version' });
         if (bad.length) throw new Refusal(bad);
       }
       const hasSeq = v.sequence !== undefined && v.sequence !== null;
@@ -199,7 +206,32 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
       let explicitDur;
       if (v.duration_s !== undefined && v.duration_s !== null) explicitDur = checkDurationSeconds(v.duration_s, `${vf}.duration_s`);
+      let methods;
+      const rawMethods = v.methods !== undefined ? v.methods : v.concepts;
+      if (rawMethods !== undefined && rawMethods !== null) {
+        const list = checkMethodRefs(rawMethods, `${vf}.${v.methods !== undefined ? 'methods' : 'concepts'}`);
+        if (list.length) methods = list;
+      }
+      if (v.methods !== undefined && v.concepts !== undefined && v.concepts !== null) {
+        const extra = checkMethodRefs(v.concepts, `${vf}.concepts`);
+        const seenM = new Set((methods ?? []).map((x) => x.concept));
+        methods = [...(methods ?? []), ...extra.filter((x) => !seenM.has(x.concept))];
+      }
+      let answersNotes;
+      if (v.answers_notes !== undefined && v.answers_notes !== null) {
+        const list = checkAnswersNotes(v.answers_notes, `${vf}.answers_notes`, { noteExists });
+        if (list.length) answersNotes = list;
+      }
+      let reference;
+      if (v.reference !== undefined && v.reference !== null) {
+        reference = checkReferenceLink(v.reference, `${vf}.reference`, { assetExists, refExists });
+      }
       const effectiveRationale = rationale ?? why;
+      const extraMeta = {
+        ...(methods?.length ? { methods } : {}),
+        ...(answersNotes?.length ? { answers_notes: answersNotes } : {}),
+        ...(reference ? { reference } : {}),
+      };
       if (hasSeq) {
         const len = known.get(v.sequence).length;
         const hasLen = len.cmp(ZERO) > 0;
@@ -218,6 +250,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
             ...(why ? { why } : {}),
             ...vState,
             ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+            ...extraMeta,
             ranges, duration_s: round6(len.toNumber()),
             sequence: v.sequence, current: Boolean(current && v.sequence === current),
           },
@@ -235,6 +268,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
             ...(why ? { why } : {}),
             ...vState,
             ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+            ...extraMeta,
             ranges: [], duration_s: dur,
             sequence: null, current: false,
           },
@@ -318,11 +352,12 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     roles,
     lines,
     prior_routes: priorRoutes,
+    ...(premise !== undefined ? { premise } : {}),
   };
 }
 
 const PATCH_OPS = ['upsert_part', 'add_version', 'set_current', 'reorder_parts'];
-const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'class'];
+const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'class'];
 
 // Incrementally patch film parts (scenes) and their version branches without wiping untouched
 // parts. Supports upsert_part, add_version, set_current and reorder_parts. Used by both owner
@@ -336,8 +371,15 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
   if (input.replace !== undefined) fail('replace', 'replace applies to parts or sequences, not patch.');
   if (input.prior_routes !== undefined) fail('prior_routes', 'prior_routes applies to parts, not patch.');
   if (input.names !== undefined) fail('names', 'names applies to sequences, not patch.');
-  const topBad = unknownFields(input, owner ? ['project', 'patch'] : ['project', 'patch', 'lane'], { what: owner ? 'film patch' : 'film_parts' });
+  const topBad = unknownFields(input, owner ? ['project', 'patch', 'premise'] : ['project', 'patch', 'premise', 'lane'], { what: owner ? 'film patch' : 'film_parts' });
   if (topBad.length) throw new Refusal(topBad);
+  let premise = undefined;
+  if (input.premise !== undefined) {
+    premise = checkPremise(input.premise, 'premise', { allowNull: owner });
+  }
+  const noteExists = (id) => !!store.db.prepare("SELECT 1 FROM precedents WHERE id = ? AND project = ? AND kind = 'note'").get(id, project);
+  const assetExists = (id) => store.inProject(project, id);
+  const refExists = (id) => !!store.db.prepare("SELECT 1 FROM level_records WHERE id = ? AND kind = 'reference'").get(id);
   if (!Array.isArray(input.patch) || !input.patch.length || input.patch.length > MAX_SECTIONS) {
     fail('patch', `patch lists 1 to ${MAX_SECTIONS} operations (${PATCH_OPS.join(', ')}).`);
   }
@@ -518,7 +560,32 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
     if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
     let explicitDur;
     if (v.duration_s !== undefined && v.duration_s !== null) explicitDur = checkDurationSeconds(v.duration_s, `${vf}.duration_s`);
+    let methods;
+    const rawMethods = v.methods !== undefined ? v.methods : v.concepts;
+    if (rawMethods !== undefined && rawMethods !== null) {
+      const mList = checkMethodRefs(rawMethods, `${vf}.${v.methods !== undefined ? 'methods' : 'concepts'}`);
+      if (mList.length) methods = mList;
+    }
+    if (v.methods !== undefined && v.concepts !== undefined && v.concepts !== null) {
+      const extra = checkMethodRefs(v.concepts, `${vf}.concepts`);
+      const seenM = new Set((methods ?? []).map((x) => x.concept));
+      methods = [...(methods ?? []), ...extra.filter((x) => !seenM.has(x.concept))];
+    }
+    let answersNotes;
+    if (v.answers_notes !== undefined && v.answers_notes !== null) {
+      const aList = checkAnswersNotes(v.answers_notes, `${vf}.answers_notes`, { noteExists });
+      if (aList.length) answersNotes = aList;
+    }
+    let reference;
+    if (v.reference !== undefined && v.reference !== null) {
+      reference = checkReferenceLink(v.reference, `${vf}.reference`, { assetExists, refExists });
+    }
     const effectiveRationale = rationale ?? why;
+    const extraMeta = {
+      ...(methods?.length ? { methods } : {}),
+      ...(answersNotes?.length ? { answers_notes: answersNotes } : {}),
+      ...(reference ? { reference } : {}),
+    };
     const loc = target.isNew ? { newN: target.newN } : { scene: target.id };
     let branchEntry;
     if (hasSeq) {
@@ -539,6 +606,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
           ...(why ? { why } : {}),
           ...vState,
           ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+          ...extraMeta,
           ranges, duration_s: round6(len.toNumber()),
           sequence: v.sequence, current: false,
         },
@@ -555,6 +623,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
           ...(why ? { why } : {}),
           ...vState,
           ...(plannedS !== undefined ? { planned_s: plannedS } : {}),
+          ...extraMeta,
           ranges: [], duration_s: explicitDur ?? plannedS ?? null,
           sequence: null, current: false,
         },
@@ -934,5 +1003,6 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
     roles,
     lines,
     prior_routes: [],
+    ...(premise !== undefined ? { premise } : {}),
   };
 }

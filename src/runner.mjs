@@ -69,7 +69,7 @@ const HISTORY_TURNS_MAX = 12;
 const HISTORY_CHARS_MAX = 12000;
 const SUGGEST_OPS = new Set([
   'story_pick', 'hold_answer', 'hold_lift', 'hold_decline', 'version',
-  'note', 'tag', 'untag', 'scene', 'precedent', 'project_title', 'reveal', 'allow',
+  'note', 'tag', 'untag', 'scene', 'precedent', 'project_title', 'project_premise', 'reveal', 'allow',
   'run', 'run_go', 'run_decline', 'run_pick',
 ]);
 
@@ -418,6 +418,10 @@ export function createRunner({
       const title = cleanStr(bodyIn?.title, 120);
       if (!title) return null;
       body.title = title;
+    } else if (op === 'project_premise') {
+      const premise = cleanStr(bodyIn?.premise, 400);
+      if (!premise) return null;
+      body.premise = premise;
     } else if (op === 'reveal') {
       const choice = typeof bodyIn?.choice === 'string' ? bodyIn.choice.trim() : '';
       if (!choice) return null;

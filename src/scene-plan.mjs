@@ -547,6 +547,10 @@ export function createScenePlans({ store }) {
           payload: { ...rt.payload, pieces, request: reqMeta },
         };
       }),
+      ...(p.premise !== undefined ? [{
+        kind: 'project_premise', project, ref: project, about: null, class: 'D',
+        payload: { premise: p.premise, request: reqMeta },
+      }] : []),
     ];
   }
   store.ownerOp('scene', (input, request) => sceneDraft(input, request));

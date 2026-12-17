@@ -528,7 +528,10 @@ export function sceneStore({ db, tx, append }) {
           ).ref;
           prior_routes.push({ id: ref, name: rt.payload.name });
         }
-        return { event: ev.id, scenes, branches, claims, prior_routes };
+        if (plan.premise !== undefined) {
+          append({ ...env, project, ref: project, class: 'D' }, 'project_premise', { premise: plan.premise });
+        }
+        return { event: ev.id, scenes, branches, claims, prior_routes, ...(plan.premise !== undefined ? { premise: plan.premise } : {}) };
       });
     },
     listSceneProposals: (project, { status } = {}) => all(`SELECT * FROM scene_proposals WHERE project = ? ${status ? 'AND status = ?' : ''} ORDER BY event`, ...(status ? [project, status] : [project])).map(proposalOut),

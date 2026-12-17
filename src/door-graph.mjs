@@ -31,6 +31,7 @@ import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
 import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
+import { explainFilm } from './explain.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -899,6 +900,35 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return {
         uri,
         ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
+      };
+    }
+    if (uri.startsWith('cut0://explain/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const em = /^cut0:\/\/explain\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!em) throw new Refusal({ field: 'uri', fix: 'explain address is cut0://explain/<project>[/<version>][?compare_to=<ref>&clip=<item>].' });
+      let proj; let ver = null;
+      try {
+        proj = decodeURIComponent(em[1]);
+        ver = em[2] !== undefined ? decodeURIComponent(em[2]) : null;
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'explain address is cut0://explain/<project>[/<version>].' });
+      }
+      for (const k of query.keys()) {
+        if (!['compare_to', 'clip', 'version'].includes(k)) {
+          throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://explain: only compare_to, clip and version are supported.` });
+        }
+      }
+      const effVer = ver ?? (query.get('version') || null);
+      return {
+        uri,
+        ...explainFilm(store, proj, {
+          version: effVer,
+          compareTo: query.get('compare_to') || null,
+          clip: query.get('clip') || null,
+          reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null },
+        }),
       };
     }
     if (uri.startsWith('cut0://scene/')) {

@@ -12,7 +12,7 @@
 // - The daemon seeds concepts from a glossary.
 import crypto from 'node:crypto';
 import { Refusal, isStr, isNum, isBool, unknownFields } from './refusal.mjs';
-import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection, checkVersionState, checkDurationSeconds } from './records.mjs';
+import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection, checkVersionState, checkDurationSeconds, checkMethodRefs, checkAnswersNotes, checkReferenceLink, checkClipRole } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
 import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
@@ -691,6 +691,7 @@ export function graphStore(ctx) {
     c.problems.push(...unknownFields(input, [
       'scene', 'planned_after', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'planned_s',
       'duration_s', 'parent', 'ranges', 'song', 'option', 'post', 'source', 'class',
+      'methods', 'concepts', 'answers_notes', 'reference',
     ], { what: 'a branch', skip: ['part'] }));
     if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
     const scene = sceneField(project, input, c);
@@ -734,11 +735,90 @@ export function graphStore(ctx) {
       else parent = b.id;
     }
     const emptyUnbuilt = vState.state === 'not built' && (input.ranges === undefined || (Array.isArray(input.ranges) && input.ranges.length === 0));
-    const ranges = emptyUnbuilt ? [] : mediaList(project, input.ranges, 'ranges', c, { extraFields: ['note'] }).map((s, i) => {
-      const note = c.text(input.ranges[i]?.note, `ranges[${i}].note`, { max: 500 });
-      return { uri: s.subject, asset: s.about.asset, in: s.about.in, out: s.about.out, ...(note ? { note } : {}) };
+    const noteExists = (id) => !!get("SELECT 1 FROM precedents WHERE id = ? AND project = ? AND kind = 'note'", id, project);
+    const refAssetExists = (id) => !!assetOf(project)(id);
+    const refRecordExists = (id) => !!get("SELECT 1 FROM level_records WHERE id = ? AND kind = 'reference'", id);
+    const ranges = emptyUnbuilt ? [] : mediaList(project, input.ranges, 'ranges', c, { extraFields: ['note', 'role', 'reference', 'answers_notes', 'concepts'] }).map((s, i) => {
+      const rawItem = input.ranges[i];
+      const note = c.text(rawItem?.note, `ranges[${i}].note`, { max: 500 });
+      let role;
+      if (rawItem?.role !== undefined && rawItem?.role !== null && rawItem?.role !== '') {
+        try { role = checkClipRole(rawItem.role, `ranges[${i}].role`); } catch (e) {
+          if (!(e instanceof Refusal)) throw e;
+          c.problems.push(...e.problems);
+        }
+      }
+      let refLink;
+      if (rawItem?.reference !== undefined && rawItem?.reference !== null) {
+        try { refLink = checkReferenceLink(rawItem.reference, `ranges[${i}].reference`, { assetExists: refAssetExists, refExists: refRecordExists }); } catch (e) {
+          if (!(e instanceof Refusal)) throw e;
+          c.problems.push(...e.problems);
+        }
+      }
+      let rangeNotes;
+      if (rawItem?.answers_notes !== undefined && rawItem?.answers_notes !== null) {
+        try { rangeNotes = checkAnswersNotes(rawItem.answers_notes, `ranges[${i}].answers_notes`, { noteExists }); } catch (e) {
+          if (!(e instanceof Refusal)) throw e;
+          c.problems.push(...e.problems);
+        }
+      }
+      let rangeConcepts;
+      if (rawItem?.concepts !== undefined && rawItem?.concepts !== null) {
+        try { rangeConcepts = checkMethodRefs(rawItem.concepts, `ranges[${i}].concepts`); } catch (e) {
+          if (!(e instanceof Refusal)) throw e;
+          c.problems.push(...e.problems);
+        }
+      }
+      return {
+        uri: s.subject, asset: s.about.asset, in: s.about.in, out: s.about.out,
+        ...(note ? { note } : {}),
+        ...(role ? { role } : {}),
+        ...(refLink ? { reference: refLink } : {}),
+        ...(rangeNotes?.length ? { answers_notes: rangeNotes } : {}),
+        ...(rangeConcepts?.length ? { concepts: rangeConcepts } : {}),
+      };
     });
     if (!emptyUnbuilt && !ranges.length && !c.problems.some((p) => p.field.startsWith('ranges'))) c.fail('ranges', 'ranges lists the cut in order: range addresses, asset addresses or {"asset", "in", "out"}.');
+    let methods;
+    const rawMethods = input.methods !== undefined ? input.methods : input.concepts;
+    if (rawMethods !== undefined && rawMethods !== null) {
+      try {
+        const list = checkMethodRefs(rawMethods, input.methods !== undefined ? 'methods' : 'concepts');
+        if (list.length) methods = list;
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    if (input.methods !== undefined && input.concepts !== undefined && input.concepts !== null) {
+      try {
+        const extra = checkMethodRefs(input.concepts, 'concepts');
+        const seen = new Set((methods ?? []).map((x) => x.concept));
+        methods = [...(methods ?? []), ...extra.filter((x) => !seen.has(x.concept))];
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    let answersNotes;
+    if (input.answers_notes !== undefined && input.answers_notes !== null) {
+      try {
+        const list = checkAnswersNotes(input.answers_notes, 'answers_notes', { noteExists });
+        if (list.length) answersNotes = list;
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    let branchReference;
+    if (input.reference !== undefined && input.reference !== null) {
+      try {
+        branchReference = checkReferenceLink(input.reference, 'reference', { assetExists: refAssetExists, refExists: refRecordExists });
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
     const sg = song(project, input.song, 'song', c);
     let option;
     if (input.option !== undefined) {
@@ -765,6 +845,9 @@ export function graphStore(ctx) {
       payload: {
         ...scene, ...plannedAfter, label, parent, ...(direction ? { direction } : {}), ...(effectiveRationale ? { rationale: effectiveRationale } : {}), ...(why ? { why } : {}),
         ...vState, ...(plannedS !== undefined ? { planned_s: plannedS } : {}), ranges, duration_s: duration,
+        ...(methods?.length ? { methods } : {}),
+        ...(answersNotes?.length ? { answers_notes: answersNotes } : {}),
+        ...(branchReference ? { reference: branchReference } : {}),
         ...(sg ? { song: sg } : {}), ...(option ? { option } : {}), ...(post ? { post } : {}), ...(source ? { source, src } : {}),
       },
     };
@@ -970,12 +1053,18 @@ export function graphStore(ctx) {
       if (type !== 'concept' && relation && !['uses', 'example'].includes(relation)) c.fail('relation', `from a ${type} the relation is "uses" (it uses the technique) or "example".`);
     } else if (f !== undefined) {
       try {
-        const s = parseSubject(f, { project, getAsset: assetOf(project) }, 'from');
-        if (!s.about) c.fail('from', 'link an asset, a range or a record, not the whole project.');
-        else from = s.subject;
-        if (relation && relation !== 'example') c.fail('relation', 'from an asset or a range the relation is "example": it shows the technique.');
+        const s = parseSubject(f, { project, getAsset: assetOf(project), getScene: ctx.sceneFor ? (val, fld) => ctx.sceneFor(project, val, fld) : null }, 'from');
+        if (s.scene) {
+          from = s.subject;
+          if (relation && !['uses', 'example'].includes(relation)) c.fail('relation', 'from a scene the relation is "uses" (it uses the technique) or "example".');
+        } else if (!s.about) {
+          c.fail('from', 'link an asset, a range, a scene or a record, not the whole project.');
+        } else {
+          from = s.subject;
+          if (relation && !['example', 'uses'].includes(relation)) c.fail('relation', 'from an asset or a range the relation is "example" or "uses".');
+        }
       } catch (e) { c.problems.push(...e.problems); }
-    } else c.fail('from', 'add from: a range ("cut0://range/<asset>/<in>-<out>"), an asset, or a record address ("cut0://step/s4").');
+    } else c.fail('from', 'add from: a range ("cut0://range/<asset>/<in>-<out>"), an asset, a scene, or a record address ("cut0://step/s4").');
     if (from && from === `cut0://concept/${to}`) c.fail('to', 'a concept does not link to itself.');
     const note = c.text(input.note, 'note', { max: 1000 });
     if (input.confidence !== undefined && !(isNum(input.confidence) && input.confidence >= 0 && input.confidence <= 1)) c.fail('confidence', 'confidence is a number from 0 to 1.');
