@@ -464,9 +464,11 @@ test('a bell playing three against four does not make a bar: the downbeats\' con
   assert.ok(out.downbeat_confidence < 0.5, String(out.downbeat_confidence));
 });
 
-test('a compound meter: 6/8 is read in bars of two dotted quarters', { todo: 'a named limit: the analysis reads bars of 3 or 4 beats only' }, async () => {
-  const { score } = await stress(STRESS, 'six-eight');
+test('a compound meter: 6/8 is read in bars of two dotted quarters', { timeout: 120000 }, async () => {
+  const { out, score } = await stress(STRESS, 'six-eight');
+  assert.equal(out.meter, 2);
   assert.equal(score.meter, true);
+  assert.ok(score.beats.f >= 0.95, `beat F ${score.beats.f}`);
   assert.ok(score.downbeats.f >= 0.95, `downbeat F ${score.downbeats.f}`);
 });
 

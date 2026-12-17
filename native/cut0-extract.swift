@@ -1190,7 +1190,7 @@ func median(_ xs: [Double]) -> Double? {
 // The tempo: a period in frames for each window of M_WINDOW_S every M_WINDOW_HOP_S, the
 // autocorrelation along that path, and the flux energy of each window. `low` is the flux under
 // M_DOWNBEAT_HZ.
-struct TempoPath { var lags: [Double]; var rho: [Double]; var rho12: [Double]; var halfSupport: [Double]; var doubleSupport: [Double]; var energy: [Double]; var hopFrames: Int }
+struct TempoPath { var lags: [Double]; var rho: [Double]; var rho12: [Double]; var halfSupport: [Double]; var doubleSupport: [Double]; var energy: [Double]; var foldedBy3: [Bool]; var hopFrames: Int }
 
 func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
     let F = env.count
@@ -1275,6 +1275,15 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
         let half = (-1...1).map { comb[(top + L / 2 + L + $0) % L] }.max()!
         return comb[top] > 0 ? half / comb[top] : 1
     }
+    func offbeat3(_ j: Int, _ L: Int) -> Double {
+        let c = j * hw - nw / 2
+        var comb = [Double](repeating: 0, count: L)
+        for f in max(0, c)..<min(F, c + nw) { comb[(f - c) % L] += Double(low[f]) }
+        let top = comb.indices.max { comb[$0] < comb[$1] }!
+        let t1 = (-1...1).map { comb[(top + L / 3 + L + $0) % L] }.max()!
+        let t2 = (-1...1).map { comb[(top + (2 * L) / 3 + L + $0) % L] }.max()!
+        return comb[top] > 0 ? max(t1, t2) / comb[top] : 1
+    }
     let first = viterbi(emission([Double](repeating: 1, count: rhoMax + 1)))
     let held = first.map { l in first.filter { same($0, l) }.count }
     let second = viterbi(emission(prior(Double(first[held.indices.max { held[$0] < held[$1] }!]) / fps, M_SONG_OCTAVES)))
@@ -1288,6 +1297,38 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
             for j in run { path[j] = second[j] }
         }
         j0 = max(j1, j0 + 1)
+    }
+    // Resolve compound triple-subdivision eighth-note paths (e.g. 6/8 tracked on eighths): when
+    // two of every three pulses carry almost no flux under 2 kHz (offbeat3 < 0.45) and
+    // autocorrelation at 3*l is strong and stronger than at 2*l, fold to 3*l.
+    var foldedBy3 = [Bool](repeating: false, count: J)
+    let fast3Lag = Int((60.0 * fps / 120.0).rounded())
+    var c0 = 0
+    while c0 < J {
+        if path[c0] < fast3Lag && 3 * path[c0] <= maxLag {
+            var c1 = c0
+            while c1 < J && path[c1] < fast3Lag && 3 * path[c1] <= maxLag && same(path[c1], path[c0]) { c1 += 1 }
+            let run = c0..<c1
+            let meanOff3 = run.reduce(0.0) { $0 + offbeat3($1, 3 * path[$1]) } / Double(run.count)
+            let meanRatio3 = run.reduce(0.0) { acc, j -> Double in
+                let l = path[j]
+                let p1 = max(1e-6, rhos[j][l])
+                let p3 = (max(1, 3 * l - 1)...min(rhoMax, 3 * l + 1)).map { rhos[j][$0] }.max() ?? 0
+                return acc + p3 / p1
+            } / Double(run.count)
+            let meanRatio2 = run.reduce(0.0) { acc, j -> Double in
+                let l = path[j]
+                let p1 = max(1e-6, rhos[j][l])
+                let p2 = (max(1, 2 * l - 1)...min(rhoMax, 2 * l + 1)).map { rhos[j][$0] }.max() ?? 0
+                return acc + p2 / p1
+            } / Double(run.count)
+            if meanOff3 < 0.45 && meanRatio3 >= 0.65 && meanRatio3 > meanRatio2 {
+                for j in run { path[j] = 3 * path[j]; foldedBy3[j] = true }
+            }
+            c0 = c1
+        } else {
+            c0 += 1
+        }
     }
     // Resolve hi-hat double-time on fast paths (> 155 BPM): when every other pulse carries almost
     // no flux under 2 kHz (offbeat < 0.45) and the half-time autocorrelation is strong, fold to 2*l.
@@ -1339,7 +1380,7 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
         halfSupport.append(2 * l <= rhoMax ? atLag(2 * l) : 0)
         doubleSupport.append(l / 2 >= minLag ? atLag(l / 2) : 0)
     }
-    return TempoPath(lags: lags, rho: rho, rho12: rho12, halfSupport: halfSupport, doubleSupport: doubleSupport, energy: energy, hopFrames: hw)
+    return TempoPath(lags: lags, rho: rho, rho12: rho12, halfSupport: halfSupport, doubleSupport: doubleSupport, energy: energy, foldedBy3: foldedBy3, hopFrames: hw)
 }
 
 // Ellis 2007's dynamic programming with a period for every frame; librosa's local score, first beat,
@@ -1420,6 +1461,7 @@ func musicCommand(_ path: String) {
     // Tempo and beats.
     var beatFrames = [Int]()
     var beatPeriod = 0.0
+    var foldedBy3Share = 0.0
     if seconds < M_SHORT_S {
         out["no_beat"] = "too short"
     } else {
@@ -1427,6 +1469,7 @@ func musicCommand(_ path: String) {
         let eMax = tp.energy.max() ?? 0
         let sure = tp.energy.indices.filter { tp.energy[$0] >= 0.1 * eMax }
         let wsum = sure.reduce(0.0) { $0 + tp.energy[$1] }
+        foldedBy3Share = wsum > 0 ? sure.reduce(0.0) { $0 + (tp.foldedBy3[$1] ? tp.energy[$1] : 0) } / wsum : 0
         let confidence = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.rho[$1] } / wsum : 0
         let conf12 = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.rho12[$1] } / wsum : 0
         let active12Share = sure.isEmpty ? 0 : Double(sure.filter { tp.rho12[$0] >= 0.25 }.count) / Double(sure.count)
@@ -1540,7 +1583,26 @@ func musicCommand(_ path: String) {
             let sd = sqrt(near.reduce(0) { $0 + ($1 - mu) * ($1 - mu) } / Double(near.count))
             return sd > 0 ? (x[i] - mu) / sd : 0
         }
-        let states = [3, 4].flatMap { m in (0..<m).map { (meter: m, place: $0) } }
+        var subBeat = [Double](), sub13 = [Double](), sub23 = [Double](), sub12 = [Double]()
+        for i in 0..<(beatFrames.count - 1) {
+            let b0 = beatFrames[i], b1 = beatFrames[i + 1], d = b1 - b0
+            if d < 12 { continue }
+            let peakAt = { (f: Int) -> Double in
+                Double((max(0, f - 2)...min(F - 1, f + 2)).map { env[$0] }.max() ?? 0)
+            }
+            subBeat.append(peakAt(b0))
+            sub13.append(peakAt(b0 + d / 3))
+            sub23.append(peakAt(b0 + (2 * d) / 3))
+            sub12.append(peakAt(b0 + d / 2))
+        }
+        let mBeat = median(subBeat) ?? 0
+        let m13 = median(sub13) ?? 0
+        let m23 = median(sub23) ?? 0
+        let m12 = median(sub12) ?? 0
+        let hasTripleSub = mBeat > 0 && min(m13, m23) > 1.25 * m12 && min(m13, m23) > 0.12 * mBeat
+        let isCompound = foldedBy3Share >= 0.5 || hasTripleSub
+        let allowedMeters = isCompound ? [2, 3, 4] : [3, 4]
+        let states = allowedMeters.flatMap { m in (0..<m).map { (meter: m, place: $0) } }
         let onFrom = states.map { st in states.firstIndex { $0.meter == st.meter && $0.place == (st.place + st.meter - 1) % st.meter }! }
         // The path with each beat in a bar of `only[i]` beats, or of either with none, and its score.
         func barPath(_ only: [Int]?) -> (path: [Int], score: Double) {
@@ -1562,7 +1624,11 @@ func musicCommand(_ path: String) {
             return (path, score[path[cue.count - 1]])
         }
         let freeMeter = barPath(nil).path.map { states[$0].meter }
-        let meter = 2 * freeMeter.filter { $0 == 3 }.count > cue.count ? 3 : 4
+        let meter = allowedMeters.max { a, b in
+            let ca = freeMeter.filter { $0 == a }.count
+            let cb = freeMeter.filter { $0 == b }.count
+            return ca != cb ? ca < cb : a < b
+        } ?? 4
         var only = [Int](repeating: meter, count: cue.count)
         var i0 = 0
         while i0 < cue.count {
