@@ -389,20 +389,21 @@ export function createDoorTools({
     propose(ctx, a = {}) {
       const b = need(ctx, 'propose');
       sameLane(ctx, a);
-      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', 'premise', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
+      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', 'premise', 'answers_asks', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
       if (bad.length) throw new Refusal(bad);
       const lists = graph.listsIn(a);
       const said = graph.declared(a);
       const hasPremise = a.premise !== undefined;
-      if (a.claims === undefined && !lists.length && !hasPremise) throw new Refusal({ field: 'claims', fix: `add claims, premise, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
-      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + (hasPremise ? 1 : 0) + lists.reduce((s, k) => s + a[k].length, 0);
-      const used = store.countSince(ctx.lane, ['claim', 'project_premise', ...Object.values(RECORD_LISTS)], hourAgo());
+      const hasAsks = a.answers_asks !== undefined;
+      if (a.claims === undefined && !lists.length && !hasPremise && !hasAsks) throw new Refusal({ field: 'claims', fix: `add claims, premise, answers_asks, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
+      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + (hasPremise ? 1 : 0) + (hasAsks ? 1 : 0) + lists.reduce((s, k) => s + a[k].length, 0);
+      const used = store.countSince(ctx.lane, ['claim', 'project_premise', 'agent_ask_reply', ...Object.values(RECORD_LISTS)], hourAgo());
       if (used + n > b.claims_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims and records in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
       if (Array.isArray(a.claims)) checkShape(a.claims, 'claims');
       if (hasPremise) checkShape(a.premise, 'premise');
       for (const k of lists) checkShape(a[k], k);
       const who = env({ ...ctx, model: a.model ?? ctx.model });
-      const { ids, records, premiseRecorded } = store.atomic(() => {
+      const { ids, records, premiseRecorded, asksAnswered } = store.atomic(() => {
         const outIds = a.claims !== undefined ? store.propose(who, a.project, a.claims) : [];
         const outRecords = lists.length ? graph.writeLists(who, a.project, a, lists) : {};
         let prem = null;
@@ -410,7 +411,13 @@ export function createDoorTools({
           const ev = store.setProjectPremise(who, a.project, a.premise);
           prem = ev.id;
         }
-        return { ids: outIds, records: outRecords, premiseRecorded: prem };
+        let answered = null;
+        if (hasAsks) {
+          const linkedRef = outRecords.branches?.[0] ?? outRecords.version_states?.[0] ?? outRecords.decisions?.[0] ?? outIds[0] ?? null;
+          const ev = store.answerAsks(who, a.project, a.answers_asks, { ref: linkedRef });
+          answered = ev.id;
+        }
+        return { ids: outIds, records: outRecords, premiseRecorded: prem, asksAnswered: answered };
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
@@ -436,10 +443,11 @@ export function createDoorTools({
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...(premiseRecorded ? ['film premise'] : []),
+        ...(asksAnswered ? ['ask reply'] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}),
+        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}),
         line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}`,
       };
     },
@@ -502,7 +510,12 @@ export function createDoorTools({
       const was = new Map(holds.map((h) => [h.asset, JSON.stringify(store.heldOf(h.asset))]));
       const { post, duplicate } = store.atomic(() => {
         const out = store.addPost(env(ctx), { ...p, media: pub }, files);
-        if (!out.duplicate) for (const h of holds) store.hold(env(ctx), { ...h, project: p.project });
+        if (!out.duplicate) {
+          for (const h of holds) store.hold(env(ctx), { ...h, project: p.project });
+          if (input.answers_asks !== undefined) {
+            store.answerAsks(env(ctx), p.project, input.answers_asks, { ref: out.post.id, note: p.title });
+          }
+        }
         return out;
       });
       if (duplicate) return { id: post.id, duplicate: true, url: `${origin}/#/p/${post.id}`, line: `Already posted as ${post.id}; returned that post.` };

@@ -665,10 +665,16 @@ export function createClaudeCode({
       const call = id ? state.agents[`${session}:${id}`]?.call : null;
       const t = tally.get(lane);
       const u = state.usage?.[lane] ?? null;
+      const wRow = store.workOf?.(lane);
+      const scName = wRow?.scene ? store.sceneRow?.(wRow.project, wRow.scene)?.name ?? null : null;
+      const work = wRow && (wRow.scene || wRow.thread)
+        ? { project: wRow.project, scene: wRow.scene ?? null, ...(scName ? { scene_name: scName } : {}), thread: wRow.thread ?? null, run: wRow.run ?? null, by: wRow.by ?? null, time: wRow.time }
+        : null;
       return {
         lane, agent: id, title: lane === main ? sessionTitle : (a?.description ?? null), type: a?.type ?? null,
         finished: typeof a?.finished === 'boolean' ? a.finished : call ? !state.pending[call] : null,
         steps: t?.steps ?? 0, first: t?.first ?? null, last: t?.last ?? null, active_s: t?.active_s ?? 0,
+        work,
         usage: {
           input_tokens: u?.input_tokens ?? 0,
           output_tokens: u?.output_tokens ?? 0,

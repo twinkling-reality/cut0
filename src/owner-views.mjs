@@ -372,7 +372,57 @@ export function createOwnerViews({ store, card = (a) => a }) {
         if (!call) throw new Refusal({ field: 'call', fix: `no call ${m[1]}.` }, 404);
         return boardCall(store, call);
       }
-      if (p === '/api/board/lanes') return { lanes: store.activity.profiles() };
+      const workSummary = (laneName) => {
+        const w = store.workOf?.(laneName);
+        if (!w || (!w.scene && !w.thread)) return null;
+        const sc = w.scene ? store.sceneRow?.(w.project, w.scene) : null;
+        return {
+          project: w.project,
+          scene: w.scene ?? null,
+          ...(sc && !sc.ended && sc.name ? { scene_name: sc.name } : {}),
+          thread: w.thread ?? null,
+          run: w.run ?? null,
+          by: w.by ?? null,
+          time: w.time,
+        };
+      };
+      if (p === '/api/board/lanes') {
+        return { lanes: store.activity.profiles().map((prof) => ({ ...prof, work: workSummary(prof.lane) })) };
+      }
+      if (p === '/api/board/asks') {
+        const project = q.get('project');
+        checkProjectId(project, 'project');
+        store.needProject(project);
+        const rawLane = q.get('lane');
+        const rawRole = q.get('role');
+        const rawScene = q.get('scene');
+        const rawStatus = q.get('status') ?? 'all';
+        if (!['all', 'open', 'answered'].includes(rawStatus)) {
+          throw new Refusal({ field: 'status', fix: 'status is "open", "answered" or "all".' });
+        }
+        let sceneId = null;
+        if (rawScene) {
+          const s = store.sceneFor(project, rawScene, 'scene');
+          if (!s?.id) throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(rawScene)} in project ${project}.` }, 404);
+          sceneId = s.id;
+        }
+        const rawLimit = q.get('limit');
+        let limit = 100;
+        if (rawLimit !== null) {
+          if (!/^\d{1,4}$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 500) {
+            throw new Refusal({ field: 'limit', fix: 'limit is a whole number from 1 to 500.' });
+          }
+          limit = Number(rawLimit);
+        }
+        const asks = store.listAsks(project, {
+          lane: rawLane || null,
+          role: rawRole || null,
+          scene: sceneId,
+          status: rawStatus,
+          limit,
+        });
+        return { project, asks };
+      }
       if (p === '/api/board/folders') return folders(q);
       if (p === '/api/board/media') return media(q);
       if (p === '/api/board/search') return search(q);
@@ -406,12 +456,15 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (m) return record(m[1], q);
       m = /^\/api\/board\/lanes\/([^/]+)$/.exec(p);
       if (m) {
-        if (!LANE.test(m[1]) && m[1] !== REVOKED) throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes.' });
-        const profile = store.activity.profile(m[1]);
-        if (!profile.calls && !profile.tokens.live && !profile.tokens.revoked && !profile.pruned.calls && !profile.pruned.reads.length) {
-          throw new Refusal({ field: 'lane', fix: `no lane ${m[1]}.` }, 404);
+        let laneName;
+        try { laneName = decodeURIComponent(m[1]); } catch { throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes, URL-encoded.' }); }
+        if (!LANE.test(laneName) && laneName !== REVOKED) throw new Refusal({ field: 'lane', fix: 'a lane name is lowercase letters, digits, dots and dashes.' });
+        const profile = store.activity.profile(laneName);
+        const work = workSummary(laneName);
+        if (!profile.calls && !profile.tokens.live && !profile.tokens.revoked && !profile.pruned.calls && !profile.pruned.reads.length && !work) {
+          throw new Refusal({ field: 'lane', fix: `no lane ${laneName}.` }, 404);
         }
-        return { ...profile, recent: store.activity.list({ lane: m[1], limit: 20 }).items.map((c) => boardCall(store, c)) };
+        return { ...profile, work, recent: store.activity.list({ lane: laneName, limit: 20 }).items.map((c) => boardCall(store, c)) };
       }
       return undefined;
     },

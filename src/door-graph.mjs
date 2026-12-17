@@ -493,6 +493,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (seen(item.project, item.class)) return item;
       return { event: item.event, type: item.type, project: item.project, branch: item.branch, action: item.action, time: item.time, author: item.author, ...PRIVATE };
     }
+    if (item.type === 'agent_ask') {
+      if (seen(item.project, item.class)) return item;
+      return { event: item.event, type: item.type, project: item.project, ask: item.ask, time: item.time, author: item.author, ...PRIVATE };
+    }
     if (item.type === 'verdict') {
       const c = store.getClaim(item.claim);
       if (c && claimSeen(c) && shown(c.about)) return item;
@@ -595,11 +599,18 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const outOfScope = Boolean(laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))));
     const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
     const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
+    const laneRoleKey = laneNow ? (store.roleOfLane?.(laneNow)?.role ?? null) : null;
+    const openAsks = none || outOfScope ? [] : (store.openAsksFor?.(project, { lane: laneNow || null, role: laneRoleKey, scene }) ?? [])
+      .filter((ak) => seen(project, ak.class))
+      .map((ak) => ({
+        id: ak.id, time: ak.time, lane: ak.lane, role: ak.role, scene: ak.scene, branch: ak.branch, text: ak.text,
+      }));
     const rawRes = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       open_notes: openNotes,
+      open_asks: openAsks,
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       scenes: scenesOf(project),
       levels,

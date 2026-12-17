@@ -191,6 +191,7 @@ export const TOOLS = [
         project: { type: 'string' },
         model: { type: 'string', description: 'the model you run on, as you know it' },
         premise: { type: ['string', 'object'], description: 'optional one-sentence film premise (string or {text, class})' },
+        answers_asks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'owner ask ids ("k12") this proposal answers' },
         ...declareProps,
         decisions: {
           type: 'array', minItems: 1, maxItems: 500,
@@ -601,7 +602,7 @@ export const TOOLS = [
         media: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, preview: { type: 'string' }, label: { type: 'string' }, hold: { description: 'true, or [[t, t_end], ...]: keep the file, or parts of it, from being shown or served. A hold stays on the file.' } }, additionalProperties: false } },
         made: madeSchema, detail: { type: 'object' }, supersedes: { type: 'string' },
         where: { type: 'object', properties: { section: { type: 'string' }, film_t: { type: ['number', 'null'] }, film_t_end: { type: ['number', 'null'] } }, required: ['section'], additionalProperties: false },
-        key: { type: 'string' }, ...declareProps,
+        key: { type: 'string' }, answers_asks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'owner ask ids ("k12") this post answers' }, ...declareProps,
       },
       required: ['project', 'kind', 'title', 'made'],
       additionalProperties: false,

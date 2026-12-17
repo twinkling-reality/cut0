@@ -271,7 +271,7 @@ export function validatePost(input) {
   if ('author' in input) {
     problems.push({ field: 'author', fix: 'remove author: the door sets it to your lane. Only the owner, on the board, authors as owner.' });
   }
-  problems.push(...unknownFields(input, ['project', 'kind', 'lane', 'title', 'body', 'media', 'made', 'detail', 'supersedes', 'where', 'key', 'scene', 'topics'], { what: 'board_post', skip: ['author', 'part'] }));
+  problems.push(...unknownFields(input, ['project', 'kind', 'lane', 'title', 'body', 'media', 'made', 'detail', 'supersedes', 'where', 'key', 'scene', 'topics', 'answers_asks'], { what: 'board_post', skip: ['author', 'part'] }));
   const kind = input.kind;
   if (!KINDS.includes(kind)) {
     problems.push({ field: 'kind', fix: `kind ${kind === undefined ? 'is missing' : `"${kind}" is not known`}: use one of ${KINDS.join(', ')}.` });

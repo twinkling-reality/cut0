@@ -42,7 +42,7 @@ export const THREAD_KINDS = Object.freeze(['song', 'clip sound', 'voice', 'look'
 export const THREAD_ACTIONS = ['add', 'rename', 'purpose', 'kind', 'span', 'unspan', 'end'];
 export const ROUTE_ID = /^rt\d{1,12}$/;
 export const ROUTE_ACTIONS = ['add', 'update', 'end'];
-export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread', 'prior_route'], agent: ['scene_proposal', 'thread', 'film_parts', 'prior_route'], daemon: ['scene_work'] });
+export const SCENE_KINDS = Object.freeze({ owner: ['scene', 'thread', 'prior_route', 'scene_work'], agent: ['scene_proposal', 'thread', 'film_parts', 'prior_route'], daemon: ['scene_work'] });
 export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `

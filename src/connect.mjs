@@ -11,6 +11,7 @@
 import { Refusal, checkLane, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
 import { workFor } from './scene-work.mjs';
+import { checkRole, checkTitle } from './roles.mjs';
 
 export const claudeAdd = (api, token) => `claude mcp add --transport http --scope local cut0 ${String(api).replace(/\/+$/, '')}/mcp --header "Authorization: Bearer ${token}"`;
 export const CLAUDE_REMOVE = 'claude mcp remove --scope local cut0';
@@ -32,17 +33,38 @@ export function createConnect({ store, door, api, lead }) {
   };
 
   store.ownerOp('connect', (input, request) => {
-    const { project, scene } = input ?? {};
+    const { project, scene, thread, role, title, lane: askedLane } = input ?? {};
     if (!isStr(project)) throw new Refusal({ field: 'project', fix: 'name the project the chat works on.' });
     store.needProject(project);
-    const work = scene === undefined || scene === null ? null : workFor(store, project, { scene });
-    const lane = `chat-${nextLane()}`;
+    const work = workFor(store, project, { scene, thread });
+    const cleanRole = role !== undefined && role !== null ? checkRole(role, 'role') : null;
+    const cleanTitle = title !== undefined && title !== null ? checkTitle(title, 'title') : null;
+    let lane;
+    if (askedLane !== undefined && askedLane !== null) {
+      lane = checkLane(askedLane, 'lane');
+      if (lane === 'lead' || /^run-/.test(lane) || /^chat-\d+$/.test(lane)) {
+        throw new Refusal({ field: 'lane', fix: `${lane} is reserved: omit lane to pick the next chat-<n>, or give another lane name.` }, 403);
+      }
+      if (store.tokens().some((t) => t.lane === lane && live(t))) {
+        throw new Refusal({ field: 'lane', fix: `${lane} has a live token already: disconnect it first or pick another name.` }, 409);
+      }
+    } else {
+      lane = `chat-${nextLane()}`;
+    }
     return {
-      kind: 'connect', project, ref: null, about: null, class: 'D', payload: { lane, ...(work ? { scene: work.scene } : {}), request: requestMeta(request) },
+      kind: 'connect', project, ref: null, about: null, class: 'D',
+      payload: {
+        lane,
+        ...(work?.scene ? { scene: work.scene } : {}),
+        ...(work?.thread ? { thread: work.thread } : {}),
+        ...(cleanRole ? { role: cleanRole } : {}),
+        ...(cleanTitle ? { title: cleanTitle } : {}),
+        request: requestMeta(request),
+      },
       // One chat a touch, and check at write time that the reserved lane was not already taken.
       check: (before) => {
         if (before.some((d) => d.kind === 'connect')) throw new Refusal({ field: 'op', fix: 'connect one chat at a time.' });
-        if (store.tokens().some((t) => t.lane === lane) || hasConnectLane.get(lane)) {
+        if (store.tokens().some((t) => t.lane === lane && live(t)) || (!askedLane && (store.tokens().some((t) => t.lane === lane) || hasConnectLane.get(lane)))) {
           throw new Refusal({ field: 'lane', fix: `${lane} was connected already: start connect again for the next chat name.` }, 409);
         }
       },
@@ -73,8 +95,24 @@ export function createConnect({ store, door, api, lead }) {
         // A mint or revoke refused after the event (another chat took the name meanwhile) says why.
         try {
           if (ev.kind === 'connect') {
-            const minted = door.mint(lead(), { lane: p.lane, project: ev.project, ...(p.scene ? { scene: p.scene } : {}), note: 'connected by the owner on the board' }, { allowChat: true });
-            out.connect = { lane: p.lane, project: ev.project, ...(p.scene ? { scene: p.scene } : {}), line: claudeAdd(api, minted.token) };
+            const minted = door.mint(lead(), {
+              lane: p.lane, project: ev.project,
+              ...(p.scene ? { scene: p.scene } : {}),
+              ...(p.thread ? { thread: p.thread } : {}),
+              ...(p.role ? { role: p.role } : {}),
+              ...(p.title ? { title: p.title } : {}),
+              note: 'connected by the owner on the board',
+            }, { allowChat: true });
+            const url = `${String(api).replace(/\/+$/, '')}/mcp`;
+            out.connect = {
+              lane: p.lane, project: ev.project,
+              ...(p.scene ? { scene: p.scene } : {}),
+              ...(p.thread ? { thread: p.thread } : {}),
+              ...(p.role ? { role: p.role } : {}),
+              ...(p.title ? { title: p.title } : {}),
+              line: claudeAdd(api, minted.token),
+              mcp_json: { mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${minted.token}` } } } },
+            };
           } else {
             const r = door.revoke(lead(), { lane: p.lane });
             out.disconnect = { lane: p.lane, ended: r.ended, line: CLAUDE_REMOVE };

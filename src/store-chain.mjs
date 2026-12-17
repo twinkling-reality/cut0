@@ -13,6 +13,7 @@ import { applyScenes } from './scenes.mjs';
 import { applyBatches } from './batches.mjs';
 import { applyRangeFacts } from './range-facts-store.mjs';
 import { applyNoteStates } from './notes-store.mjs';
+import { applyAgentAsks } from './agent-asks.mjs';
 import { COLS, ZERO, VIEWS, VIEW_INDEXES, VIEW_TABLES, SCHEMA_HASH } from './store-schema.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -636,6 +637,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       applyBatches(db, ev, p);
       applyRangeFacts({ db, index }, ev, p);
       applyNoteStates(db, ev, p);
+      applyAgentAsks(db, ev, p);
       break;
   }
   if (ev.project && ev.kind !== 'project') {

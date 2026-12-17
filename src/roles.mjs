@@ -191,6 +191,8 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
   const qLaneRole = db.prepare('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1');
   const qLaneJoinLast = db.prepare('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1');
   const qTeamTitle = db.prepare('SELECT team_title FROM role_joins WHERE team = ? AND team_title IS NOT NULL ORDER BY event LIMIT 1');
+  const qLaneWork = db.prepare('SELECT project, scene, thread, run, by, time FROM scene_work WHERE lane = ? ORDER BY event DESC LIMIT 1');
+  const qLiveScene = db.prepare('SELECT name FROM scenes WHERE project = ? AND id = ? AND ended IS NULL');
   const qRolesOpen = db.prepare('SELECT * FROM roles WHERE merged_into IS NULL ORDER BY event');
   const qCurrentLanes = db.prepare('SELECT lane, role, max(event) AS event FROM role_joins GROUP BY lane');
   const qLastCalls = db.prepare('SELECT c.* FROM calls c JOIN (SELECT lane, max(id) AS id FROM calls WHERE lane IN (SELECT lane FROM role_joins) GROUP BY lane) m ON c.id = m.id');
@@ -221,10 +223,33 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     return [...keys].map(roleRow).filter(Boolean).map(mark);
   }
   const teamTitle = (team) => (team ? qTeamTitle.get(team)?.team_title ?? null : null);
-  const workOut = (j) => ({
-    event: j.event, time: j.at, role: j.role, name: j.name, lane: j.lane, source: j.source, ...(j.by ? { by: j.by } : {}), ...(j.agent ? { agent: j.agent } : {}),
-    team: j.team ? { id: j.team, title: j.team_title ?? teamTitle(j.team) } : null, title: j.title, project: j.project, class: j.class,
-  });
+  const workOfLanePart = (lane) => {
+    if (typeof lane !== 'string' || !lane) return null;
+    try {
+      const w = qLaneWork.get(lane);
+      if (!w || (!w.scene && !w.thread)) return null;
+      const sc = w.scene ? qLiveScene.get(w.project, w.scene) : null;
+      return {
+        project: w.project,
+        scene: w.scene ?? null,
+        ...(sc?.name ? { scene_name: sc.name } : {}),
+        thread: w.thread ?? null,
+        run: w.run ?? null,
+        by: w.by ?? null,
+        time: w.time,
+      };
+    } catch {
+      return null;
+    }
+  };
+  const workOut = (j) => {
+    const partWork = workOfLanePart(j.lane);
+    return {
+      event: j.event, time: j.at, role: j.role, name: j.name, lane: j.lane, source: j.source, ...(j.by ? { by: j.by } : {}), ...(j.agent ? { agent: j.agent } : {}),
+      team: j.team ? { id: j.team, title: j.team_title ?? teamTitle(j.team) } : null, title: j.title, project: j.project, class: j.class,
+      ...(partWork ? { work: partWork } : {}),
+    };
+  };
   const lineOf = (c) => json(c.result)?.line ?? lineFor(c.tool, json(c.args) ?? {}, { status: c.status });
 
   // One agent joining with a role: the role is made, with its mark, the first time its name is
@@ -286,6 +311,22 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
       const going = runningNow.filter((x) => lanes.includes(x.lane)).sort((a, b) => String(b.since ?? '').localeCompare(String(a.since ?? '')));
       const state = going.length || lanes.some((l) => runningLanes.has(l)) ? 'running' : t - Date.parse(seen) < STATE_ACTIVE_MS ? 'active' : 'idle';
       const titled = joins.filter((j) => j.title);
+      const laneWorks = [];
+      const seenScene = new Set();
+      let primaryWork = null;
+      const orderedLanes = [...new Set([joins[0]?.lane, ...lanes].filter(Boolean))];
+      for (const l of orderedLanes) {
+        const w = workOfLanePart(l);
+        if (!w) continue;
+        if (!primaryWork) primaryWork = w;
+        if (w.scene) {
+          const sk = `${w.project}/${w.scene}`;
+          if (!seenScene.has(sk)) {
+            seenScene.add(sk);
+            laneWorks.push({ project: w.project, scene: w.scene, ...(w.scene_name ? { scene_name: w.scene_name } : {}) });
+          }
+        }
+      }
       return {
         role: r.key, name: r.name, mark: mark(r), project: r.project, class: r.class,
         also: group.slice(1).map((k) => roleRow(k)).map((x) => ({ role: x.key, name: x.name, project: x.project, class: x.class })),
@@ -293,6 +334,8 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
         state, doing: state === 'idle' ? null : going[0]?.line ?? (last ? lineOf(last) : null),
         team: joins[0]?.team ? { id: joins[0].team, title: teamTitle(joins[0].team) } : null,
         lane: joins[0]?.lane ?? null, source: joins[0]?.source ?? null, works: joins.length, last_seen: seen,
+        work: primaryWork,
+        scenes: laneWorks,
         recent: titled.slice(0, 10).map((j) => ({ title: j.title, time: j.at, project: j.project, class: j.class })),
       };
     });

@@ -38,6 +38,8 @@ import { sceneStore } from './scenes.mjs';
 import { batchStore } from './batches.mjs';
 import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import { noteStateStore } from './notes-store.mjs';
+import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
+import { workFor } from './scene-work.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
   JOB_PLAN, RESOURCES, FIRST_ANALYSIS_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
@@ -562,6 +564,31 @@ export function openStore(file, {
       const clean = tag.trim().toLowerCase();
       return { kind: 'asset_tag', project, ref: null, about: { asset }, class: 'D', payload: { asset, tag: clean, remove: true, request: requestMeta(request) } };
     },
+    assign_work(input, request) {
+      const { project, lane, scene, thread } = input ?? {};
+      checkProjectId(project, 'project');
+      needProject(project);
+      const targetLane = checkTargetLane(lane, 'lane');
+      const work = workFor(store, project, { scene, thread }) ?? {};
+      return { kind: 'scene_work', project, ref: targetLane, about: null, class: 'D', payload: { lane: targetLane, ...work, by: 'owner', request: requestMeta(request) } };
+    },
+    ask_agent(input, request) {
+      const { project } = input ?? {};
+      checkProjectId(project, 'project');
+      needProject(project);
+      const ask = checkAskInput(input, store, project);
+      return {
+        kind: 'agent_ask', project, ref_prefix: 'k', about: null, class: ask.cls,
+        payload: {
+          text: ask.text,
+          ...(ask.lane ? { lane: ask.lane } : {}),
+          ...(ask.role ? { role: ask.role } : {}),
+          ...(ask.scene ? { scene: ask.scene } : {}),
+          ...(ask.branch ? { branch: ask.branch } : {}),
+          request: requestMeta(request),
+        },
+      };
+    },
   };
   const external = new Set();
   const signedForm = (d) => ({
@@ -1034,6 +1061,12 @@ export function openStore(file, {
     },
 
     inbox(lane, after = 0, limit = 100) {
+      const roleObj = store.roleOfLane?.(lane) ?? null;
+      const roleKeyStr = roleObj?.role ?? null;
+      const wRow = store.workOf?.(lane) ?? null;
+      const workJoin = store.workOfLane?.(lane) ?? null;
+      const workProject = wRow?.project ?? workJoin?.project ?? null;
+      const workScene = wRow?.scene ?? null;
       const rows = db.prepare(`WITH mine AS (SELECT id, json_extract(data, '$.option.decision') AS answers FROM branches WHERE author = ?),
         asked AS (SELECT id FROM decisions WHERE author = ? UNION SELECT answers FROM mine WHERE answers IS NOT NULL
           UNION SELECT o.decision FROM options o WHERE json_extract(o.data, '$.branch') IN (SELECT id FROM mine)),
@@ -1045,8 +1078,13 @@ export function openStore(file, {
           OR (e.kind = 'precedent' AND (e.ref IN (SELECT id FROM ruled)
             OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.supersedes') s WHERE s.value IN (SELECT id FROM ruled))))
           OR (e.kind = 'version_hold' AND (json_extract(e.payload, '$.to') = ? OR e.ref IN (SELECT id FROM mine)))
-          OR (e.kind = 'lift' AND json_extract(e.payload, '$.proposal') IN (SELECT id FROM level_records WHERE kind = 'lift_proposal' AND author = ?)))
-        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, limit + 1);
+          OR (e.kind = 'lift' AND json_extract(e.payload, '$.proposal') IN (SELECT id FROM level_records WHERE kind = 'lift_proposal' AND author = ?))
+          OR (e.kind = 'agent_ask' AND (
+            json_extract(e.payload, '$.lane') = ?
+            OR (json_extract(e.payload, '$.lane') IS NULL AND ? IS NOT NULL AND json_extract(e.payload, '$.role') = ? AND (? IS NULL OR e.project = ?))
+            OR (json_extract(e.payload, '$.lane') IS NULL AND json_extract(e.payload, '$.role') IS NULL AND ? IS NOT NULL AND e.project = ? AND json_extract(e.payload, '$.scene') = ?)
+          )))
+        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workScene, workProject, workScene, limit + 1);
       const more = rows.length > limit;
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
@@ -1055,6 +1093,9 @@ export function openStore(file, {
         }
         if (r.kind === 'version_hold') {
           return { event: id, type: 'version_hold', project: r.project, branch: r.ref, class: r.class, ...v };
+        }
+        if (r.kind === 'agent_ask') {
+          return { event: id, type: 'agent_ask', project: r.project, ask: r.ref, class: r.class, ...v };
         }
         if (r.kind === 'lift') {
           const { declined, from: _f, ...rest } = v;
@@ -1295,6 +1336,7 @@ export function openStore(file, {
     inProject: (project, id) => !!q.inProject.get(project, id),
   }));
   Object.assign(store, noteStateStore(db, { needProject }));
+  Object.assign(store, askStore({ db, tx, append }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

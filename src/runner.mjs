@@ -22,6 +22,7 @@ import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 import { reviewVersion } from './critic.mjs';
 import { briefOpenNotes } from './notes.mjs';
+import { checkTargetLane } from './agent-asks.mjs';
 import {
   ENV_KEEP, MANAGED_SETTINGS, FIREWORKS_URL, FIREWORKS_KEY_FILE, ROUTE_LOGIN, KEY_SHAPE,
   managedOf, providerOf, routeOf, fireworksKeyOf, buildChildEnv, inspectRouteProvider,
@@ -789,10 +790,26 @@ export function createRunner({
       team = argsOf(first).team;
     }
     const text = door.scrub(b.text);
+    let targetLane = null;
+    let laneWorkScene = null;
+    let laneWorkThread = null;
+    let laneRoleName = null;
+    if (b.lane !== undefined && b.lane !== null) {
+      targetLane = checkTargetLane(b.lane, 'lane');
+      const lw = store.workOf?.(targetLane);
+      if (lw && lw.project === b.project) {
+        if (lw.scene) laneWorkScene = lw.scene;
+        else if (lw.thread) laneWorkThread = lw.thread;
+      }
+      const lr = store.roleOfLane?.(targetLane);
+      if (lr?.name) laneRoleName = lr.name;
+    }
     let role = null;
     if (b.role !== undefined && b.role !== null) {
       role = checkRole(b.role);
       if (door.scrub(role) !== role) throw new Refusal({ field: 'role', fix: 'role is the job in plain words, never a file path or a media file\'s name.' });
+    } else if (laneRoleName && door.scrub(laneRoleName) === laneRoleName) {
+      role = laneRoleName;
     }
     let askThread = null;
     let history = [];
@@ -867,11 +884,14 @@ export function createRunner({
         }
       }
     }
-    const anchorScene = branch?.scene ?? versionAnchor?.scene ?? inheritedScene ?? null;
+    const anchorScene = branch?.scene ?? versionAnchor?.scene ?? inheritedScene ?? laneWorkScene ?? null;
+    const effectiveThread = storyThreadArg !== undefined && storyThreadArg !== null
+      ? storyThreadArg
+      : (!b.scene && !anchorScene ? laneWorkThread ?? undefined : undefined);
     const sceneArg = b.scene !== undefined && b.scene !== null
       ? b.scene
-      : (anchorScene && !storyThreadArg && anchorScene !== 'film' ? anchorScene : undefined);
-    const work = workFor(store, b.project, { scene: sceneArg, thread: storyThreadArg });
+      : (anchorScene && !effectiveThread && anchorScene !== 'film' ? anchorScene : undefined);
+    const work = workFor(store, b.project, { scene: sceneArg, thread: effectiveThread });
     if (branch && work?.scene && branch.scene && work.scene !== branch.scene) {
       throw new Refusal({ field: 'scene', fix: `version ${branch.id} belongs to scene ${branch.scene}, not ${work.scene}.` });
     }
@@ -880,7 +900,7 @@ export function createRunner({
     }
     return {
       mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model,
-      team, role, work, branch, versionAnchor, askThread, history, critic: b.critic === true,
+      team, role, targetLane, work, branch, versionAnchor, askThread, history, critic: b.critic === true,
     };
   }
 
@@ -996,7 +1016,7 @@ export function createRunner({
     const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
       run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(command[0]), flags: shown },
-      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
     }, { cls: 'P', model: r.model });
