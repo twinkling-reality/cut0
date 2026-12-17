@@ -526,10 +526,18 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const scenes = list.flatMap((p) => scenesOf(p.id).map((x) => ({ project: p.id, ...x })));
     return { ...v, scenes };
   }
+  let briefMemo = { head: null, byKey: new Map() };
   const brief = (a = {}) => {
     const project = a.project;
     store.needProject(project);
     const d = declared(a);
+    const head = store.head().hash;
+    if (briefMemo.head !== head) briefMemo = { head, byKey: new Map() };
+    const laneNow = calling.getStore() ?? '';
+    const capKey = `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
+    const bKey = `${project}\0${laneNow}\0${capKey}\0${d.scene ?? ''}\0${d.scene_name ?? ''}\0${(d.topics ?? []).join(',')}`;
+    const cached = briefMemo.byKey.get(bKey);
+    if (cached) return { ...cached };
     const p = store.getProject(project);
     // A lane given work (scene-work.mjs) is briefed on it when it names no scene.
     const w = d.scene || d.scene_name !== undefined ? null : scopeOf(store, calling.getStore());
@@ -560,7 +568,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
     const levels = levelsView(project);
-    return {
+    const res = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
@@ -571,6 +579,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
     };
+    if (briefMemo.byKey.size >= 32) briefMemo.byKey.delete(briefMemo.byKey.keys().next().value);
+    briefMemo.byKey.set(bKey, res);
+    return { ...res };
   };
   function precedentsOf(project, sceneText) {
     store.needProject(project);
