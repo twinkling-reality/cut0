@@ -568,7 +568,7 @@ export function createIngest({
     }
     const pad = padOf({ ...asset, path: file, ...(sourceRate ? { sound: { ...(asset.sound ?? {}), rate: sourceRate } } : {}) }, file);
     let out;
-    if (why) out = { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], hop_s: null };
+    if (why) out = { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], phrases: [], endings: [], entries: [], hop_s: null };
     else {
       try {
         out = await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: sourceRate ?? undefined, onProgress: progress(job) });
@@ -608,10 +608,14 @@ export function createIngest({
     for (const [i, x] of out.sections.entries()) range(x.t, x.t_end, { name: 'music.section', value: { n: i + 1, confidence: x.confidence, level_db: x.level_db }, text: 'music section' });
     const TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift', accent: 'music accent' };
     for (const { t, t_end: tEnd, ...m } of out.marks) range(t, tEnd, { name: 'music.mark', value: m, text: TEXT[m.kind] ?? `music ${m.kind}` });
+    for (const x of out.phrases ?? []) range(x.t, x.t_end, { name: 'music.phrase', value: { n: x.n, bars: x.bars, confidence: x.confidence, level_db: x.level_db }, text: 'music phrase' });
+    for (const { t, t_end: tEnd, ...e } of out.endings ?? []) range(t, tEnd, { name: 'music.ending', value: e, text: `music ending ${e.kind ?? ''}`.trim() });
+    for (const { t, t_end: tEnd, ...e } of out.entries ?? []) range(t, tEnd, { name: 'music.entry', value: e, text: `music entry ${e.kind ?? ''}`.trim() });
     store.observe(run, items);
     if (why) return { status: 'skipped', note: why };
     const marks = out.marks.length ? `; ${out.marks.map((m) => m.kind).join(', ')}` : '';
-    return { note: out.tempo ? `${Math.round(out.tempo.bpm)} BPM, ${out.beats.length} beats, ${out.sections.length} sections${marks}` : `no beat: ${out.no_beat}` };
+    const phr = (out.phrases ?? []).length ? `, ${out.phrases.length} phrases` : '';
+    return { note: out.tempo ? `${Math.round(out.tempo.bpm)} BPM, ${out.beats.length} beats, ${out.sections.length} sections${phr}${marks}` : `no beat: ${out.no_beat}` };
   }
 
   async function segment(job) {

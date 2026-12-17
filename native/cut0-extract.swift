@@ -1738,7 +1738,9 @@ func musicCommand(_ path: String) {
     var out: [String: Any] = ["done": true, "seconds": round3(seconds), "rate": Int(s.rate), "channels": s.channels, "frames": F,
                               "hop_s": (Double(s.hop) / max(1, s.rate) * 1e6).rounded() / 1e6, "window_s": (Double(s.n) / max(1, s.rate) * 1e6).rounded() / 1e6, "silent": false,
                               "tempo": NSNull(), "beats": [Double](), "downbeats": [Double](), "meter": NSNull(), "downbeat_confidence": NSNull(),
-                              "sections": [[String: Any]](), "marks": [[String: Any]](), "no_beat": NSNull()]
+                              "sections": [[String: Any]](), "marks": [[String: Any]](),
+                              "phrases": [[String: Any]](), "endings": [[String: Any]](), "entries": [[String: Any]](),
+                              "no_beat": NSNull()]
     func finish() { out["wall_s"] = round3(Date().timeIntervalSince(t0)); emit(out) }
     let peakMs = Double(s.ms.max() ?? 0)
     if F == 0 || db(peakMs) < M_SILENT_DB {
@@ -2175,6 +2177,216 @@ func musicCommand(_ path: String) {
             let a = min(F, Int(t * s.rate) / s.hop), b = max(a + 1, min(F, Int(end * s.rate) / s.hop))
             let level = db((a..<min(F, b)).reduce(0.0) { $0 + Double(s.ms[$1]) } / Double(max(1, min(F, b) - a)))
             return ["t": round3(t), "t_end": round3(end), "confidence": round3(c), "level_db": round1(level)]
+        }
+    }
+
+    // Phrases (4-bar / 8-bar harmonic/novelty phrase boundaries snapped to downbeats),
+    // natural endings (cadence/decay/resolution/stop_exit), and ranked clean entry points.
+    if seconds > 0 && !beats.isEmpty && beatPeriod > 0 {
+        let meterInt = (out["meter"] as? Int) ?? 4
+        let barGrid: [Double] = {
+            if downbeats.count >= 4 { return downbeats }
+            let step = max(2, meterInt)
+            var g = [Double]()
+            var idx = 0
+            while idx < beats.count { g.append(beats[idx]); idx += step }
+            return g
+        }()
+        let barS = barGrid.count >= 2 ? max(0.8, median(zip(barGrid.dropFirst(), barGrid).map { $0 - $1 }) ?? (beatPeriod * Double(meterInt))) : (beatPeriod * Double(meterInt))
+
+        // 1) Bar-level spectral vectors and harmonic/arrangement novelty for 4/8-bar phrases.
+        var phraseList = [[String: Any]]()
+        var phraseBounds = [(t: Double, conf: Double)]()
+        if barGrid.count >= 4 {
+            let B = barGrid.count
+            var barVec = [[Double]](repeating: [Double](repeating: 0, count: M_BANDS), count: B)
+            var barLevel = [Double](repeating: -120, count: B)
+            for b in 0..<B {
+                let t0b = barGrid[b]
+                let t1b = b + 1 < B ? barGrid[b + 1] : min(seconds, t0b + barS)
+                let fa = max(0, min(F - 1, Int(t0b * s.rate) / s.hop))
+                let fb = max(fa + 1, min(F, Int(t1b * s.rate) / s.hop))
+                let cnt = Double(max(1, fb - fa))
+                var msSum = 0.0
+                for f in fa..<fb {
+                    msSum += Double(s.ms[f])
+                    for band in 0..<M_BANDS { barVec[b][band] += Double(logMel[f * M_BANDS + band]) / cnt }
+                }
+                barLevel[b] = db(msSum / cnt)
+                let norm = sqrt(barVec[b].reduce(0.0) { $0 + $1 * $1 })
+                if norm > 1e-9 { barVec[b] = barVec[b].map { $0 / norm } }
+            }
+            func avgBarVec(_ lo: Int, _ hi: Int) -> [Double] {
+                var acc = [Double](repeating: 0, count: M_BANDS)
+                let c = Double(max(1, hi - lo))
+                for k in lo..<hi { for band in 0..<M_BANDS { acc[band] += barVec[k][band] / c } }
+                let norm = sqrt(acc.reduce(0.0) { $0 + $1 * $1 })
+                return norm > 1e-9 ? acc.map { $0 / norm } : acc
+            }
+            var barNov = [Double](repeating: 0, count: B)
+            for b in 2..<(B - 1) {
+                let pre = avgBarVec(max(0, b - 2), b)
+                let post = avgBarVec(b, min(B, b + 2))
+                let cosSim = zip(pre, post).reduce(0.0) { $0 + $1.0 * $1.1 }
+                var score = max(0.0, 1.0 - cosSim)
+                let bt = barGrid[b]
+                if bounds.contains(where: { abs($0.0 - bt) <= barS * 0.6 }) { score += 0.35 }
+                if liftDropTimes.contains(where: { abs($0 - bt) <= beatPeriod * 1.1 }) { score += 0.30 }
+                barNov[b] = score
+            }
+            let medNov = median(barNov.filter { $0 > 0 }) ?? 0.05
+            let maxNov = max(1e-6, barNov.max() ?? 0.1)
+
+            // Choose 4-bar vs 8-bar phrase boundaries deterministically from bar 0.
+            var cuts = [0]
+            var cur = 0
+            while cur + 4 <= B {
+                if cur + 8 <= B {
+                    let s4 = barNov[cur + 4]
+                    let s8 = cur + 8 < B ? barNov[cur + 8] : maxNov * 0.6
+                    // Split at 4 bars if there is genuine harmonic/structural novelty at bar +4, else hold 8 bars.
+                    if s4 >= max(medNov * 1.05, 0.04) || s4 >= s8 * 0.85 {
+                        cur += 4
+                    } else {
+                        cur += 8
+                    }
+                } else {
+                    cur += 4
+                }
+                if cur < B { cuts.append(cur) }
+            }
+            for k in 0..<cuts.count {
+                let bStart = cuts[k]
+                let bEnd = k + 1 < cuts.count ? cuts[k + 1] : B
+                let nBars = max(1, bEnd - bStart)
+                let tStart = barGrid[bStart]
+                let tEnd = bEnd < B ? barGrid[bEnd] : min(seconds, barGrid[B - 1] + barS)
+                if tEnd - tStart < 0.5 { continue }
+                let fa = max(0, min(F - 1, Int(tStart * s.rate) / s.hop))
+                let fb = max(fa + 1, min(F, Int(tEnd * s.rate) / s.hop))
+                let lvl = db((fa..<fb).reduce(0.0) { $0 + Double(s.ms[$1]) } / Double(max(1, fb - fa)))
+                let rawConf = k == 0 ? 0.9 : min(1.0, max(0.35, 0.35 + 0.65 * (barNov[bStart] / maxNov)))
+                phraseList.append([
+                    "n": phraseList.count + 1,
+                    "t": round3(tStart),
+                    "t_end": round3(tEnd),
+                    "bars": nBars,
+                    "confidence": round3(rawConf),
+                    "level_db": round1(lvl),
+                ])
+                phraseBounds.append((tStart, rawConf))
+            }
+        }
+        out["phrases"] = phraseList
+
+        // 2) Natural endings: stop exits, phrase-end decays/cadences, and final song resolution tail.
+        var endingCands = [(t: Double, tEnd: Double, kind: String, conf: Double, dropDb: Double, phraseEnd: Bool)]()
+        for m in marks {
+            guard let mk = m["kind"] as? String, (mk == "stop" || mk == "silence"),
+                  let mt = m["t"] as? Double, let mEnd = m["t_end"] as? Double else { continue }
+            let depth = (m["depth_db"] as? Double) ?? 15.0
+            let cf = (m["confidence"] as? Double) ?? 0.7
+            endingCands.append((mt, mEnd, "stop_exit", min(1.0, max(0.5, cf)), depth, false))
+        }
+        for ph in phraseList {
+            guard let pEnd = ph["t_end"] as? Double, pEnd > 1.0 && pEnd < seconds - 0.3 else { continue }
+            let bk = max(1, min(NB - 1, Int((pEnd / blockS).rounded())))
+            let barBlocks = max(4, Int((barS / blockS).rounded()))
+            let preDb = db(mean(max(0, bk - barBlocks), bk, bms))
+            let postDb = db(mean(bk, min(NB, bk + max(4, Int(0.6 / blockS))), bms))
+            let halfBar = max(2, barBlocks / 2)
+            let earlyBarDb = db(mean(max(0, bk - barBlocks), max(1, bk - halfBar), bms))
+            let lateBarDb = db(mean(max(0, bk - halfBar), bk, bms))
+            let dropDb = max(0.0, preDb - postDb)
+            let settleDb = max(0.0, earlyBarDb - lateBarDb)
+            let pConf = (ph["confidence"] as? Double) ?? 0.5
+            if dropDb >= 5.5 {
+                endingCands.append((max(0, pEnd - 0.15), min(seconds, pEnd + 0.35), "decay", min(1.0, 0.55 + dropDb / 24.0), dropDb, true))
+            } else if settleDb >= 2.5 || pConf >= 0.55 {
+                let cf = min(1.0, max(0.45, 0.45 + settleDb / 14.0 + (pConf - 0.5) * 0.4))
+                endingCands.append((max(0, pEnd - 0.1), min(seconds, pEnd + 0.2), "cadence", cf, max(dropDb, settleDb), true))
+            }
+        }
+        // Final song tail / resolution exit.
+        let medMusicDb = median(musicBlocks.map { lev[$0] }) ?? -20.0
+        var tailIdx = NB - 1
+        while tailIdx > 0 && lev[tailIdx] < medMusicDb - 14.0 { tailIdx -= 1 }
+        let tailEndT = min(seconds, Double(min(NB, tailIdx + 4)) * blockS)
+        let tailStartT = max(0.0, min(tailEndT - 0.2, snap(max(0.0, tailEndT - min(barS, 2.0)))))
+        if tailEndT > 1.0 {
+            let tailDrop = max(0.0, medMusicDb - (NB > 0 ? lev[NB - 1] : -60.0))
+            endingCands.append((tailStartT, max(tailStartT + 0.2, tailEndT), "resolution", 0.92, tailDrop, true))
+        }
+        endingCands.sort { $0.conf > $1.conf }
+        var keptEndings = [(t: Double, tEnd: Double, kind: String, conf: Double, dropDb: Double, phraseEnd: Bool)]()
+        for c in endingCands where keptEndings.allSatisfy({ abs($0.t - c.t) >= 1.5 }) {
+            keptEndings.append(c)
+        }
+        keptEndings.sort { $0.t < $1.t }
+        out["endings"] = keptEndings.map { e -> [String: Any] in
+            [
+                "t": round3(e.t),
+                "t_end": round3(max(e.t + 0.1, e.tEnd)),
+                "kind": e.kind,
+                "confidence": round3(e.conf),
+                "drop_db": round1(e.dropDb),
+                "phrase_end": e.phraseEnd,
+            ]
+        }
+
+        // 3) Ranked clean entry points (intro, drop, lift, phrase_start, pickup, downbeat).
+        var entryCands = [(t: Double, kind: String, score: Double, conf: Double)]()
+        let firstAudibleBlock = musicBlocks.first ?? 0
+        let firstAudibleT = Double(firstAudibleBlock) * blockS
+        let introT = barGrid.first(where: { $0 >= max(0.0, firstAudibleT - beatPeriod) }) ?? beats.first ?? 0.0
+        entryCands.append((introT, "intro", 0.95, 0.92))
+
+        for m in marks {
+            guard let mk = m["kind"] as? String, (mk == "drop" || mk == "lift"),
+                  let mt = m["t"] as? Double else { continue }
+            let st = (m["strength"] as? Double) ?? 0.7
+            let cf = (m["confidence"] as? Double) ?? 0.75
+            let onDown = barGrid.contains { abs($0 - mt) <= 0.2 }
+            let sc = (mk == "drop" ? 0.86 : 0.76) + 0.10 * st + (onDown ? 0.04 : 0.0)
+            entryCands.append((mt, mk, min(1.0, sc), cf))
+            if mt > beatPeriod * 1.2 {
+                let pT = mt - beatPeriod
+                let pb = max(0, min(NB - 1, Int((pT / blockS).rounded())))
+                if lev[pb] > M_SILENT_DB {
+                    entryCands.append((pT, "pickup", min(0.82, sc - 0.14), cf * 0.85))
+                }
+            }
+        }
+        for (idx, pb) in phraseBounds.enumerated() where idx > 0 {
+            let bk = max(0, min(NB - 1, Int((pb.t / blockS).rounded())))
+            let preQuiet = bk >= 4 && db(mean(max(0, bk - 4), bk, bms)) < medMusicDb - 4.0
+            let sc = min(0.94, 0.62 + 0.25 * pb.conf + (preQuiet ? 0.08 : 0.0))
+            entryCands.append((pb.t, "phrase_start", sc, pb.conf))
+        }
+        if entryCands.count < 4 {
+            for (idx, dbT) in barGrid.enumerated() where idx % 4 == 0 && dbT > 0.5 {
+                entryCands.append((dbT, "downbeat", 0.55, 0.65))
+            }
+        }
+        entryCands.sort { $0.score > $1.score || ($0.score == $1.score && $0.t < $1.t) }
+        var keptEntries = [(t: Double, kind: String, score: Double, conf: Double)]()
+        for c in entryCands where keptEntries.allSatisfy({ abs($0.t - c.t) >= 0.45 }) {
+            keptEntries.append(c)
+            if keptEntries.count >= 16 { break }
+        }
+        let phraseStartsSorted = phraseBounds.map { $0.t }.sorted()
+        out["entries"] = keptEntries.enumerated().map { (rankIdx, e) -> [String: Any] in
+            let nextPhraseT = phraseStartsSorted.first(where: { $0 > e.t + 0.2 }) ?? seconds
+            let barsToNext = max(0, Int(((nextPhraseT - e.t) / max(0.5, barS)).rounded()))
+            return [
+                "t": round3(e.t),
+                "t_end": round3(min(seconds, e.t + max(0.25, beatPeriod))),
+                "kind": e.kind,
+                "rank": rankIdx + 1,
+                "score": round3(e.score),
+                "confidence": round3(e.conf),
+                "bars_to_next_phrase": barsToNext,
+            ]
         }
     }
     finish()

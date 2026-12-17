@@ -21,7 +21,7 @@ const LOUDNESS_WINDOW = 0.4;
 // a hold on any other range, until the song is measured again with it silent: once more after a job
 // that ran while the hold changed or was released, and at start for a run that heard part of what is
 // held or had silent what is no longer held.
-const HEARD_AROUND = { 'music.mark': 4.5, 'music.section': 6 };
+const HEARD_AROUND = { 'music.mark': 4.5, 'music.section': 6, 'music.phrase': 6, 'music.ending': 4.5, 'music.entry': 4.5 };
 export const heardRange = (name, a, b) => [a - (HEARD_AROUND[name] ?? 0), b + (HEARD_AROUND[name] ?? 0)];
 // Whether a music or speech run heard part of a hold: a held range not inside the ranges it had
 // silent. The other way round, whether it had silent a range no longer held.

@@ -16,7 +16,7 @@ export const MOMENT_SEARCH = `CREATE VIRTUAL TABLE IF NOT EXISTS moment_search U
 export const KINDS = ['speech', 'sound', 'vision', 'moment', 'music', 'owner_words', 'claim', 'note'];
 // Names that are the newest only with the newest run of another: a song's sections and marks go
 // with its beats, which every music run records, so a run that finds none retires the old ones.
-export const LATEST_WITH = { 'music.section': 'music.beats', 'music.mark': 'music.beats' };
+export const LATEST_WITH = { 'music.section': 'music.beats', 'music.mark': 'music.beats', 'music.phrase': 'music.beats', 'music.ending': 'music.beats', 'music.entry': 'music.beats' };
 // Kinds by how much a match says, for ranking after the number of words matched: the owner's own
 // words first, sound classifier labels (the noisiest) last.
 export const TIER = { owner_words: 0, note: 0, speech: 1, moment: 2, music: 2, claim: 2, vision: 3, sound: 4 };

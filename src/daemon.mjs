@@ -51,6 +51,7 @@ import { createAssemble } from './assemble.mjs';
 import { createExplain } from './explain.mjs';
 import { createRangeFactViews } from './range-facts.mjs';
 import { createSpeechViews } from './speech-search.mjs';
+import { alignLyricsLocal } from './lyrics-align.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createBatches } from './batches.mjs';
@@ -612,6 +613,14 @@ export async function startDaemon(opts = {}) {
         if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
         return sendJson(res, 200, batches.markSeen(await readJson(req)));
+      }
+
+      // Local on-demand lyric alignment from owner-supplied lyric text ONLY: never logs or persists raw lyric text.
+      if (p === '/api/board/lyrics') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        return sendJson(res, 200, alignLyricsLocal(store, await readJson(req)));
       }
 
       if (p.startsWith('/api/board/')) {
