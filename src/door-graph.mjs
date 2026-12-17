@@ -36,6 +36,7 @@ import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
+import { presenceOfProject } from './presence.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -923,6 +924,33 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ...facesOfProject(store, proj, {
           version: query.get('version') || null,
           endS,
+          reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
+        }),
+      };
+    }
+    if (uri.startsWith('cut0://presence/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const pm = /^cut0:\/\/presence\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!pm) throw new Refusal({ field: 'uri', fix: 'presence address is cut0://presence/<project>[/<version>][?scene=<id>].' });
+      let proj; let ver = null;
+      try {
+        proj = decodeURIComponent(pm[1]);
+        ver = pm[2] ? decodeURIComponent(pm[2]) : (query.get('version') || null);
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'presence address is cut0://presence/<project>[/<version>].' });
+      }
+      for (const k of query.keys()) {
+        if (k !== 'version' && k !== 'scene') {
+          throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://presence: only version and scene are supported.` });
+        }
+      }
+      return {
+        uri,
+        ...presenceOfProject(store, proj, {
+          version: ver,
+          scene: query.get('scene') || null,
           reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
         }),
       };

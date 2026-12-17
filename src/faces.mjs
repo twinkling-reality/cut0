@@ -222,7 +222,14 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
     }
   }
 
-  const clusters = clusterFaceDetections(detections);
+  const rawNameMap = store.personNameMap?.(project) ?? new Map();
+  const clusters = clusterFaceDetections(detections).map((cl) => {
+    const named = rawNameMap.get(cl.id);
+    if (named && (isOwner || reader.seen(project, named.class))) {
+      return { ...cl, name: named.name };
+    }
+    return cl;
+  });
 
   // Lookup 1 ("is everyone in it") & Lookup 2 ("who is held at the end") against `version` or current film.
   let everyone = null;
