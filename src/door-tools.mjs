@@ -685,11 +685,11 @@ export function createDoorTools({
       const file = path.join(dir, `${a.name.replace(/\s+/g, '-')}-${Date.now()}.fcpxml`);
       const part = partOf(file);
       let ev;
+      const parentBranch = typeof ctx.budget?.parent === 'string' ? ctx.budget.parent : null;
       try {
         await fsp.writeFile(part, text, { mode: 0o600 });
         exportStep('written');
         await turn();
-        const parentBranch = typeof ctx.budget?.parent === 'string' ? ctx.budget.parent : null;
         ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format, ...(parentBranch ? { parent: parentBranch } : {}) } });
       } catch (e) {
         await fsp.rm(part, { force: true });

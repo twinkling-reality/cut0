@@ -37,6 +37,7 @@ import { createChecks, suggestionsOf } from './learning.mjs';
 import { boardCall, boardStep } from './reasons.mjs';
 import { REVOKED } from './activity.mjs';
 import { filmUsesByAsset } from './moments.mjs';
+import { boardFind } from './board-find.mjs';
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -354,6 +355,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/folders') return folders(q);
       if (p === '/api/board/media') return media(q);
       if (p === '/api/board/search') return search(q);
+      if (p === '/api/board/find') return boardFind(store, q);
       if (p === '/api/board/identities') return { identities: store.listIdentities().map((i) => store.identityView(i.id)) };
       if (p === '/api/board/skills') return { skills: store.skills() };
       if (p === '/api/board/concepts') return { concepts: store.listConcepts() };
