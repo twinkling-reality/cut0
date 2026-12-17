@@ -78,10 +78,30 @@ export function createOwnerViews({ store, card = (a) => a }) {
   const db = store.db;
   const search = createMomentSearch({ store, card });
 
+  // Map each library asset id to its ingested file asset id in this project (or absent if not ingested).
+  function fileMapFor(project) {
+    const ingested = new Set(
+      db.prepare("SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path NOT LIKE 'fcp://%'")
+        .all(project).map((r) => r.asset),
+    );
+    const libToFile = new Map();
+    const seen = new Set();
+    for (const r of db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project)) {
+      if (!r.asset || seen.has(r.asset)) continue;
+      seen.add(r.asset);
+      try {
+        const target = JSON.parse(r.value)?.asset;
+        if (typeof target === 'string' && ingested.has(target)) libToFile.set(r.asset, target);
+      } catch { /* ignore */ }
+    }
+    return { ingested, libToFile };
+  }
+
   // Every media item of a project with what the facets need, from a few queries.
   function mediaRows(project, sources) {
     const firstPath = new Map();
     for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) if (!firstPath.has(r.asset)) firstPath.set(r.asset, r.path);
+    const { libToFile } = fileMapFor(project);
     const details = new Map();
     for (const r of db.prepare("SELECT asset, name, value FROM observations WHERE project = ? AND name IN ('meta.camera', 'meta.taken', 'meta.place') ORDER BY event").all(project)) {
       if (!details.has(r.asset)) details.set(r.asset, {});
@@ -112,7 +132,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
       const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
       const u = uses.get(a.id) ?? { n: 0, sequences: [] };
       return [{
-        asset: a, library, day: d.taken?.day ?? dayOf(d.taken?.time) ?? dayOf(a.taken) ?? dayOf(a.created), device,
+        asset: a, library, file: library ? (libToFile.get(a.id) ?? null) : a.id, day: d.taken?.day ?? dayOf(d.taken?.time) ?? dayOf(a.taken) ?? dayOf(a.created), device,
         place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open',
         used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: names.get(a.id) ?? [],
       }];
@@ -159,7 +179,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
           ...card(row.asset, project),
           ...(soundStatus ? { sound_status: soundStatus } : {}),
           ...(note ? { note } : {}),
-          day: row.day, device: row.device, place: row.place, held: row.held, uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
+          file: row.file, day: row.day, device: row.device, place: row.place, held: row.held, uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
         };
       }),
     };
@@ -182,9 +202,11 @@ export function createOwnerViews({ store, card = (a) => a }) {
       .map((p) => ({ id: p.id, kind: p.kind, title: p.title, lane: p.lane, status: p.status, time: p.time }));
     const soundStatus = asset.media?.sound_status ?? asset.sound_status ?? null;
     const note = asset.media?.note ?? null;
+    const isLibrary = paths[0]?.path?.startsWith('fcp://') ?? false;
+    const file = isLibrary ? (fileMapFor(project).libToFile.get(id) ?? null) : id;
     return {
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
-      paths, hold: store.holdOf(id, paths[0]?.path ?? null),
+      file, paths, hold: store.holdOf(id, paths[0]?.path ?? null),
       camera: detail('camera'), taken: detail('taken'), place: detail('place'),
       observations,
       claims: store.listClaims({ project, asset: id }),

@@ -147,6 +147,44 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
     const r = rangeOf(uri);
     return r && !reader.shown({ asset: r.asset, in_s: r.in?.toNumber() ?? null, out_s: r.out?.toNumber() ?? null });
   };
+  const ingestedFiles = new Set(
+    store.db.prepare("SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path NOT LIKE 'fcp://%'")
+      .all(project).map((r) => r.asset),
+  );
+  let projectLibToFile = null;
+  const runHasFiles = new Map();
+  const fallbackForRun = (run) => {
+    if (!run) return null;
+    if (!runHasFiles.has(run)) {
+      const has = !!store.db.prepare("SELECT 1 FROM observations WHERE project = ? AND run = ? AND name = 'fcp.file' LIMIT 1").get(project, run);
+      runHasFiles.set(run, has);
+    }
+    if (runHasFiles.get(run)) return null;
+    if (!projectLibToFile) {
+      projectLibToFile = new Map();
+      const seen = new Set();
+      for (const row of store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project)) {
+        if (!row.asset || seen.has(row.asset)) continue;
+        seen.add(row.asset);
+        try {
+          const target = JSON.parse(row.value)?.asset;
+          if (typeof target === 'string') projectLibToFile.set(row.asset, target);
+        } catch { /* ignore */ }
+      }
+    }
+    return projectLibToFile;
+  };
+  const mapSourcesToFiles = (uris, fb) => {
+    if (!fb || !fb.size) return [];
+    const mapped = [];
+    for (const u of uris) {
+      const pr = rangeOf(u);
+      const target = pr && fb.get(pr.asset);
+      if (!target) continue;
+      mapped.push(pr.in && pr.out ? rangeUri(target, pr.in, pr.out) : `cut0://asset/${target}`);
+    }
+    return mapped;
+  };
   const ranges = [];
   const refCache = new Map();
   const budget = { count: 0, limit: maxExpandedItems, exceeded: false };
@@ -157,7 +195,8 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
     const base = (from, to) => ({ scene_in_s: secs(at.add(from.sub(seg.in))), scene_out_s: secs(at.add(to.sub(seg.in))), film_in_s: n.film_in === null ? null : secs(n.film_in.add(at).add(from.sub(seg.in))) });
     if (!r) {
       const uri = rangeUri(seg.asset, seg.in, seg.out);
-      ranges.push({ ...base(seg.in, seg.out), ...(held(uri) ? HELD : { range: uri }) });
+      const fixedFile = ingestedFiles.has(seg.asset) ? seg.asset : null;
+      ranges.push({ ...base(seg.in, seg.out), ...(held(uri) ? HELD : { range: uri, file: fixedFile }) });
     } else {
       const emitPlacement = (o, from, to, ctx, depth, seen) => {
         const v = o.value;
@@ -188,11 +227,15 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
         const projFrom = ctx.toProject(from);
         const projTo = ctx.toProject(to);
         const sources = (v.sources ?? []).map((u) => partOf(u, o, from, to, effRetimed));
-        const files = (v.files ?? []).map((u) => partOf(u, o, from, to, effRetimed));
-        const audioUris = [...(v.audio?.sources ?? []), ...(v.audio?.files ?? [])];
+        const fb = fallbackForRun(ctx.run);
+        const rawFiles = (v.files ?? []).length ? v.files : mapSourcesToFiles(v.sources ?? [], fb);
+        const files = rawFiles.map((u) => partOf(u, o, from, to, effRetimed));
+        const audioFallback = (v.audio?.files ?? []).length ? v.audio.files : mapSourcesToFiles(v.audio?.sources ?? [], fb);
+        const audioUris = [...(v.audio?.sources ?? []), ...audioFallback];
+        const fileAsset = files.map(rangeOf).find((pr) => pr?.asset && ingestedFiles.has(pr.asset))?.asset ?? null;
         const out = {
           ...base(projFrom, projTo), kind: v.kind, item: effItem, lane: effLane, connected_to: effConnected,
-          sequence: rangeUri(seg.asset, projFrom, projTo), sources, files, ...(v.ref ? { ref_kind: v.ref_kind ?? 'reference' } : {}), ...(effRetimed ? { retimed: true } : {}),
+          sequence: rangeUri(seg.asset, projFrom, projTo), sources, files, file: fileAsset, ...(v.ref ? { ref_kind: v.ref_kind ?? 'reference' } : {}), ...(effRetimed ? { retimed: true } : {}),
         };
         ranges.push([...sources, ...files, ...audioUris].some(held) ? { ...base(projFrom, projTo), kind: v.kind, lane: out.lane, ...HELD } : out);
       };

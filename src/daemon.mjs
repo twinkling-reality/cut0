@@ -463,7 +463,7 @@ export async function startDaemon(opts = {}) {
           if (!where) return sendJson(res, 404, { error: 'no such asset' });
           const item = { ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' };
           return await serveMedia(req, res, item, m[2] === 'poster' ? 'poster' : 'file', {
-            hold: store.holdOf(a.id, where.path), roots: [ingest.dirs.proxies, ingest.dirs.posters, ...store.folders(where.project).map((f) => f.path)], pathOf,
+            hold: store.holdOf(a.id, where.path), roots: [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project).map((f) => f.path), ...footage], pathOf,
             onStale: () => ingest.remake('proxy', where.project, a.id),
           });
         }
@@ -617,7 +617,11 @@ export async function startDaemon(opts = {}) {
           const a = await bodyOf();
           checkProjectId(a.project, 'project');
           // The lead waits for this one: utility QoS, like the media the owner waits for.
-          return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => withQos('utility', () => importFcp({ store, project: a.project, source: fcpSource(a), dataDir: realData, log, wait: opts.fcpWait }))));
+          return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => withQos('utility', () => importFcp({
+            store, project: a.project, source: fcpSource(a), dataDir: realData, ingest,
+            allowedRoots: [...store.allFolders(), path.join(realData, 'store'), ...footage],
+            log, wait: opts.fcpWait,
+          }))));
         }
         if (p === '/api/import/fcp/watch') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a library watch is the lead\'s: send the lead token.' }, 403);

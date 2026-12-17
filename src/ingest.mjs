@@ -10,7 +10,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, inputOf, holdTag, checkInput, padOf } from './media.mjs';
+import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, contentId, fullHash, inspect, makeProxy, makePoster, withHold, ffmpeg, inputOf, holdTag, checkInput, padOf, probeOf, resolveAsset } from './media.mjs';
 import { underHold, overlaps, spansOutside, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { extractorActor, VERSION, RESOURCES, FIRST_ANALYSIS_TIER } from './store.mjs';
 import { MUSIC_RATE, MUSIC_MAX_S, muteSpan } from './extract.mjs';
@@ -87,26 +87,7 @@ export async function memoryPressure() {
   } catch { return null; }
 }
 
-// Two files can share a content id (it hashes the size and samples of the bytes). Before a file joins
-// an asset of another path, the full hashes are compared; on a mismatch it becomes its own asset,
-// with an id made from the sampled id and its full hash, so the same bytes find it again.
-export async function resolveAsset(store, real, id, { project = null } = {}) {
-  const asset = store.getAsset(id);
-  if (!asset) return { id, full: null };
-  const paths = store.assetPaths(id);
-  if (paths.some((p) => p.path === real && (!project || p.project === project))) return { id, full: asset.full_hash ?? null };
-  const full = await fullHash(real);
-  let known = asset.full_hash;
-  if (!known) {
-    for (const p of paths) {
-      try {
-        if ((await contentId(p.path)).id === id) { known = await fullHash(p.path); break; }
-      } catch { /* that copy is gone */ }
-    }
-  }
-  if (!known || known === full) return { id, full, known };
-  return { id: `a${crypto.createHash('sha256').update(`${id}\n${full}`).digest('hex').slice(0, 16)}`, full, known, split: true };
-}
+export { probeOf, resolveAsset };
 
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
@@ -658,7 +639,11 @@ export function createIngest({
     const w = watchOf(dataDir, job.data.watch);
     if (!w) return { status: 'skipped', note: 'the watch was turned off' };
     const source = { backups: { ...(w.root ? { root: w.root } : {}), ...(w.library ? { library: w.library } : {}) } };
-    const r = await importFcp({ store, project: job.project, source, dataDir, log, wait: fcpWait });
+    const r = await importFcp({
+      store, project: job.project, source, dataDir, log, wait: fcpWait,
+      ingest: { queueAsset, kick: wakeAll },
+      allowedRoots: reads ? reads.roots() : store.allFolders(),
+    });
     return { note: r.line, data: { run: r.run, unchanged: r.unchanged, observations: r.observations, steps: r.steps, files: r.files } };
   }
 
@@ -927,15 +912,13 @@ export function createIngest({
       }
       wakeAll();
     },
+    queueAsset(project, asset, after = null) {
+      if (!asset) return;
+      queueAsset(project, asset, after);
+      wakeAll();
+    },
     servedRoots,
   };
-}
-
-// What of a probe is kept on the asset (class D): no path, no file name.
-export function probeOf(info) {
-  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'sound_status', 'transfer', 'color',
-    'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
-  return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
 }
 
 // What SoundAnalysis heard over a file's windows: the share with music among the classes heard, and

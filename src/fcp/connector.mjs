@@ -35,7 +35,7 @@ import { diffCopies } from './diff.mjs';
 import { finalCutStepsOfRead } from './steps.mjs';
 import { guideForRead } from './guides.mjs';
 import { mediaIdsOf, liveLibraryOf } from './media-files.mjs';
-import { nicedCmd } from '../media.mjs';
+import { nicedCmd, inspect, copyIntoStoreNamed, probeOf, resolveAsset, inside, toolVersion } from '../media.mjs';
 import { extractorActor, DAEMON } from '../store.mjs';
 import { Refusal } from '../refusal.mjs';
 import { seconds } from '../time.mjs';
@@ -410,10 +410,82 @@ function stepOf(s, { sequence, observed, app }) {
   };
 }
 
+// Every FFAsset uid played by at least one project (including through referenced or inline compound,
+// multicam and synchronized clips).
+export function playedAssetUids(doc) {
+  const played = new Set();
+  const refById = new Map((Array.isArray(doc?.references) ? doc.references : []).map((r) => [r.id, r]));
+  const seenRefs = new Set();
+  const walk = (items) => {
+    for (const it of items || []) {
+      for (const uid of it.assetUIDs || []) if (typeof uid === 'string') played.add(uid);
+      if (it.ref && refById.has(it.ref) && !seenRefs.has(it.ref)) {
+        seenRefs.add(it.ref);
+        const ref = refById.get(it.ref);
+        if (Array.isArray(ref.angles)) {
+          for (const a of ref.angles) walk(a.timeline);
+        } else walk(ref.timeline);
+      }
+      if (it.inner && Array.isArray(it.inner.timeline)) walk(it.inner.timeline);
+      if (it.connected) walk(it.connected);
+      if (it.items) walk(it.items);
+    }
+  };
+  for (const p of doc?.projects || []) walk(p.timeline);
+  return played;
+}
+
+// Newest known fcp.file mapping (library asset id -> { content_id, size }) in a project across all
+// earlier runs, used when reading database-only automatic backups that contain no Original Media.
+export function priorFcpFilesByAsset(store, project) {
+  const out = {};
+  const rows = store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project);
+  for (const r of rows) {
+    if (!r.asset || out[r.asset]) continue;
+    try {
+      const v = JSON.parse(r.value);
+      if (typeof v?.asset === 'string') out[r.asset] = { content_id: v.asset, size: typeof v.bytes === 'number' ? v.bytes : null };
+    } catch { /* malformed observation */ }
+  }
+  return out;
+}
+
+// Unique (lowercase basename, byte size) index over local files already ingested in store within
+function knownFilesIndex(store, allowedRoots) {
+  const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+  const roots = (Array.isArray(allowedRoots) ? allowedRoots : []).map(realOrNull).filter(Boolean);
+  if (!roots.length) return {};
+  const index = new Map();
+  const rows = store.db.prepare("SELECT DISTINCT p.asset, p.path, a.data FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.path LIKE '/%' AND a.type != 'sequence'").all();
+  for (const r of rows) {
+    let bytes = null;
+    try { bytes = JSON.parse(r.data || '{}').bytes ?? null; } catch { bytes = null; }
+    if (typeof bytes !== 'number' || bytes <= 0) continue;
+    const real = realOrNull(r.path);
+    if (!real || !inside(real, roots)) continue;
+    const key = `${path.basename(real).toLowerCase()}\u0000${bytes}`;
+    const prev = index.get(key);
+    if (prev === undefined) index.set(key, { content_id: r.asset, size: bytes, path: real });
+    else if (prev && prev.content_id !== r.asset) index.set(key, null);
+  }
+  const out = {};
+  for (const [k, v] of index) if (v) out[k] = v;
+  return out;
+}
+
+function knownFileAssetIds(store, project) {
+  return store.db.prepare("SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path NOT LIKE 'fcp://%'")
+    .all(project).map((r) => r.asset);
+}
+
 // The reading half of an import, which touches only files: copy the library, read the copy, find
 // the content ids of its media files, and the steps since the copy read before. prevs: the newest
-// run of each library (from lastRuns). Returns plain values with no media paths in them.
-export async function readSide({ source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, project = '', log = () => {} }) {
+// run of each library (from lastRuns). Returns plain values; toIngest carries local paths only for
+// daemon-internal auto-ingest of played clips and never leaves importFcp.
+export async function readSide({
+  source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, project = '',
+  allowedRoots = [], priorByAsset = null, knownByNameSize = null, knownAssets = null, log = () => {},
+}) {
   const got = await copyOf(source, root, { log, wait, copyName });
   let keepCopy = false;
   try {
@@ -429,15 +501,40 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
     if (got.ours) fs.writeFileSync(path.join(got.folder, '.cut0-library'), ownerKey, { mode: 0o600 });
     const libKey = hex('fcp-library', libraryID).slice(0, 16);
     const mediaSource = source.bundle || source.copy ? source : (got.mediaRoot ? { sourceBundle: got.mediaRoot } : {});
+    let priorFiles = null;
+    if (priorByAsset && typeof priorByAsset === 'object') {
+      priorFiles = {};
+      for (const a of doc.assets || []) {
+        const hit = priorByAsset[mediaAssetId(a.uid)];
+        if (hit) priorFiles[a.uid] = hit;
+      }
+    }
     const files = await mediaIdsOf(got.folder, liveLibraryOf(got.folder, mediaSource), {
       cacheFile: path.join(root, `.media-${libKey}.json`),
+      allowedRoots,
+      priorFiles,
+      knownByNameSize,
+      includePaths: true,
     });
+    const playedUids = playedAssetUids(doc);
+    const knownSet = Array.isArray(knownAssets) ? new Set(knownAssets) : null;
+    const toIngest = [];
+    const queuedIds = new Set();
+    for (const uid of playedUids) {
+      const f = files.ids[uid];
+      const p = files.paths?.[uid];
+      if (!f || !p) continue;
+      if (knownSet && knownSet.has(f.content_id)) continue;
+      if (queuedIds.has(`${f.content_id}\u0000${p}`)) continue;
+      queuedIds.add(`${f.content_id}\u0000${p}`);
+      toIngest.push({ uid, content_id: f.content_id, size: f.size, path: p });
+    }
     const digest = hex(digestOf(doc), toJson(Object.keys(files.ids).sort().map((k) => [k, files.ids[k].content_id]), 0));
     const prev = prevs[libraryID] ?? null;
     const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };
     const report = { files: got.report?.files ?? null, clean: got.report?.clean ?? null };
     if (prev && prev.digest === digest && prev.names === keepNames) {
-      return { unchanged: true, libraryID, library, report, counts };
+      return { unchanged: true, libraryID, library, report, counts, ids: files.ids, playedUids: [...playedUids], ...(toIngest.length ? { toIngest } : {}) };
     }
     // The steps between the copy read last time and this one.
     let diff = null;
@@ -454,7 +551,11 @@ export async function readSide({ source = {}, root, wait, keepNames = false, kee
     }
     if (got.ours) prune(root, keep, ownerKey);
     keepCopy = true;
-    return { unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, copy: got.ours ? path.basename(got.folder) : null, diff };
+    return {
+      unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, playedUids: [...playedUids],
+      ...(toIngest.length ? { toIngest } : {}),
+      copy: got.ours ? path.basename(got.folder) : null, diff,
+    };
   } finally {
     if (got.ours && !keepCopy) try { removeCopy(got.folder, [root]); } catch { /* best effort */ }
   }
@@ -518,22 +619,128 @@ function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs 
   });
 }
 
+// Ingest or tie played media files from a library read into the project so every clip a project
+// plays has a cut0 asset record, proxy/poster and analysis without a separate owner ingest step.
+async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [], ids = {}, playedUids = [], log = () => {} }) {
+  const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+  const storeDir = path.join(dataDir, 'store');
+  const ownRoots = () => [...store.folders(project).map((f) => realOrNull(f.path)), realOrNull(storeDir)].filter(Boolean);
+  let probeActor = null;
+  let hashActor = null;
+  let addedCount = 0;
+  const getProbeActor = async () => {
+    if (!probeActor) probeActor = extractorActor('probe', 'ffprobe', `ffmpeg ${await toolVersion()}`);
+    return probeActor;
+  };
+  const getHashActor = async () => {
+    if (!hashActor) hashActor = extractorActor('hash', 'sha256', `ffmpeg ${await toolVersion()}`);
+    return hashActor;
+  };
+  const ensureProject = () => { if (!store.getProject(project)) store.createProject(DAEMON, { id: project }); };
+
+  // 1) Tie any played asset already ingested in another cut0 project (even if this was a backup read).
+  for (const uid of playedUids) {
+    const cid = ids[uid]?.content_id;
+    if (!cid || store.inProject(project, cid)) continue;
+    const existing = store.getAsset(cid);
+    if (!existing || existing.type === 'sequence') continue;
+    const localPath = store.assetPaths(cid).find((p) => p.path.startsWith('/') && !p.reference)?.path ?? null;
+    if (!localPath) continue;
+    ensureProject();
+    const rec = store.recordAsset(await getProbeActor(), project, {
+      id: cid, path: localPath, reference: false, type: existing.type, probe: probeOf(existing),
+    });
+    if (rec.added) {
+      addedCount++;
+      ingest?.queueAsset?.(project, rec.asset, null);
+    }
+  }
+
+  // 2) Ingest any played file found on disk that is not yet in this project.
+  for (const item of toIngest) {
+    const { uid, content_id: sampled, path: srcPath } = item;
+    if (!srcPath) continue;
+    if (store.inProject(project, sampled)) continue;
+    let real;
+    try {
+      const lst = fs.lstatSync(srcPath);
+      if (lst.isSymbolicLink() || !lst.isFile()) continue;
+      real = fs.realpathSync(srcPath);
+    } catch { continue; }
+    let resolved;
+    try { resolved = await resolveAsset(store, real, sampled, { project }); } catch { continue; }
+    const { id: actualId, full, known, split } = resolved;
+    if (split && ids[uid]) ids[uid].content_id = actualId;
+    if (store.inProject(project, actualId)) continue;
+    let targetPath = real;
+    let cloned = false;
+    const heldAtSrc = store.holdOf(actualId, real) === true;
+    const roots = ownRoots();
+    if (!heldAtSrc && !inside(real, roots)) {
+      try {
+        targetPath = await copyIntoStoreNamed(real, actualId, storeDir);
+        cloned = true;
+      } catch (e) {
+        log(`fcp: could not store played media ${actualId}: ${e.message.split('\n')[0]}`);
+        continue;
+      }
+    }
+    let info;
+    try {
+      info = await inspect(targetPath, 'path', { id: actualId });
+    } catch (e) {
+      if (cloned) try { fs.rmSync(targetPath, { force: true }); } catch { /* ignore */ }
+      log(`fcp: could not probe played media ${actualId}: ${e.message.split('\n')[0]}`);
+      continue;
+    }
+    ensureProject();
+    const { asset, added } = store.recordAsset(await getProbeActor(), project, {
+      id: actualId, path: targetPath, reference: false, type: info.type, probe: probeOf(info),
+    });
+    if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await getHashActor(), actualId, full);
+    if (added) {
+      addedCount++;
+      ingest?.queueAsset?.(project, asset, null);
+    }
+  }
+  return addedCount;
+}
+
 // Read a library and write its records into a project. Returns counts, never names or paths.
 // child: false reads in this process (for tests and tools).
-export async function importFcp({ store, project, source = {}, dataDir, log = () => {}, wait, keep = KEEP_COPIES, child = true, maxItems = MAX_ITEMS, maxObservations = MAX_OBSERVATIONS, maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs = CHILD_TIMEOUT_MS, heapMb = CHILD_HEAP_MB } = {}) {
+export async function importFcp({
+  store, project, source = {}, dataDir, ingest = null, allowedRoots = null, log = () => {}, wait, keep = KEEP_COPIES, child = true,
+  maxItems = MAX_ITEMS, maxObservations = MAX_OBSERVATIONS, maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs = CHILD_TIMEOUT_MS, heapMb = CHILD_HEAP_MB,
+} = {}) {
   if (!dataDir) throw new Error('importFcp needs the data folder');
   const root = copiesRoot(dataDir);
   const keepNames = !!store.settingsOf(project)['share.private'];
   const prevs = lastRuns(store, project);
-  const input = { source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems, project };
+  const roots = Array.isArray(allowedRoots) ? allowedRoots : [...store.allFolders(), path.join(dataDir, 'store')];
+  const priorByAsset = store.getProject(project) ? priorFcpFilesByAsset(store, project) : null;
+  const knownByNameSize = knownFilesIndex(store, roots);
+  const knownAssets = store.getProject(project) ? knownFileAssetIds(store, project) : [];
+  const input = {
+    source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems, project,
+    allowedRoots: roots, priorByAsset, knownByNameSize, knownAssets,
+  };
   const r = child ? await readInChild(input, log, { maxStdoutBytes, timeoutMs, heapMb }) : await readSide({ ...input, log });
   const prev = prevs[r.libraryID] ?? null;
   const { catalog, backup } = r.library;
   const out = { project, library: hex('fcp-library', r.libraryID).slice(0, 16), catalog, backup, names: keepNames, unchanged: false,
     assets: { added: 0, known: 0 }, sequences: 0, observations: 0, steps: 0, guides: 0, guides_not_made: 0, copy: r.report,
     files: { found: r.counts.found, missing: r.counts.missing, read: r.counts.hashed, ingested: 0 } };
+  const autoIngested = await ingestPlayedFiles({
+    store, project, dataDir, ingest, toIngest: r.toIngest ?? [], ids: r.ids ?? {}, playedUids: r.playedUids ?? [], log,
+  });
   if (r.unchanged) {
-    return { ...out, unchanged: true, run: prev.id, line: `The library is as it was at run ${prev.id}: nothing written.` };
+    out.files.ingested = new Set(Object.values(r.ids ?? {}).map((x) => x.content_id).filter((id) => store.inProject(project, id))).size;
+    return {
+      ...out, unchanged: true, run: prev.id,
+      line: autoIngested
+        ? `The library is as it was at run ${prev.id}; ingested ${autoIngested} played media file${autoIngested === 1 ? '' : 's'} into ${project}.`
+        : `The library is as it was at run ${prev.id}: nothing written.`,
+    };
   }
   let built;
   try {

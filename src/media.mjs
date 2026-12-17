@@ -241,6 +241,63 @@ export async function copyIntoStore(file, id, storeDir) {
   return out;
 }
 
+// Sanitize a source file's basename for content-addressed storage under store/<id>/<name>.
+function safeStoreName(file, id) {
+  const ext = path.extname(file).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 16);
+  const raw = path.basename(file).replace(/[/\\\0\r\n]/g, '_').replace(/^\.+/, '').trim();
+  if (!raw || raw.length > 200) return `${id}${ext}`;
+  return raw;
+}
+
+// Copy a verified regular file into store/<id>/<name> (APFS clone when on the same volume,
+// preserving the file's own name while staying strictly inside cut0's store directory).
+export async function copyIntoStoreNamed(file, id, storeDir) {
+  const lst = await fsp.lstat(file);
+  if (lst.isSymbolicLink() || !lst.isFile()) throw new Error('not a regular file');
+  const dir = path.join(storeDir, id);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const out = path.join(dir, safeStoreName(file, id));
+  if (fs.existsSync(out)) return out;
+  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    await fsp.copyFile(file, tmp, fs.constants.COPYFILE_FICLONE);
+    await fsp.chmod(tmp, 0o600);
+    await fsp.rename(tmp, out);
+    return out;
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+// What of a probe is kept on the asset (class D): no path, no file name.
+export function probeOf(info) {
+  const keep = ['type', 'bytes', 'width', 'height', 'duration', 'duration_exact', 'fps', 'rate', 'frames', 'codec', 'audio', 'sound', 'sound_status', 'transfer', 'color',
+    'field_order', 'rotation', 'timecode', 'tc_start', 'taken', 'created', 'proxy', 'reasons', 'plan'];
+  return Object.fromEntries(keep.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
+}
+
+// Two files can share a content id (it hashes the size and samples of the bytes). Before a file joins
+// an asset of another path, the full hashes are compared; on a mismatch it becomes its own asset,
+// with an id made from the sampled id and its full hash, so the same bytes find it again.
+export async function resolveAsset(store, real, id, { project = null } = {}) {
+  const asset = store.getAsset(id);
+  if (!asset) return { id, full: null };
+  const paths = store.assetPaths(id);
+  if (paths.some((p) => p.path === real && (!project || p.project === project))) return { id, full: asset.full_hash ?? null };
+  const full = await fullHash(real);
+  let known = asset.full_hash;
+  if (!known) {
+    for (const p of paths) {
+      try {
+        if ((await contentId(p.path)).id === id) { known = await fullHash(p.path); break; }
+      } catch { /* that copy is gone */ }
+    }
+  }
+  if (!known || known === full) return { id, full, known };
+  return { id: `a${crypto.createHash('sha256').update(`${id}\n${full}`).digest('hex').slice(0, 16)}`, full, known, split: true };
+}
+
 export const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
 
 const OUT_MAX = 256 * 1024 * 1024;
