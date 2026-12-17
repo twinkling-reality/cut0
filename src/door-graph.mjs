@@ -759,10 +759,18 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       }
       return { uri, ...resolveTimecode(store, proj, { sequence, t: query.get('t'), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
     }
-    if ((m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(uri))) {
-      let scene;
-      try { scene = decodeURIComponent(m[2]); } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://scene/<project>/<scene> is a scene id or key, e.g. "sc12".' }); }
-      return { uri, ...sceneRanges(store, m[1], scene, { seen, shown }) };
+    if (uri.startsWith('cut0://scene/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      if ((m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(baseUri))) {
+        let scene;
+        try { scene = decodeURIComponent(m[2]); } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://scene/<project>/<scene> is a scene id or key, e.g. "sc12".' }); }
+        for (const k of query.keys()) {
+          if (k !== 'version') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://scene: only version is supported.` });
+        }
+        return { uri, ...sceneRanges(store, m[1], scene, { seen, shown }, { version: query.get('version') || null }) };
+      }
     }
     if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;

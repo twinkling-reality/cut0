@@ -13,7 +13,7 @@ import { BATCH_KINDS, BATCH_VIEWS, BATCH_TABLES, SEEN_TABLE } from './batches.mj
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner];
 export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent];
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -64,8 +64,8 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
-  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch') AND NEW.actor_type <> 'owner'
-  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments and batches, and enrols passkeys'); END;
+  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag') AND NEW.actor_type <> 'owner'
+  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments, tags and batches, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
   BEGIN SELECT RAISE(ABORT, 'answers and owner words are the owner''s, or relayed'); END;
@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, event INTEGER NOT NULL, 
   media TEXT NOT NULL, full_hash TEXT);
 CREATE TABLE IF NOT EXISTS asset_paths (project TEXT NOT NULL, path TEXT NOT NULL, asset TEXT NOT NULL, reference INTEGER NOT NULL, event INTEGER NOT NULL,
   PRIMARY KEY (project, path));
+CREATE TABLE IF NOT EXISTS asset_tags (project TEXT NOT NULL, asset TEXT NOT NULL, tag TEXT NOT NULL, event INTEGER NOT NULL, time TEXT NOT NULL,
+  PRIMARY KEY (project, asset, tag));
 CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, extractor TEXT NOT NULL,
   tool TEXT, version TEXT, params TEXT NOT NULL, asset TEXT);
 CREATE TABLE IF NOT EXISTS observations (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, run TEXT NOT NULL,
@@ -137,6 +139,7 @@ ${BATCH_VIEWS}`;
 // Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
 export const VIEW_INDEXES = `
 CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
+CREATE INDEX IF NOT EXISTS asset_tags_proj_tag ON asset_tags (project, tag, asset);
 CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
 CREATE INDEX IF NOT EXISTS observations_proj_name ON observations (project, name, asset, in_s, event);
 CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
@@ -199,7 +202,7 @@ export const RESOURCES = ['encode', 'decode', 'cpu', 'light'];
 export const FIRST_ANALYSIS_TIER = 2;
 export const planOf = (kind) => JOB_PLAN[kind] ?? ['cpu', 2];
 
-export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
+export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
   'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({

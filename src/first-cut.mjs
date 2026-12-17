@@ -28,7 +28,7 @@ import { round6, rangeUri } from './records.mjs';
 import { rangeOf, MAX_RANGE_S, MAX_EXPANDED_ITEMS } from './preview-plan.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
 import { FILM } from './scenes.mjs';
-import { ZERO, filmOf, splitAt, sumOf } from './scene-tree.mjs';
+import { ZERO, filmOf, segsOf, splitAt, sumOf } from './scene-tree.mjs';
 
 export { MAX_EXPANDED_ITEMS };
 
@@ -136,13 +136,34 @@ function resolveRefChildren(film, refCache, o, from, to, ctx, { audioOnly = fals
 }
 
 // One scene's cut laid out as ranges, in scene order: each piece of a Final Cut project as the
-export function sceneRanges(store, project, scene, reader, { maxExpandedItems = MAX_EXPANDED_ITEMS } = {}) {
+// items its newest read places in it, a fixed range as itself. When `version` (a branch id) is
+// given, lays out that version's ranges in the same shape so any version can be inspected.
+export function sceneRanges(store, project, scene, reader, { maxExpandedItems = MAX_EXPANDED_ITEMS, version = null } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
   const film = filmOf(store, project);
   const s = store.sceneFor(project, scene ?? FILM, 'scene');
   const n = s?.id ? film.nodes.get(s.id) : null;
   if (!n) throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(scene)} in project ${project}: read the story for its scenes.` }, 404);
+  let segList = n.segs;
+  let totalLen = n.length;
+  let plays = n.plays;
+  let versionId = null;
+  if (version !== null && version !== undefined && version !== '') {
+    if (typeof version !== 'string' || !/^b\d+$/.test(version)) {
+      throw new Refusal({ field: 'version', fix: 'version is a branch id like "b12".' });
+    }
+    const br = store.getBranch(version);
+    if (!br || br.project !== project || br.scene !== n.id || (!reader.owner && !reader.seen(project, br.class))) {
+      throw new Refusal({ field: 'version', fix: `no version ${JSON.stringify(version)} in scene ${n.id}.` }, 404);
+    }
+    versionId = br.id;
+    plays = 'version';
+    if (br.ranges.length) segList = segsOf(store, film.fc, br.ranges);
+    else if (br.sequence) segList = segsOf(store, film.fc, [{ asset: br.sequence }]);
+    else segList = [];
+    totalLen = segList.length ? sumOf(segList) : (typeof br.duration_s === 'number' && Number.isFinite(br.duration_s) ? seconds(br.duration_s) : ZERO);
+  }
   const held = (uri) => {
     const r = rangeOf(uri);
     return r && !reader.shown({ asset: r.asset, in_s: r.in?.toNumber() ?? null, out_s: r.out?.toNumber() ?? null });
@@ -189,9 +210,10 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
   const refCache = new Map();
   const budget = { count: 0, limit: maxExpandedItems, exceeded: false };
   let at = ZERO;
-  for (const seg of n.segs) {
+  for (const seg of segList) {
     const length = seg.out.sub(seg.in);
-    const r = seg.fc ? film.fc.read(seg.asset) : null;
+    const isSeq = seg.fc || store.getAsset(seg.asset)?.type === 'sequence';
+    const r = isSeq ? film.fc.read(seg.asset) : null;
     const base = (from, to) => ({ scene_in_s: secs(at.add(from.sub(seg.in))), scene_out_s: secs(at.add(to.sub(seg.in))), film_in_s: n.film_in === null ? null : secs(n.film_in.add(at).add(from.sub(seg.in))) });
     if (!r) {
       const uri = rangeUri(seg.asset, seg.in, seg.out);
@@ -248,9 +270,9 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
     at = at.add(length);
   }
   return {
-    project, scene: n.id, name: n.id === FILM || reader.seen(project, n.row.class) ? n.row.name : PRIVATE, plays: n.plays,
-    film_in_s: secs(n.film_in), duration_s: secs(n.length), ranges,
-    line: `${ranges.length} range${ranges.length === 1 ? '' : 's'} in ${n.id}, ${secs(n.length)} s.`,
+    project, scene: n.id, ...(versionId ? { version: versionId } : {}), name: n.id === FILM || reader.seen(project, n.row.class) ? n.row.name : PRIVATE, plays,
+    film_in_s: secs(n.film_in), duration_s: secs(totalLen), ranges,
+    line: `${ranges.length} range${ranges.length === 1 ? '' : 's'} in ${versionId ? `${n.id} (${versionId})` : n.id}, ${secs(totalLen)} s.`,
   };
 }
 
@@ -486,7 +508,7 @@ export function createFirstCut({ store }) {
   return {
     route(p, q) {
       if (p === '/api/board/film') return filmChoices(store, q.get('project'), OWNER_READER);
-      if (p === '/api/board/scene') return sceneRanges(store, q.get('project'), q.get('scene'), OWNER_READER);
+      if (p === '/api/board/scene') return sceneRanges(store, q.get('project'), q.get('scene'), OWNER_READER, { version: q.get('version') || null });
       return undefined;
     },
   };

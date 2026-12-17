@@ -475,6 +475,30 @@ export function openStore(file, {
       const d = store.roleMergeDraft(input ?? {});
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
     },
+    tag(input, request) {
+      const { project, asset, tag } = input ?? {};
+      needProject(project);
+      if (typeof asset !== 'string' || !/^a[0-9a-f]{16}$/.test(asset) || !q.inProject.get(project, asset)) {
+        throw new Refusal({ field: 'asset', fix: `no asset ${JSON.stringify(asset)} in project ${project}.` }, 404);
+      }
+      if (typeof tag !== 'string' || !tag.trim() || tag.trim().length > 64 || /[\r\n\0]/.test(tag)) {
+        throw new Refusal({ field: 'tag', fix: 'tag is a short label up to 64 characters (e.g. "favourite", "reject", or a custom mark).' });
+      }
+      const clean = tag.trim().toLowerCase();
+      return { kind: 'asset_tag', project, ref: null, about: { asset }, class: 'D', payload: { asset, tag: clean, remove: false, request: requestMeta(request) } };
+    },
+    untag(input, request) {
+      const { project, asset, tag } = input ?? {};
+      needProject(project);
+      if (typeof asset !== 'string' || !/^a[0-9a-f]{16}$/.test(asset) || !q.inProject.get(project, asset)) {
+        throw new Refusal({ field: 'asset', fix: `no asset ${JSON.stringify(asset)} in project ${project}.` }, 404);
+      }
+      if (typeof tag !== 'string' || !tag.trim() || tag.trim().length > 64 || /[\r\n\0]/.test(tag)) {
+        throw new Refusal({ field: 'tag', fix: 'tag is a short label up to 64 characters.' });
+      }
+      const clean = tag.trim().toLowerCase();
+      return { kind: 'asset_tag', project, ref: null, about: { asset }, class: 'D', payload: { asset, tag: clean, remove: true, request: requestMeta(request) } };
+    },
   };
   const external = new Set();
   const signedForm = (d) => ({
@@ -575,6 +599,17 @@ export function openStore(file, {
       const map = new Map();
       for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) {
         if (!map.has(r.asset)) map.set(r.asset, r.path);
+      }
+      return map;
+    },
+    assetTags(project, asset = null) {
+      if (asset !== null) {
+        return db.prepare('SELECT tag FROM asset_tags WHERE project = ? AND asset = ? ORDER BY tag').all(project, asset).map((r) => r.tag);
+      }
+      const map = new Map();
+      for (const r of db.prepare('SELECT asset, tag FROM asset_tags WHERE project = ? ORDER BY asset, tag').all(project)) {
+        if (!map.has(r.asset)) map.set(r.asset, []);
+        map.get(r.asset).push(r.tag);
       }
       return map;
     },

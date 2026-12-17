@@ -420,6 +420,8 @@ export function prepApply(db) {
       ON CONFLICT (project, path) DO UPDATE SET asset = excluded.asset, reference = excluded.reference, event = excluded.event`),
     assetMedia: db.prepare('UPDATE assets SET media = ? WHERE id = ?'),
     assetHash: db.prepare('UPDATE assets SET full_hash = ? WHERE id = ?'),
+    assetTagPut: db.prepare('INSERT OR REPLACE INTO asset_tags (project, asset, tag, event, time) VALUES (?, ?, ?, ?, ?)'),
+    assetTagDel: db.prepare('DELETE FROM asset_tags WHERE project = ? AND asset = ? AND tag = ?'),
     run: db.prepare('INSERT INTO runs (id, event, time, project, extractor, tool, version, params, asset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     observation: db.prepare(`INSERT INTO observations (id, event, time, project, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value, derived_from)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -500,6 +502,10 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
     }
     case 'asset-hash':
       vq.assetHash.run(p.sha256, ev.ref);
+      break;
+    case 'asset_tag':
+      if (p.remove) vq.assetTagDel.run(ev.project, p.asset, p.tag);
+      else vq.assetTagPut.run(ev.project, p.asset, p.tag, ev.id, ev.time);
       break;
     case 'run':
       vq.run.run(ev.ref, ev.id, ev.time, ev.project, ev.actor, ev.actor_tool, ev.actor_version, JSON.stringify(p.params ?? {}), ev.about_asset);
