@@ -140,6 +140,9 @@ export function createPasskeys({ store, origin, now = () => Date.now(), ttlMs = 
   // Tickets and codes made at begin, shown once when the signed action is written.
   const secrets = new Map();
   let failures = 0;
+  const signInAttempts = [];
+  const SIGNIN_WINDOW_MS = 60 * 1000;
+  const SIGNIN_MAX_PER_MIN = 30;
   const st = emptyState();
   const readEvent = store.db.prepare('SELECT id, time, kind, payload FROM events WHERE id = ?');
   if (!store.hasPasskey || store.hasPasskey()) {
@@ -260,10 +263,65 @@ export function createPasskeys({ store, origin, now = () => Date.now(), ttlMs = 
     return { id: written.id, time: written.time, purpose: entry.kind, credential: { id: record.id, fingerprint: fingerprint(credential) }, ...(codes ? { recovery_codes: codes.plain } : {}), line };
   }
 
+  function signInBegin() {
+    if (!enrolled()) {
+      throw refuse('passkey', 'no passkey is enrolled yet: open the board from the link cut0 printed (cut0 board-link).', 409);
+    }
+    const t = now();
+    while (signInAttempts.length && t - signInAttempts[0] >= SIGNIN_WINDOW_MS) signInAttempts.shift();
+    if (signInAttempts.length >= SIGNIN_MAX_PER_MIN) {
+      throw refuse('passkey', 'too many passkey sign-in attempts in the last minute: try again shortly.', 429);
+    }
+    const bytes = crypto.randomBytes(32);
+    const key = pending.issue({ purpose: 'signin', challenge: bytes });
+    return {
+      challenge: key,
+      publicKey: rp.assertionOptions({ challenge: bytes, allow: active() }),
+      expires_in_s: Math.round(ttlMs / 1000),
+    };
+  }
+
+  function signInFinish(body = {}) {
+    if (!enrolled()) {
+      throw refuse('passkey', 'no passkey is enrolled yet: open the board from the link cut0 printed (cut0 board-link).', 409);
+    }
+    const t = now();
+    while (signInAttempts.length && t - signInAttempts[0] >= SIGNIN_WINDOW_MS) signInAttempts.shift();
+    if (signInAttempts.length >= SIGNIN_MAX_PER_MIN) {
+      throw refuse('passkey', 'too many passkey sign-in attempts in the last minute: try again shortly.', 429);
+    }
+    const response = body?.assertion ?? body?.response;
+    if (!response || typeof response !== 'object') {
+      signInAttempts.push(t);
+      throw refuse('assertion', 'send the passkey assertion from navigator.credentials.get as assertion.', 400);
+    }
+    let entry;
+    try { entry = pending.take(challengeFromClientData(response)); } catch (e) { signInAttempts.push(t); throw refusalOf(e, 'assertion'); }
+    if (entry.purpose !== 'signin') {
+      signInAttempts.push(t);
+      throw refuse('assertion', 'that challenge was not issued for sign-in: begin again.', 401);
+    }
+    try {
+      const id = response.rawId ?? response.id;
+      const c = typeof id === 'string' ? st.credentials.get(id) : null;
+      const credential = c?.active ? c : null;
+      const r = rp.verifyAssertion({ response, expectedChallenge: entry.challenge, credential, allow: active().map((x) => x.id), userHandle: st.user });
+      credential.signCount = r.signCount;
+      credential.backupState = r.backupState;
+      credential.lastUsed = iso();
+      return { ok: true, credential: r.id };
+    } catch (e) {
+      signInAttempts.push(t);
+      throw refusalOf(e, 'assertion');
+    }
+  }
+
   return {
     rp,
     enrolled,
     state: st,
+    signInBegin,
+    signInFinish,
 
     // The begin reply of an owner action, with the assertion request when a passkey is enrolled.
     begun(out) {

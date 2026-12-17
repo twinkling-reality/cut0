@@ -39,7 +39,8 @@ export const BOUND = Object.freeze({
     'POST /api/tools/<tool>': 'tool', 'GET /api/read': 'uri', 'POST /mcp': 'mcp', 'GET /api/status': 'own',
     'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
     'GET /api/import/fcp/watch': 'refused', 'POST /api/import/fcp/watch': 'refused', 'POST /api/backup': 'refused',
-    'POST /api/session': 'session', 'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
+    'POST /api/session': 'session', 'GET /api/session/status': 'session', 'POST /api/session/passkey/begin': 'session', 'POST /api/session/passkey/finish': 'session', 'POST /api/session/logout': 'session',
+    'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
     'GET /media/*': 'session',
     // The owner's own timelines as bases for an export: dropped on the board, or the folder cut0 watches.
     'GET /api/board/base': 'session', 'POST /api/board/base': 'session', 'GET /api/board/base/folder': 'session', 'POST /api/board/base/folder': 'session',

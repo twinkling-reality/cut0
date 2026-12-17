@@ -62,6 +62,26 @@ export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
 export const defaultKeyDir = (dataDir) => path.join(os.homedir(), 'Library', 'Application Support', 'cut0', crypto.createHash('sha256').update(dataDir).digest('hex').slice(0, 16));
 const SESSION_HEADER = 'x-cut0-session';
+const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const SESSION_COOKIE_MAX_AGE_S = 30 * 24 * 3600;
+function parseCookie(header, name) {
+  if (typeof header !== 'string' || !header) return null;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return null;
+}
+function loadOrCreateSession(file) {
+  try {
+    const existing = readRegularNoFollow(file).toString('utf8').trim();
+    if (SESSION_TOKEN_RE.test(existing)) return existing;
+  } catch { /* missing or unreadable: generate fresh */ }
+  const fresh = crypto.randomBytes(32).toString('base64url');
+  writeSecret(file, `${fresh}\n`);
+  return fresh;
+}
 function writeSecret(file, text) {
   writeFileAtomic(file, text, { mode: 0o600, fsync: false });
 }
@@ -324,11 +344,25 @@ export async function startDaemon(opts = {}) {
   const presenceViews = createPresenceViews({ store });
 
   // ---------- the owner's session ----------
-  // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
-  // for it (POST /api/session), keeps it in memory and sends it in X-Cut0-Session. Media elements
-  // cannot send a header, so the board's media URLs carry a signature made with it instead.
-  const session = crypto.randomBytes(32).toString('base64url');
-  writeSecret(path.join(realKeys, 'session'), `${session}\n`);
+  // A secret persisted (mode 600) in the key folder so reloads, extra tabs, and daemon restarts
+  // survive without landing on a dead end. Issued as a host-only HttpOnly SameSite=Strict cookie
+  // while still accepting X-Cut0-Session for backward compatibility. Media elements also accept
+  // HMAC-signed URLs derived from the session secret.
+  const sessionFile = path.join(realKeys, 'session');
+  let session = loadOrCreateSession(sessionFile);
+  let sessionKey = crypto.createSecretKey(Buffer.from(session));
+  const sessionCookieName = `cut0_session_${port}`;
+  const sessionCookieHeader = () => `${sessionCookieName}=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`;
+  const clearCookieHeaders = () => [
+    `${sessionCookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
+    'cut0_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
+  ];
+  const rotateSession = () => {
+    session = crypto.randomBytes(32).toString('base64url');
+    writeSecret(sessionFile, `${session}\n`);
+    sessionKey = crypto.createSecretKey(Buffer.from(session));
+    signCache.clear();
+  };
   let code = null;
   const newCode = () => {
     code = crypto.randomBytes(16).toString('base64url');
@@ -336,9 +370,9 @@ export async function startDaemon(opts = {}) {
     return `${boardOrigin}/#code=${code}`;
   };
   const firstLink = newCode();
-  const hasSession = (req) => same(req.headers[SESSION_HEADER], session);
+  const cookieSession = (req) => parseCookie(req.headers.cookie, sessionCookieName) ?? parseCookie(req.headers.cookie, 'cut0_session');
+  const hasSession = (req) => same(req.headers[SESSION_HEADER], session) || same(cookieSession(req), session);
   // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
-  const sessionKey = crypto.createSecretKey(Buffer.from(session));
   const sign = (p, exp) => crypto.createHmac('sha256', sessionKey).update(`media\n${p}\n${exp}`).digest('base64url');
   let signBucket = -1;
   const signCache = new Map();
@@ -473,13 +507,57 @@ export async function startDaemon(opts = {}) {
         return sendJson(res, out.status, out.body);
       }
 
+      if (p === '/api/session/status') {
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || (origin !== undefined && origin !== boardOrigin)) return notBoard(res);
+        const enrolled = passkeys.enrolled();
+        return sendJson(res, 200, {
+          signed_in: hasSession(req),
+          passkey_enrolled: enrolled,
+          can_passkey_signin: enrolled,
+          cookie: true,
+        });
+      }
+
+      if (p === '/api/session/passkey/begin') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        await readJson(req);
+        return sendJson(res, 200, passkeys.signInBegin());
+      }
+
+      if (p === '/api/session/passkey/finish') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        const body = await readJson(req);
+        const out = passkeys.signInFinish(body);
+        return sendJson(res, 200, {
+          signed_in: true,
+          credential: out.credential,
+          line: 'Signed in with passkey. Owner writes still require your passkey.',
+        }, { 'set-cookie': sessionCookieHeader() });
+      }
+
+      if (p === '/api/session/logout') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        const body = await readJson(req);
+        const rotated = body?.rotate === true && hasSession(req);
+        if (rotated) rotateSession();
+        return sendJson(res, 200, { signed_in: false, rotated }, { 'set-cookie': clearCookieHeaders() });
+      }
+
       if (p === '/api/session') {
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
         const body = await readJson(req);
         if (!same(body.code, code)) return sendJson(res, 403, { error: 'bad code', line: 'That board link was used already or is wrong. Open the newest one: cut0 board-link prints it.' });
         newCode();
-        return sendJson(res, 200, { session, line: 'Keep this in memory only; send it as X-Cut0-Session.' });
+        return sendJson(res, 200, {
+          session,
+          signed_in: true,
+          line: 'Session cookie set (HttpOnly, SameSite=Strict, localhost only); X-Cut0-Session also accepted.',
+        }, { 'set-cookie': sessionCookieHeader() });
       }
 
       if (p.startsWith('/media/')) {
@@ -828,7 +906,7 @@ export async function startDaemon(opts = {}) {
   log(`open the board (this link works once): ${firstLink}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
-    ownerSession: session, backupDir, passkeys,
+    get ownerSession() { return session; }, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
     stop: cleanup,
