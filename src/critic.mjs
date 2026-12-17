@@ -15,9 +15,14 @@ export const CRITIC_ACTOR = Object.freeze({ actor: 'cut0.critic', type: 'daemon'
 
 const BLOCKING_CHECKS = new Set([
   'duplicate_footage',
+  'clip_used_twice',
   'adjacent_same_moment',
   'weak_drop_pick',
   'song_fade_cut',
+  'song_mid_phrase_cut',
+  'join_level_jump',
+  'clipped_before_payoff',
+  'outside_group_face',
   'camera_clash',
   'placeholder_done',
   'mid_word_cut',
@@ -47,6 +52,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
   }
 
   const cont = continuityOf(store, project, { version: versionRef.trim(), reader });
+  const defaultPin = cont.version_pin ?? { film_s: 0, part: cont.scene ? { id: cont.scene, name: null } : null, clip: null, source_s: null, song: null };
   const findings = [];
   for (const f of cont.findings ?? []) {
     const kind = f.check ?? f.kind ?? 'check';
@@ -54,10 +60,12 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
     findings.push({
       source: 'check',
       kind,
+      ...(f.alias ? { alias: f.alias } : {}),
       severity,
       summary: f.message ?? f.line ?? kind,
       ...(f.scene ? { scene: f.scene } : {}),
       ...(f.at_s !== undefined ? { at_s: f.at_s } : {}),
+      pin: f.pin ?? defaultPin,
       ...(Array.isArray(f.ranges) && f.ranges.length ? { ranges: f.ranges } : {}),
     });
   }
@@ -79,6 +87,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
             kind: 'reference_pacing',
             severity: 'blocking',
             reference: r.asset,
+            pin: defaultPin,
             summary: `Shot pacing diverges sharply from reference ${r.asset} (${ratio}x: avg ${refOut.version?.shots?.avg_shot_s} s vs ${r.shots?.avg_shot_s} s).`,
           });
         } else if (ratio !== null && (ratio >= 1.6 || ratio <= 0.62)) {
@@ -87,6 +96,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
             kind: 'reference_pacing',
             severity: 'advisory',
             reference: r.asset,
+            pin: defaultPin,
             summary: `Shot pacing differs from reference ${r.asset} (${ratio}x: avg ${refOut.version?.shots?.avg_shot_s} s vs ${r.shots?.avg_shot_s} s).`,
           });
         }
@@ -97,6 +107,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
             kind: 'reference_beat_sync',
             severity: 'blocking',
             reference: r.asset,
+            pin: defaultPin,
             summary: `Beat-cut alignment is ${Math.abs(pp)} pp below reference ${r.asset}.`,
           });
         }
@@ -106,6 +117,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
             kind: 'reference_song_change',
             severity: 'blocking',
             reference: r.asset,
+            pin: defaultPin,
             summary: `Song transitions use dip-fade where reference ${r.asset} uses hard cuts.`,
           });
         }
@@ -129,6 +141,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
     blocking: blocking.length,
     advisory: advisory.length,
     findings,
+    song_joins: cont.song_joins ?? [],
     reference_comparisons: refComparisons,
     reason,
     line: verdict === 'hold'

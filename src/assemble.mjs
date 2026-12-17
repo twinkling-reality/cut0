@@ -95,7 +95,7 @@ function readSongMusic(store, project, songId, songAsset, songHold) {
   const db = store.db;
   const muted = mutedBy(store);
   const rows = db.prepare(
-    "SELECT id, run, name, in_s, out_s, value FROM observations WHERE project = ? AND asset = ? AND name IN ('music.beats', 'music.tempo', 'music.mark', 'music.section') ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
+    "SELECT id, run, name, in_s, out_s, value FROM observations WHERE project = ? AND asset = ? AND name IN ('music.beats', 'music.tempo', 'music.mark', 'music.section', 'music.phrase', 'music.ending', 'music.entry') ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
   ).all(project, songId);
 
   const byName = new Map();
@@ -177,13 +177,67 @@ function readSongMusic(store, project, songId, songAsset, songHold) {
   }
   sections.sort((a, b) => a.start - b.start);
 
+  const phrases = [];
+  for (const o of byName.get('music.phrase')?.list ?? []) {
+    if (o.in_s === null || o.out_s === null || o.out_s <= o.in_s) continue;
+    if (Array.isArray(songHold)) {
+      if (heardHeld(songHold, muted(o.run))) continue;
+      if (overlaps(...heardRange('music.phrase', o.in_s, o.out_s), songHold)) continue;
+    }
+    phrases.push({
+      n: o.value?.n ?? phrases.length + 1,
+      start: round6(o.in_s),
+      end: round6(o.out_s),
+      bars: o.value?.bars ?? null,
+      confidence: typeof o.value?.confidence === 'number' ? o.value.confidence : 0.7,
+    });
+  }
+  phrases.sort((a, b) => a.start - b.start);
+
+  const endings = [];
+  for (const o of byName.get('music.ending')?.list ?? []) {
+    if (o.in_s === null || o.in_s === undefined) continue;
+    const outS = o.out_s !== null && o.out_s !== undefined ? o.out_s : o.in_s;
+    if (Array.isArray(songHold)) {
+      if (heardHeld(songHold, muted(o.run))) continue;
+      if (overlaps(...heardRange('music.ending', o.in_s, outS), songHold)) continue;
+    }
+    endings.push({
+      t: round6(o.in_s),
+      t_end: round6(outS),
+      kind: String(o.value?.kind ?? 'ending'),
+      confidence: typeof o.value?.confidence === 'number' ? o.value.confidence : 0.7,
+      phrase_end: !!o.value?.phrase_end,
+    });
+  }
+  endings.sort((a, b) => a.t - b.t);
+
+  const entries = [];
+  for (const o of byName.get('music.entry')?.list ?? []) {
+    if (o.in_s === null || o.in_s === undefined) continue;
+    const outS = o.out_s !== null && o.out_s !== undefined ? o.out_s : o.in_s;
+    if (Array.isArray(songHold)) {
+      if (heardHeld(songHold, muted(o.run))) continue;
+      if (overlaps(...heardRange('music.entry', o.in_s, outS), songHold)) continue;
+    }
+    entries.push({
+      t: round6(o.in_s),
+      t_end: round6(outS),
+      kind: String(o.value?.kind ?? 'entry'),
+      rank: Number.isInteger(o.value?.rank) ? o.value.rank : 99,
+      score: typeof o.value?.score === 'number' ? o.value.score : 0.5,
+      confidence: typeof o.value?.confidence === 'number' ? o.value.confidence : 0.7,
+    });
+  }
+  entries.sort((a, b) => a.rank - b.rank || b.score - a.score || a.t - b.t);
+
   const beatStep = bpm ? 60 / bpm : (beats.length >= 2 ? (beats[beats.length - 1] - beats[0]) / (beats.length - 1) : 0.5);
   const rawDur = Number(songAsset?.duration);
   const inferredEnd = Number.isFinite(rawDur) && rawDur > 0
     ? rawDur
     : (beats.length ? beats[beats.length - 1] + beatStep : (sections.length ? sections[sections.length - 1].end : 0));
 
-  return { bpm, beats, downbeats, marks, sections, beatStep, duration: inferredEnd };
+  return { bpm, beats, downbeats, marks, sections, phrases, endings, entries, beatStep, duration: inferredEnd };
 }
 
 function resolvePacing(store, project, { targetShotS, reference, beatStep, reader }) {
@@ -212,9 +266,11 @@ function sectionAt(sections, t) {
   return null;
 }
 
-function planBeatSlots({ beats, downbeats, marks, sections, startS, endS, targetShotS, limit, songHold }) {
+function planBeatSlots({ beats, downbeats, marks, sections, phrases = [], startS, endS, targetShotS, limit, songHold }) {
   const downbeatSet = downbeats.filter((t) => t >= startS - 1e-6 && t <= endS + 1e-6);
+  const phraseStarts = phrases.map((p) => p.start).filter((t) => t >= startS - 1e-6 && t <= endS + 1e-6);
   const isDownbeat = (t) => downbeatSet.some((d) => Math.abs(d - t) <= 0.08);
+  const isPhraseStart = (t) => phraseStarts.some((p) => Math.abs(p - t) <= 0.12);
   const inHold = (a, b) => Array.isArray(songHold) && overlaps(a, b, songHold);
 
   const windowBeats = beats.filter((t) => t >= startS - 1e-6 && t <= endS + 1e-6);
@@ -265,13 +321,14 @@ function planBeatSlots({ beats, downbeats, marks, sections, startS, endS, target
       const minT = cur + MIN_SLOT_S;
       const candidates = windowBeats.filter((b) => b >= minT - 1e-6 && b <= maxT + 1e-6);
       if (!candidates.length) break;
+      // Pick beat closest to ideal, breaking ties in favor of phrase boundaries and downbeats.
       let best = candidates[0];
       let bestScore = Infinity;
       for (const b of candidates) {
-        const dist = Math.abs(b - ideal) - (isDownbeat(b) ? 0.12 : 0);
+        const dist = Math.abs(b - ideal) - (isPhraseStart(b) ? 0.22 : (isDownbeat(b) ? 0.12 : 0));
         if (dist < bestScore) { bestScore = dist; best = b; }
       }
-      if (!addCut(best, isDownbeat(best) ? 'downbeat' : 'beat', null)) break;
+      if (!addCut(best, isPhraseStart(best) ? 'phrase_start' : (isDownbeat(best) ? 'downbeat' : 'beat'), null)) break;
       cur = best;
     }
     if (endAnchor && cuts.length < limit) {
@@ -425,7 +482,7 @@ function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { wo
     if (usedRanges.some(([ua, ub]) => fitIn < ub + DUP_MARGIN_S && fitOut > ua - DUP_MARGIN_S)) return null;
     return [fitIn, fitOut];
   };
-  const clipsPayoffCount = (fitOut) => payoffs.filter((pf) => pf.from_s <= fitOut + 2.5 && pf.to_s > fitOut + 0.08 && pf.to_s <= fitOut + 4.0).length;
+  const clipsPayoffCount = (fitOut) => payoffs.filter((pf) => pf.from_s <= fitOut + 1.0 && pf.to_s > fitOut + 0.08 && pf.to_s <= fitOut + 4.0).length;
   const coversPayoff = (fitIn, fitOut) => payoffs.some((pf) => pf.from_s >= fitIn - 0.15 && pf.to_s <= fitOut + 0.15);
 
   if ((!speechAware || !words?.length) && !payoffs.length && !dead.length) {
@@ -576,10 +633,46 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   }
 
   const music = readSongMusic(store, project, song, songAsset, songHold);
-  const startS = rawStart ?? 0;
-  const endS = rawEnd !== null && rawEnd !== undefined
-    ? Math.min(rawEnd, music.duration > 0 ? music.duration : rawEnd)
-    : music.duration;
+  let chosenEntry = null;
+  let chosenEnding = null;
+  let startS = rawStart;
+  if (startS === null || startS === undefined) {
+    // Prefer a clean song entry (intro near 0, or top-ranked entry aligned to a phrase start) so we never start mid-phrase.
+    const maxEnd = rawEnd ?? music.duration;
+    const usableEntries = music.entries.filter((e) => e.t >= 0 && maxEnd - e.t >= Math.max(MIN_SLOT_S, 2.0));
+    const intro = usableEntries.find((e) => e.kind === 'intro');
+    const cleanEntry = intro ?? usableEntries[0] ?? null;
+    if (cleanEntry) {
+      startS = cleanEntry.t;
+      chosenEntry = { t: cleanEntry.t, kind: cleanEntry.kind, rank: cleanEntry.rank };
+    } else if (music.phrases.length && maxEnd - music.phrases[0].start >= MIN_SLOT_S) {
+      startS = music.phrases[0].start;
+      chosenEntry = { t: startS, kind: 'phrase_start', rank: 1 };
+    } else {
+      startS = 0;
+    }
+  }
+  let endS;
+  if (rawEnd !== null && rawEnd !== undefined) {
+    endS = Math.min(rawEnd, music.duration > 0 ? music.duration : rawEnd);
+  } else {
+    // Prefer a natural ending or final phrase end so the song track never cuts out mid-phrase.
+    const maxDur = music.duration;
+    const naturalEndings = music.endings.filter((e) => e.t_end > startS + MIN_SLOT_S && e.t_end <= maxDur + 0.05);
+    const resolution = [...naturalEndings].reverse().find((e) => e.kind === 'resolution' || e.kind === 'decay')
+      ?? naturalEndings[naturalEndings.length - 1]
+      ?? null;
+    const lastPhrase = [...music.phrases].reverse().find((p) => p.end > startS + MIN_SLOT_S && p.end <= maxDur + 0.05) ?? null;
+    if (resolution && resolution.t_end >= maxDur * 0.5) {
+      endS = Math.min(maxDur, resolution.t_end);
+      chosenEnding = { t: resolution.t, t_end: endS, kind: resolution.kind };
+    } else if (lastPhrase) {
+      endS = Math.min(maxDur, lastPhrase.end);
+      chosenEnding = { t: lastPhrase.end, t_end: endS, kind: 'phrase_end' };
+    } else {
+      endS = maxDur;
+    }
+  }
 
   if (!Number.isFinite(endS) || endS - startS < MIN_SLOT_S) {
     throw new Refusal({ field: 'song', fix: `song ${song} has no usable beat window between ${startS} s and ${endS} s.` });
@@ -602,6 +695,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     downbeats: music.downbeats,
     marks: music.marks,
     sections: music.sections,
+    phrases: music.phrases,
     startS,
     endS,
     targetShotS: pacing.target_shot_s,
@@ -1009,6 +1103,11 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       end_s: round6(endS),
       beats_used: beats.filter((t) => t >= startS - 1e-6 && t <= endS + 1e-6).length,
       marks_found: music.marks.filter((m) => m.t >= startS - 1e-6 && m.t <= endS + 1e-6).length,
+      phrases_found: music.phrases.length,
+      entries_found: music.entries.length,
+      endings_found: music.endings.length,
+      chosen_entry: chosenEntry,
+      chosen_ending: chosenEnding,
     },
     pacing,
     summary: {
