@@ -1095,6 +1095,7 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       items,
       audioTracks,
       songs,
+      ...(Array.isArray(x.transition_ats) ? { transition_ats: x.transition_ats } : {}),
     };
   }
 

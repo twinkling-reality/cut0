@@ -379,6 +379,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const otherFilmItems = [];
   const allAudio = [];
   const allSongs = [];
+  const exportTransitionAts = [];
   const checkedVersions = []; // [{ scene, version, branch, isExport, sequences: Set<{seq, run, offsetQ}> }]
   let timelineRate = null;
   let rangeStart = null;
@@ -418,6 +419,10 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       }
     }
     for (const tr of resolved.audioTracks) allAudio.push(tr);
+    if (resolved.kind === 'export') {
+      for (const sg of resolved.songs ?? []) allSongs.push(sg);
+      for (const t of resolved.transition_ats ?? []) if (typeof t === 'number' && Number.isFinite(t)) exportTransitionAts.push(t);
+    }
     if (versionBranch?.song && (isOwner || reader.seen(project, versionBranch.class))) {
       allSongs.push({
         asset: versionBranch.song.asset,
@@ -934,6 +939,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     const camB = helpers.cameraOf(next.asset ?? next.libAsset);
     if (!camA || !camB || camA === camB) continue;
     if (hasTransitionAt(prev, prev.projTo) || hasTransitionAt(next, next.projFrom)) continue;
+    if (exportTransitionAts.some((at) => Math.abs(at - next.at.toNumber()) <= 0.15)) continue;
     if (hasAudioBridgeAt(next.at) || hasMusicHandoverAt(next.at)) continue;
     const entry = {
       scene: next.scene,

@@ -222,7 +222,9 @@ export function openStore(file, {
     const row = {
       id, time, schema: key ? SCHEMA_KEYED : SCHEMA_VERSION, kind, project: env.project ?? null, actor: env.actor, actor_type: env.type,
       actor_tool: env.tool ?? null, actor_version: env.version ?? null, run: env.run ?? null, ref,
-      about_asset: env.about?.asset ?? null, about_in: env.about?.in ?? null, about_out: env.about?.out ?? null,
+      about_asset: env.about?.asset ?? null,
+      about_in: env.about?.in === undefined || env.about?.in === null ? null : String(env.about.in),
+      about_out: env.about?.out === undefined || env.about?.out === null ? null : String(env.about.out),
       derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(body),
     };
     const hash = hashEvent(head.hash, row, hmacKey);

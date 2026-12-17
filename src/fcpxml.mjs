@@ -644,6 +644,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
 
   // Pass 4: render spine entries with transitions spliced at their edit points, in strict DTD child order.
   const transByAfter = new Map();
+  const transitionAts = [];
   for (const tr of pendingTransitions) {
     if (tr.afterIdx < 0 || tr.afterIdx >= entries.length - 1) {
       warnings.push(`transition "${tr.name}" at ${Number(onGrid(tr.editFrame, seq).toNumber().toFixed(3))} s skipped: transitions sit between two clips`);
@@ -667,6 +668,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     }
     const xml = `        <transition${attrs({ name: tr.name, offset: tv(onGrid(offF, seq)), duration: tv(onGrid(durF, seq)) })}>\n${children.join('\n')}\n        </transition>`;
     transByAfter.set(tr.afterIdx, xml);
+    transitionAts.push(Math.round(onGrid(tr.editFrame, seq).toNumber() * 1e6) / 1e6);
   }
 
   const spineLines = [];
@@ -713,6 +715,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
       clips: laid,
       connected: connectedLaid,
       transitions: transByAfter.size,
+      ...(transitionAts.length ? { transition_ats: transitionAts } : {}),
       markers: markersIn.length,
       warnings,
     },

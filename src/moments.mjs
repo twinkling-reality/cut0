@@ -368,6 +368,7 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     'segment.moment', 'motion.ydif', 'loudness.momentary', 'sound.windows', 'vision.frames', 'speech.text', 'meta.taken',
   ]);
   const muted = mutedBy(store);
+  const ctx = createProjectContext(store, project, reader);
   const filmUses = filmUsesByAsset(store, project, reader);
 
   const dateMatches = (takenStr) => {
@@ -390,7 +391,7 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
   const all = [];
 
   for (const a of assets) {
-    const hold = store.heldOf(a.id);
+    const hold = ctx.mergedHoldOf(a.id);
     if (hold === true) { heldCount++; continue; }
     const map = obsMap.get(a.id);
     const takenObs = map?.get('meta.taken')?.[0]?.value ?? null;

@@ -8,6 +8,7 @@ import { underHold, overlaps, heardRange, heardHeld, mutedBy, spansOutside } fro
 import { scopeOf } from './scene-work.mjs';
 import { rankMoments, parseDateParam, parseBoolParam } from './moments.mjs';
 import { projectReferences } from './reference-metrics.mjs';
+import { createProjectContext } from './timeline-expand.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MIN_SLOT_S = 0.5;
@@ -338,7 +339,8 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   if (!songAsset || !store.inProject(project, song)) {
     throw new Refusal({ field: 'song', fix: `no asset ${song} in project ${project}.` }, 404);
   }
-  const songHold = store.heldOf(song);
+  const ctx = createProjectContext(store, project, reader);
+  const songHold = ctx.mergedHoldOf(song);
   if (songHold === true || (!isOwner && !reader.shown({ asset: song }))) {
     throw new Refusal({ field: 'song', fix: `song ${song} is held by the owner; it cannot be used.` }, 403);
   }
@@ -411,7 +413,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       ...m,
       asset_duration: Number(a?.duration) || null,
       camera: cameraMap.get(m.asset) ?? null,
-      hold: store.heldOf(m.asset),
+      hold: ctx.mergedHoldOf(m.asset),
     };
   });
 
@@ -490,8 +492,13 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     else if (slot.aligned_to === 'lift') liftsHit++;
     else if (slot.aligned_to === 'accent') accentsHit++;
     if (slot.aligned_to !== 'start') beatAligned++;
-    if (prevCam && item.camera && item.camera !== prevCam) cameraSwitches++;
+    const cameraChanged = !!(prevCam && item.camera && item.camera !== prevCam);
+    if (cameraChanged) cameraSwitches++;
     if (item.camera) prevCam = item.camera;
+
+    if (cameraChanged && slot.priority < 2 && spine.length > 0) {
+      spine.push({ kind: 'transition', name: 'Cross Dissolve', duration: 0.25 });
+    }
 
     const label = slot.priority >= 2
       ? `${slot.aligned_to} (${item.moment_score})`

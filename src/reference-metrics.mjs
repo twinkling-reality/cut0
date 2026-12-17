@@ -322,15 +322,18 @@ export function measureReferenceAsset(store, project, assetId, { reader = OWNER_
   const asset = store.getAsset(assetId);
   if (!asset) return null;
   const isOwner = !!reader.owner;
-  const hold = store.heldOf(assetId);
-  if (!isOwner && hold === true) return null;
   const head = store.head?.()?.hash ?? null;
   const cacheKey = `${project}\0${assetId}\0${isOwner ? '1' : '0'}`;
   if (head) {
     let slot = refMetricsCache.get(store);
     if (!slot || slot.head !== head) { slot = { head, byKey: new Map() }; refMetricsCache.set(store, slot); }
-    const hit = slot.byKey.get(cacheKey);
-    if (hit) return hit;
+    if (slot.byKey.has(cacheKey)) return slot.byKey.get(cacheKey);
+  }
+  const ctx = createProjectContext(store, project, reader);
+  const hold = ctx.mergedHoldOf(assetId);
+  if (!isOwner && hold === true) {
+    if (head) refMetricsCache.get(store)?.byKey.set(cacheKey, null);
+    return null;
   }
 
   const muted = mutedBy(store);
