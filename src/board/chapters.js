@@ -324,7 +324,7 @@ export function readingOf(st, ch, { version = false } = {}) {
   } else if (ch.version) {
     const v = ch.version;
     const state = stateOf(v, ch.part.node);
-    const exPart = Array.isArray(st.explain?.arc) ? st.explain.arc.find((p) => p?.id === ch.part.id) ?? null : null;
+    const exPart = Array.isArray(st.explain?.film?.arc) ? st.explain.film.arc.find((p) => p?.id === ch.part.id) ?? null : null;
     const whyText = v.reason || (exPart?.reason_status === 'hidden' ? 'Hidden until picked' : 'No reason given');
     const methods = Array.isArray(exPart?.methods) ? exPart.methods.map((m) => m?.label || m?.concept).filter(Boolean) : [];
     const openNotes = Array.isArray(exPart?.open_notes) ? exPart.open_notes.length : 0;
