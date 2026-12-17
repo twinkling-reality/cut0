@@ -214,6 +214,7 @@ export class Library {
   constructor(folder, opts = {}) {
     this.folder = path.resolve(folder);
     this.keep = !!opts.keepNames;
+    this.keepProjectNames = !!(opts.keepProjectNames ?? opts.keepNames);
     this.names = opts.names || new Names(this.keep);
     this._privateNames = new Names(false);
     this.brief = !!opts.brief;
@@ -334,7 +335,10 @@ export class Library {
     const st = this.store(`${ev.folder}/CurrentVersion.fcpevent`);
     const ep = st.ofType('FFMediaEventProject')[0] ?? null;
     const em = ep ? st.meta(ep) : new Map();
-    const name = this.names.name('event', ev.id, get(em, 'displayName'));
+    const rawEventName = or(get(em, 'displayName'), typeof ev.folder === 'string' && ev.folder ? path.basename(ev.folder) : null);
+    const name = this.keepProjectNames && typeof rawEventName === 'string' && rawEventName.trim()
+      ? rawEventName.trim()
+      : this.names.name('event', ev.id, rawEventName);
     const uttypes = new Counter(); const rates = new Counter();
     let total = new Fraction(0n);
     for (const a of st.ofType('FFAsset')) {
@@ -420,7 +424,10 @@ export class Library {
     const mr = pair(get(im, 'mediaRange'));
     const fd = frac(get(im, 'timecodeFrameDuration'));
     this.fd = fd;
-    const name = this.names.name('project', recordId, or(get(sm, 'displayName'), get(em, 'displayName')));
+    const rawProjName = or(get(sm, 'displayName'), get(em, 'displayName'));
+    const name = this.keepProjectNames && typeof rawProjName === 'string' && rawProjName.trim()
+      ? rawProjName.trim()
+      : this.names.name('project', recordId, rawProjName);
     this.stats = new Counter(); this.lanes = new Counter();
     this.effectsUsed = new Map(); this.markers = []; this.assetsUsed = new Set();
     const spinePk = seq ? st.one(seq, 'primaryObject') : null;

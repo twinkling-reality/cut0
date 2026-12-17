@@ -55,16 +55,74 @@ export function filmChoices(store, project, reader) {
   const projects = all.map((x) => ({
     sequence: x.sequence, duration_s: secs(x.length), rate: x.rate, saved: x.saved, ...(names ? { name: x.name, event: x.event } : {}),
   }));
+  const usedKeys = new Set();
+  const safePartName = (raw) => {
+    const clean = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!clean) return null;
+    const keyOf = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const base = keyOf(clean);
+    if (!base || base === FILM || base === 'whole-film' || /^s\d+$/.test(base)) return null;
+    if (!usedKeys.has(base)) { usedKeys.add(base); return clean; }
+    for (let i = 2; i < 1000; i++) {
+      const cand = `${clean} ${i}`;
+      const k = keyOf(cand);
+      if (!usedKeys.has(k)) { usedKeys.add(k); return cand; }
+    }
+    return null;
+  };
   let likely = [];
+  let suggestedParts = [];
   if (all.some((x) => x.event)) {
     const byEvent = new Map();
-    for (const x of all) if (x.event && (!byEvent.has(x.event) || String(x.saved ?? '') > String(byEvent.get(x.event).saved ?? ''))) byEvent.set(x.event, x);
+    const groups = new Map();
+    for (const x of all) {
+      if (!x.event) continue;
+      if (!byEvent.has(x.event) || String(x.saved ?? '') > String(byEvent.get(x.event).saved ?? '')) byEvent.set(x.event, x);
+      const arr = groups.get(x.event) ?? [];
+      arr.push(x);
+      groups.set(x.event, arr);
+    }
     likely = [...byEvent.values()];
-  } else if (all.length) likely = [all.reduce((m, x) => (x.length.cmp(m.length) > 0 ? x : m))];
+    for (const [evName, arr] of groups) {
+      const sorted = [...arr].sort((a, b) => String(b.saved ?? '').localeCompare(String(a.saved ?? '')));
+      const cur = sorted[0];
+      const partName = names ? safePartName(evName) : null;
+      suggestedParts.push({
+        ...(partName ? { name: partName, class: 'P' } : { class: 'D' }),
+        current: cur.sequence,
+        versions: sorted.map((v) => ({
+          sequence: v.sequence,
+          ...(names && v.name ? { label: v.name, class: 'P' } : {}),
+          state: v.sequence === cur.sequence ? 'done' : 'superseded',
+          ...(v.length ? { duration_s: secs(v.length) } : {}),
+        })),
+      });
+    }
+  } else if (all.length) {
+    const longest = all.reduce((m, x) => (x.length.cmp(m.length) > 0 ? x : m));
+    likely = [longest];
+    const partName = names ? safePartName(longest.name) : null;
+    suggestedParts = [{
+      ...(partName ? { name: partName, class: 'P' } : { class: 'D' }),
+      current: longest.sequence,
+      versions: all.map((v) => ({
+        sequence: v.sequence,
+        ...(names && v.name ? { label: v.name, class: 'P' } : {}),
+        state: v.sequence === longest.sequence ? 'done' : 'superseded',
+        ...(v.length ? { duration_s: secs(v.length) } : {}),
+      })),
+    }];
+  }
   const chosen = [...film.nodes.values()].filter((n) => n.row.cut?.pieces?.some((p) => p.kind === 'final-cut')).map((n) => n.id);
   return {
     project, projects, chosen,
-    suggested: chosen.length || !likely.length ? null : { sequences: likely.map((x) => x.sequence), op: { op: 'film', project, sequences: likely.map((x) => x.sequence) } },
+    library_parts: suggestedParts,
+    suggested: chosen.length || !likely.length ? null : {
+      sequences: likely.map((x) => x.sequence),
+      op: { op: 'film', project, sequences: likely.map((x) => x.sequence) },
+      parts: suggestedParts,
+      parts_op: { op: 'film', project, parts: suggestedParts },
+    },
     line: `${projects.length} Final Cut project${projects.length === 1 ? '' : 's'} in the newest read${chosen.length ? `; the film is chosen (${chosen.length} section${chosen.length === 1 ? '' : 's'})`
       : likely.length ? `; ${likely.length} likely section${likely.length === 1 ? '' : 's'}, chosen with the film op` : ''}.`,
   };
@@ -173,14 +231,8 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
       .all(project).map((r) => r.asset),
   );
   let projectLibToFile = null;
-  const runHasFiles = new Map();
   const fallbackForRun = (run) => {
     if (!run) return null;
-    if (!runHasFiles.has(run)) {
-      const has = !!store.db.prepare("SELECT 1 FROM observations WHERE project = ? AND run = ? AND name = 'fcp.file' LIMIT 1").get(project, run);
-      runHasFiles.set(run, has);
-    }
-    if (runHasFiles.get(run)) return null;
     if (!projectLibToFile) {
       projectLibToFile = new Map();
       const seen = new Set();

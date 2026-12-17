@@ -67,7 +67,7 @@ test('an import writes a run, the assets and the observations; a read of the sam
   assert.deepEqual(d.store.listAssets('film').map((a) => a.type).sort(), ['image', 'sequence', 'video', 'video']);
   const obs = d.store.listObservations({ project: 'film', asset: seq });
   assert.ok(obs.length >= 6);
-  assert.ok(obs.every((o) => o.extractor === 'cut0.fcp-library' && o.class === 'D'));
+  assert.ok(obs.every((o) => o.extractor === 'cut0.fcp-library' && (o.class === 'D' || (o.name === 'fcp.name' && o.class === 'P'))));
   // A range on the edit is something an agent can point at.
   const lane = await mint(d, 'lane-a', ['read', 'propose']);
   const claim = await tool(d, lane, 'propose', { project: 'film', claims: [{ subject: { asset: seq, in: 1, out: 2 }, predicate: 'pace.note', value: 'the title comes in early', confidence: 0.4, basis: 'judged' }] });
@@ -111,20 +111,24 @@ test('a later version: a new run, the edit\'s new length, and the steps between 
   assert.equal(copies.length, 2, 'this copy and the one before');
 });
 
-test('names only with share.private on, as class P; agents see them only while it is on', async () => {
+test('project/event names are always stored as class P for the owner; media/marker names need share.private; agents see none until share.private is on', async () => {
   const ev = () => d.store.db.prepare("SELECT payload FROM events WHERE kind IN ('observation', 'asset', 'step', 'run') AND project = 'film'").all().map((r) => r.payload).join('\n');
-  assert.deepEqual(leaks(ev()), [], 'no names were read while share.private was off');
+  // Project and event names are already recorded as Class P fcp.name so the owner board sees them,
+  // while media/marker names stay absent until share.private is turned on.
+  assert.ok(ev().includes(NAMES.project), 'project name stored as Class P for owner');
+  assert.ok(!ev().includes(NAMES.marker), 'marker text not stored while share.private is off');
+  const lane = await mint(d, 'lane-b', ['read']);
+  const find = (text) => tool(d, lane, 'find', { project: 'film', text });
+  assert.equal((await find('Ocean Cut')).json.items.length, 0, 'agents never see Class P project name while share.private is off');
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: true })).status, 201);
   const res = await importFcp({ project: 'film', bundle: v2 });
   assert.equal(res.status, 201, res.text);
   assert.equal(res.json.names, true);
-  assert.equal(res.json.unchanged, false, 'the same library read with names is a new read');
+  assert.equal(res.json.unchanged, false, 'the same library read with full names is a new read');
   const named = d.store.listObservations({ project: 'film', name: 'fcp.name' }).concat(d.store.listObservations({ project: 'film', name: 'fcp.marker_text' }));
   assert.ok(named.length >= 5);
   assert.ok(named.every((o) => o.class === 'P'));
   assert.ok(ev().includes(NAMES.project) && ev().includes(NAMES.marker));
-  const lane = await mint(d, 'lane-b', ['read']);
-  const find = (text) => tool(d, lane, 'find', { project: 'film', text });
   assert.equal((await find('Ocean Cut')).json.items.length > 0, true, 'found while shared');
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: false })).status, 201);
   assert.equal((await find('Ocean Cut')).json.items.length, 0, 'withheld once share.private is off');

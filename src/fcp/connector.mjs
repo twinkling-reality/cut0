@@ -161,7 +161,7 @@ const typeOf = (a) => (IMAGE_TYPE.test(String(a.uttype ?? '')) ? 'image' : a.vid
 
 // The records for one read: assets first, then the observations, all from plain values. files:
 // library asset id -> { content_id, size } for the media files found.
-export function recordsOf(doc, { keepNames = false, files = {}, maxObservations = MAX_OBSERVATIONS } = {}) {
+export function recordsOf(doc, { keepNames = false, keepProjectNames = keepNames, files = {}, maxObservations = MAX_OBSERVATIONS } = {}) {
   const lib = doc.library;
   const libKey = hex('fcp-library', lib.libraryID ?? lib.storeUUID ?? '').slice(0, 16);
   const assets = [];
@@ -373,7 +373,9 @@ export function recordsOf(doc, { keepNames = false, files = {}, maxObservations 
       value: { project: p.id, format: p.format ?? null, frame_size: p.frameSize ?? null, fps: p.fps ?? null, frame_duration: ratStr(p.frameDuration), audio_rate: p.audioRate ?? null,
         duration: p.duration ?? null, duration_tc: p.durationTC ?? null, saved: p.modDate ?? null, items: p.stats ?? {}, lanes: p.lanes ?? {}, media_used: p.assetsUsed ?? 0, timing: p.timingCheck ?? null },
     });
-    if (keepNames && typeof p.name === 'string') pushItem({ name: 'fcp.name', about: whole, value: { name: p.name, of: 'project', event: p.event ?? null }, text: p.name, class: 'P' });
+    if ((keepNames || keepProjectNames) && typeof p.name === 'string') {
+      pushItem({ name: 'fcp.name', about: whole, value: { name: p.name, of: 'project', event: p.event ?? null }, text: p.name, class: 'P' });
+    }
     const fmt = { format: p.format ?? null, frameSize: p.frameSize ?? null, fps: p.fps ?? null, frameDuration: p.frameDuration ?? null, audioRate: p.audioRate ?? null };
     for (const it of p.timeline || []) walkItem(id, { project: p.id }, it, null, { ownerKey: p.id, formatFallback: fmt });
     for (const m of Array.isArray(p.markers) ? p.markers : []) {
@@ -451,21 +453,31 @@ export function priorFcpFilesByAsset(store, project) {
 }
 
 // Unique (lowercase basename, byte size) index over local files already ingested in store within
-function knownFilesIndex(store, allowedRoots) {
+// owner-approved roots (or already possessing a ready proxy on disk). Ambiguous pairs are dropped
+// so a match is never guessed.
+function knownFilesIndex(store, allowedRoots, project = null) {
   const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
   const roots = (Array.isArray(allowedRoots) ? allowedRoots : []).map(realOrNull).filter(Boolean);
-  if (!roots.length) return {};
   const index = new Map();
-  const rows = store.db.prepare("SELECT DISTINCT p.asset, p.path, a.data FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.path LIKE '/%' AND a.type != 'sequence'").all();
+  const rows = store.db.prepare("SELECT DISTINCT p.asset, p.project, p.path, a.data, a.media FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.path LIKE '/%' AND a.type != 'sequence'").all();
   for (const r of rows) {
     let bytes = null;
     try { bytes = JSON.parse(r.data || '{}').bytes ?? null; } catch { bytes = null; }
     if (typeof bytes !== 'number' || bytes <= 0) continue;
     const real = realOrNull(r.path);
-    if (!real || !inside(real, roots)) continue;
-    const key = `${path.basename(real).toLowerCase()}\u0000${bytes}`;
+    const inRoot = Boolean(real && roots.length && inside(real, roots));
+    let hasReadyMedia = false;
+    if (!inRoot && (!project || r.project === project)) {
+      try {
+        const m = JSON.parse(r.media || '{}');
+        hasReadyMedia = m?.status === 'ready' || m?.poster_status === 'ready';
+      } catch { hasReadyMedia = false; }
+    }
+    if (!inRoot && !hasReadyMedia) continue;
+    const baseName = path.basename(real ?? r.path).toLowerCase();
+    const key = `${baseName}\u0000${bytes}`;
     const prev = index.get(key);
-    if (prev === undefined) index.set(key, { content_id: r.asset, size: bytes, path: real });
+    if (prev === undefined) index.set(key, { content_id: r.asset, size: bytes, ...(inRoot ? { path: real } : {}) });
     else if (prev && prev.content_id !== r.asset) index.set(key, null);
   }
   const out = {};
@@ -483,7 +495,7 @@ function knownFileAssetIds(store, project) {
 // run of each library (from lastRuns). Returns plain values; toIngest carries local paths only for
 // daemon-internal auto-ingest of played clips and never leaves importFcp.
 export async function readSide({
-  source = {}, root, wait, keepNames = false, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, project = '',
+  source = {}, root, wait, keepNames = false, keepProjectNames = keepNames, keep = KEEP_COPIES, prevs = {}, concepts = [], maxItems = MAX_ITEMS, copyName = null, project = '',
   allowedRoots = [], priorByAsset = null, knownByNameSize = null, knownAssets = null, log = () => {},
 }) {
   const got = await copyOf(source, root, { log, wait, copyName });
@@ -491,7 +503,7 @@ export async function readSide({
   try {
     let doc;
     try {
-      doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, copyReport: got.report, maxItems })));
+      doc = JSON.parse(toJson(readLibrary(got.folder, { keepNames, keepProjectNames, copyReport: got.report, maxItems })));
     } catch (e) {
       throw new Refusal({ field: 'source', fix: `the copy could not be read as a Final Cut library (${e.message}).` }, 422);
     }
@@ -539,7 +551,8 @@ export async function readSide({
     const prev = prevs[libraryID] ?? null;
     const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };
     const report = { files: got.report?.files ?? null, clean: got.report?.clean ?? null };
-    if (prev && prev.digest === digest && prev.names === keepNames) {
+    const prevProjectNames = prev ? (prev.project_names === true || prev.names === true) : false;
+    if (prev && prev.digest === digest && prev.names === keepNames && prevProjectNames === keepProjectNames) {
       return { unchanged: true, libraryID, library, report, counts, ids: files.ids, playedUids: [...autoUids], ...(toIngest.length ? { toIngest } : {}) };
     }
     // The steps between the copy read last time and this one.
@@ -721,13 +734,16 @@ export async function importFcp({
   if (!dataDir) throw new Error('importFcp needs the data folder');
   const root = copiesRoot(dataDir);
   const keepNames = !!store.settingsOf(project)['share.private'];
+  // Always record project and event names as Class P fcp.name observations so the owner's board
+  // always sees Final Cut project and event names; agents still see them only when share.private is on.
+  const keepProjectNames = true;
   const prevs = lastRuns(store, project);
   const roots = Array.isArray(allowedRoots) ? allowedRoots : [...store.allFolders(), path.join(dataDir, 'store')];
   const priorByAsset = store.getProject(project) ? priorFcpFilesByAsset(store, project) : null;
-  const knownByNameSize = knownFilesIndex(store, roots);
+  const knownByNameSize = knownFilesIndex(store, roots, project);
   const knownAssets = store.getProject(project) ? knownFileAssetIds(store, project) : [];
   const input = {
-    source, root, wait, keepNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems, project,
+    source, root, wait, keepNames, keepProjectNames, keep, prevs, concepts: store.listConcepts().map((c) => c.id), maxItems, project,
     allowedRoots: roots, priorByAsset, knownByNameSize, knownAssets,
   };
   const r = child ? await readInChild(input, log, { maxStdoutBytes, timeoutMs, heapMb }) : await readSide({ ...input, log });
@@ -750,7 +766,7 @@ export async function importFcp({
   }
   let built;
   try {
-    built = recordsOf(r.doc, { keepNames, files: r.ids, maxObservations });
+    built = recordsOf(r.doc, { keepNames, keepProjectNames, files: r.ids, maxObservations });
   } catch (e) {
     if (r.copy && r.copy !== prev?.copy) {
       try { removeCopy(path.join(root, r.copy), [root]); } catch { /* best effort */ }
@@ -763,7 +779,7 @@ export async function importFcp({
   const env = extractorActor(EXTRACTOR, TOOL, version);
   const mediaCount = assets.filter((a) => a.type !== 'sequence').length;
   const run = store.startRun(env, project, {
-    params: { library: r.libraryID, digest: r.digest, names: keepNames, catalog, backup, automatic_backup: r.library.automatic,
+    params: { library: r.libraryID, digest: r.digest, names: keepNames, project_names: keepProjectNames, catalog, backup, automatic_backup: r.library.automatic,
       copy: r.copy, projects: sequences.length, media: mediaCount, files: r.counts.found },
   });
   for (const a of assets) {

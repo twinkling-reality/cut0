@@ -210,15 +210,12 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
   const items = [];
   const byId = new Map();
   const findItem = (v) => byId.get(itemKey(v?.angle_id, v?.item)) ?? byId.get(itemKey(null, v?.item));
-  const runKey = `\u0000runHasFiles\u0000${project}\u0000${run ?? ''}`;
-  let runHasFiles = cache.get(runKey);
-  if (runHasFiles === undefined) {
-    runHasFiles = !!(run && store.db?.prepare("SELECT 1 FROM observations WHERE project = ? AND run = ? AND name = 'fcp.file' LIMIT 1").get(project, run));
-    cache.set(runKey, runHasFiles);
-  }
+  // When a placement carries a library asset ref without an inline resolved file (e.g. a
+  // database-only automatic backup read or a partially resolved bundle), fall back to the newest
+  // prior fcp.file mapping for that library asset in this project.
   let fallbackFiles = null;
   const fallbackFor = (libAssetId) => {
-    if (runHasFiles || !libAssetId || !store.db) return null;
+    if (!libAssetId || !store.db) return null;
     if (fallbackFiles === null) {
       const fbKey = `\u0000fallbackFiles\u0000${project}`;
       fallbackFiles = cache.get(fbKey);
