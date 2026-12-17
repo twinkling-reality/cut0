@@ -171,9 +171,9 @@ test('each media file is joined to the asset of the same bytes, which then knows
   d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'joined', { id: ids.m1, path: files.m1, type: 'video', probe: { duration: 3 } });
   const res = await importFcp({ project: 'joined', bundle: live });
   assert.equal(res.status, 201, res.text);
-  assert.deepEqual(res.json.files, { found: 3, missing: 0, read: 3, ingested: 2 });
+  assert.deepEqual(res.json.files, { found: 3, missing: 0, read: 3, ingested: 3 });
   assert.equal(d.store.inProject('joined', ids.m2), true, 'played clip not yet in cut0 is auto-ingested');
-  assert.equal(d.store.inProject('joined', ids.still), false, 'unplayed still is not auto-ingested as a played clip');
+  assert.equal(d.store.inProject('joined', ids.still), true, 'library still is auto-ingested and queued for analysis');
   assert.doesNotMatch(res.text, /\/(Users|private|var|tmp)\/|Original Media/, 'no paths in the answer');
   const [link] = d.store.listObservations({ project: 'joined', asset: m1, name: 'fcp.file', full: true });
   assert.equal(link.value.asset, ids.m1);

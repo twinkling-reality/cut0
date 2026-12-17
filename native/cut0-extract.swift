@@ -953,7 +953,8 @@ let M_SILENT_DB = -60.0
 let M_HELD_LEVEL = 1.0, M_BAR_JUMP = 4.0, M_METER_BARS = 8, M_METER_GAIN = 1.0, M_DOWNBEAT_FLOOR = 0.1
 let M_BLOCK_S = 0.05, M_LOOK_S = 4.0
 let M_STOP_DB = 25.0, M_STOP_S = 0.5, M_STOP_BEATS = 1.5
-let M_LIFT_DB = 6.0, M_LIFT_GAP_S = 8.0, M_DROP_DB = 10.0
+let M_LIFT_DB = 3.5, M_LIFT_GAP_S = 4.0, M_DROP_DB = 7.0
+let M_DRIFT_CONFIDENCE = 0.14, M_DRIFT_RHO12 = 0.26, M_DRIFT_ALPHA = 120.0
 let M_SECTION_BLOCK_S = 0.25, M_SECTION_HALF_S = 6.0, M_SECTION_EDGE_S = 4.0, M_SECTION_GAP_S = 4.0, M_SECTION_FLOOR = 0.1
 
 struct SongFrames {
@@ -1103,7 +1104,7 @@ func median(_ xs: [Double]) -> Double? {
 // The tempo: a period in frames for each window of M_WINDOW_S every M_WINDOW_HOP_S, the
 // autocorrelation along that path, and the flux energy of each window. `low` is the flux under
 // M_DOWNBEAT_HZ.
-struct TempoPath { var lags: [Double]; var rho: [Double]; var energy: [Double]; var hopFrames: Int }
+struct TempoPath { var lags: [Double]; var rho: [Double]; var rho12: [Double]; var halfSupport: [Double]; var doubleSupport: [Double]; var energy: [Double]; var hopFrames: Int }
 
 func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
     let F = env.count
@@ -1202,7 +1203,31 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
         }
         j0 = max(j1, j0 + 1)
     }
-    var lags = [Double](), rho = [Double]()
+    // Resolve hi-hat double-time on fast paths (> 155 BPM): when every other pulse carries almost
+    // no flux under 2 kHz (offbeat < 0.45) and the half-time autocorrelation is strong, fold to 2*l.
+    let fastLag = Int((60.0 * fps / 155.0).rounded())
+    var f0 = 0
+    while f0 < J {
+        if path[f0] < fastLag && 2 * path[f0] <= maxLag {
+            var f1 = f0
+            while f1 < J && path[f1] < fastLag && 2 * path[f1] <= maxLag && same(path[f1], path[f0]) { f1 += 1 }
+            let run = f0..<f1
+            let meanOff = run.reduce(0.0) { $0 + offbeat($1, 2 * path[$1]) } / Double(run.count)
+            let meanRatio = run.reduce(0.0) { acc, j -> Double in
+                let l = path[j]
+                let p1 = max(1e-6, rhos[j][l])
+                let p2 = (max(1, 2 * l - 1)...min(rhoMax, 2 * l + 1)).map { rhos[j][$0] }.max() ?? 0
+                return acc + p2 / p1
+            } / Double(run.count)
+            if meanOff < 0.45 && meanRatio >= 0.75 {
+                for j in run { path[j] = 2 * path[j] }
+            }
+            f0 = f1
+        } else {
+            f0 += 1
+        }
+    }
+    var lags = [Double](), rho = [Double](), rho12 = [Double](), halfSupport = [Double](), doubleSupport = [Double]()
     for j in 0..<J {
         let l = path[j]
         let p = rhos[j]
@@ -1210,13 +1235,29 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
         var d = 0.0
         if l > 1 && l < rhoMax { let den = p[l - 1] - 2 * p[l] + p[l + 1]; if den < 0 { d = max(-0.5, min(0.5, 0.5 * (p[l - 1] - p[l + 1]) / den)) } }
         lags.append(Double(l) + d)
-        rho.append(max(0, min(1, (1...4).map { k in (k * l - 1...k * l + 1).map { $0 <= rhoMax ? p[$0] : 0 }.max()! }.min()!)))
+        // A steady or gently drifting beat keeps time: allow a small proportional lag tolerance
+        // (up to 3 percent at k >= 2) so rubato/drifting tempos do not collapse across 3-4 beats.
+        let harm = (1...4).map { k -> Double in
+            let tol = k <= 1 ? 1 : max(1, min(l / 4, Int((0.03 * Double(k * l)).rounded())))
+            let lo = max(1, k * l - tol), hi = min(rhoMax, k * l + tol)
+            if lo > hi { return 0 }
+            return (lo...hi).map { p[$0] }.max() ?? 0
+        }
+        rho.append(max(0, min(1, harm.min() ?? 0)))
+        rho12.append(max(0, min(1, min(harm[0], harm[1]))))
+        let atLag = { (target: Int) -> Double in
+            if target < 1 || target > rhoMax { return 0 }
+            let lo = max(1, target - 1), hi = min(rhoMax, target + 1)
+            return max(0, min(1, (lo...hi).map { p[$0] }.max() ?? 0))
+        }
+        halfSupport.append(2 * l <= rhoMax ? atLag(2 * l) : 0)
+        doubleSupport.append(l / 2 >= minLag ? atLag(l / 2) : 0)
     }
-    return TempoPath(lags: lags, rho: rho, energy: energy, hopFrames: hw)
+    return TempoPath(lags: lags, rho: rho, rho12: rho12, halfSupport: halfSupport, doubleSupport: doubleSupport, energy: energy, hopFrames: hw)
 }
 
 // Ellis 2007's dynamic programming with a period for every frame; librosa's local score, first beat,
-func trackBeats(_ env: [Float], period: [Double]) -> [Int] {
+func trackBeats(_ env: [Float], period: [Double], alpha: Double = M_ALPHA) -> [Int] {
     let F = env.count
     let mean = env.reduce(0, +) / Float(F)
     let sd = sqrt(env.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(F))
@@ -1233,7 +1274,7 @@ func trackBeats(_ env: [Float], period: [Double]) -> [Int] {
         let lo = max(0, f - Int((2 * tau).rounded())), hi = f - Int((tau / 2).rounded())
         if hi < lo { continue }
         var best = -Double.infinity, arg = -1
-        for p in lo...hi { let v = cum[p] - M_ALPHA * pow(log(Double(f - p) / tau), 2); if v > best { best = v; arg = p } }
+        for p in lo...hi { let v = cum[p] - alpha * pow(log(Double(f - p) / tau), 2); if v > best { best = v; arg = p } }
         cum[f] = local[f] + best
         back[f] = arg
     }
@@ -1301,11 +1342,17 @@ func musicCommand(_ path: String) {
         let sure = tp.energy.indices.filter { tp.energy[$0] >= 0.1 * eMax }
         let wsum = sure.reduce(0.0) { $0 + tp.energy[$1] }
         let confidence = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.rho[$1] } / wsum : 0
-        if confidence < M_CONFIDENCE {
+        let conf12 = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.rho12[$1] } / wsum : 0
+        let active12Share = sure.isEmpty ? 0 : Double(sure.filter { tp.rho12[$0] >= 0.25 }.count) / Double(sure.count)
+        let envMean = Double(env.reduce(0, +)) / Double(max(1, F))
+        let envSd = sqrt(env.reduce(0.0) { $0 + pow(Double($1) - envMean, 2) } / Double(max(1, F)))
+        let onsetCv = envMean > 1e-6 ? envSd / envMean : 0
+        let drifting = confidence < M_CONFIDENCE && confidence >= M_DRIFT_CONFIDENCE && conf12 >= M_DRIFT_RHO12 && active12Share >= 0.4 && onsetCv >= 0.7
+        if confidence < M_CONFIDENCE && !drifting {
             out["no_beat"] = "no steady beat"
         } else {
             let period = (0..<F).map { tp.lags[min(tp.lags.count - 1, Int((Double($0) / Double(tp.hopFrames)).rounded()))] }
-            beatFrames = trackBeats(env, period: period)
+            beatFrames = trackBeats(env, period: period, alpha: drifting ? M_DRIFT_ALPHA : M_ALPHA)
             if beatFrames.count < M_MIN_BEATS {
                 beatFrames = []
                 out["no_beat"] = "no steady beat"
@@ -1341,7 +1388,26 @@ func musicCommand(_ path: String) {
                 }
                 guard let longest = curve.max(by: { $0.held < $1.held }) else { fail("no tempo curve from \(beats.count) beats") }
                 beatPeriod = longest.period
-                out["tempo"] = ["bpm": round1(60 / beatPeriod), "confidence": round3(confidence),
+                let mainBpm = round1(60 / beatPeriod)
+                let effConf = drifting ? max(confidence, conf12 * 0.75) : confidence
+                let halfSup = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.halfSupport[$1] } / wsum : 0
+                let dblSup = wsum > 0 ? sure.reduce(0.0) { $0 + tp.energy[$1] * tp.doubleSupport[$1] } / wsum : 0
+                var candidates: [[String: Any]] = [["bpm": mainBpm, "relation": "primary", "strength": round3(effConf)]]
+                var halfBpm: Any = NSNull()
+                if mainBpm >= 100 {
+                    let h = round1(mainBpm / 2)
+                    halfBpm = h
+                    candidates.append(["bpm": h, "relation": "half", "strength": round3(halfSup)])
+                }
+                var doubleBpm: Any = NSNull()
+                if mainBpm <= 140 {
+                    let d2 = round1(mainBpm * 2)
+                    doubleBpm = d2
+                    candidates.append(["bpm": d2, "relation": "double", "strength": round3(dblSup)])
+                }
+                out["tempo"] = ["bpm": mainBpm, "confidence": round3(effConf),
+                                "half_bpm": halfBpm, "double_bpm": doubleBpm,
+                                "candidates": candidates, "drifting": drifting,
                                 "curve": curve.map { [round3($0.t), round1(60 / $0.period)] }] as [String: Any]
                 out["beats"] = beats.map(round3)
             }
@@ -1503,18 +1569,25 @@ func musicCommand(_ path: String) {
         if back && Double(j - i) * blockS >= minStop {
             let silent = lev[i..<j].filter { $0 < M_SILENT_DB }.count * 2 >= j - i
             let depth = min(120, ref - db(mean(i, j, bms)))
+            let st = round3(min(1, depth / 40))
             marks.append(["kind": silent ? "silence" : "stop", "t": round3(Double(i) * blockS), "t_end": round3(Double(j) * blockS),
-                          "depth_db": round1(depth), "confidence": round3(min(1, depth / 40))])
+                          "depth_db": round1(depth), "strength": st, "confidence": st])
         }
         i = j
     }
+    let stopSpans = marks.map { ($0["t"] as! Double, $0["t_end"] as! Double) }
+    let nearStop = { (a: Double, b: Double) -> Bool in stopSpans.contains { $0.0 <= b && $0.1 >= a } }
 
     // Lifts and drops.
     let musicBlocks = (0..<NB).filter { lev[$0] > M_SILENT_DB }
     let usualBass = median(musicBlocks.map { db(bbass[$0]) }) ?? -120
+    var liftDropTimes = [Double]()
     if NB > 2 * look {
         var rise = [Double](repeating: -120, count: NB)
         for k in look...(NB - look) where k < NB {
+            let tSec = Double(k) * blockS
+            // Ignore level jumps caused purely by returning from a stop or silence.
+            if nearStop(tSec - M_LOOK_S - 0.2, tSec + 0.5) { continue }
             let before = mean(k - look, k, bms)
             if db(before) > M_SILENT_DB { rise[k] = db(mean(k, k + look, bms)) - db(before) }
         }
@@ -1525,12 +1598,51 @@ func musicCommand(_ path: String) {
             let bassBefore = db(mean(k - look, k, bbass))
             let bassRise = db(mean(k, min(NB, k + look), bbass)) - bassBefore
             let earlier = (0..<(k - look)).contains { db(bbass[$0]) >= usualBass - 6 }
-            let drop = bassRise >= M_DROP_DB && bassBefore <= usualBass - M_DROP_DB && earlier
+            let drop = bassRise >= M_DROP_DB && bassBefore <= usualBass - 6.0 && earlier
             let t = snap(Double(k) * blockS)
+            let st = drop ? round3(min(1, max(rise[k] / 10, bassRise / 14))) : round3(min(1, rise[k] / 10))
             var m: [String: Any] = ["kind": drop ? "drop" : "lift", "t": round3(t), "t_end": round3(t + (beatPeriod > 0 ? beatPeriod : 0.5)),
-                                    "rise_db": round1(rise[k]), "confidence": round3(min(1, rise[k] / 12))]
+                                    "rise_db": round1(rise[k]), "strength": st, "confidence": round3(min(1, rise[k] / 12))]
             if drop { m["bass_rise_db"] = round1(bassRise) }
+            liftDropTimes.append(t)
             marks.append(m)
+        }
+    }
+
+    // Accents: beat-aligned transient/energy hits that stand clearly above surrounding beats.
+    if beatFrames.count >= 8 && NB > 0 {
+        let bPeak = beatFrames.map { b -> Double in
+            Double((max(0, b - 3)...min(F - 1, b + 3)).map { env[$0] }.max() ?? 0)
+        }
+        var accCands = [(t: Double, strength: Double, conf: Double, ratio: Double)]()
+        for idx in 0..<beatFrames.count {
+            let bt = beats[idx]
+            if nearStop(bt - 1.0, bt + 1.0) { continue }
+            if liftDropTimes.contains(where: { abs($0 - bt) <= max(0.6 * beatPeriod, 0.4) }) { continue }
+            let lo = max(0, idx - 8), hi = min(beatFrames.count, idx + 9)
+            let nbrs = (lo..<hi).filter { $0 != idx }.map { bPeak[$0] }
+            guard nbrs.count >= 4, let med = median(nbrs), med > 0 else { continue }
+            let sd = sqrt(nbrs.reduce(0.0) { $0 + pow($1 - med, 2) } / Double(nbrs.count))
+            let ratio = bPeak[idx] / med
+            let z = sd > 1e-6 ? (bPeak[idx] - med) / sd : 0
+            let bk = max(0, min(NB - 1, Int((bt / blockS).rounded())))
+            let beforeDb = db(mean(max(0, bk - 6), bk, bms))
+            let afterDb = db(mean(bk, min(NB, bk + 3), bms))
+            let burstDb = afterDb - beforeDb
+            if ratio >= 1.38 && z >= 2.3 && sd >= 0.05 * med && burstDb >= 2.0 && afterDb > M_SILENT_DB {
+                let st = round3(min(1, max(0.15, (ratio - 1.2) / 0.8)))
+                let cf = round3(min(1, z / 5))
+                accCands.append((bt, st, cf, ratio))
+            }
+        }
+        accCands.sort { $0.strength > $1.strength }
+        var keptAcc = [(t: Double, strength: Double, conf: Double, ratio: Double)]()
+        for c in accCands where keptAcc.allSatisfy({ abs($0.t - c.t) >= 1.0 }) {
+            keptAcc.append(c)
+        }
+        for c in keptAcc {
+            marks.append(["kind": "accent", "t": round3(c.t), "t_end": round3(c.t + min(0.5, beatPeriod > 0 ? beatPeriod : 0.5)),
+                          "strength": c.strength, "confidence": c.conf, "flux_ratio": round1(c.ratio)])
         }
     }
     out["marks"] = marks.sorted { ($0["t"] as! Double) < ($1["t"] as! Double) }

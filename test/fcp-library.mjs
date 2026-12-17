@@ -200,6 +200,7 @@ export function makeLibrary(dir, opts = {}) {
     m1: asset(IDS.m1, NAMES.m1, '86486400/24000s', '240240/24000s', 'com.apple.quicktime-movie'),
     m2: asset(IDS.m2, NAMES.m2, '0s', '120120/24000s', 'public.mpeg-4'),
     still: asset(IDS.still, NAMES.still, '0s', '0s', 'public.jpeg'),
+    ...(opts.media?.song ? { song: asset('D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4', 'Theme Song', '0s', '288288/24000s', 'com.microsoft.waveform-audio', false) } : {}),
   };
   const links = [];
   for (const [k, file] of Object.entries(opts.media ?? {})) {

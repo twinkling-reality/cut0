@@ -102,7 +102,22 @@ export function createIngest({
   const wakers = new Set();
   const running = new Map();
   const waiters = [];
-  const paused = { now: false, load: 0, pressure: null, why: null };
+  const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null };
+  function waitNote() {
+    const loadNow = os.loadavg()[0];
+    if ((paused.now && paused.why === 'load') || (Number.isFinite(loadLimit) && loadNow > loadLimit)) {
+      const shownLoad = paused.now && paused.why === 'load' ? paused.load : loadNow;
+      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})`;
+    }
+    if (paused.now && paused.why === 'memory') return 'waiting on memory pressure';
+    return null;
+  }
+  function statusLine(jobs) {
+    if (jobs.idle) return `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished`;
+    const wait = waitNote();
+    if (wait) return `ingest ${wait}: ${jobs.finished} of ${jobs.total} jobs finished`;
+    return `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`;
+  }
 
   const actor = async (name, tool) => {
     const v = await extractor.info();
@@ -514,13 +529,20 @@ export function createIngest({
       const t = out.tempo;
       items.push({
         name: 'music.tempo', text: t ? `music tempo ${Math.round(t.bpm)} bpm` : '',
-        value: { bpm: t?.bpm ?? null, confidence: t?.confidence ?? null, curve: t?.curve ?? [], meter: out.meter, no_beat: out.no_beat, silent: out.silent },
+        value: {
+          bpm: t?.bpm ?? null, confidence: t?.confidence ?? null, curve: t?.curve ?? [],
+          ...(t?.half_bpm !== undefined ? { half_bpm: t.half_bpm } : {}),
+          ...(t?.double_bpm !== undefined ? { double_bpm: t.double_bpm } : {}),
+          ...(Array.isArray(t?.candidates) ? { candidates: t.candidates } : {}),
+          ...(t?.drifting !== undefined ? { drifting: !!t.drifting } : {}),
+          meter: out.meter, no_beat: out.no_beat, silent: out.silent,
+        },
       });
     }
     items.push({ name: 'music.beats', value: clip('music.beats', { beats: out.beats, downbeats: out.downbeats, meter: out.meter, unit: 's' }, silent) });
     for (const [i, x] of out.sections.entries()) range(x.t, x.t_end, { name: 'music.section', value: { n: i + 1, confidence: x.confidence, level_db: x.level_db }, text: 'music section' });
-    const TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift' };
-    for (const { t, t_end: tEnd, ...m } of out.marks) range(t, tEnd, { name: 'music.mark', value: m, text: TEXT[m.kind] });
+    const TEXT = { stop: 'music stop', silence: 'music stop silence', lift: 'music lift', drop: 'music drop lift', accent: 'music accent' };
+    for (const { t, t_end: tEnd, ...m } of out.marks) range(t, tEnd, { name: 'music.mark', value: m, text: TEXT[m.kind] ?? `music ${m.kind}` });
     store.observe(run, items);
     if (why) return { status: 'skipped', note: why };
     const marks = out.marks.length ? `; ${out.marks.map((m) => m.kind).join(', ')}` : '';
@@ -752,7 +774,7 @@ export function createIngest({
     }
     const { load, pressure: level } = await reading;
     const why = load > loadLimit ? 'load' : level !== null && level >= 2 ? 'memory' : null;
-    Object.assign(paused, { now: !!why, load, pressure: level, why });
+    Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why });
     return !why;
   }
   const nap = (ms) => new Promise((r) => {
@@ -808,6 +830,8 @@ export function createIngest({
   return {
     dirs,
     paused,
+    statusLine,
+    waitNote,
     frames,
     start() {
       stopping = false;

@@ -517,10 +517,16 @@ export async function readSide({
       includePaths: true,
     });
     const playedUids = playedAssetUids(doc);
+    // found on disk so photos and songs are ingested and analysed without an extra owner step.
+    const autoUids = new Set(playedUids);
+    for (const a of doc.assets || []) {
+      const t = typeOf(a);
+      if (t === 'image' || t === 'audio') autoUids.add(a.uid);
+    }
     const knownSet = Array.isArray(knownAssets) ? new Set(knownAssets) : null;
     const toIngest = [];
     const queuedIds = new Set();
-    for (const uid of playedUids) {
+    for (const uid of autoUids) {
       const f = files.ids[uid];
       const p = files.paths?.[uid];
       if (!f || !p) continue;
@@ -534,7 +540,7 @@ export async function readSide({
     const counts = { found: files.found, missing: files.missing, hashed: files.hashed, live: files.live };
     const report = { files: got.report?.files ?? null, clean: got.report?.clean ?? null };
     if (prev && prev.digest === digest && prev.names === keepNames) {
-      return { unchanged: true, libraryID, library, report, counts, ids: files.ids, playedUids: [...playedUids], ...(toIngest.length ? { toIngest } : {}) };
+      return { unchanged: true, libraryID, library, report, counts, ids: files.ids, playedUids: [...autoUids], ...(toIngest.length ? { toIngest } : {}) };
     }
     // The steps between the copy read last time and this one.
     let diff = null;
@@ -552,7 +558,7 @@ export async function readSide({
     if (got.ours) prune(root, keep, ownerKey);
     keepCopy = true;
     return {
-      unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, playedUids: [...playedUids],
+      unchanged: false, libraryID, library, report, counts, digest, doc, ids: files.ids, playedUids: [...autoUids],
       ...(toIngest.length ? { toIngest } : {}),
       copy: got.ours ? path.basename(got.folder) : null, diff,
     };

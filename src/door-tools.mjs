@@ -164,8 +164,9 @@ export function createDoorTools({
       const p = store.needProject(m[1]) && store.getProject(m[1]);
       const all = store.jobSummary(p.id);
       const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') ? { ref: j.ref } : {}) })) };
+      const line = ingest?.statusLine ? ingest.statusLine(jobs) : (jobs.idle ? `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished` : `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`);
       return {
-        uri, project: p, ingest: { ...jobs, line: jobs.idle ? `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished` : `ingest running: ${jobs.finished} of ${jobs.total} jobs finished` },
+        uri, project: p, ingest: { ...jobs, ...(ingest?.paused ? { paused: ingest.paused } : {}), line },
         folders: store.folders(p.id).length, assets: store.listAssets(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
         exports: store.listExports(p.id).map((x) => ({ id: x.id, name: x.name, time: x.time, clips: x.clips?.length ?? null })),
         open_decisions: store.queue(p.id).map((x) => ({ id: x.id, title: x.title })),
@@ -498,9 +499,12 @@ export function createDoorTools({
       const { created } = store.createProject(env(ctx), { id: a.project, title: a.title });
       const { added } = store.addFolder(env(ctx), a.project, { path: real, reference: !!a.reference });
       const job = ingest.folder(a.project, real, { reference: !!a.reference, skip, derived: a.derived === true });
+      const wait = ingest.waitNote?.();
+      const waitNote = wait ? ` ${wait[0].toUpperCase()}${wait.slice(1)}.` : '';
       return {
         project: a.project, job: job.id, created,
-        line: `${created ? 'Created' : 'Using'} project ${a.project}; ${added ? 'added the folder and started' : 'started again'} ingest (job ${job.id}). Progress: read("cut0://project/${a.project}").`,
+        ...(ingest.paused ? { paused: ingest.paused } : {}),
+        line: `${created ? 'Created' : 'Using'} project ${a.project}; ${added ? 'added the folder and started' : 'started again'} ingest (job ${job.id}).${waitNote} Progress: read("cut0://project/${a.project}").`,
       };
     },
 
