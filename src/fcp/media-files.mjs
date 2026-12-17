@@ -131,7 +131,7 @@ function hasBundleMediaDir(liveRoot, realRoot, reps) {
 // owner-approved roots (store folders or --footage). Database-only backups carry forward prior
 // fcp.file links and unique (basename, size) matches among already-ingested files.
 export async function mediaIdsOf(copyFolder, live, {
-  cacheFile = null, allowedRoots = [], priorFiles = null, knownByNameSize = null, includePaths = false,
+  cacheFile = null, allowedRoots = [], priorFiles = null, knownByNameSize = null, includePaths = false, automaticBackup = false,
 } = {}) {
   const cache = (() => { try { return cacheFile ? JSON.parse(fs.readFileSync(cacheFile, 'utf8')) : {}; } catch { return {}; } })();
   const next = {};
@@ -158,25 +158,37 @@ export async function mediaIdsOf(copyFolder, live, {
     if (includePaths) paths[uid] = file;
     found++;
   }
-  const bundleHasMedia = found > 0 || hasBundleMediaDir(liveRoot, realRoot, reps);
+  // Database-only automatic backups (which may still contain empty Event/Original Media folders):
+  // carry forward prior known fcp.file mappings and unique (basename, size) matches from
+  // already-ingested files.
+  const bundleHasMedia = !automaticBackup && (found > 0 || hasBundleMediaDir(liveRoot, realRoot, reps));
   if (!bundleHasMedia && unresolved.length && (priorFiles || knownByNameSize)) {
     for (const [uid, rep] of unresolved) {
+      const nameSizeHit = knownByNameSize && typeof rep.size === 'number' && rep.size > 0
+        ? knownByNameSize[`${path.basename(rep.rel).toLowerCase()}\u0000${rep.size}`] ?? null
+        : null;
       const prior = priorFiles && typeof priorFiles === 'object' ? priorFiles[uid] : null;
+      if (nameSizeHit && typeof nameSizeHit.content_id === 'string') {
+        ids[uid] = { content_id: nameSizeHit.content_id, size: nameSizeHit.size ?? rep.size };
+        if (includePaths && typeof nameSizeHit.path === 'string') paths[uid] = nameSizeHit.path;
+        found++;
+        missing--;
+        continue;
+      }
       if (prior && typeof prior.content_id === 'string' && (rep.size === null || prior.size === null || prior.size === rep.size)) {
         ids[uid] = { content_id: prior.content_id, size: prior.size ?? rep.size };
         found++;
         missing--;
         continue;
       }
-      if (knownByNameSize && typeof rep.size === 'number' && rep.size > 0) {
-        const k = `${path.basename(rep.rel).toLowerCase()}\u0000${rep.size}`;
-        const hit = knownByNameSize[k];
-        if (hit && typeof hit.content_id === 'string') {
-          ids[uid] = { content_id: hit.content_id, size: hit.size ?? rep.size };
-          if (includePaths && typeof hit.path === 'string') paths[uid] = hit.path;
-          found++;
-          missing--;
-        }
+    }
+  }
+  if (!bundleHasMedia && priorFiles && typeof priorFiles === 'object') {
+    for (const [uid, prior] of Object.entries(priorFiles)) {
+      if (ids[uid] || reps.has(uid)) continue;
+      if (prior && typeof prior.content_id === 'string') {
+        ids[uid] = { content_id: prior.content_id, size: prior.size ?? null };
+        found++;
       }
     }
   }

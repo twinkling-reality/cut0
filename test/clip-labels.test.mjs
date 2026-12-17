@@ -89,6 +89,26 @@ test('plain clip labels derive from local analysis, keep file_name detail, and s
   assert.equal(rowA3.label, 'Guitar at South Cove, Alex, Mar 14 morning');
   assert.equal(rowA3.owner_label, undefined);
 
+  // Naming a GPS cell via name_place updates both the clip's plain label and place facets.
+  const np = await ownerPost(d, 'name_place', { project: 'proj', cell: '37.8,-122.4', name: 'North Harbor' });
+  assert.equal(np.status, 201, np.text);
+  const m4 = await boardGet(d, '/api/board/media?project=proj');
+  const rowA4 = m4.json.assets.find((a) => a.id === clipA);
+  assert.equal(rowA4.label_parts.where, 'North Harbor');
+  assert.equal(rowA4.label, 'Guitar at North Harbor, Alex, Mar 14 morning');
+  const placeFacet = m4.json.facets.place.find((f) => f.value === '37.8,-122.4');
+  assert.equal(placeFacet?.label, 'North Harbor');
+
+  // Talking clip with no specific Vision labels falls back cleanly to a concise speech snippet.
+  const spExt = extractorActor('speech', 'test', '1');
+  const runB = d.store.startRun(spExt, 'proj', { asset: clipB, params: {} });
+  d.store.observe(runB, [{ name: 'speech.text', in: 0, out: 1.5, class: 'P', value: { text: 'Let us head up to the ridge now' } }]);
+  const m5 = await boardGet(d, '/api/board/media?project=proj');
+  const rowB5 = m5.json.assets.find((a) => a.id === clipB);
+  assert.equal(rowB5.label_source, 'analysis');
+  assert.equal(rowB5.label_parts.what, '"Let us head up to the ridge now"');
+  assert.equal(rowB5.label, '"Let us head up to the ridge now"');
+
   assert.equal(d.store.verifyChain().ok, true);
   assert.deepEqual(d.store.rebuildViews().changed, []);
 });

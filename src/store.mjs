@@ -39,7 +39,7 @@ import { batchStore } from './batches.mjs';
 import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import { noteStateStore } from './notes-store.mjs';
 import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
-import { personNameStore, checkPersonNameInput } from './presence-store.mjs';
+import { personNameStore, checkPersonNameInput, checkPlaceNameInput } from './presence-store.mjs';
 import { clipLabelStore, checkAssetLabelInput } from './clip-labels-store.mjs';
 import { workFor } from './scene-work.mjs';
 import {
@@ -599,6 +599,16 @@ export function openStore(file, {
       return {
         kind: 'person_name', project, ref: person, about: null, class: cls,
         payload: { person, name, request: requestMeta(request) },
+      };
+    },
+    name_place(input, request) {
+      const { project } = input ?? {};
+      checkProjectId(project, 'project');
+      needProject(project);
+      const { cell, name, cls } = checkPlaceNameInput(input);
+      return {
+        kind: 'place_name', project, ref: cell, about: null, class: cls,
+        payload: { cell, name, request: requestMeta(request) },
       };
     },
     asset_label(input, request) {

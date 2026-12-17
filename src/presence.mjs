@@ -129,11 +129,18 @@ function buildAssetSignals(store, project, reader) {
   const obsNames = ['vision.frames', 'vision.labels', ...(isOwner ? ['meta.place'] : []), ...(facesEnabled ? ['vision.faces'] : [])];
   const obsMap = latestObsByAsset(store.db, project, obsNames);
 
+  // Owner-assigned person and place names (respecting class P gating for non-owner readers).
   const rawNameMap = store.personNameMap?.(project) ?? new Map();
   const visibleNames = new Map();
   for (const [person, row] of rawNameMap) {
     if (isOwner || reader.seen(project, row.class)) visibleNames.set(person, row);
   }
+  const rawPlaceMap = store.placeNameMap?.(project) ?? new Map();
+  const visiblePlaceNames = new Map();
+  for (const [cell, row] of rawPlaceMap) {
+    if (isOwner || reader.seen(project, row.class)) visiblePlaceNames.set(cell, row);
+  }
+  const cellStats = new Map();
 
   const signals = new Map();
   const ensure = (assetId) => {
@@ -180,8 +187,21 @@ function buildAssetSignals(store, project, reader) {
     }
   }
   const clusters = facesEnabled && detections.length ? clusterFaceDetections(detections) : [];
+  const personSampleById = new Map();
   for (const cl of clusters) {
     const namedRow = visibleNames.get(cl.id) ?? null;
+    const firstApp = cl.appearances?.[0] ?? null;
+    if (isOwner && firstApp?.asset) {
+      const dur = assetById.get(firstApp.asset)?.duration ?? null;
+      const sIn = Math.max(0, round3((firstApp.t ?? 0) - 0.5));
+      const sOut = dur && dur > 0 ? Math.min(dur, Math.max(sIn + 0.5, round3((firstApp.t ?? 0) + 0.5))) : round3((firstApp.t ?? 0) + 0.5);
+      personSampleById.set(cl.id, {
+        project,
+        recipe: 'range',
+        of: dur && dur > 0 ? { asset: firstApp.asset, in: String(sIn), out: String(sOut) } : { asset: firstApp.asset },
+        ...(Array.isArray(firstApp.box) ? { box: firstApp.box } : {}),
+      });
+    }
     for (const app of cl.appearances) {
       const dur = assetById.get(app.asset)?.duration ?? null;
       const a = Math.max(0, app.t - VISION_HALF_WINDOW_S);
@@ -191,6 +211,7 @@ function buildAssetSignals(store, project, reader) {
         label: namedRow?.name ?? cl.id,
         name: namedRow?.name ?? null,
         named: !!namedRow?.name,
+        ...(personSampleById.has(cl.id) ? { sample_still: personSampleById.get(cl.id) } : {}),
         sources: ['vision.faces'],
       }, [a, b]);
     }
@@ -262,12 +283,26 @@ function buildAssetSignals(store, project, reader) {
       if (mp?.value && dur > 0) {
         const pv = mp.value;
         const cell = Number.isFinite(pv.lat) && Number.isFinite(pv.lon) ? `${pv.lat.toFixed(1)},${pv.lon.toFixed(1)}` : null;
-        const placeLabel = typeof pv.name === 'string' && pv.name.trim()
-          ? pv.name.trim()
-          : (typeof pv.label === 'string' && pv.label.trim() ? pv.label.trim() : cell);
+        const ownerPlace = cell ? visiblePlaceNames.get(cell)?.name ?? null : null;
+        const placeLabel = ownerPlace
+          ?? (typeof pv.name === 'string' && pv.name.trim() ? pv.name.trim()
+            : (typeof pv.label === 'string' && pv.label.trim() ? pv.label.trim() : cell));
+        if (cell) {
+          let cs = cellStats.get(cell);
+          if (!cs) {
+            const [lat, lon] = cell.split(',').map(Number);
+            cs = { cell, lat, lon, assets: 0, seconds: 0, named: !!ownerPlace, sample_still: null };
+            cellStats.set(cell, cs);
+          }
+          cs.assets += 1;
+          cs.seconds += dur;
+          if (!cs.sample_still && asset.type === 'video') {
+            cs.sample_still = { project, recipe: 'range', of: { asset: asset.id, in: '0', out: String(round3(Math.min(dur, 4))) } };
+          }
+        }
         if (placeLabel) {
           const id = cell ? `geo:${cell}` : slugOf(placeLabel);
-          addInterval(sig.places, id, { label: placeLabel, ...(cell ? { cell } : {}), sources: ['meta.place'] }, [0, dur]);
+          addInterval(sig.places, id, { label: placeLabel, ...(cell ? { cell } : {}), sources: ownerPlace ? ['meta.place', 'place_name'] : ['meta.place'] }, [0, dur]);
         }
       }
     }
@@ -318,7 +353,7 @@ function buildAssetSignals(store, project, reader) {
     sig.unidentifiedMerged = mergeIntervals(sig.unidentifiedPeople);
   }
 
-  return { assets, assetById, signals, facesEnabled, visibleNames, clusters };
+  return { assets, assetById, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats, clusters };
 }
 
 function makeAccumulator() {
@@ -343,6 +378,7 @@ function recordProjected(acc, assetId, sig, srcIn, srcOut, dstIn, dstOut) {
           label: e.label,
           ...(e.name !== undefined ? { name: e.name, named: !!e.named } : {}),
           ...(e.cell ? { cell: e.cell } : {}),
+          ...(e.sample_still ? { sample_still: e.sample_still } : {}),
           intervals: [],
           clips: 0,
           assets: new Set(),
@@ -377,6 +413,7 @@ function finalizePresence(acc, durationS) {
         label: e.label,
         ...(isPeople ? { name: e.name ?? null, named: !!e.named } : {}),
         ...(e.cell ? { cell: e.cell } : {}),
+        ...(e.sample_still ? { sample_still: e.sample_still } : {}),
         seconds,
         share: durationS > 0 ? round3(Math.min(1, seconds / durationS)) : 0,
         clips: e.clips,
@@ -439,7 +476,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
 
   const ctx = createProjectContext(store, project, reader);
   const film = filmForReader(ctx);
-  const { assets, signals, facesEnabled, visibleNames } = buildAssetSignals(store, project, reader);
+  const { assets, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats } = buildAssetSignals(store, project, reader);
 
   const opsCounter = { count: 0 };
   const leaves = [];
@@ -580,11 +617,20 @@ export function presenceOfProject(store, project, { version = null, scene = null
   const filmPresence = finalizePresence(filmAcc, filmDurationS);
   const unusedPresence = { ...finalizePresence(unusedAcc, unusedTotalS), assets: unusedAssetCount };
   const namedPeople = [...visibleNames.values()].map((r) => ({ person: r.person, name: r.name, class: r.class }));
+  const namedPlaces = [...visiblePlaceNames.values()].map((r) => ({ cell: r.cell, name: r.name, class: r.class }));
+  const unnamedPlaces = isOwner
+    ? [...cellStats.values()]
+      .filter((c) => !c.named)
+      .sort((a, b) => b.seconds - a.seconds || a.cell.localeCompare(b.cell))
+      .map((c) => ({ cell: c.cell, lat: c.lat, lon: c.lon, assets: c.assets, seconds: round2(c.seconds), ...(c.sample_still ? { sample_still: c.sample_still } : {}) }))
+    : [];
 
   const out = {
     project,
     vision_faces_enabled: facesEnabled,
     named_people: namedPeople,
+    named_places: namedPlaces,
+    ...(isOwner ? { unnamed_places: unnamedPlaces } : {}),
     film: filmPresence,
     parts,
     versions: flatVersions,

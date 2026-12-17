@@ -23,6 +23,7 @@ import { createProjectContext, filmForReader, resolveRef, expandSegments, compar
 import { reviewVersion } from './critic.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { recordUnderHold } from './holds.mjs';
+import { loadProjectLabelContext } from './clip-labels.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const CONCEPTS_FILE = new URL('./concepts.json', import.meta.url);
@@ -1437,13 +1438,29 @@ export function explainClip(store, project, { clip, version = null, reader = OWN
     throw new Refusal({ field: 'clip', fix: `no placed clip ${JSON.stringify(clip)} in ${project}${version ? ` (${version})` : ''}.` }, 404);
   }
   const detail = state.buildClipDetail(hit);
+  let enriched = detail;
+  if (reader.owner && !detail.withheld && detail.asset) {
+    const aObj = store.getAsset(detail.asset);
+    if (aObj) {
+      const pRow = store.assetPaths(detail.asset, project)[0]?.path ?? null;
+      const fName = pRow ? pRow.split('/').pop() : detail.asset;
+      const obsPlace = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.place' ORDER BY event DESC LIMIT 1").get(project, detail.asset);
+      const obsTaken = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1").get(project, detail.asset);
+      let place = null; let taken = aObj.taken ?? null;
+      try { if (obsPlace?.value) place = JSON.parse(obsPlace.value); } catch { /* ignore */ }
+      try { if (obsTaken?.value) taken = JSON.parse(obsTaken.value); } catch { /* ignore */ }
+      const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
+      const info = labelCtx.forAsset(aObj, { fileName: fName, place, taken });
+      enriched = { ...detail, label: info.label, label_source: info.label_source, label_parts: info.label_parts, file_name: info.file_name };
+    }
+  }
   return {
     project: state.base.project,
     version: state.base.version,
-    clip: detail,
-    line: detail.withheld
-      ? `Clip ${detail.item} is held.`
-      : `Clip ${detail.item} in ${detail.part.name} (${detail.film_in_s}-${detail.film_out_s} s)${detail.role ? `: ${detail.role.text}` : ''}.`,
+    clip: enriched,
+    line: enriched.withheld
+      ? `Clip ${enriched.item} is held.`
+      : `Clip ${enriched.item} in ${enriched.part.name} (${enriched.film_in_s}-${enriched.film_out_s} s)${enriched.role ? `: ${enriched.role.text}` : ''}.`,
   };
 }
 

@@ -223,12 +223,28 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   }
 
   const rawNameMap = store.personNameMap?.(project) ?? new Map();
+  const sampleStillOf = (cl) => {
+    const app = cl.appearances?.[0];
+    if (!app?.asset) return null;
+    const aObj = store.getAsset(app.asset);
+    const dur = typeof aObj?.duration === 'number' && Number.isFinite(aObj.duration) && aObj.duration > 0 ? aObj.duration : null;
+    const from = Math.max(0, round3((app.t ?? 0) - 0.5));
+    const to = dur ? Math.min(dur, Math.max(from + 0.5, round3((app.t ?? 0) + 0.5))) : round3((app.t ?? 0) + 0.5);
+    return {
+      project,
+      recipe: 'range',
+      of: dur ? { asset: app.asset, in: String(from), out: String(to) } : { asset: app.asset },
+      ...(Array.isArray(app.box) ? { box: app.box } : {}),
+    };
+  };
   const clusters = clusterFaceDetections(detections).map((cl) => {
     const named = rawNameMap.get(cl.id);
-    if (named && (isOwner || reader.seen(project, named.class))) {
-      return { ...cl, name: named.name };
-    }
-    return cl;
+    const sample = isOwner ? sampleStillOf(cl) : null;
+    return {
+      ...cl,
+      ...(named && (isOwner || reader.seen(project, named.class)) ? { name: named.name } : {}),
+      ...(sample ? { sample_still: sample } : {}),
+    };
   });
 
   // Lookup 1 ("is everyone in it") & Lookup 2 ("who is held at the end") against `version` or current film.

@@ -21,9 +21,17 @@ test('FCP project/event names always populate for owner (Class P gated for agent
   const liveBundle = path.join(dir, 'Live.fcpbundle');
   makeLibrary(liveBundle, { media: { m1: media['clip30.mp4'], m2: media['clip25.mov'], still: media['still.jpg'] } });
 
+  // Database-only automatic backup (v2, with originalMediaRep rows + empty Original Media folder,
+  // matching real Final Cut Pro automatic backups).
   const backupRoot = path.join(dir, 'Backups');
   const backupBundle = path.join(backupRoot, 'Live', '20261217_1200_EST.fcpbundle');
-  makeLibrary(backupBundle, { v2: true, backupDate: '2026-12-17T17:00:00Z' });
+  makeLibrary(backupBundle, { v2: true, backupDate: '2026-12-17T17:00:00Z', media: { m1: media['clip30.mp4'], m2: media['clip25.mov'], still: media['still.jpg'] } });
+  for (const ent of fs.readdirSync(backupBundle, { withFileTypes: true })) {
+    const om = path.join(backupBundle, ent.name, 'Original Media');
+    if (ent.isDirectory() && fs.existsSync(om)) {
+      for (const f of fs.readdirSync(om)) fs.unlinkSync(path.join(om, f));
+    }
+  }
 
   const d = await startTestDaemon('fcp-stills-d', { dataDir: path.join(dir, 'data'), fcpWait: { quiet: 0, settle: 0 } });
   try {
@@ -58,12 +66,19 @@ test('FCP project/event names always populate for owner (Class P gated for agent
     assert.ok(!agFilm.text.includes(NAMES.project), 'project name withheld from agent while share.private is off');
     assert.ok(!agFilm.text.includes(NAMES.event), 'event name withheld from agent while share.private is off');
 
+    // 3. Now import the database-only automatic backup (even with an empty Original Media dir).
+    for (const ent of fs.readdirSync(backupBundle, { withFileTypes: true })) {
+      if (ent.isDirectory() && fs.existsSync(path.join(backupBundle, ent.name, 'CurrentVersion.fcpevent'))) {
+        fs.mkdirSync(path.join(backupBundle, ent.name, 'Original Media'), { recursive: true });
+      }
+    }
     const r2 = await request(`${d.api}/api/import/fcp`, {
       method: 'POST', headers: bearer(d.leadToken),
       body: { project: 'film', backups: { root: backupRoot, library: 'Live' } },
     });
     assert.equal(r2.status, 201, r2.text);
     assert.equal(r2.json.unchanged, false);
+    assert.ok(r2.json.files.found >= 2, `expected automatic backup to carry forward file links, got ${JSON.stringify(r2.json.files)}`);
 
     // Owner still sees real project and event names after the backup read!
     const ownerFilm2 = await boardGet(d, '/api/board/film?project=film');

@@ -527,6 +527,7 @@ export async function readSide({
       priorFiles,
       knownByNameSize,
       includePaths: true,
+      automaticBackup: !!doc.library.isAutomaticBackup,
     });
     const playedUids = playedAssetUids(doc);
     // found on disk so photos and songs are ingested and analysed without an extra owner step.

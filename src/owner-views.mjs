@@ -299,12 +299,18 @@ export function createOwnerViews({ store, card = (a) => a }) {
     const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(v)));
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.
     const facets = {};
+    const placeNames = store.placeNameMap?.(project) ?? new Map();
     for (const f of FACETS) {
       const counts = new Map();
       for (const row of rows) if (keep(row, f)) for (const v of new Set(valuesOf(row, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
       facets[f] = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).map(([value, count]) => {
         const out = { value, count };
-        if (f === 'place' && value !== 'none') { const [lat, lon] = value.split(',').map(Number); Object.assign(out, { lat, lon }); }
+        if (f === 'place' && value !== 'none') {
+          const [lat, lon] = value.split(',').map(Number);
+          Object.assign(out, { lat, lon });
+          const pn = placeNames.get(value);
+          if (pn?.name) out.label = pn.name;
+        }
         if (f === 'sequence' && labels.has(value)) out.label = labels.get(value);
         if (f === 'folder' && folderById.has(value)) {
           const fd = folderById.get(value);

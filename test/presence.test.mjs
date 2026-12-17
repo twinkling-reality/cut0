@@ -177,6 +177,17 @@ test('presence computes seconds per named person, place, and object across film,
   assert.equal(agentBeta.name, 'Speaker Beta');
   assert.ok(!agentRead.json.film.places.some((pl) => pl.label === 'Harbor Cove'));
 
+  // Sample stills appear for owner face clusters and unnamed GPS cells; name_place names the cell everywhere.
+  assert.ok(pAlpha.sample_still?.of?.asset, 'person cluster carries sample_still for owner');
+  assert.ok(Array.isArray(body.unnamed_places) && body.unnamed_places.some((u) => u.cell === '37.8,-122.4' && u.sample_still?.of?.asset));
+  const np = await ownerPost(d, 'name_place', { project: 'proj', cell: '37.8,-122.4', name: 'Coastal Bluff' });
+  assert.equal(np.status, 201, np.text);
+  const resAfterPlace = await boardGet(d, '/api/board/presence?project=proj');
+  assert.equal(resAfterPlace.status, 200, resAfterPlace.text);
+  assert.ok(resAfterPlace.json.named_places.some((pl) => pl.cell === '37.8,-122.4' && pl.name === 'Coastal Bluff'));
+  assert.ok(!resAfterPlace.json.unnamed_places.some((u) => u.cell === '37.8,-122.4'));
+  assert.ok(resAfterPlace.json.film.places.some((pl) => pl.label === 'Coastal Bluff' && pl.seconds === 2));
+
   // Chain and view rebuild verify cleanly.
   assert.equal(d.store.verifyChain().ok, true);
   assert.deepEqual(d.store.rebuildViews().changed, []);

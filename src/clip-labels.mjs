@@ -1,4 +1,5 @@
 import { singleLine } from './refusal.mjs';
+import { underHold } from './holds.mjs';
 import { decodeFacePrint, clusterFaceDetections } from './faces.mjs';
 import {
   CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, LABEL_MAX,
@@ -54,8 +55,10 @@ export function buildClipLabel({
   visionLabels = [],
   visionPeopleMax = 0,
   soundEvents = [],
+  speechSnippet = null,
   namedPeople = [],
   place = null,
+  placeName = null,
   placeFact = null,
   whatFact = null,
   taken = null,
@@ -75,10 +78,13 @@ export function buildClipLabel({
   }
   normVis.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
 
+  // Where: explicit place fact -> owner place_name -> meta.place name/label -> top Vision place label.
   let where = null;
   let whereKey = null;
   if (typeof placeFact === 'string' && placeFact.trim()) {
     where = singleLine(placeFact, 60);
+  } else if (typeof placeName === 'string' && placeName.trim()) {
+    where = singleLine(placeName, 60);
   } else if (typeof place?.name === 'string' && place.name.trim()) {
     where = singleLine(place.name, 60);
   } else if (typeof place?.label === 'string' && place.label.trim()) {
@@ -88,6 +94,7 @@ export function buildClipLabel({
     if (vp) { where = vp.text; whereKey = vp.key; }
   }
 
+  // What: explicit what fact -> specific non-place non-generic Vision label(s) -> concise speech snippet -> top sound event (for audio).
   let what = null;
   if (typeof whatFact === 'string' && whatFact.trim()) {
     what = singleLine(whatFact, 60);
@@ -95,6 +102,8 @@ export function buildClipLabel({
     const specific = normVis.filter((v) => v.key !== whereKey && !PLACE_VISION.has(v.key) && !GENERIC_VISION.has(v.key));
     if (specific.length) {
       what = specific.slice(0, 2).map((v) => v.text).join(' and ');
+    } else if (typeof speechSnippet === 'string' && speechSnippet.trim()) {
+      what = `"${singleLine(speechSnippet, 48)}"`;
     } else if (type === 'audio' && Array.isArray(soundEvents) && soundEvents.length) {
       what = soundEvents.slice(0, 2).map(cleanWord).join(' and ');
     } else if (!where && normVis.length) {
@@ -157,11 +166,21 @@ export function buildClipLabel({
   };
 }
 
-export function loadProjectLabelContext(store, project, { isOwner = true, seen = () => true } = {}) {
+function cleanSpeechSnippet(raw) {
+  const s = singleLine(String(raw ?? ''), 80).replace(/^["']+|["']+$/g, '').trim();
+  if (s.length < 3) return null;
+  if (s.length <= 44) return s;
+  const cut = s.slice(0, 44);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > 20 ? cut.slice(0, sp) : cut).trim();
+}
+
+export function loadProjectLabelContext(store, project, { isOwner = true, seen = () => true, speechSeen = () => false } = {}) {
   const db = store.db;
   const obsNames = ['vision.labels', 'vision.people', 'sound.windows'];
   const facesEnabled = store.settingOf(project, 'vision.faces') === true;
   if (facesEnabled) obsNames.push('vision.faces');
+  const allowSpeech = isOwner || speechSeen(project);
   const qs = obsNames.map(() => '?').join(', ');
   const obsByAsset = new Map();
   for (const r of db.prepare(`SELECT asset, name, value FROM observations
@@ -174,8 +193,33 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
     }
   }
 
+  // First clean spoken line per asset from newest speech.text run (hold-safe).
+  const speechByAsset = new Map();
+  if (allowSpeech) {
+    const newestSpeechRun = new Map();
+    for (const r of db.prepare(`SELECT asset, run, in_s, out_s, value FROM observations
+      WHERE project = ? AND asset IS NOT NULL AND name = 'speech.text'
+      ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, coalesce(in_s, 0) ASC, event ASC`).all(project)) {
+      const topRun = newestSpeechRun.get(r.asset);
+      if (topRun && topRun !== r.run) continue;
+      if (!topRun) newestSpeechRun.set(r.asset, r.run);
+      if (speechByAsset.has(r.asset)) continue;
+      const hold = typeof store.heldOf === 'function' ? store.heldOf(r.asset) : null;
+      if (!isOwner && hold === true) continue;
+      let v = null;
+      try { v = JSON.parse(r.value); } catch { continue; }
+      if (!isOwner && Array.isArray(hold)) {
+        const checked = underHold({ name: 'speech.text', about: { in_s: r.in_s, out_s: r.out_s }, value: v }, hold);
+        if (!checked) continue;
+      }
+      const snip = cleanSpeechSnippet(v?.text);
+      if (snip) speechByAsset.set(r.asset, snip);
+    }
+  }
+
   const ownerLabels = store.assetLabels?.(project) ?? new Map();
   const personNames = store.personNameMap?.(project) ?? new Map();
+  const placeNames = store.placeNameMap?.(project) ?? new Map();
 
   const peopleByAsset = new Map();
   const addPerson = (assetId, name) => {
@@ -248,13 +292,20 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
       }
       const ol = ownerLabels.get(aid);
       const ownerLabel = ol && (isOwner || seen(project, ol.class)) ? ol.label : null;
+      const cell = place && Number.isFinite(place.lat) && Number.isFinite(place.lon)
+        ? `${place.lat.toFixed(1)},${place.lon.toFixed(1)}`
+        : null;
+      const pn = cell ? placeNames.get(cell) : null;
+      const placeName = pn && (isOwner || seen(project, pn.class)) ? pn.name : null;
       return buildClipLabel({
         type: asset?.type ?? 'video',
         visionLabels: vl,
         visionPeopleMax: vp,
         soundEvents,
+        speechSnippet: speechByAsset.get(aid) ?? null,
         namedPeople: peopleByAsset.get(aid) ?? [],
         place,
+        placeName,
         placeFact: placeFactByAsset.get(aid) ?? null,
         whatFact: whatFactByAsset.get(aid) ?? null,
         taken: taken ?? asset?.taken ?? null,
