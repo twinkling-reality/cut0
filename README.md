@@ -80,3 +80,6 @@ port. See [Testing](docs/reference/testing.md) for the opt-in tests.
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+The board's typeface is Inter 4.1 by The Inter Project Authors (https://github.com/rsms/inter),
+under the SIL Open Font License 1.1: see [src/board/fonts/OFL.txt](src/board/fonts/OFL.txt).

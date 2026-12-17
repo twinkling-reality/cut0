@@ -1,0 +1,31 @@
+
+.branch { display: flex; flex-direction: column; gap: var(--block); min-width: 0; color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); }
+.branch:empty { display: none; }
+:where(.branch) :is(p, ul) { margin: 0; padding: 0; list-style: none; }
+.branch-block { display: flex; flex-direction: column; gap: var(--row); min-width: 0; }
+
+
+.branch-field { box-sizing: border-box; width: 100%; height: var(--control); padding: 0 12px; border: 1px solid var(--rule); border-radius: var(--round); background: var(--page); color: var(--ink); font: 400 var(--text-size)/1 var(--face); letter-spacing: var(--text-track); outline: none; transition: border-color var(--quick) ease; }
+.branch-field::placeholder { color: var(--mute); }
+.branch-field:focus { border-color: var(--ink-3); }
+.branch-field:disabled { color: var(--ink-3); background: var(--well); }
+
+
+.branch-chips { display: flex; flex-wrap: wrap; gap: var(--row); }
+.branch .push { cursor: pointer; }
+.branch .push.on { background: var(--hair); }
+
+
+.branch-refused { color: var(--ink-2); overflow-wrap: break-word; }
+
+
+.branch-runs { display: flex; flex-direction: column; gap: var(--gap); margin-top: var(--pair); }
+.branch-run { display: flex; flex-direction: column; gap: var(--pair); min-width: 0; }
+.branch-words { overflow-wrap: break-word; }
+.branch-quiet { color: var(--ink-3); overflow-wrap: break-word; }
+.branch-quiet { display: flex; flex-wrap: wrap; column-gap: var(--row); }
+.branch-who { color: var(--ink-2); font-weight: var(--name-weight); }
+.branch-plan { display: flex; flex-direction: column; gap: var(--pair); color: var(--ink-2); overflow-wrap: break-word; }
+.branch-run .branch-chips { margin-top: var(--pair); }
+
+@media (prefers-reduced-motion: reduce) { .branch-field { transition: none; } }

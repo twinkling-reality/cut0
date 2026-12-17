@@ -1,0 +1,49 @@
+/* The style page's own arrangement. Every colour, size and space comes from board.css's tokens;
+   the only numbers here are the specimens' own widths. */
+html, body { height: auto; }
+.sheet { display: flex; flex-direction: column; gap: calc(var(--block) * 2); padding: var(--edge); max-width: 1200px; }
+.row { display: grid; grid-template-columns: 160px 1fr; gap: var(--block); align-items: start; }
+.row > .small:first-child { padding-top: var(--pair); }
+header.row h2 { max-width: 16em; }
+header.row .quiet { margin-top: var(--row); }
+.stack { display: flex; flex-direction: column; gap: var(--block); }
+.pair { display: flex; flex-direction: column; gap: var(--pair); }
+.face { color: var(--ink-2); }
+.figures { font-variant-numeric: tabular-nums; }
+.states, .swatches { display: flex; flex-wrap: wrap; gap: var(--block); align-items: flex-start; }
+.states figure, .swatches figure { display: flex; flex-direction: column; align-items: flex-start; gap: var(--row); }
+.states figure.wide { flex-basis: 100%; max-width: 480px; }
+.fields figure { width: 280px; }
+.swatch { display: block; width: 96px; height: 64px; outline: 1px solid var(--hair); outline-offset: -1px; }
+.swatch.sw-page { background: var(--page); }
+.swatch.sw-ink { background: var(--ink); }
+.swatch.sw-ink-2 { background: var(--ink-2); }
+.swatch.sw-ink-3 { background: var(--ink-3); }
+.swatch.sw-mute { background: var(--mute); }
+.swatch.sw-rule { background: var(--rule); }
+.swatch.sw-hair { background: var(--hair); }
+.swatch.sw-button { background: var(--button); }
+.swatch.sw-well { background: var(--well); }
+.stand-in { background: linear-gradient(160deg, var(--rule), var(--ink-3)); }
+.picture.stand-in { width: 320px; height: 180px; }
+.picture.empty.stand-in { background: var(--well); }
+.wide-block { display: flex; flex-direction: column; gap: var(--row); max-width: 720px; }
+.ruler .at-1 { left: 20%; }
+.ruler .at-2 { left: 55%; }
+.ruler .at-3 { left: 70%; }
+.ruler .at-4 { left: 35%; }
+.section-name { padding-left: 8px; }
+.strip { display: flex; gap: 2px; height: 104px; }
+.strip .tile { position: relative; width: 160px; }
+.strip .poster { height: 80px; }
+.strip .poster.stand-in { background: linear-gradient(160deg, var(--rule), var(--ink-3)); }
+.lanes { display: flex; flex-direction: column; margin-top: var(--row); }
+.lanes .lane { height: 28px; }
+.lanes .label { left: 0; }
+.lanes .line { left: 0; width: 322px; }
+.space { display: block; height: 24px; background: var(--hair); }
+.space.sp-pair { width: var(--pair); }
+.space.sp-row { width: var(--row); }
+.space.sp-gap { width: var(--gap); }
+.space.sp-block { width: var(--block); }
+.space.sp-edge { width: var(--edge); }

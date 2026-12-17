@@ -3,6 +3,7 @@
 // on every answer.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,7 +37,7 @@ test('the page and its files are served from src/board, each with its type and t
     assert.match(r.headers['content-security-policy'], /default-src 'self'/);
     assert.equal(r.text, fs.readFileSync(path.join(ROOT, 'src', 'board', 'index.html'), 'utf8'));
   }
-  for (const [p, type] of [['/app.js', /^text\/javascript/], ['/board.css', /^text\/css/]]) {
+  for (const [p, type] of [['/app.js', /^text\/javascript/], ['/board.css', /^text\/css/], ['/style.html', /^text\/html/], ['/style.css', /^text\/css/], ['/style.js', /^text\/javascript/]]) {
     const r = await boardGet(d, p);
     assert.equal(r.status, 200, p);
     assert.match(r.headers['content-type'], type);
@@ -82,4 +83,18 @@ test('--board will not serve a folder that is, holds or sits in the data, key, f
   for (const boardDir of cases) {
     await assert.rejects(startTestDaemon('board-refused', { dataDir: data, footage: [footage], notes: [notes], boardDir }), /cut0 will not start: --board/, boardDir);
   }
+});
+
+test('the board\'s typeface is the pinned Inter file, its licence beside it, served as a font and the licence not served', async () => {
+  const dir = path.join(ROOT, 'src', 'board', 'fonts');
+  const font = fs.readFileSync(path.join(dir, 'InterVariable.woff2'));
+  assert.equal(font.length, 352240);
+  assert.equal(crypto.createHash('sha256').update(font).digest('hex'), '693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3', 'Inter 4.1, InterVariable.woff2');
+  assert.match(fs.readFileSync(path.join(dir, 'OFL.txt'), 'utf8'), /^Copyright \(c\) 2016 The Inter Project Authors[\s\S]*SIL OPEN FONT LICENSE Version 1\.1/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['InterVariable.woff2', 'OFL.txt']);
+  const r = await boardGet(d, '/fonts/InterVariable.woff2');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-type'], 'font/woff2');
+  assert.equal(Number(r.headers['content-length']), 352240);
+  assert.equal((await boardGet(d, '/fonts/OFL.txt')).status, 404, 'only page files are served');
 });

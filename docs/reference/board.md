@@ -16,7 +16,7 @@ is enrolled).
 
 Selecting a thread shows its purpose, what it does in each scene it spans, the agents working on it
 and its notes. An agent's mark (its monogram: the first letters of its name, in a grey circle) sits
-on the scene or thread it works on, and breathes while one of its calls is in flight.
+on the scene or thread it works on while one of its calls is in flight. Nothing on the board loops.
 
 ## What the owner can do
 
@@ -67,5 +67,12 @@ shows only while a still is being made or when there is none.
 | Escape | | Back to the film (Done) |
 
 The ruler takes Left and Right (a tenth of a second, a second with Shift) when it has focus. Every
-control is reached with Tab and shows its focus. With Reduce motion on, nothing breathes, the levels
+control is reached with Tab and shows its focus. With Reduce motion on, the levels
 change at once, and nothing plays by itself.
+
+## Typeface
+
+The board sets its words in Inter 4.1 (`src/board/fonts/InterVariable.woff2`, one variable file with
+weights 100 to 900 and the Inter Display optical sizes), from https://github.com/rsms/inter, under the
+SIL Open Font License 1.1 (`src/board/fonts/OFL.txt`). The daemon serves the font with the page; the
+system face stands in while it loads.

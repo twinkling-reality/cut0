@@ -1,0 +1,49 @@
+
+.stats { display: none; flex-direction: column; gap: 16px; color: var(--white-1); font: var(--g-body); letter-spacing: 0; }
+.stats.stats-on { display: flex; }
+:where(.stats) button { font: inherit; letter-spacing: inherit; color: inherit; margin: 0; }
+
+
+.stats .glass-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.stats .glass-slab-head { display: flex; align-items: center; gap: 8px; height: var(--ctl-h); margin: 0; padding: 0; border: 0; border-radius: var(--ctl-r); background: none; color: var(--white-1); cursor: pointer; text-align: left; transition: background-color var(--g-menu) var(--g-ease); }
+.stats .glass-slab-head:hover .glass-icon { color: var(--white-1); }
+.stats .glass-slab-head .glass-icon { margin-left: auto; color: var(--white-3); transition: rotate var(--g-menu) var(--g-ease); }
+.stats .glass-slab-head[aria-expanded=false] .glass-icon { rotate: -90deg; }
+.stats .glass-slab { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: var(--slab-r); background: var(--slab); }
+.stats .glass-slab[hidden] { display: none; }
+.stats-list { display: flex; flex-direction: column; margin: -4px -6px; }
+
+
+.stats-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 72px), 1fr)); gap: 12px; }
+.stats .stats-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; height: auto; min-height: 0; padding: 0; margin: 0; }
+.stats .stats-cell.stats-row > .stats-label { font: var(--g-label); color: var(--white-3); }
+.stats .stats-cell.stats-row > .stats-value { font: var(--g-figure); color: var(--white-1); min-width: 0; text-align: left; font-variant-numeric: tabular-nums; }
+.stats .stats-cell.stats-row > .stats-sub { font: var(--g-label); color: var(--white-2); min-width: 0; text-align: left; font-variant-numeric: tabular-nums; }
+
+
+.stats-row { display: flex; align-items: center; gap: 10px; min-width: 0; height: var(--ctl-h); padding: 0 6px; border: 0; border-radius: var(--ctl-r); background: none; text-align: left; box-sizing: border-box; }
+.stats-go { cursor: pointer; transition: background-color var(--g-menu) var(--g-ease); }
+.stats-go:hover { background: var(--slab-hover); }
+.stats-go:active { background: var(--slab-on); }
+.stats-go:focus-visible, .stats-more:focus-visible { outline: 2px solid var(--white-1); outline-offset: -2px; }
+.stats-words { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stats .stats-row > .stats-quiet { flex: none; color: var(--white-3); font: var(--g-label); font-variant-numeric: tabular-nums; }
+.stats .stats-row > .stats-figure { flex: none; min-width: 3.5em; text-align: right; color: var(--white-2); font: var(--g-body); font-variant-numeric: tabular-nums; }
+.stats-row.on { background: var(--slab-on); }
+.stats-more { align-self: flex-start; height: var(--ctl-h); padding: 0 6px; border: 0; border-radius: var(--ctl-r); background: none; color: var(--white-2); cursor: pointer; font-variant-numeric: tabular-nums; }
+.stats-more:hover { background: var(--slab-hover); color: var(--white-1); }
+
+
+.stats-strip { display: flex; gap: 2px; height: 6px; }
+.stats-seg { flex: 1 1 0; min-width: 2px; border-radius: 3px; background: var(--slab-on); transition: background-color var(--g-menu) var(--g-ease); }
+.stats-seg.on { background: var(--white-1); }
+
+
+.stats-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--white-3); color: #111212; font: 600 11px/14px var(--face); letter-spacing: -0.02em; }
+.stats-mark[data-colour="0"] { background: #548c84; }
+.stats-mark[data-colour="1"] { background: #6c94b4; }
+.stats-mark[data-colour="2"] { background: #7c5c9c; }
+.stats-mark[data-colour="3"] { background: #bc9474; }
+.stats-mark[data-colour="4"] { background: #c86c9c; }
+.stats-mark[data-colour="5"] { background: #8c8c5c; }
+@media (prefers-reduced-motion: reduce) { .stats-go, .stats-seg, .stats .glass-slab-head, .stats .glass-slab-head .glass-icon { transition: none; } }
