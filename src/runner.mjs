@@ -21,6 +21,7 @@ import { checkRole } from './roles.mjs';
 import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 import { reviewVersion } from './critic.mjs';
+import { briefOpenNotes } from './notes.mjs';
 import {
   ENV_KEEP, MANAGED_SETTINGS, FIREWORKS_URL, FIREWORKS_KEY_FILE, ROUTE_LOGIN, KEY_SHAPE,
   managedOf, providerOf, routeOf, fireworksKeyOf, buildChildEnv, inspectRouteProvider,
@@ -116,7 +117,7 @@ export const SYSTEM = {
 
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null, versionAnchor = null, askThread = null, history = [] }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null, versionAnchor = null, askThread = null, history = [], openNotes = [] }) {
   const ph = phaseOf(mode, phase);
   const branchLine = branch && typeof branch === 'object'
     ? `Version: ${branch.id}${branch.label ? ` ("${branch.label}")` : ''}${branch.direction ? `, direction: "${branch.direction}"` : ''} (read cut0://branch/${branch.id})`
@@ -147,11 +148,23 @@ export function promptFor({ mode, phase = null, project, range = null, text, pla
       used += block.length;
     }
   }
+  const openNoteLines = [];
+  if (Array.isArray(openNotes) && openNotes.length) {
+    openNoteLines.push('', 'Open owner notes to answer (declare answers_notes: ["<id>", ...] on a new version or export when you address one):');
+    for (const n of openNotes.slice(0, 20)) {
+      const loc = n.pin?.film_s !== null && n.pin?.film_s !== undefined
+        ? ` at film ${n.pin.film_s}s`
+        : (typeof n.t === 'number' ? ` at ${n.t}s` : '');
+      const part = n.pin?.part?.id ? ` [${n.pin.part.id}${n.pin.part.name ? ` ${n.pin.part.name}` : ''}]` : '';
+      openNoteLines.push(`- ${n.id}${part}${loc}: ${String(n.text ?? '').trim()}`);
+    }
+  }
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
     ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(branchLine ? [branchLine] : []), ...(range ? [`Range: ${range}`] : []),
     'Request:', text,
     ...historyLines,
+    ...openNoteLines,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
     ...(ph === 'make' && Number.isInteger(exports) ? ['', `Versions this run may export: ${exports}.`] : []),
     ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
@@ -954,6 +967,18 @@ export function createRunner({
     }
   }
 
+  const openNotesFor = (project, work, provider) => {
+    try {
+      const sharePrivate = store.settingsOf(project)['share.private'] === true;
+      const allowP = sharePrivate && provider?.route !== 'fireworks';
+      const reader = { owner: false, seen: (_p, cls) => cls === 'D' || (cls === 'P' && allowP), speechSeen: () => false, shown: () => false };
+      return briefOpenNotes(store, project, { scene: work?.scene ?? null, reader, limit: 20 })
+        .map((n) => ({ ...n, text: door.scrub(String(n.text ?? '')) }));
+    } catch {
+      return [];
+    }
+  };
+
   function start(body, internal = {}) {
     const r = check(body);
     busy();
@@ -976,7 +1001,7 @@ export function createRunner({
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
     }, { cls: 'P', model: r.model });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
-    spawnAgent(run, args, promptFor({ ...r, askThread, phase }));
+    spawnAgent(run, args, promptFor({ ...r, askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider) }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     return {
       run: id, lane: id, agent: { id, name, ...(role ? { role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}) }, team, title, mode: r.mode, phase, project: r.project,
@@ -1142,7 +1167,7 @@ export function createRunner({
       run: id, project: startRow.project, by: 'auto', auto: true, changed: false, plan, versions, versions_by: 'plan', versions_max: ceiling, exports,
       provider: r.provider, flags: shown, expires: run.expires,
     }, { cls: 'P' });
-    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id) }));
+    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', auto: true, line: `Auto-started the change in ${id}.` };
   }
 
@@ -1172,7 +1197,7 @@ export function createRunner({
       provider: r.provider, flags: shown, expires: run.expires,
     }, { cls: 'P' });
     if (changed) join(r, id, r.team, titleOf(plan));
-    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id) }));
+    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
   }
 

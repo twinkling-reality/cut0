@@ -64,7 +64,7 @@ export const RELAY_WRITES = Object.freeze({
   range_fact_check: { reach: false, why: 'confirms or disputes another lane\'s range fact; never changes a range fact set or verified by the owner' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
-export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold']);
+export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status']);
 // What the relay tool takes, and the kind it writes.
 export const RELAY_TOOL = Object.freeze({
   precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',

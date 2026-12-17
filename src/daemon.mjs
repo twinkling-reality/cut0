@@ -52,6 +52,7 @@ import { createExplain } from './explain.mjs';
 import { createRangeFactViews } from './range-facts.mjs';
 import { createSpeechViews } from './speech-search.mjs';
 import { alignLyricsLocal } from './lyrics-align.mjs';
+import { createNotesViews } from './notes.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createBatches } from './batches.mjs';
@@ -318,6 +319,7 @@ export async function startDaemon(opts = {}) {
   const explain = createExplain({ store });
   const rangeFacts = createRangeFactViews({ store });
   const speechSearch = createSpeechViews({ store });
+  const notesViews = createNotesViews({ store });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
@@ -627,7 +629,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? listener.view(p);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());

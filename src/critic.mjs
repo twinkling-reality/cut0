@@ -9,6 +9,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { ASSET_ID } from './records.mjs';
 import { continuityOf } from './continuity.mjs';
 import { projectReferences } from './reference-metrics.mjs';
+import { briefOpenNotes } from './notes.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 export const CRITIC_ACTOR = Object.freeze({ actor: 'cut0.critic', type: 'daemon' });
@@ -126,6 +127,23 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
       // If a version cannot be measured against references (e.g. unbuilt), keep continuity findings alone.
     }
   }
+
+  // Surface open owner notes on this scene/version as advisory critic checks.
+  try {
+    const openNotes = briefOpenNotes(store, project, { scene: cont.scene ?? null, reader, limit: 25 });
+    for (const n of openNotes) {
+      findings.push({
+        source: 'note',
+        kind: 'unanswered_owner_note',
+        severity: 'advisory',
+        note: n.id,
+        ...(n.scene ? { scene: n.scene } : {}),
+        ...(typeof n.pin?.film_s === 'number' ? { at_s: n.pin.film_s } : {}),
+        pin: n.pin ?? defaultPin,
+        summary: `Open owner note ${n.id} remains unanswered: "${capReason(n.text, 120)}"`,
+      });
+    }
+  } catch { /* ignore if scene cannot be resolved */ }
 
   const blocking = findings.filter((f) => f.severity === 'blocking');
   const advisory = findings.filter((f) => f.severity === 'advisory');

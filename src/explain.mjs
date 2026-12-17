@@ -254,23 +254,27 @@ function loadProjectNotes(store, project, { reader, byOf }) {
     for (const st of store.db.prepare('SELECT note, status, version, verified, by, time, event, reason FROM note_states WHERE project = ? ORDER BY event').all(project)) {
       const n = byId.get(st.note);
       if (!n) continue;
-      n.status = st.status === 'open' ? 'open' : 'answered';
-      n.verified_by_owner = !!st.verified;
-      if (st.status === 'answered' && st.version && !n.answered_by.some((x) => x.version === st.version)) {
-        n.answered_by.push({
-          version: st.version,
-          kind: st.version.startsWith('x') ? 'export' : 'branch',
-          by: byOf(st.by),
-          at: st.time,
-          _event: st.event,
-        });
-      }
+      const latestAnsEvent = n.answered_by.reduce((m, x) => Math.max(m, x._event ?? 0), 0);
       if (st.status === 'open') {
+        n.status = latestAnsEvent > st.event ? 'answered' : 'open';
+        n.verified_by_owner = false;
         n.reopened = {
           by: byOf(st.by),
           at: st.time,
           ...(st.reason ? { reason: st.reason } : {}),
         };
+      } else {
+        n.status = 'answered';
+        n.verified_by_owner = !!st.verified;
+        if (st.version && !n.answered_by.some((x) => x.version === st.version)) {
+          n.answered_by.push({
+            version: st.version,
+            kind: st.version.startsWith('x') ? 'export' : 'branch',
+            by: byOf(st.by),
+            at: st.time,
+            _event: st.event,
+          });
+        }
       }
     }
   }
@@ -291,6 +295,7 @@ function publicNote(n) {
     ...(n.resolution ? { resolution: n.resolution } : {}),
     answered_by: n.answered_by.map(({ _event, ...rest }) => rest),
     verified_by_owner: n.verified_by_owner,
+    ...(n.reopened ? { reopened: n.reopened } : {}),
   };
 }
 

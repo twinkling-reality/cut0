@@ -37,6 +37,7 @@ import { relayGuard } from './relays.mjs';
 import { sceneStore } from './scenes.mjs';
 import { batchStore } from './batches.mjs';
 import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
+import { noteStateStore } from './notes-store.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
   JOB_PLAN, RESOURCES, FIRST_ANALYSIS_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
@@ -523,6 +524,15 @@ export function openStore(file, {
     range_fact_check(input, request) {
       const d = store.rangeFactCheckDraft(OWNER, input?.project, input ?? {});
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    note_status(input, request) {
+      return store.noteStatusDraft(input ?? {}, request);
+    },
+    note_verify(input, request) {
+      return store.noteStatusDraft(input ?? {}, request, { forceStatus: 'answered', forceVerified: true });
+    },
+    note_reopen(input, request) {
+      return store.noteStatusDraft(input ?? {}, request, { forceStatus: 'open', forceVerified: false });
     },
     role_merge(input, request) {
       const d = store.roleMergeDraft(input ?? {});
@@ -1284,6 +1294,7 @@ export function openStore(file, {
     getAsset: (id) => assetOut(q.asset.get(id)),
     inProject: (project, id) => !!q.inProject.get(project, id),
   }));
+  Object.assign(store, noteStateStore(db, { needProject }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

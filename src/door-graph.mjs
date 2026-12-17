@@ -35,6 +35,7 @@ import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
+import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -592,16 +593,18 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     }
     const levels = levelsView(project);
     const verifiedFacts = briefVerifiedFacts(store, project, { reader: briefReader });
+    const openNotes = none ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
     const rawRes = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
+      open_notes: openNotes,
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       scenes: scenesOf(project),
       levels,
       verified_facts: verifiedFacts,
       continuity,
-      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, continuity.uri],
+      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
     };
     const res = guard(rawRes);
@@ -932,6 +935,30 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return {
         uri,
         ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
+      };
+    }
+    if (uri.startsWith('cut0://notes/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const nm = /^cut0:\/\/notes\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!nm) throw new Refusal({ field: 'uri', fix: 'notes address is cut0://notes/<project>[/<scene>][?status=open|answered|all].' });
+      let proj; let sc = null;
+      try {
+        proj = decodeURIComponent(nm[1]);
+        sc = nm[2] !== undefined ? decodeURIComponent(nm[2]) : null;
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'notes address is cut0://notes/<project>[/<scene>].' });
+      }
+      if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://notes/<project>, not in the query string.' });
+      const parsed = parseNotesQuery(query);
+      return {
+        uri,
+        ...notesOfProject(store, proj, {
+          scene: sc ?? parsed.scene,
+          status: parsed.status,
+          reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null },
+        }),
       };
     }
     if (uri.startsWith('cut0://speech/')) {
