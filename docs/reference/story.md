@@ -42,6 +42,7 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 | `line` | One short line (1 to 300 characters) explaining why the scene is in the story: `{text, by, time}`, `{withheld, by, time}` when class P and not shared with an agent, or null. Set by the owner (`scene` `line` action, `scene` `add` with `line`, `film` `parts[].line` or `patch` `upsert_part`, or an owner verdict on a `scene.line` claim) or proposed by an agent (`scene.line` claim on `cut0://scene/<project>/<scene>` or `film_parts` `parts`/`patch`). An owner-set or owner-cleared line takes precedence over agent claims. |
 | `parent` | The scene it sits in; null for the film. |
 | `depth` | 0 for the film, 1 to 4 below it. |
+| `planned_after`, `planned_position` | Intended slot for an unbuilt/unplaced part: `planned_after` is `"start"`, a live scene id, or null (explicitly set via `scene` `add`/`planned_after`, `propose` decisions/branches/claims, or `film`/`film_parts`); `planned_position` is the 0-based slot index among siblings for an unbuilt part with an explicit planned or placed slot, and null for built scenes or truly unplaced parts. |
 | `film_in_s`, `film_out_s`, `duration_s` | Where it sits in the film as it plays, in seconds. The film times are null for a scene inside one whose pick plays instead. |
 | `plays` | What it plays: `{"from": "pick", "version", "ruling"}` (`version` is `{"branch"}` or `{"decision", "option"}`), `{"from": "scenes"}` (the scenes inside it, in order), `{"from": "cut"}` or `{"from": "nothing"}`; with `covered_by`, the scene around it whose pick plays instead. |
 | `cut` | What it plays when nothing is picked: `{"pieces": [...], "duration_s", "made"}` (below). Null for a scene with scenes inside it, and for one with no cut. |
@@ -89,6 +90,7 @@ the single `divide` op that accepts all of a scene's suggested boundaries at onc
 | --- | --- |
 | `id` | A decision id, `versions:<scene>`, `order:<scene>`, or `run:<run>`. |
 | `kind` | `decision`, `versions`, `order` or `run`. |
+| `by`, `time` | Who asked or most recently updated the choice (`{"owner": true}` or roster `{lane, role, name, mark}`), and the ISO timestamp when it was raised or last updated (class P safe). Present on every choice kind (`decision`, `versions`, `order`, `run`). |
 | `choice` | A decision's choice key. |
 | `run` | A run choice's run. |
 | `question`, `context` | A decision's words, and a run's title as its question; null for the others. |
@@ -106,17 +108,17 @@ holds the scene's current order and each agent's proposed order for it, and is a
 
 ### An option
 
-`{id, label, direction, why, by, branch, parent, sequence?, current?, state, built_s, row, held, side, duration_s, steps, preview, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `state` (`"done"`, `"building"`, `"not built"`, `"superseded"`, or null), `built_s` (seconds built so far, or null), `row` (short string naming the row or step being built, or null), and `held` (short string naming what the version waits on, or null) are set explicitly by the owner or the version's authoring lane and are never guessed by the daemon. When a `version_state` event is class P, `row` and `held` read as withheld for agents until the owner turns on `share.private`; a class P version branch is withheld as a whole. `by` is who
+`{id, label, direction, why, by, time, branch, version?, parent, sequence?, current?, state, built_s, row, held, held_by, held_time, held_options, hold_response, side, duration_s, steps, preview, checks?, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `state` (`"done"`, `"building"`, `"not built"`, `"superseded"`, or null), `built_s` (seconds built so far, or null), `row` (short string naming the row or step being built, or null), `held` (short string naming what the version waits on, or null), and `held_options` (2 to 12 structured choices `{id, label, note?, recommended?, branch?}`, with `note` and `recommended` hidden under blind audition until revealed) are set explicitly by the owner or the version's authoring lane and are never guessed by the daemon. While held, `held_by` (roster `{lane, role, name, mark}` or `{"owner": true}`) and `held_time` record who raised the hold and when (preserved even if `built_s` updates later); once answered, lifted, or declined via `hold_answer`/`hold_lift`/`hold_decline`, `hold_response` holds the owner's response (and `hold_decline` sets `status: "rejected"` without picking another option). When a `version_state` event is class P, `row`, `held`, and `held_options` read as withheld for agents until the owner turns on `share.private`; a class P version branch is withheld as a whole. `by` is who
 wrote the record: `{"owner": true}` for the owner's, else the lane's or the run's `{lane, role,
 name, mark}`, whatever it plays (a version of one range of the owner's timeline is still the lane's
-that made it). `branch` and `parent` come with a version; `sequence` (the Final Cut sequence asset
+that made it). `branch` and `parent` come with a version; on a decision choice, options that reference a branch (explicitly via `options[].branch`/`version`, via `branch.option`, by matching `id` or media, or by unique visible label) also carry `branch` (or export `version`) and inherit its preview `side` and `checks` when omitted. `sequence` (the Final Cut sequence asset
 id) and `current` (boolean) appear on Final Cut project versions grouped or patched through `film`
 (`parts` or `patch`) or `film_parts` (`parts` or `patch`). A `"not built"` version with no sequence yet has `side: null`, `preview: null`, and
 its planned `duration_s` (or null). `side` is what a preview shows, withheld when it
-holds media the owner holds. `steps` are the `{id, do}` of the steps made for it. `reasons` is
+holds media the owner holds. `checks` summarizes per-version craft findings (when any). `steps` are the `{id, do}` of the steps made for it. `reasons` is
 `{recommended, note, rationale, why, steps: [{id, why}]}`, or `{"withheld": "hidden until you pick"}`
 until the owner picks or looks; a lane reads its own. `status` is `open`, `picked`, `not picked`,
-`rejected` or `withheld`. An option of an order choice has `order` (the scene ids) in place of
+`rejected` or `withheld`. An option of an order choice has `order` (the scene ids) and `time` in place of
 `side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export),
 `direction`, `why` (when picked or revealed, else null), and `downloaded` (the ISO timestamp when
 that export was first downloaded on the board, or null).
@@ -148,7 +150,7 @@ for an agent as `withheld` in place of its name, purpose and kind, with its span
 ## A proposal
 
 `{id, action, by, time, status, reasons, ...}`, with the action's own fields as the `scene` op
-takes them (`scene`, `scenes`, `parent`, `after`, `at_s`, `name`, `names`, `children`, `class`).
+takes them (`scene`, `scenes`, `parent`, `after`, `planned_after`, `at_s`, `name`, `names`, `children`, `class`).
 `reasons` is `{"reason"}`, or `{"withheld": "hidden until you pick"}` for another lane until the
 owner answers or looks (the `reveal` op with the proposal's id). The reason waits the same way
 wherever the owner's board shows the call that proposed it: the activity log, a lane's calls and
