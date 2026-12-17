@@ -8,14 +8,14 @@
 // shown: lane ids, tool names, token counts.
 import { h } from './view.js';
 
-export const ACTIVE_MS = 10 * 60 * 1000;
+const ACTIVE_MS = 10 * 60 * 1000;
 const ROWS = 12;
 const LANE_Q = /^[A-Za-z0-9][\w./:-]{0,119}$/;
 
 const later = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
 const midnight = (now) => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
-export function agoOf(time, now = Date.now()) {
+function agoOf(time, now = Date.now()) {
   const s = Math.max(0, (now - Date.parse(time)) / 1000);
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;

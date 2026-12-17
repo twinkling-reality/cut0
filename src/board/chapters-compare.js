@@ -18,7 +18,7 @@ export function compareList(st, ch) {
   });
 }
 
-export function compareLayout(st, ch, W, H, reading = 0) {
+function compareLayout(st, ch, W, H, reading = 0) {
   const list = compareList(st, ch);
   const size = titleSize(H);
   const top = 0.13 * H + size + C.clear;

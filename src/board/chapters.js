@@ -21,12 +21,12 @@ export function shapeKnown(st, it) {
   return url ? shapes.get(url.split('?')[0]) ?? null : null;
 }
 
-export function versionsOf(node) {
+function versionsOf(node) {
   const row = currentOf(node);
   const others = node.versions.filter((v) => v !== row && !v.now);
   return { row, others, list: row ? [row, ...others] : others };
 }
-export const questionOf = (node) => node.choices.find((c) => c.kind === 'decision' && c.status === 'open' && c.question) ?? null;
+const questionOf = (node) => node.choices.find((c) => c.kind === 'decision' && c.status === 'open' && c.question) ?? null;
 export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
 
 const MARK = { out: 6 };
@@ -41,7 +41,7 @@ function nameWidth(text, weight) {
   ctx.letterSpacing = '0.66px';
   return ctx.measureText(text.toUpperCase()).width;
 }
-export function nameLines(text, room, weight = 400, measure = nameWidth) {
+function nameLines(text, room, weight = 400, measure = nameWidth) {
   const lines = [];
   let line = '';
   for (const w of String(text ?? '').split(/\s+/).filter(Boolean)) {
@@ -116,7 +116,7 @@ export function chosenOf(st) {
 
 export const openOffered = (ch) => !!ch && ch.list.length > 0;
 const ORDER = ['parts', 'versions', 'open', 'answer', 'why', 'play', 'use', 'back', 'agents'];
-export function commandsOf(st, ch, long) {
+function commandsOf(st, ch, long) {
   if (!ch) return [];
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };

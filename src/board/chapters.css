@@ -1,31 +1,9 @@
 
-html:not(.old-steps) {
-  --ink: #111212;
-  --ink-2: #454747;
-  --ink-3: #757676;
-  --mute: #aaabab;
-  --rule: #c6c6c7;
-  --hair: #e2e2e2;
-  --button: #ededed;
-  --well: #f1f1f1;
-  --page: #fcfdfd;
-  /* A part with no still: a tone just off the ground. */
-  --chapter-empty: #f0f1f1;
-  
-  --chapter-line: #d3d5d6;
-  
-  --film-line: #2375b1;
-  background: #fcfdfd;
-}
-html:not(.old-steps) body { background: #fcfdfd; color: var(--ink); }
-
-html:not(.old-steps) .only[data-opening] { visibility: hidden; }
-
 .chapters .item { cursor: default; overflow: hidden; border-radius: var(--r, 0px); background: none; }
 .chapters .item.empty, .chapters .item:not(:has(img)) { background: var(--chapter-empty); }
-html:not(.old-steps) .chapters .item .picture { border-radius: var(--r, 0px); box-shadow: none; background: none; }
+.chapters .item .picture { border-radius: var(--r, 0px); box-shadow: none; background: none; }
 
-.chapters .item .picture, .chapters .item .picture.whole.shaped { position: absolute; left: 0; top: 0; bottom: auto; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; object-position: 50% 50%; }
+.chapters .item .picture { position: absolute; left: 0; top: 0; bottom: auto; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; object-position: 50% 50%; }
 .chapters .joins { position: absolute; left: 0; top: 0; }
 .chapters .join { position: absolute; display: block; background: var(--chapter-line); pointer-events: none; }
 .chapters .join.film { background: var(--film-line); }

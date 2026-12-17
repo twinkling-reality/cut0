@@ -1,47 +1,12 @@
-import { h, NEAR } from './view.js';
+// A part's still: the picture its preview's first frame gives, decoded before it shows, with any
+// solid black bars inside it found once and cut off by a view box, so it is drawn whole at the shape
+// of what is inside them.
+import { h } from './view.js';
 
-const box = (cam, b) => ({ x: (b.x - cam.x) * cam.k, y: (b.y - cam.y) * cam.k, w: b.w * cam.k, h: b.h * cam.k });
-const near = (r, W, H) => r.x + r.w > -W * NEAR && r.x < W * (1 + NEAR) && r.y + r.h > -H * NEAR && r.y < H * (1 + NEAR);
-
+// The still a part shows: what plays in the film, its chosen version's, else its own.
 export function previewOf(it) {
   const n = it.node;
   return it.preview ?? n?.versions.find((x) => x.id === n.playing)?.preview ?? n?.preview ?? null;
-}
-
-export function renderPictures(root, st, on) {
-  const W = innerWidth;
-  const H = innerHeight;
-  const { cam } = st;
-  let top = root.querySelector(':scope > .plane');
-  if (!top) {
-    top = h('div', { class: 'plane', onpointerdown: on.panStart, onwheel: on.wheel });
-    root.replaceChildren(top);
-  }
-  const world = top.querySelector(':scope > .world') ?? top.appendChild(h('div', { class: 'world' }));
-  const layer = world.querySelector(':scope > .items') ?? world.appendChild(h('div', { class: 'items' }));
-  const cams = [cam, st.cover].filter(Boolean);
-  const keep = new Set();
-  for (const r of st.row.items) {
-    const key = `pic:${r.key}`;
-    keep.add(key);
-    let el = st.media.get(key);
-    const seen = cams.some((c) => near(box(c, r), W, H));
-    if (!seen) { if (el && el.style.display !== 'none') el.style.display = 'none'; continue; }
-    if (!el) {
-      el = h('div', { class: 'item', 'data-key': r.key });
-      st.media.set(key, el);
-    }
-    const b = box(cam, r);
-    Object.assign(el.style, { display: '', left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
-    const img = still(st, r);
-    if (img && el.firstChild !== img) el.replaceChildren(img);
-    else if (!img && el.firstChild) el.replaceChildren();
-    if (el.parentNode !== layer) layer.append(el);
-  }
-  for (const [k, el] of st.media) if (k.startsWith('pic:') && !keep.has(k)) { el.remove(); st.media.delete(k); }
-  world.style.transform = '';
-  st.camR = { ...cam };
-  for (const el of [...top.children]) if (el !== world) el.remove();
 }
 
 // Solid black bars inside a still (an upright phone clip in a wide frame), found once per picture on
@@ -51,7 +16,7 @@ export function renderPictures(root, st, on) {
 // (and as a CSS inset), else null: a picture that is simply dark is left whole.
 const trims = new Map();
 const SAMPLE = 160;
-export function trimOf(img) {
+function trimOf(img) {
   const iw = img.naturalWidth;
   const ih = img.naturalHeight;
   if (!iw || !ih) return null;
@@ -85,6 +50,8 @@ export function trimOf(img) {
   return { t: t / hh, r: r / w, b: b / hh, l: l / w, css: `inset(${pc(t, hh)} ${pc(r, w)} ${pc(b, hh)} ${pc(l, w)})` };
 }
 
+// A part's still once decoded, else nothing, with any black bars inside it trimmed: the image then
+// carries the inside's share of a 16 by 9 box (--fw, --fh), which chapters.js reads as its shape.
 export function still(st, r) {
   const p = previewOf(r.it);
   const url = p?.id ? st.stills.get(p.id)?.url ?? null : null;

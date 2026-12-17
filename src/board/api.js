@@ -42,12 +42,6 @@ export function createApi() {
       if (!cred) throw new Refused('Sign-in cancelled: the passkey was not given.');
       return post('/api/session/passkey/finish', { assertion: cred.toJSON() });
     },
-    async enrolPasskey(label = 'This Mac') {
-      const begin = await post('/api/owner/passkey/begin', { label });
-      const cred = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(begin.publicKey) }).catch(() => null);
-      if (!cred) throw new Refused('Passkey setup cancelled: the passkey was not created.');
-      return post('/api/owner/passkey/finish', { challenge: begin.challenge, attestation: cred.toJSON() });
-    },
     read: (path) => fetch(path, { credentials: 'same-origin' }).then(answer),
     post,
     async act(ops) {
