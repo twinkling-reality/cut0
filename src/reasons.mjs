@@ -99,7 +99,15 @@ export function runWaits(store, project, lane, reply) {
 
 // A run's answer with its reasons withheld.
 export const answerHidden = (args) => ({
-  ...args, answer: HIDDEN, reply: { ...args.reply, why: HIDDEN, options: args.reply.options.map((o) => ({ ...o, why: HIDDEN })) },
+  ...args,
+  answer: HIDDEN,
+  ...(args?.suggest ? { suggest: HIDDEN } : {}),
+  reply: {
+    ...args.reply,
+    why: HIDDEN,
+    ...(args?.reply?.suggest ? { suggest: HIDDEN } : {}),
+    options: args.reply.options.map((o) => ({ ...o, why: HIDDEN })),
+  },
 });
 
 // A step as the owner's board shows it: its why withheld while the choice it was made for waits.

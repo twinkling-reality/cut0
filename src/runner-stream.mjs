@@ -91,10 +91,63 @@ const capDirection = (s) => {
   return words.length ? cap(words.join(' '), 120) : null;
 };
 
+// Parse an optional "Act: ..." or "Suggest: ..." line from the agent's reply.
+// Accepts:
+//   Act: <label> | <json>
+//   Act: <json>
+//   Act: <op> <arg1> [arg2]
+function parseSuggestLine(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return null;
+  let label = null;
+  let bodyStr = s;
+  const pipeIdx = s.indexOf('|');
+  if (pipeIdx > 0 && s.slice(pipeIdx + 1).trim().startsWith('{')) {
+    label = cap(unquote(s.slice(0, pipeIdx).trim()), 100) || null;
+    bodyStr = s.slice(pipeIdx + 1).trim();
+  }
+  if (bodyStr.startsWith('{')) {
+    if (jsonDepthOver(bodyStr, 8)) return null;
+    try {
+      const obj = JSON.parse(bodyStr);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+      const op = typeof obj.op === 'string' ? obj.op.trim() : null;
+      if (!op) return null;
+      const lbl = label ?? (typeof obj.label === 'string' ? cap(unquote(obj.label), 100) : null);
+      return { op, ...(lbl ? { label: lbl } : {}), body: obj };
+    } catch {
+      return null;
+    }
+  }
+  const parts = s.split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  const op = parts[0].toLowerCase();
+  if (['hold_lift', 'hold_decline'].includes(op) && /^b\d+$/.test(parts[1])) {
+    return { op, body: { op, branch: parts[1] } };
+  }
+  if (op === 'story_pick' && parts.length >= 3) {
+    return { op, body: { op, choice: parts[1], option: parts[2] } };
+  }
+  if (op === 'reveal') {
+    return { op, body: { op, choice: parts[1] } };
+  }
+  if (['run_go', 'run_decline'].includes(op) && /^run-\d+$/.test(parts[1])) {
+    return { op, body: { op, run: parts[1] } };
+  }
+  if (op === 'run_pick' && parts.length >= 3 && /^run-\d+$/.test(parts[1])) {
+    return { op, body: { op, run: parts[1], version: parts[2] } };
+  }
+  if (op === 'allow' && /^t\d+$/.test(parts[1])) {
+    return { op, body: { op, ruling: parts[1], ...(parts[2] === 'good' ? { for: 'good' } : parts[2] && /^run-\d+$/.test(parts[2]) ? { run: parts[2] } : {}) } };
+  }
+  return null;
+}
+
 // The agent's last message, read by fixed rules.
 export function parseReply(text) {
   const out = { line: null, direction: null, why: null, clip: null, options: [], rest: [] };
   const opts = {};
+  let suggest = null;
   for (const raw of String(text ?? '').split('\n')) {
     const l = clean(raw);
     if (!l) continue;
@@ -105,11 +158,15 @@ export function parseReply(text) {
     else if ((m = /^direction\s*:\s*(.+)$/i.exec(l))) out.direction = capDirection(m[1]);
     else if ((m = /^(?:version\s+)?([AB])\s*[:.)]\s*(.+)$/.exec(l))) (opts[m[1]] ??= {}).label = cap(unquote(m[2]), 80);
     else if ((m = /^clip\s*:\s*(\S+)/i.exec(l))) out.clip = m[1];
-    else if (out.line === null) out.line = cap(l);
+    else if ((m = /^(?:act|suggest)\s*:\s*(.+)$/i.exec(l))) {
+      const parsed = parseSuggestLine(m[1]);
+      if (parsed && !suggest) suggest = parsed;
+    } else if (out.line === null) out.line = cap(l);
     else out.rest.push(l);
   }
   out.options = ['A', 'B'].filter((k) => opts[k]?.label).map((k) => ({ key: k, label: opts[k].label, direction: opts[k].direction ?? null, why: opts[k].why ?? null }));
   if (out.options.length < 2) out.options = [];
+  if (suggest) out.suggest = suggest;
   return out;
 }
 
@@ -548,13 +605,19 @@ export function buildTraceView({ store, db, door, q, live, lane, afterId, hide, 
     }
   }
   const liveRun = live.get(lane) ?? null;
+  const startTime = q.start.get(lane)?.time ?? null;
+  const runStartMs = startTime ? Date.parse(startTime) : NaN;
+  const elapsedFrom = (iso) => {
+    const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    return Number.isFinite(t) ? Math.max(0, Math.round(nowMs - t)) : null;
+  };
   const running = [];
   if (liveRun) {
     for (const [useId, u] of liveRun.uses) {
       const tName = useName(u.name);
       running.push({
         use_id: useId, tool: tName, line: lineFor(tName, door.guard(u.input)),
-        started: u.started, ended: null, lane,
+        started: u.started, ended: null, elapsed_ms: elapsedFrom(u.started), lane,
         parent_lane: u.parent_use ? lane : null,
         parent_use: u.parent_use ?? null,
         parent_call: u.parent_use ? (useToCall.get(u.parent_use) ?? null) : null,
@@ -569,7 +632,7 @@ export function buildTraceView({ store, db, door, q, live, lane, afterId, hide, 
       childRunningLanes.add(r.lane);
       running.push({
         use_id: null, tool: r.tool ?? null, line: r.line ?? null,
-        started: r.since ?? null, ended: null, lane: r.lane,
+        started: r.since ?? null, ended: null, elapsed_ms: elapsedFrom(r.since), lane: r.lane,
         parent_lane: info.parent_lane, parent_use: null, parent_call: info.parent_call,
       });
     }
@@ -587,19 +650,28 @@ export function buildTraceView({ store, db, door, q, live, lane, afterId, hide, 
     const c = store.activity.get(id);
     const started = startedOf(c);
     const ended = c.time;
+    const startedMs = Date.parse(started);
+    const endedMs = Date.parse(ended);
+    const at_ms = Number.isFinite(runStartMs) && Number.isFinite(startedMs) ? Math.max(0, Math.round(startedMs - runStartMs)) : null;
+    const call = c.via === 'runner' && Number.isInteger(c.result?.call) ? store.activity.get(c.result.call) : null;
+    const rawMs = typeof c.ms === 'number' && Number.isFinite(c.ms) && c.ms > 0
+      ? c.ms
+      : (typeof call?.ms === 'number' && Number.isFinite(call.ms) && call.ms > 0
+        ? call.ms
+        : (Number.isFinite(startedMs) && Number.isFinite(endedMs) ? Math.max(0, endedMs - startedMs) : 0));
+    const duration_ms = Math.round(rawMs);
     const useId = typeof c.result?.use_id === 'string' ? c.result.use_id : null;
     const parentUse = typeof c.result?.parent_use === 'string' ? c.result.parent_use : null;
     const childInfo = c.lane !== lane ? childMap.get(c.lane) : null;
     const parent_lane = childInfo ? childInfo.parent_lane : parentUse ? lane : null;
     const parent_call = childInfo ? childInfo.parent_call : parentUse ? (useToCall.get(parentUse) ?? null) : null;
-    const trace = { started, ended, parent_lane, parent_call, ...(useId ? { use_id: useId } : {}), ...(parentUse ? { parent_use: parentUse } : {}) };
+    const trace = { started, ended, duration_ms, at_ms, parent_lane, parent_call, ...(useId ? { use_id: useId } : {}), ...(parentUse ? { parent_use: parentUse } : {}) };
     if (c.via !== 'runner') {
       if (!linked.has(id)) steps.push({ kind: 'door', ...c, line: lineOf(c), ...trace, ...stepCraft(c, null) });
       continue;
     }
     const kind = c.tool.startsWith('run_') ? c.tool.slice(4) : 'tool';
     if (kind === 'answer' && hide) c.args = answerHidden(c.args);
-    const call = Number.isInteger(c.result?.call) ? store.activity.get(c.result.call) : null;
     const craft = kind === 'tool' ? stepCraft(c, call) : { concept: null, film_range: null };
     steps.push({ kind, ...c, line: lineOf(c), ...trace, ...craft, ...(kind === 'tool' ? { door: call } : {}) });
   }

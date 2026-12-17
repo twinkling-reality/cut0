@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { workFor, giveWork } from './scene-work.mjs';
+import { THREAD_ID } from './scenes.mjs';
 import { DAEMON, OWNER, requestMeta } from './store.mjs';
 import { parseSubject } from './records.mjs';
 import { lineFor } from './activity-lines.mjs';
@@ -59,9 +60,18 @@ const PLAN_MAX = 1000;
 const STDERR_KEEP = 4000;
 const RUN_ID = /^run-[1-9]\d{0,8}$/;
 const TEAM_ID = /^team-[1-9]\d{0,8}$/;
+const ASK_THREAD_ID = /^(?!th\d+$)[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const VERSION_REF_ID = /^(?:b|x)\d{1,12}$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
 const RANGE_IN_TEXT = /cut0:\/\/range\/a[0-9a-f]{16}\/\d+(?:\/\d+)?s?-\d+(?:\/\d+)?s?/;
 const TOUCHED_MAX = 200;
+const HISTORY_TURNS_MAX = 12;
+const HISTORY_CHARS_MAX = 12000;
+const SUGGEST_OPS = new Set([
+  'story_pick', 'hold_answer', 'hold_lift', 'hold_decline', 'version',
+  'note', 'tag', 'untag', 'scene', 'precedent', 'project_title', 'reveal', 'allow',
+  'run', 'run_go', 'run_decline', 'run_pick',
+]);
 
 const NO_EXTRAS = 'Do not suggest anything the owner did not ask for.';
 export const SYSTEM = {
@@ -72,6 +82,7 @@ export const SYSTEM = {
     'Your last message: the answer in one line first.',
     'Then, when a range of the owner\'s footage shows it, a line "Clip: cut0://range/<asset>/<in>-<out>" with a range of at most 10 seconds.',
     'Then a line "Why: " with at most three short sentences of evidence, naming the ids you used. If cut0 does not hold the answer, say so in one line. Never guess.',
+    'Only when what the owner asked directly calls for one concrete owner action, you may add a line "Act: <short label> | <json>" with one owner op JSON naming its op and target (for example {"op": "story_pick", "choice": "d1", "option": "b2"} or {"op": "run", "mode": "agent", "scene": "sc1", "text": "..."}).',
     NO_EXTRAS,
   ].join(' '),
   plan: [
@@ -105,16 +116,42 @@ export const SYSTEM = {
 
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null, versionAnchor = null, askThread = null, history = [] }) {
   const ph = phaseOf(mode, phase);
   const branchLine = branch && typeof branch === 'object'
     ? `Version: ${branch.id}${branch.label ? ` ("${branch.label}")` : ''}${branch.direction ? `, direction: "${branch.direction}"` : ''} (read cut0://branch/${branch.id})`
     : typeof branch === 'string'
       ? `Version: ${branch} (read cut0://branch/${branch})`
-      : null;
+      : versionAnchor && typeof versionAnchor === 'object'
+        ? `Version: ${versionAnchor.id}${versionAnchor.name ? ` ("${versionAnchor.name}")` : ''}`
+        : typeof versionAnchor === 'string'
+          ? `Version: ${versionAnchor}`
+          : null;
+  const historyLines = [];
+  if (Array.isArray(history) && history.length) {
+    historyLines.push('', `Earlier turns in this thread${askThread ? ` (${askThread})` : ''}:`);
+    let used = 0;
+    for (let i = 0; i < history.length; i++) {
+      const h = history[i];
+      const reqText = String(h.request ?? '').trim();
+      const ansText = String(h.reply_line ?? h.answer ?? '').trim();
+      const whyText = String(h.why ?? '').trim();
+      const block = [
+        `Turn ${i + 1}${h.run ? ` (${h.run})` : ''}:`,
+        `Owner: ${reqText}`,
+        ...(ansText ? [`Answer: ${ansText}`] : []),
+        ...(whyText ? [`Why: ${whyText}`] : []),
+      ].join('\n');
+      if (used + block.length > HISTORY_CHARS_MAX && historyLines.length > 2) break;
+      historyLines.push(block);
+      used += block.length;
+    }
+  }
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
-    ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(branchLine ? [branchLine] : []), ...(range ? [`Range: ${range}`] : []), 'Request:', text,
+    ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(branchLine ? [branchLine] : []), ...(range ? [`Range: ${range}`] : []),
+    'Request:', text,
+    ...historyLines,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
     ...(ph === 'make' && Number.isInteger(exports) ? ['', `Versions this run may export: ${exports}.`] : []),
     ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
@@ -152,6 +189,7 @@ export function createRunner({
     starts: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} ORDER BY id DESC LIMIT ?`),
     startsIn: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? ORDER BY id DESC LIMIT ?`),
     startsOfTeam: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id DESC LIMIT ?`),
+    startsOfAskThread: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.ask_thread') = ? ORDER BY id ASC`),
     teamFirst: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id LIMIT 1`),
     lanesOfAsset: db.prepare(`SELECT DISTINCT c.lane FROM calls c, json_each(c.result, '$.media') m WHERE c.${R} AND json_extract(m.value, '$.asset') = ?`),
     lanesOfRecord: db.prepare(`SELECT DISTINCT c.lane FROM calls c, json_each(c.result, '$.records') r WHERE c.${R} AND json_extract(r.value, '$.record') = ?`),
@@ -169,6 +207,7 @@ export function createRunner({
     records: db.prepare('SELECT record, kind, change FROM call_records WHERE call = ? ORDER BY record'),
     exports: db.prepare("SELECT r.record FROM call_records r JOIN calls c ON c.id = r.call WHERE c.lane = ? AND r.kind = 'export' AND r.change = 'created' ORDER BY c.id"),
     steps: db.prepare(`SELECT count(*) AS n FROM calls WHERE lane = ? AND ${R} AND substr(tool, 1, 4) <> 'run_'`),
+    stepsMs: db.prepare(`SELECT COALESCE(SUM(ms), 0) AS ms FROM calls WHERE lane = ? AND ${R} AND substr(tool, 1, 4) <> 'run_'`),
     makeTimes: db.prepare(`SELECT json_extract(args, '$.phase_ms') AS ms FROM calls WHERE tool = 'run_end' AND ${R}
       AND json_extract(args, '$.phase') = 'make' AND json_extract(args, '$.status') IN ('done', 'choose') ORDER BY id DESC LIMIT 20`),
     open: db.prepare(`SELECT s.lane FROM calls s WHERE s.tool = 'run_start' AND s.${R}
@@ -237,6 +276,231 @@ export function createRunner({
       const s = parseSubject(m[0], { project: run.project, getAsset: getAsset(run.project) }, 'clip');
       return s.about?.in ? s.subject : null;
     } catch { return null; }
+  }
+
+  // Validate and normalize a suggested owner act from an answer so the board can offer it as a chip.
+  // Enforces project boundary, known op whitelist, valid targets inside run.project, and path scrubbing.
+  function suggestOf(run, raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const bodyIn = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : null;
+    const op = typeof (bodyIn?.op ?? raw.op) === 'string' ? String(bodyIn?.op ?? raw.op).trim() : '';
+    if (!SUGGEST_OPS.has(op)) return null;
+    if (bodyIn?.project !== undefined && bodyIn.project !== null && bodyIn.project !== run.project) return null;
+
+    const cleanStr = (v, max = 300) => {
+      if (typeof v !== 'string') return null;
+      const t = door.scrub(v).replace(/\s+/g, ' ').trim();
+      return t ? cap(t, max) : null;
+    };
+    const project = run.project;
+    const target = {};
+    const body = { op, project };
+
+    const checkBranchId = (v) => {
+      if (typeof v !== 'string' || !/^b\d{1,12}$/.test(v)) return null;
+      const br = store.getBranch(v);
+      return br && br.project === project ? br : null;
+    };
+    const checkSceneRef = (v) => {
+      if (typeof v !== 'string' || !v.trim()) return null;
+      const s = store.sceneFor(project, v.trim());
+      return s?.id ? s : null;
+    };
+    const checkAssetId = (v) => (typeof v === 'string' && /^a[0-9a-f]{16}$/.test(v) && store.inProject(project, v) ? v : null);
+    const checkRunId = (v) => {
+      if (typeof v !== 'string' || !RUN_ID.test(v)) return null;
+      const sr = q.start.get(v);
+      return sr && sr.project === project ? sr : null;
+    };
+
+    if (op === 'story_pick') {
+      const choice = typeof bodyIn?.choice === 'string' ? bodyIn.choice.trim() : '';
+      const option = typeof bodyIn?.option === 'string' ? bodyIn.option.trim() : '';
+      if (!choice || !option) return null;
+      if (/^d\d{1,12}$/.test(choice)) {
+        const d = store.getDecision(choice);
+        if (!d || d.project !== project) return null;
+        if (!d.options.some((o) => o.id === option)) return null;
+        if (d.scene) target.scene = d.scene;
+      } else if (choice.startsWith('versions:')) {
+        const sc = checkSceneRef(choice.slice('versions:'.length));
+        const br = checkBranchId(option);
+        if (!sc || !br || br.scene !== sc.id) return null;
+        target.scene = sc.id;
+        target.branch = br.id;
+      } else {
+        return null;
+      }
+      target.choice = choice;
+      target.option = option;
+      body.choice = choice;
+      body.option = option;
+      const text = cleanStr(bodyIn?.text, 500);
+      if (text) body.text = text;
+    } else if (['hold_answer', 'hold_lift', 'hold_decline'].includes(op)) {
+      const br = checkBranchId(bodyIn?.branch);
+      if (!br) return null;
+      target.branch = br.id;
+      if (br.scene) target.scene = br.scene;
+      body.branch = br.id;
+      if (op === 'hold_answer') {
+        const opt = typeof bodyIn?.option === 'string' && bodyIn.option.trim() ? bodyIn.option.trim() : null;
+        const text = cleanStr(bodyIn?.text, 500);
+        if (!opt && !text) return null;
+        if (opt) { target.option = opt; body.option = opt; }
+        if (text) body.text = text;
+      } else {
+        const text = cleanStr(bodyIn?.text, 500);
+        if (text) body.text = text;
+      }
+    } else if (op === 'version') {
+      const sc = checkSceneRef(bodyIn?.scene);
+      if (!sc || sc.id === 'film') return null;
+      target.scene = sc.id;
+      body.scene = sc.id;
+      if (bodyIn?.parent !== undefined) {
+        const par = checkBranchId(bodyIn.parent);
+        if (!par) return null;
+        target.branch = par.id;
+        body.parent = par.id;
+      }
+      const label = cleanStr(bodyIn?.label, 120);
+      const direction = cleanStr(bodyIn?.direction, 300);
+      if (label) body.label = label;
+      if (direction) body.direction = direction;
+      if (typeof bodyIn?.state === 'string' && ['not built', 'building', 'done'].includes(bodyIn.state)) body.state = bodyIn.state;
+      if (typeof bodyIn?.planned_s === 'number' && Number.isFinite(bodyIn.planned_s) && bodyIn.planned_s > 0) body.planned_s = bodyIn.planned_s;
+    } else if (op === 'note') {
+      const seq = checkAssetId(bodyIn?.sequence);
+      const t = typeof bodyIn?.t === 'number' && Number.isFinite(bodyIn.t) && bodyIn.t >= 0 ? bodyIn.t : null;
+      const text = cleanStr(bodyIn?.text, 500);
+      if (!seq || t === null || !text) return null;
+      target.sequence = seq;
+      target.t = t;
+      body.sequence = seq;
+      body.t = t;
+      body.text = text;
+    } else if (op === 'tag' || op === 'untag') {
+      const aid = checkAssetId(bodyIn?.asset);
+      const tag = cleanStr(bodyIn?.tag, 64);
+      if (!aid || !tag) return null;
+      target.asset = aid;
+      target.tag = tag;
+      body.asset = aid;
+      body.tag = tag;
+    } else if (op === 'scene') {
+      const action = typeof bodyIn?.action === 'string' ? bodyIn.action.trim() : '';
+      if (!['add', 'rename', 'divide', 'merge', 'order', 'planned_after'].includes(action)) return null;
+      body.action = action;
+      if (bodyIn?.scene !== undefined) {
+        const sc = checkSceneRef(bodyIn.scene);
+        if (!sc) return null;
+        target.scene = sc.id;
+        body.scene = sc.id;
+      }
+      const name = cleanStr(bodyIn?.name, 120);
+      if (name) body.name = name;
+      if (typeof bodyIn?.planned_after === 'string') body.planned_after = bodyIn.planned_after;
+    } else if (op === 'precedent') {
+      const kind = typeof bodyIn?.kind === 'string' ? bodyIn.kind.trim() : '';
+      if (!['note', 'rule', 'rejection', 'ask'].includes(kind)) return null;
+      const text = cleanStr(bodyIn?.text, 500);
+      if (!text) return null;
+      body.kind = kind;
+      body.text = text;
+      if (bodyIn?.scene !== undefined) {
+        const sc = checkSceneRef(bodyIn.scene);
+        if (!sc) return null;
+        target.scene = sc.id;
+        body.scene = sc.id;
+      }
+    } else if (op === 'project_title') {
+      const title = cleanStr(bodyIn?.title, 120);
+      if (!title) return null;
+      body.title = title;
+    } else if (op === 'reveal') {
+      const choice = typeof bodyIn?.choice === 'string' ? bodyIn.choice.trim() : '';
+      if (!choice) return null;
+      if (/^d\d{1,12}$/.test(choice)) {
+        const d = store.getDecision(choice);
+        if (!d || d.project !== project) return null;
+        if (d.scene) target.scene = d.scene;
+      } else if (choice.startsWith('versions:')) {
+        const sc = checkSceneRef(choice.slice('versions:'.length));
+        if (!sc) return null;
+        target.scene = sc.id;
+      } else if (choice.startsWith('run:')) {
+        if (!checkRunId(choice.slice('run:'.length))) return null;
+      } else {
+        return null;
+      }
+      target.choice = choice;
+      body.choice = choice;
+    } else if (op === 'allow') {
+      const ruling = typeof bodyIn?.ruling === 'string' && /^t\d{1,12}$/.test(bodyIn.ruling) ? bodyIn.ruling : null;
+      const p = ruling ? store.getPrecedent(ruling) : null;
+      if (!p || p.project !== project) return null;
+      target.ruling = ruling;
+      body.ruling = ruling;
+      if (bodyIn?.for === 'good') body.for = 'good';
+      else if (bodyIn?.run) {
+        if (!checkRunId(bodyIn.run)) return null;
+        target.run = bodyIn.run;
+        body.run = bodyIn.run;
+      } else return null;
+    } else if (op === 'run') {
+      const mode = bodyIn?.mode === 'ask' ? 'ask' : 'agent';
+      const text = cleanStr(bodyIn?.text, 1000);
+      if (!text) return null;
+      body.mode = mode;
+      body.text = text;
+      if (bodyIn?.scene !== undefined) {
+        const sc = checkSceneRef(bodyIn.scene);
+        if (!sc || sc.id === 'film') return null;
+        target.scene = sc.id;
+        body.scene = sc.id;
+      }
+      const rawVer = bodyIn?.branch ?? bodyIn?.version;
+      if (rawVer !== undefined) {
+        const br = checkBranchId(rawVer);
+        if (!br) return null;
+        target.branch = br.id;
+        target.version = br.id;
+        if (!target.scene && br.scene && br.scene !== 'film') { target.scene = br.scene; body.scene = br.scene; }
+        body.branch = br.id;
+      }
+    } else if (op === 'run_go' || op === 'run_decline' || op === 'run_pick') {
+      const sr = checkRunId(bodyIn?.run);
+      if (!sr) return null;
+      target.run = sr.lane;
+      body.run = sr.lane;
+      if (op === 'run_pick') {
+        const ver = typeof bodyIn?.version === 'string' && /^x\d{1,12}$/.test(bodyIn.version) ? bodyIn.version : null;
+        const ex = ver ? store.getExport(ver) : null;
+        if (!ex || ex.project !== project) return null;
+        target.version = ex.id;
+        body.version = ex.id;
+      }
+    }
+
+    const defaultLabel = () => {
+      if (op === 'story_pick') return `Pick ${target.option}`;
+      if (op === 'hold_lift') return `Lift hold on ${target.branch}`;
+      if (op === 'hold_decline') return `Decline ${target.branch}`;
+      if (op === 'hold_answer') return `Answer hold on ${target.branch}`;
+      if (op === 'version') return `Plan version on ${target.scene}`;
+      if (op === 'run') return `Run agent${target.scene ? ` on ${target.scene}` : ''}`;
+      if (op === 'note') return `Add note at ${target.t} s`;
+      if (op === 'tag') return `Tag ${target.tag}`;
+      if (op === 'untag') return `Remove tag ${target.tag}`;
+      if (op === 'reveal') return `Reveal ${target.choice}`;
+      if (op === 'run_go') return `Start ${target.run}`;
+      if (op === 'run_decline') return `Decline ${target.run}`;
+      if (op === 'run_pick') return `Pick ${target.version}`;
+      return op.replace(/_/g, ' ');
+    };
+    const label = cleanStr(raw.label ?? bodyIn?.label, 100) ?? defaultLabel();
+    return { op, label, target, body };
   }
 
   function estimate() {
@@ -321,9 +585,17 @@ export function createRunner({
     const reply = text && run.phase !== 'plan' ? parseReply(text) : null;
     if (reply) {
       const clip = clipOf(run, reply.clip ?? text);
+      const suggest = reply.suggest ? suggestOf(run, reply.suggest) : null;
       note(run, 'run_answer', {
         run: run.id, project: run.project, mode: run.mode, phase: run.phase, answer: text,
-        reply: { line: reply.line, direction: reply.direction ?? null, why: reply.why ?? (run.mode === 'ask' && reply.rest.length ? cap(reply.rest.join(' '), 1000) : null), options: reply.options }, clip,
+        reply: {
+          line: reply.line, direction: reply.direction ?? null,
+          why: reply.why ?? (run.mode === 'ask' && reply.rest.length ? cap(reply.rest.join(' '), 1000) : null),
+          options: reply.options,
+          ...(suggest ? { suggest } : {}),
+        },
+        clip,
+        ...(suggest ? { suggest } : {}),
       }, { cls: 'P', model: run.agentModel });
     }
     const exports = run.phase === 'make' ? q.exports.all(run.id).map((r) => r.record) : [];
@@ -505,31 +777,94 @@ export function createRunner({
       role = checkRole(b.role);
       if (door.scrub(role) !== role) throw new Refusal({ field: 'role', fix: 'role is the job in plain words, never a file path or a media file\'s name.' });
     }
+    let askThread = null;
+    let history = [];
+    let inheritedScene = null;
+    let inheritedVersion = null;
+    let storyThreadArg = b.thread;
+    if (b.mode === 'ask' && b.thread !== undefined && b.thread !== null) {
+      if (typeof b.thread !== 'string' || !b.thread.trim()) {
+        throw new Refusal({ field: 'thread', fix: 'thread is a story thread id ("th12") or an Ask thread id (e.g. "ask-3").' });
+      }
+      const trimmedThread = b.thread.trim();
+      if (!THREAD_ID.test(trimmedThread)) {
+        if (!ASK_THREAD_ID.test(trimmedThread)) {
+          throw new Refusal({ field: 'thread', fix: 'thread is an Ask thread id of up to 64 letters, digits, dots, colons, dashes, or underscores.' });
+        }
+        askThread = trimmedThread;
+        storyThreadArg = undefined;
+        const priorStarts = q.startsOfAskThread.all(askThread);
+        for (const ps of priorStarts) {
+          if (ps.project !== b.project) {
+            throw new Refusal({ field: 'thread', fix: `thread ${askThread} belongs to project ${ps.project}, not ${b.project}.` }, 403);
+          }
+          const pa = argsOf(ps);
+          if (!inheritedScene && pa.work?.scene) inheritedScene = pa.work.scene;
+          if (!inheritedVersion && (pa.version || pa.branch)) inheritedVersion = pa.version ?? pa.branch;
+          const ansRow = q.newest.get(ps.lane, 'run_answer');
+          const aa = ansRow ? argsOf(ansRow) : null;
+          if (pa.request) {
+            history.push({
+              run: ps.lane,
+              time: ps.time,
+              request: door.scrub(String(pa.request)),
+              reply_line: aa?.reply?.line ? door.scrub(String(aa.reply.line)) : null,
+              why: aa?.reply?.why ? door.scrub(String(aa.reply.why)) : null,
+              answer: aa?.answer ? door.scrub(String(aa.answer)) : null,
+            });
+          }
+        }
+        if (history.length > HISTORY_TURNS_MAX) history = history.slice(-HISTORY_TURNS_MAX);
+      }
+    }
+
     let branch = null;
+    let versionAnchor = null;
     if (b.branch !== undefined && b.branch !== null && b.version !== undefined && b.version !== null && b.branch !== b.version) {
       throw new Refusal({ field: 'version', fix: 'give branch or version, not two different ids.' });
     }
-    const rawBranch = b.branch ?? b.version ?? null;
+    const rawBranch = b.branch ?? b.version ?? inheritedVersion ?? null;
     if (rawBranch !== null) {
-      const field = b.branch !== undefined && b.branch !== null ? 'branch' : 'version';
-      if (typeof rawBranch !== 'string' || !/^b\d+$/.test(rawBranch)) {
-        throw new Refusal({ field, fix: `${field} is a version branch id like "b12".` });
+      const explicitBranch = b.branch !== undefined && b.branch !== null;
+      const explicitVersion = b.version !== undefined && b.version !== null;
+      const field = explicitBranch ? 'branch' : 'version';
+      if (typeof rawBranch !== 'string' || (explicitBranch ? !/^b\d+$/.test(rawBranch) : !VERSION_REF_ID.test(rawBranch))) {
+        throw new Refusal({ field, fix: explicitBranch ? 'branch is a version branch id like "b12".' : 'version is a version id like "b12" or export id "x4".' });
       }
-      const br = store.getBranch(rawBranch);
-      if (!br || br.project !== b.project) {
-        throw new Refusal({ field, fix: `no version ${rawBranch} in project ${b.project}.` }, 404);
+      if (rawBranch.startsWith('b')) {
+        const br = store.getBranch(rawBranch);
+        if (!br || br.project !== b.project) {
+          if (explicitBranch || explicitVersion) throw new Refusal({ field, fix: `no version ${rawBranch} in project ${b.project}.` }, 404);
+        } else {
+          branch = { id: br.id, scene: br.scene, label: br.label ?? null, direction: br.direction ?? null };
+          versionAnchor = { id: br.id, kind: 'branch', scene: br.scene, name: br.label ?? null };
+        }
+      } else {
+        const ex = store.getExport(rawBranch);
+        if (!ex || ex.project !== b.project) {
+          if (explicitVersion) throw new Refusal({ field, fix: `no version ${rawBranch} in project ${b.project}.` }, 404);
+        } else {
+          const exBranch = ex.branch ? store.getBranch(ex.branch) : null;
+          const exScene = ex.scene ?? exBranch?.scene ?? null;
+          versionAnchor = { id: ex.id, kind: 'export', scene: exScene, name: ex.name ?? null };
+        }
       }
-      branch = { id: br.id, scene: br.scene, label: br.label ?? null, direction: br.direction ?? null };
     }
-    const sceneArg = b.scene !== undefined && b.scene !== null ? b.scene : (branch && !b.thread && branch.scene && branch.scene !== 'film' ? branch.scene : undefined);
-    const work = workFor(store, b.project, { scene: sceneArg, thread: b.thread });
+    const anchorScene = branch?.scene ?? versionAnchor?.scene ?? inheritedScene ?? null;
+    const sceneArg = b.scene !== undefined && b.scene !== null
+      ? b.scene
+      : (anchorScene && !storyThreadArg && anchorScene !== 'film' ? anchorScene : undefined);
+    const work = workFor(store, b.project, { scene: sceneArg, thread: storyThreadArg });
     if (branch && work?.scene && branch.scene && work.scene !== branch.scene) {
       throw new Refusal({ field: 'scene', fix: `version ${branch.id} belongs to scene ${branch.scene}, not ${work.scene}.` });
     }
     if (b.critic !== undefined && typeof b.critic !== 'boolean') {
       throw new Refusal({ field: 'critic', fix: 'critic is true or false (whether the critic stage checks exported versions before showing them to the owner).' });
     }
-    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role, work, branch, critic: b.critic === true };
+    return {
+      mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model,
+      team, role, work, branch, versionAnchor, askThread, history, critic: b.critic === true,
+    };
   }
 
   function busy() {
@@ -624,21 +959,25 @@ export function createRunner({
     const title = titleOf(r.text);
     const team = r.team ?? { id: `team-${n}`, name: title };
     const phase = r.mode === 'agent' ? 'plan' : 'ask';
+    const askThread = r.mode === 'ask' && !r.work?.thread ? (r.askThread ?? `ask-${n}`) : null;
+    const anchorVersionId = r.versionAnchor?.id ?? r.branch?.id ?? null;
     const role = join(r, id, team, title);
     const roster = store.roleOfLane?.(id) ?? null;
     const name = roster?.name ?? `${MODES[r.mode]} ${n}`;
     const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
       run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(command[0]), flags: shown },
-      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
     }, { cls: 'P', model: r.model });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
-    spawnAgent(run, args, promptFor({ ...r, phase }));
+    spawnAgent(run, args, promptFor({ ...r, askThread, phase }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     return {
-      run: id, lane: id, agent: { id, name, ...(role ? { role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}) }, team, title, mode: r.mode, phase, project: r.project, status: 'running', state: 'working', expires: run.expires,
+      run: id, lane: id, agent: { id, name, ...(role ? { role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}) }, team, title, mode: r.mode, phase, project: r.project,
+      scene: r.work?.scene ?? null, thread: askThread ?? r.work?.thread ?? null, branch: r.branch?.id ?? null, version: r.mode === 'ask' ? anchorVersionId : null,
+      status: 'running', state: 'working', expires: run.expires,
       ...(r.withheld ? { withheld: true } : {}),
       line: `Started ${id}: an ${MODES[r.mode]} run in ${r.project}${phase === 'plan' ? ', planning first' : ''}.${r.withheld ? ' File paths and names in the request were withheld from the agent.' : ''} Read its steps at /api/board/runs/${id}.`,
     };
@@ -914,8 +1253,13 @@ export function createRunner({
     const ready = argsOf(q.newest.get(row.lane, 'run_ready'));
     const planRow = q.newest.get(row.lane, 'run_plan');
     const planArgs = planRow ? argsOf(planRow) : {};
-    const version = s.pick?.version ?? e.version ?? null;
-    const ansOpts = e.options ? (argsOf(q.newest.get(row.lane, 'run_answer'))?.reply?.options ?? null) : null;
+    const ansRow = q.newest.get(row.lane, 'run_answer');
+    const aa = ansRow ? argsOf(ansRow) : null;
+    const hideAns = aa ? runWaits(store, row.project, row.lane, aa.reply) : false;
+    const exportedVersion = s.pick?.version ?? e.version ?? null;
+    const anchorVersion = a.version ?? a.branch ?? null;
+    const version = exportedVersion ?? (a.mode === 'ask' ? anchorVersion : null);
+    const ansOpts = e.options ? (aa?.reply?.options ?? null) : null;
     const revealedRun = e.options ? store.listReveals(row.project).some((r) => r.choice === `run:${row.lane}`) : false;
     const roleInfo = store.roleOfLane?.(row.lane) ?? null;
     const agentName = roleInfo?.name ?? a.agent?.name ?? row.lane;
@@ -932,6 +1276,17 @@ export function createRunner({
     const turns = hasNum(e.turns) || hasNum(planArgs.turns) ? addOpt(e.turns, planArgs.turns) : null;
     const costUsd = hasNum(e.cost_usd) || hasNum(planArgs.cost_usd) ? Math.round(addOpt(e.cost_usd, planArgs.cost_usd) * 1e6) / 1e6 : null;
     const agentMs = hasNum(e.agent_ms) || hasNum(planArgs.agent_ms) ? Math.round(addOpt(e.agent_ms, planArgs.agent_ms)) : null;
+    const endedRow = q.newest.get(row.lane, 'run_end');
+    const endedTime = endedRow?.time ?? null;
+    const startMs = Date.parse(row.time);
+    const liveRun = live.get(row.lane) ?? null;
+    const wallMs = endedTime && Number.isFinite(startMs) && Number.isFinite(Date.parse(endedTime))
+      ? Math.max(0, Math.round(Date.parse(endedTime) - startMs))
+      : (liveRun ? Math.max(0, Math.round(Date.now() - liveRun.started)) : null);
+    const phaseMsSum = hasNum(e.phase_ms) ? Math.round(e.phase_ms) : null;
+    const durationMs = wallMs !== null ? (phaseMsSum !== null ? Math.max(wallMs, phaseMsSum) : wallMs) : phaseMsSum;
+    const stepsMs = Math.round(q.stepsMs.get(row.lane)?.ms ?? 0);
+    const suggest = hideAns ? null : (aa?.suggest ?? aa?.reply?.suggest ?? null);
     return {
       run: row.lane,
       agent: { id: a.agent?.id ?? row.lane, name: agentName, ...(agentRole ? { role: agentRole } : {}), ...(agentMark ? { mark: agentMark } : {}) },
@@ -941,7 +1296,7 @@ export function createRunner({
       doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
       state: stateWord,
       time: row.time, mode: a.mode, project: row.project,
-      scene: a.work?.scene ?? null, thread: a.work?.thread ?? null, branch: a.branch ?? null,
+      scene: a.work?.scene ?? null, thread: a.ask_thread ?? a.work?.thread ?? null, branch: a.branch ?? null,
       range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
@@ -953,7 +1308,10 @@ export function createRunner({
       ...(e.critic ? { critic: e.critic } : {}),
       parked_reason: s.status === 'planned' ? (s.parked_reason ?? null) : null,
       ...(s.status === 'planned' && s.parked_rulings?.length ? { parked_rulings: s.parked_rulings } : {}),
-      version, version_downloaded: downloadedOf(version),
+      version, version_downloaded: downloadedOf(exportedVersion),
+      reply_line: aa?.reply?.line ?? null,
+      clip: aa?.clip ?? null,
+      suggest,
       ...(e.options ? {
         options: e.options.map((o) => {
           const picked = s.pick?.version === o.version;
@@ -964,10 +1322,10 @@ export function createRunner({
           };
         }),
       } : {}),
-      turns, cost_usd: costUsd, agent_ms: agentMs,
+      turns, cost_usd: costUsd, agent_ms: agentMs, duration_ms: durationMs, steps_ms: stepsMs,
       provider: ready.provider ?? a.provider ?? null,
       served: formatServed(ready.provider, planArgs.models, e.models, ready.model ?? a.model),
-      steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: q.newest.get(row.lane, 'run_end')?.time ?? null,
+      steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: endedTime,
     };
   }
 
@@ -992,9 +1350,9 @@ export function createRunner({
         const tool = c.tool.startsWith(PREFIX) ? c.tool.slice(PREFIX.length) : c.tool;
         const records = c.result?.records ?? [];
         if (['find', 'read', 'brief'].includes(tool)) {
-          out.reads.push({ id, tool, line: c.result?.line ?? null, args: c.args, status: c.status, call: c.result?.call ?? null, records: records.filter((r) => r.change === 'read').map((r) => r.record) });
+          out.reads.push({ id, tool, line: c.result?.line ?? null, args: c.args, status: c.status, time: c.time, ms: Math.round(c.ms ?? 0), call: c.result?.call ?? null, records: records.filter((r) => r.change === 'read').map((r) => r.record) });
         }
-        for (const r of records) if (r.change !== 'read') out.changes.push({ id, tool, ...r });
+        for (const r of records) if (r.change !== 'read') out.changes.push({ id, tool, time: c.time, ms: Math.round(c.ms ?? 0), ...r });
         for (const m of c.result?.media ?? []) out.media.push({ id, tool, ...m });
       }
     }
@@ -1021,13 +1379,38 @@ export function createRunner({
       if (asset !== null && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id, e.g. "a0123456789abcdef".' });
       const record = params.get('record');
       if (record !== null && !/^[a-z]{1,3}\d{1,12}$/.test(record)) throw new Refusal({ field: 'record', fix: 'record is a record id, e.g. "x4" or "c12".' });
-      let rows = team ? q.startsOfTeam.all(team, limit) : project ? q.startsIn.all(project, limit) : q.starts.all(limit);
+      const threadParam = params.get('thread');
+      if (threadParam !== null && !THREAD_ID.test(threadParam) && !ASK_THREAD_ID.test(threadParam)) {
+        throw new Refusal({ field: 'thread', fix: 'thread is a thread id, e.g. "ask-3" or "th12".' });
+      }
+      const sceneParam = params.get('scene');
+      let resolvedScene = sceneParam;
+      if (sceneParam !== null) {
+        if (!sceneParam.trim() || sceneParam.length > 120) throw new Refusal({ field: 'scene', fix: 'scene is a scene id or key.' });
+        if (project) resolvedScene = store.sceneFor(project, sceneParam.trim())?.id ?? sceneParam.trim();
+      }
+      const versionParam = params.get('version');
+      if (versionParam !== null && !VERSION_REF_ID.test(versionParam)) {
+        throw new Refusal({ field: 'version', fix: 'version is a version id like "b12" or "x4".' });
+      }
+      const modeParam = params.get('mode');
+      if (modeParam !== null && !Object.hasOwn(MODES, modeParam)) {
+        throw new Refusal({ field: 'mode', fix: 'mode is "ask" or "agent".' });
+      }
+      const postFiltered = !!(asset || record || threadParam || resolvedScene || versionParam || modeParam);
+      const fetchLim = postFiltered ? 100000 : limit;
+      let rows = team ? q.startsOfTeam.all(team, fetchLim) : project ? q.startsIn.all(project, fetchLim) : q.starts.all(fetchLim);
       if (asset || record) {
         const lanes = new Set((asset ? q.lanesOfAsset.all(asset) : q.lanesOfRecord.all(record)).map((r) => r.lane));
-        rows = (project ? q.startsIn.all(project, 100000) : q.starts.all(100000)).filter((r) => lanes.has(r.lane)).slice(0, limit);
+        rows = rows.filter((r) => lanes.has(r.lane));
       }
       if (project) rows = rows.filter((r) => r.project === project);
-      return { runs: rows.map(summary) };
+      let outRuns = rows.map(summary);
+      if (threadParam) outRuns = outRuns.filter((r) => r.thread === threadParam);
+      if (resolvedScene) outRuns = outRuns.filter((r) => r.scene === resolvedScene);
+      if (versionParam) outRuns = outRuns.filter((r) => r.version === versionParam || r.branch === versionParam);
+      if (modeParam) outRuns = outRuns.filter((r) => r.mode === modeParam);
+      return { runs: outRuns.slice(0, limit) };
     }
     const m = /^\/api\/board\/runs\/(run-[1-9]\d{0,8})$/.exec(p);
     if (!m) return undefined;
@@ -1044,7 +1427,7 @@ export function createRunner({
     const ans = q.newest.get(lane, 'run_answer');
     const aa = ans ? argsOf(ans) : null;
     const s = stateOf(lane);
-    const version = sum.version ? store.getExport(sum.version) : null;
+    const version = sum.mode === 'agent' && sum.version ? store.getExport(sum.version) : null;
     const goRow = q.newest.get(lane, 'run_go');
     const goArgs = goRow ? argsOf(goRow) : null;
     const endRow = ['versions', 'standing-noes'].includes(s.end?.reason) ? q.newest.get(lane, 'run_end') : null;
@@ -1060,6 +1443,7 @@ export function createRunner({
         ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
         direction: aa.reply?.direction ?? null,
         why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
+        suggest: hide ? null : (aa.suggest ?? aa.reply?.suggest ?? null),
         ...(version ? { version: { id: version.id, name: version.name, downloaded: version.downloaded ?? null } } : {}),
         ...(s.end?.options ? {
           options: s.end.options.map((o) => {
