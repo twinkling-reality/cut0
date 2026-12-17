@@ -187,6 +187,9 @@ export function createIngest({
     }
     if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
     if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxy.id] }).id);
+    if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, 'vision.faces') === true) {
+      store.enqueueJob({ project, ref, kind: 'faces', after: [proxy.id] });
+    }
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
     if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxy.id] });
     let seg = null;
@@ -483,6 +486,39 @@ export function createIngest({
     return { note: `${frames.length} frames, ${out.ms_per_frame ?? '?'} ms a frame` };
   }
 
+  // Opt-in local unnamed face prints: only runs when the owner turned on vision.faces for this
+  // project. Strictly local Apple Vision on this Mac, no names, never reads held media or ranges.
+  async function faces(job) {
+    if (store.settingOf(job.project, 'vision.faces') !== true) {
+      return { status: 'skipped', note: 'vision.faces is off for this project' };
+    }
+    const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
+    const src = sourceFile(job.project, asset.id);
+    const served = asset.media?.serve;
+    const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
+    const big = asset.type === 'video' && Math.max(asset.width ?? 0, asset.height ?? 0) > VISION_PROXY_ABOVE;
+    const file = asset.type === 'image' ? src : big && proxied ? served : AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
+    if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
+    const tolerance = asset.type === 'video' ? VISION_TOLERANCE : 0;
+    const out = await extractor.faces(file, { every: 1, size: 768, tolerance, onProgress: progress(job) });
+    const kept = (out.frames ?? []).filter((fr) => {
+      if (!Array.isArray(hold)) return true;
+      const t = Number(fr?.t ?? 0);
+      return !overlaps(Math.max(0, t - 0.5), t + 0.5, hold);
+    });
+    const env = await actor('faces', 'Vision local unnamed faces');
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 768, dims: out.dims ?? 128, local_only: true } });
+    const count = kept.reduce((acc, fr) => acc + (Array.isArray(fr.faces) ? fr.faces.length : 0), 0);
+    store.observe(run, [{
+      name: 'vision.faces',
+      value: { frames: kept, count, dims: out.dims ?? 128, local_only: true },
+      text: count > 0 ? `${count} unnamed faces` : '',
+    }]);
+    return { note: `${count} unnamed face detections across ${kept.length} frames` };
+  }
+
   async function music(job) {
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
@@ -695,7 +731,7 @@ export function createIngest({
   }
 
   const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   function backfillMeta() {
@@ -960,6 +996,22 @@ export function createIngest({
         if (store.jobFor(kind, id, project)?.status === 'running') changedWhileMeasured.add(`${kind}\u0000${project}\u0000${id}`);
       }
       wakeAll();
+    },
+    backfillFaces(project) {
+      if (store.settingOf(project, 'vision.faces') !== true) return 0;
+      const rows = store.db.prepare(`SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
+        WHERE p.project = ? AND p.path LIKE '/%' AND a.type IN ('video', 'image')
+        AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'vision.faces')
+        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'faces' AND j.ref = p.asset AND j.project = p.project AND j.status IN ('queued', 'running'))`).all(project);
+      let n = 0;
+      for (const r of rows) {
+        if (store.heldOf(r.asset) === true) continue;
+        const proxy = store.jobFor('proxy', r.asset, project);
+        store.enqueueJob({ project, ref: r.asset, kind: 'faces', after: proxy ? [proxy.id] : [] });
+        n++;
+      }
+      if (n) wakeAll();
+      return n;
     },
     queueAsset(project, asset, after = null) {
       if (!asset) return;

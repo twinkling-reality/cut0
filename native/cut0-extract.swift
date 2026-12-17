@@ -307,6 +307,92 @@ func vision(_ args: [String]) async {
           "ms_per_frame": round3(frames > 0 ? wall * 1000 / Double(frames) : 0)])
 }
 
+func facePrintsInFrame(_ img: CGImage) -> [[String: Any]] {
+    let req = VNDetectFaceRectanglesRequest()
+    guard (try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])) != nil,
+          let obs = req.results, !obs.isEmpty else { return [] }
+    let iw = Double(img.width)
+    let ih = Double(img.height)
+    var out: [[String: Any]] = []
+    for f in obs {
+        let bb = f.boundingBox
+        if bb.width < 0.04 || bb.height < 0.04 { continue }
+        let padX = bb.width * 0.15
+        let padY = bb.height * 0.15
+        let x0 = max(0.0, bb.origin.x - padX)
+        let y0 = max(0.0, (1.0 - bb.origin.y - bb.height) - padY)
+        let x1 = min(1.0, bb.origin.x + bb.width + padX)
+        let y1 = min(1.0, (1.0 - bb.origin.y) + padY)
+        let rect = CGRect(x: floor(x0 * iw), y: floor(y0 * ih),
+                          width: max(8, ceil((x1 - x0) * iw)),
+                          height: max(8, ceil((y1 - y0) * ih)))
+        guard let crop = img.cropping(to: rect), let fp = framePrint(crop), !fp.isEmpty else { continue }
+        let dims = 128
+        let stride = max(1, fp.count / dims)
+        var compact = [Float](repeating: 0, count: dims)
+        var normSq: Float = 0
+        for d in 0..<dims {
+            let start = d * stride
+            let end = min(fp.count, start + stride)
+            var sum: Float = 0
+            for k in start..<end { sum += fp[k] }
+            let val = end > start ? sum / Float(end - start) : 0
+            compact[d] = val
+            normSq += val * val
+        }
+        let inv = normSq > 1e-12 ? 1.0 / sqrt(normSq) : 0
+        for d in 0..<dims { compact[d] *= inv }
+        let b64 = compact.withUnsafeBytes { Data($0).base64EncodedString() }
+        out.append([
+            "box": [round3(bb.origin.x), round3(1.0 - bb.origin.y - bb.height), round3(bb.width), round3(bb.height)],
+            "print_b64": b64,
+        ])
+    }
+    return out
+}
+
+func facesCommand(_ args: [String]) async {
+    guard let path = args.last, args.count >= 3 else { fail("usage: cut0-extract faces [--every s] [--size px] [--tolerance s] <file>") }
+    let every = max(0.25, Double(option(args, "--every") ?? "1") ?? 1)
+    let size = max(128, Int(option(args, "--size") ?? "768") ?? 768)
+    let tolerance = min(every / 2, max(0.0, Double(option(args, "--tolerance") ?? "0") ?? 0))
+    let t0 = Date()
+    if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
+        guard let img = stillImage(path, size: size) else { fail("not a picture this Mac can read") }
+        let found = facePrintsInFrame(img)
+        if !found.isEmpty { emit(["t": 0, "faces": found]) }
+        emit(["done": true, "frames": 1, "faces": found.count, "dims": 128, "wall_s": round3(Date().timeIntervalSince(t0))])
+        return
+    }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    guard let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 else {
+        fail("not a movie this Mac can read")
+    }
+    let seconds = duration.seconds
+    let gen = AVAssetImageGenerator(asset: asset)
+    gen.appliesPreferredTrackTransform = true
+    gen.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
+    gen.requestedTimeToleranceAfter = CMTime(seconds: tolerance, preferredTimescale: 600)
+    gen.maximumSize = CGSize(width: size, height: size)
+    var times: [Double] = []
+    var t = min(every / 2, seconds / 2)
+    while t < seconds { times.append(t); t += every }
+    var frames = 0
+    var totalFaces = 0
+    for (i, at) in times.enumerated() {
+        guard let (img, actual) = try? await gen.image(at: CMTime(seconds: at, preferredTimescale: 600)) else { continue }
+        let found = facePrintsInFrame(img)
+        if !found.isEmpty {
+            emit(["t": round3(actual.seconds), "faces": found])
+            totalFaces += found.count
+        }
+        frames += 1
+        emit(["progress": round3(Double(i + 1) / Double(times.count))])
+    }
+    let wall = Date().timeIntervalSince(t0)
+    emit(["done": true, "frames": frames, "faces": totalFaces, "dims": 128, "seconds": round3(seconds), "wall_s": round3(wall)])
+}
+
 // ---------- what a file says about itself ----------
 
 // EXIF "2026:12:03 14:22:05" and "+13:00" to "2026-12-03T14:22:05+13:00".
@@ -1733,6 +1819,8 @@ case "speech":
     await speech(mainArgs)
 case "vision":
     await vision(mainArgs)
+case "faces":
+    await facesCommand(mainArgs)
 case "meta":
     guard mainArgs.count >= 3 else { fail("usage: cut0-extract meta <file>") }
     meta(mainArgs[2])

@@ -29,6 +29,7 @@ import { rankMoments, parseMomentsQuery } from './moments.mjs';
 import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
+import { facesOfProject } from './faces.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -801,6 +802,33 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         uri,
         ...reviewVersion(store, proj, version, {
           reference: query.get('reference') || null,
+          reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
+        }),
+      };
+    }
+    if (uri.startsWith('cut0://faces/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const fm = /^cut0:\/\/faces\/([^/]+)$/.exec(baseUri);
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'faces address is cut0://faces/<project>[?version=<ref>&end_s=<n>].' });
+      let proj;
+      try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'faces address is cut0://faces/<project>.' }); }
+      for (const k of query.keys()) {
+        if (k !== 'version' && k !== 'end_s') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://faces: only version and end_s are supported.` });
+      }
+      const rawEnd = query.get('end_s');
+      let endS = 10;
+      if (rawEnd !== null && rawEnd !== '') {
+        const n = Number(rawEnd);
+        if (!Number.isFinite(n) || n <= 0 || n > 300) throw new Refusal({ field: 'end_s', fix: 'end_s is a positive number of seconds up to 300.' });
+        endS = n;
+      }
+      return {
+        uri,
+        ...facesOfProject(store, proj, {
+          version: query.get('version') || null,
+          endS,
           reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
         }),
       };

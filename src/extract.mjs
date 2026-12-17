@@ -454,6 +454,13 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
       return { frames: items, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
     },
 
+    // Local unnamed face feature prints per frame (opt-in only; Apple Vision on this Mac, no names).
+    async faces(file, { every = 1, size = 768, tolerance = 0, onProgress } = {}) {
+      const bin = await tool();
+      const { done, items } = await runLines(bin, ['faces', '--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
+      return { frames: items, faces: done.faces ?? 0, dims: done.dims ?? 128, wall_s: done.wall_s };
+    },
+
     // Frame prints of a movie (every `every` seconds, each the nearest frame within the
     // tolerance) or a still, written to `out`; none inside the skip ranges ([[t, t_end], ...]).
     async prints(file, { every = 1, tolerance = 0, size = 512, bands = true, skip = [], out, onProgress } = {}) {

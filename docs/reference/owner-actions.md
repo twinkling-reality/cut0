@@ -153,6 +153,8 @@ Settings are per project, written with the `setting` op.
 | `run.versions_max` | a whole number, 1 to 10 | The most versions one run may export, whatever its plan says. 4 by default: the board shows up to four versions of a scene side by side. |
 | `run.start_after_s` | a whole number, 0 to 3600 | Seconds after which a waiting plan starts automatically unless held (`POST /api/owner/run/hold`). 0 by default (off). An automatic start runs the plan verbatim, never allows any standing no, parks plans that already conflict with a standing no, and re-arms unexpired unheld timers after a daemon restart. |
 | `run.keep_awake` | `true`, `false` | Hold `/usr/bin/caffeinate -i -s -w <pid>` while runs or batches are actively running in this project, releasing immediately on idle or daemon stop. `false` by default. |
+| `run.critic` | `true`, `false` | Run the critic stage on exported versions and proposed branches before surfacing them to the owner, holding back versions that fail craft checks or diverge sharply from measured references. `false` by default. |
+| `vision.faces` | `true`, `false` | Opt-in local-only unnamed face clustering on this Mac (`person-1`, `person-2`, ..., never named) for checking whether everyone is in a cut and who is held at the end. `false` by default. |
 
 `run.route` `"fireworks"` and `share.speech` or `share.private` `true` are never on together for a
 project: the second one set is refused (409, field `value`) with a fix naming the setting to turn
