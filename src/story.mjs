@@ -49,7 +49,7 @@ import { ZERO, filmOf, snapInto, splitAt } from './scene-tree.mjs';
 import { fieldsOf, MAX_SCENES } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
-import { versionChecksFor } from './continuity.mjs';
+import { createStoryChecks } from './continuity.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 
 const VERSIONS = 'versions:';
@@ -79,6 +79,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const picksById = new Map(picks.map((p) => [p.id, p]));
   const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
   const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
+  const storyChecks = createStoryChecks(readStore, project, { reader, film, branches });
   let top = film.root;
   if (scene !== null) {
     const s = store.sceneFor(project, scene);
@@ -170,7 +171,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const heldCls = st?.held_class ?? o.branch?.class ?? 'D';
     const rowVal = o.branch?.row ?? null;
     const heldVal = o.branch?.held ?? null;
-    const checks = o.branch && shownSide && !held ? versionChecksFor(store, project, o.branch.id, reader) : null;
+    const checks = o.branch && shownSide && !held ? storyChecks.forVersion(o.branch.id) : null;
     const by = o.maker === OWNER.actor ? { owner: true } : byOf(o.maker);
     const time = (heldVal !== null ? st?.time : null) ?? o.branch?.time ?? st?.time ?? o.time ?? null;
     const heldBy = heldVal !== null && st?.author ? (st.author === OWNER.actor ? { owner: true } : byOf(st.author)) : null;
@@ -271,7 +272,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const done = x.status !== 'choose';
       const options = x.options.map((o) => {
         const ex = store.getExport(o.version);
-        const checks = ex ? versionChecksFor(store, project, o.version, reader) : null;
+        const checks = ex ? storyChecks.forVersion(o.version) : null;
         return {
           id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, ...(ex?.parent ? { parent: ex.parent } : {}), downloaded: ex?.downloaded ?? null, by: byOf(x.run), time: ex?.time ?? x.time ?? null, side: { export: o.version },
           duration_s: ex ? round6(exportVersion(readStore, ex).length.toNumber()) : null, steps: [],

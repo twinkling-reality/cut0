@@ -295,21 +295,21 @@ function rangeEntry(it, sceneNameOf) {
   };
 }
 
-export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null } = {}) {
+export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null, preloaded = null } = {}) {
   if (!reader) throw new Error('continuityOf needs a reader');
   checkProjectId(project, 'project');
   const threshold = checkLoudnessThreshold(loudnessLu, 'loudness_lu');
   const isOwner = !!reader.owner;
 
-  const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
+  const scope = preloaded ? preloaded.scope : (!isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null);
   if (scope && scope.project !== project) {
     throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: read continuity inside that project.` }, 403);
   }
-  store.needProject(project);
+  if (!preloaded) store.needProject(project);
 
-  const ctx = createProjectContext(store, project, reader);
-  const film = filmForReader(ctx);
-  const helpers = createCheckHelpers(store, project, ctx, reader);
+  const ctx = preloaded?.ctx ?? createProjectContext(store, project, reader);
+  const film = preloaded?.film ?? filmForReader(ctx);
+  const helpers = preloaded?.helpers ?? createCheckHelpers(store, project, ctx, reader);
 
   let targetSceneId = null;
   let targetVersion = null;
@@ -409,13 +409,19 @@ export function continuityOf(store, project, { scene = null, version = null, lou
 
     // Also collect clips from the REST of the film (outside vScene) so duplicate_footage checks
     // "a source range used twice anywhere in the film" even when inspecting a single version.
-    const restLeaves = playableLeaves(film.root, scope ? scope.scenes : null).filter((n) => !vScene || n.id !== vScene);
-    let cursor = ZERO;
-    for (const n of restLeaves) {
-      const startAt = n.film_in ?? cursor;
-      const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
-      for (const it of exp.items) otherFilmItems.push(it);
-      cursor = startAt.add(exp.duration);
+    if (preloaded?.leafItemsByScene) {
+      for (const [sid, list] of preloaded.leafItemsByScene) {
+        if (!vScene || sid !== vScene) for (const it of list) otherFilmItems.push(it);
+      }
+    } else {
+      const restLeaves = playableLeaves(film.root, scope ? scope.scenes : null).filter((n) => !vScene || n.id !== vScene);
+      let cursor = ZERO;
+      for (const n of restLeaves) {
+        const startAt = n.film_in ?? cursor;
+        const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
+        for (const it of exp.items) otherFilmItems.push(it);
+        cursor = startAt.add(exp.duration);
+      }
     }
   } else {
     const leaves = playableLeaves(top, sceneFilter);
@@ -1157,6 +1163,93 @@ function dbReadStore(store) {
     },
   });
 }
+const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'fcp.audio_fades', 'fcp.marker', 'fcp.marker_text'];
+
+// Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
+export function createStoryChecks(readStore, project, { reader = OWNER_READER, film, branches = [] } = {}) {
+  const isOwner = !!reader.owner;
+  const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(readStore, reader.lane) : null;
+  const branchById = new Map(branches.map((b) => [b.id, b]));
+  const exportsList = readStore.listExports(project);
+  const exportsById = new Map(exportsList.map((e) => [e.id, e]));
+
+  const latestByKey = new Map();
+  const topRunByKey = new Map();
+  const byRunKey = new Map();
+  const qs = BULK_CHECK_OBS.map(() => '?').join(', ');
+  for (const r of readStore.db.prepare(
+    `SELECT id, time, project, run, extractor, name, class, asset, t_in, t_out, in_s, out_s, derived_from, value
+     FROM observations WHERE project = ? AND name IN (${qs}) AND asset IS NOT NULL ORDER BY event DESC`,
+  ).all(project, ...BULK_CHECK_OBS)) {
+    const obj = {
+      id: r.id, time: r.time, project: r.project, run: r.run, extractor: r.extractor, name: r.name, class: r.class,
+      about: { asset: r.asset, in: r.t_in, out: r.t_out, in_s: r.in_s, out_s: r.out_s },
+      derived_from: JSON.parse(r.derived_from),
+      value: JSON.parse(r.value),
+    };
+    const rk = `${r.asset}\u0000${r.run}\u0000${r.name}`;
+    let rArr = byRunKey.get(rk);
+    if (!rArr) { rArr = []; byRunKey.set(rk, rArr); }
+    rArr.push(obj);
+
+    const lk = `${r.asset}\u0000${r.name}`;
+    const rn = Number(String(r.run).slice(1));
+    const cur = topRunByKey.get(lk);
+    if (cur === undefined) topRunByKey.set(lk, rn);
+    else if (rn !== cur) continue;
+    let lArr = latestByKey.get(lk);
+    if (!lArr) { lArr = []; latestByKey.set(lk, lArr); }
+    lArr.push(obj);
+  }
+  for (const arr of latestByKey.values()) arr.reverse();
+  for (const arr of byRunKey.values()) arr.reverse();
+
+  const bulkStore = Object.assign(Object.create(readStore), {
+    needProject: () => {},
+    getBranch: (id) => branchById.get(id) ?? null,
+    listBranches: () => branches,
+    getExport: (id) => exportsById.get(id) ?? null,
+    listExports: () => exportsList,
+    listObservations({ asset, name, run, latest = true } = {}) {
+      if (!asset || !name) return [];
+      if (run) return byRunKey.get(`${asset}\u0000${run}\u0000${name}`) ?? [];
+      if (latest) return latestByKey.get(`${asset}\u0000${name}`) ?? [];
+      return latestByKey.get(`${asset}\u0000${name}`) ?? [];
+    },
+  });
+
+  const ctx = createProjectContext(bulkStore, project, reader);
+  const helpers = createCheckHelpers(bulkStore, project, ctx, reader);
+  const leafItemsByScene = new Map();
+  const leaves = playableLeaves(film.root, scope ? scope.scenes : null);
+  const opsCounter = { count: 0 };
+  let cursor = ZERO;
+  for (const n of leaves) {
+    const startAt = n.film_in ?? cursor;
+    const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
+    const prev = leafItemsByScene.get(n.id);
+    leafItemsByScene.set(n.id, prev ? [...prev, ...exp.items] : exp.items);
+    cursor = startAt.add(exp.duration);
+  }
+  const preloaded = { ctx, film, helpers, scope, leafItemsByScene };
+  const memo = new Map();
+  return {
+    forVersion(versionRef) {
+      if (!versionRef) return null;
+      if (memo.has(versionRef)) return memo.get(versionRef);
+      let out;
+      try {
+        const res = continuityOf(bulkStore, project, { version: versionRef, reader, preloaded });
+        out = { count: res.findings.length, findings: res.findings };
+      } catch {
+        out = { count: 0, findings: [] };
+      }
+      memo.set(versionRef, out);
+      return out;
+    },
+  };
+}
+
 export function versionChecksFor(store, project, versionRef, reader = OWNER_READER) {
   if (!versionRef) return null;
   const head = store.head().hash;

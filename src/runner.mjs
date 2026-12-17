@@ -919,7 +919,8 @@ export function createRunner({
     const revealedRun = e.options ? store.listReveals(row.project).some((r) => r.choice === `run:${row.lane}`) : false;
     const roleInfo = store.roleOfLane?.(row.lane) ?? null;
     const agentName = roleInfo?.name ?? a.agent?.name ?? row.lane;
-    const agentRole = roleInfo?.role ?? a.agent?.role ?? null;
+    const agentRole = a.agent?.role ?? roleInfo?.role ?? null;
+    const byRole = roleInfo?.role ?? a.agent?.role ?? null;
     const agentMark = roleInfo?.mark ?? a.agent?.mark ?? null;
     const stateWord = s.status === 'planned' ? 'plan'
       : s.status === 'choose' ? 'pick'
@@ -934,7 +935,7 @@ export function createRunner({
     return {
       run: row.lane,
       agent: { id: a.agent?.id ?? row.lane, name: agentName, ...(agentRole ? { role: agentRole } : {}), ...(agentMark ? { mark: agentMark } : {}) },
-      by: { lane: row.lane, role: agentRole, name: agentName, mark: agentMark },
+      by: { lane: row.lane, role: byRole, name: agentName, mark: agentMark },
       team: team ? { id: team.id, name: teamName } : null,
       title: q.title.get(row.lane)?.title ?? a.title ?? null,
       doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
