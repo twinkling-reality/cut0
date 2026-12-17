@@ -1078,6 +1078,27 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
         held: false, retimed: false, enabled: true, rate, scene: null,
       });
     }
+    const songs = [];
+    for (const c of Array.isArray(x.connected) ? x.connected : []) {
+      const at = readTv(c.at);
+      const dur = readTv(c.duration);
+      const end = at.add(dur);
+      const asset = ASSET_ID.test(String(c.asset)) ? ctx.canonicalAsset(c.asset) : null;
+      const libAsset = ASSET_ID.test(String(c.asset)) ? c.asset : null;
+      const sourceIn = seconds(c.in);
+      const sourceOut = sourceIn.add(dur);
+      const held = asset ? ctx.isAssetRangeHeld(libAsset, sourceIn, sourceOut) : false;
+      const isAudio = c.lane < 0 || c.role === 'music' || ctx.assetOf(asset)?.type === 'audio';
+      if (asset && isAudio) {
+        audioTracks.push({
+          at, end, asset, libAsset, sourceIn, sourceOut, held, retimed: false,
+          ...(c.role ? { role: c.role } : {}),
+        });
+        if (!held && (c.role === 'music' || ctx.assetOf(asset)?.type === 'audio')) {
+          songs.push({ asset, songIn: sourceIn, filmIn: at, filmOut: end });
+        }
+      }
+    }
     return {
       ref: x.id,
       kind: 'export',
@@ -1089,7 +1110,7 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       duration: totalDur,
       items,
       audioTracks,
-      songs: [],
+      songs,
     };
   }
 

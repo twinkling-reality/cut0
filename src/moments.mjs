@@ -21,7 +21,7 @@ const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const round2 = (x) => Math.round(x * 100) / 100;
 const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
 
-function parseDateParam(raw, field, isEnd) {
+export function parseDateParam(raw, field, isEnd) {
   if (raw === null || raw === undefined || raw === '') return null;
   const s = String(raw).trim();
   if (DATE_ONLY.test(s)) {
@@ -34,7 +34,7 @@ function parseDateParam(raw, field, isEnd) {
   return { raw: new Date(ms).toISOString(), dayOnly: false, day: dayOf(s), ms };
 }
 
-function parseBoolParam(raw, field) {
+export function parseBoolParam(raw, field) {
   if (raw === null || raw === undefined || raw === '') return null;
   const s = String(raw).trim().toLowerCase();
   if (s === 'true' || s === '1') return true;

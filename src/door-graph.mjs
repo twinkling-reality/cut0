@@ -30,6 +30,7 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
+import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -845,6 +846,28 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
           endS,
           reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
         }),
+      };
+    }
+    if (uri.startsWith('cut0://assemble/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const am = /^cut0:\/\/assemble\/([^/]+)\/([^/]+)$/.exec(baseUri);
+      if (!am) throw new Refusal({ field: 'uri', fix: 'assemble address is cut0://assemble/<project>/<song>[?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=].' });
+      let proj; let song;
+      try {
+        proj = decodeURIComponent(am[1]);
+        song = decodeURIComponent(am[2]);
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'assemble address is cut0://assemble/<project>/<song>.' });
+      }
+      if (query.has('project') || query.has('song')) {
+        throw new Refusal({ field: 'uri', fix: 'project and song go in the path of cut0://assemble/<project>/<song>, not in the query string.' });
+      }
+      const opts = parseAssembleQuery(query, { requireSong: false });
+      return {
+        uri,
+        ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, shown, lane: calling.getStore() ?? null }),
       };
     }
     if (uri.startsWith('cut0://scene/')) {
