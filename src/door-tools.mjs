@@ -34,7 +34,8 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 
 // What export_fcpxml takes, at the top and on a range given as an object; and a field name that
 // looks like a split edit (sound and picture cut apart), which a range gives as audioStart and audioDuration.
-const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run', 'answers_notes'];
+const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
+const EXPORT_EXTRA_FIELDS = ['answers_notes'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
 const BASE_FIELDS = ['base', 'base_version', 'edits'];
 const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
@@ -612,7 +613,7 @@ export function createDoorTools({
         throw new Refusal({ field: 'cut_list', fix: 'give cut_list alone (without ranges, edits or base).' });
       }
       const unknown = [
-        ...Object.keys(a).filter((k) => !EXPORT_FIELDS.includes(k) && !BASE_FIELDS.includes(k) && k !== 'cut_list').map((k) => ({ field: k, k, of: `a field of export_fcpxml. export_fcpxml takes ${EXPORT_FIELDS.slice(0, -1).join(', ')} and ${EXPORT_FIELDS.at(-1)}; over the owner's timeline, ${BASE_FIELDS.join(', ')} too; or cut_list for a multi-lane timeline` })),
+        ...Object.keys(a).filter((k) => !EXPORT_FIELDS.includes(k) && !EXPORT_EXTRA_FIELDS.includes(k) && !BASE_FIELDS.includes(k) && k !== 'cut_list').map((k) => ({ field: k, k, of: `a field of export_fcpxml. export_fcpxml takes ${EXPORT_FIELDS.slice(0, -1).join(', ')} and ${EXPORT_FIELDS.at(-1)} (plus ${EXPORT_EXTRA_FIELDS.join(', ')}); over the owner's timeline, ${BASE_FIELDS.join(', ')} too; or cut_list for a multi-lane timeline` })),
         ...(Array.isArray(a.ranges) ? a.ranges : []).flatMap((r, i) => (r && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r).filter((k) => !RANGE_FIELDS.includes(k)).map((k) => ({ field: `ranges[${i}].${k}`, k, of: 'a field of a range' })) : [])),
       ];
       const badEdits = Array.isArray(a.edits) ? a.edits.flatMap((e, i) => unknownEditFields(e, `edits[${i}]`)) : [];

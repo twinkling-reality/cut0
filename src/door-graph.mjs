@@ -592,8 +592,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
     const levels = levelsView(project);
-    const verifiedFacts = briefVerifiedFacts(store, project, { reader: briefReader });
-    const openNotes = none ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
+    const outOfScope = Boolean(laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))));
+    const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
+    const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
     const rawRes = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,

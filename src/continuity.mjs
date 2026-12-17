@@ -1668,7 +1668,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   }
 
   const clipped_before_payoff = [];
-  const guidanceByAsset = activeGuidanceFactsByAsset(store.db, project, {
+  const guidanceByAsset = preloaded?.guidanceByAsset ?? activeGuidanceFactsByAsset(store.db, project, {
     canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
     isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
     includeCrossProject: true,
@@ -1717,34 +1717,38 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   }
 
   const outside_group_face = [];
-  if (store.settingOf(project, 'vision.faces') === true) {
-    const faceRows = store.db.prepare(
-      "SELECT asset, run, value FROM observations WHERE project = ? AND name = 'vision.faces' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
-    ).all(project);
-    const topFaceRun = new Map();
-    const detections = [];
-    for (const r of faceRows) {
-      const can = ctx.canonicalAsset(r.asset);
-      const rn = Number(String(r.run).slice(1));
-      const cur = topFaceRun.get(can);
-      if (cur === undefined) topFaceRun.set(can, rn);
-      else if (rn !== cur) continue;
-      const hold = ctx.mergedHoldOf(can);
-      if (!isOwner && hold === true) continue;
-      let val;
-      try { val = JSON.parse(r.value); } catch { continue; }
-      for (const fr of val?.frames ?? []) {
-        const t = Number(fr?.t);
-        if (!Number.isFinite(t) || t < 0) continue;
-        if (!isOwner && Array.isArray(hold) && overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) continue;
-        (fr.faces ?? []).forEach((f, faceIdx) => {
-          const vec = decodeFacePrint(f);
-          if (vec) detections.push({ asset: can, t, face_index: faceIdx, vec, box: Array.isArray(f.box) ? f.box : null });
-        });
+  const visionFacesOn = preloaded ? preloaded.visionFacesEnabled : (store.settingOf(project, 'vision.faces') === true);
+  if (visionFacesOn) {
+    let clusters = preloaded ? preloaded.faceClusters : null;
+    if (!clusters) {
+      const faceRows = store.db.prepare(
+        "SELECT asset, run, value FROM observations WHERE project = ? AND name = 'vision.faces' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
+      ).all(project);
+      const topFaceRun = new Map();
+      const detections = [];
+      for (const r of faceRows) {
+        const can = ctx.canonicalAsset(r.asset);
+        const rn = Number(String(r.run).slice(1));
+        const cur = topFaceRun.get(can);
+        if (cur === undefined) topFaceRun.set(can, rn);
+        else if (rn !== cur) continue;
+        const hold = ctx.mergedHoldOf(can);
+        if (!isOwner && hold === true) continue;
+        let val;
+        try { val = JSON.parse(r.value); } catch { continue; }
+        for (const fr of val?.frames ?? []) {
+          const t = Number(fr?.t);
+          if (!Number.isFinite(t) || t < 0) continue;
+          if (!isOwner && Array.isArray(hold) && overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) continue;
+          (fr.faces ?? []).forEach((f, faceIdx) => {
+            const vec = decodeFacePrint(f);
+            if (vec) detections.push({ asset: can, t, face_index: faceIdx, vec, box: Array.isArray(f.box) ? f.box : null });
+          });
+        }
       }
+      clusters = detections.length ? clusterFaceDetections(detections) : [];
     }
-    if (detections.length) {
-      const clusters = clusterFaceDetections(detections);
+    if (clusters.length) {
       const recurring = clusters.filter((c) => c.asset_count >= 2);
       const outliers = clusters.filter((c) => c.asset_count === 1);
       if (recurring.length >= 1 && outliers.length >= 1) {
@@ -2166,6 +2170,35 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
   const bulkFilm = { ...film, fc: finalCut(bulkStore, project) };
   const ctx = createProjectContext(bulkStore, project, reader);
   const helpers = createCheckHelpers(bulkStore, project, ctx, reader);
+  const guidanceByAsset = activeGuidanceFactsByAsset(readStore.db, project, {
+    canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
+    isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
+    includeCrossProject: true,
+  });
+  const visionFacesEnabled = readStore.settingOf(project, 'vision.faces') === true;
+  let faceClusters = [];
+  if (visionFacesEnabled) {
+    const faceDetections = [];
+    for (const [lk, arr] of latestByKey) {
+      if (!lk.endsWith('\u0000vision.faces')) continue;
+      const rawAsset = lk.slice(0, -'\u0000vision.faces'.length);
+      const can = ctx.canonicalAsset(rawAsset);
+      const hold = ctx.mergedHoldOf(can);
+      if (!isOwner && hold === true) continue;
+      for (const obs of arr) {
+        for (const fr of obs.value?.frames ?? []) {
+          const t = Number(fr?.t);
+          if (!Number.isFinite(t) || t < 0) continue;
+          if (!isOwner && Array.isArray(hold) && overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) continue;
+          (fr.faces ?? []).forEach((f, faceIdx) => {
+            const vec = decodeFacePrint(f);
+            if (vec) faceDetections.push({ asset: can, t, face_index: faceIdx, vec, box: Array.isArray(f.box) ? f.box : null });
+          });
+        }
+      }
+    }
+    if (faceDetections.length) faceClusters = clusterFaceDetections(faceDetections);
+  }
   const leafItemsByScene = new Map();
   const leaves = playableLeaves(bulkFilm.root, scope ? scope.scenes : null);
   const opsCounter = { count: 0 };
@@ -2177,7 +2210,7 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
     leafItemsByScene.set(n.id, prev ? [...prev, ...exp.items] : exp.items);
     cursor = startAt.add(exp.duration);
   }
-  const preloaded = { ctx, film: bulkFilm, helpers, scope, leafItemsByScene };
+  const preloaded = { ctx, film: bulkFilm, helpers, scope, leafItemsByScene, guidanceByAsset, visionFacesEnabled, faceClusters };
   const memo = new Map();
   const checker = {
     forVersion(versionRef) {

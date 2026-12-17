@@ -70,18 +70,8 @@ const heldOptionsSchema = {
   },
 };
 
-const methodRefSchema = {
-  anyOf: [
-    { type: 'string' },
-    { type: 'object', properties: { concept: { type: 'string' }, id: { type: 'string' }, note: { type: 'string' } }, additionalProperties: false },
-  ],
-};
-const refLinkSchema = {
-  anyOf: [
-    { type: 'string' },
-    { type: 'object', properties: { asset: { type: 'string' }, id: { type: 'string' }, metric: { type: 'string' }, note: { type: 'string' } }, additionalProperties: false },
-  ],
-};
+const methodRefSchema = { type: ['string', 'object'] };
+const refLinkSchema = { type: ['string', 'object'] };
 const songSchema = {
   type: 'object',
   properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } },
@@ -200,7 +190,7 @@ export const TOOLS = [
       properties: {
         project: { type: 'string' },
         model: { type: 'string', description: 'the model you run on, as you know it' },
-        premise: { anyOf: [{ type: 'string', maxLength: 400 }, { type: 'object', properties: { text: { type: 'string', maxLength: 400 }, premise: { type: 'string', maxLength: 400 }, class: { type: 'string', enum: ['D', 'P'] } }, additionalProperties: false }], description: 'optional one-sentence film premise' },
+        premise: { type: ['string', 'object'], description: 'optional one-sentence film premise (string or {text, class})' },
         ...declareProps,
         decisions: {
           type: 'array', minItems: 1, maxItems: 500,
@@ -462,34 +452,20 @@ export const TOOLS = [
         facts: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {
-            anyOf: [
-              {
-                type: 'object',
-                properties: {
-                  platform: { type: 'string' }, text: { type: 'string' },
-                  source: { type: 'object', properties: { url: { type: 'string' }, title: { type: 'string' } }, additionalProperties: false },
-                  as_of: { type: 'string' }, measure: { type: 'string', enum: ['export.duration'] },
-                  min: { type: 'number', minimum: 0 }, max: { type: 'number', minimum: 0 }, supersedes: { type: 'string' },
-                },
-                required: ['platform', 'text', 'source', 'as_of'],
-                additionalProperties: false,
-              },
-              {
-                type: 'object',
-                properties: {
-                  asset: { type: 'string' }, range: subjectSchema,
-                  from_s: { type: ['number', 'string'] }, to_s: { type: ['number', 'string'] },
-                  in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
-                  kind: { type: 'string', maxLength: 80 }, label: { type: 'string', maxLength: 200 },
-                  value: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
-                  source: { type: 'string', enum: ['agent'] }, checked: { type: 'string', enum: ['unverified'] },
-                  note: { type: 'string', maxLength: 1000 }, supersedes: { type: 'string' },
-                  class: { type: 'string', enum: ['D', 'P', 'N'] },
-                },
-                required: ['kind'],
-                additionalProperties: false,
-              },
-            ],
+            type: 'object',
+            properties: {
+              platform: { type: 'string' }, text: { type: 'string' },
+              source: { type: 'object', properties: { url: { type: 'string' }, title: { type: 'string' } }, additionalProperties: false },
+              as_of: { type: 'string' }, measure: { type: 'string', enum: ['export.duration'] },
+              min: { type: 'number', minimum: 0 }, max: { type: 'number', minimum: 0 }, supersedes: { type: 'string' },
+              asset: { type: 'string' }, range: { type: ['string', 'object'] },
+              from_s: { type: ['number', 'string'] }, to_s: { type: ['number', 'string'] },
+              in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
+              kind: { type: 'string', maxLength: 80 }, label: { type: 'string', maxLength: 200 },
+              value: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              note: { type: 'string', maxLength: 1000 }, class: { type: 'string', enum: ['D', 'P', 'N'] },
+            },
+            additionalProperties: false,
           },
         },
         range_facts: {
@@ -497,7 +473,7 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              asset: { type: 'string' }, range: subjectSchema,
+              asset: { type: 'string' }, range: { type: ['string', 'object'] },
               from_s: { type: ['number', 'string'] }, to_s: { type: ['number', 'string'] },
               in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
               kind: { type: 'string', maxLength: 80 }, label: { type: 'string', maxLength: 200 },
