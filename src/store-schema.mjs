@@ -13,11 +13,12 @@ import { RANGE_FACT_KINDS, RANGE_FACT_VIEWS, RANGE_FACT_TABLES } from './range-f
 import { NOTE_KINDS, NOTE_VIEWS, NOTE_TABLES } from './notes-store.mjs';
 import { ASK_KINDS, ASK_VIEWS, ASK_TABLES } from './agent-asks.mjs';
 import { PERSON_NAME_KINDS, PERSON_NAME_VIEWS, PERSON_NAME_TABLES } from './presence-store.mjs';
+import { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES } from './clip-labels.mjs';
 
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', 'project_premise', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner, ...RANGE_FACT_KINDS.owner, ...NOTE_KINDS.owner, ...ASK_KINDS.owner, ...PERSON_NAME_KINDS.owner];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', 'project_premise', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner, ...RANGE_FACT_KINDS.owner, ...NOTE_KINDS.owner, ...ASK_KINDS.owner, ...PERSON_NAME_KINDS.owner, ...CLIP_LABEL_KINDS.owner];
 export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', 'project_premise', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent, ...RANGE_FACT_KINDS.agent, ...ASK_KINDS.agent];
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -68,7 +69,7 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
-  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name') AND NEW.actor_type <> 'owner'
+  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'asset_label') AND NEW.actor_type <> 'owner'
   BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments, tags, titles, hold answers and batches, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
@@ -143,7 +144,8 @@ ${BATCH_VIEWS}
 ${RANGE_FACT_VIEWS}
 ${NOTE_VIEWS}
 ${ASK_VIEWS}
-${PERSON_NAME_VIEWS}`;
+${PERSON_NAME_VIEWS}
+${CLIP_LABEL_VIEWS}`;
 
 // Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
 export const VIEW_INDEXES = `
@@ -212,7 +214,7 @@ export const FIRST_ANALYSIS_TIER = 2;
 export const planOf = (kind) => JOB_PLAN[kind] ?? ['cpu', 2];
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   schema_version: SCHEMA_VERSION,
@@ -284,9 +286,10 @@ export function ensureSchema(db) {
   const hadNoteStates = hasTable('note_states');
   const hadAgentAsks = hasTable('agent_asks');
   const hadPersonNames = hasTable('person_names');
+  const hadAssetLabels = hasTable('asset_labels');
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames))) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadAssetLabels))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;

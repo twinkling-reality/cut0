@@ -1,0 +1,94 @@
+// Analysis-driven plain clip labels (what, who, where, when) with file name kept as a detail and
+// optional owner rename via hash-chained asset_label events.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { tmpDir, makeMedia, startTestDaemon, boardGet, ownerPost, tool, waitFor } from './helpers.mjs';
+import { extractorActor } from '../src/refusal.mjs';
+
+let d;
+let dir;
+let clipA;
+let clipB;
+
+const vec = (a, b) => [a, b, 0, 0, 0, 0, 0, 0];
+
+before(async () => {
+  dir = tmpDir('clip-labels');
+  await makeMedia(path.join(dir, 'footage'), ['clip30.mp4', 'late.mp4']);
+  d = await startTestDaemon('clip-labels', { dataDir: path.join(dir, 'data') });
+  const ing = await tool(d, d.leadToken, 'ingest', { project: 'proj', folder: path.join(dir, 'footage') });
+  assert.equal(ing.status, 200, ing.text);
+  await waitFor(() => d.store.listAssets('proj').length === 2);
+  const assets = d.store.listAssets('proj');
+  clipA = assets.find((x) => Math.round(x.duration ?? 0) === 4).id;
+  clipB = assets.find((x) => Math.round(x.duration ?? 0) === 2).id;
+
+  assert.equal((await ownerPost(d, 'setting', { project: 'proj', name: 'vision.faces', value: true })).status, 201);
+  const ext = extractorActor('vision', 'test', '1');
+  const runA = d.store.startRun(ext, 'proj', { asset: clipA, params: {} });
+  d.store.observe(runA, [
+    { name: 'vision.labels', value: { labels: [['guitar', 0.92], ['beach', 0.85], ['outdoor', 0.99]] } },
+    { name: 'vision.people', value: { max: 1, frames_with_people: 3, frames: 4 } },
+    { name: 'vision.faces', value: { frames: [{ t: 1.0, faces: [{ print: vec(1, 0) }] }] } },
+    { name: 'meta.place', value: { lat: 37.8, lon: -122.4, name: 'South Cove' }, class: 'N' },
+    { name: 'meta.taken', value: { time: '2026-03-14T09:30:00Z', day: '2026-03-14' } },
+  ]);
+  assert.equal((await ownerPost(d, 'name_person', { project: 'proj', person: 'person-1', name: 'Alex' })).status, 201);
+});
+
+after(async () => { await d?.stop(); });
+
+test('plain clip labels derive from local analysis, keep file_name detail, and support owner rename and clear', async () => {
+  const m1 = await boardGet(d, '/api/board/media?project=proj');
+  assert.equal(m1.status, 200, m1.text);
+  const rowA = m1.json.assets.find((a) => a.id === clipA);
+  const rowB = m1.json.assets.find((a) => a.id === clipB);
+
+  assert.equal(rowA.file_name, 'clip30.mp4');
+  assert.equal(rowA.name, 'clip30.mp4');
+  assert.equal(rowA.label_source, 'analysis');
+  assert.deepEqual(rowA.label_parts, {
+    what: 'guitar',
+    who: 'Alex',
+    where: 'South Cove',
+    when: 'Mar 14 morning',
+  });
+  assert.equal(rowA.label, 'Guitar at South Cove, Alex, Mar 14 morning');
+
+  // Unanalyzed clip falls back cleanly to its file name.
+  assert.equal(rowB.file_name, 'late.mp4');
+  assert.equal(rowB.label_source, 'filename');
+  assert.equal(rowB.label, 'late.mp4');
+
+  // Record view returns the same label and file_name detail.
+  const rec1 = await boardGet(d, `/api/board/asset/${clipA}/record?project=proj`);
+  assert.equal(rec1.status, 200, rec1.text);
+  assert.equal(rec1.json.label, 'Guitar at South Cove, Alex, Mar 14 morning');
+  assert.equal(rec1.json.file_name, 'clip30.mp4');
+  assert.equal(rec1.json.label_source, 'analysis');
+
+  // Owner renames clipA; file_name stays preserved.
+  const ren = await ownerPost(d, 'asset_label', { project: 'proj', asset: clipA, label: 'Opening acoustic solo' });
+  assert.equal(ren.status, 201, ren.text);
+
+  const m2 = await boardGet(d, '/api/board/media?project=proj');
+  const rowA2 = m2.json.assets.find((a) => a.id === clipA);
+  assert.equal(rowA2.label, 'Opening acoustic solo');
+  assert.equal(rowA2.label_source, 'owner');
+  assert.equal(rowA2.owner_label, 'Opening acoustic solo');
+  assert.equal(rowA2.file_name, 'clip30.mp4');
+
+  // Owner clears the rename (label: null) -> reverts cleanly to analysis label.
+  const clr = await ownerPost(d, 'asset_label', { project: 'proj', asset: clipA, label: null });
+  assert.equal(clr.status, 201, clr.text);
+
+  const m3 = await boardGet(d, '/api/board/media?project=proj');
+  const rowA3 = m3.json.assets.find((a) => a.id === clipA);
+  assert.equal(rowA3.label_source, 'analysis');
+  assert.equal(rowA3.label, 'Guitar at South Cove, Alex, Mar 14 morning');
+  assert.equal(rowA3.owner_label, undefined);
+
+  assert.equal(d.store.verifyChain().ok, true);
+  assert.deepEqual(d.store.rebuildViews().changed, []);
+});

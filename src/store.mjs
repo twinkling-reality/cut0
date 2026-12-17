@@ -40,6 +40,7 @@ import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import { noteStateStore } from './notes-store.mjs';
 import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput } from './presence-store.mjs';
+import { clipLabelStore, checkAssetLabelInput } from './clip-labels.mjs';
 import { workFor } from './scene-work.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
@@ -598,6 +599,19 @@ export function openStore(file, {
       return {
         kind: 'person_name', project, ref: person, about: null, class: cls,
         payload: { person, name, request: requestMeta(request) },
+      };
+    },
+    asset_label(input, request) {
+      const { project } = input ?? {};
+      checkProjectId(project, 'project');
+      needProject(project);
+      const { asset, label, cls } = checkAssetLabelInput(input);
+      if (!q.inProject.get(project, asset)) {
+        throw new Refusal({ field: 'asset', fix: `no asset ${JSON.stringify(asset)} in project ${project}.` }, 404);
+      }
+      return {
+        kind: 'asset_label', project, ref: asset, about: { asset }, class: cls,
+        payload: { asset, label, request: requestMeta(request) },
       };
     },
   };
@@ -1349,6 +1363,7 @@ export function openStore(file, {
   Object.assign(store, noteStateStore(db, { needProject }));
   Object.assign(store, askStore({ db, tx, append }));
   Object.assign(store, personNameStore({ db }));
+  Object.assign(store, clipLabelStore({ db }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

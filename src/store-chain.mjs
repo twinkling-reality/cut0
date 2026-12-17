@@ -15,6 +15,7 @@ import { applyRangeFacts } from './range-facts-store.mjs';
 import { applyNoteStates } from './notes-store.mjs';
 import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
+import { applyAssetLabels } from './clip-labels.mjs';
 import { COLS, ZERO, VIEWS, VIEW_INDEXES, VIEW_TABLES, SCHEMA_HASH } from './store-schema.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -640,6 +641,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       applyNoteStates(db, ev, p);
       applyAgentAsks(db, ev, p);
       applyPersonNames(db, ev, p);
+      applyAssetLabels(db, ev, p);
       break;
   }
   if (ev.project && ev.kind !== 'project') {

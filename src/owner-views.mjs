@@ -38,6 +38,7 @@ import { boardCall, boardStep } from './reasons.mjs';
 import { REVOKED } from './activity.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { boardFind } from './board-find.mjs';
+import { loadProjectLabelContext } from './clip-labels.mjs';
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -200,6 +201,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
         uses.get(r.asset).sequences.push(r.seq);
       }
     }
+    const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
     return {
       folderList,
       rows: store.listAssets(project).filter((a) => a.type !== 'sequence').flatMap((a) => {
@@ -211,7 +213,18 @@ export function createOwnerViews({ store, card = (a) => a }) {
         const name = !library
           ? (p ? path.basename(p) : a.id)
           : (fcpMediaNames.get(a.id) ?? (localPath ? path.basename(localPath) : (p ? path.basename(p) : a.id)));
-        const d = details.get(a.id) ?? {};
+        const d = details.get(a.id) ?? (fileId ? details.get(fileId) ?? {} : {});
+        const labelInfo = labelCtx.forAsset(fileId && fileId !== a.id ? (store.getAsset(fileId) ?? a) : a, {
+          fileName: name,
+          place: d.place ?? null,
+          taken: d.taken ?? a.taken ?? null,
+        });
+        const directOwnerLabel = store.getAssetLabel?.(project, a.id)?.label ?? null;
+        if (directOwnerLabel && labelInfo.owner_label !== directOwnerLabel) {
+          labelInfo.label = directOwnerLabel;
+          labelInfo.label_source = 'owner';
+          labelInfo.owner_label = directOwnerLabel;
+        }
         const hold = store.holdOf(a.id, p || null);
         const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
         const u = uses.get(a.id) ?? { n: 0, sequences: [] };
@@ -224,6 +237,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
         const tags = tagsByAsset.get(a.id) ?? [];
         return [{
           asset: a, library, file: fileId, name,
+          label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
           day: d.taken?.day ?? dayOf(d.taken?.time) ?? dayOf(a.taken) ?? dayOf(a.created), device,
           place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open',
           used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: names.get(a.id) ?? [],
@@ -310,7 +324,8 @@ export function createOwnerViews({ store, card = (a) => a }) {
           ...card(row.asset, project),
           ...(soundStatus ? { sound_status: soundStatus } : {}),
           ...(note ? { note } : {}),
-          file: row.file, name: row.name, day: row.day, device: row.device, place: row.place, held: row.held,
+          file: row.file, name: row.name, label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
+          day: row.day, device: row.device, place: row.place, held: row.held,
           uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
           film: row.film, folder: row.folder, tags: row.tags,
         };
@@ -344,9 +359,22 @@ export function createOwnerViews({ store, card = (a) => a }) {
     const filmUses = filmUsesByAsset(store, project);
     const film = filmUses.get(id) ?? (file ? filmUses.get(file) ?? null : null);
     const tags = store.assetTags(project, id);
+    const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
+    const labelInfo = labelCtx.forAsset(file && file !== id ? (store.getAsset(file) ?? asset) : asset, {
+      fileName: name,
+      place: detail('place'),
+      taken: detail('taken') ?? asset.taken ?? null,
+    });
+    const directOwnerLabel = store.getAssetLabel?.(project, id)?.label ?? null;
+    if (directOwnerLabel && labelInfo.owner_label !== directOwnerLabel) {
+      labelInfo.label = directOwnerLabel;
+      labelInfo.label_source = 'owner';
+      labelInfo.owner_label = directOwnerLabel;
+    }
     return {
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
-      file, name, film, tags, paths, hold: store.holdOf(id, paths[0]?.path ?? null),
+      file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
+      film, tags, paths, hold: store.holdOf(id, paths[0]?.path ?? null),
       camera: detail('camera'), taken: detail('taken'), place: detail('place'),
       observations,
       claims: store.listClaims({ project, asset: id }),
