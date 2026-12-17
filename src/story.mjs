@@ -49,6 +49,7 @@ import { ZERO, filmOf, snapInto, splitAt } from './scene-tree.mjs';
 import { fieldsOf, MAX_SCENES } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
+import { versionChecksFor } from './continuity.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 
 const VERSIONS = 'versions:';
@@ -169,6 +170,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const heldCls = st?.held_class ?? o.branch?.class ?? 'D';
     const rowVal = o.branch?.row ?? null;
     const heldVal = o.branch?.held ?? null;
+    const checks = o.branch && shownSide && !held ? versionChecksFor(store, project, o.branch.id, reader) : null;
     return {
       id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
       ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
@@ -181,6 +183,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       duration_s: length === null ? null : round6(length),
       steps: steps.map((s) => ({ id: s.id, do: s.do })),
       preview: held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide }),
+      ...(checks ? { checks } : {}),
       reasons: o.reasons(steps, told),
     };
   }
@@ -263,10 +266,13 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const done = x.status !== 'choose';
       const options = x.options.map((o) => {
         const ex = store.getExport(o.version);
+        const checks = ex ? versionChecksFor(store, project, o.version, reader) : null;
         return {
           id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), side: { export: o.version },
           duration_s: ex ? round6(exportVersion(readStore, ex).length.toNumber()) : null, steps: [],
-          preview: previewOf({ project, recipe: 'range', of: { export: o.version } }), status: done ? (x.version === o.version ? 'picked' : 'not picked') : 'open', reasons: null,
+          preview: previewOf({ project, recipe: 'range', of: { export: o.version } }),
+          ...(checks ? { checks } : {}),
+          status: done ? (x.version === o.version ? 'picked' : 'not picked') : 'open', reasons: null,
         };
       });
       const cells = options.map((o) => o.side);

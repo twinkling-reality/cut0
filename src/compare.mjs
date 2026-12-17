@@ -575,6 +575,13 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
             enabled: effEnabled,
             rate: segRate ?? frameRate(ctx.assetOf(asset)),
             scene,
+            sequence: seg.asset,
+            run: pctx.run,
+            projFrom,
+            projTo,
+            lane: effLane,
+            roles: Array.isArray(v.roles) ? v.roles : [],
+            splitAudio: !!(v.audio && typeof v.audio.in === 'string' && typeof v.audio.out === 'string'),
           });
         }
 
@@ -596,6 +603,13 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
                 sourceOut: audioIn.add(sShift).add(cb.sub(ca)),
                 held,
                 retimed: effRetimed,
+                item: effItem,
+                lane: effLane,
+                roles: Array.isArray(v.roles) ? v.roles : [],
+                sequence: seg.asset,
+                run: pctx.run,
+                projFrom: ca,
+                projTo: cb,
               });
             }
           } else if (asset || libAsset) {
@@ -608,6 +622,13 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
               sourceOut,
               held,
               retimed: effRetimed,
+              item: effItem,
+              lane: effLane,
+              roles: Array.isArray(v.roles) ? v.roles : [],
+              sequence: seg.asset,
+              run: pctx.run,
+              projFrom,
+              projTo,
             });
           }
         }
@@ -937,7 +958,7 @@ function sequenceInScenes(ctx, film, seqId, allowedScenes) {
   return reach.cmp(seqLen) >= 0;
 }
 
-function resolveRef(ctx, film, ref, field, { revealed, mine, scope }) {
+export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => false }, mine = () => false, scope = null } = {}) {
   const { store, project, reader } = ctx;
   const kind = parseRefKind(ref, field);
   const notFound = () => new Refusal({ field, fix: `no ref ${ref} in project ${project}.` }, 404);

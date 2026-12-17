@@ -42,6 +42,8 @@ import { createPriorRoutes } from './prior-routes.mjs';
 import { createFirstCut } from './first-cut.mjs';
 import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
+import { createMoments } from './moments.mjs';
+import { createResolve } from './resolve.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createBatches } from './batches.mjs';
@@ -298,6 +300,8 @@ export async function startDaemon(opts = {}) {
   const firstCut = createFirstCut({ store });
   const compare = createCompare({ store });
   const continuity = createContinuity({ store });
+  const moments = createMoments({ store });
+  const resolve = createResolve({ store });
 
   // ---------- the owner's session ----------
   // A secret made at each launch, mode 600 in the key folder. The board page trades a one-time code
@@ -522,7 +526,7 @@ export async function startDaemon(opts = {}) {
               : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
@@ -564,7 +568,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? listener.view(p);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());

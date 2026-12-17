@@ -25,6 +25,8 @@ import { checkScope, scopeOf, writeScopeOf } from './scene-work.mjs';
 import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { compareVersions } from './compare.mjs';
 import { continuityOf, continuitySummary, checkLoudnessThreshold } from './continuity.mjs';
+import { rankMoments, parseMomentsQuery } from './moments.mjs';
+import { resolveTimecode } from './resolve.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -719,13 +721,43 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         throw new Refusal({ field: 'uri', fix: 'continuity address is cut0://continuity/<project> or cut0://continuity/<project>/<scene>.' });
       }
       let loudnessLu;
+      let version = null;
       if (query) {
         for (const k of query.keys()) {
-          if (k !== 'loudness_lu') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://continuity: only loudness_lu is supported.` });
+          if (k !== 'loudness_lu' && k !== 'version') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://continuity: only loudness_lu and version are supported.` });
         }
         if (query.has('loudness_lu')) loudnessLu = checkLoudnessThreshold(query.get('loudness_lu'), 'loudness_lu');
+        if (query.has('version')) version = query.get('version');
       }
-      return { uri, ...continuityOf(store, proj, { scene, ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+      return { uri, ...continuityOf(store, proj, { scene, ...(version ? { version } : {}), ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
+    if (uri.startsWith('cut0://moments/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const mm = /^cut0:\/\/moments\/([^/]+)$/.exec(baseUri);
+      if (!mm) throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>[?from=&to=&max_s=&in_film=false&sort=climax&limit=].' });
+      let proj;
+      try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
+      return { uri, ...rankMoments(store, proj, parseMomentsQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://resolve/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const rm = /^cut0:\/\/resolve\/([^/]+)\/([^/]+)$/.exec(baseUri);
+      if (!rm) throw new Refusal({ field: 'uri', fix: 'resolve address is cut0://resolve/<project>/<sequence>?t=<seconds or timecode>.' });
+      let proj; let sequence;
+      try {
+        proj = decodeURIComponent(rm[1]);
+        sequence = decodeURIComponent(rm[2]);
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'resolve address is cut0://resolve/<project>/<sequence>?t=<seconds or timecode>.' });
+      }
+      for (const k of query.keys()) {
+        if (k !== 't') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://resolve: only t is supported.` });
+      }
+      return { uri, ...resolveTimecode(store, proj, { sequence, t: query.get('t'), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
     }
     if ((m = /^cut0:\/\/scene\/([^/]+)\/([^/]+)$/.exec(uri))) {
       let scene;
