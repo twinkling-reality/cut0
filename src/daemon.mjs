@@ -33,7 +33,7 @@ import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
-import { sendJson, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
+import { sendJson, attachJsonBuf, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
@@ -257,6 +257,7 @@ export async function startDaemon(opts = {}) {
   const servers = [await listenOn(http.createServer(), opts.port ?? DEFAULT_PORT, '127.0.0.1').catch((e) => { store.close(); throw e; })];
   const port = servers[0].address().port;
   try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
+  for (const s of servers) s.on('connection', (sock) => sock.setNoDelay(true));
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
@@ -328,7 +329,25 @@ export async function startDaemon(opts = {}) {
   // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
   const sessionKey = crypto.createSecretKey(Buffer.from(session));
   const sign = (p, exp) => crypto.createHmac('sha256', sessionKey).update(`media\n${p}\n${exp}`).digest('base64url');
-  const signed = (p) => { const exp = Math.floor(Date.now() / 1000) + MEDIA_TTL_S; return `${p}?exp=${exp}&sig=${sign(p, exp)}`; };
+  let signBucket = -1;
+  const signCache = new Map();
+  const signed = (p) => {
+    const bucket = Math.floor(Date.now() / 30000);
+    if (bucket !== signBucket) { signBucket = bucket; signCache.clear(); }
+    let hit = signCache.get(p);
+    if (!hit) {
+      const exp = bucket * 30 + MEDIA_TTL_S;
+      hit = `${p}?exp=${exp}&sig=${sign(p, exp)}`;
+      if (signCache.size >= 8192) signCache.clear();
+      signCache.set(p, hit);
+    }
+    return hit;
+  };
+  const qJobsSig = store.db.prepare(
+    "SELECT count(*) AS n, coalesce(max(id), 0) AS m, coalesce(max(coalesce(ended, started, created)), '') AS t, coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS r, coalesce(sum(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS d, coalesce(sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS f FROM jobs",
+  );
+  const qSeenSig = store.db.prepare("SELECT count(*) AS n, coalesce(max(event_id), 0) AS e, coalesce(max(time), '') AS t FROM owner_seen");
+  const stateCache = new Map();
   const signedNow = (p, url) => {
     const exp = Number(url.searchParams.get('exp'));
     const now = Math.floor(Date.now() / 1000);
@@ -599,20 +618,35 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
+          const bucket = Math.floor(Date.now() / 30000);
+          const js = qJobsSig.get();
+          const ss = qSeenSig.get();
+          const paused = ingest.paused;
+          const waitNote = ingest.waitNote?.() ?? '';
+          const stateKey = `${store.head().hash}|${js.n}:${js.m}:${js.t}:${js.r}:${js.d}:${js.f}|${ss.n}:${ss.e}:${ss.t}|${store.activity.lastId()}|${previews.version()}|${JSON.stringify(paused ?? null)}|${waitNote}|${bucket}`;
+          const cacheSlot = project ?? '';
+          const hit = stateCache.get(cacheSlot);
+          if (hit && hit.key === stateKey) return sendJson(res, 200, hit.body);
           const projects = store.listProjects();
           let assets = [];
           if (project) {
             const firstPaths = store.hasHolds() ? store.assetFirstPaths(project) : null;
             assets = store.listAssets(project).map((a) => assetCard(a, project, firstPaths ? (firstPaths.get(a.id) ?? null) : null));
           }
-          return sendJson(res, 200, {
+          const jobSum = store.jobSummary(project);
+          const body = {
             projects, queue: store.queue(project).map(present),
             posts: store.listPosts({ project }).slice(-200).map(present),
             assets,
             claims: project ? store.listClaims({ project, limit: 1000 }) : [],
-            jobs: { ...store.jobSummary(project), paused: ingest.paused, line: ingest.statusLine(store.jobSummary(project)) }, exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
+            jobs: { ...jobSum, paused, line: ingest.statusLine(jobSum) },
+            exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
             since_seen: project ? store.sinceSeen(project) : store.sinceSeenAll(),
-          });
+          };
+          attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
+          if (stateCache.size >= 16) stateCache.clear();
+          stateCache.set(cacheSlot, { key: stateKey, body });
+          return sendJson(res, 200, body);
         }
         let m = /^\/api\/board\/post\/(p\d+)$/.exec(p);
         if (m) { const post = store.getPost(m[1]); return post ? sendJson(res, 200, present(post)) : sendJson(res, 404, { error: 'no such post' }); }

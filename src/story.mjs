@@ -38,6 +38,7 @@
 // level is the work unless the owner names another (levels.mjs). Every lane that made an option
 // hears of it in its inbox (store.inbox). A run's versions are picked with run_pick.
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { attachJsonBuf, getJsonBuf } from './media.mjs';
 import { OWNER, requestMeta } from './store.mjs';
 import { MAX_COMPARED, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
 import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from './preview-plan.mjs';
@@ -62,12 +63,46 @@ const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () =>
 const num = (id) => Number(String(id).slice(1));
 const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
 
+const storyCache = new WeakMap();
+const storyShownIds = new WeakMap();
+let nextStoryShownId = 1;
+const storyShownKey = (fn) => {
+  if (typeof fn !== 'function') return 'none';
+  let id = storyShownIds.get(fn);
+  if (!id) { id = nextStoryShownId++; storyShownIds.set(fn, id); }
+  return String(id);
+};
+
 // reader: { owner, seen(project, class), shown(about), lane }, the owner's or an agent's (door-graph.mjs).
 // scene: the scene the tree starts at (an id or a key); by default the film.
 export function storyOf(store, project, { previews = null, runner = null, scene = null, reader } = {}) {
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
   store.needProject(project);
+  const head = store.head?.()?.hash ?? null;
+  const previewVer = previews ? (typeof previews.version === 'function' ? previews.version() : null) : 0;
+  const runnerVer = runner && reader.owner
+    ? (typeof store.activity?.lastId === 'function' ? `${store.activity.lastId()}|${runner.live?.size ?? 0}` : null)
+    : '';
+  const canCache = head !== null && previewVer !== null && runnerVer !== null;
+  let cacheSlot = null;
+  let cacheKey = null;
+  if (canCache) {
+    cacheSlot = storyCache.get(store);
+    if (!cacheSlot || cacheSlot.head !== head) {
+      cacheSlot = { head, entries: new Map() };
+      storyCache.set(store, cacheSlot);
+    }
+    const visKey = reader.owner
+      ? 'O'
+      : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
+    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewVer}\0${runnerVer}`;
+    const hit = cacheSlot.entries.get(cacheKey);
+    if (hit && Date.now() < hit.minTokenExpiry) {
+      const needsPreviewKick = scene !== null && reader.owner && hit.res.film?.preview && !['ready', 'none'].includes(hit.res.film.preview.status);
+      if (!needsPreviewKick) return hit.res;
+    }
+  }
   const once = (fn) => { const m = new Map(); return (k) => { if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
   const assetOf = once((id) => store.getAsset(id));
   const readStore = Object.assign(Object.create(store), { getAsset: assetOf });
@@ -497,7 +532,18 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   };
   // Who works where: the newest work of each lane whose token is live.
   const now = Date.now();
-  const tokened = new Set(store.tokens().filter((t) => !t.revoked && (!t.expires || now < Date.parse(t.expires))).map((t) => t.lane));
+  const allTokens = store.tokens();
+  let minTokenExpiry = Infinity;
+  const tokened = new Set();
+  for (const t of allTokens) {
+    if (t.revoked) continue;
+    if (t.expires) {
+      const expMs = Date.parse(t.expires);
+      if (now >= expMs) continue;
+      if (Number.isFinite(expMs) && expMs < minTokenExpiry) minTokenExpiry = expMs;
+    }
+    tokened.add(t.lane);
+  }
   const newestWork = new Map();
   for (const w of store.listWork(project)) newestWork.set(w.lane, w);
   const working = [...newestWork.values()].filter((w) => tokened.has(w.lane) && (w.scene || w.thread)).map((w) => ({
@@ -640,13 +686,18 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const prior_routes = liveRoutes
     .filter(({ pieces }) => whole || pieces.some((pc) => pc.live_replaced_by.some((id) => inTree.has(id))))
     .map(priorRouteOut);
-  return {
+  const result = {
     project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
     prior_routes,
     working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), unplaced: rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };
+  if (cacheSlot && cacheKey) {
+    if (cacheSlot.entries.size >= 32) cacheSlot.entries.clear();
+    cacheSlot.entries.set(cacheKey, { res: result, minTokenExpiry });
+  }
+  return result;
 }
 
 // Every choice in a story's tree, with the scene it is on.
@@ -724,7 +775,9 @@ export function createStory({ store, previews, runner = null }) {
     route(p, q) {
       if (p !== '/api/board/story') return undefined;
       if (q.has('part')) throw new Refusal({ field: 'part', fix: 'parts are scenes now: ask for &scene=<id or key> in place of &part=.' });
-      return storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER });
+      const res = storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER });
+      if (!getJsonBuf(res)) attachJsonBuf(res, Buffer.from(JSON.stringify(res)));
+      return res;
     },
   };
 }

@@ -107,7 +107,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 const SPEECH_PRIVATE = Object.freeze({ withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' });
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x, previews = null }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
@@ -527,7 +527,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     return { ...v, scenes };
   }
   let briefMemo = { head: null, byKey: new Map() };
-  const brief = (a = {}) => {
+  let mdBriefMemo = { head: null, byKey: new Map() };
+  const briefCached = (a = {}) => {
     const project = a.project;
     store.needProject(project);
     const d = declared(a);
@@ -537,7 +538,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const capKey = `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
     const bKey = `${project}\0${laneNow}\0${capKey}\0${d.scene ?? ''}\0${d.scene_name ?? ''}\0${(d.topics ?? []).join(',')}`;
     const cached = briefMemo.byKey.get(bKey);
-    if (cached) return { ...cached };
+    if (cached) return cached;
     const p = store.getProject(project);
     // A lane given work (scene-work.mjs) is briefed on it when it names no scene.
     const w = d.scene || d.scene_name !== undefined ? null : scopeOf(store, calling.getStore());
@@ -568,7 +569,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
     const levels = levelsView(project);
-    const res = {
+    const rawRes = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
@@ -579,10 +580,23 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
     };
+    const res = guard(rawRes);
+    const jsonStr = JSON.stringify(res);
+    const prefixBuf = Buffer.from(jsonStr.slice(0, -1));
+    const pushedIds = [];
+    const standingById = new Map();
+    for (const p of Array.isArray(res.standing) ? res.standing : []) {
+      if (typeof p?.id === 'string' && !standingById.has(p.id)) {
+        standingById.set(p.id, p);
+        if (pushedIds.length < 5000) pushedIds.push(p.id);
+      }
+    }
+    const entry = { res, prefixBuf, pushedIds, standingById };
     if (briefMemo.byKey.size >= 32) briefMemo.byKey.delete(briefMemo.byKey.keys().next().value);
-    briefMemo.byKey.set(bKey, res);
-    return { ...res };
+    briefMemo.byKey.set(bKey, entry);
+    return entry;
   };
+  const brief = (a = {}) => ({ ...briefCached(a).res });
   function precedentsOf(project, sceneText) {
     store.needProject(project);
     const named = sceneText ? store.sceneFor(project, sceneText) : null;
@@ -910,6 +924,20 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
       if (!MD_VIEWS.includes(m[2])) throw new Refusal({ field: 'uri', fix: `the Markdown views are ${MD_VIEWS.map((v) => `cut0://md/<project>/${v}`).join(', ')}.` }, 404);
       if (m[2] === 'glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };
       store.needProject(m[1]);
+      if (m[2] === 'brief') {
+        const head = store.head().hash;
+        if (mdBriefMemo.head !== head) mdBriefMemo = { head, byKey: new Map() };
+        const laneNow = calling.getStore() ?? '';
+        const capKey = `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
+        const mKey = `${m[1]}\0${laneNow}\0${capKey}`;
+        const hit = mdBriefMemo.byKey.get(mKey);
+        if (hit) return hit;
+        const obj = guard({ uri, mimeType: 'text/markdown', markdown: markdown.brief(m[1]) });
+        markClean(obj, Buffer.from(JSON.stringify(obj)));
+        if (mdBriefMemo.byKey.size >= 32) mdBriefMemo.byKey.delete(mdBriefMemo.byKey.keys().next().value);
+        mdBriefMemo.byKey.set(mKey, obj);
+        return obj;
+      }
       return { uri, mimeType: 'text/markdown', markdown: markdown[m[2]](m[1]) };
     }
     return null;
@@ -941,5 +969,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

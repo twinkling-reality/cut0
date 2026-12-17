@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 import { Refusal, singleLine } from './refusal.mjs';
 import { lineFor } from './activity-lines.mjs';
+import { pendingPushedForDb } from './activity.mjs';
 
 export const MARKS = Object.freeze({ shapes: 8, colours: 6 });
 export const ROLE_KINDS = Object.freeze({ owner: ['role_merge'], daemon: ['role', 'role_join'] });
@@ -173,19 +174,40 @@ export function applyRoles(db, ev, p) {
 // ---------- the store's part ----------
 
 // daemon: the actor that writes joins. running(): the calls in flight, by lane (the activity log's).
+const pendingIndexCache = new WeakMap();
+function pendingIndexOf(ids) {
+  let m = pendingIndexCache.get(ids);
+  if (!m) {
+    m = new Map();
+    for (let i = 0; i < ids.length; i++) m.set(ids[i], i);
+    pendingIndexCache.set(ids, m);
+  }
+  return m;
+}
+
 export function roleStore({ db, tx, append, daemon, running = () => [], now = () => Date.now() }) {
+  const qRoleRow = db.prepare('SELECT * FROM roles WHERE key = ?');
+  const qMergedInto = db.prepare('SELECT key FROM roles WHERE merged_into = ? ORDER BY event');
+  const qLaneRole = db.prepare('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1');
+  const qLaneJoinLast = db.prepare('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1');
+  const qTeamTitle = db.prepare('SELECT team_title FROM role_joins WHERE team = ? AND team_title IS NOT NULL ORDER BY event LIMIT 1');
+  const qRolesOpen = db.prepare('SELECT * FROM roles WHERE merged_into IS NULL ORDER BY event');
+  const qCurrentLanes = db.prepare('SELECT lane, role, max(event) AS event FROM role_joins GROUP BY lane');
+  const qLastCalls = db.prepare('SELECT c.* FROM calls c JOIN (SELECT lane, max(id) AS id FROM calls WHERE lane IN (SELECT lane FROM role_joins) GROUP BY lane) m ON c.id = m.id');
+  const qPushedByCall = db.prepare("SELECT record FROM call_records WHERE call = ? AND change = 'pushed' ORDER BY rowid LIMIT ?");
+  const qPushedByRec = db.prepare("SELECT call FROM call_records WHERE record = ? AND change = 'pushed'");
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
-  const roleRow = (key) => (typeof key === 'string' && key ? get('SELECT * FROM roles WHERE key = ?', key) ?? null : null);
+  const roleRow = (key) => (typeof key === 'string' && key ? qRoleRow.get(key) ?? null : null);
   const resolve = (key) => resolveKey(db, key);
   const mark = (r) => ({ shape: r.shape, colour: r.colour });
   const brief = (r) => (r ? { role: r.key, name: r.name, mark: mark(r) } : null);
-  const laneRole = (lane) => get('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', lane)?.role ?? null;
+  const laneRole = (lane) => qLaneRole.get(lane)?.role ?? null;
   // Every role merged into this one, itself first.
   function groupOf(key) {
     const out = [key];
-    for (let i = 0; i < out.length && out.length < 1000; i++) for (const r of all('SELECT key FROM roles WHERE merged_into = ? ORDER BY event', out[i])) out.push(r.key);
+    for (let i = 0; i < out.length && out.length < 1000; i++) for (const r of qMergedInto.all(out[i])) out.push(r.key);
     return out;
   }
   const marks = (sql, ...a) => all(sql, ...a).map(mark);
@@ -198,7 +220,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     for (const r of running()) add(laneRole(r.lane));
     return [...keys].map(roleRow).filter(Boolean).map(mark);
   }
-  const teamTitle = (team) => (team ? get('SELECT team_title FROM role_joins WHERE team = ? AND team_title IS NOT NULL ORDER BY event LIMIT 1', team)?.team_title ?? null : null);
+  const teamTitle = (team) => (team ? qTeamTitle.get(team)?.team_title ?? null : null);
   const workOut = (j) => ({
     event: j.event, time: j.at, role: j.role, name: j.name, lane: j.lane, source: j.source, ...(j.by ? { by: j.by } : {}), ...(j.agent ? { agent: j.agent } : {}),
     team: j.team ? { id: j.team, title: j.team_title ?? teamTitle(j.team) } : null, title: j.title, project: j.project, class: j.class,
@@ -248,10 +270,9 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     const t = now();
     const runningNow = running();
     const runningLanes = new Set(runningNow.map((r) => r.lane));
-    const current = new Map(all('SELECT lane, role, max(event) AS event FROM role_joins GROUP BY lane').map((r) => [r.lane, r.role]));
-    const lastCall = new Map(all(`SELECT c.* FROM calls c JOIN (SELECT lane, max(id) AS id FROM calls WHERE lane IN (SELECT lane FROM role_joins) GROUP BY lane) m
-      ON c.id = m.id`).map((c) => [c.lane, c]));
-    const agents = all('SELECT * FROM roles WHERE merged_into IS NULL ORDER BY event').map((r) => {
+    const current = new Map(qCurrentLanes.all().map((r) => [r.lane, r.role]));
+    const lastCall = new Map(qLastCalls.all().map((c) => [c.lane, c]));
+    const agents = qRolesOpen.all().map((r) => {
       const group = groupOf(r.key);
       const qs = group.map(() => '?').join(', ');
       const joins = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC`, ...group);
@@ -295,21 +316,25 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     // The calls of each lane while it had this role: from its join to its next one. A lane's first
     // join also takes the calls it made before.
     const ownKindsSql = OWN_KINDS.map((k) => `'${k}'`).join(', ');
-    const callIds = works.length
+    const callRows = works.length
       ? all(`WITH w AS (
             SELECT r.lane,
               CASE WHEN EXISTS (SELECT 1 FROM role_joins p WHERE p.lane = r.lane AND p.event < r.event) THEN r.at ELSE '' END AS since,
               coalesce((SELECT x.at FROM role_joins x WHERE x.lane = r.lane AND x.event > r.event ORDER BY x.event LIMIT 1), '${LATER}') AS until
             FROM role_joins r WHERE r.role IN (${qs})),
-          c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until)
-          SELECT id FROM c UNION SELECT l.other AS id FROM call_links l JOIN c ON l.call = c.id`, ...group).map((r) => r.id)
+          c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until),
+          d AS (SELECT id FROM c UNION SELECT l.other AS id FROM call_links l JOIN c ON l.call = c.id)
+          SELECT x.id, x.time, x.lane, x.project FROM calls x JOIN d ON x.id = d.id ORDER BY x.id DESC`, ...group)
       : [];
-    const rows = !callIds.length ? []
-      : callIds.length <= 500
-        ? all(`SELECT r.record, r.change, r.kind, r.call, x.time, x.lane, x.project FROM call_records r JOIN calls x ON x.id = r.call
-            WHERE r.call IN (${callIds.map(() => '?').join(', ')})
-            AND r.change IN ('created', 'changed', 'pushed') AND coalesce(r.kind, '') NOT IN (${ownKindsSql})
-            ORDER BY r.call DESC LIMIT 5000`, ...callIds)
+    const callMeta = new Map(callRows.map((c) => [c.id, c]));
+    const touched = new Map();
+    if (callRows.length) {
+      const touchLim = Math.max(n * 4, 40);
+      const touchRows = callRows.length <= 500
+        ? all(`SELECT r.record, r.change, r.kind, r.call FROM call_records r
+            WHERE r.call IN (${callRows.map(() => '?').join(', ')})
+            AND r.change IN ('created', 'changed') AND coalesce(r.kind, '') NOT IN (${ownKindsSql})
+            ORDER BY r.call DESC LIMIT ?`, ...callRows.map((c) => c.id), touchLim)
         : all(`WITH w AS (
             SELECT r.lane,
               CASE WHEN EXISTS (SELECT 1 FROM role_joins p WHERE p.lane = r.lane AND p.event < r.event) THEN r.at ELSE '' END AS since,
@@ -317,24 +342,79 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
             FROM role_joins r WHERE r.role IN (${qs})),
           c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until),
           d AS (SELECT id FROM c UNION SELECT l.other FROM call_links l JOIN c ON l.call = c.id)
-          SELECT r.record, r.change, r.kind, r.call, x.time, x.lane, x.project FROM call_records r JOIN d ON r.call = d.id JOIN calls x ON x.id = r.call
-          WHERE r.change IN ('created', 'changed', 'pushed') AND coalesce(r.kind, '') NOT IN (${ownKindsSql})
-          ORDER BY r.call DESC LIMIT 5000`, ...group);
-    const touched = new Map();
-    const pushed = new Map();
-    for (const r of rows) {
-      if (r.change === 'pushed') {
-        const p = pushed.get(r.record);
-        if (p) p.times++;
-        else pushed.set(r.record, { precedent: r.record, times: 1, last: r.time, project: r.project });
-      } else if (!touched.has(r.record)) touched.set(r.record, { record: r.record, change: r.change, kind: r.kind, time: r.time, lane: r.lane, project: r.project });
+          SELECT r.record, r.change, r.kind, r.call FROM call_records r JOIN d ON r.call = d.id
+          WHERE r.change IN ('created', 'changed') AND coalesce(r.kind, '') NOT IN (${ownKindsSql})
+          ORDER BY r.call DESC LIMIT ?`, ...group, touchLim);
+      for (const r of touchRows) {
+        if (!touched.has(r.record)) {
+          const c = callMeta.get(r.call);
+          if (c) touched.set(r.record, { record: r.record, change: r.change, kind: r.kind, time: c.time, lane: c.lane, project: c.project });
+        }
+      }
+    }
+    const pushed = [];
+    if (callRows.length) {
+      const pending = pendingPushedForDb(db);
+      const pendingByCall = new Map();
+      if (pending && pending.length) {
+        for (let pi = 0; pi < pending.length; pi++) {
+          const item = pending[pi];
+          if (callMeta.has(item.callId)) pendingByCall.set(item.callId, item);
+        }
+      }
+      const need = Math.max(n * 2, 40);
+      const candIds = [];
+      const candSet = new Set();
+      for (let i = 0; i < callRows.length && candIds.length < need; i++) {
+        const c = callRows[i];
+        const pend = pendingByCall.get(c.id);
+        if (pend) {
+          for (let idx = pend.offset; idx < pend.ids.length && candIds.length < need; idx++) {
+            const rec = pend.ids[idx];
+            if (!candSet.has(rec)) { candSet.add(rec); candIds.push(rec); }
+          }
+        }
+        if (candIds.length < need) {
+          for (const r of qPushedByCall.all(c.id, need)) {
+            if (!candSet.has(r.record)) {
+              candSet.add(r.record);
+              candIds.push(r.record);
+              if (candIds.length >= need) break;
+            }
+          }
+        }
+      }
+      const pendingItems = pendingByCall.size ? [...pendingByCall.values()] : null;
+      for (let i = 0; i < candIds.length; i++) {
+        const rec = candIds[i];
+        let times = 0;
+        let lastCall = null;
+        for (const r of qPushedByRec.all(rec)) {
+          const c = callMeta.get(r.call);
+          if (!c) continue;
+          times++;
+          if (!lastCall || c.id > lastCall.id) lastCall = c;
+        }
+        if (pendingItems) {
+          for (let pi = 0; pi < pendingItems.length; pi++) {
+            const item = pendingItems[pi];
+            const pos = pendingIndexOf(item.ids).get(rec);
+            if (pos !== undefined && pos >= item.offset) {
+              times++;
+              const c = callMeta.get(item.callId);
+              if (c && (!lastCall || c.id > lastCall.id)) lastCall = c;
+            }
+          }
+        }
+        if (times > 0 && lastCall) pushed.push({ precedent: rec, times, last: lastCall.time, project: lastCall.project });
+      }
     }
     const canonRow = roleRow(canon);
     return {
       role: row.key, name: row.name, mark: mark(row), project: row.project, class: row.class,
       ...(canon !== key ? { merged_into: brief(canonRow) } : {}),
       also: group.slice(1).map((k) => brief(roleRow(k))),
-      works, touched: [...touched.values()].slice(0, n), pushed: [...pushed.values()].slice(0, n),
+      works, touched: [...touched.values()].slice(0, n), pushed: pushed.slice(0, n),
       merges: all(`SELECT * FROM role_merges WHERE from_role IN (${qs}) OR into_role IN (${qs}) ORDER BY event`, ...group, ...group)
         .map((m) => ({ event: m.event, time: m.time, from: m.from_role, into: m.into_role, applied: !!m.applied, note: m.note })),
     };
@@ -368,7 +448,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     getRole: (keyOrName) => brief(roleRow(roleKey(keyOrName))),
     // The lane's newest work: its role, title, team and project, or null before it joined one.
     workOfLane(lane) {
-      const j = typeof lane === 'string' ? get('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', lane) : null;
+      const j = typeof lane === 'string' ? qLaneJoinLast.get(lane) : null;
       return j ? workOut(j) : null;
     },
   };
@@ -387,25 +467,33 @@ export function roleViews({ store, seen, precedent }) {
     role: r.role, name: r.name, mark: r.mark, ...(r.also.some(shown) ? { also: r.also.filter(shown).map((a) => a.name) } : {}),
     works: r.works, recent: [...new Set(r.recent.filter(shown).filter(within(bound)).map((w) => w.title))].slice(0, 3), last_seen: r.last_seen,
   }));
-  function history(key, { lane = null, limit = 50, bound = null } = {}) {
+  function history(key, { lane = null, limit = 50, bound = null, maxPushed = limit, standingById = null } = {}) {
     const h = store.roleHistory(key, { limit });
     if (!h || !shown(h)) return null;
+    const pushed = [];
+    for (const p of h.pushed) {
+      if (bound && p.project !== bound) continue;
+      const view = standingById?.get(p.precedent) ?? precedent(p.precedent);
+      if (!view) continue;
+      pushed.push({ id: p.precedent, uri: `cut0://precedent/${p.precedent}`, line: view.line, times: p.times });
+      if (pushed.length >= maxPushed) break;
+    }
     return {
       role: h.role, name: h.name, mark: h.mark, ...(h.merged_into ? { merged_into: h.merged_into } : {}),
       works: h.works.filter(shown).filter(within(bound)).map((w) => ({
         time: w.time, lane: w.lane, ...(lane && w.lane === lane ? { you: true } : {}), source: w.source, title: w.title, team: w.team, ...(w.project ? { project: w.project } : {}),
       })),
-      pushed: h.pushed.filter(within(bound)).map((p) => ({ ...p, view: precedent(p.precedent) })).filter((p) => p.view).map((p) => ({ id: p.precedent, uri: `cut0://precedent/${p.precedent}`, line: p.view.line, times: p.times })),
+      pushed,
       touched: h.touched.filter(within(bound)).map((x) => x.record),
     };
   }
   return {
     // The brief's part: the known roles with their recent titles, and the caller's own role with
     // what it did before (its earlier works, the precedents pushed to it, the records it changed).
-    brief(lane, bound = null) {
+    brief(lane, bound = null, standingById = null) {
       const known = knownOf(store.roleRoster(), bound).slice(0, 30);
       const mine = store.roleOfLane(lane);
-      const h = mine ? history(mine.role, { lane, limit: 20, bound }) : null;
+      const h = mine ? history(mine.role, { lane, limit: 20, bound, maxPushed: 10, standingById }) : null;
       const you = mine && h ? {
         role: mine.role, name: mine.name, mark: mine.mark,
         before: [...new Set(h.works.filter((w) => !w.you && w.title).map((w) => w.title))].slice(0, 5),

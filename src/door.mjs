@@ -91,8 +91,8 @@ export function createDoor({
   }
   sweepExports();
   const calls = new Map();
-  const { nValues, blank, guard, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
-  const graph = createGraphDoor({ store, notes, guard, previews });
+  const { nValues, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
+  const graph = createGraphDoor({ store, notes, guard, markClean, previews });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.
@@ -349,7 +349,7 @@ export function createDoor({
       } catch (e) { log(`activity log: ${e.message}`); }
     };
     const run = () => {
-      if (store.activity.carries?.(JSON.stringify(args ?? {}) + JSON.stringify(ctx?.client ?? null))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+      if ((store.activity.hasSecrets?.() ?? true) && store.activity.carries?.(JSON.stringify(args ?? {}) + JSON.stringify(ctx?.client ?? null))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
       return fn();
     };
     let out;
@@ -362,7 +362,7 @@ export function createDoor({
   const { tools, readUri } = createDoorTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-    exportDir, partOf, withHolds, wholly, baseShown,
+    exportDir, partOf, withHolds, wholly, baseShown, guard, markClean,
   });
 
   // ---------- lane tokens ----------

@@ -37,6 +37,17 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { sha256 } from './redact.mjs';
 import { treesOf } from './trees.mjs';
+import { jsonBufLength, getPushedIds } from './media.mjs';
+
+const flushByDb = new WeakMap();
+const pendingByDb = new WeakMap();
+export function flushActivityDb(db) {
+  const fn = db ? flushByDb.get(db) : null;
+  if (fn) fn();
+}
+export function pendingPushedForDb(db) {
+  return db ? (pendingByDb.get(db) ?? null) : null;
+}
 
 // The runner's rows that are a run's state (runner.mjs), among them whether its reasons still wait
 // for the owner's pick (reasons.mjs): one or two of each a run, and no prune cuts or removes them.
@@ -60,6 +71,7 @@ CREATE INDEX IF NOT EXISTS calls_tool ON calls (tool, id);
 CREATE INDEX IF NOT EXISTS calls_project ON calls (project, id);
 CREATE TABLE IF NOT EXISTS call_records (call INTEGER NOT NULL, record TEXT NOT NULL, change TEXT NOT NULL, kind TEXT, PRIMARY KEY (record, call, change));
 CREATE INDEX IF NOT EXISTS call_records_call ON call_records (call);
+CREATE INDEX IF NOT EXISTS call_records_call_change ON call_records (call, change);
 CREATE INDEX IF NOT EXISTS calls_refused ON calls (lane, id) WHERE status >= 400 AND records = 0;
 CREATE TABLE IF NOT EXISTS call_prunes (id INTEGER PRIMARY KEY, time TEXT NOT NULL, lane TEXT, kind TEXT NOT NULL CHECK (kind IN ('refused', 'args', 'rows')),
   upto INTEGER NOT NULL, rows INTEGER NOT NULL, bytes INTEGER NOT NULL, heir TEXT NOT NULL);
@@ -264,7 +276,9 @@ export function summaryOf(result, { clean = (s) => s } = {}) {
   if (result === undefined || result === null) return null;
   if (typeof result !== 'object') return { value: typeof result === 'string' ? clean(result).slice(0, 200) : result };
   let bytes = 0;
-  try { bytes = Buffer.byteLength(JSON.stringify(result) ?? ''); } catch { bytes = 0; }
+  const cachedLen = jsonBufLength(result);
+  if (cachedLen !== null) bytes = cachedLen;
+  else { try { bytes = Buffer.byteLength(JSON.stringify(result) ?? ''); } catch { bytes = 0; } }
   const s = { bytes };
   if (typeof result.line === 'string') s.line = clean(result.line).slice(0, 500);
   const counts = {};
@@ -378,6 +392,94 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const insert = db.prepare(`INSERT INTO calls (time, lane, via, tool, project, args, result, status, refusal, records, ms, class, declared_model, client)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insertRecord = db.prepare('INSERT OR IGNORE INTO call_records (call, record, change, kind) VALUES (?, ?, ?, ?)');
+  const RECORD_BATCH = 200;
+  const insertRecordBatch = db.prepare(
+    `INSERT OR IGNORE INTO call_records (call, record, change, kind) VALUES ${Array(RECORD_BATCH).fill('(?, ?, ?, ?)').join(', ')}`,
+  );
+  const insertRecordsFast = (callId, recs) => {
+    const n = recs.length;
+    let i = 0;
+    if (n >= RECORD_BATCH) {
+      const batchParams = new Array(RECORD_BATCH * 4);
+      for (; i + RECORD_BATCH <= n; i += RECORD_BATCH) {
+        for (let j = 0; j < RECORD_BATCH; j++) {
+          const x = recs[i + j];
+          const off = j * 4;
+          batchParams[off] = callId;
+          batchParams[off + 1] = x.record;
+          batchParams[off + 2] = x.change;
+          batchParams[off + 3] = x.kind ?? null;
+        }
+        insertRecordBatch.run(...batchParams);
+      }
+    }
+    for (; i < n; i++) {
+      const x = recs[i];
+      insertRecord.run(callId, x.record, x.change, x.kind ?? null);
+    }
+  };
+  let lastRowId = db.prepare('SELECT coalesce(max(id), 0) AS id FROM calls').get()?.id ?? 0;
+  const pendingPushed = [];
+  let flushTimer = null;
+  const DEFER_THRESHOLD = 64;
+  const FLUSH_CHUNK = 250;
+  function insertPushedSlice(callId, ids, from, to) {
+    let i = from;
+    if (to - i >= RECORD_BATCH) {
+      const batchParams = new Array(RECORD_BATCH * 4);
+      for (; i + RECORD_BATCH <= to; i += RECORD_BATCH) {
+        for (let j = 0; j < RECORD_BATCH; j++) {
+          const off = j * 4;
+          batchParams[off] = callId;
+          batchParams[off + 1] = ids[i + j];
+          batchParams[off + 2] = 'pushed';
+          batchParams[off + 3] = 'precedent';
+        }
+        insertRecordBatch.run(...batchParams);
+      }
+    }
+    for (; i < to; i++) insertRecord.run(callId, ids[i], 'pushed', 'precedent');
+  }
+  function scheduleFlush() {
+    if (flushTimer || !pendingPushed.length) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      if (!pendingPushed.length) return;
+      const head = pendingPushed[0];
+      const nextEnd = Math.min(head.ids.length, head.offset + FLUSH_CHUNK);
+      try {
+        db.exec('BEGIN');
+        insertPushedSlice(head.callId, head.ids, head.offset, nextEnd);
+        db.exec('COMMIT');
+        head.offset = nextEnd;
+        if (head.offset >= head.ids.length) pendingPushed.shift();
+      } catch {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        pendingPushed.length = 0;
+        return;
+      }
+      if (pendingPushed.length) scheduleFlush();
+    }, 150);
+    flushTimer.unref?.();
+  }
+  function flushPending() {
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    if (!pendingPushed.length) return;
+    db.exec('BEGIN');
+    try {
+      while (pendingPushed.length) {
+        const head = pendingPushed[0];
+        insertPushedSlice(head.callId, head.ids, head.offset, head.ids.length);
+        pendingPushed.shift();
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw e;
+    }
+  }
+  flushByDb.set(db, flushPending);
+  pendingByDb.set(db, pendingPushed);
   const recordsFor = db.prepare('SELECT record, change, kind FROM call_records WHERE call = ? ORDER BY rowid LIMIT ?');
   const hasKey = db.prepare('SELECT call FROM call_keys WHERE key = ?');
   const insertKey = db.prepare('INSERT INTO call_keys (key, call) VALUES (?, ?)');
@@ -706,6 +808,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     return [rows.slice(0, n), freed];
   };
   function prune(trees, lane, need) {
+    flushPending();
     const before = total;
     const over = () => need - (before - total);
     const rows = () => Math.max(0, Math.floor(room() / PRUNED_COST));
@@ -758,12 +861,13 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
 
   const activity = {
     secret(key) { if (typeof key === 'string' && key) secrets.add(key); },
+    hasSecrets: () => secrets.size > 0,
     unsecret: (text) => (typeof text === 'string' ? unsecret(text) : text),
-    carries: (text) => [...secrets].some((k) => String(text).includes(k)),
+    carries: (text) => secrets.size > 0 && [...secrets].some((k) => String(text).includes(k)),
     // One call. blank: the door's filter for file paths and names.
     record({ time, ctx = {}, tool, args, result, error, events = [], ms, blank = (v) => v }) {
       if (secrets.size) {
-        ({ ctx, tool, args, result } = deep({ ctx: { lane: ctx.lane, via: ctx.via, client: ctx.client }, tool, args, result }));
+        ({ ctx, tool, args } = deep({ ctx: { lane: ctx.lane, via: ctx.via, client: ctx.client }, tool, args }));
         if (error) error = { name: error.name, status: error.status, problems: deep(error.problems), message: unsecret(String(error.message ?? error)) };
       }
       const cleanText = (s) => {
@@ -790,7 +894,24 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
           ...(problems.length > PROBLEMS_MAX ? { more: problems.length - PROBLEMS_MAX } : {}),
         }
         : { status: 500, error: short(cleanText(String(error.message ?? error).split('\n')[0]), 500) });
-      const records = recordsOf(events, tool, error ? null : result);
+      const proj = typeof args?.project === 'string' ? unsecret(args.project).slice(0, 64) : null;
+      const cachedIds = !error && events.length === 0 && tool !== 'read' ? getPushedIds(result) : null;
+      const deferPushed = !!(cachedIds && cachedIds.length > DEFER_THRESHOLD);
+      let records = null;
+      let recordCount = 0;
+      if (deferPushed) {
+        recordCount = cachedIds.length;
+      } else {
+        records = recordsOf(events, tool, error ? null : result);
+        if (secrets.size && records.length) {
+          records = records.map((x) => ({
+            record: unsecret(x.record),
+            change: unsecret(x.change),
+            kind: x.kind ? unsecret(x.kind) : null,
+          }));
+        }
+        recordCount = records.length;
+      }
       const cls = hasP ? 'P' : 'D';
       const client = ctx.client && typeof ctx.client === 'object' ? JSON.stringify({
         name: typeof ctx.client.name === 'string' ? unsecret(ctx.client.name).slice(0, 120) : null,
@@ -801,14 +922,19 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       let id;
       db.exec('BEGIN');
       try {
-        const r = insert.run(time, ctx.lane ?? null, ctx.via ?? 'http', tool, typeof args?.project === 'string' ? unsecret(args.project).slice(0, 64) : null,
-          argsText, summaryText, error ? (error.status ?? 500) : 200, refusalText, records.length, Math.round(ms * 1000) / 1000, cls, short(typeof args?.model === 'string' ? unsecret(args.model) : null, 120), client);
+        const r = insert.run(time, ctx.lane ?? null, ctx.via ?? 'http', tool, proj,
+          argsText, summaryText, error ? (error.status ?? 500) : 200, refusalText, recordCount, Math.round(ms * 1000) / 1000, cls, short(typeof args?.model === 'string' ? unsecret(args.model) : null, 120), client);
         id = Number(r.lastInsertRowid);
-        for (const x of records) insertRecord.run(id, x.record, x.change, x.kind ?? null);
+        if (!deferPushed) insertRecordsFast(id, records);
         db.exec('COMMIT');
+        if (id > lastRowId) lastRowId = id;
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;
+      }
+      if (deferPushed) {
+        pendingPushed.push({ callId: id, lane: ctx.lane ?? null, time, project: proj, ids: cachedIds, offset: 0 });
+        scheduleFlush();
       }
       notify();
       added(ctx.lane ?? null, bytesOf(argsText, summaryText, refusalText, client, ctx.lane, ctx.via ?? 'http', tool));
@@ -838,6 +964,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         id = Number(r.lastInsertRowid);
         insertKey.run(key, id);
         db.exec('COMMIT');
+        if (id > lastRowId) lastRowId = id;
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;
@@ -898,9 +1025,11 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       return out;
     },
 
-    get(id) { return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
+    flush: flushPending,
+    pendingPushedSnapshot: () => pendingPushed,
+    get(id) { flushPending(); return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
     // Calls after a call id, oldest first, as the calls list shows each one: where a reader of new rows goes on.
-    after(id, limit = 100) { return afterQ.all(id, limit).map((r) => callOut(r)); },
+    after(id, limit = 100) { flushPending(); return afterQ.all(id, limit).map((r) => callOut(r)); },
     lastProjectTime(project) { return lastProjectQ.get(project)?.time ?? null; },
     // A lane and each lane under it (<lane>.<sub>): its steps kept, the times of its first and last,
     // and its last step as the calls list shows it.
@@ -944,6 +1073,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // door's row, with the connector's as its link, unless the list is of the connector's lane. By
     // an asset, it also lists the reads of it kept in prunes, by lane (pruned_reads).
     list({ lane, tool, project, since, until, record, before, limit = 100 } = {}) {
+      flushPending();
       const where = [];
       const args = [];
       const add = (sql, v) => { where.push(sql); args.push(v); };
@@ -999,6 +1129,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // or idle), the calls it is running, its last call, its calls in the last hour, its newest
     // checkpoint with what is next and its open questions, and its open decisions. A lane seen by a
     // connector also has its team (the session) and agent (a subagent's id, type and description).
+    lastId: () => lastRowId,
     now({ now = Date.now(), activeMs = ACTIVE_MS } = {}) {
       const hourAgo = new Date(now - 3600000).toISOString();
       const inFlight = new Map();

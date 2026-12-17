@@ -3,7 +3,7 @@
 // refuses agent-written strings shaped like paths or media file names.
 import path from 'node:path';
 import { Refusal } from './refusal.mjs';
-import { VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
+import { VIDEO_EXT, STILL_EXT, AUDIO_EXT, attachJsonBuf } from './media.mjs';
 
 // Anything shaped like an absolute path on this Mac, even cut short, counts as class N.
 const LOCAL_PATH = /(^|[^\w.])\/(Users|Volumes|private|var|tmp|home|Library|System)\//;
@@ -170,11 +170,27 @@ export function createOutputFilter({ store, dataDir, keyDir = null, footage = []
     return first;
   }
 
+  const guardedClean = new WeakMap();
+  const nHead = () => { nValues(); return nCache.head; };
+  function markClean(obj, buf = null) {
+    if (obj && typeof obj === 'object') {
+      guardedClean.set(obj, nHead());
+      if (buf) attachJsonBuf(obj, buf);
+    }
+    return obj;
+  }
+
   function guard(result) {
-    if (!carries(JSON.stringify(result) ?? '')) return result;
+    if (result && typeof result === 'object' && guardedClean.get(result) === nHead()) return result;
+    const str = JSON.stringify(result) ?? '';
+    if (!carries(str)) {
+      if (result && typeof result === 'object') guardedClean.set(result, nCache.head);
+      return result;
+    }
     const count = { n: 0 };
     const out = blank(result, count);
     log(`output filter blanked ${count.n} field${count.n === 1 ? '' : 's'} that carried a file path or name`);
+    if (out && typeof out === 'object') guardedClean.set(out, nCache.head);
     return out;
   }
 
@@ -195,5 +211,5 @@ export function createOutputFilter({ store, dataDir, keyDir = null, footage = []
     return e;
   }
 
-  return { nValues, carries, blank, guard, scrub, redact };
+  return { nValues, nHead, carries, blank, guard, markClean, scrub, redact };
 }

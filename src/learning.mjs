@@ -18,6 +18,7 @@ import { overlaps } from './holds.mjs';
 import { terms } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
+import { flushActivityDb } from './activity.mjs';
 
 export const CHECK_VIEWS = `
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
@@ -347,6 +348,7 @@ export function createChecks({ store }) {
 // precedents the record names (t12 in its text), or else to those carried that share a topic or
 // the scene with the call or the record. The owner's precedents that replace one override it too.
 export function countersOf(db, project) {
+  flushActivityDb(db);
   const out = new Map();
   const rows = db.prepare('SELECT id, topics, scene FROM precedents WHERE project = ?').all(project);
   const mine = new Map(rows.map((r) => [r.id, { topics: JSON.parse(r.topics ?? '[]'), scene: r.scene }]));

@@ -135,6 +135,8 @@ export function createPreviews({
   for (const f of fs.readdirSync(stillsDir)) if (f.includes('.part-')) fs.rmSync(path.join(stillsDir, f), { force: true });
   const stillOf = (key) => path.join(stillsDir, `${key}.jpg`);
   const records = new Map();
+  let stateVer = 0;
+  const bumpVer = () => { stateVer += 1; };
   const plans = new Map();
   const failures = new Map();
   const touched = new Map();
@@ -161,6 +163,7 @@ export function createPreviews({
     try {
       const rec = JSON.parse(fs.readFileSync(recFile(id), 'utf8'));
       records.set(id, rec);
+      bumpVer();
       return rec;
     } catch { return null; }
   }
@@ -168,6 +171,7 @@ export function createPreviews({
     writeFileAtomic(recFile(rec.id), JSON.stringify(rec), { mode: 0o600, fsync: false });
     known.add(rec.id);
     records.set(rec.id, rec);
+    bumpVer();
   }
 
   // ---------- the files cut0 serves for a content id ----------
@@ -595,6 +599,7 @@ export function createPreviews({
       const bg = queue.filter((q) => q.background).length;
       if (bg >= RENDERS_ALL * 2) return true;
       queue.push({ plan, rec, lane: null, owner: false, qos: qos ?? 'background', background: true });
+      bumpVer();
       if (start) pump();
       return false;
     }
@@ -609,6 +614,7 @@ export function createPreviews({
           if (dropped) persistRemove('preview', dropped.rec.id);
         }
         later.push({ plan, rec, lane: null, owner: isOwner, background: false });
+        bumpVer();
         if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: isOwner ? 'owner' : 'agent', lane: null, wait: true, spec: rec.spec });
       }
       return true;
@@ -618,6 +624,7 @@ export function createPreviews({
     const agents = queue.filter((q) => !q.background && q.lane).length;
     if (lane && agents >= RENDERS_ALL) throw new Refusal({ field: 'preview', fix: `agents have ${agents} previews waiting to be made, the most in all: ${again}` }, 429);
     queue.push({ plan, rec, lane, owner: isOwner, qos, background: false });
+    bumpVer();
     if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: isOwner ? 'owner' : 'agent', lane: isOwner ? null : lane, wait: false, spec: rec.spec });
     if (start) pump();
     return false;
@@ -660,17 +667,20 @@ export function createPreviews({
       }
       if (!stopping) {
         await render(next.plan, next.rec, next.qos ?? (turn === 'owner' ? 'owner' : 'utility'));
+        bumpVer();
         if (!stopping) persistRemove('preview', next.rec.id);
       }
     } catch (e) {
       if (!stopping) {
         const line = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
         failures.set(next.plan.key, { line, at: Date.now() });
+        bumpVer();
         persistRemove('preview', next.rec.id);
         log(`preview ${next.rec.id} failed: ${line}`);
       }
     } finally {
       runs[turn] = null;
+      bumpVer();
       setImmediate(pump);
     }
   }
@@ -742,6 +752,7 @@ export function createPreviews({
     for (const r of recs.slice(0, Math.max(0, recs.length - keepRecords))) {
       fs.rmSync(path.join(dir, r.f), { force: true });
       records.delete(r.f.slice(0, -5));
+      bumpVer();
       known.delete(r.f.slice(0, -5));
       plans.delete(r.f.slice(0, -5));
     }
@@ -1139,6 +1150,7 @@ export function createPreviews({
 
   return {
     request, named, lookup, lookupStill, prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
+    version: () => stateVer,
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.

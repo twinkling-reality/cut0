@@ -1223,6 +1223,7 @@ export function openStore(file, {
     atomic(fn) { return tx(fn); },
     close() {
       if (closed) return;
+      try { store.activity?.flush?.(); } catch { /* db closing */ }
       const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked;
       closed = true;
       closeWithCheckpoint({

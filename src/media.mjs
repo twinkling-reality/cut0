@@ -1028,8 +1028,44 @@ export function withHold(m, field = 'hold') {
   return { ...m, proxy: true, status: 'pending', reasons: [...m.reasons, HELD_REASON] };
 }
 
+const preSerializedJson = new WeakMap();
+const cachedPushedIds = new WeakMap();
+export function attachJsonBuf(obj, buf) {
+  if (obj && typeof obj === 'object' && (Buffer.isBuffer(buf) || (Array.isArray(buf) && buf.length > 0 && buf.every(Buffer.isBuffer)))) {
+    preSerializedJson.set(obj, buf);
+  }
+  return obj;
+}
+export function getJsonBuf(obj) {
+  return obj && typeof obj === 'object' ? (preSerializedJson.get(obj) ?? null) : null;
+}
+export function jsonBufLength(obj) {
+  const b = getJsonBuf(obj);
+  if (!b) return null;
+  if (Buffer.isBuffer(b)) return b.length;
+  let total = 0;
+  for (let i = 0; i < b.length; i++) total += b[i].length;
+  return total;
+}
+export function attachPushedIds(obj, ids) {
+  if (obj && typeof obj === 'object' && Array.isArray(ids)) cachedPushedIds.set(obj, ids);
+  return obj;
+}
+export function getPushedIds(obj) {
+  return obj && typeof obj === 'object' ? (cachedPushedIds.get(obj) ?? null) : null;
+}
+
 export function sendJson(res, status, body, headers = {}) {
-  const data = Buffer.from(JSON.stringify(body));
+  const cached = getJsonBuf(body);
+  if (Array.isArray(cached)) {
+    let len = 0;
+    for (let i = 0; i < cached.length; i++) len += cached[i].length;
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': len, 'cache-control': 'no-store', ...headers });
+    for (let i = 0; i < cached.length - 1; i++) res.write(cached[i]);
+    res.end(cached[cached.length - 1]);
+    return;
+  }
+  const data = cached ?? Buffer.from(JSON.stringify(body));
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': data.length, 'cache-control': 'no-store', ...headers });
   res.end(data);
 }

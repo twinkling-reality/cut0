@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { validatePost } from './posts.mjs';
-import { contentId, inspect, withHold, inside } from './media.mjs';
+import { contentId, inspect, withHold, inside, attachPushedIds } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
@@ -49,7 +49,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-  exportDir, partOf, withHolds, wholly, baseShown,
+  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x,
 }) {
   const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!store.settingOf(project, 'share.speech')));
   const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
@@ -312,7 +312,15 @@ export function createDoorTools({
 
     brief(ctx, a = {}) {
       need(ctx, 'read');
-      return { ...graph.brief(a), ...graph.roles(ctx.lane, boundOf(ctx)) };
+      const { res, prefixBuf, pushedIds, standingById } = graph.briefCached(a);
+      const rolesPart = guard(graph.roles(ctx.lane, boundOf(ctx), standingById));
+      const out = { ...res, ...rolesPart };
+      const rolesJson = JSON.stringify(rolesPart);
+      if (prefixBuf && rolesJson.length > 2 && rolesJson.startsWith('{')) {
+        markClean(out, [prefixBuf, Buffer.from(`,${rolesJson.slice(1)}`)]);
+      }
+      if (pushedIds) attachPushedIds(out, pushedIds);
+      return out;
     },
 
     read(ctx, a = {}) {
