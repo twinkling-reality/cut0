@@ -13,10 +13,28 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   both HTTP and MCP (`tools/list` and `tools/call`). It expires a minute after the phase's time
   limit, and is revoked when the phase ends.
 - One phase runs at a time. Ask runs and plans stop after 5 minutes, making a change after 15.
-- A run started with `scene` or `thread` (with its `project`) works there: the lane is given that
-  scene or thread, the request carries a `Scene:` or `Thread:` line, and the agent reads the whole
-  film but the door refuses its writes outside that work. See
-  [Story records](../explanation/story-records.md#the-film-as-scenes).
+- A run started with `scene` or `thread` (with its `project`) works there: for a story thread
+  (`th<n>`) or scene (`sc<n>`), the lane is given that scene or thread, the request carries a
+  `Scene:` or `Thread:` line, and the agent reads the whole film but the door refuses its writes
+  outside that work. See [Story records](../explanation/story-records.md#the-film-as-scenes).
+- An Ask run (`mode: "ask"`) also participates in a conversation thread: when started without a
+  story `thread`, cut0 assigns a conversation thread id (`ask-<n>`) and returns `thread`, `scene`,
+  `branch`, and `version` in the `202` response. Passing `thread` (such as an earlier `ask-<n>` or
+  caller-supplied thread id) continues that Ask thread in the same project, inheriting `scene` and
+  `version`/`branch` when omitted and injecting earlier turns (question, reply, clip, and suggested
+  act) into the prompt after `Request:` (capped at 12 turns / 12 KiB, scrubbed). Cross-project
+  continuation is refused (403).
+- `POST /api/owner/run` accepts `version` referencing either a branch (`b<n>`) or an export (`x<n>`)
+  in the project (as well as `branch` for `b<n>`). Ask runs surface the anchored `version` (and
+  `branch` when `b<n>`) on both `/api/board/runs` and `/api/board/runs/<run>`, and `GET
+  /api/board/runs` supports optional query filters `?thread=`, `?scene=`, `?version=`, and
+  `?mode=`.
+- An Ask reply can include an optional `Act: <label> | <json>` (or `Act: <json>` / `Suggest: <json>`)
+  line naming one validated owner action (`pick`, `note`, `hold`, `release`, `setting`, `scene`,
+  `branch_state`, `version_state`, `run`). cut0 validates the op against its project and target
+  records, scrubs the fields, and exposes it as `suggest` (`{op, label, target, body}`) on both
+  `GET /api/board/runs` and `GET /api/board/runs/<run>` (alongside `reply_line` and `clip` on the
+  runs summary). For unpicked two-version Agent runs, `suggest` stays withheld until pick or reveal.
 
 ## Versions a run makes
 
@@ -275,7 +293,10 @@ like one of the runner's own rows (`run_...`) is kept as `agent:<name>`.
 
 Each step returned by `GET /api/board/runs/<run>` carries timing and sub-agent linkage:
 
-- `started` and `ended` as ISO timestamps (`started <= ended`).
+- `started` and `ended` as ISO timestamps (`started <= ended`), plus `duration_ms` (step elapsed
+  milliseconds) and `at_ms` (milliseconds elapsed since run start). Run summaries also carry
+  `duration_ms` and `steps_ms` (sum of step durations), and `work.reads[]` / `work.changes[]` carry
+  `time` and `ms`.
 - `parent_lane`: null for the root run's own steps, the run's lane for stream-json sub-agent steps
   carrying `parent_tool_use_id`, or the minter's lane for steps of a child lane minted under the
   run.
@@ -295,8 +316,8 @@ call id order, paged with `?after=<id>`. The run read also includes:
 - `subagents`: a list summarizing both stream-json `parent_use` groups and minted child lanes, each
   `{id, lane, parent_lane, parent_call, parent_use, tool, name, started, ended, status, steps}`.
 - `running`: the tool calls in flight while the run is live (empty when not live), each
-  `{use_id, tool, line, started, ended, lane, parent_lane, parent_use, parent_call}` with `ended:
-  null`.
+  `{use_id, tool, line, started, ended, elapsed_ms, lane, parent_lane, parent_use, parent_call}`
+  with `ended: null`.
 
 A run that ends with a new version also gets a guide: the steps to make that version by hand in
 Final Cut Pro, from the newest version before the run (or from an empty project), in its commands
