@@ -315,6 +315,8 @@ function measureOpenAndEnd({ boundaries, durationS, loudness, soundWindows }) {
   };
 }
 
+const refMetricsCache = new WeakMap();
+
 // Compute full editing metrics for a single reference video asset from its observations.
 export function measureReferenceAsset(store, project, assetId, { reader = OWNER_READER } = {}) {
   const asset = store.getAsset(assetId);
@@ -322,17 +324,38 @@ export function measureReferenceAsset(store, project, assetId, { reader = OWNER_
   const isOwner = !!reader.owner;
   const hold = store.heldOf(assetId);
   if (!isOwner && hold === true) return null;
+  const head = store.head?.()?.hash ?? null;
+  const cacheKey = `${project}\0${assetId}\0${isOwner ? '1' : '0'}`;
+  if (head) {
+    let slot = refMetricsCache.get(store);
+    if (!slot || slot.head !== head) { slot = { head, byKey: new Map() }; refMetricsCache.set(store, slot); }
+    const hit = slot.byKey.get(cacheKey);
+    if (hit) return hit;
+  }
 
   const muted = mutedBy(store);
-  const latest = (name) => {
-    const rows = store.listObservations({ project, asset: assetId, name, full: true });
-    if (!rows.length) return [];
-    const topRun = rows[0].run;
-    return rows
-      .filter((o) => o.run === topRun)
-      .map((o) => (isOwner ? o : underHold(o, hold, muted)))
-      .filter(Boolean);
-  };
+  const wantNames = ['motion.ydif', 'loudness.momentary', 'music.beats', 'music.tempo', 'sound.windows', 'music.mark', 'music.section'];
+  const rowsAll = store.db.prepare(`SELECT id, run, name, t_in, t_out, in_s, out_s, class, value, derived_from, extractor, time, project, asset
+    FROM observations WHERE project = ? AND asset = ? AND name IN (${wantNames.map(() => '?').join(',')})
+    ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC`).all(project, assetId, ...wantNames);
+  const byName = new Map();
+  const topRunByName = new Map();
+  for (const r of rowsAll) {
+    const top = topRunByName.get(r.name);
+    if (top === undefined) topRunByName.set(r.name, r.run);
+    else if (r.run !== top) continue;
+    const obs = {
+      id: r.id, time: r.time, project: r.project, run: r.run, extractor: r.extractor,
+      about: r.asset ? { asset: r.asset, in: r.t_in, out: r.t_out, in_s: r.in_s, out_s: r.out_s } : null,
+      name: r.name, class: r.class, derived_from: JSON.parse(r.derived_from), value: JSON.parse(r.value),
+    };
+    const safe = isOwner ? obs : underHold(obs, hold, muted);
+    if (!safe) continue;
+    const list = byName.get(r.name) ?? [];
+    list.push(safe);
+    byName.set(r.name, list);
+  }
+  const latest = (name) => byName.get(name) ?? [];
 
   const ydifObs = latest('motion.ydif')[0] ?? null;
   const loudObs = latest('loudness.momentary')[0] ?? null;
@@ -363,7 +386,7 @@ export function measureReferenceAsset(store, project, assetId, { reader = OWNER_
   const firstPath = paths.find((p) => p.reference)?.path ?? paths[0]?.path ?? null;
   const name = isOwner && firstPath ? firstPath.split('/').pop() : null;
 
-  return {
+  const result = {
     asset: assetId,
     ...(isOwner && name ? { name } : {}),
     duration_s: durationS,
@@ -375,6 +398,8 @@ export function measureReferenceAsset(store, project, assetId, { reader = OWNER_
     end: openEnd.end,
     derived_from: [ydifObs?.id, loudObs?.id, beatsObs?.id, soundObs?.id].filter(Boolean),
   };
+  if (head) refMetricsCache.get(store)?.byKey.set(cacheKey, result);
+  return result;
 }
 
 // Compute the exact same metrics for a version/branch/export/sequence/scene/film so it can be
@@ -579,8 +604,12 @@ export function projectReferences(store, project, { asset = null, version = null
   if (asset !== null && asset !== undefined && asset !== '' && !ASSET_ID.test(asset)) {
     throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   }
-  const refAssets = store.listAssets(project, { reference: true })
-    .filter((a) => !asset || a.id === asset);
+  const refIds = store.db.prepare(`SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
+    WHERE p.project = ? AND p.reference = 1 AND a.type <> 'sequence' AND p.path NOT LIKE 'fcp://%' ORDER BY a.event`).all(project).map((r) => r.asset);
+  const refAssets = refIds
+    .filter((id) => !asset || id === asset)
+    .map((id) => store.getAsset(id))
+    .filter(Boolean);
   if (asset && !refAssets.length) {
     // Allow explicit asset lookup even if reference flag was set on another path or video.
     const direct = store.getAsset(asset);

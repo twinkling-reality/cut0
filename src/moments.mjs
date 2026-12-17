@@ -98,9 +98,32 @@ export function mergeIntervals(ranges) {
   return out;
 }
 
+const filmUsesCache = new WeakMap();
+const shownFnIds = new WeakMap();
+let nextShownFnId = 1;
+const shownFnKey = (fn) => {
+  if (typeof fn !== 'function') return 'none';
+  let id = shownFnIds.get(fn);
+  if (!id) { id = nextShownFnId++; shownFnIds.set(fn, id); }
+  return String(id);
+};
+
 // Map each canonical asset id (and its fcp.file aliases) to the uses played by the current film:
 // Map<assetId, { uses: Array<{ scene, version, in_s, out_s, at_s }>, ranges: [[in_s, out_s]], s: number }>
 export function filmUsesByAsset(store, project, reader = OWNER_READER) {
+  const head = store.head?.()?.hash ?? null;
+  const visKey = reader?.owner
+    ? `${project}\0owner`
+    : `${project}\0agent\0${reader?.seen?.(project, 'P') ? '1' : '0'}\0${shownFnKey(reader?.shown)}`;
+  if (head) {
+    let entry = filmUsesCache.get(store);
+    if (!entry || entry.head !== head) {
+      entry = { head, byKey: new Map() };
+      filmUsesCache.set(store, entry);
+    }
+    const cached = entry.byKey.get(visKey);
+    if (cached) return cached;
+  }
   const ctx = createProjectContext(store, project, reader);
   const film = filmForReader(ctx);
   const leaves = playableLeaves(film.root);
@@ -163,6 +186,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     const s = round6(uses.reduce((acc, u) => acc + Math.max(0, (u.out_s ?? 0) - (u.in_s ?? 0)), 0));
     out.set(assetId, { s, ranges, uses });
   }
+  if (head) filmUsesCache.get(store)?.byKey.set(visKey, out);
   return out;
 }
 

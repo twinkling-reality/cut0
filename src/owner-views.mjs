@@ -92,6 +92,8 @@ const inFolder = (filePath, dir) => {
 export function createOwnerViews({ store, card = (a) => a }) {
   const db = store.db;
   const search = createMomentSearch({ store, card });
+  let mediaCacheHash = null;
+  const mediaCache = new Map();
 
   // Map each library asset id to its ingested file asset id in this project (or absent if not ingested).
   function fileMapFor(project) {
@@ -175,7 +177,10 @@ export function createOwnerViews({ store, card = (a) => a }) {
     for (const r of db.prepare("SELECT asset, run, value FROM observations WHERE project = ? AND name = 'music.beats' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC").all(project)) {
       if (latestBeats.has(r.asset)) continue;
       let hasBeats = false;
-      try { hasBeats = Array.isArray(JSON.parse(r.value)?.beats) && JSON.parse(r.value).beats.length > 0; } catch { /* ignore */ }
+      try {
+        const parsed = JSON.parse(r.value);
+        hasBeats = Array.isArray(parsed?.beats) && parsed.beats.length > 0;
+      } catch { /* ignore */ }
       latestBeats.set(r.asset, hasBeats);
     }
     for (const [assetId, list] of names) {
@@ -239,15 +244,32 @@ export function createOwnerViews({ store, card = (a) => a }) {
                 : [row[f] ?? 'unknown']
   );
 
+  function mediaData(project, sources) {
+    const hash = store.head().hash;
+    if (hash !== mediaCacheHash) {
+      mediaCacheHash = hash;
+      mediaCache.clear();
+    }
+    const key = `${project}\0${sources}`;
+    const hit = mediaCache.get(key);
+    if (hit) return hit;
+    const { folderList, rows } = mediaRows(project, sources);
+    const folderById = new Map(folderList.map((f) => [f.id, f]));
+    const folderByPath = new Map(folderList.map((f) => [f.path, f]));
+    const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
+    const entry = { folderList, folderById, folderByPath, rows, labels };
+    if (mediaCache.size >= 16) mediaCache.delete(mediaCache.keys().next().value);
+    mediaCache.set(key, entry);
+    return entry;
+  }
+
   function media(q) {
     const project = q.get('project');
     checkProjectId(project, 'project');
     store.needProject(project);
     const sources = q.get('sources') ?? 'files';
     if (!SOURCES.has(sources)) throw new Refusal({ field: 'sources', fix: 'sources is files (the default), library or all.' });
-    const { folderList, rows } = mediaRows(project, sources);
-    const folderById = new Map(folderList.map((f) => [f.id, f]));
-    const folderByPath = new Map(folderList.map((f) => [f.path, f]));
+    const { folderById, folderByPath, rows, labels } = mediaData(project, sources);
     const filters = {};
     for (const f of FACETS) {
       const raw = q.getAll(f).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
@@ -262,7 +284,6 @@ export function createOwnerViews({ store, card = (a) => a }) {
     const offset = Math.max(0, Number(q.get('offset') ?? 0) || 0);
     const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(v)));
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.
-    const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
     const facets = {};
     for (const f of FACETS) {
       const counts = new Map();

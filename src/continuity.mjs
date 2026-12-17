@@ -295,6 +295,16 @@ function rangeEntry(it, sceneNameOf) {
   };
 }
 
+const continuityFullCache = new WeakMap();
+const contShownIds = new WeakMap();
+let nextContShownId = 1;
+const contShownKey = (fn) => {
+  if (typeof fn !== 'function') return 'none';
+  let id = contShownIds.get(fn);
+  if (!id) { id = nextContShownId++; contShownIds.set(fn, id); }
+  return String(id);
+};
+
 export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null, preloaded = null } = {}) {
   if (!reader) throw new Error('continuityOf needs a reader');
   checkProjectId(project, 'project');
@@ -306,6 +316,23 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: read continuity inside that project.` }, 403);
   }
   if (!preloaded) store.needProject(project);
+
+  const head = !preloaded ? (store.head?.()?.hash ?? null) : null;
+  let fullCacheSlot = null;
+  let fullCacheKey = null;
+  if (head) {
+    fullCacheSlot = continuityFullCache.get(store);
+    if (!fullCacheSlot || fullCacheSlot.head !== head) {
+      fullCacheSlot = { head, entries: new Map() };
+      continuityFullCache.set(store, fullCacheSlot);
+    }
+    const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
+    const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${contShownKey(reader.shown)}`;
+    const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
+    fullCacheKey = `${project}\n${scene ?? ''}\n${version ?? ''}\n${threshold}\n${visKey}\n${scopeKey}\n${allowKey}`;
+    const hit = fullCacheSlot.entries.get(fullCacheKey);
+    if (hit) return hit;
+  }
 
   const ctx = preloaded?.ctx ?? createProjectContext(store, project, reader);
   const film = preloaded?.film ?? filmForReader(ctx);
@@ -1073,7 +1100,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const beatText = beat_sync.available
     ? `; beat sync ${beat_sync.aligned}/${beat_sync.total} cuts aligned`
     : '';
-  return {
+  const result = {
     project,
     scene: targetSceneId,
     ...(targetVersion ? { version: targetVersion } : {}),
@@ -1092,6 +1119,11 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     beat_sync,
     line: `${totalIssues} continuity issue${totalIssues === 1 ? '' : 's'} (${counts.duplicate_footage} duplicate footage, ${counts.flash_frames} flash frame${counts.flash_frames === 1 ? '' : 's'}, ${counts.gaps} gap${counts.gaps === 1 ? '' : 's'}, ${counts.loudness_jumps} loudness jump${counts.loudness_jumps === 1 ? '' : 's'} > ${threshold} LU, ${findings.length} cut check finding${findings.length === 1 ? '' : 's'})${beatText}.`,
   };
+  if (fullCacheSlot && fullCacheKey) {
+    if (fullCacheSlot.entries.size >= 200) fullCacheSlot.entries.clear();
+    fullCacheSlot.entries.set(fullCacheKey, result);
+  }
+  return result;
 }
 
 // Compact issue counts for agent brief (structured + markdown.brief), strictly filtered for holds and Class P.
