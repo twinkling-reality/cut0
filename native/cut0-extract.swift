@@ -120,7 +120,282 @@ func sound(_ path: String) {
     }
 }
 
-// ---------- speech ----------
+// ---------- speech and unnamed local speaker turn clustering ----------
+
+struct VoiceDescriptor {
+    let vec: [Double]
+    let pitch: Double
+}
+
+func readMonoFloatPCM(_ path: String) -> (samples: [Float], rate: Double)? {
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { return nil }
+    let rate = file.processingFormat.sampleRate
+    let totalFrames = AVAudioFrameCount(max(0, min(file.length, 16_000 * 3600)))
+    guard totalFrames > 0, rate > 0 else { return nil }
+    guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: file.processingFormat.channelCount, interleaved: false),
+          let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: totalFrames) else { return nil }
+    do {
+        try file.read(into: buf)
+    } catch {
+        return nil
+    }
+    let n = Int(buf.frameLength)
+    guard n > 0, let chData = buf.floatChannelData else { return nil }
+    let chCount = Int(fmt.channelCount)
+    if chCount == 1 {
+        return (Array(UnsafeBufferPointer(start: chData[0], count: n)), rate)
+    }
+    var mono = [Float](repeating: 0, count: n)
+    let scale = 1.0 / Float(chCount)
+    for c in 0..<chCount {
+        let ptr = chData[c]
+        for i in 0..<n { mono[i] += ptr[i] * scale }
+    }
+    return (mono, rate)
+}
+
+func extractVoiceDescriptor(samples: [Float], rate: Double, start: Double, end: Double) -> VoiceDescriptor? {
+    let i0 = max(0, Int(floor(start * rate)))
+    let i1 = min(samples.count, Int(ceil(end * rate)))
+    let frameSize = 512
+    let hop = 256
+    guard i1 - i0 >= frameSize else { return nil }
+
+    let log2n = vDSP_Length(9)
+    guard let fftSetup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return nil }
+    defer { vDSP_destroy_fftsetup(fftSetup) }
+
+    var hann = [Float](repeating: 0, count: frameSize)
+    vDSP_hann_window(&hann, vDSP_Length(frameSize), Int32(vDSP_HANN_NORM))
+
+    let half = frameSize / 2
+    let numBands = 12
+    let minHz = 80.0
+    let maxHz = min(7500.0, rate * 0.48)
+    let logMin = log(minHz)
+    let logSpan = log(max(minHz + 1.0, maxHz)) - logMin
+    var bandOfBin = [Int](repeating: -1, count: half)
+    for k in 1..<half {
+        let hz = Double(k) * rate / Double(frameSize)
+        if hz >= minHz && hz <= maxHz {
+            let b = Int(floor(((log(hz) - logMin) / logSpan) * Double(numBands)))
+            bandOfBin[k] = min(numBands - 1, max(0, b))
+        }
+    }
+
+    var bandSums = [Double](repeating: 0, count: numBands)
+    var centroidSum = 0.0
+    var zcrSum = 0.0
+    var pitches: [Double] = []
+    var voicedFrames = 0
+
+    var windowed = [Float](repeating: 0, count: frameSize)
+    var real = [Float](repeating: 0, count: half)
+    var imag = [Float](repeating: 0, count: half)
+    let lagMin = max(16, Int(rate / 420.0))
+    let lagMax = min(frameSize / 2 - 2, Int(rate / 70.0))
+
+    var pos = i0
+    while pos + frameSize <= i1 {
+        var energy: Float = 0
+        samples.withUnsafeBufferPointer { buf in
+            let ptr = buf.baseAddress!.advanced(by: pos)
+            vDSP_svesq(ptr, 1, &energy, vDSP_Length(frameSize))
+        }
+        let rms = sqrt(Double(energy) / Double(frameSize))
+        if rms >= 0.005 {
+            voicedFrames += 1
+            var zc = 0
+            for j in 0..<frameSize {
+                let s = samples[pos + j]
+                windowed[j] = s * hann[j]
+                if j > 0 && ((samples[pos + j - 1] >= 0) != (s >= 0)) { zc += 1 }
+            }
+            zcrSum += Double(zc) / Double(frameSize)
+
+            // Autocorrelation pitch estimate in 70..420 Hz.
+            if lagMax > lagMin {
+                var r0 = 0.0
+                for j in 0..<frameSize { let x = Double(windowed[j]); r0 += x * x }
+                if r0 > 1e-9 {
+                    var bestLag = 0
+                    var bestCorr = 0.0
+                    for lag in lagMin...lagMax {
+                        var sum = 0.0
+                        let limit = frameSize - lag
+                        for j in 0..<limit { sum += Double(windowed[j]) * Double(windowed[j + lag]) }
+                        let norm = sum / r0
+                        if norm > bestCorr { bestCorr = norm; bestLag = lag }
+                    }
+                    if bestCorr >= 0.35 && bestLag > 0 {
+                        pitches.append(rate / Double(bestLag))
+                    }
+                }
+            }
+
+            // Split-complex real FFT for 12-band log spectrum + spectral centroid.
+            for k in 0..<half {
+                real[k] = windowed[2 * k]
+                imag[k] = windowed[2 * k + 1]
+            }
+            real.withUnsafeMutableBufferPointer { rBuf in
+                imag.withUnsafeMutableBufferPointer { iBuf in
+                    var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                    vDSP_fft_zrip(fftSetup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+                }
+            }
+            var magSum = 0.0
+            var freqMagSum = 0.0
+            for k in 1..<half {
+                let pwr = Double(real[k] * real[k] + imag[k] * imag[k])
+                let mag = sqrt(pwr)
+                let hz = Double(k) * rate / Double(frameSize)
+                magSum += mag
+                freqMagSum += hz * mag
+                let b = bandOfBin[k]
+                if b >= 0 { bandSums[b] += pwr }
+            }
+            if magSum > 1e-9 {
+                centroidSum += (freqMagSum / magSum) / (rate * 0.5)
+            }
+        }
+        pos += hop
+    }
+
+    guard voicedFrames >= 2 else { return nil }
+    var logBands = bandSums.map { log10(max(1e-12, $0 / Double(voicedFrames))) }
+    let meanBand = logBands.reduce(0, +) / Double(numBands)
+    logBands = logBands.map { $0 - meanBand }
+
+    let meanCentroid = centroidSum / Double(voicedFrames)
+    let meanZcr = zcrSum / Double(voicedFrames)
+    let medPitch: Double = {
+        guard !pitches.isEmpty else { return 0 }
+        let sorted = pitches.sorted()
+        return sorted[sorted.count / 2]
+    }()
+    let pitchFeat = medPitch > 0 ? (log2(medPitch / 70.0) / log2(420.0 / 70.0)) * 2.5 : 0.0
+    var vec = logBands + [meanCentroid * 4.0, meanZcr * 4.0, pitchFeat]
+    let norm = sqrt(vec.reduce(0.0) { $0 + $1 * $1 })
+    if norm > 1e-9 { vec = vec.map { $0 / norm } }
+    return VoiceDescriptor(vec: vec, pitch: medPitch)
+}
+
+func clusterSpeakerDescriptors(_ descs: [VoiceDescriptor?]) -> [String] {
+    struct Cluster {
+        var sumVec: [Double]
+        var pitchSum: Double
+        var pitchCount: Int
+        var count: Int
+    }
+    var clusters: [Cluster] = []
+    var labels: [String] = []
+    let maxClusters = 16
+
+    func cosine(_ a: [Double], _ b: [Double]) -> Double {
+        var dot = 0.0, na = 0.0, nb = 0.0
+        for i in 0..<min(a.count, b.count) {
+            dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]
+        }
+        let den = sqrt(na) * sqrt(nb)
+        return den > 1e-12 ? dot / den : 0.0
+    }
+
+    for desc in descs {
+        guard let d = desc else {
+            labels.append(labels.last ?? "speaker-1")
+            continue
+        }
+        var bestIdx = -1
+        var bestScore = -Double.infinity
+        for (ci, cl) in clusters.enumerated() {
+            let centroid = cl.sumVec.map { $0 / Double(cl.count) }
+            let sim = cosine(d.vec, centroid)
+            let cPitch = cl.pitchCount > 0 ? cl.pitchSum / Double(cl.pitchCount) : 0.0
+            let matched: Bool
+            var score = sim
+            if d.pitch > 0 && cPitch > 0 {
+                let semis = abs(12.0 * log2(d.pitch / cPitch))
+                matched = (semis <= 4.0 && sim >= 0.78) || (semis <= 2.2 && sim >= 0.68)
+                score -= 0.04 * semis
+            } else {
+                matched = sim >= 0.86
+            }
+            if matched && score > bestScore {
+                bestScore = score
+                bestIdx = ci
+            }
+        }
+        if bestIdx >= 0 {
+            for k in 0..<d.vec.count { clusters[bestIdx].sumVec[k] += d.vec[k] }
+            if d.pitch > 0 { clusters[bestIdx].pitchSum += d.pitch; clusters[bestIdx].pitchCount += 1 }
+            clusters[bestIdx].count += 1
+            labels.append("speaker-\(bestIdx + 1)")
+        } else if clusters.count < maxClusters {
+            clusters.append(Cluster(sumVec: d.vec, pitchSum: d.pitch > 0 ? d.pitch : 0, pitchCount: d.pitch > 0 ? 1 : 0, count: 1))
+            labels.append("speaker-\(clusters.count)")
+        } else {
+            // Assign to closest cluster once cap is reached.
+            var nearIdx = 0
+            var nearSim = -Double.infinity
+            for (ci, cl) in clusters.enumerated() {
+                let centroid = cl.sumVec.map { $0 / Double(cl.count) }
+                let sim = cosine(d.vec, centroid)
+                if sim > nearSim { nearSim = sim; nearIdx = ci }
+            }
+            labels.append("speaker-\(nearIdx + 1)")
+        }
+    }
+    return labels
+}
+
+func buildSpeakerTurns(_ segments: [[String: Any]]) -> [[String: Any]] {
+    var turns: [[String: Any]] = []
+    for seg in segments {
+        guard let spk = seg["speaker"] as? String,
+              let t = seg["t"] as? Double,
+              let tEnd = seg["t_end"] as? Double else { continue }
+        let wc = (seg["words"] as? [[Any]])?.count ?? (seg["words_count"] as? Int ?? 0)
+        if var last = turns.last,
+           let lastSpk = last["speaker"] as? String,
+           let lastEnd = last["t_end"] as? Double,
+           lastSpk == spk && t <= lastEnd + 1.5 {
+            last["t_end"] = round3(max(lastEnd, tEnd))
+            last["words_count"] = ((last["words_count"] as? Int) ?? 0) + wc
+            turns[turns.count - 1] = last
+        } else {
+            turns.append(["speaker": spk, "t": round3(t), "t_end": round3(tEnd), "words_count": wc])
+        }
+    }
+    return turns
+}
+
+func speakersCommand(_ args: [String]) {
+    guard let filePath = args.last, !filePath.hasPrefix("--") else {
+        fail("usage: cut0-extract speakers --segments t0:t1,t2:t3 <audio file>")
+    }
+    guard let segStr = option(args, "--segments"), !segStr.isEmpty else {
+        fail("speakers requires --segments t0:t1,t2:t3,...")
+    }
+    guard let pcm = readMonoFloatPCM(filePath) else {
+        fail("could not read audio samples from \(filePath)")
+    }
+    var spans: [(Double, Double)] = []
+    for part in segStr.split(separator: ",") {
+        let ab = part.split(separator: ":")
+        guard ab.count == 2, let a = Double(ab[0]), let b = Double(ab[1]), b > a else { continue }
+        spans.append((a, b))
+    }
+    let descs = spans.map { extractVoiceDescriptor(samples: pcm.samples, rate: pcm.rate, start: $0.0, end: $0.1) }
+    let labels = clusterSpeakerDescriptors(descs)
+    var segs: [[String: Any]] = []
+    for (idx, sp) in spans.enumerated() {
+        segs.append(["t": round3(sp.0), "t_end": round3(sp.1), "speaker": labels[idx]])
+    }
+    let turns = buildSpeakerTurns(segs)
+    let distinct = Set(labels).count
+    emit(["done": true, "speakers": distinct, "segments": segs, "turns": turns])
+}
 
 func speech(_ args: [String]) async {
     guard SpeechTranscriber.isAvailable else { fail("SpeechTranscriber is not available on this Mac", code: 3) }
@@ -140,6 +415,16 @@ func speech(_ args: [String]) async {
     while let line = readLine() { if !line.isEmpty { lines.append(line) } }
     let t0 = Date()
     var audio = 0.0
+    struct PieceOut {
+        let index: Int
+        let offset: Double
+        var segments: [[String: Any]]
+        let error: String?
+    }
+    var pieceOuts: [PieceOut] = []
+    var allDescs: [VoiceDescriptor?] = []
+    var segRefs: [(Int, Int)] = []
+
     for (i, line) in lines.enumerated() {
         let parts = line.components(separatedBy: "\t")
         let path = parts[0]
@@ -175,14 +460,41 @@ func speech(_ args: [String]) async {
                 await analyzer.cancelAndFinishNow()
             }
             let segments = try await collect.value
-            emit(["file": i, "offset": round3(offset), "segments": segments])
+            let pcm = segments.isEmpty ? nil : readMonoFloatPCM(path)
+            let pIdx = pieceOuts.count
+            pieceOuts.append(PieceOut(index: i, offset: offset, segments: segments, error: nil))
+            for (sIdx, seg) in segments.enumerated() {
+                let st = (seg["t"] as? Double ?? offset) - offset
+                let en = max(st + 0.05, (seg["t_end"] as? Double ?? (offset + st + 0.05)) - offset)
+                let desc = pcm.flatMap { extractVoiceDescriptor(samples: $0.samples, rate: $0.rate, start: max(0, st), end: en) }
+                allDescs.append(desc)
+                segRefs.append((pIdx, sIdx))
+            }
         } catch {
-            emit(["file": i, "offset": round3(offset), "error": error.localizedDescription])
+            pieceOuts.append(PieceOut(index: i, offset: offset, segments: [], error: error.localizedDescription))
         }
         emit(["progress": round3(Double(i + 1) / Double(max(1, lines.count)))])
     }
+
+    let speakerLabels = clusterSpeakerDescriptors(allDescs)
+    for (k, ref) in segRefs.enumerated() {
+        pieceOuts[ref.0].segments[ref.1]["speaker"] = speakerLabels[k]
+    }
+    var allSegments: [[String: Any]] = []
+    for p in pieceOuts {
+        if let err = p.error {
+            emit(["file": p.index, "offset": round3(p.offset), "error": err])
+        } else {
+            let pTurns = buildSpeakerTurns(p.segments)
+            allSegments.append(contentsOf: p.segments)
+            emit(["file": p.index, "offset": round3(p.offset), "segments": p.segments, "turns": pTurns])
+        }
+    }
+    let allTurns = buildSpeakerTurns(allSegments)
+    let speakerCount = Set(speakerLabels).count
     emit(["done": true, "files": lines.count, "audio_s": round3(audio), "wall_s": round3(Date().timeIntervalSince(t0)),
-          "engine": "SpeechTranscriber", "locale": locale.identifier(.bcp47)])
+          "engine": "SpeechTranscriber", "locale": locale.identifier(.bcp47),
+          "speakers": speakerCount, "turns": allTurns])
 }
 
 // ---------- vision ----------
@@ -1883,6 +2195,8 @@ case "sound":
     sound(mainArgs[2])
 case "speech":
     await speech(mainArgs)
+case "speakers":
+    speakersCommand(mainArgs)
 case "vision":
     await vision(mainArgs)
 case "faces":

@@ -414,7 +414,23 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
       const bin = await tool();
       const input = pieces.map((p) => `${p.file}\t${p.offset}`).join('\n') + '\n';
       const { done, items, head } = await runLines(bin, ['speech', '--locale', locale], { input, onProgress });
-      return { locale: head?.locale ?? done.locale, installed: head?.installed ?? [], files: items, audio_s: done.audio_s, wall_s: done.wall_s };
+      return {
+        locale: head?.locale ?? done.locale,
+        installed: head?.installed ?? [],
+        files: items,
+        speakers: done.speakers ?? 0,
+        turns: Array.isArray(done.turns) ? done.turns : [],
+        audio_s: done.audio_s,
+        wall_s: done.wall_s,
+      };
+    },
+
+    // Local unnamed speaker turn clustering over explicit [start, end] segments of one WAV file.
+    async speakers(wavFile, segments) {
+      const bin = await tool();
+      const segArg = segments.map(([a, b]) => `${a}:${b}`).join(',');
+      const { done } = await runLines(bin, ['speakers', '--segments', segArg, wavFile]);
+      return { speakers: done.speakers ?? 0, segments: done.segments ?? [], turns: done.turns ?? [] };
     },
 
     // The shape of a song (cut0-extract music): tempo, beats, downbeats, sections, stops, lifts

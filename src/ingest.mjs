@@ -450,11 +450,35 @@ export function createIngest({
         } catch { continue; }
         // Transcript lines are class P: shared only if the owner says so. None is made inside a muted or held range.
         if ((span.muted.length && overlaps(seg.t, seg.t_end, span.muted)) || (Array.isArray(hold) && overlaps(seg.t, seg.t_end, hold))) continue;
-        items.push({ name: 'speech.text', about, value: { text: seg.text, words: seg.words, locale: out.locale }, text: seg.text, class: 'P', derived: [gate.id] });
+        items.push({
+          name: 'speech.text',
+          about,
+          value: { text: seg.text, words: seg.words, locale: out.locale, ...(seg.speaker ? { speaker: seg.speaker } : {}) },
+          text: seg.text,
+          class: 'P',
+          derived: [gate.id],
+        });
       }
     }
+    for (const turn of out.turns ?? []) {
+      let about;
+      try {
+        const r = toRange(asset, turn.t, Math.max(turn.t_end, turn.t + 0.05));
+        about = { asset: asset.id, in: r.in.toString(), out: r.out.toString() };
+      } catch { continue; }
+      if ((span.muted.length && overlaps(turn.t, turn.t_end, span.muted)) || (Array.isArray(hold) && overlaps(turn.t, turn.t_end, hold))) continue;
+      items.push({
+        name: 'speech.turn',
+        about,
+        value: { speaker: turn.speaker, words_count: turn.words_count ?? 0 },
+        class: 'P',
+        derived: [gate.id],
+      });
+    }
     if (items.length) store.observe(run, items);
-    return { note: `${items.length} lines (${out.locale}) from ${pieces.length} speech pieces` };
+    const textCount = items.filter((x) => x.name === 'speech.text').length;
+    const turnCount = items.filter((x) => x.name === 'speech.turn').length;
+    return { note: `${textCount} lines${turnCount ? `, ${turnCount} speaker turns` : ''} (${out.locale}) from ${pieces.length} speech pieces` };
   }
 
   async function vision(job) {

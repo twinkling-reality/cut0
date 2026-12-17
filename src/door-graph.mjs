@@ -34,6 +34,7 @@ import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
+import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -931,6 +932,20 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return {
         uri,
         ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
+      };
+    }
+    if (uri.startsWith('cut0://speech/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const sm = /^cut0:\/\/speech\/([^/]+)$/.exec(baseUri);
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&limit=<n>].' });
+      let proj;
+      try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>.' }); }
+      if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
+      return {
+        uri,
+        ...searchSpeech(store, proj, parseSpeechQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
       };
     }
     if (uri.startsWith('cut0://facts/')) {
