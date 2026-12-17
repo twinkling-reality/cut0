@@ -16,6 +16,7 @@
 // The rule is here once, for the story (story.mjs), the activity views (owner-views.mjs), the live
 // stream (stream.mjs), a run's view (runner.mjs) and what agents read (door-graph.mjs).
 import { RULING_STATUS } from './graph.mjs';
+import { callLine } from './activity-lines.mjs';
 
 export const HIDDEN = 'hidden until you pick';
 const VERSIONS = 'versions:';
@@ -108,15 +109,17 @@ export const boardStep = (store, project, s) => (s && typeof s === 'object' && !
 // option whose choice waits are withheld. A call that wrote no record (refused, or seen from the
 // other side by a connector) has its reasons withheld while any choice in the project waits.
 export function boardCall(store, row) {
+  if (!row || typeof row !== 'object') return row;
+  const finish = (r) => ({ ...r, line: callLine(r) });
   const args = row?.args;
   const project = row?.project;
-  if (!args || typeof args !== 'object' || typeof project !== 'string') return row;
+  if (!args || typeof args !== 'object' || typeof project !== 'string') return finish(row);
   const tool = String(row.tool ?? '').replace(TOOL_PREFIX, '');
-  if (tool === 'run_answer' && row.via === 'runner') return runWaits(store, project, row.lane, args.reply) ? { ...row, args: answerHidden(args) } : row;
-  if (tool !== 'propose') return row;
+  if (tool === 'run_answer' && row.via === 'runner') return finish(runWaits(store, project, row.lane, args.reply) ? { ...row, args: answerHidden(args) } : row);
+  if (tool !== 'propose') return finish(row);
   const shown = shownIn(store, project);
   // Arguments kept in part are kept as text: withheld whole while any choice in the project waits.
-  if (args.truncated) return typeof args.head === 'string' && shown.waits() ? { ...row, args: { ...args, head: HIDDEN } } : row;
+  if (args.truncated) return finish(typeof args.head === 'string' && shown.waits() ? { ...row, args: { ...args, head: HIDDEN } } : row);
   // The records the call wrote, in the order of its lists.
   const wrote = Number.isInteger(row.id)
     ? store.db.prepare("SELECT record, kind FROM call_records WHERE call = ? AND change = 'created' ORDER BY rowid").all(row.id) : [];
@@ -147,5 +150,5 @@ export function boardCall(store, row) {
     const made = ids('step', args.steps);
     out.steps = args.steps.map((s, i) => (made[i] || !shown.waits() ? boardStep(store, project, s) : s && typeof s === 'object' ? { ...s, why: HIDDEN } : s));
   }
-  return { ...row, args: out };
+  return finish({ ...row, args: out });
 }

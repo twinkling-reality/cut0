@@ -302,7 +302,7 @@ export function createRunner({
         const rulings = door.rulings.inPlan(run.project, text);
         const startAfterS = run.managedAutoGo ? 0 : (store.settingsOf(run.project)['run.start_after_s'] ?? 0);
         const startsAt = startAfterS > 0 && !stopping ? new Date(Date.now() + startAfterS * 1000).toISOString() : null;
-        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, versions: versionsOf(text), estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models, cost_usd: run.result?.cost ?? null, ...(startsAt ? { starts_at: startsAt } : {}) }, { cls: 'P', ms: phaseMs, model: run.agentModel });
+        const line = note(run, 'run_plan', { run: run.id, project: run.project, plan, versions: versionsOf(text), estimate: estimate(), rulings: rulings.list, rulings_more: rulings.more, text, models: run.models, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, agent_ms: run.result?.ms ?? null, ...(startsAt ? { starts_at: startsAt } : {}) }, { cls: 'P', ms: phaseMs, model: run.agentModel });
         log(`run ${run.id} planned: ${line}`);
         live.delete(run.id);
         try { onLiveChange(); } catch { /* ignore */ }
@@ -560,20 +560,21 @@ export function createRunner({
     const title = titleOf(r.text);
     const team = r.team ?? { id: `team-${n}`, name: title };
     const phase = r.mode === 'agent' ? 'plan' : 'ask';
-    const name = `${MODES[r.mode]} ${n}`;
+    const role = join(r, id, team, title);
+    const roster = store.roleOfLane?.(id) ?? null;
+    const name = roster?.name ?? `${MODES[r.mode]} ${n}`;
     const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
-      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), program: path.basename(command[0]), flags: shown },
+      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(command[0]), flags: shown },
       team, title, range: r.range, ...(r.work ? { work: r.work } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
     }, { cls: 'P', model: r.model });
-    const role = join(r, id, team, title);
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
     spawnAgent(run, args, promptFor({ ...r, phase }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     return {
-      run: id, lane: id, agent: { id, name, ...(role ? { role } : {}) }, team, title, mode: r.mode, phase, project: r.project, status: 'running', expires: run.expires,
+      run: id, lane: id, agent: { id, name, ...(role ? { role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}) }, team, title, mode: r.mode, phase, project: r.project, status: 'running', state: 'working', expires: run.expires,
       ...(r.withheld ? { withheld: true } : {}),
       line: `Started ${id}: an ${MODES[r.mode]} run in ${r.project}${phase === 'plan' ? ', planning first' : ''}.${r.withheld ? ' File paths and names in the request were withheld from the agent.' : ''} Read its steps at /api/board/runs/${id}.`,
     };
@@ -844,14 +845,36 @@ export function createRunner({
     const teamName = team ? argsOf(q.teamFirst.get(team.id)).title ?? team.name ?? null : null;
     const e = s.end ?? {};
     const ready = argsOf(q.newest.get(row.lane, 'run_ready'));
+    const planRow = q.newest.get(row.lane, 'run_plan');
+    const planArgs = planRow ? argsOf(planRow) : {};
     const version = s.pick?.version ?? e.version ?? null;
     const ansOpts = e.options ? (argsOf(q.newest.get(row.lane, 'run_answer'))?.reply?.options ?? null) : null;
     const revealedRun = e.options ? store.listReveals(row.project).some((r) => r.choice === `run:${row.lane}`) : false;
+    const roleInfo = store.roleOfLane?.(row.lane) ?? null;
+    const agentName = roleInfo?.name ?? a.agent?.name ?? row.lane;
+    const agentRole = roleInfo?.role ?? a.agent?.role ?? null;
+    const agentMark = roleInfo?.mark ?? a.agent?.mark ?? null;
+    const stateWord = s.status === 'planned' ? 'plan'
+      : s.status === 'choose' ? 'pick'
+        : s.status === 'running' ? 'working'
+          : ['stopped', 'timeout', 'interrupted'].includes(s.status) ? 'stopped'
+            : s.status;
+    const addOpt = (x, y) => (typeof x === 'number' && Number.isFinite(x) ? x : 0) + (typeof y === 'number' && Number.isFinite(y) ? y : 0);
+    const hasNum = (x) => typeof x === 'number' && Number.isFinite(x);
+    const turns = hasNum(e.turns) || hasNum(planArgs.turns) ? addOpt(e.turns, planArgs.turns) : null;
+    const costUsd = hasNum(e.cost_usd) || hasNum(planArgs.cost_usd) ? Math.round(addOpt(e.cost_usd, planArgs.cost_usd) * 1e6) / 1e6 : null;
+    const agentMs = hasNum(e.agent_ms) || hasNum(planArgs.agent_ms) ? Math.round(addOpt(e.agent_ms, planArgs.agent_ms)) : null;
     return {
-      run: row.lane, agent: { id: a.agent?.id ?? row.lane, name: a.agent?.name ?? row.lane, ...(a.agent?.role ? { role: a.agent.role } : {}) }, team: team ? { id: team.id, name: teamName } : null,
+      run: row.lane,
+      agent: { id: a.agent?.id ?? row.lane, name: agentName, ...(agentRole ? { role: agentRole } : {}), ...(agentMark ? { mark: agentMark } : {}) },
+      by: { lane: row.lane, role: agentRole, name: agentName, mark: agentMark },
+      team: team ? { id: team.id, name: teamName } : null,
       title: q.title.get(row.lane)?.title ?? a.title ?? null,
       doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
-      time: row.time, mode: a.mode, project: row.project, range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
+      state: stateWord,
+      time: row.time, mode: a.mode, project: row.project,
+      scene: a.work?.scene ?? null, thread: a.work?.thread ?? null,
+      range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
       starts_at: s.status === 'planned' && !s.held && (store.settingsOf(row.project)['run.start_after_s'] ?? 0) > 0
@@ -871,8 +894,9 @@ export function createRunner({
           };
         }),
       } : {}),
+      turns, cost_usd: costUsd, agent_ms: agentMs,
       provider: ready.provider ?? a.provider ?? null,
-      served: formatServed(ready.provider, argsOf(q.newest.get(row.lane, 'run_plan')).models, e.models, ready.model ?? a.model),
+      served: formatServed(ready.provider, planArgs.models, e.models, ready.model ?? a.model),
       steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: q.newest.get(row.lane, 'run_end')?.time ?? null,
     };
   }
@@ -1007,10 +1031,17 @@ export function createRunner({
     },
     waiting() {
       return [...q.open.all(), ...q.choosing.all()].map((r) => summary(q.start.get(r.lane))).filter((x) => x.needs)
-        .map((x) => ({
-          run: x.run, needs: x.needs, project: x.project, title: x.title, agent: x.agent, team: x.team, time: x.time, starts_at: x.starts_at, held: x.held,
-          ...(x.parked_reason ? { parked_reason: x.parked_reason, ...(x.parked_rulings ? { parked_rulings: x.parked_rulings } : {}) } : {}),
-        }));
+        .map((x) => {
+          const planRow = x.needs === 'plan' ? q.newest.get(x.run, 'run_plan') : null;
+          const planLines = planRow ? (argsOf(planRow)?.plan ?? []) : null;
+          return {
+            run: x.run, needs: x.needs, state: x.state, project: x.project, scene: x.scene, thread: x.thread,
+            title: x.title, by: x.by, agent: x.agent, team: x.team, time: x.time,
+            ...(planLines !== null ? { plan: planLines } : {}),
+            starts_at: x.starts_at, held: x.held,
+            ...(x.parked_reason ? { parked_reason: x.parked_reason, ...(x.parked_rulings ? { parked_rulings: x.parked_rulings } : {}) } : {}),
+          };
+        });
     },
     async stopAll() {
       stopping = true;

@@ -401,7 +401,7 @@ test('one read for a followed session: its lanes with titles and state, and its 
   assert.equal(v.plan.time, calls({ lane: laneOf(s), tool: plan }).find((c) => c.args.start === 3).time);
   const [me, x] = v.lanes;
   assert.equal(v.lanes.length, 2);
-  assert.deepEqual([me.lane, me.agent, me.title, me.type, me.finished, me.steps], [laneOf(s), null, null, null, null, 5]);
+  assert.deepEqual([me.lane, me.agent, me.title, me.type, me.finished, me.steps], [laneOf(s), null, 'cut the film', null, null, 5]);
   assert.equal(me.line, 'Used update_plan on ccd_turn (failed)');
   assert.deepEqual(me.in_flight.map((f) => f.line).sort(), ['Render the cut', 'Started a subagent (Explore)']);
   assert.ok(me.first <= me.last);

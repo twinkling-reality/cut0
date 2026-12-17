@@ -171,17 +171,21 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const rowVal = o.branch?.row ?? null;
     const heldVal = o.branch?.held ?? null;
     const checks = o.branch && shownSide && !held ? versionChecksFor(store, project, o.branch.id, reader) : null;
+    const by = o.maker === OWNER.actor ? { owner: true } : byOf(o.maker);
+    const time = (heldVal !== null ? st?.time : null) ?? o.branch?.time ?? st?.time ?? o.time ?? null;
+    const heldBy = heldVal !== null && st?.author ? (st.author === OWNER.actor ? { owner: true } : byOf(st.author)) : null;
     return {
-      id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by: o.maker === OWNER.actor ? { owner: true } : byOf(o.maker),
+      id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by, time,
       ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
       ...(o.branch?.sequence ? { sequence: o.branch.sequence, current: o.branch.current === true } : {}),
       state: o.branch?.state ?? null,
       built_s: o.branch?.built_s ?? null,
       row: rowVal === null ? null : (reader.seen(project, rowCls) ? rowVal : PRIVATE),
       held: heldVal === null ? null : (reader.seen(project, heldCls) ? heldVal : PRIVATE),
+      ...(heldBy ? { held_by: heldBy, held_time: st?.time ?? o.branch?.time ?? null } : {}),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
-      steps: steps.map((s) => ({ id: s.id, do: s.do })),
+      steps: steps.map((s) => ({ id: s.id, do: s.do, concept: s.technique ?? null })),
       preview: held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide }),
       ...(checks ? { checks } : {}),
       reasons: o.reasons(steps, told),
@@ -238,13 +242,14 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const b = (o.branch && branchById.get(o.branch)) || answering.get(`${x.id}/${o.id}`) || null;
       const shown = b && reader.seen(b.project, b.class) ? b : null;
       return {
-        id: o.id, label: o.label, maker: shown?.author ?? x.author, branch: shown,
+        id: o.id, label: o.label, maker: shown?.author ?? x.author, time: shown?.time ?? x.time ?? null, branch: shown,
         list: shown ? shown.ranges : b ? [] : o.media ?? [], record: shown ? { branch: shown.id } : { decision: x.id, option: o.id },
         reasons: reasonsOf(o, shown, x.author), shown: revealed.decision(x.id) && (!shown || revealed.branch(shown.id)),
       };
     });
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;
-    return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
+    const by = x.author === OWNER.actor ? { owner: true } : byOf(x.author);
+    return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context, by, time: x.time ?? null }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
   }
   // The versions of a scene no decision's option shows; picked when the standing ruling compared them
   // all, or, past the most one pick compares, when it compared that many and every version left out
@@ -268,7 +273,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         const ex = store.getExport(o.version);
         const checks = ex ? versionChecksFor(store, project, o.version, reader) : null;
         return {
-          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), side: { export: o.version },
+          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), time: ex?.time ?? x.time ?? null, side: { export: o.version },
           duration_s: ex ? round6(exportVersion(readStore, ex).length.toNumber()) : null, steps: [],
           preview: previewOf({ project, recipe: 'range', of: { export: o.version } }),
           ...(checks ? { checks } : {}),
@@ -277,7 +282,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       });
       const cells = options.map((o) => o.side);
       return {
-        id: `${RUN}${x.run}`, kind: 'run', run: x.run, question: x.title ?? x.request ?? null, context: null, status: done ? 'picked' : 'open', ruling: null, options,
+        id: `${RUN}${x.run}`, kind: 'run', run: x.run, by: x.by ?? byOf(x.run), time: x.time ?? null, question: x.title ?? x.request ?? null, context: null, status: done ? 'picked' : 'open', ruling: null, options,
         compare: { options: options.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells }) }, reasons: `with the run: /api/board/runs/${x.run}`,
       };
     });

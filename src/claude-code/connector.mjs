@@ -40,7 +40,7 @@ import crypto from 'node:crypto';
 import { Refusal } from '../refusal.mjs';
 import { lineFor, stepLine, callLine, splitTool, word } from '../activity-lines.mjs';
 import { redactInput, redactText, textField, sha256 } from '../redact.mjs';
-import { parseLine, itemsOf, outputOf, endingOf } from './transcript.mjs';
+import { parseLine, itemsOf, outputOf, endingOf, titleOfRecord, usageOfRecord } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
 import { SOURCE, FOLDER, SESSION, readSwitches, whileOff } from './settings.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
@@ -121,7 +121,7 @@ function writeFile(file, text) {
   fs.renameSync(tmp, file);
 }
 const fresh = () => ({
-  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {},
+  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {}, titles: {}, usage: {},
   stats: { lines: 0, not_json: 0, calls: 0, orphans: 0, skipped_lines: 0, restarts: 0, no_result: 0, while_off: 0, linked: 0, errors: 0 },
 });
 
@@ -154,6 +154,8 @@ export function createClaudeCode({
     state.agents = newest(state.agents, KNOWN_MAX);
     state.prompts = newest(state.prompts, KNOWN_MAX);
     state.metas = newest(state.metas, KNOWN_MAX);
+    state.titles = newest(state.titles, KNOWN_MAX);
+    state.usage = newest(state.usage, KNOWN_MAX);
     state.tasks = newest(state.tasks, KNOWN_MAX / 10);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFile(stateFile, JSON.stringify(state));
@@ -339,10 +341,91 @@ export function createClaudeCode({
     return id;
   }
 
+  function recordTitle(session, hit) {
+    if (!hit?.title) return;
+    const prev = state.titles[session];
+    if (!prev || hit.explicit || !prev.explicit && !prev.title) {
+      if (!prev || prev.title !== hit.title || prev.explicit !== hit.explicit) {
+        state.titles[session] = { title: hit.title, explicit: !!hit.explicit };
+        dirty = true;
+      }
+    }
+  }
+
+  function recordUsage(lane, u) {
+    if (!u) return;
+    let bucket = state.usage[lane];
+    if (!bucket) {
+      bucket = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cost_usd: null, msgs: {} };
+      state.usage[lane] = bucket;
+    }
+    const prev = u.msgId ? bucket.msgs?.[u.msgId] : null;
+    const dIn = Math.max(0, u.input_tokens - (prev?.i ?? 0));
+    const dOut = Math.max(0, u.output_tokens - (prev?.o ?? 0));
+    const dCache = Math.max(0, u.cache_read_tokens - (prev?.c ?? 0));
+    const dCost = u.cost_usd !== null ? Math.max(0, u.cost_usd - (prev?.u ?? 0)) : null;
+    if (dIn || dOut || dCache || (dCost !== null && dCost > 0) || (u.cost_usd !== null && bucket.cost_usd === null)) {
+      bucket.input_tokens += dIn;
+      bucket.output_tokens += dOut;
+      bucket.cache_read_tokens += dCache;
+      if (dCost !== null) bucket.cost_usd = Math.round(((bucket.cost_usd ?? 0) + dCost) * 1e6) / 1e6;
+      if (u.msgId) {
+        bucket.msgs = bucket.msgs ?? {};
+        bucket.msgs[u.msgId] = {
+          i: Math.max(u.input_tokens, prev?.i ?? 0),
+          o: Math.max(u.output_tokens, prev?.o ?? 0),
+          c: Math.max(u.cache_read_tokens, prev?.c ?? 0),
+          ...(u.cost_usd !== null ? { u: Math.max(u.cost_usd, prev?.u ?? 0) } : {}),
+        };
+        const keys = Object.keys(bucket.msgs);
+        if (keys.length > 500) {
+          for (const k of keys.slice(0, keys.length - 500)) delete bucket.msgs[k];
+        }
+      }
+      dirty = true;
+    }
+  }
+
+  // Scan the head of a main session transcript (up to 64 KiB, O_NOFOLLOW) if its title is not yet
+  // recorded, so newly started or pre-existing sessions show a title immediately without waiting.
+  function scanSessionHead(folderDir, session) {
+    if (!folderDir || state.titles[session]?.explicit) return;
+    let fd;
+    try { fd = fs.openSync(path.join(folderDir, `${session}.jsonl`), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return; }
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) return;
+      const n = Math.min(st.size, 64 * 1024);
+      if (n <= 0) return;
+      const buf = Buffer.allocUnsafe(n);
+      const got = fs.readSync(fd, buf, 0, n, 0);
+      const lines = buf.subarray(0, got).toString('utf8').split('\n');
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const o = parseLine(line);
+        if (!o) continue;
+        const hit = titleOfRecord(o, { isSubagent: false });
+        if (hit) {
+          recordTitle(session, hit);
+          if (hit.explicit) break;
+        }
+      }
+    } catch { /* unreadable */ } finally { fs.closeSync(fd); }
+  }
+
   function handle(text, file, fileKey, folder) {
     state.stats.lines++;
     const o = parseLine(text);
     if (!o) { state.stats.not_json++; return; }
+    if (!file.agent) {
+      const th = titleOfRecord(o, { isSubagent: false });
+      if (th) recordTitle(file.session, th);
+    }
+    const u = usageOfRecord(o);
+    if (u) {
+      const uAgent = file.agent ?? (u.sidechain ? u.agent ?? 'sidechain' : null);
+      recordUsage(laneOf(file.session, uAgent), u);
+    }
     for (const it of itemsOf(o)) {
       const agent = file.agent ?? (it.sidechain ? it.agent ?? 'sidechain' : null);
       const lane = laneOf(file.session, agent);
@@ -553,31 +636,54 @@ export function createClaudeCode({
   function sessionView(session) {
     const files = Object.values(state.files).filter((f) => f.session === session);
     const main = laneOf(session);
+    const folder = files[0]?.folder ?? null;
+    const fp = folder ? folderPath(realRoot(), folder) : null;
+    // Eagerly refresh session title and subagent meta.json on read so freshly started sessions do
+    // not return null titles/types in their first minute.
+    if (fp && (!state.titles[session]?.title)) scanSessionHead(fp, session);
     const agentIds = new Map();
-    for (const f of files) if (f.agent) agentIds.set(laneOf(session, f.agent), f.agent);
-    for (const p of Object.values(state.pending)) if (p.session === session && p.agent) agentIds.set(p.lane, p.agent);
+    for (const f of files) {
+      if (f.agent) {
+        agentIds.set(laneOf(session, f.agent), f.agent);
+        if (fp) readMeta(fp, { session, agent: f.agent, rel: f.rel });
+      }
+    }
+    for (const p of Object.values(state.pending)) {
+      if (p.session === session && p.agent) {
+        agentIds.set(p.lane, p.agent);
+        if (fp) readMeta(fp, { session, agent: p.agent, rel: `${session}/subagents/agent-${p.agent}.jsonl` });
+      }
+    }
     const tally = new Map(store.activity.tally(main).map((t) => [t.lane, t]));
     if (!files.length && !tally.size) return null;
     const flying = running().filter((r) => r.team === session);
+    const sessionTitle = state.titles[session]?.title ?? null;
     const laneOut = (lane) => {
       const id = lane === main ? null : agentIds.get(lane) ?? null;
       const a = id ? agentOf(session, id) : null;
       // Finished: as its meta.json says, else whether its parent's call has its result.
       const call = id ? state.agents[`${session}:${id}`]?.call : null;
       const t = tally.get(lane);
+      const u = state.usage?.[lane] ?? null;
       return {
-        lane, agent: id, title: a?.description ?? null, type: a?.type ?? null,
+        lane, agent: id, title: lane === main ? sessionTitle : (a?.description ?? null), type: a?.type ?? null,
         finished: typeof a?.finished === 'boolean' ? a.finished : call ? !state.pending[call] : null,
-        steps: t?.steps ?? 0, first: t?.first ?? null, last: t?.last ?? null, line: t?.last_call ? callLine(t.last_call) : null,
+        steps: t?.steps ?? 0, first: t?.first ?? null, last: t?.last ?? null, active_s: t?.active_s ?? 0,
+        usage: {
+          input_tokens: u?.input_tokens ?? 0,
+          output_tokens: u?.output_tokens ?? 0,
+          cache_read_tokens: u?.cache_read_tokens ?? 0,
+          cost_usd: u?.cost_usd ?? null,
+        },
+        line: t?.last_call ? callLine(t.last_call) : null,
         in_flight: flying.filter((r) => r.lane === lane).map((r) => ({ tool: r.tool, line: r.line, since: r.since })),
       };
     };
     const subs = [...new Set([...agentIds.keys(), ...tally.keys()])].filter((l) => l !== main).map(laneOut)
       .sort((x, y) => String(x.first ?? x.in_flight.at(-1)?.since ?? '').localeCompare(String(y.first ?? y.in_flight.at(-1)?.since ?? '')) || x.lane.localeCompare(y.lane));
-    const folder = files[0]?.folder ?? null;
     const sw = folder ? switches.folders.get(folder) : null;
     return {
-      session, folder, on: !!sw?.on && !skipped(folder), project: sw?.on ? sw.project ?? null : null,
+      session, title: sessionTitle, folder, on: !!sw?.on && !skipped(folder), project: sw?.on ? sw.project ?? null : null,
       full_text: switches.sessions.get(session)?.full_text === true,
       lanes: [laneOut(main), ...subs], plan: foldPlan(store.activity.planRows(main)),
     };

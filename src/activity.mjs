@@ -388,6 +388,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const lastProjectQ = db.prepare('SELECT time FROM calls WHERE project = ? ORDER BY id DESC LIMIT 1');
   // A lane and the lanes under it (<lane>.<sub>): '/' is the character after '.'.
   const tallyQ = db.prepare('SELECT lane, count(*) AS steps, min(time) AS first, max(time) AS last, max(id) AS id FROM calls WHERE lane = ? OR (lane >= ? AND lane < ?) GROUP BY lane');
+  const tallySpanQ = db.prepare('SELECT lane, time, ms FROM calls WHERE lane = ? OR (lane >= ? AND lane < ?) ORDER BY lane, time, id');
   const byId = db.prepare('SELECT * FROM calls WHERE id = ?');
   const planRowsQ = db.prepare("SELECT id, time, tool, args, status FROM calls WHERE lane = ? AND (tool = 'TodoWrite' OR tool LIKE '%update_plan') ORDER BY id DESC LIMIT ?");
   const recentLanesQ = db.prepare('SELECT lane, max(time) AS last FROM calls WHERE time >= ? AND via = ? AND lane IS NOT NULL GROUP BY lane');
@@ -904,7 +905,30 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // A lane and each lane under it (<lane>.<sub>): its steps kept, the times of its first and last,
     // and its last step as the calls list shows it.
     tally(lane) {
-      return tallyQ.all(lane, `${lane}.`, `${lane}/`).map((r) => ({ lane: r.lane, steps: r.steps, first: r.first, last: r.last, last_call: callOut(byId.get(r.id), { records: 0 }) }));
+      const MAX_ACTIVE_GAP_MS = 5 * 60 * 1000;
+      const activeByLane = new Map();
+      const prevEndByLane = new Map();
+      for (const r of tallySpanQ.all(lane, `${lane}.`, `${lane}/`)) {
+        const durMs = Number.isFinite(r.ms) && r.ms > 0 ? r.ms : 0;
+        const startMs = Date.parse(r.time);
+        let acc = activeByLane.get(r.lane) ?? 0;
+        acc += durMs;
+        if (Number.isFinite(startMs)) {
+          const prevEnd = prevEndByLane.get(r.lane);
+          if (prevEnd !== undefined) {
+            const gap = startMs - prevEnd;
+            if (gap > 0 && gap <= MAX_ACTIVE_GAP_MS) acc += gap;
+          }
+          const endMs = startMs + durMs;
+          prevEndByLane.set(r.lane, prevEnd !== undefined ? Math.max(prevEnd, endMs) : endMs);
+        }
+        activeByLane.set(r.lane, acc);
+      }
+      return tallyQ.all(lane, `${lane}.`, `${lane}/`).map((r) => ({
+        lane: r.lane, steps: r.steps, first: r.first, last: r.last,
+        active_s: Math.round(((activeByLane.get(r.lane) ?? 0) / 1000) * 10) / 10,
+        last_call: callOut(byId.get(r.id), { records: 0 }),
+      }));
     },
     // A lane's task-list calls (TodoWrite, and tools whose name ends in update_plan), the newest
     // limit of them, oldest first.

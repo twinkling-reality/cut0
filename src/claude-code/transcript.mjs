@@ -2,10 +2,20 @@
 // the activity log needs is taken: each tool call (its id, tool, input, model and time), each tool
 // result (its id, whether it failed, its content), and where the owner's prompts start new turns.
 // Prompts, the agent's text and its thinking are never taken. A line of any other shape is skipped.
-import { sha256, bytesOf } from '../redact.mjs';
+import { sha256, bytesOf, redactText } from '../redact.mjs';
 
 const str = (v, n = 200) => (typeof v === 'string' && v ? v.slice(0, n) : null);
 const timeOf = (t) => (typeof t === 'string' && Number.isFinite(Date.parse(t)) ? new Date(Date.parse(t)).toISOString() : null);
+const UNSEEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g;
+const XML_WRAP = /<(?:system-reminder|ide_opened_file|ide_selection|command-name|command-message|command-args|local-command-stdout)[^>]*>[\s\S]*?<\/(?:system-reminder|ide_opened_file|ide_selection|command-name|command-message|command-args|local-command-stdout)>/gi;
+
+function cleanTitle(raw, max = 120) {
+  if (typeof raw !== 'string') return null;
+  const stripped = raw.replace(XML_WRAP, ' ').replace(/<[^>]+>/g, ' ');
+  const safe = redactText(stripped).replace(/[\t\n\v\f\r\u0085]+/g, ' ').replace(UNSEEN, '').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim();
+  if (!safe) return null;
+  return safe.length > max ? `${safe.slice(0, max - 3).trimEnd()}...` : safe;
+}
 
 export function parseLine(text) {
   try {
@@ -78,4 +88,59 @@ export function endingOf(result, text) {
   if (/^The user doesn't want to (?:proceed|take this action)/.test(head) || /^Permission to use \S+ (?:has been )?denied/.test(head)) return { status: 403, kind: 'declined' };
   const m = /^Exit code (\d{1,3})(?:\n|$)/.exec(head);
   return { status: 500, kind: 'error', ...(m ? { exit: Number(m[1]) } : {}) };
+}
+
+// A session title from a transcript line: Claude Code's explicit title/summary record when present,
+// else a short redacted summary of the main session's first user prompt. Subagent prompts are never
+// returned as titles.
+export function titleOfRecord(o, { isSubagent = false } = {}) {
+  if (!o || typeof o !== 'object') return null;
+  if (o.type === 'custom-title' || o.type === 'summary') {
+    const t = cleanTitle(o.customTitle ?? o.summary ?? o.title, 120);
+    return t ? { title: t, explicit: true } : null;
+  }
+  if (o.type === 'agent-name') {
+    const t = cleanTitle(o.agentName ?? o.name, 120);
+    return t ? { title: t, explicit: false } : null;
+  }
+  if (isSubagent || o.isSidechain === true || o.agentId || o.type !== 'user' || o.isMeta === true) return null;
+  const content = o.message?.content;
+  let raw = null;
+  if (typeof content === 'string' && isPromptText(content)) raw = content;
+  else if (Array.isArray(content)) {
+    const hasResult = content.some((b) => b?.type === 'tool_result');
+    if (!hasResult) {
+      const texts = content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).filter(isPromptText);
+      if (texts.length) raw = texts.join(' ');
+    }
+  }
+  const t = raw ? cleanTitle(raw, 80) : null;
+  return t ? { title: t, explicit: false } : null;
+}
+
+// Token usage and optional cost recorded on an assistant message or result line (no message text).
+const posInt = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+export function usageOfRecord(o) {
+  if (!o || typeof o !== 'object') return null;
+  const agent = str(o.agentId);
+  const sidechain = o.isSidechain === true;
+  const u = o.message?.usage ?? o.usage ?? null;
+  const cost = typeof o.costUSD === 'number' && Number.isFinite(o.costUSD) && o.costUSD >= 0
+    ? o.costUSD
+    : (typeof o.total_cost_usd === 'number' && Number.isFinite(o.total_cost_usd) && o.total_cost_usd >= 0 ? o.total_cost_usd : null);
+  if (!u || typeof u !== 'object') {
+    if (cost === null) return null;
+    return {
+      msgId: str(o.message?.id ?? o.uuid, 200), agent, sidechain,
+      input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cost_usd: cost,
+    };
+  }
+  const input = posInt(u.input_tokens);
+  const output = posInt(u.output_tokens);
+  const cacheRead = posInt(u.cache_read_input_tokens ?? u.cache_read_tokens);
+  if (input === 0 && output === 0 && cacheRead === 0 && cost === null) return null;
+  return {
+    msgId: str(o.message?.id ?? o.uuid, 200), agent, sidechain,
+    input_tokens: input, output_tokens: output, cache_read_tokens: cacheRead, cost_usd: cost,
+  };
 }
