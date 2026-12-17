@@ -18,7 +18,7 @@ import { subjectOf } from './rulings.mjs';
 import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
-  owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch', 'version_state'],
+  owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch', 'version_state', 'version_hold'],
   agent: ['decision', 'branch', 'version_state', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
   daemon: ['concept', 'guide', 'version_state'],
   relayed: ['precedent', 'practice'],
@@ -69,6 +69,7 @@ CREATE INDEX IF NOT EXISTS branches_author ON branches (author);
 CREATE INDEX IF NOT EXISTS branches_scene ON branches (project, scene, event);
 CREATE INDEX IF NOT EXISTS branches_parent ON branches (parent);
 CREATE TABLE IF NOT EXISTS branch_states (branch TEXT PRIMARY KEY, project TEXT NOT NULL, state TEXT, built_s REAL, row TEXT, held TEXT,
+  held_options TEXT, held_by TEXT, held_time TEXT, hold_response TEXT, declined_event INTEGER,
   row_class TEXT, held_class TEXT, state_class TEXT NOT NULL DEFAULT 'D', author TEXT NOT NULL, owner_event INTEGER, event INTEGER NOT NULL, time TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS branch_states_project ON branch_states (project, branch);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
@@ -259,12 +260,14 @@ export function applyGraph(ctx, ev, p) {
     case 'branch':
       run('INSERT INTO branches (id, event, time, project, author, scene, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, scene ?? FILM, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
-      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined) {
+      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined || p.held_options !== undefined) {
         const rowVal = p.row ?? null;
         const heldVal = p.held ?? null;
-        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, row_class, held_class, state_class, author, owner_event, event, time)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-        ev.ref, ev.project, p.state ?? null, p.built_s ?? null, rowVal, heldVal,
+        const heldOpts = heldVal !== null && Array.isArray(p.held_options) ? JSON.stringify(p.held_options) : null;
+        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?)`,
+        ev.ref, ev.project, p.state ?? null, p.built_s ?? null, rowVal, heldVal, heldOpts,
+        heldVal !== null ? ev.actor : null, heldVal !== null ? ev.time : null,
         rowVal === null ? null : ev.class, heldVal === null ? null : ev.class, ev.class, ev.actor, ev.id, ev.time);
       }
       index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
@@ -275,14 +278,57 @@ export function applyGraph(ctx, ev, p) {
       const state = Object.hasOwn(p, 'state') ? p.state : (cur?.state ?? null);
       const built_s = Object.hasOwn(p, 'built_s') ? p.built_s : (cur?.built_s ?? null);
       const rowVal = Object.hasOwn(p, 'row') ? p.row : (cur?.row ?? null);
-      const heldVal = Object.hasOwn(p, 'held') ? p.held : (cur?.held ?? null);
+      const heldTouched = Object.hasOwn(p, 'held');
+      const heldVal = heldTouched ? p.held : (cur?.held ?? null);
+      let heldOpts = cur?.held_options ?? null;
+      let heldBy = cur?.held_by ?? null;
+      let heldTime = cur?.held_time ?? null;
+      let holdResponse = cur?.hold_response ?? null;
+      if (heldTouched) {
+        if (p.held === null) {
+          heldOpts = null;
+          heldBy = null;
+          heldTime = null;
+        } else {
+          heldBy = ev.actor;
+          heldTime = ev.time;
+          holdResponse = null;
+          heldOpts = Object.hasOwn(p, 'held_options')
+            ? (p.held_options ? JSON.stringify(p.held_options) : null)
+            : (cur?.held === p.held ? (cur?.held_options ?? null) : null);
+        }
+      } else if (Object.hasOwn(p, 'held_options')) {
+        heldOpts = heldVal !== null && p.held_options ? JSON.stringify(p.held_options) : null;
+      }
       const rowClass = Object.hasOwn(p, 'row') ? (p.row === null ? null : ev.class) : (cur?.row_class ?? null);
-      const heldClass = Object.hasOwn(p, 'held') ? (p.held === null ? null : ev.class) : (cur?.held_class ?? null);
+      const heldClass = heldTouched ? (p.held === null ? null : ev.class) : (cur?.held_class ?? null);
       const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? 'D');
       const ownerEvent = ev.actor === 'owner' ? ev.id : (cur?.owner_event ?? null);
-      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, row_class, held_class, state_class, author, owner_event, event, time)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      p.branch, ev.project, state, built_s, rowVal, heldVal, rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time);
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      p.branch, ev.project, state, built_s, rowVal, heldVal, heldOpts, heldBy, heldTime, holdResponse, cur?.declined_event ?? null,
+      rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time);
+      break;
+    }
+    case 'version_hold': {
+      const cur = get('SELECT * FROM branch_states WHERE branch = ?', p.branch);
+      const response = {
+        action: p.action, event: ev.id, time: ev.time, class: ev.class,
+        held_was: p.held_was ?? cur?.held ?? null,
+        to: p.to ?? null,
+        ...(p.option !== undefined ? { option: p.option, option_label: p.option_label ?? null } : {}),
+        ...(p.text !== undefined ? { text: p.text } : {}),
+      };
+      const ownerEvent = p.action === 'decline' ? ev.id : (cur?.owner_event ?? null);
+      const declinedEvent = p.action === 'decline' ? ev.id : (cur?.declined_event ?? null);
+      const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? 'D');
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+      p.branch, ev.project, cur?.state ?? null, cur?.built_s ?? null, cur?.row ?? null,
+      JSON.stringify(response), declinedEvent, cur?.row_class ?? null, stateClass, ev.actor, ownerEvent, ev.id, ev.time);
+      if (p.text || p.option_label) {
+        index([p.text, p.option_label, p.held_was].filter(Boolean).join('\n'), p.branch, 'version_hold', ev.project, ev.class, null);
+      }
       break;
     }
     case 'concept': {
@@ -364,7 +410,31 @@ export function graphStore(ctx) {
     }
   }
 
-  // Media an option or a branch points at: assets or ranges of this project, as cut0 addresses.
+  // Optional planned_after on a decision or branch: "start" or a live scene id/key in this project.
+  function plannedAfterField(project, input, scene, c) {
+    if (input.planned_after === undefined || input.planned_after === null) return {};
+    if (input.planned_after === 'start') return { planned_after: 'start' };
+    try {
+      const s = ctx.sceneFor(project, input.planned_after, 'planned_after');
+      if (!s?.id) {
+        c.fail('planned_after', `no scene ${JSON.stringify(input.planned_after)} in project ${project}: give a live scene id or key, or "start".`);
+        return {};
+      }
+      if (s.id === FILM) {
+        c.fail('planned_after', 'planned_after is a scene inside the film, or "start".');
+        return {};
+      }
+      if (scene.scene && s.id === scene.scene) {
+        c.fail('planned_after', 'a scene cannot be planned after itself.');
+        return {};
+      }
+      return { planned_after: s.id };
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      c.problems.push(...e.problems);
+      return {};
+    }
+  }
   function mediaList(project, list, field, c, { extraFields = [] } = {}) {
     return c.list(list, field, { max: 200 }).map((m, i) => {
       try {
@@ -401,11 +471,12 @@ export function graphStore(ctx) {
   function checkDecision(project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'decision', fix: 'a decision is an object: {"choice", "scene", "question", "options": [{"id", "label"}]}.' });
-    c.problems.push(...unknownFields(input, ['choice', 'question', 'scene', 'topics', 'context', 'options', 'post', 'branch', 'source', 'class'], { what: 'decision', skip: ['part'] }));
+    c.problems.push(...unknownFields(input, ['choice', 'question', 'scene', 'planned_after', 'topics', 'context', 'options', 'post', 'branch', 'source', 'class'], { what: 'decision', skip: ['part'] }));
     const choice = input.choice;
     if (!(typeof choice === 'string' && CHOICE.test(choice) && choice.length <= 120)) c.fail('choice', 'add choice: a stable key for this question across versions, dotted lowercase, e.g. "opening.song". A new decision with the same choice is its next version.');
     const question = c.text(input.question, 'question', { required: true, max: 1000, fix: 'add question: what the owner is asked, in one sentence.' });
     const scene = sceneField(project, input, c);
+    const plannedAfter = plannedAfterField(project, input, scene, c);
     const topics = c.topics(input.topics);
     const context = c.text(input.context, 'context', { max: 4000 });
     const options = c.list(input.options, 'options', { max: 12 });
@@ -414,8 +485,8 @@ export function graphStore(ctx) {
     let recommended = 0;
     const opts = options.map((o, i) => {
       const f = `options[${i}]`;
-      if (!o || typeof o !== 'object' || Array.isArray(o)) return c.fail(f, 'each option is {"id", "label", "recommended", "media", "song", "branch"}.');
-      c.problems.push(...unknownFields(o, ['id', 'label', 'recommended', 'media', 'song', 'branch', 'note'], { prefix: f, what: 'decision option' }));
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return c.fail(f, 'each option is {"id", "label", "recommended", "media", "song", "branch", "version"}.');
+      c.problems.push(...unknownFields(o, ['id', 'label', 'recommended', 'media', 'song', 'branch', 'version', 'note'], { prefix: f, what: 'decision option' }));
       if (!(typeof o.id === 'string' && OPTION_ID.test(o.id))) c.fail(`${f}.id`, 'id is short: letters, digits, dots, dashes, e.g. "A" or "warm-blue".');
       else if (ids.has(o.id)) c.fail(`${f}.id`, `option id ${o.id} is used twice.`);
       ids.add(o.id);
@@ -430,8 +501,24 @@ export function graphStore(ctx) {
         if (!b || b.project !== project) c.fail(`${f}.branch`, `branch ${JSON.stringify(o.branch)} does not exist in project ${project}.`);
         else branch = b.id;
       }
+      let version;
+      if (o.version !== undefined && o.version !== null) {
+        if (typeof o.version === 'string' && /^b\d+$/.test(o.version)) {
+          const b = get('SELECT id, project FROM branches WHERE id = ?', o.version);
+          if (!b || b.project !== project) c.fail(`${f}.version`, `branch ${JSON.stringify(o.version)} does not exist in project ${project}.`);
+          else if (branch && branch !== b.id) c.fail(`${f}.version`, 'give branch or version, not conflicting ids.');
+          else branch = b.id;
+        } else if (typeof o.version === 'string' && /^x\d+$/.test(o.version)) {
+          const ex = get('SELECT id, project FROM exports WHERE id = ?', o.version);
+          if (!ex || ex.project !== project) c.fail(`${f}.version`, `export ${JSON.stringify(o.version)} does not exist in project ${project}.`);
+          else if (branch) c.fail(`${f}.version`, 'give branch or version, not both.');
+          else version = ex.id;
+        } else {
+          c.fail(`${f}.version`, `version is a branch id ("b12") or export id ("x12") of project ${project}.`);
+        }
+      }
       const note = c.text(o.note, `${f}.note`, { max: 2000 });
-      return { choice, id: o.id, label, ...(o.recommended === true ? { recommended: true } : {}), ...(media.length ? { media } : {}), ...(sg ? { song: sg } : {}), ...(branch ? { branch } : {}), ...(note ? { note } : {}) };
+      return { choice, id: o.id, label, ...(o.recommended === true ? { recommended: true } : {}), ...(media.length ? { media } : {}), ...(sg ? { song: sg } : {}), ...(branch ? { branch } : {}), ...(version ? { version } : {}), ...(note ? { note } : {}) };
     });
     if (recommended > 1) c.fail('options', 'recommend at most one option.');
     let post;
@@ -449,7 +536,7 @@ export function graphStore(ctx) {
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
     c.done();
-    return { class: cls, payload: { choice, question, ...scene, topics, options: opts, ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
+    return { class: cls, payload: { choice, question, ...scene, ...plannedAfter, topics, options: opts, ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
   }
 
   function checkPrecedent(env, project, input) {
@@ -602,11 +689,12 @@ export function graphStore(ctx) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'branch', fix: 'a branch is an object: {"scene", "label", "parent", "rationale", "ranges"}.' });
     c.problems.push(...unknownFields(input, [
-      'scene', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'planned_s',
+      'scene', 'planned_after', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'planned_s',
       'duration_s', 'parent', 'ranges', 'song', 'option', 'post', 'source', 'class',
     ], { what: 'a branch', skip: ['part'] }));
     if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
     const scene = sceneField(project, input, c);
+    const plannedAfter = plannedAfterField(project, input, scene, c);
     const label = c.text(input.label, 'label', { required: true, max: 300, fix: 'add label: a short name for this version, e.g. "Opening v2, warmer".' });
     let direction;
     if (input.direction !== undefined && input.direction !== null) {
@@ -619,8 +707,9 @@ export function graphStore(ctx) {
     const hasWhy = input.why !== undefined && input.why !== null && input.why !== '';
     const rationale = c.text(input.rationale, 'rationale', { required: env.type === 'agent' && !hasWhy, max: 8000, fix: 'add rationale: why this version exists, what it changes from its parent.' });
     const effectiveRationale = rationale ?? why;
+    const branchExists = (id) => !!get('SELECT 1 FROM branches WHERE id = ? AND project = ?', id, project);
     let vState = {};
-    try { vState = checkVersionState(input, ''); } catch (e) {
+    try { vState = checkVersionState(input, '', { branchExists }); } catch (e) {
       if (!(e instanceof Refusal)) throw e;
       c.problems.push(...e.problems);
     }
@@ -674,7 +763,7 @@ export function graphStore(ctx) {
     return {
       class: cls,
       payload: {
-        ...scene, label, parent, ...(direction ? { direction } : {}), ...(effectiveRationale ? { rationale: effectiveRationale } : {}), ...(why ? { why } : {}),
+        ...scene, ...plannedAfter, label, parent, ...(direction ? { direction } : {}), ...(effectiveRationale ? { rationale: effectiveRationale } : {}), ...(why ? { why } : {}),
         ...vState, ...(plannedS !== undefined ? { planned_s: plannedS } : {}), ranges, duration_s: duration,
         ...(sg ? { song: sg } : {}), ...(option ? { option } : {}), ...(post ? { post } : {}), ...(source ? { source, src } : {}),
       },
@@ -683,10 +772,10 @@ export function graphStore(ctx) {
 
   function checkVersionStateInput(env, project, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
-      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?}.' });
+      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "held_options"?}.' });
     }
     if (env.type !== 'owner') {
-      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'class'], { what: 'version_state' });
+      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'held_options', 'class'], { what: 'version_state' });
       if (bad.length) throw new Refusal(bad);
     }
     if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
@@ -696,16 +785,16 @@ export function graphStore(ctx) {
     if (!b || b.project !== project) {
       throw new Refusal({ field: 'branch', fix: `version ${input.branch} does not exist in project ${project}.` }, 404);
     }
+    const bs = get('SELECT * FROM branch_states WHERE branch = ?', b.id);
     if (env.type !== 'owner') {
       const isDaemonCritic = env.type === 'daemon';
       const isCriticAgent = !isDaemonCritic
-        && Object.keys(input).every((k) => ['branch', 'held', 'class'].includes(k))
+        && Object.keys(input).every((k) => ['branch', 'held', 'held_options', 'class'].includes(k))
         && input.held !== null && input.held !== undefined
         && get('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', env.actor)?.role === 'critic';
       if (!isDaemonCritic && !isCriticAgent && b.author !== env.actor) {
         throw new Refusal({ field: 'branch', fix: `version ${b.id} is ${b.author === 'owner' ? 'the owner\'s' : `${b.author}'s`}: a lane updates only versions it authored.` }, 403);
       }
-      const bs = get('SELECT owner_event FROM branch_states WHERE branch = ?', b.id);
       if (bs && bs.owner_event !== null) {
         throw new Refusal({ field: 'branch', fix: `the owner has set the state of version ${b.id}: a lane cannot overwrite or clear the owner's version state.` }, 409);
       }
@@ -713,8 +802,86 @@ export function graphStore(ctx) {
     const c = check();
     const cls = c.cls(input.class);
     c.done();
-    const fields = checkVersionState(input, '', { allowNull: true, requireOne: true });
+    const branchExists = (id) => !!get('SELECT 1 FROM branches WHERE id = ? AND project = ?', id, project);
+    const fields = checkVersionState(input, '', { allowNull: true, requireOne: true, branchExists, currentlyHeld: bs?.held != null });
     return { branch: b.id, class: cls, payload: { branch: b.id, ...fields } };
+  }
+
+  function checkVersionHoldInput(project, action, input) {
+    const validActions = ['answer', 'lift', 'decline'];
+    if (!validActions.includes(action)) throw new Refusal({ field: 'action', fix: `action is one of ${validActions.join(', ')}.` });
+    const opName = `hold_${action}`;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new Refusal({ field: opName, fix: `${opName} is {"project", "branch"${action === 'answer' ? ', "text" | "option"' : ', "text"?'}}.` });
+    }
+    const allowed = action === 'answer' ? ['op', 'project', 'branch', 'text', 'option', 'class'] : ['op', 'project', 'branch', 'text', 'class'];
+    const bad = unknownFields(input, allowed, { what: opName });
+    if (bad.length) throw new Refusal(bad);
+    if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
+      throw new Refusal({ field: 'branch', fix: 'branch is a version id ("b12"): read the story for its held versions.' });
+    }
+    const b = get('SELECT id, project, author, class, data FROM branches WHERE id = ?', input.branch);
+    if (!b || b.project !== project) {
+      throw new Refusal({ field: 'branch', fix: `version ${input.branch} does not exist in project ${project}.` }, 404);
+    }
+    const readHeld = () => {
+      const st = get('SELECT * FROM branch_states WHERE branch = ?', b.id);
+      const bData = JSON.parse(b.data);
+      const heldText = st ? st.held : (bData.held ?? null);
+      const heldOpts = st ? json(st.held_options) : (bData.held_options ?? null);
+      const heldBy = st?.held_by ?? st?.author ?? b.author;
+      const heldClass = st?.held_class ?? b.class;
+      return { st, heldText, heldOpts, heldBy, heldClass };
+    };
+    const now = readHeld();
+    if (now.heldText === null || now.heldText === undefined) {
+      throw new Refusal({ field: 'branch', fix: `version ${b.id} is not held.` }, 409);
+    }
+    const c = check();
+    const clsAsked = c.cls(input.class);
+    const text = c.text(input.text, 'text', { max: 4000 });
+    let option;
+    let optionLabel;
+    if (action === 'answer') {
+      if (input.option !== undefined && input.option !== null) {
+        if (!isStr(input.option) || !OPTION_ID.test(input.option)) {
+          c.fail('option', 'option is the id of one of the hold\'s options.');
+        } else if (!Array.isArray(now.heldOpts) || !now.heldOpts.length) {
+          c.fail('option', `${b.id} has no hold options: send text to answer this hold.`);
+        } else {
+          const hit = now.heldOpts.find((o) => o.id === input.option);
+          if (!hit) c.fail('option', `option is one of ${now.heldOpts.map((o) => o.id).join(', ')}.`);
+          else { option = hit.id; optionLabel = hit.label; }
+        }
+      }
+      if (!text && option === undefined) {
+        c.fail('text', 'give text or option to answer this hold.');
+      }
+    }
+    c.done();
+    const cls = [b.class, now.heldClass, clsAsked].includes('P') ? 'P' : 'D';
+    const to = now.heldBy && now.heldBy !== 'owner' ? now.heldBy : (b.author !== 'owner' ? b.author : null);
+    const payload = {
+      action,
+      branch: b.id,
+      held_was: now.heldText,
+      ...(to ? { to } : {}),
+      ...(option !== undefined ? { option, option_label: optionLabel } : {}),
+      ...(text ? { text } : {}),
+    };
+    const checkHeld = (earlier = []) => {
+      if (earlier.some((e) => e.kind === 'version_hold' && e.project === project && e.payload?.branch === b.id)) {
+        throw new Refusal({ field: 'ops', fix: `this batch acts on the hold of ${b.id} twice: keep one.` }, 409);
+      }
+      const again = readHeld();
+      if (again.heldText === null || again.heldText === undefined) {
+        throw new Refusal({ field: 'branch', fix: `version ${b.id} is no longer held.` }, 409);
+      }
+      if (option !== undefined && (!Array.isArray(again.heldOpts) || !again.heldOpts.some((o) => o.id === option))) {
+        throw new Refusal({ field: 'option', fix: `the hold options on ${b.id} changed since this action was begun: read the story again.` }, 409);
+      }
+    };
+    return { branch: b.id, class: cls, payload, check: checkHeld };
   }
 
   function checkConcept(env, input) {
@@ -1057,9 +1224,19 @@ export function graphStore(ctx) {
     const built_s = stateRow ? stateRow.built_s : (b.built_s ?? null);
     const rowText = stateRow ? stateRow.row : (b.row ?? null);
     const held = stateRow ? stateRow.held : (b.held ?? null);
+    const held_options = stateRow ? json(stateRow.held_options) : (b.held_options ?? null);
+    const held_by = held !== null ? (stateRow?.held_by ?? stateRow?.author ?? row.author) : null;
+    const held_time = held !== null ? (stateRow?.held_time ?? stateRow?.time ?? row.time) : null;
+    const hold_response = stateRow ? json(stateRow.hold_response) : null;
+    const declined = stateRow ? stateRow.declined_event !== null : false;
     return {
       id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene,
-      ...b, state, built_s, row: rowText, held, children,
+      ...b, state, built_s, row: rowText, held,
+      ...(held_options ? { held_options } : {}),
+      ...(held_by ? { held_by, held_time } : {}),
+      ...(hold_response ? { hold_response } : {}),
+      ...(declined ? { declined: true } : {}),
+      children,
     };
   }
   function conceptOut(row) {
@@ -1232,6 +1409,11 @@ export function graphStore(ctx) {
       needProject(project);
       const v = checkVersionStateInput(env, project, input);
       return { kind: 'version_state', project, ref: v.branch, about: null, class: v.class, payload: v.payload };
+    },
+    versionHoldDraft(env, project, action, input) {
+      needProject(project);
+      const h = checkVersionHoldInput(project, action, input);
+      return { kind: 'version_hold', project, ref: h.branch, about: null, class: h.class, payload: h.payload, check: h.check };
     },
     setVersionState(env, project, input) {
       needProject(project);

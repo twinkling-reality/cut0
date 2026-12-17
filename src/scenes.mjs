@@ -35,7 +35,7 @@ export const SCENE_ID = /^(?:film|sc\d{1,12}(?:-\d{1,3})?)$/;
 // Who is naming scenes, while an agent's call runs (door-graph.mjs): a function of a project,
 // whether the caller may read class P names in it. Outside an agent's call, every name is found.
 const nameReader = new AsyncLocalStorage();
-export const SCENE_ACTIONS = ['add', 'rename', 'role', 'line', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
+export const SCENE_ACTIONS = ['add', 'rename', 'role', 'line', 'planned_after', 'split', 'divide', 'merge', 'boundary', 'order', 'nest', 'unnest', 'remove'];
 export const PROPOSAL_ID = /^sp\d{1,12}$/;
 export const THREAD_ID = /^th\d{1,12}$/;
 export const THREAD_KINDS = Object.freeze(['song', 'clip sound', 'voice', 'look']);
@@ -47,7 +47,7 @@ export const NAME_MAX = 200;
 
 export const SCENE_VIEWS = `
 CREATE TABLE IF NOT EXISTS scenes (project TEXT NOT NULL, id TEXT NOT NULL, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL,
-  parent TEXT, position INTEGER, name TEXT NOT NULL, key TEXT NOT NULL, name_key TEXT NOT NULL, class TEXT NOT NULL, status TEXT NOT NULL, cut TEXT, made TEXT NOT NULL,
+  parent TEXT, position INTEGER, planned_after TEXT, name TEXT NOT NULL, key TEXT NOT NULL, name_key TEXT NOT NULL, class TEXT NOT NULL, status TEXT NOT NULL, cut TEXT, made TEXT NOT NULL,
   ended TEXT, carried TEXT NOT NULL DEFAULT '[]', came_from TEXT NOT NULL DEFAULT '[]',
   role TEXT, role_class TEXT, role_by TEXT, role_time TEXT, role_event INTEGER,
   line TEXT, line_class TEXT, line_by TEXT, line_time TEXT, line_event INTEGER, PRIMARY KEY (project, id));
@@ -112,23 +112,37 @@ function ensureFilm(db, project, ev) {
 // by naming it; "film" for the film as a whole ("film" or "whole-film"), null when none is named.
 export function placeScene(db, project, ev, given) {
   if (!given) return null;
-  if (given.id) return given.id;
+  const plannedAfter = typeof given.planned_after === 'string' && given.planned_after ? given.planned_after : null;
+  if (given.id) {
+    if (plannedAfter && plannedAfter !== given.id) {
+      const cur = db.prepare("SELECT id, made, position, author FROM scenes WHERE project = ? AND id = ? AND status = 'live'").get(project, given.id);
+      if (cur && cur.made === 'named' && cur.position === null && cur.author !== 'owner') {
+        db.prepare('UPDATE scenes SET planned_after = ? WHERE project = ? AND id = ?').run(plannedAfter, project, cur.id);
+      }
+    }
+    return given.id;
+  }
   if (given.ref) return newSceneId(ev.id - given.ref.back, given.ref.n);
   const name = cleanName(given.name ?? '');
   const key = sceneKey(name);
   if (!key) return null;
   if (key === FILM || key === WHOLE_FILM) return FILM;
   // A record of class D finds only scenes of class D by name: a private name is not its to find.
-  const hit = db.prepare("SELECT id FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' AND (class = 'D' OR ?) ORDER BY event LIMIT 1").get(project, key, ev.class === 'P' ? 1 : 0);
-  if (hit) return hit.id;
+  const hit = db.prepare("SELECT id, made, position, author FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' AND (class = 'D' OR ?) ORDER BY event LIMIT 1").get(project, key, ev.class === 'P' ? 1 : 0);
+  if (hit) {
+    if (plannedAfter && plannedAfter !== hit.id && hit.made === 'named' && hit.position === null && hit.author !== 'owner') {
+      db.prepare('UPDATE scenes SET planned_after = ? WHERE project = ? AND id = ?').run(plannedAfter, project, hit.id);
+    }
+    return hit.id;
+  }
   ensureFilm(db, project, ev);
   const sid = newSceneId(ev.id);
   const cls = ev.class === 'P' ? 'P' : 'D';
   // Inside the live scene whose key its own extends the most, as deep as the tree allows; never
   const around = rowsOf(db, project, "AND status = 'live' AND id <> 'film' AND cut IS NULL").filter((r) => key.startsWith(`${r.name_key}-`)).sort((a, b) => b.name_key.length - a.name_key.length);
   const parent = around.find((r) => depthOf(db, project, r.id) < MAX_DEPTH)?.id ?? FILM;
-  db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, name, key, name_key, class, status, cut, made)
-    VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'live', NULL, 'named')`).run(project, sid, ev.id, ev.time, ev.actor, parent, name, keyFor(sid, name, cls), key, cls);
+  db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, planned_after, name, key, name_key, class, status, cut, made)
+    VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'live', NULL, 'named')`).run(project, sid, ev.id, ev.time, ev.actor, parent, plannedAfter !== sid ? plannedAfter : null, name, keyFor(sid, name, cls), key, cls);
   // Scenes named before it whose keys extend its own, not yet placed by the owner, move inside it.
   const depth = depthOf(db, project, sid);
   for (const r of rowsOf(db, project, "AND status = 'live' AND made = 'named' AND position IS NULL AND parent = ? AND id <> ?", parent, sid)) {
@@ -148,9 +162,10 @@ function applyChange(db, ev, p) {
     const cls = c.class === 'P' ? 'P' : 'D';
     const hasRole = c.role !== undefined && c.role !== null;
     const hasLine = c.line !== undefined && c.line !== null;
-    db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, name, key, name_key, class, status, cut, made, came_from,
+    const plannedAfter = c.planned_after !== undefined && c.planned_after !== null ? idOf(c.planned_after) : null;
+    db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, planned_after, name, key, name_key, class, status, cut, made, came_from,
       role, role_class, role_by, role_time, role_event, line, line_class, line_by, line_time, line_event)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(project, id, ev.id, ev.time, ev.actor, idOf(c.parent), c.position ?? null, c.name, keyFor(id, c.name, cls), nameKey(id, c.name), cls,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(project, id, ev.id, ev.time, ev.actor, idOf(c.parent), c.position ?? null, plannedAfter, c.name, keyFor(id, c.name, cls), nameKey(id, c.name), cls,
       c.cut ? JSON.stringify(c.cut) : null, c.made, JSON.stringify(c.from ?? []),
       hasRole ? c.role : null, hasRole ? (c.role_class === 'P' ? 'P' : 'D') : null, hasRole ? ev.actor : null, hasRole ? ev.time : null, hasRole ? ev.id : null,
       hasLine ? c.line : null, hasLine ? (c.line_class === 'P' ? 'P' : 'D') : null, hasLine ? ev.actor : null, hasLine ? ev.time : null, hasLine ? ev.id : null);
@@ -175,6 +190,10 @@ function applyChange(db, ev, p) {
       const lCls = s.line === null ? null : (s.line_class === 'P' ? 'P' : 'D');
       db.prepare('UPDATE scenes SET line = ?, line_class = ?, line_by = ?, line_time = ?, line_event = ? WHERE project = ? AND id = ?')
         .run(s.line, lCls, ev.actor, ev.time, ev.id, project, id);
+    }
+    if (Object.hasOwn(s, 'planned_after')) {
+      const pa = s.planned_after === null || s.planned_after === undefined ? null : idOf(s.planned_after);
+      db.prepare('UPDATE scenes SET planned_after = ? WHERE project = ? AND id = ?').run(pa, project, id);
     }
   }
   for (const e of patch.end ?? []) {
@@ -286,12 +305,13 @@ export function applyScenes(db, ev, p) {
 // What a record's payload names as its scene: an id, the name of the scene it makes, or the part
 // it named before scenes existed.
 export function sceneGiven(p) {
-  if (p.scene) return { id: p.scene };
+  const pa = typeof p.planned_after === 'string' && p.planned_after ? { planned_after: p.planned_after } : {};
+  if (p.scene) return { id: p.scene, ...pa };
   if (p.scene_ref && Number.isInteger(p.scene_ref.back) && p.scene_ref.back > 0 && Number.isInteger(p.scene_ref.n) && p.scene_ref.n > 0) {
-    return { ref: p.scene_ref };
+    return { ref: p.scene_ref, ...pa };
   }
   const name = p.scene_name ?? p.part_label ?? p.part;
-  return name ? { name } : null;
+  return name ? { name, ...pa } : null;
 }
 
 // Whether owner authority has locked the scenes of `project` against an agent's film_parts write:
@@ -350,7 +370,7 @@ export function ownerSceneLock(db, project, extraIds = []) {
 }
 
 const sceneOut = (r) => r && {
-  project: r.project, id: r.id, event: r.event, time: r.time, author: r.author, parent: r.parent, position: r.position, name: r.name, key: r.key,
+  project: r.project, id: r.id, event: r.event, time: r.time, author: r.author, parent: r.parent, position: r.position, planned_after: r.planned_after ?? null, name: r.name, key: r.key,
   class: r.class, status: r.status, cut: json(r.cut), made: r.made, ended: json(r.ended), carried: json(r.carried, []), from: json(r.came_from, []),
   role: r.role ?? null, role_class: r.role_class ?? null, role_by: r.role_by ?? null, role_time: r.role_time ?? null, role_event: r.role_event ?? null,
   line: r.line ?? null, line_class: r.line_class ?? null, line_by: r.line_by ?? null, line_time: r.line_time ?? null, line_event: r.line_event ?? null,

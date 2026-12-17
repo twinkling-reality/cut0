@@ -462,6 +462,21 @@ export function openStore(file, {
       const d = store.versionStateDraft(OWNER, project, rest);
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
     },
+    hold_answer(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.versionHoldDraft(OWNER, project, 'answer', rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    hold_lift(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.versionHoldDraft(OWNER, project, 'lift', rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    hold_decline(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.versionHoldDraft(OWNER, project, 'decline', rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
     version(input, request) {
       const { project, ...rest } = input ?? {};
       const d = store.branchDraft(OWNER, project, rest);
@@ -974,13 +989,17 @@ export function openStore(file, {
           OR (e.kind = 'verdict' AND e.ref IN (SELECT id FROM claims WHERE author = ?))
           OR (e.kind = 'precedent' AND (e.ref IN (SELECT id FROM ruled)
             OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.supersedes') s WHERE s.value IN (SELECT id FROM ruled))))
+          OR (e.kind = 'version_hold' AND (json_extract(e.payload, '$.to') = ? OR e.ref IN (SELECT id FROM mine)))
           OR (e.kind = 'lift' AND json_extract(e.payload, '$.proposal') IN (SELECT id FROM level_records WHERE kind = 'lift_proposal' AND author = ?)))
-        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, limit + 1);
+        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, limit + 1);
       const more = rows.length > limit;
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
         if (r.kind === 'precedent') {
           return { event: id, type: 'precedent', project: r.project, precedent: r.ref, class: r.class, ...v };
+        }
+        if (r.kind === 'version_hold') {
+          return { event: id, type: 'version_hold', project: r.project, branch: r.ref, class: r.class, ...v };
         }
         if (r.kind === 'lift') {
           const { declined, from: _f, ...rest } = v;

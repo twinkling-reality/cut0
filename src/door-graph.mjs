@@ -159,11 +159,21 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     const st = store.branchStateRow(b.id);
     const rowCls = st?.row_class ?? b.class;
     const heldCls = st?.held_class ?? b.class;
+    const told = reasons(b.project).branch(b);
+    const heldOptsOut = !Array.isArray(b.held_options) ? undefined
+      : seen(b.project, heldCls)
+        ? b.held_options.map((o) => ({ ...o, ...(told ? {} : waiting(['note', 'recommended'])) }))
+        : PRIVATE;
+    const holdRes = b.hold_response
+      ? (seen(b.project, b.hold_response.class ?? b.class) ? b.hold_response : PRIVATE)
+      : undefined;
     return {
       ...b,
       row: b.row === null || b.row === undefined ? null : (seen(b.project, rowCls) ? b.row : PRIVATE),
       held: b.held === null || b.held === undefined ? null : (seen(b.project, heldCls) ? b.held : PRIVATE),
-      ...(reasons(b.project).branch(b) ? {} : waiting(['rationale', 'why'])),
+      ...(heldOptsOut !== undefined ? { held_options: heldOptsOut } : {}),
+      ...(holdRes !== undefined ? { hold_response: holdRes } : {}),
+      ...(told ? {} : waiting(['rationale', 'why'])),
       ranges: b.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r : HELD)),
       ...(b.song && heldOf(b.song.asset) ? { song: HELD } : {}),
     };
@@ -456,6 +466,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
     if (item.type === 'precedent') {
       if (seen(item.project, item.class)) return item.supersedes ? { ...item, supersedes: item.supersedes.filter(seenRuling) } : item;
       return { type: item.type, project: item.project, time: item.time, author: item.author, ...PRIVATE };
+    }
+    if (item.type === 'version_hold') {
+      if (seen(item.project, item.class)) return item;
+      return { event: item.event, type: item.type, project: item.project, branch: item.branch, action: item.action, time: item.time, author: item.author, ...PRIVATE };
     }
     if (item.type === 'verdict') {
       const c = store.getClaim(item.claim);

@@ -293,10 +293,50 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
   const rows = store.sceneRows(project);
   const nodes = new Map(rows.filter((r) => r.status === 'live').map((r) => [r.id, { id: r.id, row: r, children: [] }]));
   if (!nodes.has(FILM)) {
-    nodes.set(FILM, { id: FILM, row: { project, id: FILM, event: 0, parent: null, position: 0, name: '', key: FILM, class: 'D', status: 'live', cut: null, made: 'film', carried: [], from: [], role: null, role_class: null, role_by: null, role_time: null, role_event: null, line: null, line_class: null, line_by: null, line_time: null, line_event: null }, children: [] });
+    nodes.set(FILM, { id: FILM, row: { project, id: FILM, event: 0, parent: null, position: 0, planned_after: null, name: '', key: FILM, class: 'D', status: 'live', cut: null, made: 'film', carried: [], from: [], role: null, role_class: null, role_by: null, role_time: null, role_event: null, line: null, line_class: null, line_by: null, line_time: null, line_event: null }, children: [] });
   }
   const root = nodes.get(FILM);
   for (const n of nodes.values()) if (n !== root) (nodes.get(n.row.parent) ?? root).children.push(n);
+  const endedRows = rows.filter((r) => r.status !== 'live');
+  const endedById = new Map(endedRows.map((r) => [r.id, r]));
+  const liveTargets = (id, seen = new Set()) => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const r = endedById.get(id);
+    return r ? (r.ended?.into ?? []).flatMap((x) => liveTargets(x, seen)) : nodes.has(id) ? [id] : [];
+  };
+  // Live scene.planned_after claims read in one constant query (owner verdicts outrank agent proposals).
+  const plannedClaims = new Map();
+  for (const c of store.db.prepare("SELECT subject, value, owner_value, status, event, verdict_event FROM claims WHERE project = ? AND predicate = 'scene.planned_after' AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event").all(project)) {
+    const m = /^cut0:\/\/scene\/[^/]+\/([^/]+)$/.exec(c.subject);
+    if (!m) continue;
+    const isOwner = ['accepted', 'edited', 'picked'].includes(c.status) && Number.isInteger(c.verdict_event);
+    const raw = isOwner && c.owner_value !== null ? c.owner_value : c.value;
+    let val = null;
+    try { val = JSON.parse(raw); } catch { continue; }
+    if (val !== null && typeof val !== 'string') continue;
+    const rank = isOwner ? 2 : 1;
+    const seq = isOwner ? c.verdict_event : c.event;
+    const prev = plannedClaims.get(m[1]);
+    if (!prev || rank > prev.rank || (rank === prev.rank && seq > prev.seq)) plannedClaims.set(m[1], { rank, seq, value: val });
+  }
+  const byKey = new Map();
+  for (const n of nodes.values()) if (n !== root && n.row.key) byKey.set(n.row.key, n.id);
+  const resolvePlanned = (n) => {
+    if (n === root) return null;
+    const claim = plannedClaims.get(n.id);
+    const raw = (n.row.author === 'owner' && n.row.planned_after)
+      ? n.row.planned_after
+      : (claim && claim.rank === 2 ? claim.value : (n.row.planned_after ?? claim?.value ?? null));
+    if (!raw) return null;
+    if (raw === 'start') return 'start';
+    let target = nodes.has(raw) ? raw : null;
+    if (!target && endedById.has(raw)) target = liveTargets(raw).at(-1) ?? null;
+    if (!target && byKey.has(raw)) target = byKey.get(raw);
+    return target && target !== n.id ? target : null;
+  };
+  for (const n of nodes.values()) n.planned_after = resolvePlanned(n);
+
   let places = null;
   const placeOf = (id) => (places ??= namedPlaces(store, decisions, branches)).get(id) ?? null;
   const order = (a, b) => {
@@ -305,7 +345,45 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     const [ta, tb] = [placeOf(a.id), placeOf(b.id)];
     return (ta === null) - (tb === null) || (ta ?? 0) - (tb ?? 0) || num(a.id) - num(b.id) || a.id.localeCompare(b.id);
   };
-  for (const n of nodes.values()) n.children.sort(order);
+  for (const n of nodes.values()) {
+    const hasFloating = n.children.some((c) => c.row.position === null && c.planned_after !== null);
+    if (!hasFloating) {
+      n.children.sort(order);
+      continue;
+    }
+    const anchored = n.children.filter((c) => c.row.position !== null || c.planned_after === null).sort(order);
+    const floating = n.children.filter((c) => c.row.position === null && c.planned_after !== null)
+      .sort((a, b) => num(a.id) - num(b.id) || a.id.localeCompare(b.id));
+    const result = [...anchored];
+    const placed = new Set(result.map((c) => c.id));
+    const startNodes = [];
+    const rest = [];
+    for (const f of floating) {
+      if (f.planned_after === 'start') startNodes.push(f);
+      else rest.push(f);
+    }
+    if (startNodes.length) {
+      result.unshift(...startNodes);
+      for (const f of startNodes) placed.add(f.id);
+    }
+    let pending = rest;
+    for (let pass = 0; pass < floating.length && pending.length; pass++) {
+      const next = [];
+      let moved = false;
+      for (const f of pending) {
+        if (!placed.has(f.planned_after)) { next.push(f); continue; }
+        let idx = result.findIndex((c) => c.id === f.planned_after) + 1;
+        while (idx < result.length && result[idx].row.position === null && result[idx].planned_after === f.planned_after) idx++;
+        result.splice(idx, 0, f);
+        placed.add(f.id);
+        moved = true;
+      }
+      pending = next;
+      if (!moved) break;
+    }
+    if (pending.length) result.push(...pending.sort(order));
+    n.children = result;
+  }
 
   // The owner's standing picks that play: the newest on each scene of a version with something to show.
   const byId = new Map(branches.map((b) => [b.id, b]));
@@ -322,9 +400,20 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     else if (p.decision) {
       const x = decisionsById.get(p.decision);
       const o = x?.options.find((y) => y.id === p.pick.id);
-      const b = o && ((o.branch && byId.get(o.branch)) || answering.get(`${x.id}/${o.id}`));
+      let b = o && ((o.branch && byId.get(o.branch)) || answering.get(`${x.id}/${o.id}`));
+      if (!b && o && !o.version && !o.media?.length) {
+        if (/^b\d+$/.test(o.id) && byId.has(o.id)) b = byId.get(o.id);
+        else if (x.scene && typeof o.label === 'string' && o.label.trim()) {
+          const want = o.label.trim().toLowerCase();
+          const hits = branches.filter((cand) => cand.scene === x.scene && cand.label.trim().toLowerCase() === want);
+          if (hits.length === 1) b = hits[0];
+        }
+      }
       if (b) [version, list] = [{ branch: b.id }, b.ranges];
-      else if (o?.media?.length) [version, list] = [{ decision: x.id, option: o.id }, o.media];
+      else if (o?.version) {
+        const ex = store.getExport(o.version);
+        if (ex) [version, list] = [{ export: ex.id }, Array.isArray(ex.ranges) ? ex.ranges : (ex.clips ?? []).map((cl) => ({ asset: cl.asset, in: cl.in, out: cl.out }))];
+      } else if (o?.media?.length) [version, list] = [{ decision: x.id, option: o.id }, o.media];
     }
     const segs = version ? segsOf(store, fc, list) : [];
     if (segs.length) picks.set(n.id, { ruling: p.id, version, segs });
@@ -360,5 +449,5 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     }
   }
   place(root, ZERO);
-  return { root, nodes, ended: rows.filter((r) => r.status !== 'live'), fc };
+  return { root, nodes, ended: endedRows, fc };
 }

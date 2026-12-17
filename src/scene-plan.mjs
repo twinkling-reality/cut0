@@ -47,7 +47,7 @@ import { priorRouteChange } from './prior-routes.mjs';
 export const MAX_SCENES = 200;
 export const REASON_MAX = 2000;
 // The fields a change is asked for with, as a proposal keeps them.
-const FIELDS = ['scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'parts', 'role', 'line'];
+const FIELDS = ['scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'class', 'sequences', 'parts', 'role', 'line'];
 const MAX_SECTIONS = 50;
 const secs = (q) => round6(q.toNumber());
 const cutOf = (segs) => {
@@ -159,22 +159,48 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       if (parent.row.cut) fail('parent', `${parent.id} plays its cut: divide it to make scenes inside it, or add the scene beside it (parent: "${parent.parent?.id ?? FILM}").`, 409);
       if (parent.depth + 1 > MAX_DEPTH) fail('parent', `${parent.id} is ${MAX_DEPTH} levels down already, as deep as scenes go: add the scene beside it.`, 409);
       const ids = parent.children.map((c) => c.id);
+      if (input.after !== undefined && input.after !== null && input.planned_after !== undefined && input.planned_after !== null && input.after !== input.planned_after) {
+        fail('planned_after', 'give after or planned_after, not conflicting values.');
+      }
+      const afterGiven = input.after !== undefined && input.after !== null ? input.after : input.planned_after;
+      const afterField = input.after !== undefined && input.after !== null ? 'after' : 'planned_after';
       let at = ids.length;
-      if (input.after === 'start') at = 0;
-      else if (input.after !== undefined && input.after !== null) {
-        const a = node('after', input.after);
+      if (afterGiven === 'start') at = 0;
+      else if (afterGiven !== undefined && afterGiven !== null) {
+        const a = node(afterField, afterGiven);
         at = ids.indexOf(a.id) + 1;
-        if (at === 0) fail('after', `${a.id} is not inside ${parent.id}: name a scene of ${parent.id}, or "start".`);
+        if (at === 0) fail(afterField, `${a.id} is not inside ${parent.id}: name a scene of ${parent.id}, or "start".`);
       }
       const cls = classOf(input.class, 'D');
       const name = nameOf('name', input.name, cls);
       const line = input.line === undefined || input.line === null ? null : checkSceneLine(input.line, 'line');
       if (line !== null && cls === 'P') privatePlan = true;
       const after = at === 0 ? 'start' : ids[at - 1];
+      const explicitPlanned = afterGiven !== undefined && afterGiven !== null ? after : null;
       ids.splice(at, 0, 'new:1');
-      patch.create.push({ n: 1, parent: parent.id, position: at, name, class: cls, cut: null, made: 'empty', from: [], ...(line ? { line, line_class: cls } : {}) });
+      patch.create.push({ n: 1, parent: parent.id, position: at, ...(explicitPlanned ? { planned_after: explicitPlanned } : {}), name, class: cls, cut: null, made: 'empty', from: [], ...(line ? { line, line_class: cls } : {}) });
       patch.move.push(...placed(parent.id, ids).filter((m) => m.id !== 'new:1'));
-      Object.assign(fields, { parent: parent.id, after, name, class: cls, ...(line ? { line } : {}) });
+      Object.assign(fields, { parent: parent.id, after, ...(explicitPlanned ? { planned_after: explicitPlanned } : {}), name, class: cls, ...(line ? { line } : {}) });
+      break;
+    }
+    case 'planned_after': {
+      const n = node('scene', input.scene);
+      let pa = null;
+      if (input.planned_after === 'start') pa = 'start';
+      else if (input.planned_after !== undefined && input.planned_after !== null) {
+        const a = node('planned_after', input.planned_after);
+        if (a.id === n.id) fail('planned_after', 'a scene cannot be planned after itself.');
+        if (a.parent !== n.parent) fail('planned_after', `${a.id} is not inside ${n.parent.id}: name a scene of ${n.parent.id}, or "start".`);
+        pa = a.id;
+      }
+      patch.set.push({ id: n.id, planned_after: pa });
+      if (pa !== null && n.row.position !== null) {
+        const ids = n.parent.children.map((c) => c.id).filter((id) => id !== n.id);
+        const idx = pa === 'start' ? 0 : ids.indexOf(pa) + 1;
+        ids.splice(idx, 0, n.id);
+        patch.move.push(...placed(n.parent.id, ids));
+      }
+      Object.assign(fields, { scene: n.id, planned_after: pa });
       break;
     }
     case 'rename': {
@@ -509,7 +535,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     const f = `parts[${i}]`;
     if (!part || typeof part !== 'object' || Array.isArray(part)) fail(f, `${f} is an object with current (a sequence asset id or null) and optional name, role, line and versions.`);
     if (!owner) {
-      const bad = unknownFields(part, ['name', 'role', 'line', 'current', 'versions', 'class'], { prefix: f, what: 'a film part' });
+      const bad = unknownFields(part, ['name', 'role', 'line', 'current', 'versions', 'planned_after', 'class'], { prefix: f, what: 'a film part' });
       if (bad.length) throw new Refusal(bad);
     }
     const current = part.current;
@@ -556,7 +582,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       const v = isStr(entry) ? { sequence: entry } : entry;
       if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence?, label?, direction?, why?, state?, built_s?, row?, held?}.`);
       if (!owner && !isStr(entry)) {
-        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'duration_s', 'planned_s', 'class'], { prefix: vf, what: 'a part version' });
+        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'class'], { prefix: vf, what: 'a part version' });
         if (bad.length) throw new Refusal(bad);
       }
       const hasSeq = v.sequence !== undefined && v.sequence !== null;
@@ -603,7 +629,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
         if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
         if (v.rationale) rationale = v.rationale;
       }
-      const vState = checkVersionState(v, vf);
+      const vState = checkVersionState(v, vf, { branchExists: (id) => !!store.db.prepare('SELECT 1 FROM branches WHERE id = ? AND project = ?').get(id, project) });
       let plannedS;
       if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
       let explicitDur;
@@ -666,6 +692,30 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     });
   });
 
+  // Validate optional planned_after on parts[] entries (e.g. "start", another part name/key, or a kept scene).
+  const createdByKey = new Map(partsSummary.map((pt, idx) => [sceneKey(pt.name), `new:${idx + 1}`]));
+  const keptNodes = new Map(keptKids.map((id) => [id, nodes.get(id)]));
+  input.parts.forEach((part, i) => {
+    if (part.planned_after === undefined || part.planned_after === null) return;
+    const f = `parts[${i}].planned_after`;
+    if (part.planned_after === 'start') {
+      patch.create[i].planned_after = 'start';
+      return;
+    }
+    if (!isStr(part.planned_after) || !part.planned_after.trim()) fail(f, `${f} is "start", a part name, or a scene id.`);
+    const raw = part.planned_after.trim();
+    const k = sceneKey(raw);
+    let target = createdByKey.get(k) ?? null;
+    if (!target && keptNodes.has(raw)) target = raw;
+    if (!target) {
+      const keptHit = [...keptNodes.values()].find((n) => n && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === k);
+      if (keptHit) target = keptHit.id;
+    }
+    if (!target) fail(f, `${JSON.stringify(part.planned_after)} is not a part of this film or "start".`, 404);
+    if (target === `new:${i + 1}`) fail(f, 'a part cannot be planned after itself.');
+    patch.create[i].planned_after = target;
+  });
+
   const priorRoutes = [];
   if (input.prior_routes !== undefined && input.prior_routes !== null) {
     if (!Array.isArray(input.prior_routes) || input.prior_routes.length < 1 || input.prior_routes.length > 20) {
@@ -707,7 +757,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
 }
 
 const PATCH_OPS = ['upsert_part', 'add_version', 'set_current', 'reorder_parts'];
-const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'duration_s', 'planned_s', 'class'];
+const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'class'];
 
 // Incrementally patch film parts (scenes) and their version branches without wiping untouched
 // parts. Supports upsert_part, add_version, set_current and reorder_parts. Used by both owner
@@ -737,7 +787,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
       fail(`${pf}.op`, `${pf}.op is one of ${PATCH_OPS.join(', ')}.`);
     }
     const allowed = entry.op === 'upsert_part'
-      ? ['op', 'scene', 'name', 'role', 'line', 'current', 'versions', 'class']
+      ? ['op', 'scene', 'name', 'role', 'line', 'current', 'versions', 'planned_after', 'class']
       : entry.op === 'add_version'
         ? ['op', 'scene', 'current', ...VERSION_FIELDS]
         : entry.op === 'set_current'
@@ -898,7 +948,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
       if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
       if (v.rationale) rationale = v.rationale;
     }
-    const vState = checkVersionState(v, vf);
+    const vState = checkVersionState(v, vf, { branchExists: (id) => branchesById.has(id) });
     let plannedS;
     if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
     let explicitDur;
@@ -962,7 +1012,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
     }
     switch (entry.op) {
       case 'upsert_part': {
-        const bad = unknownFields(entry, ['op', 'scene', 'name', 'role', 'line', 'current', 'versions', 'class'], { prefix: pf, what: 'upsert_part' });
+        const bad = unknownFields(entry, ['op', 'scene', 'name', 'role', 'line', 'current', 'versions', 'planned_after', 'class'], { prefix: pf, what: 'upsert_part' });
         if (bad.length) throw new Refusal(bad);
         let target = null;
         if (entry.scene !== undefined && entry.scene !== null) target = resolveScene(entry.scene, `${pf}.scene`);
@@ -1019,14 +1069,38 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
         });
 
         if (target) {
-          if (entry.name === undefined && entry.role === undefined && entry.line === undefined && entry.current === undefined && entry.versions === undefined) {
-            fail(pf, 'upsert_part on an existing scene needs at least one of name, role, line, current or versions.');
+          if (entry.name === undefined && entry.role === undefined && entry.line === undefined && entry.current === undefined && entry.versions === undefined && entry.planned_after === undefined) {
+            fail(pf, 'upsert_part on an existing scene needs at least one of name, role, line, current, versions or planned_after.');
           }
           if (!target.isNew) touched.add(target.id);
           if (target.hasChildren && hasCurrent) {
             fail(`${pf}.scene`, `${target.id} has scenes inside it: unnest or change its child scenes instead.`, 409);
           }
           const rec = setFor(target);
+          if (entry.planned_after !== undefined) {
+            if (entry.planned_after === null) {
+              rec.planned_after = null;
+            } else if (entry.planned_after === 'start') {
+              if (target.parent !== FILM) fail(`${pf}.planned_after`, `${target.id} is not a top-level part of the film.`);
+              rec.planned_after = 'start';
+              const curIdx = topOrder.indexOf(target.id);
+              if (curIdx > 0) {
+                topOrder.splice(curIdx, 1);
+                topOrder.unshift(target.id);
+                orderChanged = true;
+              }
+            } else {
+              const afterW = resolveScene(entry.planned_after, `${pf}.planned_after`);
+              if (afterW.id === target.id) fail(`${pf}.planned_after`, 'a scene cannot be planned after itself.');
+              if (target.parent !== FILM || afterW.parent !== FILM) fail(`${pf}.planned_after`, `${afterW.id} is not a top-level part of the film.`);
+              rec.planned_after = afterW.id;
+              const curIdx = topOrder.indexOf(target.id);
+              if (curIdx >= 0) topOrder.splice(curIdx, 1);
+              const afterIdx = topOrder.indexOf(afterW.id);
+              topOrder.splice(afterIdx + 1, 0, target.id);
+              orderChanged = true;
+            }
+          }
           if (entry.name !== undefined && entry.name !== null) {
             const chosen = checkName(`${pf}.name`, entry.name, partCls, target.id);
             target.name = chosen.name;
@@ -1088,12 +1162,25 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
             const own = seesP ? known.get(current).name : null;
             chosen = own ? autoName(`${pf}.name`, own, 'P', { plain: true }) : autoName(`${pf}.name`, 'Section', 'D', { plain: false, from: topOrder.length + 1 });
           }
+          let plannedAfterVal = null;
+          let insertIdx = topOrder.length;
+          if (entry.planned_after !== undefined && entry.planned_after !== null) {
+            if (entry.planned_after === 'start') {
+              plannedAfterVal = 'start';
+              insertIdx = 0;
+            } else {
+              const afterW = resolveScene(entry.planned_after, `${pf}.planned_after`);
+              if (afterW.parent !== FILM) fail(`${pf}.planned_after`, `${afterW.id} is not a top-level part of the film.`);
+              plannedAfterVal = afterW.id;
+              insertIdx = topOrder.indexOf(afterW.id) + 1;
+            }
+          }
           const newN = creates.length + 1;
           const tempId = `new:${newN}`;
           const cut = current !== null ? { pieces: [{ kind: 'final-cut', sequence: current, in: 'start', out: 'end' }] } : null;
           const made = current !== null ? 'final-cut' : 'empty';
           const createObj = {
-            n: newN, parent: FILM, position: topOrder.length, name: chosen.name, class: chosen.cls, cut, made, from: [],
+            n: newN, parent: FILM, position: insertIdx, ...(plannedAfterVal ? { planned_after: plannedAfterVal } : {}), name: chosen.name, class: chosen.cls, cut, made, from: [],
             ...(owner && roleVal ? { role: roleVal, role_class: roleCls } : {}),
             ...(owner && lineVal ? { line: lineVal, line_class: lineCls } : {}),
           };
@@ -1104,7 +1191,8 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
             hasChildren: false, cut, made, currentSeq: current, hadPosition: true,
           };
           working.set(tempId, created);
-          topOrder.push(tempId);
+          topOrder.splice(insertIdx, 0, tempId);
+          if (insertIdx < topOrder.length - 1) orderChanged = true;
           branchesByScene.set(tempId, []);
           if (!owner && roleVal) roles.push({ newN, text: roleVal, class: roleCls });
           if (!owner && lineVal) lines.push({ newN, text: lineVal, class: lineCls });
@@ -1287,7 +1375,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
 // An agent's change: worked out as the owner's would be, and kept with its reason as a proposal.
 export function proposeScene(store, env, project, item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) fail('scene', 'a scene change is an object: {"action", ..., "reason"}, as the owner op scene takes it.');
-  const bad = unknownFields(item, ['action', 'reason', 'project', 'scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'class', 'role', 'line'], { what: 'a scene change' });
+  const bad = unknownFields(item, ['action', 'reason', 'project', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'class', 'role', 'line'], { what: 'a scene change' });
   if (bad.length) throw new Refusal(bad);
   const { reason, project: _p, ...rest } = item;
   if (!isStr(reason) || !reason.trim() || reason.length > REASON_MAX) fail('reason', `add reason: why this change, in up to ${REASON_MAX} characters.`);

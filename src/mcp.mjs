@@ -56,6 +56,20 @@ const subjectSchema = {
     { type: 'object', properties: { scene: { type: 'string' } }, required: ['scene'], additionalProperties: false },
   ],
 };
+const heldOptionsSchema = {
+  type: ['array', 'null'], minItems: 2, maxItems: 12,
+  items: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' }, label: { type: 'string', maxLength: 300 },
+      note: { type: 'string', maxLength: 2000 }, recommended: { type: 'boolean' },
+      branch: { type: 'string' },
+    },
+    required: ['id', 'label'],
+    additionalProperties: false,
+  },
+};
+
 const songSchema = {
   type: 'object',
   properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } },
@@ -177,7 +191,7 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              choice: { type: 'string' }, question: { type: 'string' }, scene: { type: 'string' },
+              choice: { type: 'string' }, question: { type: 'string' }, scene: { type: 'string' }, planned_after: { type: ['string', 'null'] },
               topics: { type: 'array', items: { type: 'string' } }, context: { type: 'string' },
               options: {
                 type: 'array', minItems: 2, maxItems: 12,
@@ -186,7 +200,7 @@ export const TOOLS = [
                   properties: {
                     id: { type: 'string' }, label: { type: 'string' }, recommended: { type: 'boolean' },
                     media: { type: 'array', maxItems: 200, items: subjectSchema },
-                    song: songSchema, branch: { type: 'string' }, note: { type: 'string' },
+                    song: songSchema, branch: { type: 'string' }, version: { type: 'string' }, note: { type: 'string' },
                   },
                   required: ['id', 'label'],
                   additionalProperties: false,
@@ -203,9 +217,9 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              scene: { type: 'string' }, label: { type: 'string' }, direction: { type: 'string' }, why: { type: 'string' },
+              scene: { type: 'string' }, planned_after: { type: ['string', 'null'] }, label: { type: 'string' }, direction: { type: 'string' }, why: { type: 'string' },
               rationale: { type: 'string' }, state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
-              built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] },
+              built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] }, held_options: heldOptionsSchema,
               planned_s: { type: 'number', minimum: 0 }, duration_s: { type: 'number', minimum: 0 }, parent: { type: ['string', 'null'] },
               ranges: {
                 type: 'array', maxItems: 200,
@@ -236,7 +250,7 @@ export const TOOLS = [
             properties: {
               branch: { type: 'string' }, state: { type: ['string', 'null'], enum: ['done', 'building', 'not built', 'superseded', null] },
               built_s: { type: ['number', 'null'], minimum: 0 }, row: { type: ['string', 'integer', 'null'] },
-              held: { type: ['string', 'null'] }, class: { type: 'string', enum: ['D', 'P'] },
+              held: { type: ['string', 'null'] }, held_options: heldOptionsSchema, class: { type: 'string', enum: ['D', 'P'] },
             },
             required: ['branch'],
             additionalProperties: false,
@@ -464,7 +478,7 @@ export const TOOLS = [
             properties: {
               action: { type: 'string' }, reason: { type: 'string' }, project: { type: 'string' },
               scene: { type: 'string' }, scenes: { type: 'array', items: { type: 'string' } },
-              parent: { type: ['string', 'null'] }, after: { type: ['string', 'null'] },
+              parent: { type: ['string', 'null'] }, after: { type: ['string', 'null'] }, planned_after: { type: ['string', 'null'] },
               at_s: { type: ['number', 'string', 'array'] }, name: { type: 'string' },
               names: { type: 'array', items: { type: 'string' } }, children: { type: 'array', items: { type: 'string' } },
               role: { type: ['string', 'null'] }, line: { type: ['string', 'null'] }, class: { type: 'string', enum: ['D', 'P'] },
@@ -654,6 +668,7 @@ export const TOOLS = [
               role: { type: 'string', maxLength: 60, description: 'what this scene does in the story (1 to 3 words)' },
               line: { type: 'string', maxLength: 300, description: 'one short line (1 to 300 characters) saying why this scene is in the story' },
               current: { type: ['string', 'null'], description: 'sequence asset id of the current Final Cut project for this part, or null when not built yet' },
+              planned_after: { type: ['string', 'null'], maxLength: 200 },
               class: { type: 'string', enum: ['D', 'P'] },
               versions: {
                 type: 'array', maxItems: 50,
@@ -672,6 +687,7 @@ export const TOOLS = [
                         built_s: { type: 'number', minimum: 0 },
                         row: { type: ['string', 'integer'] },
                         held: { type: ['string', 'null'], maxLength: 500 },
+                        held_options: heldOptionsSchema,
                         duration_s: { type: 'number', minimum: 0 },
                         planned_s: { type: 'number', minimum: 0 },
                         class: { type: 'string', enum: ['D', 'P'] },
@@ -700,6 +716,7 @@ export const TOOLS = [
                   role: { type: 'string', maxLength: 60 },
                   line: { type: 'string', maxLength: 300 },
                   current: { type: ['string', 'null'] },
+                  planned_after: { type: ['string', 'null'], maxLength: 200 },
                   class: { type: 'string', enum: ['D', 'P'] },
                   versions: {
                     type: 'array', maxItems: 50,
@@ -718,6 +735,7 @@ export const TOOLS = [
                             built_s: { type: 'number', minimum: 0 },
                             row: { type: ['string', 'integer'] },
                             held: { type: ['string', 'null'], maxLength: 500 },
+                            held_options: heldOptionsSchema,
                             duration_s: { type: 'number', minimum: 0 },
                             planned_s: { type: 'number', minimum: 0 },
                             class: { type: 'string', enum: ['D', 'P'] },
@@ -745,6 +763,7 @@ export const TOOLS = [
                   built_s: { type: 'number', minimum: 0 },
                   row: { type: ['string', 'integer'] },
                   held: { type: ['string', 'null'], maxLength: 500 },
+                  held_options: heldOptionsSchema,
                   duration_s: { type: 'number', minimum: 0 },
                   planned_s: { type: 'number', minimum: 0 },
                   current: { type: 'boolean' },

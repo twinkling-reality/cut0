@@ -676,7 +676,9 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
     return `cut0 plays ${page} for ${l.seconds} s in a small player window of its own, or where the page does not play there in a headless Chrome of its own, muted, keeps only numbers, and closes it after.`;
   };
   const view = (l) => ({
-    id: l.id, status: l.status, project: l.project, lane: l.lane, url: l.url, host: hostOf(l.url), name: l.name,
+    id: l.id, status: l.status, project: l.project, lane: l.lane,
+    by: { lane: l.lane, ...(store.roleOfLane?.(l.lane) ?? { role: null, name: null, mark: null }) },
+    url: l.url, host: hostOf(l.url), name: l.name,
     ...(l.browser ? { browser: l.browserName, asked_by: 'cut0', ...(l.fallbackOf ? { after: l.fallbackOf } : {}) } : {}), start_s: l.start_s, seconds: l.seconds, label: l.label, time: l.time, ...(l.status === 'waiting' ? { expires: new Date(l.expires).toISOString() } : {}),
     ...(l.result ? { result: l.result } : {}), ...(l.next ? { next: l.next } : {}), line: l.line, consent: consent(l),
   });

@@ -198,10 +198,24 @@ export function boardFind(store, q) {
     consider(text, { type, ref: p.id, scene: p.scene ?? null, version, choice, run: null, by, time: p.time });
   }
 
+  // 5) Owner words and hold responses.
   for (const w of store.listOwnerWords({ project })) {
     consider(w.text, {
       type: 'note', ref: w.id, scene: null, version: null, choice: null, run: null,
       by: w.author === 'owner' ? { owner: true } : byOf(w.author), time: w.time,
+    });
+  }
+  for (const r of store.db.prepare("SELECT id, time, actor, ref, payload FROM events WHERE project = ? AND kind = 'version_hold' ORDER BY id").all(project)) {
+    let p;
+    try { p = JSON.parse(r.payload); } catch { continue; }
+    const text = [p.text, p.option_label ? `option ${p.option}: ${p.option_label}` : null, p.held_was ? `(hold: ${p.held_was})` : null].filter(Boolean).join(' | ');
+    if (!text) continue;
+    const br = p.branch ? branchById.get(p.branch) : null;
+    const scene = br?.scene ?? null;
+    const choice = br?.option?.decision ?? (scene ? `versions:${scene}` : null);
+    consider(text, {
+      type: 'note', ref: `e${r.id}`, scene, version: p.branch ?? null, choice, run: null,
+      by: r.actor === OWNER.actor ? { owner: true } : byOf(r.actor), time: r.time,
     });
   }
 

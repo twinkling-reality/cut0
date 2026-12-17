@@ -37,7 +37,7 @@ const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
 
 export const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
-export const isSceneClaim = (c) => !!c && (c.predicate === 'scene.role' || c.predicate === 'scene.line' || (typeof c.subject === 'string' && c.subject.startsWith('cut0://scene/')));
+export const isSceneClaim = (c) => !!c && (c.predicate === 'scene.role' || c.predicate === 'scene.line' || c.predicate === 'scene.planned_after' || (typeof c.subject === 'string' && c.subject.startsWith('cut0://scene/')));
 
 // A short one-line direction on a version (1 to 8 words, at most 120 characters).
 export function checkDirection(text, field = 'direction') {
@@ -72,6 +72,7 @@ export function checkSceneLine(text, field = 'line') {
 
 export const VERSION_STATES = Object.freeze(['done', 'building', 'not built', 'superseded']);
 export const MAX_VERSION_SECONDS = 86400 * 7;
+const HELD_OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 
 export function checkDurationSeconds(value, field = 'duration_s') {
   const fix = `${field} is a non-negative number of seconds up to ${MAX_VERSION_SECONDS}.`;
@@ -81,7 +82,68 @@ export function checkDurationSeconds(value, field = 'duration_s') {
   return round6(value);
 }
 
-export function checkVersionState(input, prefix = '', { allowNull = false, requireOne = false } = {}) {
+export function checkHeldOptions(value, field = 'held_options', { branchExists = null } = {}) {
+  const problems = [];
+  if (!Array.isArray(value) || value.length < 2 || value.length > 12) {
+    throw new Refusal({ field, fix: `${field} is a list of 2 to 12 options, each {"id": "A", "label": "short text"}.` });
+  }
+  const ids = new Set();
+  let recommended = 0;
+  const out = value.map((o, i) => {
+    const f = `${field}[${i}]`;
+    if (!o || typeof o !== 'object' || Array.isArray(o)) {
+      problems.push({ field: f, fix: 'each hold option is {"id", "label", "note"?, "recommended"?, "branch"?}.' });
+      return null;
+    }
+    problems.push(...unknownFields(o, ['id', 'label', 'note', 'recommended', 'branch'], { prefix: f, what: 'hold option' }));
+    if (!(typeof o.id === 'string' && HELD_OPTION_ID.test(o.id))) {
+      problems.push({ field: `${f}.id`, fix: 'id is short: letters, digits, dots, dashes, e.g. "A" or "acoustic".' });
+    } else if (ids.has(o.id)) {
+      problems.push({ field: `${f}.id`, fix: `option id ${o.id} is used twice.` });
+    } else {
+      ids.add(o.id);
+    }
+    let label = null;
+    if (typeof o.label !== 'string' || o.label.length > 2000) {
+      problems.push({ field: `${f}.label`, fix: 'add label: the short text the owner reads for this option (1 to 300 characters).' });
+    } else {
+      const cleaned = singleLine(o.label);
+      if (!cleaned || cleaned.length > 300) {
+        problems.push({ field: `${f}.label`, fix: 'add label: the short text the owner reads for this option (1 to 300 characters).' });
+      } else {
+        label = cleaned;
+      }
+    }
+    let note;
+    if (o.note !== undefined && o.note !== null && o.note !== '') {
+      if (typeof o.note !== 'string' || o.note.length > 2000) {
+        problems.push({ field: `${f}.note`, fix: 'note is text of up to 2000 characters.' });
+      } else {
+        note = o.note;
+      }
+    }
+    if (o.recommended !== undefined && typeof o.recommended !== 'boolean') {
+      problems.push({ field: `${f}.recommended`, fix: 'recommended is true or false.' });
+    } else if (o.recommended === true) {
+      recommended++;
+    }
+    let branch;
+    if (o.branch !== undefined && o.branch !== null) {
+      if (typeof o.branch !== 'string' || !/^b\d+$/.test(o.branch) || (branchExists && !branchExists(o.branch))) {
+        problems.push({ field: `${f}.branch`, fix: `branch ${JSON.stringify(o.branch)} does not exist in this project.` });
+      } else {
+        branch = o.branch;
+      }
+    }
+    return label ? { id: o.id, label, ...(o.recommended === true ? { recommended: true } : {}), ...(note ? { note } : {}), ...(branch ? { branch } : {}) } : null;
+  }).filter(Boolean);
+  if (recommended > 1) problems.push({ field, fix: 'recommend at most one option.' });
+  if (problems.length) throw new Refusal(problems);
+  return out;
+}
+
+// Version build state fields (from agent or owner, never guessed): state, built_s, row, held, held_options.
+export function checkVersionState(input, prefix = '', { allowNull = false, requireOne = false, branchExists = null, currentlyHeld = false } = {}) {
   const f = (k) => (prefix ? `${prefix}.${k}` : k);
   const problems = [];
   const out = {};
@@ -129,9 +191,26 @@ export function checkVersionState(input, prefix = '', { allowNull = false, requi
         problems.push({ field: f('held'), fix: 'held is non-empty text (1 to 500 characters) naming what this version waits on, or null to clear.' });
       }
     }
+    if (input.held_options !== undefined) {
+      if (input.held_options === null) {
+        if (allowNull) out.held_options = null;
+      } else {
+        const willBeHeld = typeof out.held === 'string' || (out.held === undefined && currentlyHeld);
+        if (!willBeHeld) {
+          problems.push({ field: f('held_options'), fix: 'held_options goes with a held reason: set held too, or keep an existing hold.' });
+        } else {
+          try {
+            out.held_options = checkHeldOptions(input.held_options, f('held_options'), { branchExists });
+          } catch (e) {
+            if (!(e instanceof Refusal)) throw e;
+            problems.push(...e.problems);
+          }
+        }
+      }
+    }
   }
   if (requireOne && !problems.length && !Object.keys(out).length) {
-    problems.push({ field: prefix || 'version_state', fix: 'give at least one of state, built_s, row or held.' });
+    problems.push({ field: prefix || 'version_state', fix: 'give at least one of state, built_s, row, held or held_options.' });
   }
   if (problems.length) throw new Refusal(problems);
   return out;

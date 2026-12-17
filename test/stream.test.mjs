@@ -119,7 +119,7 @@ test('scene changes, proposals, threads and who works where go out as events wit
     proposeScene(store, lane, 'demo', { action: 'remove', scene: 'ending', reason: 'x' });
     s.wake();
     await until(() => (lastOf(out.messages(), 'waiting')?.json.scenes ?? []).length === 1);
-    assert.deepEqual(Object.keys(lastOf(out.messages(), 'waiting').json.scenes[0]).sort(), ['action', 'lane', 'project', 'proposal', 'time']);
+    assert.deepEqual(Object.keys(lastOf(out.messages(), 'waiting').json.scenes[0]).sort(), ['action', 'by', 'lane', 'project', 'proposal', 'time']);
   } finally { close(); }
 });
 

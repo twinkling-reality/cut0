@@ -42,9 +42,9 @@ import { callLine } from './activity-lines.mjs';
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
-const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project_title'];
+const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project_title'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
-const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
+const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
 const STATES = ['running', 'agents', 'waiting', 'jobs'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
 const ON_EVENT = ['agents', 'waiting'];
@@ -127,6 +127,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     if (!roles.has(lane)) roles.set(lane, store.roleOfLane(lane));
     return roles.get(lane);
   };
+  const byOf = (lane) => (lane === 'owner' ? { owner: true } : { lane, ...(roleOf(lane) ?? { role: null, name: null, mark: null }) });
 
   const DATA = {
     role: (p) => ({ role: p.key, name: p.name, mark: { shape: p.shape, colour: p.colour } }),
@@ -141,7 +142,13 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     thread: (p) => pick(p, ['action', 'thread', 'name', 'purpose', 'kind', 'spans', 'scenes']),
     scene_work: (p) => pick(p, ['lane', 'scene', 'thread', 'run', 'by']),
     listen_decision: (p) => pick(p, ['action', 'listen', 'name', 'seconds', 'label']),
-    version_state: (p) => pick(p, ['branch', 'state', 'built_s', 'row', 'held']),
+    version_state: (p) => {
+      const out = pick(p, ['branch', 'state', 'built_s', 'row', 'held']);
+      if (Array.isArray(p.held_options)) out.held_options = p.held_options.map((o) => pick(o, ['id', 'label', 'branch']));
+      else if (p.held_options === null) out.held_options = null;
+      return out;
+    },
+    version_hold: (p) => pick(p, ['action', 'branch', 'held_was', 'to', 'option', 'option_label', 'text']),
     prior_route: (p) => pick(p, ['action', 'route', 'name', 'sequence', 'dropped_at', 'why', 'pieces']),
     batch: (p) => pick(p, ['action', 'batch', 'title', 'stop_at', 'limits', 'policy']),
     batch_state: (p) => pick(p, ['op', 'batch', 'key', 'status', 'stop_reason', 'pause_reason', 'run', 'attempts', 'reason', 'rulings', 'held', 'exports']),
@@ -166,10 +173,24 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       })),
     }),
     waiting: () => ({
-      decisions: store.queue().map((p) => ({ post: p.id, project: p.project, lane: p.lane, title: p.title, time: p.time })),
+      decisions: store.queue().map((p) => ({ post: p.id, project: p.project, lane: p.lane, by: byOf(p.lane), title: p.title, time: p.time })),
       runs: waiting(),
       scenes: store.listProjects().flatMap((x) => store.listSceneProposals(x.id, { status: 'open' }))
-        .map((p) => ({ proposal: p.id, project: p.project, lane: p.author, action: p.action, time: p.time })),
+        .map((p) => ({ proposal: p.id, project: p.project, lane: p.author, by: byOf(p.author), action: p.action, time: p.time })),
+      held: db.prepare(`SELECT bs.branch, bs.project, bs.held, bs.held_options, bs.held_by, bs.held_time, bs.author, bs.time, b.scene, b.label, b.author AS branch_author, b.time AS branch_time
+        FROM branch_states bs JOIN branches b ON b.id = bs.branch WHERE bs.held IS NOT NULL ORDER BY bs.event`).all()
+        .map((r) => {
+          const actor = r.held_by ?? r.author ?? r.branch_author;
+          let opts = null;
+          if (r.held_options) {
+            try { opts = JSON.parse(r.held_options).map((o) => pick(o, ['id', 'label', 'branch'])); } catch { opts = null; }
+          }
+          return {
+            branch: r.branch, project: r.project, scene: r.scene, label: r.label, held: r.held,
+            ...(opts ? { held_options: opts } : {}),
+            lane: actor, by: byOf(actor), time: r.held_time ?? r.time ?? r.branch_time,
+          };
+        }),
       listens: listens(),
     }),
     jobs: () => {

@@ -364,8 +364,9 @@ export async function startDaemon(opts = {}) {
   const meta = (req) => ({ sec_fetch_site: req.headers['sec-fetch-site'], sec_fetch_mode: req.headers['sec-fetch-mode'], user_agent: req.headers['user-agent'] });
 
   // What the board shows of a post: media by URL, never by path.
+  const postBy = (lane) => (lane === 'owner' ? { owner: true } : { lane, ...(store.roleOfLane(lane) ?? { role: null, name: null, mark: null }) });
   const present = (post) => post && {
-    id: post.id, time: post.time, project: post.project, kind: post.kind, lane: post.lane, title: post.title, body: post.body,
+    id: post.id, time: post.time, project: post.project, kind: post.kind, lane: post.lane, by: postBy(post.lane), title: post.title, body: post.body,
     media: post.media.map((m) => ({
       n: m.n, label: m.label ?? null, asset: m.asset, url: signed(`/media/post/${post.id}/${m.n}`), poster: m.type === 'audio' || m.preview ? null : signed(`/media/post/${post.id}/${m.n}/poster`),
       type: m.type, duration: m.duration ?? null, width: m.width ?? null, height: m.height ?? null, fps: m.fps ?? null,
@@ -525,7 +526,18 @@ export async function startDaemon(opts = {}) {
         if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
         if (what === 'finish') {
           const written = store.ownerFinish(body, passkeys.proof(body));
+          const holdActions = [];
           for (const ev of body.events) {
+            if (ev.kind === 'version_hold') {
+              const p = ev.payload ?? {};
+              holdActions.push({
+                action: p.action, project: ev.project, branch: p.branch, cleared: true,
+                to: p.to ?? null, held_was: p.held_was ?? null,
+                ...(p.option !== undefined ? { option: p.option, option_label: p.option_label ?? null } : {}),
+                ...(p.text !== undefined ? { text: p.text } : {}),
+              });
+              continue;
+            }
             if (ev.kind === 'setting') {
               syncKeepAwake();
               if (ev.payload?.name === 'vision.faces' && ev.payload?.value === true && ev.project) ingest.backfillFaces(ev.project);
@@ -536,7 +548,8 @@ export async function startDaemon(opts = {}) {
               : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written) });
+          const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;

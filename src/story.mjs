@@ -157,33 +157,66 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // One option: { id, label, maker, list (its ranges or media), record (its preview side), branch, reasons },
   // its reasons all shown when `told`.
   function optionOut(o, told) {
+    if (o.exportRec) {
+      const ex = o.exportRec;
+      const exRanges = Array.isArray(ex.ranges) ? ex.ranges : (ex.clips ?? []).map((cl) => ({ asset: cl.asset, in: cl.in, out: cl.out }));
+      const held = !reader.owner && exRanges.length > 0 && heldIn(exRanges);
+      const checks = !held ? storyChecks.forVersion(ex.id) : null;
+      const by = o.maker === OWNER.actor ? { owner: true } : byOf(o.maker);
+      return {
+        id: o.id, label: o.label, direction: null, why: null, by, time: ex.time ?? o.time ?? null,
+        version: ex.id, ...(ex.parent ? { parent: ex.parent } : {}),
+        state: null, built_s: null, row: null, held: null,
+        side: held ? HELD : { export: ex.id },
+        duration_s: round6(exportVersion(readStore, ex).length.toNumber()),
+        steps: [],
+        preview: held ? null : previewOf({ project, recipe: 'range', of: { export: ex.id } }),
+        ...(checks ? { checks } : {}),
+        reasons: o.reasons([], told),
+      };
+    }
     const shownSide = o.list.length ? sideOf(o.list, o.record, MAX_RANGE_S) : null;
     const held = !reader.owner && shownSide && heldIn(o.list);
     const steps = o.branch ? (stepsOf.get(o.branch.id) ?? []).filter((s) => reader.seen(s.project, s.class)) : [];
     const needsSeq = o.list.some((x) => { const r = rangeOf(x); return r && (r.in === null || r.out === null) && sequence(r.asset); });
     const seqFor = needsSeq ? (id) => { const r = film.fc.read(id); return r ? { length: r.length, rate: film.fc.rateOf(id), size: null, items: [] } : null; } : undefined;
+    const refBranch = o.branch ?? o.linkedBranch ?? null;
     const length = o.list.length
       ? rangesVersion(readStore, o.list, seqFor ? { sequence: seqFor } : undefined).length.toNumber()
-      : (typeof o.branch?.duration_s === 'number' ? o.branch.duration_s : null);
+      : (typeof refBranch?.duration_s === 'number' ? refBranch.duration_s : null);
     const why = o.branch && (told || mine(o.branch.author)) ? (o.branch.why ?? o.branch.rationale ?? null) : null;
     const st = o.branch ? branchStates.get(o.branch.id) : null;
     const rowCls = st?.row_class ?? o.branch?.class ?? 'D';
     const heldCls = st?.held_class ?? o.branch?.class ?? 'D';
     const rowVal = o.branch?.row ?? null;
     const heldVal = o.branch?.held ?? null;
-    const checks = o.branch && shownSide && !held ? storyChecks.forVersion(o.branch.id) : null;
+    const heldOpts = heldVal !== null ? (o.branch?.held_options ?? null) : null;
+    const checks = refBranch && shownSide && !held ? storyChecks.forVersion(refBranch.id) : null;
     const by = o.maker === OWNER.actor ? { owner: true } : byOf(o.maker);
-    const time = (heldVal !== null ? st?.time : null) ?? o.branch?.time ?? st?.time ?? o.time ?? null;
-    const heldBy = heldVal !== null && st?.author ? (st.author === OWNER.actor ? { owner: true } : byOf(st.author)) : null;
+    const heldActor = heldVal !== null ? (st?.held_by ?? st?.author ?? o.branch?.author ?? o.maker) : null;
+    const heldBy = heldActor ? (heldActor === OWNER.actor ? { owner: true } : byOf(heldActor)) : null;
+    const heldTime = heldVal !== null ? (st?.held_time ?? st?.time ?? o.branch?.time ?? o.time ?? null) : null;
+    const time = heldTime ?? o.branch?.time ?? st?.time ?? o.time ?? null;
+    const heldOptsOut = !heldOpts ? null : !reader.seen(project, heldCls) ? PRIVATE
+      : heldOpts.map((ho) => ({
+        id: ho.id, label: ho.label,
+        ...(ho.branch ? { branch: ho.branch } : {}),
+        ...(told || mine(heldActor) ? { ...(ho.recommended === true ? { recommended: true } : {}), ...(ho.note ? { note: ho.note } : {}) } : {}),
+      }));
+    const holdRes = o.branch?.hold_response
+      ? (reader.seen(project, o.branch.hold_response.class ?? 'D') ? o.branch.hold_response : PRIVATE)
+      : null;
     return {
-      id: o.id, label: o.label, direction: o.branch?.direction ?? null, why, by, time,
-      ...(o.branch ? { branch: o.branch.id, parent: o.branch.parent ?? null } : {}),
-      ...(o.branch?.sequence ? { sequence: o.branch.sequence, current: o.branch.current === true } : {}),
+      id: o.id, label: o.label, direction: refBranch?.direction ?? null, why, by, time,
+      ...(refBranch ? { branch: refBranch.id, parent: refBranch.parent ?? null } : {}),
+      ...(refBranch?.sequence ? { sequence: refBranch.sequence, current: refBranch.current === true } : {}),
       state: o.branch?.state ?? null,
       built_s: o.branch?.built_s ?? null,
       row: rowVal === null ? null : (reader.seen(project, rowCls) ? rowVal : PRIVATE),
       held: heldVal === null ? null : (reader.seen(project, heldCls) ? heldVal : PRIVATE),
-      ...(heldBy ? { held_by: heldBy, held_time: st?.time ?? o.branch?.time ?? null } : {}),
+      ...(heldBy ? { held_by: heldBy, held_time: heldTime } : {}),
+      ...(heldOptsOut ? { held_options: heldOptsOut } : {}),
+      ...(holdRes ? { hold_response: holdRes } : {}),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
       steps: steps.map((s) => ({ id: s.id, do: s.do, concept: s.technique ?? null })),
@@ -202,7 +235,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const compared = (o) => !ruling?.branches || ruling.branches.includes(o.id);
     const options = raw.map((o) => {
       const out = optionOut(o, !hidden && o.shown);
-      const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : ruling?.rejected.some((x) => x.id === o.id) ? 'rejected' : ruling?.kind === 'pick' && compared(o) ? 'not picked' : 'open';
+      const declined = !hidden && o.branch && branchStates.get(o.branch.id)?.declined_event != null;
+      const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : (ruling?.rejected.some((x) => x.id === o.id) || declined) ? 'rejected' : ruling?.kind === 'pick' && compared(o) ? 'not picked' : 'open';
       return { ...out, status: st };
     });
     const cells = options.filter((o) => o.side && !o.side.withheld);
@@ -237,20 +271,69 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const claimed = new Set();
   for (const x of decisions) for (const o of x.options) { const b = (o.branch && branchById.get(o.branch)) || answering.get(`${x.id}/${o.id}`); if (b) claimed.add(b.id); }
 
+  const branchesByScene = new Map();
+  for (const b of branches) {
+    if (!reader.seen(b.project, b.class)) continue;
+    branchesByScene.set(b.scene, [...(branchesByScene.get(b.scene) ?? []), b]);
+  }
+  const inferOptionBranch = (x, o) => {
+    if (/^b\d+$/.test(o.id)) {
+      const hit = branchById.get(o.id);
+      if (hit && reader.seen(hit.project, hit.class) && (!x.scene || hit.scene === x.scene)) return hit;
+    }
+    const pool = x.scene ? (branchesByScene.get(x.scene) ?? []) : [];
+    if (!pool.length) return null;
+    if (Array.isArray(o.media) && o.media.length) {
+      for (let i = pool.length - 1; i >= 0; i--) {
+        const b = pool[i];
+        if (b.ranges.length === o.media.length && b.ranges.every((r, idx) => r.uri === o.media[idx])) return b;
+      }
+      if (o.media.length === 1) {
+        const r = rangeOf(o.media[0]);
+        if (r && sequence(r.asset)) {
+          const seqLen = film.fc.read(r.asset)?.length ?? null;
+          const whole = r.in === null || (r.in.cmp(ZERO) === 0 && seqLen && r.out?.eq(seqLen));
+          if (whole) {
+            for (let i = pool.length - 1; i >= 0; i--) {
+              if (pool[i].sequence === r.asset) return pool[i];
+            }
+          }
+        }
+      }
+    }
+    const want = typeof o.label === 'string' ? o.label.trim().toLowerCase() : '';
+    if (want) {
+      const hits = pool.filter((b) => typeof b.label === 'string' && b.label.trim().toLowerCase() === want);
+      if (hits.length === 1) return hits[0];
+    }
+    return null;
+  };
+
+  const exportById = decisions.some((x) => x.options.some((o) => o.version))
+    ? new Map(store.listExports(project).map((ex) => [ex.id, ex]))
+    : null;
+
   function decisionChoice(x) {
     if (!reader.seen(x.project, x.class)) return { id: x.id, kind: 'decision', ...PRIVATE };
     const raw = x.options.map((o) => {
       const b = (o.branch && branchById.get(o.branch)) || answering.get(`${x.id}/${o.id}`) || null;
       const shown = b && reader.seen(b.project, b.class) ? b : null;
+      const linked = !b && !o.version ? inferOptionBranch(x, o) : null;
+      const exportRec = !b && o.version ? (exportById?.get(o.version) ?? null) : null;
+      const hasOwnMedia = Array.isArray(o.media) && o.media.length > 0;
+      const list = shown ? shown.ranges : b ? [] : hasOwnMedia ? o.media : (linked ? linked.ranges : []);
+      const record = shown ? { branch: shown.id } : (!hasOwnMedia && linked ? { branch: linked.id } : { decision: x.id, option: o.id });
       return {
-        id: o.id, label: o.label, maker: shown?.author ?? x.author, time: shown?.time ?? x.time ?? null, branch: shown,
-        list: shown ? shown.ranges : b ? [] : o.media ?? [], record: shown ? { branch: shown.id } : { decision: x.id, option: o.id },
+        id: o.id, label: o.label, maker: shown?.author ?? x.author, time: shown?.time ?? x.time ?? null,
+        branch: shown, linkedBranch: linked, exportRec,
+        list, record,
         reasons: reasonsOf(o, shown, x.author), shown: revealed.decision(x.id) && (!shown || revealed.branch(shown.id)),
       };
     });
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;
     const by = x.author === OWNER.actor ? { owner: true } : byOf(x.author);
-    return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context, by, time: x.time ?? null }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
+    const parentBranch = x.branch && branchById.get(x.branch) && reader.seen(project, branchById.get(x.branch).class) ? x.branch : null;
+    return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context, ...(parentBranch ? { branch: parentBranch } : {}), by, time: x.time ?? null }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
   }
   // The versions of a scene no decision's option shows; picked when the standing ruling compared them
   // all, or, past the most one pick compares, when it compared that many and every version left out
@@ -262,7 +345,10 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const covers = (p) => list.every((b) => p.branches.includes(b.id) || (many && p.branches.length === MAX_COMPARED && num(b.id) < num(p.id)));
     const ruling = onVersions.filter((p) => p.scene === id && covers(p)).at(-1) ?? null;
     const status = ruling ? (ruling.voice === 'relayed' ? 'relayed' : RULING_STATUS[ruling.kind]) : 'open';
-    const out = choiceOut({ id: `${VERSIONS}${id}`, kind: 'versions', question: null, context: null }, raw, ruling, status);
+    const lead = shown.at(-1) ?? null;
+    const by = !lead ? null : lead.author === OWNER.actor ? { owner: true } : byOf(lead.author);
+    const time = lead?.time ?? null;
+    const out = choiceOut({ id: `${VERSIONS}${id}`, kind: 'versions', by, time, question: null, context: null }, raw, ruling, status);
     return shown.length < list.length ? { ...out, withheld: `${list.length - shown.length} more ${PRIVATE.withheld}` } : out;
   }
   // A run's two versions, for the owner; its pick is the run's own.
@@ -314,11 +400,12 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   for (const [id, list] of orders) {
     const n = film.nodes.get(id);
     const length = secs(n.length);
+    const first = list[0];
     add(id, {
-      id: `${ORDER}${id}`, kind: 'order', question: null, context: null, status: 'open', ruling: null, compare: null,
+      id: `${ORDER}${id}`, kind: 'order', by: byOf(first.author), time: first.time ?? null, question: null, context: null, status: 'open', ruling: null, compare: null,
       options: [
-        { id: 'current', label: 'Current order', by: { owner: true }, order: n.children.map((c) => c.id), duration_s: length, steps: [], preview: null, reasons: null, status: 'open' },
-        ...list.map((p) => ({ id: p.id, label: 'Proposed order', by: byOf(p.author), order: p.children, duration_s: length, steps: [], preview: null, reasons: proposalShown(p) ? { reason: p.reason } : WAITING, status: 'open' })),
+        { id: 'current', label: 'Current order', by: { owner: true }, time: n.row.time ?? null, order: n.children.map((c) => c.id), duration_s: length, steps: [], preview: null, reasons: null, status: 'open' },
+        ...list.map((p) => ({ id: p.id, label: 'Proposed order', by: byOf(p.author), time: p.time ?? null, order: p.children, duration_s: length, steps: [], preview: null, reasons: proposalShown(p) ? { reason: p.reason } : WAITING, status: 'open' })),
       ],
     });
   }
@@ -462,7 +549,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const roleOfScene = (n) => sceneFieldOf(n, 'role', roleClaims);
   const lineOfScene = (n) => sceneFieldOf(n, 'line', lineClaims);
   let count = 0;
-  function sceneOut(n) {
+  function sceneOut(n, idx = 0, siblings = null) {
     count++;
     const r = n.row;
     const ruling = n.pick ? picksById.get(n.pick.ruling) ?? null : null;
@@ -479,10 +566,25 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         if (suggestedAt.length >= MAX_SCENES - 1) break;
       }
     }
+    const unbuilt = n.id !== FILM && n.length.cmp(ZERO) === 0 && n.plays === 'nothing';
+    const siblingIds = siblings ? new Set(siblings.map((c) => c.id)) : null;
+    let planned_after = null;
+    let planned_position = null;
+    if (unbuilt) {
+      if (n.planned_after === 'start' || (n.planned_after && siblingIds?.has(n.planned_after) && n.planned_after !== n.id)) {
+        planned_after = n.planned_after;
+        planned_position = idx;
+      } else if (r.position !== null) {
+        planned_after = idx === 0 ? 'start' : (siblings?.[idx - 1]?.id ?? null);
+        planned_position = idx;
+      }
+    }
     return {
       id: n.id, key: r.key, name: n.id === FILM || reader.seen(project, r.class) ? r.name : PRIVATE, parent: r.parent, depth: n.depth,
       role: roleOfScene(n),
       line: lineOfScene(n),
+      planned_after,
+      planned_position,
       film_in_s: secs(n.film_in), film_out_s: n.film_in === null ? null : secs(n.film_in.add(n.length)), duration_s: secs(n.length),
       plays: {
         from: n.plays, ...(n.pick ? { version: n.pick.version, ruling: reader.seen(project, ruling.class) ? ruling.id : PRIVATE } : {}),
@@ -498,7 +600,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       suggested_op: suggestedAt.length
         ? { op: 'scene', project, action: 'divide', scene: n.id, at_s: suggestedAt }
         : null,
-      children: n.children.map(sceneOut),
+      children: n.children.map((c, i) => sceneOut(c, i, n.children)),
     };
   }
   const tree = sceneOut(top);
