@@ -40,7 +40,7 @@ import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import { noteStateStore } from './notes-store.mjs';
 import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput } from './presence-store.mjs';
-import { clipLabelStore, checkAssetLabelInput } from './clip-labels.mjs';
+import { clipLabelStore, checkAssetLabelInput } from './clip-labels-store.mjs';
 import { workFor } from './scene-work.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,

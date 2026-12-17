@@ -13,7 +13,7 @@ import { RANGE_FACT_KINDS, RANGE_FACT_VIEWS, RANGE_FACT_TABLES } from './range-f
 import { NOTE_KINDS, NOTE_VIEWS, NOTE_TABLES } from './notes-store.mjs';
 import { ASK_KINDS, ASK_VIEWS, ASK_TABLES } from './agent-asks.mjs';
 import { PERSON_NAME_KINDS, PERSON_NAME_VIEWS, PERSON_NAME_TABLES } from './presence-store.mjs';
-import { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES } from './clip-labels.mjs';
+import { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES } from './clip-labels-store.mjs';
 
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).

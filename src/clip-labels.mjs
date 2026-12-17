@@ -1,23 +1,11 @@
-import { Refusal, isStr, singleLine } from './refusal.mjs';
+import { singleLine } from './refusal.mjs';
 import { decodeFacePrint, clusterFaceDetections } from './faces.mjs';
+import {
+  CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, LABEL_MAX,
+  checkAssetLabelInput, applyAssetLabels, clipLabelStore,
+} from './clip-labels-store.mjs';
 
-export const CLIP_LABEL_KINDS = Object.freeze({ owner: ['asset_label'] });
-export const CLIP_LABEL_VIEWS = `
-CREATE TABLE IF NOT EXISTS asset_labels (
-  project TEXT NOT NULL,
-  asset TEXT NOT NULL,
-  label TEXT,
-  class TEXT NOT NULL,
-  by TEXT NOT NULL,
-  time TEXT NOT NULL,
-  event INTEGER NOT NULL,
-  PRIMARY KEY (project, asset)
-);
-`;
-export const CLIP_LABEL_TABLES = ['asset_labels'];
-
-const LABEL_MAX = 160;
-const ASSET_ID = /^a[0-9a-f]{16}$/;
+export { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, checkAssetLabelInput, applyAssetLabels, clipLabelStore };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const GENERIC_VISION = new Set([
@@ -45,51 +33,6 @@ const WHAT_FACT_KINDS = new Set(['moment', 'action', 'event', 'object', 'prop', 
 
 const cleanWord = (s) => String(s ?? '').trim().replace(/_/g, ' ').replace(/\s+/g, ' ');
 const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-export function checkAssetLabelInput(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Refusal({ field: 'asset', fix: 'send { project, asset, label, class? }.' });
-  }
-  if (typeof input.asset !== 'string' || !ASSET_ID.test(input.asset)) {
-    throw new Refusal({ field: 'asset', fix: 'asset is an asset id like "a0123456789abcdef".' });
-  }
-  let label = null;
-  if (input.label !== null && input.label !== undefined) {
-    if (!isStr(input.label) || !input.label.trim() || input.label.trim().length > LABEL_MAX) {
-      throw new Refusal({ field: 'label', fix: `label is plain text of 1 to ${LABEL_MAX} characters, or null to clear.` });
-    }
-    label = singleLine(input.label, LABEL_MAX);
-  }
-  const cls = input.class === undefined || input.class === null ? 'P' : input.class;
-  if (cls !== 'P' && cls !== 'D') {
-    throw new Refusal({ field: 'class', fix: 'class is "P" (private to owner unless share.private is on) or "D".' });
-  }
-  return { asset: input.asset, label, cls };
-}
-
-export function applyAssetLabels(db, ev, p) {
-  if (ev.kind !== 'asset_label') return false;
-  db.prepare(`INSERT OR REPLACE INTO asset_labels (project, asset, label, class, by, time, event)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(ev.project, p.asset, p.label ?? null, ev.class, ev.actor, ev.time, ev.id);
-  return true;
-}
-
-export function clipLabelStore({ db }) {
-  const qByProject = db.prepare('SELECT project, asset, label, class, by, time, event FROM asset_labels WHERE project = ? AND label IS NOT NULL');
-  const qOne = db.prepare('SELECT project, asset, label, class, by, time, event FROM asset_labels WHERE project = ? AND asset = ?');
-  return {
-    assetLabels(project) {
-      const m = new Map();
-      for (const r of qByProject.all(project)) m.set(r.asset, r);
-      return m;
-    },
-    getAssetLabel(project, asset) {
-      const r = qOne.get(project, asset);
-      return r?.label ? r : null;
-    },
-  };
-}
 
 export function formatTakenWhen(taken) {
   const raw = typeof taken === 'string' ? taken : (typeof taken?.time === 'string' ? taken.time : (typeof taken?.day === 'string' ? taken.day : null));

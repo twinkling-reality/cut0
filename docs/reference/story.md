@@ -179,13 +179,16 @@ inside it; a thread's, the scenes it spans and the scenes inside them.
 ## The first cut
 
 `GET /api/board/film?project=` and `cut0://film/<project>` answer `{project, projects, chosen,
-suggested, line}`. `projects` are the projects of the newest read of each library (excluding
+library_parts, suggested, line}`. `projects` are the projects of the newest read of each library (excluding
 reference sequences such as compound, multicam and synchronized clips), each
-`{sequence, duration_s, rate, saved}`, with `name` and `event` (its event folder) for the owner,
-and for agents when the owner shares class P. `suggested` is `{sequences, op}`: the likely
-sections (the newest project of each event folder, the folders in the order the library read gives
-them, never sorted by name; with no names, the longest project) and the `film` op that would choose
-them; null once the film is chosen. The owner sets the order in the `sequences` of that op.
+`{sequence, duration_s, rate, saved}`, with `name` and `event` (its event folder, always captured as
+class P on every library read) for the owner, and for agents when the owner shares class P.
+`library_parts` groups each event folder's projects into parts with the newest saved project as
+`current` and older ones as `superseded` versions. `suggested` is `{sequences, op, parts, parts_op}`:
+the likely sections (the newest project of each event folder, the folders in the order the library
+read gives them, never sorted by name; with no names, the longest project) plus the event-grouped
+`parts` and ready `film` ops (`op` and `parts_op`); null once the film is chosen. The owner sets
+the order in the `sequences` or `parts` of that op.
 `chosen` lists the scenes that play a Final Cut project. Nothing is chosen until the owner sends
 the `film` op (with `sequences`, `parts` or `patch`) or an agent groups or patches parts with
 `film_parts` before the owner arranges or rules on scenes.

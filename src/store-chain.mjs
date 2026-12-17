@@ -15,7 +15,7 @@ import { applyRangeFacts } from './range-facts-store.mjs';
 import { applyNoteStates } from './notes-store.mjs';
 import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
-import { applyAssetLabels } from './clip-labels.mjs';
+import { applyAssetLabels } from './clip-labels-store.mjs';
 import { COLS, ZERO, VIEWS, VIEW_INDEXES, VIEW_TABLES, SCHEMA_HASH } from './store-schema.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
