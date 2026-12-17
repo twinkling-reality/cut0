@@ -267,7 +267,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // A run's two versions, for the owner; its pick is the run's own.
   function runChoices() {
     if (!runner || !reader.owner) return [];
-    return runner.view('/api/board/runs', new URLSearchParams({ project, limit: '200' })).runs.filter((x) => x.options?.length).reverse().map((x) => {
+    return runner.view('/api/board/runs', new URLSearchParams({ project, limit: '200' })).runs.filter((x) => x.options?.length && !x.critic_held).reverse().map((x) => {
       const done = x.status !== 'choose';
       const options = x.options.map((o) => {
         const ex = store.getExport(o.version);

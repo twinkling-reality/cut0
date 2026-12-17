@@ -20,7 +20,7 @@ import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch', 'version_state'],
   agent: ['decision', 'branch', 'version_state', 'concept', 'concept_link', 'step', 'action', 'guide', 'precedent', 'practice'],
-  daemon: ['concept', 'guide'],
+  daemon: ['concept', 'guide', 'version_state'],
   relayed: ['precedent', 'practice'],
 });
 export const PRECEDENT_KINDS = ['pick', 'rejection', 'rule', 'delegation', 'reversal', 'ask', 'correction', 'note', 'question'];
@@ -697,7 +697,12 @@ export function graphStore(ctx) {
       throw new Refusal({ field: 'branch', fix: `version ${input.branch} does not exist in project ${project}.` }, 404);
     }
     if (env.type !== 'owner') {
-      if (b.author !== env.actor) {
+      const isDaemonCritic = env.type === 'daemon';
+      const isCriticAgent = !isDaemonCritic
+        && Object.keys(input).every((k) => ['branch', 'held', 'class'].includes(k))
+        && input.held !== null && input.held !== undefined
+        && get('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', env.actor)?.role === 'critic';
+      if (!isDaemonCritic && !isCriticAgent && b.author !== env.actor) {
         throw new Refusal({ field: 'branch', fix: `version ${b.id} is ${b.author === 'owner' ? 'the owner\'s' : `${b.author}'s`}: a lane updates only versions it authored.` }, 403);
       }
       const bs = get('SELECT owner_event FROM branch_states WHERE branch = ?', b.id);

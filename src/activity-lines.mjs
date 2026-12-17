@@ -179,6 +179,7 @@ const END = {
     return a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version';
   },
   choose: () => 'Finished with two versions to choose from',
+  held: (a) => a.critic_reason || 'Held back by the critic stage',
   declined: () => 'Declined by the owner: the plan did not run',
   stopped: () => 'Stopped by the owner',
   timeout: () => 'Stopped at the time limit',
@@ -217,6 +218,7 @@ const RUN = {
   run_intent: () => 'Stated its intent',
   run_capped: () => 'Kept the first steps of this phase; the rest are only counted',
   run_answer: (a) => `${a.mode === 'agent' ? 'Reported the change' : 'Answered'}${clipWords(a.clip) ? ` with ${clipWords(a.clip)}` : ''}`,
+  run_critic: (a) => (a.verdict === 'hold' ? (a.reason || 'Critic held back the version') : 'Critic passed the version'),
   run_end: (a) => `${(END[a.status] ?? (() => 'Ended'))(a)}${a.status === 'done' ? guideWords(a) : ''}`,
 };
 

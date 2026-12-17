@@ -110,7 +110,12 @@ export function relayGuard(store) {
       const bs = get('SELECT owner_event FROM branch_states WHERE branch = ?', p.branch);
       if (bs && bs.owner_event !== null) return `the state of version ${p.branch}`;
       if (b && b.author !== env.actor) {
-        throw new Refusal({ field: 'branch', fix: `version ${p.branch} is ${b.author}'s: a lane updates only versions it authored.` }, 403);
+        const isCriticHold = Object.keys(p).every((k) => k === 'branch' || k === 'held')
+          && typeof p.held === 'string' && p.held.length > 0
+          && get('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', env.actor)?.role === 'critic';
+        if (!isCriticHold) {
+          throw new Refusal({ field: 'branch', fix: `version ${p.branch} is ${b.author}'s: a lane updates only versions it authored.` }, 403);
+        }
       }
     }
     if (kind === 'prior_route' && typeof p.route === 'string') {

@@ -20,6 +20,7 @@ import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
+import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { checkShape } from './door-filter.mjs';
 
 const ONE = {
@@ -339,13 +340,32 @@ export function createDoorTools({
       }));
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
+      let criticHolds = null;
+      if (records.branches?.length && store.settingsOf(a.project)['run.critic'] === true) {
+        criticHolds = [];
+        for (let i = 0; i < records.branches.length; i++) {
+          const bid = records.branches[i];
+          const srcBr = Array.isArray(a.branches) ? a.branches[i] : null;
+          if (srcBr?.held !== undefined && srcBr?.held !== null) continue;
+          const br = store.getBranch(bid);
+          if (!br?.ranges?.length) continue;
+          try {
+            const rev = reviewVersion(store, a.project, bid);
+            if (rev.verdict === 'hold') {
+              const applied = applyCriticHold(store, a.project, bid, rev);
+              if (applied.held) criticHolds.push({ branch: bid, verdict: 'hold', reason: rev.reason, blocking: rev.blocking, findings: rev.findings });
+            }
+          } catch { /* ignore unmeasurable branches */ }
+        }
+        if (!criticHolds.length) criticHolds = null;
+      }
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}`,
+        ids, ...(lists.length ? { records } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}`,
       };
     },
 

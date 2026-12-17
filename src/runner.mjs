@@ -19,6 +19,7 @@ import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
+import { reviewVersion } from './critic.mjs';
 import {
   ENV_KEEP, MANAGED_SETTINGS, FIREWORKS_URL, FIREWORKS_KEY_FILE, ROUTE_LOGIN, KEY_SHAPE,
   managedOf, providerOf, routeOf, fireworksKeyOf, buildChildEnv, inspectRouteProvider,
@@ -346,6 +347,38 @@ export function createRunner({
     const tally = run.phase === 'make' ? door.rulings.tally(run.id) : null;
     const counted = status === 'done' && tally?.versions > 0 ? { written: exports.length, allowed: run.exports ?? exports.length, refused: tally.versions } : null;
     if (counted) { status = 'incomplete'; reason = 'versions'; }
+    // Critic stage: when enabled on the project (setting run.critic) or on the run (critic: true),
+    // check every exported version against craft checks and measured references before surfacing it.
+    let criticReport = null;
+    const useCritic = run.phase === 'make' && exports.length > 0 && ['done', 'choose'].includes(status)
+      && (run.critic === true || store.settingsOf(run.project)['run.critic'] === true);
+    if (useCritic) {
+      const reviews = [];
+      const heldVersions = [];
+      const passedVersions = [];
+      for (const expId of exports) {
+        try {
+          const rev = reviewVersion(store, run.project, expId);
+          reviews.push(rev);
+          if (rev.verdict === 'hold') heldVersions.push(expId);
+          else passedVersions.push(expId);
+        } catch {
+          passedVersions.push(expId);
+        }
+      }
+      const allHeld = heldVersions.length > 0 && heldVersions.length === exports.length;
+      const verdict = heldVersions.length > 0 ? 'hold' : 'pass';
+      const criticReason = reviews.find((r) => r.verdict === 'hold')?.reason ?? null;
+      criticReport = { verdict, held_versions: heldVersions, passed_versions: passedVersions, reason: criticReason, reviews };
+      note(run, 'run_critic', {
+        run: run.id, project: run.project, verdict, held_versions: heldVersions, passed_versions: passedVersions,
+        reason: criticReason, reviews: reviews.map((r) => ({ version: r.version, verdict: r.verdict, blocking: r.blocking, advisory: r.advisory, reason: r.reason, findings: r.findings })),
+      }, { cls: 'D' });
+      if (allHeld) {
+        status = 'held';
+        reason = 'critic';
+      }
+    }
     const asked = reason === 'standing-noes' ? { rulings: tally?.rulings ?? [], refused: tally?.noes ?? 0 } : null;
     const stderr = status === 'failed' && reason !== 'turn' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
     const t = touched(run.id);
@@ -363,6 +396,7 @@ export function createRunner({
     }
     const line = note(run, 'run_end', {
       run: run.id, project: run.project, mode: run.mode, phase: run.phase, status, ...(reason ? { reason } : {}), ...counted, ...asked,
+      ...(criticReport ? { critic_held: status === 'held', ...(criticReport.reason ? { critic_reason: criticReport.reason } : {}), critic: { verdict: criticReport.verdict, held_versions: criticReport.held_versions, passed_versions: criticReport.passed_versions, reason: criticReport.reason } } : {}),
       version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
       exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
@@ -492,7 +526,10 @@ export function createRunner({
     if (branch && work?.scene && branch.scene && work.scene !== branch.scene) {
       throw new Refusal({ field: 'scene', fix: `version ${branch.id} belongs to scene ${branch.scene}, not ${work.scene}.` });
     }
-    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role, work, branch };
+    if (b.critic !== undefined && typeof b.critic !== 'boolean') {
+      throw new Refusal({ field: 'critic', fix: 'critic is true or false (whether the critic stage checks exported versions before showing them to the owner).' });
+    }
+    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role, work, branch, critic: b.critic === true };
   }
 
   function busy() {
@@ -538,6 +575,7 @@ export function createRunner({
     const run = {
       id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
       exports: Number.isInteger(r.exports) ? r.exports : null,
+      critic: r.critic === true,
       managedAutoGo: r.managedAutoGo === true,
       seq: 0, client: null, agentModel: null, models: [], since: q.maxId.get().id ?? 0,
       pending: [], pendingBytes: 0, pendingParent: null, uses: new Map(), seenUses: 0, matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
@@ -592,7 +630,7 @@ export function createRunner({
     const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
       run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(command[0]), flags: shown },
-      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.branch ? { branch: r.branch.id } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
     }, { cls: 'P', model: r.model });
@@ -753,7 +791,7 @@ export function createRunner({
     const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
     const r = {
       id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, provider: providerFor(startRow.project), exports,
+      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
     };
     madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
@@ -782,7 +820,7 @@ export function createRunner({
     const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
     const r = {
       id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, provider: providerFor(startRow.project), exports,
+      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
     };
     madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
@@ -862,6 +900,7 @@ export function createRunner({
   const DOING = {
     ask: 'Looking for the answer', plan: 'Planning the change', make: 'Making the change',
     planned: 'Waiting for the owner to agree to the plan', choose: 'Waiting for the owner to pick a version',
+    held: 'Held back by critic',
   };
   const downloadedOf = (id) => (id ? store.getExport(id)?.downloaded ?? null : null);
 
@@ -908,7 +947,9 @@ export function createRunner({
       starts_at: s.status === 'planned' && !s.held && (store.settingsOf(row.project)['run.start_after_s'] ?? 0) > 0
         ? (autoStarts.get(row.lane)?.starts_at ?? null)
         : null,
-      held: s.status === 'planned' && s.held === true,
+      held: (s.status === 'planned' && s.held === true) || s.status === 'held',
+      ...(e.critic_held ? { critic_held: true, critic_reason: e.critic_reason ?? null } : {}),
+      ...(e.critic ? { critic: e.critic } : {}),
       parked_reason: s.status === 'planned' ? (s.parked_reason ?? null) : null,
       ...(s.status === 'planned' && s.parked_rulings?.length ? { parked_rulings: s.parked_rulings } : {}),
       version, version_downloaded: downloadedOf(version),

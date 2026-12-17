@@ -28,6 +28,7 @@ import { continuityOf, continuitySummary, checkLoudnessThreshold } from './conti
 import { rankMoments, parseMomentsQuery } from './moments.mjs';
 import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
+import { reviewVersion } from './critic.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -776,6 +777,30 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         ...projectReferences(store, proj, {
           asset: query.get('asset') || null,
           version: query.get('version') || null,
+          reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
+        }),
+      };
+    }
+    if (uri.startsWith('cut0://critic/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const cm = /^cut0:\/\/critic\/([^/]+)\/([^/]+)$/.exec(baseUri);
+      if (!cm) throw new Refusal({ field: 'uri', fix: 'critic address is cut0://critic/<project>/<version>[?reference=<aid>].' });
+      let proj; let version;
+      try {
+        proj = decodeURIComponent(cm[1]);
+        version = decodeURIComponent(cm[2]);
+      } catch {
+        throw new Refusal({ field: 'uri', fix: 'critic address is cut0://critic/<project>/<version>[?reference=<aid>].' });
+      }
+      for (const k of query.keys()) {
+        if (k !== 'reference') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://critic: only reference is supported.` });
+      }
+      return {
+        uri,
+        ...reviewVersion(store, proj, version, {
+          reference: query.get('reference') || null,
           reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
         }),
       };

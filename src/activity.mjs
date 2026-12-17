@@ -42,7 +42,7 @@ import { treesOf } from './trees.mjs';
 // for the owner's pick (reasons.mjs): one or two of each a run, and no prune cuts or removes them.
 // They count in no share and not in the total: each run is the owner's, and only the runner writes
 // them (a tool call of the run's agent with such a name is kept as agent:<name>, runner.mjs).
-const STATE_TOOLS = ['run_start', 'run_ready', 'run_plan', 'run_hold', 'run_go', 'run_answer', 'run_end', 'run_pick'];
+const STATE_TOOLS = ['run_start', 'run_ready', 'run_plan', 'run_hold', 'run_go', 'run_answer', 'run_critic', 'run_end', 'run_pick'];
 const RUN_STATE = `IN (${STATE_TOOLS.map((t) => `'${t}'`).join(', ')})`;
 const STATE_ROW = (c = '') => `(${c}via = 'runner' AND ${c}tool ${RUN_STATE})`;
 // Whether every range of one kept read's ranges lies inside a range of another's.
