@@ -130,7 +130,13 @@ with `from` (the scene it was written on) when it was written on a scene a chang
 `by` is `{"owner": true}`, or `{"relayed": true, "lane"}` for the owner's words a lane relayed. A
 class P note reads as withheld for an agent until the owner shares class P. The owner adds one with
 `{"op": "precedent", "project", "kind": "note", "text", "scene": <id or key>}` (or `"thread":
-<id>`); a note on a scene reaches the scenes inside it, and a note on a thread every scene it spans.
+<id>`) or pins one to a timeline time with `{"op": "note", "project", "sequence", "t", "text"}`;
+a note on a scene reaches the scenes inside it, and a note on a thread every scene it spans.
+Time-anchored notes carry an explicit open-until-answered lifecycle read via
+`GET /api/board/notes?project=<id>[&scene=<id>][&status=open|answered|all]` and
+`cut0://notes/<project>[/<scene>]`: a note remains `status: "open"` until a subsequent branch or
+export declares `answers_notes: [noteId, ...]` (and the owner can verify or reopen it via
+`note_verify` / `note_reopen`).
 A note on a scene a split, merge, unnest or boundary change ended stays with it in `earlier`, shows
 on the live scenes its material went to, and still reaches the lanes that work there.
 

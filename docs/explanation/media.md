@@ -12,8 +12,8 @@ Ingest runs as background jobs, in this order:
 2. **Analysis**:
    - loudness: EBU R128 and a 50 ms momentary curve;
    - motion and held frames;
-   - sound events (SoundAnalysis);
-   - speech to text (SpeechTranscriber), only where speech was heard;
+   - sound events (SoundAnalysis, also exposed as merged `[from_s, to_s]` measured facts under unified range fact search);
+   - speech to text (SpeechTranscriber), only where speech was heard, with word-level `[in_s, out_s, word]` timings and local unnamed acoustic speaker turns (`speaker-1`, `speaker-2`, ..., `speech.turn`, zero cloud, zero names, strict hold muting), searchable catalogue-wide via `/api/board/speech` and `cut0://speech/<project>`;
    - Vision labels once a second, read from the proxy for sources above 2560 px;
    - Vision feature prints for frame lookup;
    - the shape of each song (sound files): tempo, beats, sections, stops, lifts and drops (see
@@ -58,7 +58,12 @@ Accelerate and no trained model, after SoundAnalysis has listened to it. The sou
 | `music.tempo` | The tempo in BPM, its confidence (0 to 1), the tempo curve `[[t, bpm], ...]` where it changes and the meter (3 or 4), or why there is no tempo (`no_beat`). A summary of the whole file: not kept while any part of the file is held. |
 | `music.beats` | Beats and downbeats in seconds, and the meter; the downbeats are a guess at the bar. Under a held range, the beats inside it are dropped, and so is the meter. |
 | `music.section` | One range per section, covering the music, each with a confidence and its level in dBFS. |
+| `music.phrase` | Musical phrase starts (4- or 8-bar harmonic/novelty phrase boundaries snapped to downbeats with `bars`, `downbeat_index`, and confidence). |
+| `music.entry` | Ranked clean song entry points (`intro`, `drop`, `lift`, `phrase_start`, `pickup`, `downbeat`) with score and downbeat/phrase metadata. |
+| `music.ending` | Natural cadence, decay, resolution, or stop exit points (`kind`, `decay_db`, confidence) for ending a song cleanly without cutting mid-phrase. |
 | `music.mark` | Ranges where the music stops (`stop`, or `silence` under -60 dBFS), lifts (`lift`: the next 4 s at least 6 dB above the 4 s before) or drops (`drop`: a lift where the bass comes back), each with a confidence and the depth or rise in dB. |
+
+Local on-demand lyric line alignment (`POST /api/board/lyrics`) aligns owner-supplied lyric text strictly in memory against local vocal/speech timing and musical phrase/onset structure. Raw lyric text is never written to `events`, `observations`, `claims`, `range_facts`, `calls`, FTS tables, WAL, or log files; when persistence is requested, only text-free `lyric_line` timing slots (`line-1`, `line-2`, ...) are stored as range facts.
 
 Sections and marks belong to the run that measured the beats: when a newer run finds none, the
 older ones are no longer given out.

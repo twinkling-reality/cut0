@@ -29,6 +29,10 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   `branch` when `b<n>`) on both `/api/board/runs` and `/api/board/runs/<run>`, and `GET
   /api/board/runs` supports optional query filters `?thread=`, `?scene=`, `?version=`, and
   `?mode=`.
+- When open owner notes exist for the project or scoped scene (respecting `share.private`,
+  Fireworks D-only class caps, and holds), cut0 appends an `Open owner notes to answer` section
+  (with note id, part, whole-film pin time, and scrubbed note text) to `promptFor()` for Ask, plan,
+  and make phases so the agent knows which note ids to declare in `answers_notes`.
 - An Ask reply can include an optional `Act: <label> | <json>` (or `Act: <json>` / `Suggest: <json>`)
   line naming one validated owner action (`pick`, `note`, `hold`, `release`, `setting`, `scene`,
   `branch_state`, `version_state`, `run`). cut0 validates the op against its project and target
