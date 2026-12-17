@@ -620,7 +620,7 @@ export const TOOLS = [
         base_version: { type: 'string', description: 'with edits: the base_version the listing gave' },
         cut_list: {
           type: 'object',
-          description: 'a full multi-lane editable timeline cut list (alternative to ranges/base): { spine: [clip|gap|transition], connected?: [{ lane, at_s, asset, in, out, duration?, role?, volume_db?, fade_in_s?, fade_out_s?, label?, markers? }], markers?: [{ at_s, duration_s?, value, kind? }] }',
+          description: 'a full multi-lane editable timeline cut list (alternative to ranges/base): { spine: [clip (with optional audioStart, audioDuration, volume_db, volume_keyframes)|gap|transition], connected?: [{ lane, at_s, asset, in, out, duration?, role?, volume_db?, volume_keyframes?, fade_in_s?, fade_out_s?, label?, markers? }], markers?: [{ at_s, duration_s?, value, kind? }] }',
           properties: {
             spine: { type: 'array', minItems: 1 },
             connected: { type: 'array' },
@@ -917,7 +917,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://references/{project}', name: 'reference metrics', description: 'Measured editing metrics for reference videos in a project (?asset=&version=): shot lengths, beat-cut share, song changes, opening and ending profiles, plus numeric comparison against a version', mimeType: 'application/json' },
   { uriTemplate: 'cut0://critic/{project}/{version}', name: 'critic review', description: 'Critic stage review of a version against craft checks and project references (?reference=), returning pass/hold verdict, blocking and advisory findings, and hold reason', mimeType: 'application/json' },
   { uriTemplate: 'cut0://faces/{project}', name: 'unnamed face clusters', description: 'Opt-in local unnamed face clusters (?version=&end_s=) for checking whether everyone appears in a version and who is held at the end (off unless setting vision.faces is true)', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://assemble/{project}/{song}', name: 'beat-locked assembly', description: 'Deterministic beat-locked rough-cut assembly (?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=) pairing ranked climax moments to song beats and marks, emitting a cut_list ready for export_fcpxml', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://assemble/{project}/{song}', name: 'beat-locked assembly', description: 'Deterministic beat-locked rough-cut assembly (?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=) pairing ranked climax moments to song beats and marks with speech-pause cutting, J/L-cut split edits, and dialogue music ducking, emitting a cut_list ready for export_fcpxml', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{scene}', name: 'precedents', description: 'The owner\'s precedents for a scene: on it, the scenes around it and the whole film, live ones first', mimeType: 'application/json' },
   { uriTemplate: 'cut0://levels/{project}', name: 'levels', description: 'Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts, each labelled with its level', mimeType: 'application/json' },
   { uriTemplate: 'cut0://identity/{id}', name: 'identity', description: 'An identity (a brand): its outlets, works, arc, series, rules, setups and look book', mimeType: 'application/json' },

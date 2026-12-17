@@ -20,6 +20,8 @@ const BLOCKING_CHECKS = new Set([
   'song_fade_cut',
   'camera_clash',
   'placeholder_done',
+  'mid_word_cut',
+  'unducked_music',
 ]);
 
 const ADVISORY_CHECKS = new Set([

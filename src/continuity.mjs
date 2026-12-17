@@ -29,6 +29,12 @@ const MAX_DUPLICATE_PAIRS = 5000;
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const PLACEHOLDER_RE = /\b(placeholder|todo|tbd|temp|stand[- ]?in|missing|replace|fixme|insert|wip)\b/i;
 const DROP_MARK_KINDS = new Set(['drop', 'lift', 'accent']);
+const WORD_CUT_MARGIN_S = 0.04;
+const DUCK_OVERLAP_MIN_S = 0.5;
+const DUCK_DB_THRESHOLD = -4;
+const SPLIT_BRIDGE_MIN_S = 0.25;
+const speechAllowed = (reader, project, cls = 'P') => !!reader?.owner
+  || (typeof reader?.speechSeen === 'function' ? reader.speechSeen(project, cls) : !!reader?.seen?.(project, cls));
 
 // Validate loudness_lu parameter: must be a finite positive number (accepts numeric strings from query params).
 export function checkLoudnessThreshold(value, field = 'loudness_lu') {
@@ -261,11 +267,137 @@ function createCheckHelpers(store, project, ctx, reader) {
   function isMusicTrack(tr) {
     const id = tr.asset ?? tr.libAsset;
     if (!id) return false;
+    if (typeof tr.role === 'string' && /music/i.test(tr.role)) return true;
     if (Array.isArray(tr.roles) && tr.roles.some((r) => /music/i.test(String(r)))) return true;
     const a = ctx.assetOf(id);
     if (a?.type === 'audio') return true;
     if (musicAssetSet.has(id)) return true;
     return ctx.aliasesOf(id).some((x) => musicAssetSet.has(x));
+  }
+
+  // Spoken words and dialogue spans on an asset, strictly gated on share.speech (Class P) and holds.
+  const speechCache = new Map();
+  function speechInfoOf(assetId) {
+    if (!assetId) return { words: [], spans: [] };
+    if (!speechAllowed(reader, project, 'P')) return { words: [], spans: [] };
+    const can = ctx.canonicalAsset(assetId);
+    if (speechCache.has(can)) return speechCache.get(can);
+    const hold = ctx.mergedHoldOf(can);
+    if (!isOwner && hold === true) {
+      const empty = { words: [], spans: [] };
+      speechCache.set(can, empty);
+      return empty;
+    }
+    const obs = latestAssetObs(can, 'speech.text');
+    const words = [];
+    const rawSpans = [];
+    for (const o of obs) {
+      if (!isOwner) {
+        if (!speechAllowed(reader, project, o.class)) continue;
+        if (Array.isArray(hold) && heardHeld(hold, muted(o.run))) continue;
+      }
+      const list = Array.isArray(o.value?.words) ? o.value.words : null;
+      let addedWord = false;
+      if (list && list.length) {
+        for (const w of list) {
+          if (!Array.isArray(w) || w.length < 2) continue;
+          const w0 = Number(w[0]);
+          const w1 = Number(w[1]);
+          if (!Number.isFinite(w0) || !Number.isFinite(w1) || w0 < 0 || !(w1 > w0)) continue;
+          if (!isOwner && Array.isArray(hold) && overlaps(w0, w1, hold)) continue;
+          words.push([w0, w1, typeof w[2] === 'string' ? w[2] : '']);
+          rawSpans.push([w0, w1]);
+          addedWord = true;
+        }
+      }
+      if (!addedWord && o.about?.in_s !== null && o.about?.out_s !== null && o.about.out_s > o.about.in_s) {
+        const s0 = o.about.in_s;
+        const s1 = o.about.out_s;
+        if (isOwner || !Array.isArray(hold) || !overlaps(s0, s1, hold)) rawSpans.push([s0, s1]);
+      }
+    }
+    words.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const dedupWords = [];
+    for (const w of words) {
+      const prev = dedupWords[dedupWords.length - 1];
+      if (prev && Math.abs(prev[0] - w[0]) < 1e-4 && Math.abs(prev[1] - w[1]) < 1e-4) continue;
+      dedupWords.push(w);
+    }
+    rawSpans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const spans = [];
+    for (const [a, b] of rawSpans) {
+      const prev = spans[spans.length - 1];
+      if (prev && a <= prev[1] + 0.6) {
+        if (b > prev[1]) prev[1] = b;
+      } else {
+        spans.push([a, b]);
+      }
+    }
+    const info = { words: dedupWords, spans };
+    speechCache.set(can, info);
+    return info;
+  }
+
+  // Evaluate piecewise-linear keyframe volume curve (dB) over [relStart, relEnd] relative to clip start.
+  function evalKeyframesDb(keys, relStart, relEnd) {
+    if (!keys.length) return 0;
+    const at = (t) => {
+      if (t <= keys[0].at_s) return keys[0].db;
+      const last = keys[keys.length - 1];
+      if (t >= last.at_s) return last.db;
+      for (let i = 0; i + 1 < keys.length; i++) {
+        const a = keys[i];
+        const b = keys[i + 1];
+        if (t >= a.at_s && t <= b.at_s) {
+          const span = b.at_s - a.at_s;
+          if (span <= 1e-9) return b.db;
+          return a.db + ((t - a.at_s) / span) * (b.db - a.db);
+        }
+      }
+      return last.db;
+    };
+    const span = Math.max(0, relEnd - relStart);
+    const pad = Math.min(0.15, span * 0.25);
+    const a = relStart + pad;
+    const b = Math.max(a, relEnd - pad);
+    const samples = [];
+    const step = 0.2;
+    const count = Math.max(2, Math.ceil((b - a) / step));
+    for (let i = 0; i <= count; i++) {
+      samples.push(at(a + ((b - a) * i) / count));
+    }
+    samples.sort((x, y) => x - y);
+    return samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.75))];
+  }
+
+  function trackVolumeDb(tr, relStart, relEnd) {
+    if (Array.isArray(tr.volume_keyframes) && tr.volume_keyframes.length) {
+      const keys = tr.volume_keyframes
+        .filter((k) => typeof k?.at_s === 'number' && Number.isFinite(k.at_s) && typeof k?.db === 'number' && Number.isFinite(k.db))
+        .sort((a, b) => a.at_s - b.at_s);
+      if (keys.length) return evalKeyframesDb(keys, relStart, relEnd);
+    }
+    if (typeof tr.volume_db === 'number' && Number.isFinite(tr.volume_db)) return tr.volume_db;
+    if (tr.sequence && tr.run && tr.item) {
+      const obs = seqObs(tr.sequence, tr.run, 'fcp.volume');
+      const baseItem = String(tr.item).split('/').at(-1);
+      const hit = obs.find((o) => o.value?.item === tr.item || o.value?.item === baseItem)?.value ?? null;
+      if (hit) {
+        if (Array.isArray(hit.times) && Array.isArray(hit.values) && hit.times.length) {
+          const keys = [];
+          for (let i = 0; i < Math.min(hit.times.length, hit.values.length); i++) {
+            const t = Number(hit.times[i]);
+            const db = hit.values[i] === '-inf' ? -96 : Number(hit.values[i]);
+            if (Number.isFinite(t) && Number.isFinite(db)) keys.push({ at_s: t, db });
+          }
+          keys.sort((a, b) => a.at_s - b.at_s);
+          if (keys.length) return evalKeyframesDb(keys, relStart, relEnd);
+        }
+        if (typeof hit.db === 'number' && Number.isFinite(hit.db)) return hit.db;
+        if (hit.db === '-inf') return -96;
+      }
+    }
+    return 0;
   }
 
   // Exported branches / scenes lookup in project.
@@ -279,7 +411,7 @@ function createCheckHelpers(store, project, ctx, reader) {
     } catch { /* ignore */ }
   }
 
-  return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, isMusicTrack, exportedBranches, exportedScenes };
+  return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, isMusicTrack, speechInfoOf, trackVolumeDb, exportedBranches, exportedScenes };
 }
 
 function rangeEntry(it, sceneNameOf) {
@@ -327,7 +459,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       continuityFullCache.set(store, fullCacheSlot);
     }
     const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
-    const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${contShownKey(reader.shown)}`;
+    const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${contShownKey(reader.shown)}`;
     const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
     fullCacheKey = `${project}\n${scene ?? ''}\n${version ?? ''}\n${threshold}\n${visKey}\n${scopeKey}\n${allowKey}`;
     const hit = fullCacheSlot.entries.get(fullCacheKey);
@@ -920,9 +1052,12 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     const t = projEdgeQ.toNumber();
     return transitionRangesBySeq.get(k).some(([a, b]) => t >= a - 0.1 && t <= b + 0.1);
   };
-  const hasAudioBridgeAt = (edgeQ) => {
+  const hasAudioBridgeAt = (edgeQ, prev = null, next = null) => {
     const t = edgeQ.toNumber();
-    return allAudio.some((tr) => !helpers.isMusicTrack(tr) && tr.at.toNumber() <= t - 0.45 && tr.end.toNumber() >= t + 0.45);
+    if (allAudio.some((tr) => !helpers.isMusicTrack(tr) && tr.at.toNumber() <= t - SPLIT_BRIDGE_MIN_S && tr.end.toNumber() >= t + SPLIT_BRIDGE_MIN_S)) return true;
+    if (prev && typeof prev.splitTrailS === 'number' && prev.splitTrailS >= SPLIT_BRIDGE_MIN_S) return true;
+    if (next && typeof next.splitLeadS === 'number' && next.splitLeadS >= SPLIT_BRIDGE_MIN_S) return true;
+    return false;
   };
   const hasMusicHandoverAt = (edgeQ) => {
     const t = edgeQ.toNumber();
@@ -940,7 +1075,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     if (!camA || !camB || camA === camB) continue;
     if (hasTransitionAt(prev, prev.projTo) || hasTransitionAt(next, next.projFrom)) continue;
     if (exportTransitionAts.some((at) => Math.abs(at - next.at.toNumber()) <= 0.15)) continue;
-    if (hasAudioBridgeAt(next.at) || hasMusicHandoverAt(next.at)) continue;
+    if (hasAudioBridgeAt(next.at, prev, next) || hasMusicHandoverAt(next.at)) continue;
     const entry = {
       scene: next.scene,
       scene_name: sceneNameOf(next.scene),
@@ -1086,8 +1221,142 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     }
   }
 
+
+  const mid_word_cut = [];
+  const canSeeSpeech = speechAllowed(reader, project, 'P');
+  if (canSeeSpeech) {
+    for (const it of mediaActive) {
+      if (!isOwner && it.held) continue;
+      const aAsset = it.audioAsset ?? it.asset;
+      const aInQ = it.audioIn ?? it.sourceIn;
+      const aOutQ = it.audioOut ?? it.sourceOut;
+      if (!aAsset || aInQ === null || aOutQ === null) continue;
+      const { words } = helpers.speechInfoOf(aAsset);
+      if (!words.length) continue;
+      const aIn = aInQ.toNumber();
+      const aOut = aOutQ.toNumber();
+      const aAt = (it.audioAt ?? it.at).toNumber();
+      const aEnd = (it.audioEnd ?? it.end).toNumber();
+      const assetDur = Number(ctx.assetOf(aAsset)?.duration) || 0;
+
+      const checkEdge = (edge, srcT, filmT) => {
+        if (edge === 'in' && srcT <= WORD_CUT_MARGIN_S) return;
+        if (edge === 'out' && assetDur > 0 && srcT >= assetDur - WORD_CUT_MARGIN_S) return;
+        const hit = words.find(([w0, w1]) => srcT > w0 + WORD_CUT_MARGIN_S && srcT < w1 - WORD_CUT_MARGIN_S);
+        if (!hit) return;
+        const entry = {
+          scene: it.scene,
+          scene_name: sceneNameOf(it.scene),
+          asset: aAsset,
+          edge,
+          film_at_s: round6(filmT),
+          source_at_s: round6(srcT),
+          word_in_s: round6(hit[0]),
+          word_out_s: round6(hit[1]),
+          ...(hit[2] ? { word: hit[2] } : {}),
+          clip: rangeEntry(it, sceneNameOf),
+        };
+        mid_word_cut.push(entry);
+        findings.push({
+          check: 'mid_word_cut',
+          severity: 'warning',
+          message: `Cut ${edge === 'in' ? 'starts' : 'ends'} mid-word at ${entry.film_at_s} s (source ${entry.source_at_s} s inside word ${entry.word_in_s}-${entry.word_out_s} s).`,
+          scene: it.scene,
+          version: targetVersion,
+          at_s: entry.film_at_s,
+          ranges: [entry.clip],
+          detail: { asset: aAsset, edge, source_at_s: entry.source_at_s, word_in_s: entry.word_in_s, word_out_s: entry.word_out_s },
+        });
+      };
+      checkEdge('in', aIn, aAt);
+      checkEdge('out', aOut, aEnd);
+    }
+  }
+
+
+  const unducked_music = [];
+  if (canSeeSpeech && musicTracks.length) {
+    const rawDialogue = [];
+    const collectDialogueFrom = (assetId, sInQ, sOutQ, tlAtQ) => {
+      if (!assetId || sInQ === null || sOutQ === null) return;
+      const { spans } = helpers.speechInfoOf(assetId);
+      if (!spans.length) return;
+      const sIn = sInQ.toNumber();
+      const sOut = sOutQ.toNumber();
+      const tlAt = tlAtQ.toNumber();
+      for (const [da, db] of spans) {
+        const ca = Math.max(da, sIn);
+        const cb = Math.min(db, sOut);
+        if (cb > ca + 1e-4) rawDialogue.push([tlAt + (ca - sIn), tlAt + (cb - sIn)]);
+      }
+    };
+    const nonMusicAudio = allAudio.filter((tr) => !helpers.isMusicTrack(tr) && (isOwner || !tr.held));
+    if (nonMusicAudio.length) {
+      for (const tr of nonMusicAudio) {
+        collectDialogueFrom(tr.asset ?? tr.libAsset, tr.sourceIn, tr.sourceOut, tr.at);
+      }
+    } else {
+      for (const it of mediaActive) {
+        if (!isOwner && it.held) continue;
+        collectDialogueFrom(it.audioAsset ?? it.asset, it.audioIn ?? it.sourceIn, it.audioOut ?? it.sourceOut, it.audioAt ?? it.at);
+      }
+    }
+    rawDialogue.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const dialogueSpans = [];
+    for (const [a, b] of rawDialogue) {
+      const prev = dialogueSpans[dialogueSpans.length - 1];
+      if (prev && a <= prev[1] + 0.4) {
+        if (b > prev[1]) prev[1] = b;
+      } else {
+        dialogueSpans.push([a, b]);
+      }
+    }
+    for (const tr of musicTracks) {
+      const trAt = tr.at.toNumber();
+      const trEnd = tr.end.toNumber();
+      const songAsset = tr.asset ?? tr.libAsset;
+      for (const [da, db] of dialogueSpans) {
+        const oa = Math.max(da, trAt);
+        const ob = Math.min(db, trEnd);
+        if (ob - oa < DUCK_OVERLAP_MIN_S - 1e-6) continue;
+        const gainDb = helpers.trackVolumeDb(tr, oa - trAt, ob - trAt);
+        if (gainDb <= DUCK_DB_THRESHOLD) continue;
+        // Skip music already measured very quiet (< -28 LUFS after gain).
+        const sIn = tr.sourceIn !== null && tr.sourceIn !== undefined ? tr.sourceIn.toNumber() + (oa - trAt) : null;
+        const sOut = sIn !== null ? sIn + (ob - oa) : null;
+        if (sIn !== null && sOut !== null) {
+          const meas = clipLoudness(ctx, { asset: songAsset, libAsset: tr.libAsset, sourceIn: seconds(sIn), sourceOut: seconds(sOut), held: tr.held, retimed: tr.retimed }, 'mean');
+          if (meas !== null && meas + gainDb <= -28) continue;
+        }
+        const sc = targetSceneId ?? activeItems.find((it) => it.at.toNumber() <= oa + 0.05 && it.end.toNumber() > oa)?.scene ?? null;
+        const entry = {
+          scene: sc,
+          scene_name: sceneNameOf(sc),
+          song: songAsset,
+          film_in_s: round6(oa),
+          film_out_s: round6(ob),
+          overlap_s: round6(ob - oa),
+          music_db: round2(gainDb),
+          track: rangeEntry(tr, sceneNameOf),
+        };
+        unducked_music.push(entry);
+        findings.push({
+          check: 'unducked_music',
+          severity: 'warning',
+          message: `Music ${songAsset} plays at ${entry.music_db} dB over ${entry.overlap_s} s of dialogue (${entry.film_in_s}-${entry.film_out_s} s) without ducking.`,
+          scene: sc,
+          version: targetVersion,
+          at_s: entry.film_in_s,
+          ranges: [entry.track],
+          detail: { song: songAsset, film_in_s: entry.film_in_s, film_out_s: entry.film_out_s, overlap_s: entry.overlap_s, music_db: entry.music_db },
+        });
+      }
+    }
+  }
+
   const totalIssues = duplicate_footage.length + flash_frames.length + gaps.length + loudness_jumps.length
-    + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length + camera_clash.length + placeholder_done.length;
+    + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length + camera_clash.length + placeholder_done.length
+    + mid_word_cut.length + unducked_music.length;
   const counts = {
     duplicate_footage: duplicate_footage.length,
     flash_frames: flash_frames.length,
@@ -1098,6 +1367,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     song_fade_cut: song_fade_cut.length,
     camera_clash: camera_clash.length,
     placeholder_done: placeholder_done.length,
+    mid_word_cut: mid_word_cut.length,
+    unducked_music: unducked_music.length,
     findings: findings.length,
     off_beat_cuts: beat_sync.available ? beat_sync.off_beat : 0,
     total_issues: totalIssues,
@@ -1122,6 +1393,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     song_fade_cut,
     camera_clash,
     placeholder_done,
+    mid_word_cut,
+    unducked_music,
     beat_sync,
     line: `${totalIssues} continuity issue${totalIssues === 1 ? '' : 's'} (${counts.duplicate_footage} duplicate footage, ${counts.flash_frames} flash frame${counts.flash_frames === 1 ? '' : 's'}, ${counts.gaps} gap${counts.gaps === 1 ? '' : 's'}, ${counts.loudness_jumps} loudness jump${counts.loudness_jumps === 1 ? '' : 's'} > ${threshold} LU, ${findings.length} cut check finding${findings.length === 1 ? '' : 's'})${beatText}.`,
   };
@@ -1144,7 +1417,7 @@ export function continuitySummary(store, project, { scene = null, reader, allowe
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
   const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
-  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}`;
   const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
   const key = `${project}\n${scene ?? ''}\n${visKey}\n${scopeKey}\n${allowKey}`;
   const hit = m.entries.get(key);
@@ -1160,6 +1433,8 @@ export function continuitySummary(store, project, { scene = null, reader, allowe
     song_fade_cut: full.counts.song_fade_cut,
     camera_clash: full.counts.camera_clash,
     placeholder_done: full.counts.placeholder_done,
+    mid_word_cut: full.counts.mid_word_cut,
+    unducked_music: full.counts.unducked_music,
     findings: full.counts.findings,
     beat_sync: {
       available: full.beat_sync.available,
@@ -1201,7 +1476,7 @@ function dbReadStore(store) {
     },
   });
 }
-const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'fcp.audio_fades', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
+const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
 const storyChecksCache = new WeakMap();
 
 // Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
@@ -1210,7 +1485,7 @@ const storyChecksCache = new WeakMap();
 export function createStoryChecks(rawStore, readStore, project, { reader = OWNER_READER, film, branches = [] } = {}) {
   const isOwner = !!reader.owner;
   const head = rawStore.head().hash;
-  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
   const cacheKey = `${project}\n${visKey}`;
   let byHead = storyChecksCache.get(rawStore);
   if (!byHead || byHead.head !== head) storyChecksCache.set(rawStore, (byHead = { head, entries: new Map() }));
@@ -1308,7 +1583,7 @@ export function versionChecksFor(store, project, versionRef, reader = OWNER_READ
   let m = versionChecksCache.get(store);
   if (!m || m.head !== head) versionChecksCache.set(store, (m = { head, entries: new Map(), readStore: dbReadStore(store) }));
   const isOwner = !!reader.owner;
-  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
   const key = `${project}\n${versionRef}\n${visKey}`;
   if (m.entries.has(key)) return m.entries.get(key);
   let out = null;

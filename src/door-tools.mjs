@@ -641,6 +641,27 @@ export function createDoorTools({
               out[k] = item[k];
             }
           }
+          if (item.volume_keyframes !== undefined) {
+            if (!Array.isArray(item.volume_keyframes) || item.volume_keyframes.length > 200) {
+              throw new Refusal({ field: `${f}.volume_keyframes`, fix: 'volume_keyframes is a list of up to 200 { at_s, db, interp? } points.' });
+            }
+            out.volume_keyframes = item.volume_keyframes.map((k, idx) => {
+              const kf = `${f}.volume_keyframes[${idx}]`;
+              if (!k || typeof k !== 'object' || Array.isArray(k)) throw new Refusal({ field: kf, fix: 'each volume keyframe is { at_s, db, interp? }.' });
+              const bad = unknownFields(k, ['at_s', 'db', 'interp'], { what: 'volume keyframe' });
+              if (bad.length) throw new Refusal(bad);
+              if (typeof k.at_s !== 'number' || !Number.isFinite(k.at_s) || k.at_s < 0) {
+                throw new Refusal({ field: `${kf}.at_s`, fix: 'at_s is a non-negative number of seconds relative to the clip start.' });
+              }
+              if (typeof k.db !== 'number' || !Number.isFinite(k.db) || k.db < -96 || k.db > 24) {
+                throw new Refusal({ field: `${kf}.db`, fix: 'db is a number from -96 to 24 dB.' });
+              }
+              if (k.interp !== undefined && !['linear', 'ease', 'easeIn', 'easeOut'].includes(k.interp)) {
+                throw new Refusal({ field: `${kf}.interp`, fix: 'interp is linear, ease, easeIn, or easeOut.' });
+              }
+              return { at_s: round6(k.at_s), db: Math.round(k.db * 100) / 100, ...(k.interp ? { interp: k.interp } : {}) };
+            }).sort((a, b) => a.at_s - b.at_s);
+          }
           if (item.role !== undefined) {
             if (!isStr(item.role) || item.role.length > 40) throw new Refusal({ field: `${f}.role`, fix: 'role is a short role name like video, music, dialogue, or effects.' });
             out.role = item.role.trim();
@@ -689,7 +710,7 @@ export function createDoorTools({
         const spine = cl.spine.map((item, i) => {
           const f = `cut_list.spine[${i}]`;
           if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Refusal({ field: f, fix: 'each spine item is an object.' });
-          const bad = unknownFields(item, ['kind', 'asset', 'in', 'out', 'duration', 'label', 'note', 'name', 'role', 'audioStart', 'audioDuration', 'volume_db', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers'], { what: 'spine item' });
+          const bad = unknownFields(item, ['kind', 'asset', 'in', 'out', 'duration', 'label', 'note', 'name', 'role', 'audioStart', 'audioDuration', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers'], { what: 'spine item' });
           if (bad.length) throw new Refusal(bad);
           const kind = item.kind ?? (item.asset ? 'clip' : 'gap');
           if (!['clip', 'gap', 'transition'].includes(kind)) throw new Refusal({ field: `${f}.kind`, fix: 'kind is clip, gap, or transition.' });
@@ -712,7 +733,7 @@ export function createDoorTools({
         const connected = (cl.connected ?? []).map((item, i) => {
           const f = `cut_list.connected[${i}]`;
           if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Refusal({ field: f, fix: 'each connected item is an object.' });
-          const bad = unknownFields(item, ['lane', 'at_s', 'asset', 'in', 'out', 'duration', 'label', 'note', 'role', 'volume_db', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers'], { what: 'connected item' });
+          const bad = unknownFields(item, ['lane', 'at_s', 'asset', 'in', 'out', 'duration', 'label', 'note', 'role', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers'], { what: 'connected item' });
           if (bad.length) throw new Refusal(bad);
           if (!Number.isInteger(item.lane) || item.lane === 0 || item.lane < -16 || item.lane > 16) {
             throw new Refusal({ field: `${f}.lane`, fix: 'lane is a non-zero whole number (-16 to -1 for audio/music, 1 to 16 for B-roll/photos).' });

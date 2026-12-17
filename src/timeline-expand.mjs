@@ -538,6 +538,24 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
         const audioIn = aFileR?.in ?? aSrcR?.in ?? sourceIn;
         const audioOut = aFileR?.out ?? aSrcR?.out ?? sourceOut;
 
+        const hasSplitAudio = !!(v.audio && typeof v.audio.in === 'string' && typeof v.audio.out === 'string' && audioAsset && audioIn !== null && audioOut !== null);
+        let splitAudioAt = tlFrom;
+        let splitAudioEnd = tlTo;
+        let splitLeadS = 0;
+        let splitTrailS = 0;
+        if (hasSplitAudio) {
+          const aProjIn = pctx.toProject(seconds(v.audio.in));
+          const aProjOut = pctx.toProject(seconds(v.audio.out));
+          const ca = qmax(aProjIn, seg.in);
+          const cb = qmin(aProjOut, seg.out);
+          if (cb.cmp(ca) > 0) {
+            splitAudioAt = toTl(ca);
+            splitAudioEnd = toTl(cb);
+            splitLeadS = Math.max(0, tlFrom.sub(splitAudioAt).toNumber());
+            splitTrailS = Math.max(0, splitAudioEnd.sub(tlTo).toNumber());
+          }
+        }
+
         const isPrimary = effLane === 0 && v.kind !== 'transition' && effConnected === null && pctx.isVideoAngle;
         if (isPrimary) {
           segItems.push({
@@ -554,6 +572,10 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
             audioLibAsset,
             audioIn,
             audioOut,
+            audioAt: splitAudioAt,
+            audioEnd: splitAudioEnd,
+            splitLeadS,
+            splitTrailS,
             held,
             retimed: effRetimed,
             enabled: effEnabled,
@@ -565,7 +587,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
             projTo,
             lane: effLane,
             roles: Array.isArray(v.roles) ? v.roles : [],
-            splitAudio: !!(v.audio && typeof v.audio.in === 'string' && typeof v.audio.out === 'string'),
+            splitAudio: hasSplitAudio,
           });
         }
 
@@ -1024,6 +1046,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       let audioOut = sourceOut;
       let audioAt = at;
       let audioEnd = end;
+      let splitLeadS = 0;
+      let splitTrailS = 0;
       let held = asset ? ctx.isAssetRangeHeld(libAsset, sourceIn, sourceOut) : false;
       if (c.audio !== undefined && c.audio !== null) {
         const lead = c.audio?.lead;
@@ -1036,6 +1060,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
           audioOut = audioIn.add(audioDur);
           audioAt = at.sub(leadDur);
           audioEnd = audioAt.add(audioDur);
+          splitLeadS = Math.max(0, leadDur.toNumber());
+          splitTrailS = Math.max(0, audioEnd.sub(end).toNumber());
           if (asset && ctx.isAssetRangeHeld(libAsset, audioIn, audioOut)) held = true;
         } else {
           audioIn = null;
@@ -1046,11 +1072,17 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       items.push({
         item: null, kind: 'clip', at, end, duration: dur,
         asset, libAsset, sourceIn, sourceOut,
-        audioAsset: asset, audioLibAsset: libAsset, audioIn, audioOut,
+        audioAsset: asset, audioLibAsset: libAsset, audioIn, audioOut, audioAt, audioEnd,
+        splitLeadS, splitTrailS,
         held, retimed: false, enabled: true, rate: clipRate, scene: null,
       });
       if (asset && audioIn !== null && audioOut !== null) {
-        audioTracks.push({ at: audioAt, end: audioEnd, asset, libAsset, sourceIn: audioIn, sourceOut: audioOut, held, retimed: false });
+        audioTracks.push({
+          at: audioAt, end: audioEnd, asset, libAsset, sourceIn: audioIn, sourceOut: audioOut, held, retimed: false,
+          splitLeadS, splitTrailS,
+          ...(typeof c.volume_db === 'number' ? { volume_db: c.volume_db } : {}),
+          ...(Array.isArray(c.volume_keyframes) && c.volume_keyframes.length ? { volume_keyframes: c.volume_keyframes } : {}),
+        });
       }
       if (end.cmp(pos) > 0) pos = end;
     }
@@ -1077,6 +1109,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
         audioTracks.push({
           at, end, asset, libAsset, sourceIn, sourceOut, held, retimed: false,
           ...(c.role ? { role: c.role } : {}),
+          ...(typeof c.volume_db === 'number' ? { volume_db: c.volume_db } : {}),
+          ...(Array.isArray(c.volume_keyframes) && c.volume_keyframes.length ? { volume_keyframes: c.volume_keyframes } : {}),
         });
         if (!held && (c.role === 'music' || ctx.assetOf(asset)?.type === 'audio')) {
           songs.push({ asset, songIn: sourceIn, filmIn: at, filmOut: end });

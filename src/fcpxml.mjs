@@ -295,27 +295,51 @@ const TRANSITION_EFFECTS = Object.freeze({
 });
 const AUDIO_CROSSFADE_UID = 'FFAudioTransition';
 const FADE_TYPES = new Set(['linear', 'easeIn', 'easeOut', 'easeInOut']);
+const KEYFRAME_INTERPS = new Set(['linear', 'ease', 'easeIn', 'easeOut']);
 
-function volumeXml(item, seq, indent) {
+function volumeXml(item, seq, indent, clipStartQ = new Q(0n)) {
   const hasVol = typeof item.volume_db === 'number' && Number.isFinite(item.volume_db);
   const hasIn = typeof item.fade_in_s === 'number' && Number.isFinite(item.fade_in_s) && item.fade_in_s > 0;
   const hasOut = typeof item.fade_out_s === 'number' && Number.isFinite(item.fade_out_s) && item.fade_out_s > 0;
-  if (!hasVol && !hasIn && !hasOut) return '';
+  const rawKeys = Array.isArray(item.volume_keyframes) ? item.volume_keyframes : [];
+  const hasKeys = rawKeys.length > 0;
+  if (!hasVol && !hasIn && !hasOut && !hasKeys) return '';
   const amount = hasVol ? `${Math.round(item.volume_db * 100) / 100}dB` : '0dB';
-  if (!hasIn && !hasOut) return `${indent}<adjust-volume${attrs({ amount })}/>`;
-  const fades = [];
+  if (!hasIn && !hasOut && !hasKeys) return `${indent}<adjust-volume${attrs({ amount })}/>`;
+  const paramKids = [];
   if (hasIn) {
     const f = nearestFrame(seconds(item.fade_in_s), seq);
     const type = FADE_TYPES.has(item.fade_in_type) ? item.fade_in_type : 'easeIn';
-    if (f >= 1n) fades.push(`${indent}    <fadeIn${attrs({ type, duration: tv(onGrid(f, seq)) })}/>`);
+    if (f >= 1n) paramKids.push(`${indent}    <fadeIn${attrs({ type, duration: tv(onGrid(f, seq)) })}/>`);
   }
   if (hasOut) {
     const f = nearestFrame(seconds(item.fade_out_s), seq);
     const type = FADE_TYPES.has(item.fade_out_type) ? item.fade_out_type : 'easeOut';
-    if (f >= 1n) fades.push(`${indent}    <fadeOut${attrs({ type, duration: tv(onGrid(f, seq)) })}/>`);
+    if (f >= 1n) paramKids.push(`${indent}    <fadeOut${attrs({ type, duration: tv(onGrid(f, seq)) })}/>`);
   }
-  if (!fades.length) return `${indent}<adjust-volume${attrs({ amount })}/>`;
-  return `${indent}<adjust-volume${attrs({ amount })}>\n${indent}  <param name="amount">\n${fades.join('\n')}\n${indent}  </param>\n${indent}</adjust-volume>`;
+  if (hasKeys) {
+    const sorted = [...rawKeys]
+      .filter((k) => k && typeof k.at_s === 'number' && Number.isFinite(k.at_s) && k.at_s >= 0 && typeof k.db === 'number' && Number.isFinite(k.db))
+      .sort((a, b) => a.at_s - b.at_s);
+    const byFrame = new Map();
+    for (const k of sorted) {
+      let kf = nearestFrame(seconds(k.at_s), seq);
+      if (kf < 0n) kf = 0n;
+      byFrame.set(kf.toString(), { kf, db: Math.round(k.db * 100) / 100, interp: k.interp });
+    }
+    const kfLines = [...byFrame.values()]
+      .sort((a, b) => (a.kf < b.kf ? -1 : a.kf > b.kf ? 1 : 0))
+      .map((k) => `${indent}      <keyframe${attrs({
+        time: tv(clipStartQ.add(onGrid(k.kf, seq))),
+        value: `${k.db}dB`,
+        ...(k.interp && KEYFRAME_INTERPS.has(k.interp) && k.interp !== 'linear' ? { interp: k.interp } : {}),
+      })}/>`);
+    if (kfLines.length) {
+      paramKids.push(`${indent}    <keyframeAnimation>\n${kfLines.join('\n')}\n${indent}    </keyframeAnimation>`);
+    }
+  }
+  if (!paramKids.length) return `${indent}<adjust-volume${attrs({ amount })}/>`;
+  return `${indent}<adjust-volume${attrs({ amount })}>\n${indent}  <param name="amount">\n${paramKids.join('\n')}\n${indent}  </param>\n${indent}</adjust-volume>`;
 }
 
 function markerXml(m, startQ, seq, indent) {
@@ -489,7 +513,6 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     const conform = own && !own.eq(seq) ? conformName(own) : null;
     const split = splitOf(item, i, { a, tIn, at, seq, frames });
     const tc = /;|,/.test(item.asset.timecode ?? '') ? 'DF' : 'NDF';
-    const volLine = volumeXml(item, seq, '          ');
     const held = heldFrames(item.held, tIn, frames, seq);
     let k = 0n;
     for (const [g0, g1] of [...held, [frames, frames]]) {
@@ -500,6 +523,17 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
           const r = assetFor(item);
           const start = r.start.add(from);
           const off = at + k;
+          const pieceShiftS = k === 0n ? 0 : onGrid(k, seq).toNumber();
+          const pieceDurS = onGrid(n, seq).toNumber();
+          const pieceItem = pieceShiftS > 0 && Array.isArray(item.volume_keyframes)
+            ? {
+              ...item,
+              volume_keyframes: item.volume_keyframes
+                .map((kf) => ({ ...kf, at_s: Math.round((kf.at_s - pieceShiftS) * 1e6) / 1e6 }))
+                .filter((kf) => kf.at_s >= 0 && kf.at_s <= pieceDurS + 1e-6),
+            }
+            : item;
+          const volLine = volumeXml(pieceItem, seq, '          ', start);
           const entry = {
             type: 'asset-clip',
             offFrames: off,
@@ -530,6 +564,8 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
             asset: item.asset.id, in: from.toString(), offset: tv(onGrid(off, seq)), start: tv(start),
             duration: tv(onGrid(n, seq)), frames: Number(n), conform,
             ...(split ? { audio: { lead: Number(split.lead), frames: Number(split.frames) } } : {}),
+            ...(typeof item.volume_db === 'number' ? { volume_db: item.volume_db } : {}),
+            ...(Array.isArray(pieceItem.volume_keyframes) && pieceItem.volume_keyframes.length ? { volume_keyframes: pieceItem.volume_keyframes } : {}),
           });
         }
         if (n < g0 - k) pushGap(at + k + (n > 0n ? n : 0n), g0 - k - (n > 0n ? n : 0n), 'held');
@@ -614,7 +650,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     const body = [];
     if (c.note) body.push(`            <note>${esc(c.note)}</note>`);
     if (conform) body.push(`            <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`);
-    const volLine = volumeXml(c, seq, '            ');
+    const volLine = volumeXml(c, seq, '            ', start);
     if (volLine) body.push(volLine);
     for (const m of c.markers ?? []) {
       const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
@@ -631,6 +667,8 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
       asset: c.asset.id, lane: c.lane, at: tv(onGrid(atFrame, seq)), in: tIn.toString(),
       start: tv(start), duration: tv(onGrid(frames, seq)), frames: Number(frames),
       ...(c.role ? { role: c.role } : {}),
+      ...(typeof c.volume_db === 'number' ? { volume_db: c.volume_db } : {}),
+      ...(Array.isArray(c.volume_keyframes) && c.volume_keyframes.length ? { volume_keyframes: c.volume_keyframes } : {}),
     });
   }
 

@@ -1,6 +1,10 @@
 // Beat-locked rough-cut assembly: pairs a project's ranked climax moments with a song's measured
 // beats, downbeats, marks (drop/lift/accent/stop), and sections, optionally adopting shot pacing
+// from a measured reference video. Supports speech-pause-aware cutting, J/L-cut split edits, and
+// ramped music ducking under dialogue. Emits a deterministic shot plan and multi-lane cut_list
+// ready to pass straight into export_fcpxml.
 //
+//   GET /api/board/assemble?project=<id>&song=<aid>[&from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=]
 //   read("cut0://assemble/<project>/<song>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
@@ -14,6 +18,13 @@ const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () =>
 const MIN_SLOT_S = 0.5;
 const MAX_LIMIT = 120;
 const DUP_MARGIN_S = 0.05;
+const WORD_CUT_MARGIN_S = 0.04;
+const SPLIT_MIN_S = 0.25;
+const DEFAULT_SPLIT_S = 0.5;
+const DEFAULT_DUCK_DB = -12;
+const DUCK_MERGE_GAP_S = 1.0;
+const DUCK_RAMP_DOWN_S = 0.3;
+const DUCK_RAMP_UP_S = 0.5;
 const HERO_MARK_PRIORITY = { drop: 4, lift: 3, accent: 2 };
 const FAST_SECTION_RE = /drop|chorus|climax|peak|hook|build/i;
 const SLOW_SECTION_RE = /intro|outro|verse|calm|bridge|break/i;
@@ -36,6 +47,7 @@ export function parseAssembleQuery(q, { requireSong = true } = {}) {
   const allowed = new Set([
     'project', 'song', 'from', 'to', 'reference', 'max_s', 'in_film',
     'target_shot_s', 'start_s', 'end_s', 'limit',
+    'speech_aware', 'split_edits', 'split_s', 'duck_music', 'duck_db',
   ]);
   for (const k of q.keys()) {
     if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on assemble.` });
@@ -62,6 +74,11 @@ export function parseAssembleQuery(q, { requireSong = true } = {}) {
     throw new Refusal({ field: 'end_s', fix: 'end_s must be greater than start_s.' });
   }
   const inFilm = parseBoolParam(q.get('in_film'), 'in_film');
+  const speechAware = parseBoolParam(q.get('speech_aware'), 'speech_aware') ?? true;
+  const splitEdits = parseBoolParam(q.get('split_edits'), 'split_edits') ?? true;
+  const splitS = parseNumParam(q.get('split_s'), 'split_s', { min: 0.2, max: 2.0, allowZero: true }) ?? DEFAULT_SPLIT_S;
+  const duckMusic = parseBoolParam(q.get('duck_music'), 'duck_music') ?? true;
+  const duckDb = parseNumParam(q.get('duck_db'), 'duck_db', { min: -36, max: -1, allowZero: true }) ?? DEFAULT_DUCK_DB;
   let limit = 32;
   const rawLim = q.get('limit');
   if (rawLim !== null && rawLim !== '') {
@@ -70,7 +87,7 @@ export function parseAssembleQuery(q, { requireSong = true } = {}) {
     }
     limit = Math.min(MAX_LIMIT, Number(rawLim));
   }
-  return { song, from, to, reference, maxS, inFilm, targetShotS, startS, endS, limit };
+  return { song, from, to, reference, maxS, inFilm, targetShotS, startS, endS, limit, speechAware, splitEdits, splitS, duckMusic, duckDb };
 }
 
 function readSongMusic(store, project, songId, songAsset, songHold) {
@@ -293,7 +310,108 @@ function planBeatSlots({ beats, downbeats, marks, sections, startS, endS, target
   return slots;
 }
 
-function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges) {
+function cutsMidWord(t, words, assetDur) {
+  if (!words?.length) return false;
+  if (t <= WORD_CUT_MARGIN_S) return false;
+  if (assetDur > 0 && t >= assetDur - WORD_CUT_MARGIN_S) return false;
+  return words.some(([w0, w1]) => t > w0 + WORD_CUT_MARGIN_S && t < w1 - WORD_CUT_MARGIN_S);
+}
+
+function speechPauses(words, assetDur) {
+  if (!words?.length) return [];
+  const pts = [0];
+  if (words[0][0] > WORD_CUT_MARGIN_S) {
+    pts.push(Math.max(0, round6(words[0][0] - WORD_CUT_MARGIN_S)));
+  }
+  for (let i = 0; i + 1 < words.length; i++) {
+    const gapStart = words[i][1];
+    const gapEnd = words[i + 1][0];
+    if (gapEnd >= gapStart - 1e-4) {
+      pts.push(round6((gapStart + gapEnd) / 2));
+      if (gapEnd - gapStart >= 0.08) {
+        pts.push(round6(gapStart + 0.03));
+        pts.push(round6(gapEnd - 0.03));
+      }
+    }
+  }
+  const lastEnd = words[words.length - 1][1];
+  if (assetDur <= 0 || lastEnd + WORD_CUT_MARGIN_S <= assetDur) {
+    pts.push(round6(lastEnd + WORD_CUT_MARGIN_S));
+  }
+  if (assetDur > 0) pts.push(round6(assetDur));
+  pts.sort((a, b) => a - b);
+  const out = [];
+  for (const p of pts) if (!out.length || p - out[out.length - 1] > 0.01) out.push(p);
+  return out;
+}
+
+function loadSpeechByAsset(store, project, ctx, reader) {
+  const isOwner = !!reader.owner;
+  const canSeeSpeech = (cls = 'P') => isOwner || (typeof reader.speechSeen === 'function' ? reader.speechSeen(project, cls) : !!reader.seen?.(project, cls));
+  const map = new Map();
+  if (!canSeeSpeech('P')) return map;
+  const muted = mutedBy(store);
+  const topRun = new Map();
+  const rows = store.db.prepare(
+    "SELECT asset, run, class, in_s, out_s, value FROM observations WHERE project = ? AND name = 'speech.text' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
+  ).all(project);
+  for (const r of rows) {
+    const can = ctx.canonicalAsset(r.asset);
+    const curRun = topRun.get(can);
+    if (curRun === undefined) topRun.set(can, r.run);
+    else if (curRun !== r.run) continue;
+    if (!canSeeSpeech(r.class)) continue;
+    const hold = ctx.mergedHoldOf(can);
+    if (!isOwner && hold === true) continue;
+    if (!isOwner && Array.isArray(hold) && heardHeld(hold, muted(r.run))) continue;
+    let val;
+    try { val = JSON.parse(r.value); } catch { continue; }
+    let entry = map.get(can);
+    if (!entry) { entry = { words: [], rawSpans: [] }; map.set(can, entry); }
+    let addedWord = false;
+    if (Array.isArray(val?.words)) {
+      for (const w of val.words) {
+        if (!Array.isArray(w) || w.length < 2) continue;
+        const w0 = Number(w[0]);
+        const w1 = Number(w[1]);
+        if (!Number.isFinite(w0) || !Number.isFinite(w1) || w0 < 0 || !(w1 > w0)) continue;
+        if (!isOwner && Array.isArray(hold) && overlaps(w0, w1, hold)) continue;
+        entry.words.push([round6(w0), round6(w1)]);
+        entry.rawSpans.push([round6(w0), round6(w1)]);
+        addedWord = true;
+      }
+    }
+    if (!addedWord && r.in_s !== null && r.out_s !== null && r.out_s > r.in_s) {
+      if (isOwner || !Array.isArray(hold) || !overlaps(r.in_s, r.out_s, hold)) {
+        entry.rawSpans.push([round6(r.in_s), round6(r.out_s)]);
+      }
+    }
+  }
+  const out = new Map();
+  for (const [asset, e] of map) {
+    e.words.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const words = [];
+    for (const w of e.words) {
+      const prev = words[words.length - 1];
+      if (prev && Math.abs(prev[0] - w[0]) < 1e-4 && Math.abs(prev[1] - w[1]) < 1e-4) continue;
+      words.push(w);
+    }
+    e.rawSpans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const spans = [];
+    for (const [a, b] of e.rawSpans) {
+      const prev = spans[spans.length - 1];
+      if (prev && a <= prev[1] + 0.6) {
+        if (b > prev[1]) prev[1] = b;
+      } else {
+        spans.push([a, b]);
+      }
+    }
+    out.set(asset, { words, spans });
+  }
+  return out;
+}
+
+function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { words = null, speechAware = true } = {}) {
   const maxDur = Number.isFinite(assetDur) && assetDur > 0 ? assetDur : Math.max(moment.out_s, durationS);
   if (maxDur < durationS - 1e-6) return null;
   const center = (moment.in_s + moment.out_s) / 2;
@@ -305,9 +423,80 @@ function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges) {
     if (usedRanges.some(([ua, ub]) => fitIn < ub + DUP_MARGIN_S && fitOut > ua - DUP_MARGIN_S)) return null;
     return [fitIn, fitOut];
   };
-  return tryRange(center - durationS / 2)
-    ?? tryRange(moment.in_s)
-    ?? tryRange(moment.out_s - durationS);
+  if (!speechAware || !words?.length) {
+    const base = tryRange(center - durationS / 2)
+      ?? tryRange(moment.in_s)
+      ?? tryRange(moment.out_s - durationS);
+    return base ? { in_s: base[0], out_s: base[1], mid_cuts: 0, pause_aligned: false } : null;
+  }
+
+  const rawStarts = [center - durationS / 2, moment.in_s, moment.out_s - durationS];
+  const pauses = speechPauses(words, maxDur);
+  const loBound = moment.in_s - durationS;
+  const hiBound = moment.out_s;
+  for (const p of pauses) {
+    if (p >= loBound - 1 && p <= hiBound + 1) {
+      rawStarts.push(p);
+      rawStarts.push(p - durationS);
+    }
+  }
+  for (let delta = -0.8; delta <= 0.81; delta += 0.1) {
+    rawStarts.push(center - durationS / 2 + delta);
+  }
+
+  let best = null;
+  const seen = new Set();
+  for (const rawIn of rawStarts) {
+    const pair = tryRange(rawIn);
+    if (!pair) continue;
+    const key = `${pair[0]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const [fitIn, fitOut] = pair;
+    const midCuts = (cutsMidWord(fitIn, words, maxDur) ? 1 : 0) + (cutsMidWord(fitOut, words, maxDur) ? 1 : 0);
+    const dist = Math.abs((fitIn + fitOut) / 2 - center);
+    if (!best || midCuts < best.mid_cuts || (midCuts === best.mid_cuts && dist < best.dist - 1e-6)) {
+      best = { in_s: fitIn, out_s: fitOut, mid_cuts: midCuts, dist, pause_aligned: midCuts === 0 };
+    }
+  }
+  return best;
+}
+
+function buildDuckKeyframes(segDur, duckWindows, duckDb) {
+  if (!duckWindows.length || !(segDur > 0)) return [];
+  const rawPts = [];
+  const firstWindow = duckWindows[0];
+  if (firstWindow[0] > 0.02) rawPts.push({ at_s: 0, db: 0 });
+  for (let i = 0; i < duckWindows.length; i++) {
+    const [a, b] = duckWindows[i];
+    const rampStart = round6(Math.max(0, a - DUCK_RAMP_DOWN_S));
+    const prevRampEnd = i > 0 ? round6(Math.min(segDur, duckWindows[i - 1][1] + DUCK_RAMP_UP_S)) : -1;
+    if (a > 0.02 && rampStart > prevRampEnd + 0.02) {
+      rawPts.push({ at_s: rampStart, db: 0 });
+    }
+    rawPts.push({ at_s: round6(a), db: duckDb });
+    rawPts.push({ at_s: round6(b), db: duckDb });
+    const nextStart = i + 1 < duckWindows.length ? duckWindows[i + 1][0] : Infinity;
+    const rampEnd = round6(Math.min(segDur, b + DUCK_RAMP_UP_S));
+    if (rampEnd < nextStart - DUCK_RAMP_DOWN_S - 0.02 && b < segDur - 0.02) {
+      rawPts.push({ at_s: rampEnd, db: 0 });
+    }
+  }
+  const lastPt = rawPts[rawPts.length - 1];
+  if (lastPt && lastPt.at_s < segDur - 0.02 && lastPt.db !== 0) {
+    rawPts.push({ at_s: round6(segDur), db: lastPt.db });
+  }
+  rawPts.sort((x, y) => x.at_s - y.at_s);
+  const out = [];
+  for (const pt of rawPts) {
+    const prev = out[out.length - 1];
+    if (prev && Math.abs(prev.at_s - pt.at_s) <= 0.02) {
+      prev.db = Math.min(prev.db, pt.db);
+    } else {
+      out.push({ at_s: pt.at_s, db: Math.round(pt.db * 100) / 100 });
+    }
+  }
+  return out;
 }
 
 export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER) {
@@ -330,6 +519,11 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     startS: rawStart = null,
     endS: rawEnd = null,
     limit = 32,
+    speechAware = true,
+    splitEdits = true,
+    splitS = DEFAULT_SPLIT_S,
+    duckMusic = true,
+    duckDb = DEFAULT_DUCK_DB,
   } = opts;
 
   if (typeof song !== 'string' || !ASSET_ID.test(song)) {
@@ -398,6 +592,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     } catch { /* ignore */ }
   }
 
+  const speechByAsset = loadSpeechByAsset(store, project, ctx, reader);
   const assetCache = new Map();
   const getVideoAsset = (id) => {
     if (!assetCache.has(id)) assetCache.set(id, store.getAsset(id));
@@ -409,11 +604,16 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     return a && a.type === 'video' && a.id !== song;
   }).map((m) => {
     const a = getVideoAsset(m.asset);
+    const sp = speechByAsset.get(ctx.canonicalAsset(m.asset)) ?? { words: [], spans: [] };
     return {
       ...m,
       asset_duration: Number(a?.duration) || null,
+      asset_fps: Number(a?.fps) || 30,
+      has_sound: Boolean(a?.sound),
       camera: cameraMap.get(m.asset) ?? null,
       hold: ctx.mergedHoldOf(m.asset),
+      words: sp.words,
+      speech_spans: sp.spans,
     };
   });
 
@@ -437,12 +637,16 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       if (nextAssigned && nextAssigned.asset === c.asset) continue;
 
       const used = usedByAsset.get(c.asset) ?? [];
-      const fitted = fitMomentToDuration(c, slot.duration_s, c.asset_duration, c.hold, used);
+      const fitted = fitMomentToDuration(c, slot.duration_s, c.asset_duration, c.hold, used, { words: c.words, speechAware });
       if (!fitted) continue;
-      const [fitIn, fitOut] = fitted;
+      const fitIn = fitted.in_s;
+      const fitOut = fitted.out_s;
       if (!isOwner && !reader.shown({ asset: c.asset, in_s: fitIn, out_s: fitOut })) continue;
 
       let utility = c.score;
+      if (speechAware && c.words.length) {
+        utility += fitted.mid_cuts === 0 ? 0.35 : -1.0 * fitted.mid_cuts;
+      }
       if (!isHeroHandover && c.camera) {
         if (prevAssigned?.camera && prevAssigned.camera === c.camera) utility += 0.35;
         else if (prevAssigned?.camera && prevAssigned.camera !== c.camera) utility -= 0.25;
@@ -450,12 +654,12 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       }
       if (utility > bestUtility) {
         bestUtility = utility;
-        bestPick = { candidate: c, fitIn, fitOut };
+        bestPick = { candidate: c, fitIn, fitOut, pauseAligned: fitted.pause_aligned };
       }
     }
 
     if (bestPick) {
-      const { candidate: c, fitIn, fitOut } = bestPick;
+      const { candidate: c, fitIn, fitOut, pauseAligned } = bestPick;
       if (!usedByAsset.has(c.asset)) usedByAsset.set(c.asset, []);
       usedByAsset.get(c.asset).push([fitIn, fitOut]);
       assigned[slot.index] = {
@@ -464,6 +668,13 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         in_s: fitIn,
         out_s: fitOut,
         duration_s: slot.duration_s,
+        asset_duration: c.asset_duration,
+        asset_fps: c.asset_fps,
+        has_sound: c.has_sound,
+        hold: c.hold,
+        words: c.words,
+        speech_spans: c.speech_spans,
+        pause_aligned: pauseAligned,
         moment_score: c.score,
         why: c.why,
         camera: c.camera,
@@ -473,6 +684,106 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     }
   }
 
+  // Build ordered shot list with timeline positions before planning J/L-cut split edits.
+  const ordered = [];
+  let preCursor = 0;
+  for (const item of assigned) {
+    if (!item) continue;
+    ordered.push({ ...item, at_s: round6(preCursor), lead_s: 0, trail_s: 0 });
+    preCursor = round6(preCursor + item.duration_s);
+  }
+
+  // Plan J/L-cut split edits on sound-bearing video clips across adjacent cut boundaries.
+  const hasDialogueNear = (item, a, b) => item.speech_spans.some(([s0, s1]) => s0 < b && s1 > a);
+  const pickCleanSplit = (basePoint, dir, minS, maxS, words, assetDur, checkHoldFn) => {
+    if (maxS < minS - 1e-6) return 0;
+    const cands = [maxS];
+    if (speechAware && words.length) {
+      for (const p of speechPauses(words, assetDur)) {
+        const d = dir < 0 ? basePoint - p : p - basePoint;
+        if (d >= minS - 1e-6 && d <= maxS + 1e-6) cands.push(d);
+      }
+    }
+    for (let step = maxS - 0.05; step >= minS - 1e-6; step -= 0.05) cands.push(step);
+    for (const d of cands) {
+      const clamped = round6(clamp(d, minS, maxS));
+      const edgeT = round6(dir < 0 ? basePoint - clamped : basePoint + clamped);
+      if (speechAware && cutsMidWord(edgeT, words, assetDur)) continue;
+      if (!checkHoldFn(clamped, edgeT)) continue;
+      return clamped;
+    }
+    return 0;
+  };
+
+  let jCuts = 0;
+  let lCuts = 0;
+  const splitBridgedCut = new Set();
+  if (splitEdits && ordered.length >= 2) {
+    for (let i = 1; i < ordered.length; i++) {
+      const prev = ordered[i - 1];
+      const curr = ordered[i];
+      const camChanged = !!(prev.camera && curr.camera && prev.camera !== curr.camera);
+      const currHasLeadSpeech = hasDialogueNear(curr, Math.max(0, curr.in_s - splitS), curr.in_s + 1.5);
+      const prevHasTrailSpeech = hasDialogueNear(prev, Math.max(0, prev.out_s - 1.5), prev.out_s + splitS);
+      const currImmediateSpeech = hasDialogueNear(curr, curr.in_s, curr.in_s + 0.5);
+
+      let placedOnBoundary = false;
+
+      // Prefer L-cut when outgoing dialogue trails into a non-dialogue incoming shot (B-roll / reaction).
+      if (prevHasTrailSpeech && !currImmediateSpeech && prev.has_sound && prev.asset_duration) {
+        const framePad = 2 / Math.max(15, prev.asset_fps || 30);
+        const maxTrail = Math.min(splitS, prev.asset_duration - prev.out_s - framePad, curr.duration_s * 0.5);
+        const trail = pickCleanSplit(prev.out_s, 1, SPLIT_MIN_S, maxTrail, prev.words, prev.asset_duration, (_d, edgeT) => {
+          const lo = round6(prev.in_s - prev.lead_s);
+          if (Array.isArray(prev.hold) && overlaps(lo, edgeT, prev.hold)) return false;
+          if (!isOwner && !reader.shown({ asset: prev.asset, in_s: lo, out_s: edgeT })) return false;
+          return true;
+        });
+        if (trail >= SPLIT_MIN_S - 1e-6) {
+          prev.trail_s = trail;
+          lCuts++;
+          splitBridgedCut.add(i);
+          placedOnBoundary = true;
+        }
+      }
+
+      // Otherwise apply J-cut when incoming shot carries dialogue or bridges a camera switch.
+      if (!placedOnBoundary && (currHasLeadSpeech || camChanged) && curr.has_sound && curr.at_s >= SPLIT_MIN_S) {
+        const maxLead = Math.min(splitS, curr.in_s, curr.at_s, prev.duration_s * 0.5);
+        const lead = pickCleanSplit(curr.in_s, -1, SPLIT_MIN_S, maxLead, curr.words, curr.asset_duration ?? 0, (_d, edgeT) => {
+          const hi = round6(curr.out_s + curr.trail_s);
+          if (Array.isArray(curr.hold) && overlaps(edgeT, hi, curr.hold)) return false;
+          if (!isOwner && !reader.shown({ asset: curr.asset, in_s: edgeT, out_s: hi })) return false;
+          return true;
+        });
+        if (lead >= SPLIT_MIN_S - 1e-6) {
+          curr.lead_s = lead;
+          jCuts++;
+          splitBridgedCut.add(i);
+          placedOnBoundary = true;
+        }
+      }
+
+      // Fallback L-cut for camera switch when J-cut was not available on incoming shot.
+      if (!placedOnBoundary && (prevHasTrailSpeech || camChanged) && prev.has_sound && prev.asset_duration) {
+        const framePad = 2 / Math.max(15, prev.asset_fps || 30);
+        const maxTrail = Math.min(splitS, prev.asset_duration - prev.out_s - framePad, curr.duration_s * 0.5);
+        const trail = pickCleanSplit(prev.out_s, 1, SPLIT_MIN_S, maxTrail, prev.words, prev.asset_duration, (_d, edgeT) => {
+          const lo = round6(prev.in_s - prev.lead_s);
+          if (Array.isArray(prev.hold) && overlaps(lo, edgeT, prev.hold)) return false;
+          if (!isOwner && !reader.shown({ asset: prev.asset, in_s: lo, out_s: edgeT })) return false;
+          return true;
+        });
+        if (trail >= SPLIT_MIN_S - 1e-6) {
+          prev.trail_s = trail;
+          lCuts++;
+          splitBridgedCut.add(i);
+        }
+      }
+    }
+  }
+
+  // Emit contiguous timeline from assigned shots (avoiding any gaps in the exported cut_list).
   const shots = [];
   const spine = [];
   const markers = [];
@@ -482,27 +793,36 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   let accentsHit = 0;
   let beatAligned = 0;
   let cameraSwitches = 0;
+  let speechPausesAligned = 0;
   let prevCam = null;
 
-  for (const item of assigned) {
-    if (!item) continue;
+  for (let idx = 0; idx < ordered.length; idx++) {
+    const item = ordered[idx];
     const atS = round6(cursor);
     const { slot } = item;
     if (slot.aligned_to === 'drop') dropsHit++;
     else if (slot.aligned_to === 'lift') liftsHit++;
     else if (slot.aligned_to === 'accent') accentsHit++;
     if (slot.aligned_to !== 'start') beatAligned++;
+    if (item.pause_aligned) speechPausesAligned++;
     const cameraChanged = !!(prevCam && item.camera && item.camera !== prevCam);
     if (cameraChanged) cameraSwitches++;
     if (item.camera) prevCam = item.camera;
 
-    if (cameraChanged && slot.priority < 2 && spine.length > 0) {
+    // Insert a brief cross-dissolve handover when an unavoidable camera switch lands on a plain beat
+    // without a J/L-cut audio bridge.
+    if (cameraChanged && slot.priority < 2 && spine.length > 0 && !splitBridgedCut.has(idx)) {
       spine.push({ kind: 'transition', name: 'Cross Dissolve', duration: 0.25 });
     }
 
     const label = slot.priority >= 2
       ? `${slot.aligned_to} (${item.moment_score})`
       : (slot.section ? `${slot.section} #${shots.length + 1}` : `Shot ${shots.length + 1}`);
+
+    const hasSplit = item.lead_s > 0 || item.trail_s > 0;
+    const audioStart = hasSplit ? round6(item.in_s - item.lead_s) : null;
+    const audioDuration = hasSplit ? round6(item.duration_s + item.lead_s + item.trail_s) : null;
+    const splitKind = item.lead_s > 0 && item.trail_s > 0 ? 'JL' : (item.lead_s > 0 ? 'J' : (item.trail_s > 0 ? 'L' : null));
 
     shots.push({
       index: shots.length,
@@ -519,6 +839,16 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       why: item.why,
       taken: item.taken,
       in_film: item.in_film,
+      ...(item.pause_aligned ? { speech_pause_aligned: true } : {}),
+      ...(hasSplit ? {
+        split_edit: {
+          kind: splitKind,
+          lead_s: round6(item.lead_s),
+          trail_s: round6(item.trail_s),
+          audio_start_s: audioStart,
+          audio_duration_s: audioDuration,
+        },
+      } : {}),
     });
 
     spine.push({
@@ -526,6 +856,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       asset: item.asset,
       in: item.in_s,
       out: item.out_s,
+      ...(hasSplit ? { audioStart, audioDuration } : {}),
       label,
     });
 
@@ -542,7 +873,39 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   const totalS = round6(cursor);
   const unfilledSlots = slots.length - shots.length;
 
+  // Map active dialogue spans onto the timeline clock (including J/L-cut audio extensions) for music ducking.
+  const dialogueWindows = [];
+  if (duckMusic && totalS > 0) {
+    const rawDl = [];
+    for (const item of ordered) {
+      if (!item.speech_spans.length) continue;
+      const aIn = round6(item.in_s - item.lead_s);
+      const aOut = round6(item.out_s + item.trail_s);
+      const aTl = round6(item.at_s - item.lead_s);
+      for (const [s0, s1] of item.speech_spans) {
+        const ca = Math.max(s0, aIn);
+        const cb = Math.min(s1, aOut);
+        if (cb > ca + 1e-4) {
+          const tlA = clamp(aTl + (ca - aIn), 0, totalS);
+          const tlB = clamp(aTl + (cb - aIn), 0, totalS);
+          if (tlB > tlA + 1e-4) rawDl.push([round6(tlA), round6(tlB)]);
+        }
+      }
+    }
+    rawDl.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (const [a, b] of rawDl) {
+      const prev = dialogueWindows[dialogueWindows.length - 1];
+      if (prev && a <= prev[1] + DUCK_MERGE_GAP_S) {
+        if (b > prev[1]) prev[1] = b;
+      } else {
+        dialogueWindows.push([a, b]);
+      }
+    }
+  }
+
+  // Build connected song track(s) strictly outside any partial holds on the song, applying music ducking under dialogue.
   const connected = [];
+  const ducks = [];
   if (totalS > 0) {
     const songWindowEnd = round6(Math.min(startS + totalS, music.duration > 0 ? music.duration : startS + totalS));
     const unheldSpans = spansOutside([[startS, songWindowEnd]], songHold);
@@ -553,7 +916,24 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       if (atS >= totalS - 1e-6) continue;
       const clippedOut = round6(Math.min(sb, sa + (totalS - atS)));
       if (clippedOut - sa < 0.1) continue;
+      const segDur = round6(clippedOut - sa);
       const isLast = i === unheldSpans.length - 1;
+      const segDucks = [];
+      for (const [da, db] of dialogueWindows) {
+        const oa = Math.max(da, atS);
+        const ob = Math.min(db, atS + segDur);
+        if (ob - oa >= 0.2) {
+          segDucks.push([round6(oa - atS), round6(ob - atS)]);
+          ducks.push({
+            at_s: round6(oa),
+            end_s: round6(ob),
+            duck_db: duckDb,
+            song_in_s: round6(sa + (oa - atS)),
+            song_out_s: round6(sa + (ob - atS)),
+          });
+        }
+      }
+      const volKeyframes = segDucks.length ? buildDuckKeyframes(segDur, segDucks, duckDb) : [];
       connected.push({
         lane: -1,
         at_s: atS,
@@ -561,6 +941,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         in: round6(sa),
         out: clippedOut,
         role: 'music',
+        ...(volKeyframes.length ? { volume_keyframes: volKeyframes } : {}),
         ...(isLast && clippedOut - sa >= 2 ? { fade_out_s: round2(Math.min(1.5, (clippedOut - sa) * 0.15)) } : {}),
       });
     }
@@ -591,14 +972,20 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       beat_aligned_share: beatAlignedShare,
       camera_switches: cameraSwitches,
       unfilled_slots: unfilledSlots,
+      speech_pauses_aligned: speechPausesAligned,
+      j_cuts: jCuts,
+      l_cuts: lCuts,
+      music_ducks: ducks.length,
+      duck_db: ducks.length ? duckDb : null,
     },
     shots,
+    ducks,
     cut_list: {
       spine,
       connected,
       markers,
     },
-    line: `Assembled ${shots.length} beat-locked shot${shots.length === 1 ? '' : 's'} (${round2(totalS)} s, avg ${avgShotS} s, ${dropsHit} drop${dropsHit === 1 ? '' : 's'} hit) to ${song}.`,
+    line: `Assembled ${shots.length} beat-locked shot${shots.length === 1 ? '' : 's'} (${round2(totalS)} s, avg ${avgShotS} s, ${dropsHit} drop${dropsHit === 1 ? '' : 's'} hit${jCuts + lCuts ? `, ${jCuts} J-cut${jCuts === 1 ? '' : 's'}, ${lCuts} L-cut${lCuts === 1 ? '' : 's'}` : ''}${ducks.length ? `, ${ducks.length} music duck${ducks.length === 1 ? '' : 's'}` : ''}) to ${song}.`,
   };
 }
 

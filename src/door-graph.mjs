@@ -112,6 +112,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
   const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
+  const speechSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.speech')));
   const claimSeen = (c) => {
     if (!c || c.class === 'N' || !allows(c.class)) return false;
     if (c.class === 'D') return true;
@@ -555,12 +556,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const open = none ? [] : store.listDecisions({ project }).filter(on).map(decisionView).filter(Boolean).filter((x) => ['open', 'relayed'].includes(x.status));
     const versions = none ? [] : store.listBranches({ project }).filter(on).map(branchView).filter(Boolean);
     const laneScope = scopeOf(store, calling.getStore());
-    const briefReader = { owner: false, seen, shown, lane: calling.getStore() ?? null };
+    const briefReader = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
     let continuity;
     if (none || (laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))))) {
       const scopeScene = laneScope?.project === project ? laneScope.scene : null;
       continuity = {
         duplicate_footage: 0, flash_frames: 0, gaps: 0, loudness_jumps: 0,
+        adjacent_same_moment: 0, weak_drop_pick: 0, song_fade_cut: 0, camera_clash: 0,
+        placeholder_done: 0, mid_word_cut: 0, unducked_music: 0, findings: 0,
         beat_sync: { available: false, aligned: 0, off_beat: 0, total: 0, share: null },
         total_issues: 0, uri: `cut0://continuity/${project}${scopeScene ? `/${scopeScene}` : (scene ? `/${scene}` : '')}`,
       };
@@ -772,7 +775,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         if (query.has('loudness_lu')) loudnessLu = checkLoudnessThreshold(query.get('loudness_lu'), 'loudness_lu');
         if (query.has('version')) version = query.get('version');
       }
-      return { uri, ...continuityOf(store, proj, { scene, ...(version ? { version } : {}), ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+      return { uri, ...continuityOf(store, proj, { scene, ...(version ? { version } : {}), ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }) };
     }
     if (uri.startsWith('cut0://moments/')) {
       const qIdx = uri.indexOf('?');
@@ -842,7 +845,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         uri,
         ...reviewVersion(store, proj, version, {
           reference: query.get('reference') || null,
-          reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
+          reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null },
         }),
       };
     }
@@ -878,7 +881,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const am = /^cut0:\/\/assemble\/([^/]+)\/([^/]+)$/.exec(baseUri);
-      if (!am) throw new Refusal({ field: 'uri', fix: 'assemble address is cut0://assemble/<project>/<song>[?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=].' });
+      if (!am) throw new Refusal({ field: 'uri', fix: 'assemble address is cut0://assemble/<project>/<song>[?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=].' });
       let proj; let song;
       try {
         proj = decodeURIComponent(am[1]);
@@ -892,7 +895,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const opts = parseAssembleQuery(query, { requireSong: false });
       return {
         uri,
-        ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, shown, lane: calling.getStore() ?? null }),
+        ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
       };
     }
     if (uri.startsWith('cut0://scene/')) {
@@ -911,7 +914,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
       try { scene = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://story/<project>/<scene> is a scene id or key, e.g. "sc12" or "opening".' }); }
-      return { uri, ...storyOf(store, m[1], { previews, scene, reader: { seen, shown, lane: calling.getStore() ?? null } }) };
+      return { uri, ...storyOf(store, m[1], { previews, scene, reader: { seen, speechSeen, shown, lane: calling.getStore() ?? null } }) };
     }
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
