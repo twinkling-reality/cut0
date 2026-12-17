@@ -689,7 +689,8 @@ export function createDoorTools({
         await fsp.writeFile(part, text, { mode: 0o600 });
         exportStep('written');
         await turn();
-        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format } });
+        const parentBranch = typeof ctx.budget?.parent === 'string' ? ctx.budget.parent : null;
+        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format, ...(parentBranch ? { parent: parentBranch } : {}) } });
       } catch (e) {
         await fsp.rm(part, { force: true });
         throw e;
@@ -702,13 +703,13 @@ export function createDoorTools({
       if (base) {
         const m = made.info;
         return {
-          id: ev.ref, name: a.name, format, base: base.id, base_version: base.base_version, edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
+          id: ev.ref, name: a.name, format, base: base.id, base_version: base.base_version, ...(parentBranch ? { parent: parentBranch } : {}), edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
           ...(checked.checks ? { checks: checked } : {}),
           line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}`,
         };
       }
       return {
-        id: ev.ref, name: a.name, format, rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
+        id: ev.ref, name: a.name, format, ...(parentBranch ? { parent: parentBranch } : {}), rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),
         line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${checks.line(checked)}`,
       };

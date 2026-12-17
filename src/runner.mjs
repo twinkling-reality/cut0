@@ -104,11 +104,16 @@ export const SYSTEM = {
 
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null }) {
   const ph = phaseOf(mode, phase);
+  const branchLine = branch && typeof branch === 'object'
+    ? `Version: ${branch.id}${branch.label ? ` ("${branch.label}")` : ''}${branch.direction ? `, direction: "${branch.direction}"` : ''} (read cut0://branch/${branch.id})`
+    : typeof branch === 'string'
+      ? `Version: ${branch} (read cut0://branch/${branch})`
+      : null;
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
-    ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(range ? [`Range: ${range}`] : []), 'Request:', text,
+    ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(branchLine ? [branchLine] : []), ...(range ? [`Range: ${range}`] : []), 'Request:', text,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
     ...(ph === 'make' && Number.isInteger(exports) ? ['', `Versions this run may export: ${exports}.`] : []),
     ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
@@ -466,8 +471,28 @@ export function createRunner({
       role = checkRole(b.role);
       if (door.scrub(role) !== role) throw new Refusal({ field: 'role', fix: 'role is the job in plain words, never a file path or a media file\'s name.' });
     }
-    const work = workFor(store, b.project, { scene: b.scene, thread: b.thread });
-    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role, work };
+    let branch = null;
+    if (b.branch !== undefined && b.branch !== null && b.version !== undefined && b.version !== null && b.branch !== b.version) {
+      throw new Refusal({ field: 'version', fix: 'give branch or version, not two different ids.' });
+    }
+    const rawBranch = b.branch ?? b.version ?? null;
+    if (rawBranch !== null) {
+      const field = b.branch !== undefined && b.branch !== null ? 'branch' : 'version';
+      if (typeof rawBranch !== 'string' || !/^b\d+$/.test(rawBranch)) {
+        throw new Refusal({ field, fix: `${field} is a version branch id like "b12".` });
+      }
+      const br = store.getBranch(rawBranch);
+      if (!br || br.project !== b.project) {
+        throw new Refusal({ field, fix: `no version ${rawBranch} in project ${b.project}.` }, 404);
+      }
+      branch = { id: br.id, scene: br.scene, label: br.label ?? null, direction: br.direction ?? null };
+    }
+    const sceneArg = b.scene !== undefined && b.scene !== null ? b.scene : (branch && !b.thread && branch.scene && branch.scene !== 'film' ? branch.scene : undefined);
+    const work = workFor(store, b.project, { scene: sceneArg, thread: b.thread });
+    if (branch && work?.scene && branch.scene && work.scene !== branch.scene) {
+      throw new Refusal({ field: 'scene', fix: `version ${branch.id} belongs to scene ${branch.scene}, not ${work.scene}.` });
+    }
+    return { mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, team, role, work, branch };
   }
 
   function busy() {
@@ -485,7 +510,8 @@ export function createRunner({
   function launch(r, phase) {
     const limitS = limitOf(phase);
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
-    const budget = { ...RUN_BUDGET, project: r.project, ...(phase === 'make' && Number.isInteger(r.exports) ? { exports: r.exports } : {}) };
+    const parentBranch = typeof r.branch === 'string' ? r.branch : r.branch?.id ?? null;
+    const budget = { ...RUN_BUDGET, project: r.project, ...(phase === 'make' && Number.isInteger(r.exports) ? { exports: r.exports } : {}), ...(parentBranch ? { parent: parentBranch } : {}) };
     const minted = store.mintToken(DAEMON, {
       lane: r.id, scopes: PHASES[phase].scopes, tools: PHASES[phase].tools, budget, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
       ...(r.provider?.route === 'fireworks' ? { classes: ['D'] } : {}),
@@ -566,7 +592,7 @@ export function createRunner({
     const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
       run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(command[0]), flags: shown },
-      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.branch ? { branch: r.branch.id } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
     }, { cls: 'P', model: r.model });
@@ -724,9 +750,10 @@ export function createRunner({
     const taskCap = Number.isInteger(versionsMax) ? versionsMax : (Number.isInteger(a.versions_max) ? a.versions_max : projectCeiling);
     const ceiling = Math.min(projectCeiling, Math.max(1, taskCap));
     const exports = Math.min(versions, ceiling);
+    const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
     const r = {
       id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, work: a.work ?? null, provider: providerFor(startRow.project), exports,
+      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, provider: providerFor(startRow.project), exports,
     };
     madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
@@ -752,9 +779,10 @@ export function createRunner({
     const ceiling = store.settingsOf(startRow.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
     const exports = Math.min(versions, ceiling);
     const a = argsOf(startRow);
+    const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
     const r = {
       id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, work: a.work ?? null, provider: providerFor(startRow.project), exports,
+      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, provider: providerFor(startRow.project), exports,
     };
     madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
@@ -873,7 +901,7 @@ export function createRunner({
       doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
       state: stateWord,
       time: row.time, mode: a.mode, project: row.project,
-      scene: a.work?.scene ?? null, thread: a.work?.thread ?? null,
+      scene: a.work?.scene ?? null, thread: a.work?.thread ?? null, branch: a.branch ?? null,
       range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,

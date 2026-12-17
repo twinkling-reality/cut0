@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr, requestMeta,
+  Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr, singleLine, requestMeta,
   VERSION, OWNER, DAEMON, extractorActor, agentActor,
 } from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
@@ -461,6 +461,20 @@ export function openStore(file, {
       const { project, ...rest } = input ?? {};
       const d = store.versionStateDraft(OWNER, project, rest);
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    version(input, request) {
+      const { project, ...rest } = input ?? {};
+      const d = store.branchDraft(OWNER, project, rest);
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    project_title(input, request) {
+      const { project, title } = input ?? {};
+      needProject(project);
+      if (typeof title !== 'string' || !singleLine(title, 200)) {
+        throw new Refusal({ field: 'title', fix: 'title is a short single-line name for the film, up to 200 characters.' });
+      }
+      const clean = singleLine(title, 200);
+      return { kind: 'project_title', project, ref: project, about: null, class: 'D', payload: { title: clean, request: requestMeta(request) } };
     },
     connector(input, request) {
       const c = validateConnector(input || {});

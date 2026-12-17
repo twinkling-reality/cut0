@@ -1262,6 +1262,50 @@ export function graphStore(ctx) {
         return { id: append({ ...env, project, ref: (id) => `b${id}`, class: b.class, about: about ? { asset: about.asset, in: about.in, out: about.out } : undefined, derived: b.payload.parent ? [b.payload.parent] : [] }, 'branch', b.payload).ref, duplicate: false };
       });
     },
+    branchDraft(env, project, input) {
+      needProject(project);
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Refusal({ field: 'version', fix: 'version is {"project", "scene", "label"?, "direction"?, "parent"?, "state"?, "planned_s"?, "ranges"?}.' });
+      }
+      if (input.scene === undefined || input.scene === null) {
+        throw new Refusal({ field: 'scene', fix: 'add scene: a live scene id or key in this project.' });
+      }
+      const sc = ctx.sceneFor(project, input.scene, 'scene');
+      if (!sc?.id) {
+        throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(input.scene)} in project ${project}.` }, 404);
+      }
+      const sceneId = sc.id;
+      const checkLeaf = () => {
+        const live = sceneId === FILM || !!get("SELECT 1 FROM scenes WHERE project = ? AND id = ? AND status = 'live'", project, sceneId);
+        if (!live) throw new Refusal({ field: 'scene', fix: `scene ${sceneId} is no longer live in project ${project}.` }, 409);
+        const child = sceneId === FILM
+          ? get("SELECT 1 FROM scenes WHERE project = ? AND status = 'live' AND id <> ? LIMIT 1", project, FILM)
+          : get("SELECT 1 FROM scenes WHERE project = ? AND parent = ? AND status = 'live' LIMIT 1", project, sceneId);
+        if (child) {
+          throw new Refusal({ field: 'scene', fix: `scene ${sceneId} plays scenes inside it: add a version to a scene with no scenes inside it.` }, 409);
+        }
+      };
+      checkLeaf();
+      const hasRanges = Array.isArray(input.ranges) && input.ranges.length > 0;
+      const existingCount = get('SELECT count(*) AS n FROM branches WHERE project = ? AND scene = ?', project, sceneId)?.n ?? 0;
+      const defaultLabel = typeof input.direction === 'string' && input.direction.trim()
+        ? input.direction.trim().slice(0, 300)
+        : `Version ${existingCount + 1}`;
+      const normalized = {
+        ...input,
+        scene: sceneId,
+        label: input.label !== undefined && input.label !== null ? input.label : defaultLabel,
+        state: input.state !== undefined ? input.state : (hasRanges ? 'done' : 'not built'),
+      };
+      const b = checkBranch(env, project, normalized);
+      const about = b.payload.ranges[0];
+      return {
+        kind: 'branch', project, ref_prefix: 'b',
+        about: about ? { asset: about.asset, in: about.in, out: about.out } : null,
+        derived: b.payload.parent ? [b.payload.parent] : [],
+        class: b.class, payload: b.payload, check: checkLeaf,
+      };
+    },
     // A new concept, or a new version of one: only its author (or the owner) changes a concept.
     // The same content again is not written twice.
     putConcept(env, input) {

@@ -13,7 +13,7 @@ import { BATCH_KINDS, BATCH_VIEWS, BATCH_TABLES, SEEN_TABLE } from './batches.mj
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner];
 export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent];
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
@@ -64,8 +64,8 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
-  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag') AND NEW.actor_type <> 'owner'
-  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments, tags and batches, and enrols passkeys'); END;
+  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title') AND NEW.actor_type <> 'owner'
+  BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments, tags, titles and batches, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
   BEGIN SELECT RAISE(ABORT, 'answers and owner words are the owner''s, or relayed'); END;

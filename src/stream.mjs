@@ -146,6 +146,8 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     batch: (p) => pick(p, ['action', 'batch', 'title', 'stop_at', 'limits', 'policy']),
     batch_state: (p) => pick(p, ['op', 'batch', 'key', 'status', 'stop_reason', 'pause_reason', 'run', 'attempts', 'reason', 'rulings', 'held', 'exports']),
     export_download: (p) => pick(p, ['export']),
+    asset_tag: (p) => pick(p, ['asset', 'tag', 'remove']),
+    project_title: (p) => pick(p, ['title']),
   };
   const eventOut = (ev) => ({
     id: ev.id, time: ev.time, kind: ev.kind, project: ev.project, ref: ev.ref, class: ev.class, by: ev.actor, data: DATA[ev.kind](JSON.parse(ev.payload)),

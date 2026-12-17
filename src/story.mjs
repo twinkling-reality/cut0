@@ -273,7 +273,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         const ex = store.getExport(o.version);
         const checks = ex ? versionChecksFor(store, project, o.version, reader) : null;
         return {
-          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, downloaded: ex?.downloaded ?? null, by: byOf(x.run), time: ex?.time ?? x.time ?? null, side: { export: o.version },
+          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, ...(ex?.parent ? { parent: ex.parent } : {}), downloaded: ex?.downloaded ?? null, by: byOf(x.run), time: ex?.time ?? x.time ?? null, side: { export: o.version },
           duration_s: ex ? round6(exportVersion(readStore, ex).length.toNumber()) : null, steps: [],
           preview: previewOf({ project, recipe: 'range', of: { export: o.version } }),
           ...(checks ? { checks } : {}),

@@ -413,6 +413,7 @@ export function prepApply(db) {
     touchLane: db.prepare('INSERT INTO lanes (name, first_time, last_time) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET last_time = excluded.last_time'),
     touchProject: db.prepare('UPDATE projects SET last_worked = CASE WHEN last_worked IS NULL OR last_worked < ? THEN ? ELSE last_worked END WHERE id = ?'),
     project: db.prepare('INSERT OR IGNORE INTO projects (id, event, time, actor, title) VALUES (?, ?, ?, ?, ?)'),
+    projectTitle: db.prepare('UPDATE projects SET title = ? WHERE id = ?'),
     setting: db.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)'),
     folder: db.prepare('INSERT OR IGNORE INTO folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)'),
     asset: db.prepare("INSERT OR IGNORE INTO assets (id, event, time, type, data, media) VALUES (?, ?, ?, ?, ?, '{}')"),
@@ -482,6 +483,9 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
   switch (ev.kind) {
     case 'project':
       vq.project.run(ev.project, ev.id, ev.time, ev.actor, p.title);
+      break;
+    case 'project_title':
+      vq.projectTitle.run(p.title, ev.project);
       break;
     case 'setting':
       vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);
