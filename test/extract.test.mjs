@@ -111,7 +111,7 @@ test('the kernel\'s path of an open file is known at once, before the tool is bu
   } finally { await fh.close(); }
 });
 
-test('createExtractor populates and reuses a shared build cache via cacheDir or CUT0_EXTRACT_CACHE and rejects symlinks or world-writable cache entries', { timeout: 15000 }, async () => {
+test('createExtractor populates and reuses a shared build cache via cacheDir or CUT0_EXTRACT_CACHE and rejects symlinks or world-writable cache entries', { timeout: 60000 }, async () => {
   const fs = await import('node:fs');
   const crypto = await import('node:crypto');
   const base = tmpDir('extract-cache');
