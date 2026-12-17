@@ -604,6 +604,16 @@ export const TOOLS = [
         dry_run: { type: 'boolean', description: 'true: check everything and write nothing; a dry run is not an export and is not counted' },
         base: { type: ['string', 'boolean'], description: 'the owner\'s timeline to export over: a base id ("b3"), or true for the project\'s newest (for a listing or ranges)' },
         base_version: { type: 'string', description: 'with edits: the base_version the listing gave' },
+        cut_list: {
+          type: 'object',
+          description: 'a full multi-lane editable timeline cut list (alternative to ranges/base): { spine: [clip|gap|transition], connected?: [{ lane, at_s, asset, in, out, duration?, role?, volume_db?, fade_in_s?, fade_out_s?, label?, markers? }], markers?: [{ at_s, duration_s?, value, kind? }] }',
+          properties: {
+            spine: { type: 'array', minItems: 1 },
+            connected: { type: 'array' },
+            markers: { type: 'array' },
+          },
+          required: ['spine'],
+        },
         edits: {
           type: 'array', maxItems: MOST_EDITS,
           items: {

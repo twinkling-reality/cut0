@@ -104,20 +104,40 @@ export function resourceMaker(newId) {
   const lines = [];
   const formats = new Map();
   const assets = new Map();
+  const effects = new Map();
   const formatFor = (w, h, r, cs, field) => {
     const key = `${w}x${h}|${r ?? ''}|${cs ?? ''}|${field ?? ''}`;
     if (formats.has(key)) return formats.get(key);
     const id = newId();
     // Final Cut's own name for a standard progressive format; other formats are described by their attributes alone.
     const size = FORMAT_SIZE[`${w}x${h}`];
-    const name = size && !field && formatRateName(r) ? `FFVideoFormat${size}${formatRateName(r)}` : undefined;
-    lines.push(`    <format${attrs({ id, name, frameDuration: tv(new Q(1n).div(r)), fieldOrder: field, width: w, height: h, colorSpace: cs })}/>`);
+    const name = r && size && !field && formatRateName(r) ? `FFVideoFormat${size}${formatRateName(r)}` : undefined;
+    lines.push(`    <format${attrs({ id, name, frameDuration: r ? tv(new Q(1n).div(r)) : undefined, fieldOrder: field, width: w, height: h, colorSpace: cs })}/>`);
     formats.set(key, id);
+    return id;
+  };
+  const effectFor = (name, uid) => {
+    const key = `${name}|${uid}`;
+    if (effects.has(key)) return effects.get(key);
+    const id = newId();
+    lines.push(`    <effect${attrs({ id, name, uid })}/>`);
+    effects.set(key, id);
     return id;
   };
   const assetFor = (c) => {
     if (assets.has(c.asset.id)) return assets.get(c.asset.id);
     const a = c.asset;
+    if (a.type === 'image') {
+      const id = newId();
+      const fmt = formatFor(a.width || 1920, a.height || 1080, null, colorSpace(a.color), undefined);
+      lines.push(`    <asset${attrs({
+        id, name: c.name ?? path.parse(c.src).name, start: '0s', duration: '0s',
+        hasVideo: '1', format: fmt, videoSources: '1',
+      })}>\n      <media-rep${attrs({ kind: 'original-media', src: pathToFileURL(c.src).href })}/>\n    </asset>`);
+      const out = { id, fmt, grid: null, start: new Q(0n), whole: new Q(0n), still: true };
+      assets.set(a.id, out);
+      return out;
+    }
     const grid = ownGrid(a);
     const start = a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n);
     const whole = floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid);
@@ -136,7 +156,7 @@ export function resourceMaker(newId) {
     assets.set(a.id, out);
     return out;
   };
-  return { formatFor, assetFor, lines };
+  return { formatFor, effectFor, assetFor, lines };
 }
 
 // clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note,
@@ -266,6 +286,437 @@ export function buildFcpxml({ title, event, clips, rate }) {
 export function layout(clips, rate) {
   const { info } = buildFcpxml({ title: 'layout', event: 'layout', clips: clips.map((c) => ({ ...c, src: c.src ?? '/layout', name: c.name ?? 'clip' })), rate });
   return { rate: info.rate, frames: Number(readTv(info.duration).mul(Q.of(info.rate)).floor()), clips: info.clips };
+}
+
+const TRANSITION_EFFECTS = Object.freeze({
+  'Cross Dissolve': { name: 'Cross Dissolve', uid: 'FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265', audio: true },
+  'Fade to Color': { name: 'Fade to Color', uid: '.../Transitions.localized/Dissolves.localized/Fade to Color.localized/Fade to Color.motr', audio: true },
+  Crossfade: { name: 'Crossfade', uid: null, audio: true },
+});
+const AUDIO_CROSSFADE_UID = 'FFAudioTransition';
+const FADE_TYPES = new Set(['linear', 'easeIn', 'easeOut', 'easeInOut']);
+
+function volumeXml(item, seq, indent) {
+  const hasVol = typeof item.volume_db === 'number' && Number.isFinite(item.volume_db);
+  const hasIn = typeof item.fade_in_s === 'number' && Number.isFinite(item.fade_in_s) && item.fade_in_s > 0;
+  const hasOut = typeof item.fade_out_s === 'number' && Number.isFinite(item.fade_out_s) && item.fade_out_s > 0;
+  if (!hasVol && !hasIn && !hasOut) return '';
+  const amount = hasVol ? `${Math.round(item.volume_db * 100) / 100}dB` : '0dB';
+  if (!hasIn && !hasOut) return `${indent}<adjust-volume${attrs({ amount })}/>`;
+  const fades = [];
+  if (hasIn) {
+    const f = nearestFrame(seconds(item.fade_in_s), seq);
+    const type = FADE_TYPES.has(item.fade_in_type) ? item.fade_in_type : 'easeIn';
+    if (f >= 1n) fades.push(`${indent}    <fadeIn${attrs({ type, duration: tv(onGrid(f, seq)) })}/>`);
+  }
+  if (hasOut) {
+    const f = nearestFrame(seconds(item.fade_out_s), seq);
+    const type = FADE_TYPES.has(item.fade_out_type) ? item.fade_out_type : 'easeOut';
+    if (f >= 1n) fades.push(`${indent}    <fadeOut${attrs({ type, duration: tv(onGrid(f, seq)) })}/>`);
+  }
+  if (!fades.length) return `${indent}<adjust-volume${attrs({ amount })}/>`;
+  return `${indent}<adjust-volume${attrs({ amount })}>\n${indent}  <param name="amount">\n${fades.join('\n')}\n${indent}  </param>\n${indent}</adjust-volume>`;
+}
+
+function markerXml(m, startQ, seq, indent) {
+  const durF = m.duration_s > 0 ? nearestFrame(seconds(m.duration_s), seq) : 1n;
+  const durTv = tv(onGrid(durF < 1n ? 1n : durF, seq));
+  const kind = m.kind ?? 'standard';
+  if (kind === 'chapter') {
+    return `${indent}<chapter-marker${attrs({ start: tv(startQ), duration: durTv, value: m.value, posterOffset: '0s' })}/>`;
+  }
+  return `${indent}<marker${attrs({
+    start: tv(startQ), duration: durTv, value: m.value,
+    ...(kind === 'todo' ? { completed: '0' } : kind === 'todo-done' ? { completed: '1' } : {}),
+  })}/>`;
+}
+
+function roleAttrs(role, assetType) {
+  if (!role || typeof role !== 'string') return {};
+  const r = role.trim().toLowerCase();
+  if (!r) return {};
+  if (assetType === 'audio') return { audioRole: r };
+  if (['music', 'dialogue', 'effects'].includes(r)) return { audioRole: r };
+  return { videoRole: r };
+}
+
+// Build a full editable multi-lane FCPXML 1.14 timeline directly from a structured cut list:
+//   spine: ordered primary storyline items (clip [video/audio/image], gap, transition)
+//   connected: connected items anchored at timeline time `at_s` on `lane` (> 0 B-roll/photos, < 0 music/SFX)
+//   markers: timeline-level markers { at_s, duration_s?, value, kind: 'standard'|'chapter'|'todo' }
+// Enforces owner holds (zero held frames ever laid), exact rational frame grids, mixed frame rates,
+export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], connected: connectedIn = [], markers: markersIn = [] }) {
+  if (!Array.isArray(spineIn) || spineIn.length === 0) {
+    throw new Refusal({ field: 'cut_list.spine', fix: 'cut_list.spine must contain at least one clip or gap.' });
+  }
+  const mediaItems = [
+    ...spineIn.filter((x) => x.kind === 'clip' && x.asset),
+    ...connectedIn.filter((x) => x.asset),
+  ];
+  for (const [i, item] of spineIn.entries()) {
+    if (item.kind === 'clip' && item.asset?.type === 'video' && !item.asset.rate) {
+      throw new Refusal({ field: `cut_list.spine[${i}]`, fix: `${item.asset.id} has no frame rate in its probe.` });
+    }
+  }
+  for (const [i, item] of connectedIn.entries()) {
+    if (item.asset?.type === 'video' && !item.asset.rate) {
+      throw new Refusal({ field: `cut_list.connected[${i}]`, fix: `${item.asset.id} has no frame rate in its probe.` });
+    }
+  }
+  let seq = rate !== undefined && rate !== null ? rateOf(rate) : sequenceRate(mediaItems);
+  if (!seq || !isProjectRate(seq)) {
+    throw new Refusal({ field: 'rate', fix: `rate must be one a Final Cut project can have: ${PROJECT_RATES.map((r) => conformName(r)).join(', ')}.` });
+  }
+  seq = PROJECT_RATES.find((r) => r.eq(seq));
+
+  const warnings = [];
+  let nextId = 1;
+  const { formatFor, effectFor, assetFor, lines: res } = resourceMaker(() => `r${nextId++}`);
+
+  const sizes = new Map();
+  for (const c of mediaItems) {
+    if (c.asset.type === 'video' && c.asset.width && c.asset.height) {
+      const k = `${c.asset.width}x${c.asset.height}`;
+      sizes.set(k, (sizes.get(k) ?? 0) + 1);
+    }
+  }
+  const [sw, sh] = ([...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '1920x1080').split('x').map(Number);
+  const seqFormat = formatFor(sw, sh, seq, colorSpace({ primaries: 'bt709', transfer: 'bt709', matrix: 'bt709' }));
+
+  const measure = (a) => {
+    const grid = ownGrid(a);
+    return {
+      grid,
+      start: a.type === 'video' && a.tc_start ? seconds(a.tc_start) : new Q(0n),
+      whole: floorTo(seconds(a.duration_exact ?? a.duration ?? 0), grid),
+    };
+  };
+
+  // Pass 1: lay out primary storyline items (clips, stills, gaps) and collect transitions between them.
+  const entries = [];
+  const pendingTransitions = [];
+  const laid = [];
+  const connectedLaid = [];
+  let at = 0n;
+
+  const pushGap = (offFrames, frames, label = 'Gap', note = null) => {
+    const entry = {
+      type: 'gap',
+      offFrames,
+      frames,
+      localStart: new Q(0n),
+      open: `        <gap${attrs({ name: label, offset: tv(onGrid(offFrames, seq)), duration: tv(onGrid(frames, seq)) })}`,
+      close: '        </gap>',
+      noteLine: note ? `          <note>${esc(note)}</note>` : null,
+      timingLines: [],
+      adjustLines: [],
+      anchors: [],
+      markerLines: [],
+    };
+    entries.push(entry);
+    return entry;
+  };
+
+  for (let i = 0; i < spineIn.length; i++) {
+    const item = spineIn[i];
+    if (item.kind === 'transition') {
+      const durF = nearestFrame(seconds(item.duration ?? 0.5), seq);
+      const frames = durF < 2n ? 2n : durF;
+      const spec = TRANSITION_EFFECTS[item.name] ?? TRANSITION_EFFECTS['Cross Dissolve'];
+      pendingTransitions.push({ afterIdx: entries.length - 1, editFrame: at, frames, spec, name: item.name ?? spec.name });
+      continue;
+    }
+    if (item.kind === 'gap') {
+      let frames = nearestFrame(seconds(item.duration), seq);
+      if (frames < 1n) frames = 1n;
+      const g = pushGap(at, frames, item.label ?? 'Gap', item.note ?? null);
+      for (const m of item.markers ?? []) {
+        const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
+        g.markerLines.push(markerXml(m, onGrid(mF, seq), seq, '          '));
+      }
+      at += frames;
+      continue;
+    }
+    // Primary storyline clip (video, audio, or still image).
+    if (item.held === true) {
+      throw new Refusal({ field: `cut_list.spine[${i}]`, fix: `${item.asset.id} is held by the owner; it is not exported.` }, 403);
+    }
+    if (item.asset.type === 'image') {
+      let frames = nearestFrame(seconds(item.duration), seq);
+      if (frames < 1n) frames = 1n;
+      const r = assetFor(item);
+      const entry = {
+        type: 'video',
+        offFrames: at,
+        frames,
+        localStart: new Q(0n),
+        open: `        <video${attrs({
+          ref: r.id, offset: tv(onGrid(at, seq)), name: item.name ?? path.parse(item.src).name,
+          start: '0s', duration: tv(onGrid(frames, seq)), ...roleAttrs(item.role, 'image'),
+        })}`,
+        close: '        </video>',
+        noteLine: item.note ? `          <note>${esc(item.note)}</note>` : null,
+        timingLines: [],
+        adjustLines: [],
+        anchors: [],
+        markerLines: [],
+      };
+      for (const m of item.markers ?? []) {
+        const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
+        entry.markerLines.push(markerXml(m, onGrid(mF, seq), seq, '          '));
+      }
+      entries.push(entry);
+      laid.push({ asset: item.asset.id, in: '0', offset: tv(onGrid(at, seq)), start: '0s', duration: tv(onGrid(frames, seq)), frames: Number(frames), still: true });
+      at += frames;
+      continue;
+    }
+
+    const a = measure(item.asset);
+    let tIn = floorTo(Q.of(item.in), a.grid);
+    let frames = nearestFrame(Q.of(item.out).sub(Q.of(item.in)), seq);
+    if (frames < 1n) frames = 1n;
+    const room = frameAtOrBefore(a.whole.sub(tIn), seq);
+    if (frames > room) {
+      if (frames - room > 1n) warnings.push(`spine[${i}] (${item.asset.id}) ran past the end of its media and was moved inside it`);
+      if (room >= 1n) frames = room;
+      else {
+        tIn = floorTo(a.whole.sub(new Q(1n).div(seq)), a.grid);
+        if (tIn.n < 0n) tIn = new Q(0n);
+        frames = 1n;
+      }
+    }
+    const own = item.asset.type === 'video' ? a.grid : null;
+    const conform = own && !own.eq(seq) ? conformName(own) : null;
+    const split = splitOf(item, i, { a, tIn, at, seq, frames });
+    const tc = /;|,/.test(item.asset.timecode ?? '') ? 'DF' : 'NDF';
+    const volLine = volumeXml(item, seq, '          ');
+    const held = heldFrames(item.held, tIn, frames, seq);
+    let k = 0n;
+    for (const [g0, g1] of [...held, [frames, frames]]) {
+      if (g0 > k) {
+        const from = k === 0n ? tIn : onGrid(ceilFrames(tIn.add(onGrid(k, seq)), a.grid), a.grid);
+        const n = k === 0n ? g0 : frameAtOrBefore(tIn.add(onGrid(g0, seq)).sub(from), seq);
+        if (n >= 1n) {
+          const r = assetFor(item);
+          const start = r.start.add(from);
+          const off = at + k;
+          const entry = {
+            type: 'asset-clip',
+            offFrames: off,
+            frames: n,
+            localStart: start,
+            open: `        <asset-clip${attrs({
+              ref: r.id, offset: tv(onGrid(off, seq)), name: item.name ?? path.parse(item.src).name,
+              start: tv(start), duration: tv(onGrid(n, seq)),
+              ...(split ? { audioStart: tv(split.start), audioDuration: tv(split.duration) } : {}),
+              ...roleAttrs(item.role, item.asset.type),
+              format: r.fmt, tcFormat: tc,
+            })}`,
+            close: '        </asset-clip>',
+            noteLine: item.note ? `          <note>${esc(item.note)}</note>` : null,
+            timingLines: conform ? [`          <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`] : [],
+            adjustLines: volLine ? [volLine] : [],
+            anchors: [],
+            markerLines: [],
+          };
+          if (k === 0n) {
+            for (const m of item.markers ?? []) {
+              const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
+              entry.markerLines.push(markerXml(m, start.add(onGrid(mF, seq)), seq, '          '));
+            }
+          }
+          entries.push(entry);
+          laid.push({
+            asset: item.asset.id, in: from.toString(), offset: tv(onGrid(off, seq)), start: tv(start),
+            duration: tv(onGrid(n, seq)), frames: Number(n), conform,
+            ...(split ? { audio: { lead: Number(split.lead), frames: Number(split.frames) } } : {}),
+          });
+        }
+        if (n < g0 - k) pushGap(at + k + (n > 0n ? n : 0n), g0 - k - (n > 0n ? n : 0n), 'held');
+      }
+      if (g1 > g0) {
+        pushGap(at + g0, g1 - g0, 'held');
+        warnings.push(`spine[${i}] (${item.asset.id}): held media at ${Number(onGrid(at + g0, seq).toNumber().toFixed(3))} s (a gap, black and silent)`);
+      }
+      k = g1;
+    }
+    at += frames;
+  }
+
+  if (!entries.length || at <= 0n) {
+    throw new Refusal({ field: 'cut_list.spine', fix: 'cut_list.spine must contain at least one clip or gap (not transitions alone).' });
+  }
+
+  // Locate the spine entry spanning timeline frame f.
+  const entryAtFrame = (f) => {
+    const clamped = f < 0n ? 0n : (f >= at ? at - 1n : f);
+    for (const e of entries) {
+      if (clamped >= e.offFrames && clamped < e.offFrames + e.frames) return e;
+    }
+    return entries[entries.length - 1];
+  };
+
+  // Pass 2: attach connected items (B-roll lane > 0, music/SFX lane < 0) to their spanning spine item.
+  for (let i = 0; i < connectedIn.length; i++) {
+    const c = connectedIn[i];
+    if (c.held === true) {
+      throw new Refusal({ field: `cut_list.connected[${i}]`, fix: `${c.asset.id} is held by the owner; it is not exported.` }, 403);
+    }
+    const atFrame = nearestFrame(seconds(c.at_s ?? 0), seq);
+    if (atFrame < 0n || atFrame > at) {
+      throw new Refusal({ field: `cut_list.connected[${i}].at_s`, fix: `connected item at_s (${c.at_s} s) must sit within the timeline (0 to ${onGrid(at, seq).toNumber().toFixed(3)} s).` });
+    }
+    const anchor = entryAtFrame(atFrame);
+    const localOff = anchor.localStart.add(onGrid(atFrame - anchor.offFrames, seq));
+
+    if (c.asset.type === 'image') {
+      let frames = nearestFrame(seconds(c.duration), seq);
+      if (frames < 1n) frames = 1n;
+      const r = assetFor(c);
+      const body = [];
+      if (c.note) body.push(`            <note>${esc(c.note)}</note>`);
+      for (const m of c.markers ?? []) {
+        const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
+        body.push(markerXml(m, onGrid(mF, seq), seq, '            '));
+      }
+      const open = `          <video${attrs({
+        ref: r.id, lane: String(c.lane), offset: tv(localOff), name: c.name ?? path.parse(c.src).name,
+        start: '0s', duration: tv(onGrid(frames, seq)), ...roleAttrs(c.role, 'image'),
+      })}`;
+      anchor.anchors.push(body.length ? `${open}>\n${body.join('\n')}\n          </video>` : `${open}/>`);
+      connectedLaid.push({ asset: c.asset.id, lane: c.lane, at: tv(onGrid(atFrame, seq)), in: '0', duration: tv(onGrid(frames, seq)), frames: Number(frames), still: true });
+      continue;
+    }
+
+    const a = measure(c.asset);
+    let tIn = floorTo(Q.of(c.in), a.grid);
+    let frames = nearestFrame(Q.of(c.out).sub(Q.of(c.in)), seq);
+    if (frames < 1n) frames = 1n;
+    const room = frameAtOrBefore(a.whole.sub(tIn), seq);
+    if (frames > room) {
+      if (frames - room > 1n) warnings.push(`connected[${i}] (${c.asset.id}) ran past the end of its media and was moved inside it`);
+      if (room >= 1n) frames = room;
+      else {
+        tIn = floorTo(a.whole.sub(new Q(1n).div(seq)), a.grid);
+        if (tIn.n < 0n) tIn = new Q(0n);
+        frames = 1n;
+      }
+    }
+    const held = heldFrames(c.held, tIn, frames, seq);
+    if (held.length > 0) {
+      throw new Refusal({ field: `cut_list.connected[${i}]`, fix: `${c.asset.id} overlaps a range held by the owner; trim it outside the held range.` }, 403);
+    }
+    const r = assetFor(c);
+    const start = r.start.add(tIn);
+    const own = c.asset.type === 'video' ? a.grid : null;
+    const conform = own && !own.eq(seq) ? conformName(own) : null;
+    const tc = /;|,/.test(c.asset.timecode ?? '') ? 'DF' : 'NDF';
+    const body = [];
+    if (c.note) body.push(`            <note>${esc(c.note)}</note>`);
+    if (conform) body.push(`            <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`);
+    const volLine = volumeXml(c, seq, '            ');
+    if (volLine) body.push(volLine);
+    for (const m of c.markers ?? []) {
+      const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
+      body.push(markerXml(m, start.add(onGrid(mF, seq)), seq, '            '));
+    }
+    const open = `          <asset-clip${attrs({
+      ref: r.id, lane: String(c.lane), offset: tv(localOff), name: c.name ?? path.parse(c.src).name,
+      start: tv(start), duration: tv(onGrid(frames, seq)),
+      ...roleAttrs(c.role, c.asset.type),
+      format: r.fmt, tcFormat: tc,
+    })}`;
+    anchor.anchors.push(body.length ? `${open}>\n${body.join('\n')}\n          </asset-clip>` : `${open}/>`);
+    connectedLaid.push({
+      asset: c.asset.id, lane: c.lane, at: tv(onGrid(atFrame, seq)), in: tIn.toString(),
+      start: tv(start), duration: tv(onGrid(frames, seq)), frames: Number(frames),
+      ...(c.role ? { role: c.role } : {}),
+    });
+  }
+
+  // Pass 3: attach timeline-level markers onto spanning spine items.
+  for (const m of markersIn) {
+    const mFrame = nearestFrame(seconds(m.at_s ?? 0), seq);
+    const anchor = entryAtFrame(mFrame);
+    const startQ = anchor.localStart.add(onGrid(mFrame - anchor.offFrames, seq));
+    anchor.markerLines.push(markerXml(m, startQ, seq, '          '));
+  }
+
+  // Pass 4: render spine entries with transitions spliced at their edit points, in strict DTD child order.
+  const transByAfter = new Map();
+  for (const tr of pendingTransitions) {
+    if (tr.afterIdx < 0 || tr.afterIdx >= entries.length - 1) {
+      warnings.push(`transition "${tr.name}" at ${Number(onGrid(tr.editFrame, seq).toNumber().toFixed(3))} s skipped: transitions sit between two clips`);
+      continue;
+    }
+    const prev = entries[tr.afterIdx];
+    const next = entries[tr.afterIdx + 1];
+    const maxF = prev.frames < next.frames ? prev.frames : next.frames;
+    const durF = tr.frames > maxF ? maxF : tr.frames;
+    if (durF < 1n) continue;
+    const half = durF / 2n;
+    const offF = tr.editFrame > half ? tr.editFrame - half : 0n;
+    const children = [];
+    if (tr.spec.uid) {
+      const vRef = effectFor(tr.spec.name, tr.spec.uid);
+      children.push(`          <filter-video${attrs({ ref: vRef, name: tr.spec.name })}/>`);
+    }
+    if (tr.spec.audio) {
+      const aRef = effectFor('Crossfade', AUDIO_CROSSFADE_UID);
+      children.push(`          <filter-audio${attrs({ ref: aRef, name: 'Crossfade' })}/>`);
+    }
+    const xml = `        <transition${attrs({ name: tr.name, offset: tv(onGrid(offF, seq)), duration: tv(onGrid(durF, seq)) })}>\n${children.join('\n')}\n        </transition>`;
+    transByAfter.set(tr.afterIdx, xml);
+  }
+
+  const spineLines = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const body = [
+      ...(e.noteLine ? [e.noteLine] : []),
+      ...e.timingLines,
+      ...e.adjustLines,
+      ...e.anchors,
+      ...e.markerLines,
+    ];
+    spineLines.push(body.length ? `${e.open}>\n${body.join('\n')}\n${e.close}` : `${e.open}/>`);
+    if (transByAfter.has(i)) spineLines.push(transByAfter.get(i));
+  }
+
+  const total = onGrid(at, seq);
+  const text = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE fcpxml>',
+    `<fcpxml version="${FCPXML_VERSION}">`,
+    '  <resources>',
+    ...res,
+    '  </resources>',
+    `  <event${attrs({ name: event })}>`,
+    `    <project${attrs({ name: title })}>`,
+    `      <sequence${attrs({ format: seqFormat, duration: tv(total), tcStart: '0s', tcFormat: 'NDF', audioLayout: 'stereo', audioRate: '48k' })}>`,
+    '      <spine>',
+    ...spineLines,
+    '      </spine>',
+    '      </sequence>',
+    '    </project>',
+    '  </event>',
+    '</fcpxml>',
+    '',
+  ].join('\n');
+  return {
+    text,
+    info: {
+      rate: seq.toString(),
+      rate_name: conformName(seq),
+      duration: tv(total),
+      duration_s: total.toNumber(),
+      clips: laid,
+      connected: connectedLaid,
+      transitions: transByAfter.size,
+      markers: markersIn.length,
+      warnings,
+    },
+  };
 }
 
 // A split edit of clip i: its sound from audioStart for audioDuration (seconds on the asset), as the
