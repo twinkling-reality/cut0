@@ -324,7 +324,19 @@ export function readingOf(st, ch, { version = false } = {}) {
   } else if (ch.version) {
     const v = ch.version;
     const state = stateOf(v, ch.part.node);
-    const rows = [['Version', v.label, 'version'], ['State', state, 'state'], ...(v.direction ? [['What it does', v.direction, 'direction']] : []), ['Why', v.reason || 'No reason given', v.reason ? 'reason' : 'none'], ...(v.writer ? [['Agent', v.writer, 'who']] : [])];
+    const exPart = Array.isArray(st.explain?.arc) ? st.explain.arc.find((p) => p?.id === ch.part.id) ?? null : null;
+    const whyText = v.reason || (exPart?.reason_status === 'hidden' ? 'Hidden until picked' : 'No reason given');
+    const methods = Array.isArray(exPart?.methods) ? exPart.methods.map((m) => m?.label || m?.concept).filter(Boolean) : [];
+    const openNotes = Array.isArray(exPart?.open_notes) ? exPart.open_notes.length : 0;
+    const rows = [
+      ['Version', v.label, 'version'],
+      ['State', state, 'state'],
+      ...(v.direction ? [['What it does', v.direction, 'direction']] : []),
+      ...(methods.length ? [['Method', methods.join(', '), 'method']] : []),
+      ['Why', whyText, v.reason ? 'reason' : 'none'],
+      ...(openNotes ? [['Open notes', String(openNotes), 'notes']] : []),
+      ...(v.writer ? [['Agent', v.writer, 'who']] : []),
+    ];
     lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), h('dd', { class: `reading-${c}`, text: t })])));
   }
   return lines.length ? h('div', { class: 'chapter-reading' }, ...lines) : null;

@@ -189,7 +189,7 @@ export function agentsOf({ sessions, roster, read, project, nowMs = Date.now() }
 
 export function mountPanel(root, { api, on = {} } = {}) {
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const st = { project: null, read: null, sessions: [], heard: false, roster: new Map(), queue: [], runs: [], all: new Set(), shut: new Set(['done']), concepts: null, sel: null, open: new Set(), recent: new Map(), gone: new Set(), drawn: new Map() };
+  const st = { project: null, read: null, sessions: [], heard: false, roster: new Map(), queue: [], runs: [], all: new Set(), shut: new Set(['done']), concepts: null, sel: null, open: new Set(), recent: new Map(), gone: new Set(), drawn: new Map(), lanesReady: false, laneWork: new Map(), asksList: [], connectResult: null, connectBusy: false, askDrafts: new Map() };
   let loading = null;
   let again = false;
 
@@ -216,7 +216,19 @@ export function mountPanel(root, { api, on = {} } = {}) {
           if (!st.heard) st.sessions = sessions;
         }
         heardRoster((await api.read('/api/board/agents').catch(() => null))?.agents);
-        if (project) { const s = await api.read(`/api/board/state?project=${encodeURIComponent(project)}`).catch(() => null); if (Array.isArray(s?.queue)) st.queue = s.queue; }
+        const lanesRes = await api.read('/api/board/lanes').catch(() => null);
+        if (Array.isArray(lanesRes?.lanes)) {
+          st.lanesReady = true;
+          st.laneWork = new Map(lanesRes.lanes.map((l) => [l.lane, l.work ?? null]));
+        }
+        if (project) {
+          const [s, asksRes] = await Promise.all([
+            api.read(`/api/board/state?project=${encodeURIComponent(project)}`).catch(() => null),
+            api.read(`/api/board/asks?project=${encodeURIComponent(project)}`).catch(() => null),
+          ]);
+          if (Array.isArray(s?.queue)) st.queue = s.queue;
+          if (Array.isArray(asksRes?.asks)) st.asksList = asksRes.asks;
+        }
         if (project && !st.runsHeard) { const r = await api.read(`/api/board/runs?project=${encodeURIComponent(project)}`).catch(() => null); if (Array.isArray(r?.runs) && !st.runsHeard) st.runs = r.runs; }
         if (st.concepts == null) st.concepts = list((await api.read('/api/board/concepts').catch(() => null))?.concepts);
         draw();
@@ -276,8 +288,11 @@ export function mountPanel(root, { api, on = {} } = {}) {
     if (counts.length) blocks.push(['count', counts, () => h('p', { class: 'panel-count-line', text: counts.join(', ') })]);
     const minute = nowMs - (nowMs % 60000);
     if (need.length) blocks.push(['need', [need.map(sigOf), st.openKey, st.qMore ?? null, st.all.has('need'), st.shut.has('need'), minute, st.pics ?? 0], () => linesEl(need, nowMs)]);
-    if (working.length) blocks.push(['working', [rowsSig(working), minute, st.shut.has('working')], () => cardsEl(working, nowMs)]);
-    if (done.length) blocks.push(['done', [rowsSig(done), st.shut.has('done'), minute], () => doneEl(done, nowMs)]);
+    if (working.length) blocks.push(['working', [rowsSig(working), minute, st.shut.has('working'), st.lanesReady, st.asksList.length], () => cardsEl(working, nowMs)]);
+    if (done.length) blocks.push(['done', [rowsSig(done), st.shut.has('done'), minute, st.lanesReady, st.asksList.length], () => doneEl(done, nowMs)]);
+    if (st.lanesReady && st.project && typeof api.act === 'function') {
+      blocks.push(['bridge', [st.project, st.connectBusy, st.connectResult?.lane ?? null, st.connectResult?.error ?? null, st.asksList.filter((x) => x.status === 'open').length], () => bridgeEl()]);
+    }
     const keep = new Set(blocks.map(([k]) => k));
     for (const [k, d] of st.drawn) if (!keep.has(k)) { d.el.remove(); st.drawn.delete(k); }
     for (const [key, data, make] of blocks) {
@@ -418,10 +433,68 @@ export function mountPanel(root, { api, on = {} } = {}) {
   function openEl(a) {
     const items = list(a.plan?.items).filter(obj);
     const recent = (st.recent.get(a.lane) ?? []).filter((c) => c.line !== a.step).slice(0, ROOM.recent);
-    if (!items.length && !recent.length) return null;
+    const parts = scenesOf(st.read).filter((n) => n.id !== 'film' && sceneName(n));
+    const canBridge = st.lanesReady && st.project && a.lane && typeof api.act === 'function';
+    const currentWork = a.lane ? st.laneWork.get(a.lane) ?? null : null;
+    const laneAsks = canBridge ? st.asksList.filter((x) => x.lane === a.lane && x.status === 'open').slice(0, 4) : [];
+    if (!items.length && !recent.length && !canBridge) return null;
+    let bridgeControls = null;
+    if (canBridge) {
+      const sel = parts.length ? h('select', { class: 'panel-select', 'aria-label': 'Part', onchange: async (ev) => {
+        const scene = ev.target.value || null;
+        try {
+          await api.act([{ op: 'assign_work', project: st.project, lane: a.lane, scene }]);
+          await load();
+        } catch { /* refused */ }
+      } }, h('option', { value: '', text: 'No part assigned' }), ...parts.map((p) => h('option', { value: p.id, selected: (currentWork?.scene ?? a.part?.id) === p.id, text: sceneName(p) }))) : null;
+      const askInput = h('input', { class: 'panel-ask-input', type: 'text', value: st.askDrafts.get(a.lane) ?? '', placeholder: 'Send an ask to this chat', 'aria-label': 'Send an ask', oninput: (ev) => st.askDrafts.set(a.lane, ev.target.value) });
+      const sendAsk = async () => {
+        const text = (st.askDrafts.get(a.lane) ?? '').trim();
+        if (!text) return;
+        try {
+          await api.act([{ op: 'ask_agent', project: st.project, lane: a.lane, ...(currentWork?.scene ? { scene: currentWork.scene } : {}), text }]);
+          st.askDrafts.set(a.lane, '');
+          await load();
+        } catch { /* refused */ }
+      };
+      askInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); sendAsk(); } });
+      bridgeControls = h('div', { class: 'panel-bridge-row' },
+        sel,
+        h('div', { class: 'panel-ask-row' }, askInput, h('button', { type: 'button', class: 'push panel-bridge-btn', onclick: sendAsk, text: 'Send' })),
+        laneAsks.length ? h('ul', { class: 'panel-recent' }, laneAsks.map((x) => h('li', {}, h('span', { class: 'panel-step', text: x.text }), h('span', { class: 'panel-quiet', text: 'open' })))) : null);
+    }
     return h('div', { class: 'panel-open' },
       items.length ? tasksEl(items) : null,
-      recent.length ? h('ol', { class: 'panel-recent' }, recent.map((c) => h('li', {}, h('span', { class: 'panel-step', text: c.line }), c.time ? h('span', { class: 'panel-quiet', text: when(c.time) }) : null))) : null);
+      recent.length ? h('ol', { class: 'panel-recent' }, recent.map((c) => h('li', {}, h('span', { class: 'panel-step', text: c.line }), c.time ? h('span', { class: 'panel-quiet', text: when(c.time) }) : null))) : null,
+      bridgeControls);
+  }
+  function bridgeEl() {
+    const res = st.connectResult;
+    const openAsks = st.asksList.filter((x) => x.status === 'open').length;
+    const connectNow = async () => {
+      if (st.connectBusy) return;
+      st.connectBusy = true;
+      st.connectResult = null;
+      draw();
+      try {
+        const out = await api.act([{ op: 'connect', project: st.project, role: 'film' }]);
+        st.connectResult = out?.connect ?? null;
+      } catch (e) {
+        st.connectResult = { error: e?.line ?? e?.message ?? 'Could not connect chat.' };
+      }
+      st.connectBusy = false;
+      draw();
+    };
+    return h('section', { class: 'panel-block panel-bridge' },
+      openAsks ? h('p', { class: 'panel-quiet', text: `${openAsks} open ${openAsks === 1 ? 'ask' : 'asks'} queued for agent chat` }) : null,
+      h('button', { type: 'button', class: 'push panel-bridge-btn', disabled: st.connectBusy || null, onclick: connectNow, text: st.connectBusy ? 'Connecting' : 'Connect agent chat' }),
+      res?.error ? h('p', { class: 'panel-quiet', text: res.error }) : null,
+      res?.line ? h('div', { class: 'panel-connect-box' },
+        h('p', { class: 'panel-quiet', text: 'Run once in your agent chat folder (shown once):' }),
+        h('code', { class: 'panel-connect-code', text: res.line }),
+        h('div', { class: 'panel-options' },
+          h('button', { type: 'button', class: 'push panel-bridge-btn', onclick: () => navigator.clipboard?.writeText(res.line).catch(() => {}), text: 'Copy' }),
+          h('button', { type: 'button', class: 'push panel-bridge-btn', onclick: () => { st.connectResult = null; draw(); }, text: 'Done' }))) : null);
   }
   function tasksEl(items) {
     const done = items.filter((x) => x.status === 'completed').length;

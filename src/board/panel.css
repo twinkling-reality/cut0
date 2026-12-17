@@ -111,6 +111,14 @@ button.panel-more:hover { color: var(--ink); }
 .panel-about { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
 .panel-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-q.whole { overflow: visible; white-space: normal; overflow-wrap: break-word; }
+
+.panel-bridge-row { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.panel-select, .panel-ask-input { width: 100%; box-sizing: border-box; height: var(--control); padding: 0 8px; border: 1px solid var(--hair); border-radius: 4px; background: var(--page); color: var(--ink); font: inherit; }
+.panel-ask-row { display: flex; gap: 6px; align-items: center; }
+.panel-ask-row .panel-ask-input { flex: 1; min-width: 0; }
+.panel-bridge-btn { height: var(--control); padding: 0 10px; font-weight: var(--name-weight); cursor: pointer; }
+.panel-connect-box { display: flex; flex-direction: column; gap: 6px; }
+.panel-connect-code { display: block; padding: 6px 8px; border-radius: 4px; background: var(--well); color: var(--ink); font-size: var(--label-size); line-height: var(--label-line); overflow-wrap: anywhere; }
 .panel-line.open { height: auto; min-height: var(--control); padding: 7px 0; }
 .panel-age { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .panel-peek { display: flex; flex-direction: column; gap: var(--row); padding: 0 0 var(--gap); }

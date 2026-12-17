@@ -127,7 +127,7 @@ function markEl(name, mark) {
 }
 
 export function mountStats(root, { api, on = {} } = {}) {
-  const st = { project: null, read: null, media: null, usage: null, extra: [], queue: [], runs: [], sessions: new Map(), roster: new Map(), open: new Set(), sel: null };
+  const st = { project: null, read: null, media: null, usage: null, extra: [], queue: [], runs: [], sessions: new Map(), roster: new Map(), open: new Set(), sel: null, presence: null, presenceScope: 'film', editing: null, thumbs: new Map(), thumbAsked: new Set(), auth: null, passkeyResult: null, passkeyError: null };
   let loading = null;
   let again = false;
   root.classList.add('stats');
@@ -184,9 +184,18 @@ export function mountStats(root, { api, on = {} } = {}) {
         const project = st.project;
         reading = project;
         if (!project) break;
-        const [media, sessions, agents] = await Promise.all([readMedia(project), readSessions(project), api.read('/api/board/agents').catch(() => null)]);
+        const [media, sessions, agents, presence, auth] = await Promise.all([
+          readMedia(project),
+          readSessions(project),
+          api.read('/api/board/agents').catch(() => null),
+          api.read(`/api/board/presence?project=${encodeURIComponent(project)}`).catch(() => null),
+          typeof api.status === 'function' ? api.status().catch(() => null) : Promise.resolve(null),
+        ]);
         if (project !== st.project) { again = true; continue; }
         st.media = media;
+        st.presence = obj(presence);
+        st.auth = obj(auth);
+        if (st.presence) requestPresenceThumbs(st.presence);
         const [state, runs] = await Promise.all([api.read(`/api/board/state?project=${encodeURIComponent(project)}`).catch(() => null), api.read(`/api/board/runs?project=${encodeURIComponent(project)}`).catch(() => null)]);
         st.queue = list(state?.queue);
         st.runs = list(runs?.runs);
@@ -300,15 +309,170 @@ export function mountStats(root, { api, on = {} } = {}) {
       h('span', { class: 'stats-figure', text: count(a.steps, 'step', 'steps') }))), ROOM.sessions)));
   }
 
+  async function requestPresenceThumbs(pr) {
+    if (typeof api.post !== 'function') return;
+    const asks = [];
+    const keys = [];
+    const collect = (items, prefix) => {
+      for (const item of list(items).slice(0, 8)) {
+        const k = `${prefix}:${item.id ?? item.cell ?? ''}`;
+        if (!item?.sample_still || st.thumbAsked.has(k)) continue;
+        st.thumbAsked.add(k);
+        keys.push(k);
+        asks.push(item.sample_still);
+      }
+    };
+    collect(pr.film?.people, 'p');
+    collect(pr.unused?.people, 'p');
+    collect(pr.unnamed_places, 'u');
+    if (!asks.length) return;
+    const res = await api.post('/api/board/stills', { stills: asks }).catch(() => null);
+    let changed = false;
+    list(res?.stills).forEach((s, i) => {
+      if (s?.status === 'ready' && s.url && keys[i]) { st.thumbs.set(keys[i], s.url); changed = true; }
+    });
+    if (changed) draw();
+  }
+
+  async function submitOwner(ops) {
+    if (typeof api.act !== 'function') return;
+    try {
+      await api.act(ops);
+      st.editing = null;
+      await load({ fresh: true });
+    } catch { /* refused: keep editor open */ }
+  }
+
+  function presenceBlock() {
+    const pr = st.presence;
+    if (!pr) return null;
+    const scope = st.presenceScope === 'unused' ? pr.unused : pr.film;
+    const people = list(scope?.people);
+    const places = list(scope?.places);
+    const objects = list(scope?.objects);
+    const unnamed = list(pr.unnamed_places);
+    const unidS = num(scope?.unidentified_people_s) ?? 0;
+    const hasFilm = list(pr.film?.people).length || list(pr.film?.places).length || list(pr.film?.objects).length || (num(pr.film?.unidentified_people_s) ?? 0) > 0;
+    const hasUnused = list(pr.unused?.people).length || list(pr.unused?.places).length || list(pr.unused?.objects).length || (num(pr.unused?.unidentified_people_s) ?? 0) > 0;
+    if (!hasFilm && !hasUnused && !unnamed.length) return null;
+
+    const kids = [];
+    if (hasFilm && hasUnused) {
+      kids.push(h('div', { class: 'stats-tabs' },
+        h('button', { type: 'button', class: `stats-tab${st.presenceScope === 'film' ? ' on' : ''}`, onclick: () => { st.presenceScope = 'film'; draw(); }, text: 'Film' }),
+        h('button', { type: 'button', class: `stats-tab${st.presenceScope === 'unused' ? ' on' : ''}`, onclick: () => { st.presenceScope = 'unused'; draw(); }, text: 'Unused' })));
+    }
+
+    const editRow = (editKey, placeholder, initial, onSave, onClear) => {
+      const input = h('input', { class: 'stats-edit-input', type: 'text', value: initial ?? '', placeholder, maxLength: 120, 'aria-label': placeholder });
+      const save = () => { const v = input.value.trim(); onSave(v || null); };
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); st.editing = null; draw(); }
+      });
+      return h('div', { class: 'stats-edit', 'data-key': `edit:${editKey}` },
+        input,
+        h('div', { class: 'stats-edit-acts' },
+          h('button', { type: 'button', class: 'stats-tab on', onclick: save, text: 'Save' }),
+          onClear ? h('button', { type: 'button', class: 'stats-tab', onclick: onClear, text: 'Clear' }) : null,
+          h('button', { type: 'button', class: 'stats-tab', onclick: () => { st.editing = null; draw(); }, text: 'Cancel' })));
+    };
+
+    const pct = (x) => (num(x) != null ? `${Math.round(x * 100)}%` : null);
+    const fmtS = (s) => (num(s) != null && s > 0 ? lengthClock(s) : null);
+
+    if (people.length || unidS > 0 || pr.vision_faces_enabled === false) {
+      kids.push(h('p', { class: 'stats-subhead', text: 'People' }));
+      if (people.length) {
+        kids.push(h('div', { class: 'stats-list' }, folded('presence-people', people.map((p) => {
+          const k = `person:${p.id}`;
+          const thumb = st.thumbs.get(`p:${p.id}`);
+          const canName = typeof api.act === 'function' && /^person-\d+$/.test(String(p.id ?? ''));
+          const main = h(canName ? 'button' : 'div', {
+            ...(canName ? { type: 'button', onclick: () => { st.editing = st.editing === k ? null : k; draw(); } } : {}),
+            class: `stats-row${canName ? ' stats-go' : ''}`, 'data-key': k,
+          },
+            thumb ? h('img', { class: 'stats-thumb', src: thumb, alt: '', draggable: 'false' }) : null,
+            h('span', { class: 'stats-words', text: p.label ?? p.id }),
+            p.share != null ? h('span', { class: 'stats-quiet', text: pct(p.share) }) : null,
+            h('span', { class: 'stats-figure', text: fmtS(p.seconds) ?? '0:00' }));
+          if (st.editing !== k) return main;
+          return h('div', { class: 'stats-edit-wrap' }, main, editRow(k, 'Person name', p.name ?? '', (val) => submitOwner([{ op: 'name_person', project: st.project, person: p.id, name: val }]), p.name ? () => submitOwner([{ op: 'name_person', project: st.project, person: p.id, name: null }]) : null));
+        }), ROOM.list)));
+      }
+      if (unidS > 0) {
+        kids.push(row({ key: 'people:unid', words: 'Unidentified people', figures: [fmtS(unidS)] }));
+      }
+      if (pr.vision_faces_enabled === false && typeof api.act === 'function') {
+        kids.push(h('button', { type: 'button', class: 'stats-more', 'data-key': 'enable-faces', onclick: () => submitOwner([{ op: 'setting', project: st.project, name: 'vision.faces', value: true }]), text: 'Turn on local face grouping' }));
+      }
+    }
+
+    if (places.length || unnamed.length) {
+      kids.push(h('p', { class: 'stats-subhead', text: 'Places' }));
+      if (places.length) {
+        kids.push(h('div', { class: 'stats-list' }, folded('presence-places', places.map((p) => row({
+          key: `place:${p.id}`, words: p.label, quiet: [pct(p.share)], figures: [fmtS(p.seconds) ?? '0:00'],
+        })), ROOM.list)));
+      }
+      if (unnamed.length && typeof api.act === 'function') {
+        kids.push(h('div', { class: 'stats-list' }, folded('presence-unnamed', unnamed.map((u) => {
+          const k = `cell:${u.cell}`;
+          const thumb = st.thumbs.get(`u:${u.cell}`);
+          const main = h('button', { type: 'button', class: 'stats-row stats-go', 'data-key': k, onclick: () => { st.editing = st.editing === k ? null : k; draw(); } },
+            thumb ? h('img', { class: 'stats-thumb', src: thumb, alt: '', draggable: 'false' }) : null,
+            h('span', { class: 'stats-words', text: `Name place (${u.cell})` }),
+            h('span', { class: 'stats-quiet', text: count(u.asset_count, 'clip', 'clips') }),
+            fmtS(u.seconds) ? h('span', { class: 'stats-figure', text: fmtS(u.seconds) }) : null);
+          if (st.editing !== k) return main;
+          return h('div', { class: 'stats-edit-wrap' }, main, editRow(k, 'Place name', '', (val) => submitOwner([{ op: 'name_place', project: st.project, cell: u.cell, name: val }]), null));
+        }), 4)));
+      }
+    }
+
+    if (objects.length) {
+      kids.push(h('p', { class: 'stats-subhead', text: 'Objects' }));
+      kids.push(h('div', { class: 'stats-list' }, folded('presence-objects', objects.map((o) => row({
+        key: `object:${o.id}`, words: o.label, quiet: [pct(o.share)], figures: [fmtS(o.seconds) ?? '0:00'],
+      })), ROOM.list)));
+    }
+
+    return block('presence', 'Presence', kids);
+  }
+
+  function securityBlock() {
+    if (!st.auth || st.auth.passkey_enrolled !== false || typeof api.enrolPasskey !== 'function') return null;
+    if (st.passkeyResult) {
+      const codes = list(st.passkeyResult.recovery_codes);
+      return block('passkey', 'Passkey',
+        h('p', { class: 'stats-note', text: 'Passkey added. Save these one-time recovery codes now:' }),
+        codes.length ? h('div', { class: 'stats-codes' }, codes.map((c) => h('span', { class: 'stats-code', text: c }))) : null,
+        h('button', { type: 'button', class: 'stats-more', onclick: () => { st.passkeyResult = null; load({ fresh: true }); }, text: 'Done' }));
+    }
+    return block('passkey', 'Passkey',
+      h('p', { class: 'stats-note', text: 'Add a passkey on this Mac to sign back in after reloads or restarts.' }),
+      st.passkeyError ? h('p', { class: 'stats-note', text: st.passkeyError }) : null,
+      h('button', { type: 'button', class: 'stats-more', 'data-key': 'enrol-passkey', onclick: async () => {
+        try {
+          st.passkeyError = null;
+          st.passkeyResult = await api.enrolPasskey('This Mac');
+          draw();
+        } catch (e) {
+          st.passkeyError = e?.line ?? e?.message ?? 'Passkey setup did not finish.';
+          draw();
+        }
+      }, text: 'Add passkey' }));
+  }
+
   function draw() {
-    const blocks = [filmBlock(), versionsBlock(), mediaBlock(), waitsBlock(), agentsBlock()].filter(Boolean);
+    const blocks = [filmBlock(), versionsBlock(), presenceBlock(), mediaBlock(), waitsBlock(), agentsBlock(), securityBlock()].filter(Boolean);
     root.replaceChildren(...blocks);
     root.classList.toggle('stats-on', blocks.length > 0);
   }
 
   return {
     update({ project, read, message } = {}) {
-      if (project !== undefined && project !== st.project) { st.project = project; st.media = null; st.usage = null; st.extra = []; st.sessions = new Map(); st.open.clear(); load(); }
+      if (project !== undefined && project !== st.project) { st.project = project; st.media = null; st.usage = null; st.extra = []; st.sessions = new Map(); st.open.clear(); st.presence = null; st.editing = null; st.thumbs.clear(); st.thumbAsked.clear(); load(); }
       if (read !== undefined) { st.read = read; readUse(); }
       if (message) hear(message);
       draw();

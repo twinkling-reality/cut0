@@ -33,6 +33,7 @@ export function createAgents(api, changed) {
         const roles = Array.isArray(roster?.agents) ? roster.agents : [];
         const lanes = await api.read('/api/board/lanes').catch(() => null);
         const last = new Map((lanes?.lanes ?? []).map((l) => [l.lane, l.last_call ?? null]));
+        const work = new Map((lanes?.lanes ?? []).map((l) => [l.lane, typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? l.work.scene_name.trim() : null]));
         const histories = await Promise.all(roles.map((r) => api.read(`/api/board/agents/${encodeURIComponent(r.role)}`).catch(() => null)));
         const byLane = new Map();
         histories.forEach((hh, i) => {
@@ -42,7 +43,7 @@ export function createAgents(api, changed) {
           }
         });
         const now = Date.now();
-        a.list = [...byLane.values()].map((x) => ({ ...x, seen: later(x.joined, last.get(x.lane) ?? null), last: last.get(x.lane) ?? null }))
+        a.list = [...byLane.values()].map((x) => ({ ...x, seen: later(x.joined, last.get(x.lane) ?? null), last: last.get(x.lane) ?? null, part: work.get(x.lane) ?? null }))
           .filter((x) => x.seen && Date.parse(x.seen) >= midnight(now));
         a.loaded = true;
       } catch { a.list = []; a.loaded = true; }
@@ -78,7 +79,7 @@ export function createAgents(api, changed) {
         const run = a.running.get(x.lane);
         const own = x.role?.lane === x.lane ? x.role?.doing ?? null : null;
         const said = a.lines.get(x.lane);
-        return { lane: x.lane, title: x.title, working: working(x, now), line: run?.line ?? own ?? said?.line ?? null, when: run ? 'now' : agoOf(x.seen, now), seen: x.seen };
+        return { lane: x.lane, title: x.title, part: x.part ?? null, working: working(x, now), line: run?.line ?? own ?? said?.line ?? null, when: run ? 'now' : agoOf(x.seen, now), seen: x.seen };
       });
       const by = (p, q) => String(q.seen).localeCompare(String(p.seen));
       const on = all.filter((x) => x.working).sort(by);
@@ -101,7 +102,7 @@ export function agentsList(view, { right, top, bottom }) {
   const fits = Math.max(1, Math.floor((bottom - top - 24 - 22 - 22) / rowH));
   const room = Math.min(ROWS, fits);
   const row = (x) => h('li', { class: `agents-row${x.working ? '' : ' earlier'}` }, h('span', { class: 'agents-row-title', text: x.title }),
-    h('span', { class: 'agents-row-line', text: [x.line, x.when].filter(Boolean).join(', ') }));
+    h('span', { class: 'agents-row-line', text: [x.part, x.line, x.when].filter(Boolean).join(', ') }));
   const on = view.working.slice(0, room);
   const off = view.earlier.slice(0, Math.max(0, room - on.length));
   const more = view.working.length + view.earlier.length - on.length - off.length;

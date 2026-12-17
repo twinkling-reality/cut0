@@ -407,7 +407,7 @@ export function mountMedia(root, { api, on = {} } = {}) {
     const m = it.moment;
     const spans = spansOf(it.id);
     const len = length(it.duration);
-    return h('button', { class: 'media-tile', type: 'button', dataset: { id: it.id, film: spans.length ? 'in' : null, kind: it.type ?? null }, title: m?.text ?? null, onclick: () => press(it.id, m?.at ?? null) },
+    return h('button', { class: 'media-tile', type: 'button', dataset: { id: it.id, film: spans.length ? 'in' : null, kind: it.type ?? null }, title: m?.text ?? it.label ?? null, onclick: () => press(it.id, m?.at ?? null) },
       h('span', { class: 'media-frame' }, picture(it, 'media-pic'), len ? h('span', { class: 'media-len', text: len }) : null, usedLine(spans, it.duration, 'media-used')),
       m?.text ? h('span', { class: 'media-cap media-line' }, marked(m.text, m.marks)) : null);
   }
@@ -518,12 +518,17 @@ export function mountMedia(root, { api, on = {} } = {}) {
     const camera = rec?.camera ? [rec.camera.make, rec.camera.model].filter(Boolean).join(' ') : card.device ?? null;
     const taken = dayName(rec?.taken?.day ?? rec?.taken?.time ?? d.taken ?? card.day ?? d.created ?? null);
     const path = rec?.paths?.[0]?.path ?? null;
-    const name = /^\//.test(path ?? '') && !/^[0-9a-f]{16,}(\.\w+)?$/i.test(fileName(path) ?? '') ? fileName(path) : null;
+    const fileTitle = /^\//.test(path ?? '') && !/^[0-9a-f]{16,}(\.\w+)?$/i.test(fileName(path) ?? '') ? fileName(path) : (rec?.file_name ?? card.file_name ?? null);
+    const plainLabel = typeof rec?.label === 'string' && rec.label.trim() ? rec.label.trim()
+      : (typeof card.label === 'string' && card.label.trim() ? card.label.trim() : null);
+    const name = plainLabel || fileTitle;
+    const hasLabelApi = rec && (rec.label !== undefined || card.label !== undefined);
     const facts = [
       ['length', 'Length', length(duration)],
       ['kind', 'Kind', kindWord(type)],
       ['device', 'Device', camera || null],
       ['day', 'Day', taken],
+      ...(plainLabel && fileTitle && plainLabel !== fileTitle ? [['file', 'File', fileTitle]] : []),
     ].filter(([, , v]) => v);
 
     const play = (k) => {
@@ -569,10 +574,38 @@ export function mountMedia(root, { api, on = {} } = {}) {
       : textButton('Hold', () => owner({ op: 'hold', asset: card.id, hold: true, project: s.project }));
     const backButton = textButton('Back', back);
     backButton.classList.add('media-back');
+    let renameBlock = null;
+    if (hasLabelApi) {
+      if (s.renaming === card.id) {
+        const input = h('input', { class: 'media-rename-input', type: 'text', value: plainLabel ?? '', placeholder: fileTitle ?? 'Clip label', maxLength: 160, 'aria-label': 'Clip label' });
+        const save = () => {
+          const next = input.value.trim();
+          s.renaming = null;
+          owner({ op: 'asset_label', project: s.project, asset: card.id, label: next || null });
+        };
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+          else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); s.renaming = null; drawDetail(card, rec, uses, moments, atT); }
+        });
+        renameBlock = h('div', { class: 'media-rename' },
+          input,
+          h('div', { class: 'media-rename-acts' },
+            textButton('Save', save),
+            rec?.label_source === 'owner' ? textButton('Reset', () => { s.renaming = null; owner({ op: 'asset_label', project: s.project, asset: card.id, label: null }); }) : null,
+            textButton('Cancel', () => { s.renaming = null; drawDetail(card, rec, uses, moments, atT); })));
+      } else {
+        const btn = textButton('Rename', () => { s.renaming = card.id; drawDetail(card, rec, uses, moments, atT); detail.querySelector('.media-rename-input')?.focus(); });
+        btn.classList.add('media-rename-btn');
+        renameBlock = h('div', { class: 'media-label-meta' },
+          rec?.label_source === 'owner' ? h('span', { class: 'media-n', text: 'Custom label' }) : null,
+          btn);
+      }
+    }
     detail.replaceChildren(...[
       h('div', { class: 'media-do' }, backButton, rec ? act : null),
       filmSide ? h('div', { class: 'media-pair' }, originalSide, filmSide) : originalSide,
-      name ? h('h2', { class: 'media-title', title: path, text: name }) : null,
+      name ? h('h2', { class: 'media-title', title: path ?? fileTitle ?? name, text: name }) : null,
+      renameBlock,
       facts.length ? h('div', { class: 'media-facts' }, facts.map(([k, label, v]) => { const f = figure(label, v); f.dataset.fact = k; f.querySelector('.glass-value')?.setAttribute('title', v); return f; })) : null,
       useRows.length ? slab('Used in the film', { count: String(uses.length) }, h('ul', { class: 'media-uses' }, useHead, useRows)) : null,
       found.length ? h('ul', { class: 'media-moments' }, found) : null,

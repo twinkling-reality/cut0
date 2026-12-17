@@ -93,7 +93,14 @@ video.media-big { cursor: pointer; }
 .media-used-big i.lit { top: -1px; bottom: -1px; }
 .media-pair .media-side[data-side="film"] .media-screen { margin-bottom: 11px; }
 .media .media-title { margin: 0; font: var(--g-title); color: var(--white-1); overflow-wrap: anywhere; }
-.media-facts { display: flex; gap: 12px; }
+.media-label-meta { display: flex; align-items: center; gap: 8px; margin-top: -8px; }
+.media .media-rename-btn { height: auto; padding: 0; color: var(--white-3); font: var(--g-label); }
+.media .media-rename-btn:hover { color: var(--white-1); background: none; }
+.media-rename { display: flex; flex-direction: column; gap: 8px; }
+.media .media-rename-input { width: 100%; box-sizing: border-box; height: var(--ctl-h); padding: 0 10px; border: 0; border-radius: var(--ctl-r); background: var(--slab); color: var(--white-1); font: var(--g-body); outline: none; }
+.media .media-rename-input:focus { background: var(--slab-on); }
+.media-rename-acts { display: flex; align-items: center; gap: 6px; }
+.media-facts { display: flex; flex-wrap: wrap; gap: 12px; }
 .media-facts .glass-figure { flex: 1 1 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 .media-facts .glass-figure[data-fact=device] { flex-grow: 2.2; }

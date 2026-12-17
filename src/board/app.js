@@ -420,7 +420,11 @@ function say(line) { st.said = line; if (STORY && st.story?.level === 2) { st.st
 async function reread() {
   lastRead = Date.now();
   try {
-    const story = await api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`);
+    const [story, explain] = await Promise.all([
+      api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`),
+      api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}`).catch(() => null),
+    ]);
+    st.explain = explain;
     st.first = st.first === false ? false : await api.read(`/api/board/film?project=${encodeURIComponent(st.project)}`).catch(() => null);
     if (st.first && Array.isArray(st.first.chosen) && st.first.chosen.length) st.first = false;
     setRead(standIn(story, await standInTable()));
