@@ -13,6 +13,7 @@ import { scopeOf } from './scene-work.mjs';
 import { rankMoments, parseDateParam, parseBoolParam } from './moments.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
+import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MIN_SLOT_S = 0.5;
@@ -411,7 +412,7 @@ function loadSpeechByAsset(store, project, ctx, reader) {
   return out;
 }
 
-function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { words = null, speechAware = true } = {}) {
+function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { words = null, speechAware = true, dead = [], payoffs = [] } = {}) {
   const maxDur = Number.isFinite(assetDur) && assetDur > 0 ? assetDur : Math.max(moment.out_s, durationS);
   if (maxDur < durationS - 1e-6) return null;
   const center = (moment.in_s + moment.out_s) / 2;
@@ -420,24 +421,41 @@ function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { wo
     const fitOut = round6(fitIn + durationS);
     if (fitOut > maxDur + 1e-6) return null;
     if (Array.isArray(hold) && overlaps(fitIn, fitOut, hold)) return null;
+    if (dead.length && dead.some((d) => fitIn < d.to_s - 1e-4 && fitOut > d.from_s + 1e-4)) return null;
     if (usedRanges.some(([ua, ub]) => fitIn < ub + DUP_MARGIN_S && fitOut > ua - DUP_MARGIN_S)) return null;
     return [fitIn, fitOut];
   };
-  if (!speechAware || !words?.length) {
+  const clipsPayoffCount = (fitOut) => payoffs.filter((pf) => pf.from_s <= fitOut + 2.5 && pf.to_s > fitOut + 0.08 && pf.to_s <= fitOut + 4.0).length;
+  const coversPayoff = (fitIn, fitOut) => payoffs.some((pf) => pf.from_s >= fitIn - 0.15 && pf.to_s <= fitOut + 0.15);
+
+  if ((!speechAware || !words?.length) && !payoffs.length && !dead.length) {
     const base = tryRange(center - durationS / 2)
       ?? tryRange(moment.in_s)
       ?? tryRange(moment.out_s - durationS);
-    return base ? { in_s: base[0], out_s: base[1], mid_cuts: 0, pause_aligned: false } : null;
+    return base ? { in_s: base[0], out_s: base[1], mid_cuts: 0, pause_aligned: false, clips_payoff: 0, covers_payoff: false } : null;
   }
 
   const rawStarts = [center - durationS / 2, moment.in_s, moment.out_s - durationS];
-  const pauses = speechPauses(words, maxDur);
-  const loBound = moment.in_s - durationS;
-  const hiBound = moment.out_s;
-  for (const p of pauses) {
-    if (p >= loBound - 1 && p <= hiBound + 1) {
-      rawStarts.push(p);
-      rawStarts.push(p - durationS);
+  for (const pf of payoffs) {
+    if (pf.to_s >= moment.in_s - durationS && pf.from_s <= moment.out_s + 4.0) {
+      rawStarts.push(pf.to_s + 0.1 - durationS);
+      rawStarts.push(pf.from_s - 0.15);
+      rawStarts.push((pf.from_s + pf.to_s) / 2 - durationS / 2);
+    }
+  }
+  for (const d of dead) {
+    rawStarts.push(d.to_s + 0.05);
+    rawStarts.push(d.from_s - durationS - 0.05);
+  }
+  if (speechAware && words?.length) {
+    const pauses = speechPauses(words, maxDur);
+    const loBound = moment.in_s - durationS;
+    const hiBound = moment.out_s;
+    for (const p of pauses) {
+      if (p >= loBound - 1 && p <= hiBound + 1) {
+        rawStarts.push(p);
+        rawStarts.push(p - durationS);
+      }
     }
   }
   for (let delta = -0.8; delta <= 0.81; delta += 0.1) {
@@ -453,10 +471,28 @@ function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { wo
     if (seen.has(key)) continue;
     seen.add(key);
     const [fitIn, fitOut] = pair;
-    const midCuts = (cutsMidWord(fitIn, words, maxDur) ? 1 : 0) + (cutsMidWord(fitOut, words, maxDur) ? 1 : 0);
+    const midCuts = speechAware && words?.length
+      ? (cutsMidWord(fitIn, words, maxDur) ? 1 : 0) + (cutsMidWord(fitOut, words, maxDur) ? 1 : 0)
+      : 0;
+    const clipsPayoff = clipsPayoffCount(fitOut);
+    const covPayoff = coversPayoff(fitIn, fitOut) ? 1 : 0;
     const dist = Math.abs((fitIn + fitOut) / 2 - center);
-    if (!best || midCuts < best.mid_cuts || (midCuts === best.mid_cuts && dist < best.dist - 1e-6)) {
-      best = { in_s: fitIn, out_s: fitOut, mid_cuts: midCuts, dist, pause_aligned: midCuts === 0 };
+    const better = !best
+      || clipsPayoff < best.clips_payoff
+      || (clipsPayoff === best.clips_payoff && midCuts < best.mid_cuts)
+      || (clipsPayoff === best.clips_payoff && midCuts === best.mid_cuts && covPayoff > best.cov_payoff)
+      || (clipsPayoff === best.clips_payoff && midCuts === best.mid_cuts && covPayoff === best.cov_payoff && dist < best.dist - 1e-6);
+    if (better) {
+      best = {
+        in_s: fitIn,
+        out_s: fitOut,
+        mid_cuts: midCuts,
+        clips_payoff: clipsPayoff,
+        cov_payoff: covPayoff,
+        covers_payoff: covPayoff > 0,
+        dist,
+        pause_aligned: speechAware && words?.length ? midCuts === 0 : false,
+      };
     }
   }
   return best;
@@ -593,6 +629,11 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   }
 
   const speechByAsset = loadSpeechByAsset(store, project, ctx, reader);
+  const guidanceByAsset = activeGuidanceFactsByAsset(db, project, {
+    canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
+    isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
+    includeCrossProject: true,
+  });
   const assetCache = new Map();
   const getVideoAsset = (id) => {
     if (!assetCache.has(id)) assetCache.set(id, store.getAsset(id));
@@ -605,6 +646,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
   }).map((m) => {
     const a = getVideoAsset(m.asset);
     const sp = speechByAsset.get(ctx.canonicalAsset(m.asset)) ?? { words: [], spans: [] };
+    const gd = guidanceByAsset.get(m.asset) ?? { dead: [], payoffs: [] };
     return {
       ...m,
       asset_duration: Number(a?.duration) || null,
@@ -614,6 +656,8 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       hold: ctx.mergedHoldOf(m.asset),
       words: sp.words,
       speech_spans: sp.spans,
+      dead: gd.dead,
+      payoffs: gd.payoffs,
     };
   });
 
@@ -637,13 +681,18 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       if (nextAssigned && nextAssigned.asset === c.asset) continue;
 
       const used = usedByAsset.get(c.asset) ?? [];
-      const fitted = fitMomentToDuration(c, slot.duration_s, c.asset_duration, c.hold, used, { words: c.words, speechAware });
+      const fitted = fitMomentToDuration(c, slot.duration_s, c.asset_duration, c.hold, used, {
+        words: c.words, speechAware, dead: c.dead, payoffs: c.payoffs,
+      });
       if (!fitted) continue;
       const fitIn = fitted.in_s;
       const fitOut = fitted.out_s;
       if (!isOwner && !reader.shown({ asset: c.asset, in_s: fitIn, out_s: fitOut })) continue;
 
+      // Utility balances climax score with speech-pause cleanliness, payoff completion, and camera continuity.
       let utility = c.score;
+      if (fitted.clips_payoff > 0) utility -= 25 * fitted.clips_payoff;
+      if (fitted.covers_payoff) utility += isHeroHandover ? 8 : 3;
       if (speechAware && c.words.length) {
         utility += fitted.mid_cuts === 0 ? 0.35 : -1.0 * fitted.mid_cuts;
       }

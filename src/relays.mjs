@@ -60,6 +60,8 @@ export const RELAY_WRITES = Object.freeze({
   thread: { reach: false, why: 'a thread across scenes, with its notes; a no on a version or a check does not follow threads' },
   prior_route: { reach: false, why: 'records an earlier whole-film route and its pieces; a lane never changes or ends a prior route set by the owner' },
   project_premise: { reach: false, why: 'a one-sentence premise for the film; never replaces a premise set by the owner' },
+  range_fact: { reach: false, why: 'a canonical range fact on a clip interval; never supersedes a range fact set by the owner' },
+  range_fact_check: { reach: false, why: 'confirms or disputes another lane\'s range fact; never changes a range fact set or verified by the owner' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
 export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold']);
@@ -99,6 +101,14 @@ export function relayGuard(store) {
           return `the premise of work ${proj}`;
         }
       }
+    }
+    if (kind === 'range_fact' && typeof p.supersedes === 'string') {
+      const row = get('SELECT actor_type FROM range_facts WHERE id = ?', p.supersedes);
+      if (row?.actor_type === 'owner') return `range fact ${p.supersedes}`;
+    }
+    if (kind === 'range_fact_check' && typeof p.fact === 'string') {
+      const row = get('SELECT actor_type, checked_by_type FROM range_facts WHERE id = ?', p.fact);
+      if (row?.actor_type === 'owner' || row?.checked_by_type === 'owner') return `range fact ${p.fact}`;
     }
     if (kind === 'film_parts') {
       const proj = p.project ?? env?.project;

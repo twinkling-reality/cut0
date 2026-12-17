@@ -26,6 +26,7 @@ import { BOUND, boundGate } from './bound.mjs';
 import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
 import { SPLIT_EDIT_LINE, short, createDoorTools } from './door-tools.mjs';
+import { isRangeFactInput } from './range-facts-store.mjs';
 
 export { WITHHELD, looksLikeFile, SPLIT_EDIT_LINE, checkShape, DAEMON };
 
@@ -188,12 +189,15 @@ export function createDoor({
   const lists = (a, ctx) => Object.keys(RECORD_LISTS).filter((k) => Array.isArray(a[k])).flatMap((k) => {
     if (k === 'concepts') return [{ project: null, field: 'concepts', what: 'a concept (vocabulary of every project)' }];
     if (!LEVEL_LISTS[k]) return [];
-    return a[k].map((item, i) => levelPlace(
-      agentActor(ctx.lane),
-      LEVEL_LISTS[k],
-      item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { ...item, project: a.project } : item,
-      `${k}[${i}]`,
-    ));
+    return a[k].map((item, i) => {
+      if (k === 'facts' && isRangeFactInput(item)) return () => [{ project: a.project ?? null, field: `facts[${i}]`, what: 'a range fact' }];
+      return levelPlace(
+        agentActor(ctx.lane),
+        LEVEL_LISTS[k],
+        item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { ...item, project: a.project } : item,
+        `${k}[${i}]`,
+      );
+    });
   });
   function mintPlaces(b, w) {
     const given = (v) => v !== undefined && v !== null;

@@ -22,14 +22,15 @@ import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { checkShape } from './door-filter.mjs';
+import { queryRangeFacts } from './range-facts.mjs';
 
 const ONE = {
   concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state',
   links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff',
-  facts: 'fact', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change',
+  facts: 'fact', range_facts: 'range fact', fact_checks: 'fact check', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change',
   threads: 'thread', prior_routes: 'prior route',
 };
-const MANY = { scenes: 'scene changes', version_states: 'version states', prior_routes: 'prior routes' };
+const MANY = { scenes: 'scene changes', version_states: 'version states', prior_routes: 'prior routes', range_facts: 'range facts', fact_checks: 'fact checks' };
 
 // What export_fcpxml takes, at the top and on a range given as an object; and a field name that
 // looks like a split edit (sound and picture cut apart), which a range gives as audioStart and audioDuration.
@@ -149,6 +150,19 @@ export function createDoorTools({
       const v = w && wordsView(w);
       const who = w.author === 'owner' ? 'owner' : 'relayed';
       return v && { id: w.id, type: 'owner_words', voice: who, line: v.withheld ? `${who} words [withheld]` : `${who}: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}` };
+    }
+    if (hit.type === 'range_fact') {
+      const rf = store.getRangeFact(hit.ref);
+      if (!rf || rf.superseded_by) return null;
+      const isSp = String(rf.kind ?? '').toLowerCase().includes('speech');
+      if (rf.class === 'N' || (rf.class === 'D' && !graph.allows('D')) || (rf.class === 'P' && !(isSp ? allowed('P', rf.project) : privateAllowed('P', rf.project)))) return null;
+      if (!visible({ asset: rf.asset, in_s: rf.from_s, out_s: rf.to_s })) return null;
+      return {
+        id: rf.id, type: 'range_fact', uri: rf.uri, subject: rf.subject, asset: rf.asset,
+        from_s: rf.from_s, to_s: rf.to_s, kind: rf.kind, label: rf.label, source: rf.source, checked: rf.checked,
+        line: `${rf.kind}${rf.label ? ` (${short(rf.label, 60)})` : ''} on ${rf.asset} ${rf.from_s}-${rf.to_s} s (${rf.source}, ${rf.checked})`,
+        status: rf.checked,
+      };
     }
     return null;
   }
@@ -272,7 +286,7 @@ export function createDoorTools({
       const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
       if (a.project !== undefined) store.needProject(a.project);
       const types = a.type ? [].concat(a.type) : undefined;
-      const known = ['claim', 'observation', 'post', 'owner_words', 'asset', ...GRAPH_TYPES];
+      const known = ['claim', 'observation', 'post', 'owner_words', 'asset', 'fact', 'range_fact', ...GRAPH_TYPES];
       if (types && types.some((t) => !known.includes(t))) throw new Refusal({ field: 'type', fix: `type is one of ${known.join(', ')}.` });
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
@@ -281,6 +295,49 @@ export function createDoorTools({
       if (phrasings.length) {
         if (types && types.some((t) => !GRAPH_TYPES.includes(t))) throw new Refusal({ field: 'type', fix: `phrasings search story records: type is one of ${GRAPH_TYPES.join(', ')}, or left out for precedents, decisions and concepts.` });
         return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types, limit }));
+      }
+      if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
+        if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });
+        const fromS = a.in !== undefined && a.in !== null ? Number(readTime(a.in)?.toNumber()) : null;
+        const toS = a.out !== undefined && a.out !== null ? Number(readTime(a.out)?.toNumber()) : null;
+        const res = queryRangeFacts(
+          store,
+          a.project,
+          {
+            asset: a.asset ?? null,
+            kind: a.kind ?? null,
+            label: a.label ?? null,
+            q: isStr(a.text) ? a.text : null,
+            source: a.source ?? null,
+            checked: a.checked ?? a.status ?? null,
+            from_s: Number.isFinite(fromS) ? fromS : null,
+            to_s: Number.isFinite(toS) ? toS : null,
+            limit,
+          },
+          {
+            owner: false,
+            seen: (p, cls) => privateAllowed(cls, p),
+            speechSeen: (p, cls) => allowed(cls, p),
+            shown: visible,
+            lane: ctx.lane,
+          },
+          { bound: boundOf(ctx) },
+        );
+        const mapped = res.facts.map((f) => ({
+          id: f.id,
+          type: 'range_fact',
+          uri: f.id.startsWith('rf') ? `cut0://fact/${f.id}` : f.subject,
+          subject: f.subject,
+          asset: f.asset,
+          from_s: f.from_s,
+          to_s: f.to_s,
+          kind: f.kind,
+          label: f.label,
+          source: f.source,
+          checked: f.checked,
+          line: `${f.kind}${f.label ? ` (${short(f.label, 60)})` : ''} on ${f.asset} ${f.from_s}-${f.to_s} s (${f.source}, ${f.checked})`,
+        }));
+        return out(mapped);
       }
       let items = [];
       if (isStr(a.text)) {

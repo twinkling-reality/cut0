@@ -36,6 +36,7 @@ import { roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
 import { sceneStore } from './scenes.mjs';
 import { batchStore } from './batches.mjs';
+import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
   JOB_PLAN, RESOURCES, FIRST_ANALYSIS_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
@@ -508,9 +509,21 @@ export function openStore(file, {
       return { kind: 'connector', project: c.project ?? null, ref: null, about: null, class: c.folder !== undefined ? 'N' : 'D', payload: { ...c, request: requestMeta(request) } };
     },
     ...Object.fromEntries(Object.entries(OWNER_LEVEL_OPS).map(([op, kind]) => [op, (input, request) => {
+      if (op === 'fact' && isRangeFactInput(input)) {
+        const d = store.rangeFactDraft(OWNER, input?.project, input);
+        return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+      }
       const d = store.levelDraft(OWNER, kind, input ?? {});
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
     }])),
+    range_fact(input, request) {
+      const d = store.rangeFactDraft(OWNER, input?.project, input ?? {});
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
+    range_fact_check(input, request) {
+      const d = store.rangeFactCheckDraft(OWNER, input?.project, input ?? {});
+      return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
+    },
     role_merge(input, request) {
       const d = store.roleMergeDraft(input ?? {});
       return { ...d, payload: { ...d.payload, request: requestMeta(request) } };
@@ -1266,6 +1279,11 @@ export function openStore(file, {
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
   Object.assign(store, sceneStore({ db, tx, append }));
   Object.assign(store, batchStore({ db, tx, append, needProject, head: () => head, daemon: DAEMON }));
+  Object.assign(store, rangeFactStore(db, {
+    append, tx, needProject,
+    getAsset: (id) => assetOut(q.asset.get(id)),
+    inProject: (project, id) => !!q.inProject.get(project, id),
+  }));
   Object.assign(store, levelStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),

@@ -11,6 +11,7 @@ import { applyLevels } from './levels.mjs';
 import { applyRoles } from './roles.mjs';
 import { applyScenes } from './scenes.mjs';
 import { applyBatches } from './batches.mjs';
+import { applyRangeFacts } from './range-facts-store.mjs';
 import { COLS, ZERO, VIEWS, VIEW_INDEXES, VIEW_TABLES, SCHEMA_HASH } from './store-schema.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -632,6 +633,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       applyRoles(db, ev, p);
       applyScenes(db, ev, p);
       applyBatches(db, ev, p);
+      applyRangeFacts({ db, index }, ev, p);
       break;
   }
   if (ev.project && ev.kind !== 'project') {

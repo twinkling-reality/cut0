@@ -10,6 +10,7 @@ import { underHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const EXCITE_RE = /laugh|giggl|chuckl|snicker|cackle|cheer|applau|crowd|scream|whoop|singing|shout|yell|yay/i;
@@ -325,7 +326,24 @@ function scoreWindow(a, b, sigs) {
     parts.push({ label: 'line said', pts: speechPts });
   }
 
-  const total = round2(clamp(motionPts + loudPts + excitePts + visionPts + speechPts, 0, 100));
+  // 6. Verified range facts (payoff/peak bonus, incomplete-payoff penalty, dead_range penalty).
+  let factDelta = 0;
+  const payoffs = sigs.payoffs ?? [];
+  const dead = sigs.dead ?? [];
+  if (payoffs.length) {
+    const covered = payoffs.find((pf) => pf.from_s >= a - 0.15 && pf.to_s <= b + 0.15);
+    if (covered) {
+      factDelta += 15;
+      parts.push({ label: covered.label ? `payoff: ${covered.label}` : 'verified payoff', pts: 15 });
+    } else if (payoffs.some((pf) => pf.from_s < b + 1.5 && pf.to_s > b + 0.08 && pf.to_s <= b + 4.0)) {
+      factDelta -= 12;
+    }
+  }
+  if (dead.length && dead.some((d) => d.from_s < b - 1e-4 && d.to_s > a + 1e-4)) {
+    factDelta -= 40;
+  }
+
+  const total = round2(clamp(motionPts + loudPts + excitePts + visionPts + speechPts + factDelta, 0, 100));
   parts.sort((x, y) => y.pts - x.pts || x.label.localeCompare(y.label));
   return { score: total, why: parts.map((p) => p.label) };
 }
@@ -370,6 +388,11 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
   const muted = mutedBy(store);
   const ctx = createProjectContext(store, project, reader);
   const filmUses = filmUsesByAsset(store, project, reader);
+  const guidanceByAsset = activeGuidanceFactsByAsset(db, project, {
+    canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
+    isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
+    includeCrossProject: true,
+  });
 
   const dateMatches = (takenStr) => {
     if (!from && !to) return true;
@@ -418,8 +441,41 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
       speechRanges.push([s.in_s, s.out_s]);
     }
 
-    const baseSigs = { motion, loud, soundWindows, visionFrames, speechRanges, segMotion: null, segLoud: null, segSpeech: null };
+    const guidance = guidanceByAsset.get(a.id) ?? { dead: [], payoffs: [] };
+    const deadRanges = guidance.dead;
+    const payoffRanges = guidance.payoffs;
+    const baseSigs = { motion, loud, soundWindows, visionFrames, speechRanges, segMotion: null, segLoud: null, segSpeech: null, dead: deadRanges, payoffs: payoffRanges };
     const candidates = [];
+    const clipDur = Number(a.duration) || 0;
+
+    // Subtract verified dead ranges from a candidate interval, keeping clean pieces >= 0.5 s.
+    const cleanPieces = (inS, outS) => {
+      let pieces = [[inS, outS]];
+      for (const d of deadRanges) {
+        const next = [];
+        for (const [pa, pb] of pieces) {
+          if (d.to_s <= pa + 1e-4 || d.from_s >= pb - 1e-4) { next.push([pa, pb]); continue; }
+          if (d.from_s - pa >= 0.5) next.push([pa, round6(d.from_s)]);
+          if (pb - d.to_s >= 0.5) next.push([round6(d.to_s), pb]);
+        }
+        pieces = next;
+      }
+      return pieces;
+    };
+
+    const extendForPayoff = (inS, outS) => {
+      let end = outS;
+      for (const pf of payoffRanges) {
+        if (pf.from_s <= end + 1.5 && pf.to_s > end + 0.08 && pf.to_s <= end + 4.0) {
+          const want = round6(Math.min(clipDur > 0 ? clipDur : pf.to_s + 0.1, pf.to_s + 0.1));
+          if (maxS !== null && want - inS > maxS + 1e-6) continue;
+          if (Array.isArray(hold) && overlaps(inS, want, hold)) continue;
+          if (deadRanges.some((d) => d.from_s < want - 1e-4 && d.to_s > inS + 1e-4)) continue;
+          if (want > end) end = want;
+        }
+      }
+      return end;
+    };
 
     if (segObs.length) {
       for (const seg of segObs) {
@@ -431,19 +487,23 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
           segLoud: typeof seg.value?.loudness === 'number' ? seg.value.loudness : null,
           segSpeech: typeof seg.value?.speech === 'number' ? seg.value.speech : null,
         };
-        if (maxS !== null && seg.out_s - seg.in_s > maxS + 1e-6) {
-          const [wa, wb] = peakSubWindow(seg.in_s, seg.out_s, maxS, sigs);
-          if (!Array.isArray(hold) || !overlaps(wa, wb, hold)) candidates.push({ in_s: wa, out_s: wb, sigs });
-        } else {
-          candidates.push({ in_s: round6(seg.in_s), out_s: round6(seg.out_s), sigs });
+        for (const [pa, pb] of cleanPieces(round6(seg.in_s), round6(seg.out_s))) {
+          const extB = extendForPayoff(pa, pb);
+          if (maxS !== null && extB - pa > maxS + 1e-6) {
+            const [wa, wb] = peakSubWindow(pa, extB, maxS, sigs);
+            if (!Array.isArray(hold) || !overlaps(wa, wb, hold)) candidates.push({ in_s: wa, out_s: wb, sigs });
+          } else {
+            candidates.push({ in_s: pa, out_s: extB, sigs });
+          }
         }
       }
-    } else if (motion || loud || soundWindows.length || visionFrames.length || speechRanges.length) {
+    } else if (motion || loud || soundWindows.length || visionFrames.length || speechRanges.length || payoffRanges.length) {
       const dur = Number(a.duration) || Math.max(
         motion?.times?.at(-1) ?? 0,
         soundWindows.length ? Math.max(...soundWindows.map((w) => (Number(w.t) || 0) + (Number(w.d) || 1))) : 0,
         visionFrames.length ? Math.max(...visionFrames.map((f) => (Number(f.t) || 0) + 1)) : 0,
         speechRanges.length ? Math.max(...speechRanges.map(([, e]) => e)) : 0,
+        payoffRanges.length ? Math.max(...payoffRanges.map((pf) => pf.to_s)) : 0,
       );
       if (dur > 0) {
         const winLen = Math.min(dur, maxS ?? Math.min(dur, 6));
@@ -452,10 +512,24 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
           const e = Math.min(dur, s + winLen);
           if (e - s < 0.5) continue;
           if (Array.isArray(hold) && overlaps(s, e, hold)) { heldCount++; continue; }
-          candidates.push({ in_s: round6(s), out_s: round6(e), sigs: baseSigs });
+          for (const [pa, pb] of cleanPieces(round6(s), round6(e))) {
+            candidates.push({ in_s: pa, out_s: extendForPayoff(pa, pb), sigs: baseSigs });
+          }
           if (e >= dur) break;
         }
       }
+    }
+
+    // Ensure every verified payoff range also produces a direct candidate window if not already covered.
+    for (const pf of payoffRanges) {
+      const pfIn = round6(Math.max(0, pf.from_s - 0.5));
+      const pfOut = round6(clipDur > 0 ? Math.min(clipDur, Math.max(pf.to_s + 0.15, pfIn + 1.0)) : Math.max(pf.to_s + 0.15, pfIn + 1.0));
+      if (pfOut - pfIn < 0.5) continue;
+      if (maxS !== null && pfOut - pfIn > maxS + 1e-6) continue;
+      if (Array.isArray(hold) && overlaps(pfIn, pfOut, hold)) continue;
+      if (deadRanges.some((d) => d.from_s < pfOut - 1e-4 && d.to_s > pfIn + 1e-4)) continue;
+      const already = candidates.some((c) => pf.from_s >= c.in_s - 0.15 && pf.to_s <= c.out_s + 0.15);
+      if (!already) candidates.push({ in_s: pfIn, out_s: pfOut, sigs: baseSigs });
     }
 
     const usedRanges = filmUses.get(a.id)?.ranges ?? [];

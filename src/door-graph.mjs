@@ -32,6 +32,8 @@ import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
 import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
+import { isRangeFactInput } from './range-facts-store.mjs';
+import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -52,7 +54,7 @@ const PROPOSE_LEVEL_FIELDS = {
 };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route' };
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, range_facts: 'range_fact', fact_checks: 'range_fact_check', scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route' };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
@@ -425,6 +427,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     for (const k of Object.keys(RECORD_LISTS).filter((x) => lists.includes(x))) {
       if (LEVEL_LISTS[k]) {
         out[k] = a[k].map((item, i) => {
+          if (k === 'facts' && isRangeFactInput(item)) {
+            try { return store.addRangeFact(env, project, item).id; } catch (e) { throw at(e, `${k}[${i}]`); }
+          }
           if (item && typeof item === 'object' && !Array.isArray(item)) {
             if (PROPOSE_LEVEL_FIELDS[k]) {
               const extra = unknownFields(item, PROPOSE_LEVEL_FIELDS[k], { what: LEVEL_LISTS[k] });
@@ -435,6 +440,18 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
           }
           const input = item && typeof item === 'object' && !Array.isArray(item) && LEVEL_PROJECT_LISTS.has(k) ? { ...item, project } : item;
           try { return store.addLevel(env, LEVEL_LISTS[k], input).id; } catch (e) { throw at(e, `${k}[${i}]`); }
+        });
+        continue;
+      }
+      if (k === 'range_facts') {
+        out[k] = a[k].map((item, i) => {
+          try { return store.addRangeFact(env, project, item).id; } catch (e) { throw at(e, `${k}[${i}]`); }
+        });
+        continue;
+      }
+      if (k === 'fact_checks') {
+        out[k] = a[k].map((item, i) => {
+          try { return store.checkRangeFact(env, project, item).id; } catch (e) { throw at(e, `${k}[${i}]`); }
         });
         continue;
       }
@@ -573,6 +590,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
     const levels = levelsView(project);
+    const verifiedFacts = briefVerifiedFacts(store, project, { reader: briefReader });
     const rawRes = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
@@ -580,8 +598,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       scenes: scenesOf(project),
       levels,
+      verified_facts: verifiedFacts,
       continuity,
-      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, continuity.uri],
+      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
     };
     const res = guard(rawRes);
@@ -740,6 +759,18 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/levels\/([^/]+)$/.exec(uri))) { store.needProject(m[1]); return { uri, ...levelsView(m[1]) }; }
     if (uri === 'cut0://skills') return { uri, skills: store.skills(), use: 'The person\'s skill with each concept: met, guided, unaided and explained. Learned means done unaided in a later work. There are no scores.' };
     if ((m = /^cut0:\/\/bible\/([a-z0-9-]{1,64})$/.exec(uri))) { found(store.getIdentity(m[1]), 'identity', m[1]); return { uri, mimeType: 'text/markdown', markdown: bibleOf(m[1]) }; }
+    if ((m = /^cut0:\/\/fact\/(rf\d+)$/.exec(uri))) {
+      const rf = store.getRangeFact(m[1]);
+      if (!rf) throw new Refusal({ field: 'uri', fix: `no fact ${m[1]}.` }, 404);
+      const isSp = String(rf.kind ?? '').toLowerCase().includes('speech');
+      if (rf.class === 'N' || (rf.class === 'D' && !seen(rf.project, 'D')) || (rf.class === 'P' && !(isSp ? speechSeen(rf.project, 'P') : seen(rf.project, 'P')))) {
+        throw new Refusal({ field: 'uri', fix: `no fact ${m[1]}.` }, 404);
+      }
+      if (!shown({ asset: rf.asset, in_s: rf.from_s, out_s: rf.to_s })) {
+        throw new Refusal({ field: 'uri', fix: `${m[1]} is about media the owner holds; it is not shared.` }, 403);
+      }
+      return { uri, fact: rf };
+    }
     if ((m = /^cut0:\/\/(fact|override|arc|series|setup|payoff|reference|lift|conflict)\/([a-z]\d+)$/.exec(uri))) return { uri, [m[1]]: found(levelRecordView(m[1], m[2]), m[1], m[2]) };
     if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(bound), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
@@ -900,6 +931,20 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return {
         uri,
         ...assembleBeatFit(store, proj, { ...opts, song }, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
+      };
+    }
+    if (uri.startsWith('cut0://facts/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const fm = /^cut0:\/\/facts\/([^/]+)$/.exec(baseUri);
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>[?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&limit=].' });
+      let proj;
+      try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>.' }); }
+      if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
+      return {
+        uri,
+        ...queryRangeFacts(store, proj, parseFactsQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }, { bound }),
       };
     }
     if (uri.startsWith('cut0://explain/')) {
