@@ -20,6 +20,7 @@ import { remuxable, makeRemux, run, withQos, qosNow, nicedCmd, metaOfTags, sound
 import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
+import { measureReferenceAsset } from './reference-metrics.mjs';
 
 const VISION_TOLERANCE = 0.5; // seconds: each sample is the nearest frame that decodes cheaply
 const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read from its proxy
@@ -157,7 +158,7 @@ export function createIngest({
         const { asset, added: isNew } = store.recordAsset(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
         if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
         if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
-        if (isNew) { added++; queueAsset(job.project, asset, job.id); }
+        if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }
       } catch (e) {
         failed++;
         log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
@@ -166,7 +167,7 @@ export function createIngest({
     return { note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}`, data: { files: files.length, added, failed, skipped: skipped.length } };
   }
 
-  function queueAsset(project, asset, after) {
+  function queueAsset(project, asset, after, { reference = false } = {}) {
     const ref = asset.id;
     if (canMeta(project, asset)) store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
     const proxy = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
@@ -179,7 +180,11 @@ export function createIngest({
       ids.push(sound.id);
       ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
     }
-    if (asset.type === 'audio') store.enqueueJob({ project, ref, kind: 'music', after: [sound.id] });
+    const isRef = reference || store.assetPaths(ref, project).some((p) => p.reference);
+    if (asset.type === 'audio' || (isRef && audio)) {
+      const mJob = store.enqueueJob({ project, ref, kind: 'music', after: sound ? [sound.id] : [after] });
+      if (isRef && asset.type === 'video') ids.push(mJob.id);
+    }
     if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
     if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxy.id] }).id);
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
@@ -562,23 +567,43 @@ export function createIngest({
       windows: used.sound?.value.windows ?? [], momentary: used.loud?.value ?? null, motion: used.motion?.value ?? null,
       speech: speechLines.map((o) => [o.about.in_s, o.about.out_s]),
     });
-    if (!pieces.length) return { status: 'skipped', note: 'nothing to segment' };
-    const env = await actor('segment', 'cut0 moments');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: SEGMENT });
-    const derived = [used.sound?.id, used.loud?.id, used.motion?.id].filter(Boolean);
-    const items = [];
-    for (const p of pieces) {
-      let r;
-      try { r = toRange(asset, p.t, p.t_end); } catch { continue; }
-      if (Array.isArray(hold) && overlaps(p.t, p.t_end, hold)) continue;
-      items.push({
-        name: 'segment.moment', about: { asset: asset.id, in: r.in.toString(), out: r.out.toString() }, derived,
-        value: { why: p.why, speech: p.speech, loudness: p.loudness, motion: p.motion, sound: p.sound },
-        text: [...p.why, p.sound?.replace(/_/g, ' '), p.speech > 0.5 ? 'speech' : ''].filter(Boolean).join(' '),
-      });
+    const isRef = asset.type === 'video' && store.assetPaths(asset.id, job.project).some((p) => p.reference);
+    if (!pieces.length && !isRef) return { status: 'skipped', note: 'nothing to segment' };
+    let segCount = 0;
+    if (pieces.length) {
+      const env = await actor('segment', 'cut0 moments');
+      const run = store.startRun(env, job.project, { asset: asset.id, params: SEGMENT });
+      const derived = [used.sound?.id, used.loud?.id, used.motion?.id].filter(Boolean);
+      const items = [];
+      for (const p of pieces) {
+        let r;
+        try { r = toRange(asset, p.t, p.t_end); } catch { continue; }
+        if (Array.isArray(hold) && overlaps(p.t, p.t_end, hold)) continue;
+        items.push({
+          name: 'segment.moment', about: { asset: asset.id, in: r.in.toString(), out: r.out.toString() }, derived,
+          value: { why: p.why, speech: p.speech, loudness: p.loudness, motion: p.motion, sound: p.sound },
+          text: [...p.why, p.sound?.replace(/_/g, ' '), p.speech > 0.5 ? 'speech' : ''].filter(Boolean).join(' '),
+        });
+      }
+      if (items.length) store.observe(run, items);
+      segCount = items.length;
     }
-    if (items.length) store.observe(run, items);
-    return { note: `${items.length} moments` };
+    let refNote = '';
+    if (isRef && !hold) {
+      const refMetrics = measureReferenceAsset(store, job.project, asset.id);
+      if (refMetrics) {
+        const refEnv = await actor('reference', 'cut0 reference metrics');
+        const refRun = store.startRun(refEnv, job.project, { asset: asset.id, params: { min_shot_s: 0.25, beat_tol_s: 0.12 } });
+        store.observe(refRun, [{
+          name: 'reference.metrics',
+          derived: refMetrics.derived_from,
+          value: refMetrics,
+          text: `reference ${refMetrics.shots.shot_count} shots avg ${refMetrics.shots.avg_shot_s ?? 0}s`,
+        }]);
+        refNote = `; reference measured (${refMetrics.shots.shot_count} shots)`;
+      }
+    }
+    return { note: `${segCount} moments${refNote}` };
   }
 
   async function hash(job) {

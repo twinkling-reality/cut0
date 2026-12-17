@@ -27,6 +27,7 @@ import { compareVersions } from './compare.mjs';
 import { continuityOf, continuitySummary, checkLoudnessThreshold } from './continuity.mjs';
 import { rankMoments, parseMomentsQuery } from './moments.mjs';
 import { resolveTimecode } from './resolve.mjs';
+import { projectReferences } from './reference-metrics.mjs';
 import { countersOf, createChecks } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
@@ -758,6 +759,26 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, previews 
         if (k !== 't') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://resolve: only t is supported.` });
       }
       return { uri, ...resolveTimecode(store, proj, { sequence, t: query.get('t'), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
+    if (uri.startsWith('cut0://references/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const rm = /^cut0:\/\/references\/([^/]+)$/.exec(baseUri);
+      if (!rm) throw new Refusal({ field: 'uri', fix: 'references address is cut0://references/<project>[?asset=<aid>&version=<ref>].' });
+      let proj;
+      try { proj = decodeURIComponent(rm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'references address is cut0://references/<project>.' }); }
+      for (const k of query.keys()) {
+        if (k !== 'asset' && k !== 'version') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://references: only asset and version are supported.` });
+      }
+      return {
+        uri,
+        ...projectReferences(store, proj, {
+          asset: query.get('asset') || null,
+          version: query.get('version') || null,
+          reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
+        }),
+      };
     }
     if (uri.startsWith('cut0://scene/')) {
       const qIdx = uri.indexOf('?');
