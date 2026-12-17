@@ -1,6 +1,7 @@
+// The board's calls to its daemon: the owner session lives in an HttpOnly SameSite=Strict cookie
+// (never readable by page script), surviving reloads, extra tabs, and daemon restarts. First-page
+// /api/owner/begin and /finish as before.
 import { sseParser } from './model.js';
-
-const SESSION = 'x-cut0-session';
 
 export class Refused extends Error {
   constructor(line, status = 0, error = null, problems = []) {
@@ -24,15 +25,24 @@ async function answer(r) {
 }
 
 export function createApi() {
-  let session = null;
-  const headers = (extra = {}) => ({ [SESSION]: session, ...extra });
-  const post = (path, body) => fetch(path, { method: 'POST', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify(body) }).then(answer);
+  const post = (path, body = {}) => fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then(answer);
   return {
+    status: () => fetch('/api/session/status', { credentials: 'same-origin' }).then(answer),
     async open(code) {
-      const r = await fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
-      session = (await answer(r)).session;
+      await post('/api/session', { code });
     },
-    read: (path) => fetch(path, { headers: headers() }).then(answer),
+    async signInPasskey() {
+      const begin = await post('/api/session/passkey/begin', {});
+      const cred = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(begin.publicKey) }).catch(() => null);
+      if (!cred) throw new Refused('Sign-in cancelled: the passkey was not given.');
+      return post('/api/session/passkey/finish', { assertion: cred.toJSON() });
+    },
+    read: (path) => fetch(path, { credentials: 'same-origin' }).then(answer),
     post,
     async act(ops) {
       const begin = await post('/api/owner/begin', { ops });
@@ -54,7 +64,7 @@ export function createApi() {
           let wait = 2000;
           try {
             ctrl = new AbortController();
-            const r = await fetch('/api/owner/stream', { headers: headers(last ? { 'last-event-id': last } : {}), signal: ctrl.signal });
+            const r = await fetch('/api/owner/stream', { credentials: 'same-origin', headers: last ? { 'last-event-id': last } : {}, signal: ctrl.signal });
             if (r.status === 401) { onMessage({ event: 'gone', data: {} }); return; }
             if (r.status === 429) wait = 10000;
             else if (r.ok && r.body) {

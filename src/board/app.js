@@ -279,7 +279,26 @@ function draw() {
   if (STORY) queueMicrotask(backdrop);
   cancelAnimationFrame(frame);
   frame = 0;
-  if (st.gone) return only(root, NO_SESSION);
+  if (st.gone) {
+    if (st.canSignIn) {
+      return only(root, st.signInNote || 'Sign in with your passkey to open the board.', {
+        label: 'Sign in with passkey',
+        onClick: async () => {
+          try {
+            st.signInNote = null;
+            await api.signInPasskey();
+            st.gone = false;
+            st.canSignIn = false;
+            await bootBoard();
+          } catch (e) {
+            st.signInNote = e instanceof Refused ? e.line : 'Passkey sign-in did not finish.';
+            draw();
+          }
+        },
+      });
+    }
+    return only(root, NO_SESSION);
+  }
   if (!st.film.root.children.length) return only(root, st.said || 'No film yet. Once cut0 reads your Final Cut library, its projects appear here.');
   if (roomOpen()) {
     st.choosing = st.hover?.startsWith('scene:project:') ? st.hover : null;
@@ -1221,11 +1240,7 @@ if (STORY) {
 // A hidden tab asks for nothing; shown again, it draws.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && st.read) draw(); });
 
-async function start() {
-  const code = new URLSearchParams(location.hash.slice(1)).get('code');
-  history.replaceState(null, '', location.pathname + location.search);
-  if (!code) { st.gone = true; return draw(); }
-  try { await api.open(code); } catch { st.gone = true; return draw(); }
+async function bootBoard() {
   const state = await api.read('/api/board/state');
   const asked = new URLSearchParams(location.search).get('project');
   const list = Array.isArray(state.projects) ? state.projects : [];
@@ -1242,13 +1257,32 @@ async function start() {
   await reread();
   fit(false);
   api.stream((msg) => {
-    if (msg.event === 'gone') { st.gone = true; draw(); return; }
+    if (msg.event === 'gone') {
+      st.gone = true;
+      api.status().then((s) => { st.canSignIn = !!s?.can_passkey_signin; draw(); }).catch(() => draw());
+      return;
+    }
     for (const m of [panel, media, stats, branch]) m?.update({ message: msg });
     st.agents?.message(msg);
     const r = st.live.apply(msg, st.film);
     if (r.reread) rereadSoon();
     if (r.changed) { st.plane = layout(); if (ROW) rowOut(); draw(); }
   });
+}
+
+async function start() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('code');
+  history.replaceState(null, '', location.pathname + location.search);
+  if (code) {
+    try { await api.open(code); } catch {
+      const s = await api.status().catch(() => null);
+      if (!s?.signed_in) { st.gone = true; st.canSignIn = !!s?.can_passkey_signin; return draw(); }
+    }
+  } else {
+    const s = await api.status().catch(() => null);
+    if (!s?.signed_in) { st.gone = true; st.canSignIn = !!s?.can_passkey_signin; return draw(); }
+  }
+  await bootBoard();
 }
 const partIndex = (id) => st.story.lay?.parts.findIndex((p) => p.id === id) ?? -1;
 function goTo({ part, version } = {}) {

@@ -474,6 +474,11 @@ function card(st, on, W, H) {
     out ? h('div', { class: 'part' }, h('p', { class: 'label', text: 'Out' }), out) : null);
 }
 
-export function only(root, line) {
-  root.replaceChildren(h('p', { class: 'only', text: line }));
+export function only(root, line, action = null) {
+  if (!action) {
+    root.replaceChildren(h('p', { class: 'only', text: line }));
+    return;
+  }
+  const btn = h('button', { type: 'button', class: 'glass-filled only-action', text: action.label, onclick: action.onClick });
+  root.replaceChildren(h('div', { class: 'only' }, h('p', { text: line }), btn));
 }
