@@ -67,7 +67,7 @@ const storyCache = new WeakMap();
 const storyShownIds = new WeakMap();
 let nextStoryShownId = 1;
 const storyShownKey = (fn) => {
-  if (typeof fn !== 'function') return 'none';
+  if (!fn || (typeof fn !== 'function' && typeof fn !== 'object')) return 'none';
   let id = storyShownIds.get(fn);
   if (!id) { id = nextStoryShownId++; storyShownIds.set(fn, id); }
   return String(id);
@@ -80,11 +80,12 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   checkProjectId(project, 'project');
   store.needProject(project);
   const head = store.head?.()?.hash ?? null;
-  const previewVer = previews ? (typeof previews.version === 'function' ? previews.version() : null) : 0;
+  const previewVer = previews ? (typeof previews.version === 'function' ? previews.version() : null) : 'none';
+  const previewKey = previews && previewVer !== null ? `${storyShownKey(previews)}:${previewVer}` : previewVer;
   const runnerVer = runner && reader.owner
-    ? (typeof store.activity?.lastId === 'function' ? `${store.activity.lastId()}|${runner.live?.size ?? 0}` : null)
+    ? (typeof store.activity?.lastId === 'function' ? `${storyShownKey(runner)}:${store.activity.lastId()}|${runner.live?.size ?? 0}` : null)
     : '';
-  const canCache = head !== null && previewVer !== null && runnerVer !== null;
+  const canCache = head !== null && previewKey !== null && runnerVer !== null;
   let cacheSlot = null;
   let cacheKey = null;
   if (canCache) {
@@ -95,8 +96,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     }
     const visKey = reader.owner
       ? 'O'
-      : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
-    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewVer}\0${runnerVer}`;
+      : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
+    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}`;
     const hit = cacheSlot.entries.get(cacheKey);
     if (hit && Date.now() < hit.minTokenExpiry) {
       const needsPreviewKick = scene !== null && reader.owner && hit.res.film?.preview && !['ready', 'none'].includes(hit.res.film.preview.status);

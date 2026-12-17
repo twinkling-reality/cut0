@@ -599,7 +599,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     briefMemo.byKey.set(bKey, entry);
     return entry;
   };
-  const brief = (a = {}) => ({ ...briefCached(a).res });
+  const brief = (a = {}) => {
+    const r = briefCached(a).res;
+    return { ...r, standing: [...r.standing] };
+  };
   function precedentsOf(project, sceneText) {
     store.needProject(project);
     const named = sceneText ? store.sceneFor(project, sceneText) : null;

@@ -314,7 +314,7 @@ export function createDoorTools({
       need(ctx, 'read');
       const { res, prefixBuf, pushedIds, standingById } = graph.briefCached(a);
       const rolesPart = guard(graph.roles(ctx.lane, boundOf(ctx), standingById));
-      const out = { ...res, ...rolesPart };
+      const out = { ...res, standing: [...res.standing], ...rolesPart };
       const rolesJson = JSON.stringify(rolesPart);
       if (prefixBuf && rolesJson.length > 2 && rolesJson.startsWith('{')) {
         markClean(out, [prefixBuf, Buffer.from(`,${rolesJson.slice(1)}`)]);
