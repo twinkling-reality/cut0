@@ -1024,8 +1024,12 @@ export function createPreviews({
     }
     return serveId(req, res, m[1], { pathOf });
   }
+  // A movie played as it is (work-folders/follower.mjs): asIsOf(id) is a function that serves it, or null.
+  let asIsOf = null;
   // One preview, for a caller that has checked access (the route above, or a post that carries it).
   async function serveId(req, res, id, { pathOf } = {}) {
+    const own = asIsOf ? asIsOf(String(id)) : null;
+    if (own) return own(req, res, { pathOf });
     const rec = PREVIEW_ID.test(String(id)) ? load(id) : null;
     if (!rec) return sendJson(res, 404, { error: 'no such preview' });
     let st;
@@ -1151,6 +1155,7 @@ export function createPreviews({
   return {
     request, named, lookup, lookupStill, prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     version: () => stateVer,
+    asIs(fn) { asIsOf = fn; },
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.

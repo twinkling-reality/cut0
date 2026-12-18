@@ -44,7 +44,7 @@ function resolvePartOrVersionRef(store, project, rawRef) {
   return ref;
 }
 
-function loadShotSignals(db, project, assetIds) {
+export function loadShotSignals(db, project, assetIds) {
   const map = new Map();
   if (!assetIds.size) return map;
   const ids = [...assetIds];
@@ -64,7 +64,7 @@ function loadShotSignals(db, project, assetIds) {
 }
 
 // Compute the best action frame timestamp inside [srcIn, srcOut] for one shot.
-function computeActionFrame(srcIn, srcOut, sigs, hold) {
+export function computeActionFrame(srcIn, srcOut, sigs, hold) {
   const mid = round6((srcIn + srcOut) / 2);
   if (srcOut <= srcIn + 0.05) return round6(srcIn);
   const motion = sigs?.get('motion.ydif') ? underHold({ name: 'motion.ydif', value: sigs.get('motion.ydif') }, hold)?.value : null;
@@ -112,7 +112,7 @@ function computeActionFrame(srcIn, srcOut, sigs, hold) {
 }
 
 // Compute the actual 16:9 crop shown in the film for one shot (especially vertical clips in a 16:9 band).
-function computeShotCrop(asset, srcIn, srcOut, sigs, hold, itemEffects = null) {
+export function computeShotCrop(asset, srcIn, srcOut, sigs, hold, itemEffects = null) {
   const { w, h } = displayDims(asset);
   const srcAspect = (w > 0 && h > 0) ? round3(w / h) : round3(TARGET_ASPECT);
   const isPortrait = h > w && w > 0;
@@ -399,14 +399,16 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
   return { ...fullResult, shots: fullResult.shots.slice(0, limit) };
 }
 
-export function createShotsViews({ store }) {
+// followed: the work folders (work-folders/follower.mjs), whose versions list their shots as their
+// files give them, with what, why, method and join; or null.
+export function createShotsViews({ store, followed = null }) {
   return {
     route(p, q) {
       if (p !== '/api/board/shots') return undefined;
       const project = q.get('project');
       checkProjectId(project, 'project');
       const { version, limit } = parseShotsQuery(q);
-      return shotsOfVersion(store, project, version, { limit }, OWNER_READER);
+      return followed?.shots(project, version, { limit }) ?? shotsOfVersion(store, project, version, { limit }, OWNER_READER);
     },
   };
 }

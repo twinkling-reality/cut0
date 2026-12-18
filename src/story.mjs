@@ -75,7 +75,7 @@ const storyShownKey = (fn) => {
 
 // reader: { owner, seen(project, class), shown(about), lane }, the owner's or an agent's (door-graph.mjs).
 // scene: the scene the tree starts at (an id or a key); by default the film.
-export function storyOf(store, project, { previews = null, runner = null, scene = null, reader } = {}) {
+export function storyOf(store, project, { previews = null, runner = null, scene = null, reader, followed = null } = {}) {
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
   store.needProject(project);
@@ -97,7 +97,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const visKey = reader.owner
       ? 'O'
       : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
-    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}`;
+    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed && reader.owner ? followed.version() : ''}`;
     const hit = cacheSlot.entries.get(cacheKey);
     if (hit && Date.now() < hit.minTokenExpiry) {
       const needsPreviewKick = scene !== null && reader.owner && hit.res.film?.preview && !['ready', 'none'].includes(hit.res.film.preview.status);
@@ -278,6 +278,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       if (reader.owner && rawExp.file) exp.file = rawExp.file;
       return Object.keys(exp).length ? exp : null;
     })();
+    // A version followed from a work folder plays the movie saved beside its file.
+    const fol = reader.owner && followed && refBranch ? followed.option(project, refBranch.id) : null;
     return {
       id: o.id, label: o.label, direction: refBranch?.direction ?? null, why, by, time,
       ...(refBranch ? { branch: refBranch.id, parent: refBranch.parent ?? null } : {}),
@@ -295,7 +297,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
       steps: steps.map((s) => ({ id: s.id, do: s.do, concept: s.technique ?? null })),
-      preview: held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide }),
+      preview: fol?.preview ?? (held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide })),
+      ...(fol ? { followed: fol.followed } : {}),
       ...(checks ? { checks } : {}),
       reasons: o.reasons(steps, told),
     };
@@ -753,7 +756,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const result = {
     project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
     prior_routes,
-    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), unplaced: rest,
+    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), unplaced: whole && reader.owner && followed ? [...rest, ...followed.unplaced(project)] : rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };
@@ -768,7 +771,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
 export const walk = (s) => [...s.choices.map((choice) => ({ choice, scene: s })), ...s.children.flatMap(walk)];
 
 // The owner's story on the board, and the owner's pick of one option.
-export function createStory({ store, previews, runner = null }) {
+export function createStory({ store, previews, runner = null, followed = null }) {
   // A choice of the story as it stands, with the scene it is on (null when unplaced).
   function choiceIn(project, choice, opts = {}) {
     const s = storyOf(store, project, { ...opts, reader: OWNER_READER });
@@ -839,7 +842,7 @@ export function createStory({ store, previews, runner = null }) {
     route(p, q) {
       if (p !== '/api/board/story') return undefined;
       if (q.has('part')) throw new Refusal({ field: 'part', fix: 'parts are scenes now: ask for &scene=<id or key> in place of &part=.' });
-      const res = storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER });
+      const res = storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER, followed });
       if (!getJsonBuf(res)) attachJsonBuf(res, Buffer.from(JSON.stringify(res)));
       return res;
     },

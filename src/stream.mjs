@@ -20,6 +20,10 @@
 //   jobs     ingest progress
 //   followed the Claude Code sessions followed now, each with its lanes and its task list (only
 //            when the daemon gives a source of them)
+//   work_folders the work folders followed now: how many are on, how many versions were found
+//            and how many files cannot be used, the newest of each by id, and a mark that changes
+//            with anything in them, so the board reads the story and the work folders again (only
+//            when the daemon gives a source of them; made again when that source says so)
 // running and followed are made again when the activity log's watchers are told (a row, a link, a
 // call in flight starting or ending); agents and waiting also after each event, and agents on a slow timer, for a
 // role going from active to idle; jobs each second.
@@ -76,9 +80,11 @@ const frame = ({ id, event, data, retry }) => `${retry ? `retry: ${retry}\n` : '
 
 // guard: the door's output filter. waiting(): the runs waiting on the owner (runner.mjs);
 // listens(): the listens waiting for a yes (listen.mjs); followed(): the Claude Code sessions
-export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, log = () => {}, ...options } = {}) {
+// followed now (claude-code/connector.mjs), or null for none; workFolders(): the work folders
+// followed now (work-folders/follower.mjs), or null for none.
+export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, log = () => {}, ...options } = {}) {
   const o = { ...STREAM, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
-  const states = followed ? [...STATES, 'followed'] : STATES;
+  const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : [])];
   const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
   const db = store.db;
   const q = {
@@ -212,6 +218,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),
     followed: () => ({ sessions: followed() }),
+    work_folders: () => workFolders(),
   };
   // A state is filtered again only when its source gives another value or the head moved (a path
   // the filter must catch may have come in). A source that fails keeps its last state.

@@ -22,6 +22,8 @@ a design.
   board on the same Mac.
 - [Follow Claude Code sessions](how-to/claude-code-sessions.md): turn a folder on or off, keep one
   session's text.
+- [Follow a work folder](how-to/work-folders.md): turn a folder on, and the version files and
+  preview movies an agent saves there become versions of their parts.
 - [Start Ask and Agent runs](how-to/runs.md): ask in plain words, agree to a plan, pick a version.
 - [Listen to a clip](how-to/listen-to-a-clip.md): let an agent measure a video's sound while it
   plays, with nothing downloaded.

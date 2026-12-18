@@ -44,6 +44,7 @@ A refused action says which field to fix.
 | `check` | A measurable rule made from a precedent, or a change to one. `asset` (optional) holds it for one clip's shots alone, for any measure but `export.duration`. A check made from a standing no refuses an export that breaks it. |
 | `allow` | Go against a standing no: `{"op": "allow", "ruling": "t12", "run": "run-4"}` allows it for that run alone, while the run is planned or going, checked again as it is written (an `allow` event naming the run); `{"op": "allow", "ruling": "t12", "for": "good"}` lifts it for good, written as a `reversal` of the no (with optional `text`, the owner's words) marked `"allow": "good"`. A ruling that is not a standing no, both `run` and `for`, or neither, is refused. Agreeing to a plan never allows a no, and a relay never lifts one or gives again one lifted for good: only this action does. |
 | `connector` | Turn a Claude Code folder on or off, or keep one session's full text. |
+| `work_folder` | Follow a work folder, read only, or stop: `{"op": "work_folder", "project", "folder": "<absolute path>", "on": true}`. While it is on, a version file saved there becomes a version of its part. Off by default. See [Follow a work folder](../how-to/work-folders.md). |
 | `identity`, `outlet`, `place` | An identity (a brand), an outlet where it publishes, and where a work sits. A relay never replaces one the owner set, and never moves a work out from under an identity or outlet check: only this action does. |
 | `lift`, `override` | Lift a precedent to a higher level, or set a rule aside in one work, with the owner's reason. A relayed override never sets aside an owner's pick, no or delegation, any standing no, or a check made from an owner's no or a standing no; a relayed override of an unlocked owner rule with no ruling behind it is accepted and only silences its warning in that work. |
 | `arc`, `series`, `setup`, `payoff` | Story structure across works. |
@@ -158,6 +159,7 @@ Settings are per project, written with the `setting` op.
 | --- | --- | --- |
 | `share.speech` | `true`, `false` | Transcript lines (class P) reach agents. Off by default. |
 | `share.private` | `true`, `false` | Private story records and other class P text reach agents. Off by default. |
+| `reasons.before_pick` | `true`, `false` | Agents' reasons show on the owner's board before the pick. On unless turned off; off, they wait for the pick or a `reveal`. What agents read of each other's reasons is not changed by it. |
 | `run.provider` | `"anthropic"`, `"any"` | Whether a run may send model calls to a provider other than Anthropic. `"any"` by default. |
 | `run.route` | `"anthropic"`, `"fireworks"` | Where a run sends its model calls: Anthropic, or Fireworks (Nexus Auto). `"anthropic"` by default. See [Runs](runs.md#route). |
 | `run.versions_max` | a whole number, 1 to 10 | The most versions one run may export, whatever its plan says. 4 by default: the board shows up to four versions of a scene side by side. |

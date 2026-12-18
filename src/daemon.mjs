@@ -29,6 +29,7 @@ import { BASE_LIMIT, SUGGESTED_FOLDER } from './fcp/bases.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createGuideViews } from './fcp/guides.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
+import { createWorkFolders } from './work-folders/follower.mjs';
 import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
@@ -308,6 +309,11 @@ export async function startDaemon(opts = {}) {
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
+  // Work folders the owner turned on, followed read only (none by default): a version file an agent
+  const workFolders = createWorkFolders({
+    store, dataDir: realData, keyDir: realKeys, previews, log, onChange: () => stream?.wake(['work_folders']),
+    ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
+  });
   // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).
   const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
   const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
@@ -342,9 +348,9 @@ export async function startDaemon(opts = {}) {
   // Durable unattended batches driven sequentially by the daemon (batches.mjs).
   batches = createBatches({ store, runner, previews, door, dataDir: realData, log, onActiveChange: syncKeepAwake, ...(opts.batches ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, log, ...(opts.stream ?? {}) });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
-  const story = createStory({ store, previews, runner });
+  const story = createStory({ store, previews, runner, followed: workFolders.story });
   createScenePlans({ store });
   createThreads({ store });
   createPriorRoutes({ store });
@@ -355,7 +361,7 @@ export async function startDaemon(opts = {}) {
   const coverageViews = createCoverageViews({ store });
   const copiesViews = createCopiesViews({ store });
   const ledgerViews = createLedgerViews({ store });
-  const shotsViews = createShotsViews({ store });
+  const shotsViews = createShotsViews({ store, followed: workFolders });
   const exportChecksViews = createExportChecksViews({ store });
   const peopleMomentsViews = createPeopleMomentsViews({ store });
   const speechMetaViews = createSpeechMetaViews({ store });
@@ -767,6 +773,8 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
+        const followedView = workFolders.route(p, url.searchParams);
+        if (followedView !== undefined) return sendJson(res, 200, followedView);
         const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
@@ -944,6 +952,7 @@ export async function startDaemon(opts = {}) {
     fcpWatch.stop();
     await door.bases.stop();
     claudeCode.stop();
+    await workFolders.stop();
     await ingest.stop();
     extractor.closeWorkers?.();
     closeVisualWorkers();
@@ -960,6 +969,7 @@ export async function startDaemon(opts = {}) {
     if (opts.fcpWatch !== false) fcpWatch.start();
     if (opts.fcpBases !== false) door.bases.start();
     if (opts.claudeCode !== false) claudeCode.start();
+    if (opts.workFolders !== false) workFolders.start();
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
   } catch (e) {
@@ -969,7 +979,7 @@ export async function startDaemon(opts = {}) {
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     get ownerSession() { return session; }, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),

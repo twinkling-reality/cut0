@@ -19,6 +19,11 @@ import { RULING_STATUS } from './graph.mjs';
 import { callLine } from './activity-lines.mjs';
 
 export const HIDDEN = 'hidden until you pick';
+// The owner's setting for a project: reasons shown on his board before the pick. On unless he turns
+// it off; off, the rule above holds as written. What agents read of each other's reasons
+// (agentShown) keeps the rule either way: options made apart stay apart.
+export const BEFORE_PICK = 'reasons.before_pick';
+const OPEN = Object.freeze({ decision: () => true, branch: () => true, proposal: () => true, run: () => true, step: () => true, waits: () => false });
 const VERSIONS = 'versions:';
 const RUN = 'run:';
 const TOOL_PREFIX = /^mcp__cut0__/;
@@ -39,6 +44,7 @@ export function shownIn(store, project, classes = null) {
 }
 
 function shownNow(store, project, classes) {
+  if (classes === null && store.settingOf?.(project, BEFORE_PICK) !== false) return OPEN;
   const all = (sql) => store.db.prepare(sql).all(project);
   const ruled = new Set();
   const looked = new Set();

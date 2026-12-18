@@ -1,0 +1,214 @@
+// What a version file in a work folder says, and the bounded walk that finds such files.
+//
+// A version file is a .json file whose top level is an object with a list of shots. Two shapes are
+// read, told apart by their fields and never by a path or a folder name:
+//
+//   { "part": "opening", "version": "v2", "after": "v1", "line": "...", "preview": "renders/x.mp4",
+//     "fcp": "Opening v2", "fps": "24000/1001", "preview_from_s": 0,
+//
+//   { "title": "...", "sub": "...", "shots": [{ "num", "media", "in", "peak", "out", "what", "why", "join" }] }
+//       named <part>-<version>.json: its part and version come from the file name.
+//
+// A shot's rec is its place in the version: [start, end) in whole frames counted from the start
+// of its part, end not included. fps is the frame rate those frames count in (a number, or text
+// like "24000/1001"); preview_from_s is how far into the part the version's movie begins.
+//
+//
+// A shot the file does not say enough about (no piece named, no in and out, or an in and out that
+// give no length) stays in its place with "unusable", a plain line that says what is wrong with
+// it; it carries in and out only when they give a length. A file is a problem only when its JSON
+// is broken or none of its shots can be used.
+import fs from 'node:fs';
+import path from 'node:path';
+import { VIDEO_EXT } from '../media.mjs';
+import { looksLikeFile, WITHHELD } from '../door-filter.mjs';
+
+export const MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_SHOTS = 2000;
+export const MAX_DEPTH = 6;
+export const MAX_ENTRIES = 20000;
+const MAX_NAME = 120;
+const MAX_TEXT = 2000;
+const PREVIEW_TAIL = '-preview';
+const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s']);
+const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec']);
+const MAX_FPS = 1000;
+
+// A frame rate as a file gives it: a number, or text like "24000/1001" or "25". Null when it is
+// neither, or no rate a movie has.
+export function rateOf(v) {
+  let n = null;
+  if (typeof v === 'number') n = v;
+  else if (typeof v === 'string') {
+    const m = /^\s*(\d{1,9}(?:\.\d{1,6})?)\s*(?:\/\s*(\d{1,9}))?\s*$/.exec(v);
+    if (m) n = Number(m[1]) / (m[2] === undefined ? 1 : Number(m[2]));
+  }
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= MAX_FPS ? n : null;
+}
+// A shot's place as a file gives it: [start, end) in whole frames, the end after the start.
+const recOf = (v) => (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isSafeInteger(x) && x >= 0) && v[1] > v[0] ? [v[0], v[1]] : null);
+
+// A name as parts and versions are matched: case, spaces and dashes do not count.
+export const nameKey = (s) => String(s ?? '').toLowerCase().replace(/[\s\-\u2010-\u2015]+/g, '');
+
+// Text an agent wrote, for a record agents may read: a word shaped like a path or a media file
+// name is withheld.
+export function safeText(s) {
+  if (typeof s !== 'string' || !looksLikeFile(s)) return s;
+  const out = s.split(/(\s+)/).map((w) => (looksLikeFile(w) ? WITHHELD : w)).join('');
+  return looksLikeFile(out) ? WITHHELD : out;
+}
+
+const text = (v, max = MAX_TEXT) => {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, max) : null;
+};
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+// A file's name without its extension, and the part and version it names: <part>-<version>, cut at
+// the last dash.
+export function stemOf(file) {
+  const base = path.basename(file);
+  return base.slice(0, base.length - path.extname(base).length);
+}
+function fromStem(stem) {
+  const at = stem.lastIndexOf('-');
+  if (at <= 0 || at === stem.length - 1) return { part: stem, version: stem };
+  return { part: stem.slice(0, at), version: stem.slice(at + 1) };
+}
+
+// What is wrong with a shot's in and out, in words that follow "the file gives this shot", or
+// null when they give a length.
+function timesFault(tin, tout) {
+  if (tin === null && tout === null) return 'no in and out';
+  if (tin === null) return 'no in';
+  if (tout === null) return 'no out';
+  if (tin < 0) return `an in before the start of its clip (${tin})`;
+  if (tout < tin) return `an out (${tout}) before its in (${tin})`;
+  if (tout === tin) return `the same in and out (${tin}), so it has no length`;
+  return null;
+}
+const NO_SHOT = 'the file holds no readable shot here';
+const NO_PIECE = 'the file names no piece for this shot';
+
+// Whether the text of a file that does not parse still looks like a version: it names shots.
+export const namesShots = (raw) => /"shots"\s*:/.test(raw);
+
+// What a file says: null when it is not a version (ignored), { problem } with a plain reason when it
+// looks like one and cannot be used, or { version }.
+export function readVersion(raw, file) {
+  let doc;
+  try { doc = JSON.parse(raw); } catch {
+    return namesShots(raw) ? { problem: 'the file is not valid JSON (it may have been cut short while it was saved)' } : null;
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !Array.isArray(doc.shots)) return null;
+  const stem = stemOf(file);
+  const named = fromStem(stem);
+  const part = text(doc.part, MAX_NAME) ?? text(named.part, MAX_NAME);
+  const version = text(doc.version, MAX_NAME) ?? text(named.version, MAX_NAME);
+  if (!part || !version || !nameKey(part) || !nameKey(version)) return { problem: 'it names no part or no version: add "part" and "version", or name the file <part>-<version>.json' };
+  if (!doc.shots.length) return { problem: 'it has no shots' };
+  if (doc.shots.length > MAX_SHOTS) return { problem: `it has ${doc.shots.length} shots, more than the ${MAX_SHOTS} one version may hold` };
+  const leftOut = new Set(Object.keys(doc).filter((k) => !KNOWN.has(k)));
+  const fps = rateOf(doc.fps);
+  if (doc.fps !== undefined && doc.fps !== null && fps === null) leftOut.add('fps');
+  const from = num(doc.preview_from_s);
+  if (doc.preview_from_s !== undefined && doc.preview_from_s !== null && (from === null || from < 0)) leftOut.add('preview_from_s');
+  const shots = [];
+  let usable = 0;
+  let first = null;
+  for (let i = 0; i < doc.shots.length; i++) {
+    const s = doc.shots[i];
+    if (!s || typeof s !== 'object' || Array.isArray(s)) {
+      shots.push({ unusable: NO_SHOT });
+      first ??= `shot ${i + 1}: ${NO_SHOT}`;
+      continue;
+    }
+    const media = text(s.media, 500);
+    const tin = num(s.in);
+    const tout = num(s.out);
+    const times = timesFault(tin, tout);
+    const unusable = !media && times ? `${NO_PIECE}, and gives it ${times}` : !media ? NO_PIECE : times ? `the file gives this shot ${times}` : null;
+    const peak = num(s.peak);
+    const rec = recOf(s.rec);
+    if (s.rec !== undefined && s.rec !== null && !rec) leftOut.add('shots.rec');
+    for (const k of Object.keys(s)) if (!KNOWN_SHOT.has(k)) leftOut.add(`shots.${k}`);
+    const row = typeof s.num === 'number' ? String(s.num) : text(s.num, 40);
+    shots.push({
+      ...(media ? { media } : {}),
+      ...(times ? {} : { in: tin, out: tout }),
+      ...(!times && peak !== null && peak >= tin && peak <= tout ? { peak } : {}),
+      ...(rec ? { rec } : {}),
+      ...(row ? { row } : {}),
+      ...Object.fromEntries(['what', 'why', 'method', 'join'].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
+      ...(unusable ? { unusable } : {}),
+    });
+    if (unusable) first ??= `shot ${i + 1}: ${unusable}`;
+    else usable++;
+  }
+  if (!usable) return { problem: `none of its ${doc.shots.length === 1 ? 'shots' : `${doc.shots.length} shots`} can be used (${first})` };
+  return {
+    version: {
+      part, version,
+      title: text(doc.title, 300), line: text(doc.line) ?? text(doc.sub),
+      after: text(doc.after, MAX_NAME), fcp: text(doc.fcp, 300), preview: text(doc.preview, 1000),
+      fps, preview_from_s: from !== null && from >= 0 ? from : null,
+      shots, left_out: [...leftOut].sort(),
+    },
+  };
+}
+
+export function walk(root, { maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES } = {}) {
+  const json = [];
+  const movies = new Map();
+  let seen = 0;
+  let truncated = false;
+  const queue = [{ dir: root, depth: 0 }];
+  while (queue.length && !truncated) {
+    const { dir, depth } = queue.shift();
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (++seen > maxEntries) { truncated = true; break; }
+      if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+      const file = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < maxDepth && e.name !== 'node_modules') queue.push({ dir: file, depth: depth + 1 });
+        continue;
+      }
+      if (!e.isFile()) continue;
+      const ext = path.extname(e.name).toLowerCase();
+      if (ext === '.json') json.push({ file, rel: path.relative(root, file) });
+      else if (VIDEO_EXT.has(ext)) {
+        const stem = stemOf(e.name);
+        if (!stem.toLowerCase().endsWith(PREVIEW_TAIL)) continue;
+        const key = stem.slice(0, -PREVIEW_TAIL.length).toLowerCase();
+        movies.set(key, [...(movies.get(key) ?? []), { file, rel: path.relative(root, file), ext }]);
+      }
+    }
+  }
+  return { json, movies, truncated };
+}
+
+// One file's size and time without following a link, or null when it is not a plain file.
+export function plainFile(file) {
+  try {
+    const st = fs.lstatSync(file);
+    return st.isFile() ? { size: st.size, mtime: Math.floor(st.mtimeMs) } : null;
+  } catch { return null; }
+}
+
+export function namedPreview(root, jsonFile, named) {
+  if (typeof named !== 'string' || !named || named.includes('\0')) return null;
+  for (const base of [root, path.dirname(jsonFile)]) {
+    const file = path.resolve(base, named);
+    if (file === root || !file.startsWith(root + path.sep)) continue;
+    if (!VIDEO_EXT.has(path.extname(file).toLowerCase())) continue;
+    let real;
+    try { real = fs.realpathSync(file); } catch { continue; }
+    if (real === file && plainFile(file)) return file;
+  }
+  return null;
+}

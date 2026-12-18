@@ -76,6 +76,8 @@ test('compareVersions computes exact rational/frame trims, adds, removes, reorde
   const store = openStore(path.join(dir, 'cut0.db'));
   try {
     store.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+    // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+    { const o = store.ownerBegin([{ op: 'setting', project: 'demo', name: 'reasons.before_pick', value: false }]); store.ownerFinish({ challenge: o.challenge, events: o.events }); }
     createStory({ store, previews: null });
     createScenePlans({ store });
 
@@ -493,6 +495,8 @@ before(async () => {
   assert.equal((await tool(d, lead, 'ingest', { project: 'p1', folder: path.join(dDir, 'f1') })).status, 200);
   assert.equal((await tool(d, lead, 'ingest', { project: 'p2', folder: path.join(dDir, 'f2') })).status, 200);
   await waitFor(() => d.store.listAssets('p1').length === 2 && d.store.listAssets('p2').length === 1);
+  // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+  assert.equal((await ownerPost(d, 'setting', { project: 'p1', name: 'reasons.before_pick', value: false })).status, 201);
 
   const p1Assets = d.store.listAssets('p1');
   clipId = p1Assets.find((a) => a.duration >= 3.5)?.id ?? p1Assets[0].id;

@@ -728,6 +728,8 @@ test('a prune or a kept read goes only where it stays held: into a newer one of 
 test('a run lane keeps the runner\'s own rows whole however its agent floods it, so a run still waits for the owner\'s pick', () => {
   const s = openStore(path.join(tmpDir('limits-run'), 'cut0.db'), { activityBytes: 64 * 1024 });
   s.createProject(DAEMON, { id: 'film' });
+  // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+  { const o = s.ownerBegin([{ op: 'setting', project: 'film', name: 'reasons.before_pick', value: false }]); s.ownerFinish({ challenge: o.challenge, events: o.events }); }
   const at = (k) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0, k)).toISOString();
   let k = 0;
   const runner = (tool, args) => s.activity.external({ key: `run-1:${tool}`, time: at(k++), lane: 'run-1', via: 'runner', tool, project: 'film', args });

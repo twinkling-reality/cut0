@@ -69,6 +69,8 @@ before(async () => {
   assert.equal(r.status, 200, r.text);
   await waitFor(() => d.store.listAssets('demo').length === 1);
   asset = d.store.listAssets('demo')[0].id;
+  // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+  assert.equal((await ownerPost(d, 'setting', { project: 'demo', name: 'reasons.before_pick', value: false })).status, 201);
   lane = await mint(d, 'lane-other');
 });
 after(async () => { delete process.env.CUT0_TEST_SECRET; await d?.stop(); });

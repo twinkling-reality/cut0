@@ -22,6 +22,8 @@ test('Glass-box explain read: empty fields stay null/[], premise/methods/reasons
   try {
     d.store.createProject(DAEMON, { id: 'doc', title: 'Coastal Sketch' });
     d.store.createProject(DAEMON, { id: 'other', title: 'Other Project' });
+    // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+    assert.equal((await ownerPost(d, 'setting', { project: 'doc', name: 'reasons.before_pick', value: false })).status, 201);
     const probe = extractorActor('probe', 'ffprobe', 'test');
     const refCopy = path.join(dir, 'media', 'ref.mp4');
     fs.copyFileSync(media['clip30.mp4'], refCopy);

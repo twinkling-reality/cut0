@@ -1,0 +1,750 @@
+// Work folders: cut0 follows, read only, the folders the owner switched on (settings.mjs). A
+// version file an agent saves there (version-file.mjs) and the preview movie beside it become a
+// version of its part within seconds, with no call from the agent: cut0 collects.
+//
+// What is written, all of it as events:
+//   - the version, once, as a branch on the part it names (the same record a door write makes),
+//     by the session that wrote the file when the Claude Code connector kept that write, else by
+//   - each state of the file, as a run of cut0.work-folder with one observation
+//     (work_folder.version, class N: it holds file and clip names, so it never leaves cut0). The
+//     newest one is what the reads show; the older ones are the version's history.
+//
+// What is never written: what plays in the film (only the owner picks), and anything in the
+// folder (it is opened for reading only, links are never followed).
+//
+// State (data/work-folders/state.json): the size, time and hash of each file read, so a restart
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Refusal, checkProjectId, requestMeta, extractorActor } from '../refusal.mjs';
+import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
+import { inspect, remuxable, makeRemux, makeProxy, serveFile } from '../media.mjs';
+import { pathField } from '../redact.mjs';
+import { FILM } from '../scenes.mjs';
+import { finalCut } from '../scene-tree.mjs';
+import { copyIndexOf } from '../copies.mjs';
+import { shownIn, HIDDEN } from '../reasons.mjs';
+import { readTime } from '../records.mjs';
+import { createProjectContext } from '../compare.mjs';
+import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
+import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
+import { MAX_FILE_BYTES, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
+
+export const OBSERVATION = 'work_folder.version';
+const ACTOR = extractorActor('work-folder', 'cut0-work-folder', '1');
+const TOOL = { tool: 'work-folder', version: '1' };
+const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
+const NO_LINE = 'The file gives no line for this version.';
+// A shot may name its clip by the start of the clip's id: its first 8 characters, or more of it.
+const ID_LEAD = 8;
+const ID_START = /^a[0-9a-f]{7,16}$/i;
+const NONE_LINE = 'cut0 does not have this piece';
+// How many versions and problems the live stream names; the rest are in the board read.
+const STREAM_LIST = 20;
+const LENGTHS_LINE = 'the places of its shots (rec) and their source ranges (in and out) differ in length, and the file does not say which part of a source range plays';
+// Whether a shot has a length: an unusable one may carry no in and out.
+const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
+const MORE_LINE = 'more than one clip in cut0 answers to this name, so none was picked';
+// A movie whose only fault is where its index sits still plays as it is: the board asks for it in ranges.
+const PLAYS_AS_IT_IS = new Set(['MP4 index at the end']);
+const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit'];
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const round6 = (x) => Math.round(x * 1e6) / 1e6;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export const versionId = (root, rel) => `wf${sha(`${root}\0${rel}`).slice(0, 12)}`;
+export const previewId = (id) => `v${sha(`${SOURCE}\0${id}`).slice(0, 16)}`;
+
+export function createWorkFolders({
+  store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
+  maxDepth, maxEntries, now = () => Date.now(), onChange = null,
+}) {
+  const dir = path.join(dataDir, 'work-folders');
+  const stateFile = path.join(dir, 'state.json');
+  const playDir = path.join(dir, 'previews');
+  const db = store.db;
+  const switches = { folders: new Map(), last: 0 };
+  // files: path -> { size, mtime, hash, id?, problem? }; previews: version id -> what plays.
+  let state = { v: 1, files: {}, previews: {} };
+  let dirty = false;
+  let ver = 0;
+  let timer = null;
+  let stopping = false;
+  let busy = false;
+  const versions = new Map();
+  let versionsLast = 0;
+  const folderProblems = new Map();
+  const jobs = new Map();
+
+  try {
+    const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    if (s && s.v === 1 && s.files && typeof s.files === 'object') state = { v: 1, files: s.files, previews: s.previews && typeof s.previews === 'object' ? s.previews : {} };
+  } catch { /* none yet, or unreadable: rebuilt from the folders and the log */ }
+
+  function save() {
+    if (!dirty) return;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileAtomic(stateFile, JSON.stringify(state), { mode: 0o600 });
+    dirty = false;
+  }
+  const changed = () => { ver++; dirty = true; };
+  // Whoever listens (the owner's live stream) is told once after a look that changed something.
+  let told = 0;
+  function tell() {
+    if (ver === told) return;
+    told = ver;
+    try { onChange?.(); } catch (e) { log(`work folders: ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
+
+  // ---------- the owner's switch ----------
+
+  store.ownerOp('work_folder', (input, request) => {
+    const c = validateWorkFolder(input, { keep: [dataDir, keyDir] });
+    store.needProject(c.project);
+    return { kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { ...c, request: requestMeta(request) } };
+  });
+
+  // ---------- the log ----------
+
+  function sync() {
+    const rows = db.prepare('SELECT id, event, time, project, value FROM observations WHERE name = ? AND event > ? ORDER BY event').all(OBSERVATION, versionsLast);
+    for (const r of rows) {
+      versionsLast = r.event;
+      let v;
+      try { v = JSON.parse(r.value); } catch { continue; }
+      if (!v || typeof v.id !== 'string') continue;
+      const prev = versions.get(v.id);
+      versions.set(v.id, { ...v, project: r.project, time: r.time, first: prev?.first ?? r.time, revisions: (prev?.revisions ?? 0) + 1 });
+    }
+    if (rows.length) ver++;
+  }
+
+  function revise(project, value) {
+    const run = store.startRun(ACTOR, project, { params: { version: value.id, hash: value.hash } });
+    store.observe(run, [{ name: OBSERVATION, value, class: 'N' }]);
+    sync();
+  }
+
+  // ---------- matching, on the owner's side ----------
+
+  let names = { head: null, projects: new Map() };
+  function clipsOf(project) {
+    const head = store.head().hash;
+    if (names.head !== head) names = { head, projects: new Map() };
+    if (!names.projects.has(project)) {
+      const canon = copyIndexOf(store, project).canonicalOf;
+      const byPath = new Map();
+      const byBase = new Map();
+      const byStem = new Map();
+      const byId = new Map();
+      const add = (map, key, asset) => map.set(key, (map.get(key) ?? new Set()).add(asset));
+      for (const r of db.prepare("SELECT p.path AS path, p.asset AS asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type IN ('video', 'image', 'audio')").all(project)) {
+        const asset = canon.get(r.asset) ?? r.asset;
+        byPath.set(r.path, asset);
+        const base = path.basename(r.path).toLowerCase();
+        add(byBase, base, asset);
+        add(byStem, stemOf(base), asset);
+        const id = String(r.asset).toLowerCase();
+        const list = byId.get(id.slice(0, ID_LEAD)) ?? [];
+        if (!list.some((x) => x.id === id)) byId.set(id.slice(0, ID_LEAD), [...list, { id, asset }]);
+      }
+      names.projects.set(project, { byPath, byBase, byStem, byId, starts: new Map() });
+    }
+    return names.projects.get(project);
+  }
+  // The clip a shot names: { asset }, or { more: true } when more than one clip answers to it, or
+  // {} when none does. First by the start of a clip's id (its first 8 characters or more): exactly
+  // one clip must start so, and with two or more none is picked. Then by its path, else its file
+  // name, else (when it gives no extension) its name without one; a name two different clips carry
+  function clipMatch(project, media) {
+    const { byPath, byBase, byStem, byId, starts } = clipsOf(project);
+    if (ID_START.test(media)) {
+      const start = media.toLowerCase();
+      const hits = new Set((byId.get(start.slice(0, ID_LEAD)) ?? []).filter((x) => x.id.startsWith(start)).map((x) => x.asset));
+      if (hits.size === 1) return { asset: [...hits][0] };
+      if (hits.size > 1) return { more: true };
+    }
+    if (byPath.has(media)) return { asset: byPath.get(media) };
+    const base = path.basename(media).toLowerCase();
+    const sets = [byBase.get(base), ...(path.extname(base) ? [] : [byStem.get(base)])].filter((s) => s?.size);
+    for (const set of sets) if (set.size === 1) return { asset: [...set][0] };
+    if (sets.length) return { more: true };
+    if (base.length < ID_LEAD) return {};
+    if (!starts.has(base)) {
+      const hits = new Set();
+      for (const [name, set] of byBase) if (name.startsWith(base)) for (const a of set) hits.add(a);
+      starts.set(base, hits.size === 1 ? { asset: [...hits][0] } : hits.size ? { more: true } : {});
+    }
+    return starts.get(base);
+  }
+  const clipOf = (project, media) => clipMatch(project, media).asset ?? null;
+
+  function partOf(project, part) {
+    const k = nameKey(part);
+    const hits = store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM && (nameKey(r.name) === k || nameKey(r.key) === k));
+    if (hits.length === 1) return { id: hits[0].id, name: hits[0].name };
+    return { why: hits.length ? `more than one part of this film is named "${part}"` : `no part of this film is named "${part}"` };
+  }
+
+  // The Final Cut project a version is: the one the file names (fcp), else one named as the version.
+  const ties = new Map();
+  const newestRead = db.prepare("SELECT max(event) AS e FROM observations WHERE project = ? AND name = 'fcp.sequence'");
+  function projectsOf(project) {
+    const at = newestRead.get(project)?.e ?? 0;
+    if (ties.get(project)?.at !== at) {
+      let read = [];
+      try { read = at ? finalCut(store, project).projects() : []; } catch (e) { if (!(e instanceof Refusal)) log(`work folders: library read not listed: ${String(e?.message ?? e).slice(0, 200)}`); }
+      ties.set(project, { at, read });
+    }
+    return ties.get(project).read;
+  }
+  // The frame rate a version's rec frames count in: the file's own fps; else the project's own
+  // from its Final Cut read (the rate of the Final Cut project the version is tied to, else the
+  // one rate every project of the library has); else none. Never a number of cut0's own.
+  function rateFor(project, fileFps, sequence) {
+    if (fileFps) return { fps: fileFps, from: 'file' };
+    const list = projectsOf(project);
+    const numOf = (r) => { const n = readTime(r)?.toNumber() ?? null; return n && n > 0 ? n : null; };
+    const tied = sequence ? numOf(list.find((x) => x.sequence === sequence)?.rate) : null;
+    if (tied) return { fps: tied, from: 'final cut' };
+    const rates = new Set(list.map((x) => x.rate).filter(Boolean));
+    const one = rates.size === 1 ? numOf([...rates][0]) : null;
+    return one ? { fps: one, from: 'final cut' } : null;
+  }
+  // Where a version's shots lie in its part, from their rec frames: { placed: true, fps, from,
+  // first, last (frames from the part's start), line } or { placed: false, line }, where line says
+  // in plain words why rec was not used, or what is odd in it; null when there is nothing to say.
+  function placeOf(project, shots, fileFps, sequence) {
+    const lacking = shots.findIndex((s) => !s.rec);
+    if (shots.every((s) => !s.rec)) return { placed: false, line: null };
+    if (lacking >= 0) return { placed: false, line: `shot ${lacking + 1} gives no rec that can be read, so the shots are placed by their in and out` };
+    const rate = rateFor(project, fileFps, sequence);
+    if (!rate) {
+      const several = new Set(projectsOf(project).map((x) => x.rate).filter(Boolean)).size > 1;
+      return { placed: false, line: `the file gives no fps and ${several ? "this project's Final Cut projects do not share one frame rate" : 'this project has no frame rate of its own from Final Cut'}, so the shots are placed by their in and out` };
+    }
+    const odd = shots.findIndex((s, i) => i > 0 && s.rec[0] !== shots[i - 1].rec[1]);
+    return {
+      placed: true, fps: rate.fps, from: rate.from, first: shots[0].rec[0], last: shots.reduce((m, s) => Math.max(m, s.rec[1]), 0),
+      line: odd < 0 ? null : `shots ${odd} and ${odd + 1} ${shots[odd].rec[0] > shots[odd - 1].rec[1] ? 'leave a gap' : 'overlap'} in the file's rec frames`,
+    };
+  }
+  function tieOf(project, v) {
+    const list = projectsOf(project);
+    const named = list.filter((x) => typeof x.name === 'string' && x.name);
+    const want = v.fcp ? [v.fcp] : [`${v.part} ${v.version}`, v.title].filter(Boolean);
+    for (const w of want) {
+      const hits = named.filter((x) => nameKey(x.name) === nameKey(w));
+      if (hits.length === 1) return { sequence: hits[0].sequence, name: hits[0].name, length: hits[0].length };
+    }
+    return null;
+  }
+
+  // Who wrote a file: the lane of the Claude Code session whose kept write names it, or null.
+  let tagKey;
+  function writerOf(paths) {
+    if (tagKey === undefined) {
+      try {
+        const k = Buffer.from(fs.readFileSync(path.join(dataDir, 'claude-code', 'tag.key'), 'utf8').trim(), 'hex');
+        tagKey = k.length === 32 ? k : null;
+      } catch { tagKey = undefined; return null; }
+    }
+    if (!tagKey) return null;
+    const tags = [...new Set(paths)].map((p) => pathField(p, tagKey).tag);
+    const row = db.prepare(`SELECT lane FROM calls WHERE via = 'claude-code' AND tool IN (${WRITE_TOOLS.map(() => '?').join(',')})
+      AND json_extract(args, '$.file_path.tag') IN (${tags.map(() => '?').join(',')}) AND lane IS NOT NULL ORDER BY id DESC LIMIT 1`).get(...WRITE_TOOLS, ...tags);
+    return row?.lane ?? null;
+  }
+
+  // ---------- one file ----------
+
+  function branchFor(project, id, v, shots, scene, tie, by) {
+    const seen = db.prepare('SELECT id FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${id}`);
+    if (seen) return { id: seen.id };
+    const env = { actor: by, type: 'agent', ...TOOL };
+    const all = shots.every((s) => s.asset && !s.unusable);
+    const place = placeOf(project, shots, v.fps ?? null, tie?.sequence ?? null);
+    const total = place.placed ? round6((place.last - place.first) / place.fps)
+      : shots.every(timed) ? round6(shots.reduce((n, s) => n + (s.out - s.in), 0)) : null;
+    // A source range longer or shorter than the shot's place is not a cut cut0 can play: which
+    // part of it plays is not said.
+    const fits = !place.placed || shots.every((s) => !timed(s) || Math.abs((s.rec[1] - s.rec[0]) / place.fps - (s.out - s.in)) <= 1 / place.fps + 1e-6);
+    // Tied to a Final Cut project, the version plays as that project (as a part made from the
+    // library read does); else as its shots when cut0 has every clip; else it has nothing to play
+    const tries = tie
+      ? [...(tie.length && tie.length.toNumber() > 0 ? [[{ asset: tie.sequence, in: '0', out: tie.length.toString() }]] : []), [`cut0://asset/${tie.sequence}`]]
+      : [...(all && fits ? [shots.map((s) => ({ asset: s.asset, in: s.in, out: s.out }))] : []), []];
+    const after = v.after ? [...versions.values()].find((x) => x.project === project && x.branch && nameKey(x.part) === nameKey(v.part) && nameKey(x.version) === nameKey(v.after)) : null;
+    let d;
+    let refused = !tie && all && !fits ? LENGTHS_LINE : null;
+    for (let i = 0; i < tries.length; i++) {
+      const ranges = tries[i];
+      try {
+        d = store.branchDraft(env, project, {
+          scene: scene.id, label: safeText(`${scene.name} ${v.version}`).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
+          state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || total === null ? {} : { duration_s: total }),
+          ...(after ? { parent: after.branch } : {}), source: { system: SOURCE, id },
+        });
+        break;
+      } catch (e) {
+        if (!(e instanceof Refusal) || i === tries.length - 1) throw e;
+        if (!tie) refused = e.problems.map((p) => p.fix).join(' ').slice(0, 600);
+      }
+    }
+    const payload = { ...d.payload, ...(tie ? { sequence: tie.sequence, current: false } : {}) };
+    const [ev] = store.appendEvents([{
+      env: { ...env, project, ref: (n) => `b${n}`, class: d.class, about: d.about ?? undefined, derived: d.derived ?? [] },
+      kind: 'branch', payload,
+    }]);
+    return { id: ev.ref, refused };
+  }
+
+  // One state of a version file, written to the log: the version (once) and this state of it.
+  function record(sw, root, file, rel, id, v, hash) {
+    const project = sw.project;
+    const prev = versions.get(id);
+    const shots = v.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
+    const scene = prev?.branch ? { id: prev.scene, name: prev.scene_name } : partOf(project, v.part);
+    const tie = tieOf(project, v);
+    let branch = prev?.branch ?? null;
+    let by = prev?.by ?? null;
+    let problem = null;
+    let refused = prev?.refused ?? null;
+    if (!branch && scene.id) {
+      by = writerOf([file, ...(sw.given ? [path.join(sw.given, rel)] : [])]) ?? `${SOURCE}-${sw.first}`;
+      try { const made = branchFor(project, id, v, shots, scene, tie, by); branch = made.id; refused = made.refused ?? refused; } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        problem = `cut0 could not keep it as a version: ${e.problems.map((p) => p.fix).join(' ')}`;
+        by = null;
+      }
+    }
+    const value = {
+      id, folder: root, file: rel, hash, part: v.part, version: v.version, title: v.title, line: v.line, after: v.after,
+      branch, scene: branch ? scene.id : null, scene_name: branch ? scene.name : null, ...(branch ? {} : { unplaced: problem ?? scene.why }),
+      by, fcp: tie ? { sequence: tie.sequence, name: tie.name } : prev?.fcp ?? null, fcp_named: v.fcp, preview_named: v.preview,
+      ...(v.fps ? { fps: v.fps } : {}), ...(typeof v.preview_from_s === 'number' ? { preview_from_s: v.preview_from_s } : {}),
+      shots, left_out: v.left_out, ...(refused ? { refused } : {}),
+    };
+    const same = prev && ['hash', 'branch', 'unplaced', 'by'].every((k) => (prev[k] ?? null) === (value[k] ?? null))
+      && (prev.fcp?.sequence ?? null) === (value.fcp?.sequence ?? null)
+      && prev.shots.length === shots.length && prev.shots.every((s, i) => (s.asset ?? null) === (shots[i].asset ?? null));
+    if (!same) revise(project, value);
+    if (branch) markBuilt(id);
+    return problem;
+  }
+
+  function readFile(sw, root, f, st) {
+    let raw;
+    try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
+    const hash = sha(raw);
+    const known = state.files[f.file];
+    if (known?.hash === hash) { state.files[f.file] = { ...known, ...st }; dirty = true; return; }
+    const r = readVersion(raw, f.file);
+    const id = versionId(root, f.rel);
+    if (!r) state.files[f.file] = { ...st, hash };
+    else if (r.problem) state.files[f.file] = { ...st, hash, id, problem: r.problem };
+    else {
+      const problem = record(sw, root, f.file, f.rel, id, r.version, hash);
+      state.files[f.file] = { ...st, hash, id, ...(problem ? { problem } : {}) };
+    }
+    changed();
+  }
+
+  // ---------- one folder ----------
+
+  function scan(root, sw) {
+    let top = null;
+    try { top = fs.lstatSync(root); } catch { /* gone */ }
+    if (!top?.isDirectory()) {
+      if (folderProblems.get(root) !== 'gone') { folderProblems.set(root, 'gone'); ver++; }
+      return;
+    }
+    const found = walk(root, { maxDepth, maxEntries });
+    const problem = found.truncated ? 'truncated' : null;
+    if ((folderProblems.get(root) ?? null) !== problem) { if (problem) folderProblems.set(root, problem); else folderProblems.delete(root); ver++; }
+    const here = new Set();
+    for (const f of found.json) {
+      const st = plainFile(f.file);
+      if (!st || st.size > MAX_FILE_BYTES) continue;
+      here.add(f.file);
+      const known = state.files[f.file];
+      if (known && known.size === st.size && known.mtime === st.mtime) continue;
+      // A file saved this instant may still be half written: it is read on the next look.
+      if (now() - st.mtime < settleMs) continue;
+      readFile(sw, root, f, st);
+    }
+    // A file that is gone leaves its version as it last was; only what was said about the file goes.
+    for (const file of Object.keys(state.files)) {
+      if (!here.has(file) && file.startsWith(root + path.sep)) { delete state.files[file]; changed(); }
+    }
+    for (const v of versions.values()) if (v.folder === root && v.project === sw.project) watchPreview(root, v, found.movies);
+  }
+
+  let pendingHead = null;
+  function placePending() {
+    const head = store.head().hash;
+    if (head === pendingHead) return;
+    for (const v of [...versions.values()]) {
+      const sw = switches.folders.get(v.folder);
+      if (!sw?.on || sw.project !== v.project || (v.branch && v.fcp)) continue;
+      const file = path.join(v.folder, v.file);
+      if (state.files[file]?.hash !== v.hash) continue;
+      const shape = { part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null, shots: v.shots.map(({ asset: _a, ...s }) => s), left_out: v.left_out };
+      const placed = !v.branch && partOf(v.project, v.part).id;
+      const tied = !v.fcp && tieOf(v.project, shape);
+      if (!placed && !tied) continue;
+      const problem = record(sw, v.folder, file, v.file, v.id, shape, v.hash);
+      if ((state.files[file].problem ?? null) === problem) continue;
+      state.files[file] = { ...state.files[file], ...(problem ? { problem } : { problem: undefined }) };
+      changed();
+    }
+    pendingHead = store.head().hash;
+  }
+
+  // ---------- the movie beside the file ----------
+
+  // The movie of a version: the one the file names, else the one named <file's name>-preview
+  function movieOf(root, v, movies) {
+    const named = namedPreview(root, path.join(root, v.file), v.preview_named);
+    if (named) return named;
+    const list = (movies.get(stemOf(v.file).toLowerCase()) ?? [])
+      .map((m) => ({ ...m, st: plainFile(m.file) })).filter((m) => m.st)
+      .sort((a, b) => (a.ext === '.mp4' ? 0 : 1) - (b.ext === '.mp4' ? 0 : 1) || b.st.mtime - a.st.mtime);
+    return list[0]?.file ?? null;
+  }
+  function watchPreview(root, v, movies) {
+    const file = movieOf(root, v, movies);
+    const p = state.previews[v.id];
+    if (!file) return;
+    const st = plainFile(file);
+    if (!st || (p && p.file === file && p.size === st.size && p.mtime === st.mtime) || now() - st.mtime < settleMs) return;
+    if (jobs.has(v.id)) return;
+    state.previews[v.id] = { file, root, ...st, status: 'pending' };
+    changed();
+    jobs.set(v.id, prepare(v, file, root, st, p?.made ?? null).catch((e) => {
+      state.previews[v.id] = { file, root, ...st, status: 'failed', error: String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
+      changed();
+    }).finally(() => { jobs.delete(v.id); markBuilt(v.id); if (!stopping) { try { save(); } catch { /* next look */ } tell(); } }));
+  }
+  // What plays: the movie as it is when a browser plays it, else a copy made on this Mac.
+  async function prepare(v, file, root, st, old) {
+    const tag = `${v.id}-${st.size.toString(16)}-${st.mtime.toString(16)}`;
+    const info = await inspect(file, 'preview', { id: tag });
+    if (info.type !== 'video') throw new Error('the preview is not a movie');
+    let made = null;
+    if (!info.reasons.every((r) => PLAYS_AS_IT_IS.has(r))) {
+      const m = { ...info, path: file };
+      made = (remuxable(m) ? await makeRemux(m, { proxyDir: playDir, log }) : await makeProxy(m, { proxyDir: playDir, log })).out;
+    }
+    if (old && old !== made) { try { fs.rmSync(old, { force: true }); } catch { /* kept */ } }
+    state.previews[v.id] = {
+      file, root, ...st, status: 'ready', as_is: !made, ...(made ? { made, why_made: info.reasons } : {}),
+      duration_s: info.duration ?? null, fps: info.fps ?? null, width: info.width ?? null, height: info.height ?? null,
+    };
+    changed();
+  }
+  function markBuilt(id) {
+    const v = versions.get(id);
+    const p = state.previews[id];
+    if (!v?.branch || p?.status !== 'ready') return;
+    try {
+      const b = store.getBranch(v.branch);
+      if (b && b.state === 'not built') store.setVersionState({ actor: b.author, type: 'agent', ...TOOL }, v.project, { branch: b.id, state: 'done' });
+    } catch (e) { if (!(e instanceof Refusal)) log(`work folders: version state not set: ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
+
+  const byPreview = (pid) => [...versions.values()].find((v) => previewId(v.id) === pid) ?? null;
+  // What the owner's board plays for a version: null when it has no movie.
+  function playOf(v) {
+    const p = state.previews[v.id];
+    if (!p) return null;
+    const id = previewId(v.id);
+    if (p.status === 'ready') {
+      return {
+        id, status: 'ready', as_is: p.as_is === true, ...(previews ? { url: previews.signedUrl(id) } : {}),
+        duration_s: p.duration_s ?? null, ...(p.as_is ? {} : { line: `Made into a movie a browser plays, on this Mac (${(p.why_made ?? []).join(', ')}).` }),
+      };
+    }
+    if (p.status === 'failed') return { id, status: 'failed', line: `The movie beside the file cannot be played: ${p.error}` };
+    return { id, status: 'pending', line: 'The movie beside the file is being checked.' };
+  }
+  // GET /media/preview/<id> for a followed movie, once previews.mjs has checked access: a function
+  // that serves it, or null when the id is not one of these.
+  function serverOf(pid) {
+    const v = byPreview(pid);
+    const p = v ? state.previews[v.id] : null;
+    if (!p || p.status !== 'ready') return null;
+    return (req, res, { pathOf } = {}) => (p.made
+      ? serveFile(req, res, p.made, 'video/mp4', { roots: [playDir], pathOf })
+      : serveFile(req, res, p.file, 'video/mp4', { roots: [p.root], pathOf }));
+  }
+  if (previews?.asIs) previews.asIs(serverOf);
+
+  // ---------- one look ----------
+
+  function tick() {
+    if (busy || stopping) return;
+    busy = true;
+    try {
+      const before = switches.last;
+      readSwitches(db, switches);
+      if (switches.last !== before) ver++;
+      sync();
+      for (const [root, sw] of switches.folders) {
+        if (!sw.on || !sw.project) continue;
+        try { scan(root, sw); } catch (e) {
+          if (e instanceof Refusal) log(`work folders: ${e.problems.map((p) => p.fix).join(' ')}`);
+          else log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`);
+        }
+      }
+      placePending();
+      save();
+    } finally { busy = false; tell(); }
+  }
+
+  // ---------- reads, for the owner's board ----------
+
+  const shownTo = (v) => !v.branch || shownIn(store, v.project).branch(v.branch);
+  const matched = (v) => v.shots.map((s) => (s.asset || !s.media ? s : { ...s, asset: clipOf(v.project, s.media) }));
+  // Shots marked missing: a piece cut0 does not have, or a shot the file does not say enough about.
+  const missingOf = (v) => matched(v).filter((s) => !s.asset || s.unusable).length;
+  const unusableOf = (v) => v.shots.filter((s) => s.unusable).length;
+  const placeFor = (v) => placeOf(v.project, v.shots, v.fps ?? null, v.fcp?.sequence ?? null);
+  // For the board read: where the version starts inside its part and how long it is, when its rec
+  // frames place it, and what there is to say about them.
+  function recOut(v) {
+    const place = placeFor(v);
+    return {
+      ...(place.placed ? { start_s: round6(place.first / place.fps), length_s: round6((place.last - place.first) / place.fps), fps: round6(place.fps), fps_from: place.from } : {}),
+      ...(place.line ? { rec_line: place.line } : {}),
+    };
+  }
+  const whysOf = (v) => v.shots.filter((s) => s.why).length;
+  let index = { ver: -1, map: new Map() };
+  const ofBranch = (branch) => {
+    if (index.ver !== ver) index = { ver, map: new Map([...versions.values()].filter((v) => v.branch).map((v) => [v.branch, v])) };
+    return index.map.get(branch) ?? null;
+  };
+  function versionOut(v) {
+    const on = switches.folders.get(v.folder);
+    return {
+      id: v.id, project: v.project, folder: v.folder, file: v.file, part: v.part, version: v.version, title: v.title ?? null,
+      branch: v.branch ?? null, scene: v.scene ?? null, scene_name: v.scene_name ?? null,
+      ...(v.branch ? {} : { unplaced: v.unplaced ?? 'it is not placed yet' }),
+      by: v.by ?? null, shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), whys: whysOf(v), line: shownTo(v) ? v.line ?? null : HIDDEN,
+      ...(v.refused ? { refused: `cut0 plays this version from its movie only, not from its own clips: ${v.refused}` } : {}),
+      ...recOut(v),
+      fcp: v.fcp ?? null, first: v.first, changed: v.time, revisions: v.revisions, followed: on?.on === true && on.project === v.project,
+      preview: playOf(v), ...(v.left_out?.length ? { left_out: v.left_out } : {}),
+    };
+  }
+
+  const FOLDER_PROBLEM = {
+    gone: 'the folder is gone, or is no longer a folder',
+    truncated: 'the folder holds more files and folders than cut0 looks at in one folder: some were not looked at',
+  };
+  // Every file that cannot be used and every version in no part, each with its id (a file's id is
+  // the id its version has or would have; null for a folder itself).
+  function problemsOf(mine = () => true) {
+    const problems = [];
+    for (const [folder, sw] of switches.folders) {
+      if (!sw.on || !mine(sw.project)) continue;
+      if (folderProblems.has(folder)) problems.push({ id: null, folder, project: sw.project, file: null, reason: FOLDER_PROBLEM[folderProblems.get(folder)] });
+      for (const [file, f] of Object.entries(state.files)) {
+        if (f.problem && file.startsWith(folder + path.sep)) problems.push({ id: f.id ?? null, folder, project: sw.project, file: path.relative(folder, file), reason: f.problem, ...(f.id && versions.has(f.id) ? { version: f.id } : {}) });
+      }
+    }
+    for (const v of versions.values()) {
+      if (mine(v.project) && !v.branch && !problems.some((p) => p.version === v.id)) problems.push({ id: v.id, folder: v.folder, project: v.project, file: v.file, version: v.id, reason: v.unplaced ?? 'it is not placed yet' });
+    }
+    return problems;
+  }
+  // For the owner's live stream, as its work_folders state: counts, the newest versions and
+  // problems by id, and a mark that changes with anything in them. No path and no file name.
+  function streamState() {
+    const on = [...switches.folders.values()].filter((sw) => sw.on).length;
+    const all = [...versions.values()].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
+    const play = (v) => state.previews[v.id]?.status ?? null;
+    const problems = problemsOf().map((p) => ({ id: p.id, project: p.project, reason: p.reason }));
+    const noWhy = all.filter((v) => whysOf(v) === 0).length;
+    return {
+      on, versions: all.length, no_why: noWhy, problems: problems.length,
+      mark: sha(JSON.stringify([on, all.map((v) => [v.id, v.branch ?? null, v.revisions, v.time, play(v), state.previews[v.id]?.mtime ?? null]), problems])).slice(0, 12),
+      newest: all.slice(0, STREAM_LIST).map((v) => ({ id: v.id, project: v.project, branch: v.branch ?? null, part: v.part, version: v.version, revisions: v.revisions, changed: v.time, preview: play(v) })),
+      problem_list: problems.slice(0, STREAM_LIST),
+      line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(all.length, 'version')} found${noWhy ? ` (${noWhy} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
+    };
+  }
+
+  function view(project) {
+    const mine = (p) => !project || p === project;
+    const folders = [...switches.folders].filter(([, sw]) => mine(sw.project)).map(([folder, sw]) => ({
+      folder, project: sw.project, on: sw.on, since: sw.since, maker: `${SOURCE}-${sw.first}`,
+      versions: [...versions.values()].filter((v) => v.folder === folder && v.project === sw.project).length,
+    }));
+    const list = [...versions.values()].filter((v) => mine(v.project)).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)).map(versionOut);
+    const problems = problemsOf(mine);
+    const on = folders.filter((f) => f.on).length;
+    const noWhy = list.filter((v) => v.whys === 0).length;
+    return {
+      ...(project ? { project } : {}), folders, versions: list, no_why: noWhy, problems,
+      line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(list.length, 'version')} found${noWhy ? ` (${noWhy} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
+    };
+  }
+
+  // The shots of a followed version, in the order the file gives them: null when the version asked
+  // for is not a followed one (the caller then reads it as any other version).
+  const shotsCache = { key: null, map: new Map() };
+  function shots(project, ref, { limit = 1000 } = {}) {
+    const want = String(ref ?? '').trim();
+    const v = /^wf[0-9a-f]{12}$/.test(want) ? versions.get(want)
+      : /^b\d+$/.test(want) ? ofBranch(want) : null;
+    if (!v || v.project !== project) return null;
+    const key = `${store.head().hash}\0${ver}`;
+    if (shotsCache.key !== key) { shotsCache.key = key; shotsCache.map = new Map(); }
+    let full = shotsCache.map.get(v.id);
+    if (!full) {
+      const ctx = createProjectContext(store, project, OWNER_READER);
+      const list = matched(v);
+      const clips = new Set(list.map((s) => s.asset).filter(Boolean));
+      const sigMap = loadShotSignals(db, project, clips);
+      const told = shownTo(v);
+      const p = state.previews[v.id];
+      // Shots are placed by their rec frames when the file gives them and a frame rate is known:
+      // rec then says each shot's length and place, whatever its in and out. Else by in and out.
+      const place = placeFor(v);
+      const movieFps = typeof p?.fps === 'number' && p.fps > 0 ? p.fps : null;
+      const fps = place.placed ? place.fps : movieFps;
+      // The movie begins this far into the part: at its start unless the file says otherwise.
+      const from = v.preview_from_s ?? 0;
+      let at = 0;
+      let stop = null;
+      const out = list.map((s, i) => {
+        const has = timed(s);
+        let filmIn;
+        let filmOut;
+        let frames = {};
+        if (place.placed) {
+          filmIn = round6((s.rec[0] - place.first) / fps);
+          filmOut = round6((s.rec[1] - place.first) / fps);
+          frames = { part_in_frame: s.rec[0], part_out_frame: s.rec[1], film_in_frame: s.rec[0] - place.first, film_out_frame: s.rec[1] - place.first, film_frames: s.rec[1] - s.rec[0], fps: round6(fps) };
+        } else {
+          filmIn = at === null ? null : round6(at);
+          if (at !== null && has) at += s.out - s.in;
+          else if (at !== null) { at = null; stop = i + 1; }
+          filmOut = at === null ? null : round6(at);
+          if (fps && filmIn !== null && filmOut !== null) frames = { film_in_frame: Math.round(filmIn * fps), film_out_frame: Math.round(filmOut * fps), film_frames: Math.max(0, Math.round(filmOut * fps) - Math.round(filmIn * fps)), fps };
+        }
+        const partIn = place.placed ? round6(s.rec[0] / fps) : null;
+        const partOut = place.placed ? round6(s.rec[1] / fps) : null;
+        const gone = !s.asset || !!s.unusable;
+        const base = {
+          index: i + 1, row: s.row ?? String(i + 1), kind: 'clip', scene: v.scene ?? null, scene_name: v.scene_name ?? null, version: v.branch ?? v.id,
+          clip: s.asset ?? null,
+          ...(gone ? { missing: true, missing_line: s.unusable ?? (clipMatch(project, s.media).more ? MORE_LINE : NONE_LINE) } : {}),
+          ...(s.unusable ? { unusable: true } : {}), media: s.media ?? null,
+          source_in_s: has ? round6(s.in) : null, source_out_s: has ? round6(s.out) : null,
+          // A shot's length is its place's when rec places it, else its source range's.
+          duration_s: place.placed ? round6((s.rec[1] - s.rec[0]) / fps) : has ? round6(s.out - s.in) : null,
+          // From the start of the part, from the version's first shot, and in the version's movie.
+          part_in_s: partIn, part_out_s: partOut, film_in_s: filmIn, film_out_s: filmOut,
+          movie_in_s: place.placed ? round6(partIn - from) : null, movie_out_s: place.placed ? round6(partOut - from) : null,
+          ...frames,
+          // What the file does not give is null: a shot is kept with what it has.
+          peak_s: s.peak !== undefined ? round6(s.peak) : null,
+          what: s.what ?? null, why: s.why ? (told ? s.why : HIDDEN) : null,
+          method: s.method ?? null, join: s.join ?? null,
+        };
+        if (!s.asset || !has) return base;
+        const sigs = sigMap.get(s.asset) ?? null;
+        const hold = ctx.mergedHoldOf(s.asset);
+        const action = s.peak !== undefined ? round6(s.peak) : computeActionFrame(s.in, s.out, sigs, hold);
+        return {
+          ...base, action_frame_s: action,
+          sample_still: { project, recipe: 'stills', of: { asset: s.asset, in: action, out: action }, count: 1 },
+          crop: computeShotCrop(ctx.assetOf(s.asset) ?? store.getAsset(s.asset), s.in, s.out, sigs, hold, null),
+        };
+      });
+      const missing = out.filter((s) => s.missing).length;
+      const unusable = out.filter((s) => s.unusable).length;
+      const absent = missing - unusable;
+      const length = place.placed ? round6((place.last - place.first) / fps) : at === null ? null : round6(at);
+      const start = place.placed ? round6(place.first / fps) : null;
+      full = {
+        project, version: v.branch ?? v.id, scene: v.scene ?? null,
+        followed: { id: v.id, part: v.part, version: v.version, title: v.title ?? null, by: v.by ?? null, changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null, ...(v.branch ? {} : { unplaced: v.unplaced }) },
+        line: told ? v.line ?? null : HIDDEN,
+        ...(fps ? { fps: round6(fps), fps_from: place.placed ? place.from : 'movie' } : {}),
+        placed_by: place.placed ? 'rec' : 'in and out', ...(place.line ? { rec_line: place.line } : {}),
+        // Where the version starts and ends inside its part (known from rec alone), how long it is
+        // from its first shot to the end of its last, and how far into the part its movie begins.
+        start_s: start, end_s: place.placed ? round6(place.last / fps) : null, duration_s: length, preview_from_s: from,
+        total_shots: out.length, missing_shots: missing, unusable_shots: unusable, shots: out,
+        whys: whysOf(v),
+        summary: `${plural(out.length, 'shot')} in the order the file gives them${length === null ? '' : ` (${length} s)`}`
+          + (place.placed ? `, placed by their rec frames at ${round6(fps)} frames a second (${place.from === 'file' ? 'the file gives the rate' : "the project's own rate from Final Cut"})${start ? `, starting ${start} s into the part` : ''}` : '')
+          + (place.line ? `; ${place.line}` : '')
+          + (stop ? `; film times stop at shot ${stop}, which has no length in the file, so the length of the version is not known from its shots` : '')
+          + (absent ? `; ${absent} of them ${absent === 1 ? 'is a piece' : 'are pieces'} cut0 does not have` : '')
+          + (unusable ? `; the file does not say enough about ${unusable} of them to use ${unusable === 1 ? 'it' : 'them'}` : '') + '.',
+      };
+      shotsCache.map.set(v.id, full);
+    }
+    // Its movie is looked up at each read: a signed address is never handed out stale.
+    return { ...full, ...(full.shots.length <= limit ? {} : { shots: full.shots.slice(0, limit) }), preview: playOf(v) };
+  }
+
+  // For the story read (owner only): what a followed version adds to its option, and the versions
+  // whose part matches no part of the film.
+  const story = {
+    version: () => ver,
+    option(project, branch) {
+      const v = ofBranch(branch);
+      if (!v || v.project !== project) return null;
+      const play = playOf(v);
+      return {
+        preview: play,
+        followed: {
+          id: v.id, part: v.part, version: v.version, title: v.title ?? null, line: shownTo(v) ? v.line ?? null : HIDDEN,
+          shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), whys: whysOf(v), changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null,
+        },
+      };
+    },
+    unplaced(project) {
+      return [...versions.values()].filter((v) => v.project === project && !v.branch).map((v) => ({
+        id: v.id, kind: 'followed', status: 'unplaced', name: `${v.part} ${v.version}`, part: v.part, version: v.version, title: v.title ?? null,
+        by: v.by ? { lane: v.by } : null, time: v.time, question: null, context: null, options: [],
+        shots: v.shots.length, missing: missingOf(v), preview: playOf(v),
+        line: `${v.part} ${v.version} was found in a followed folder, and ${v.unplaced ?? 'it is not placed yet'}: it is not placed in any part.`,
+      }));
+    },
+  };
+
+  return {
+    tick, shots, story, serverOf, streamState,
+    status: () => view(null),
+    idle: async () => { while (jobs.size) await Promise.all([...jobs.values()]); },
+    route(p, q) {
+      if (p !== '/api/board/work-folders') return undefined;
+      for (const k of q.keys()) if (k !== 'project') throw new Refusal({ field: k, fix: 'the work folders read takes project only.' });
+      const project = q.get('project');
+      if (project !== null) { checkProjectId(project, 'project'); store.needProject(project); }
+      return view(project);
+    },
+    start() {
+      if (timer) return;
+      stopping = false;
+      try { tick(); } catch (e) { log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`); }
+      timer = setInterval(() => { try { tick(); } catch (e) { log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`); } }, everyMs);
+      timer.unref?.();
+    },
+    async stop() {
+      stopping = true;
+      if (timer) clearInterval(timer);
+      timer = null;
+      while (jobs.size) await Promise.all([...jobs.values()]);
+      try { save(); } catch { /* the folders and the log rebuild it */ }
+    },
+  };
+}
