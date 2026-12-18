@@ -32,7 +32,11 @@ const r2 = (x) => Math.round(x * 100) / 100;
 const secs = (x) => (typeof x === 'number' ? x : seconds(x).toNumber());
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
-// The measures a check can hold, each with the detector that measures it.
+// The measures a check can hold, each with the detector that measures it. params: each number's
+// whole numbers; lists: each list of words with its most items and longest item. A measure with
+// taste (the name the taste read gives what it finds) reads a version shot by shot, in the taste
+// read (taste-rules.mjs), with find(film, condition, add); it never runs on proposed ranges or
+// exports. No rule lives here: every number and word of one is the owner's, in the check.
 export const MEASURES = {
   'loudness.integrated': {
     params: { target: [-70, 0], tolerance: [0, 20] }, need: ['target'], dflt: { tolerance: 1 },
@@ -51,7 +55,124 @@ export const MEASURES = {
     params: { min: [0, 86400], max: [0, 86400] }, need: [], dflt: {},
     says: (c) => [c.min !== undefined ? `exports ${c.min} s or longer` : null, c.max !== undefined ? `exports ${c.max} s or shorter` : null].filter(Boolean).join(' and '),
   },
+  // One person (a face group, by its key, never a name) in more than max shots in a row.
+  'person.run': {
+    params: { max: [1, 100] }, need: ['max'], dflt: {}, whole: ['max'], taste: 'person_streak',
+    says: (c) => `no one person in more than ${c.max} shot${c.max === 1 ? '' : 's'} in a row`,
+    find(film, c, add) {
+      const runs = new Map();
+      for (const s of film.shots) {
+        for (const k of [...runs.keys()]) if (!s.people.has(k)) runs.delete(k);
+        for (const k of s.people) {
+          const r = runs.get(k) ?? { count: 0, start: s.index };
+          r.count++;
+          runs.set(k, r);
+          if (r.count === c.max + 1) add(s, `At ${film.clock(s.film_in_s)}, the same person is in ${r.count} shots in a row.`, { person_key: k, start_shot: r.start, shot: s.index });
+        }
+      }
+    },
+  },
+  // A posed look (a shot described with one of words) inside a high-energy stretch of a song: a
+  // full or chorus section, or window_s seconds from a drop or lift.
+  'look.posed': {
+    params: { window_s: [0, 120] }, need: ['window_s', 'words'], dflt: {}, lists: { words: [40, 80] }, taste: 'posed_smile_on_drop',
+    says: (c) => `no posed look (${c.words.join(', ')}) in a chorus or within ${c.window_s} s of a drop`,
+    find(film, c, add) {
+      const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const posed = new RegExp(`\\b(?:${c.words.map(esc).join('|')})\\b`, 'i');
+      const loud = [...film.song.full, ...film.song.hits.map((t) => [t, t + c.window_s])];
+      for (const s of film.shots) {
+        if (!posed.test(s.described) || !loud.some(([a, b]) => s.film_in_s >= a && s.film_in_s <= b)) continue;
+        add(s, `At ${film.clock(s.film_in_s)}, a posed shot lands in a high-energy stretch of the song.`, { shot: s.index });
+      }
+    },
+  },
+  // A shot held longer than max seconds with no payoff: no spoken line, and no moment in it that
+  // scores payoff_score or more or that the moment read marks as a payoff, laughter, high motion or
+  // a line said.
+  'hold.payoff': {
+    params: { max: [0.1, 3600], payoff_score: [0, 100] }, need: ['max', 'payoff_score'], dflt: {}, taste: 'long_hold_no_payoff',
+    says: (c) => `no shot held over ${c.max} s without a payoff`,
+    find(film, c, add) {
+      for (const s of film.shots) {
+        if (s.duration_s <= c.max) continue;
+        const best = s.best;
+        const paid = s.spoken || (best && (best.score >= c.payoff_score || best.why?.some((w) => /laughter|payoff|high motion|line said/i.test(w))));
+        if (!paid) add(s, `At ${film.clock(s.film_in_s)}, a shot holds for ${r2(s.duration_s)} seconds without a payoff or a spoken line.`, { duration_s: s.duration_s });
+      }
+    },
+  },
+  // An action (a moment scoring min_score or more) cut out less than payoff_margin_s before its
+  // peak, or a shot that starts less than setup_margin_s before the peak when the clip has set-up
+  // before it.
+  'action.cut': {
+    params: { payoff_margin_s: [0, 30], setup_margin_s: [0, 30], min_score: [0, 100] }, need: ['payoff_margin_s', 'setup_margin_s', 'min_score'], dflt: {}, taste: 'action_missing_setup_or_payoff',
+    says: (c) => `every action from its set-up (${c.setup_margin_s} s before the peak) through its payoff (${c.payoff_margin_s} s after the cut)`,
+    find(film, c, add) {
+      for (const s of film.shots) {
+        const early = s.moments.find((m) => m.score >= c.min_score && m.peak_s > s.source_out_s && m.peak_s <= s.source_out_s + c.payoff_margin_s && m.setup_s < s.source_out_s);
+        if (early) { add(s, `At ${film.clock(s.film_in_s)}, a shot cuts out just before the action peaks.`, { source_out_s: s.source_out_s, peak_s: early.peak_s }); continue; }
+        const b = s.best;
+        if (b && b.score >= c.min_score && b.peak_s - s.source_in_s < c.setup_margin_s && b.peak_s > c.setup_margin_s) {
+          add(s, `At ${film.clock(s.film_in_s)}, a shot starts right on the peak with almost no set-up.`, { source_in_s: s.source_in_s, peak_s: b.peak_s });
+        }
+      }
+    },
+  },
+  // More than max empty scenery reveals (no one in the shot) of one place.
+  'scenery.reveal': {
+    params: { max: [1, 100] }, need: ['max'], dflt: {}, whole: ['max'], taste: 'duplicate_scenery_reveal',
+    says: (c) => `at most ${c.max} empty scenery reveal${c.max === 1 ? '' : 's'} of one place`,
+    find(film, c, add) {
+      const seen = new Map();
+      for (const s of film.shots) {
+        if (!s.empty || !s.place) continue;
+        const list = seen.get(s.place) ?? [];
+        list.push(s.index);
+        seen.set(s.place, list);
+        if (list.length > c.max) add(s, `At ${film.clock(s.film_in_s)}, another empty view of the same place as shot ${list[0]}.`, { first_shot: list[0], shot: s.index });
+      }
+    },
+  },
+  // A recurring person (not the owner) who is in none of the shots, once the version has
+  // min_shots shots.
+  'person.introduced': {
+    params: { min_shots: [1, 10000] }, need: ['min_shots'], dflt: {}, whole: ['min_shots'], taste: 'missing_group_introduction',
+    says: (c) => `every recurring person is in the film, once it has ${c.min_shots} shots`,
+    find(film, c, add) {
+      if (film.shots.length < c.min_shots) return;
+      const met = new Set(film.shots.flatMap((s) => [...s.people]));
+      const missing = film.recurring.filter((k) => !met.has(k));
+      if (!missing.length) return;
+      add(film.shots[0], `${missing.length} recurring ${missing.length === 1 ? 'person is' : 'people are'} not in this cut yet.`, {
+        missing_person_keys: missing, introduced_count: film.recurring.length - missing.length, total_group: film.recurring.length,
+      });
+    },
+  },
 };
+export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
+
+// The condition of a measure from an input's fields, or a refusal through fail(field, fix).
+export function conditionOf(measure, input, fail) {
+  const m = MEASURES[measure];
+  if (!m) return fail('measure', `measure is one of ${Object.keys(MEASURES).join(', ')}: a condition a detector here can measure. Other rules stay precedents for now.`);
+  const condition = { ...m.dflt };
+  for (const [k, [lo, hi]] of Object.entries(m.params)) {
+    if (input[k] === undefined) continue;
+    if (!num(input[k]) || input[k] < lo || input[k] > hi) fail(k, `${k} is a number from ${lo} to ${hi}.`);
+    else if ((m.whole ?? []).includes(k) && !Number.isInteger(input[k])) fail(k, `${k} is a whole number from ${lo} to ${hi}.`);
+    else condition[k] = input[k];
+  }
+  for (const [k, [most, longest]] of Object.entries(m.lists ?? {})) {
+    if (input[k] === undefined) continue;
+    const ok = Array.isArray(input[k]) && input[k].length >= 1 && input[k].length <= most && input[k].every((w) => isStr(w) && w.trim() && w.length <= longest);
+    if (!ok) fail(k, `${k} is a list of 1 to ${most} words or short phrases, each up to ${longest} characters.`);
+    else condition[k] = [...new Set(input[k].map((w) => w.trim()))];
+  }
+  for (const k of m.need) if (condition[k] === undefined) fail(k, `a ${measure} check needs ${k}.`);
+  return condition;
+}
+const sameCondition = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 // ---------- the owner's check records ----------
 
@@ -70,15 +191,24 @@ export function checkDraft(db, project, input = {}) {
     live(input.retire, 'retire');
     return { retire: input.retire };
   }
-  const m = MEASURES[input.measure];
-  if (!m) fail('measure', `measure is one of ${Object.keys(MEASURES).join(', ')}: a condition a detector here can measure. Other rules stay precedents for now.`);
-  const condition = { ...m.dflt };
-  for (const [k, [lo, hi]] of Object.entries(m.params)) {
-    if (input[k] === undefined) continue;
-    if (!num(input[k]) || input[k] < lo || input[k] > hi) fail(k, `${k} is a number from ${lo} to ${hi}.`);
-    condition[k] = input[k];
+  // A lane's proposal of a check: the owner declines it, or accepts it (below), changing its
+  // numbers on the way when he gives them.
+  const offered = (id, field) => {
+    const row = typeof id === 'string' ? db.prepare("SELECT * FROM level_records WHERE id = ? AND kind = 'check_proposal'").get(id) : null;
+    if (!row || row.project !== project) fail(field, `${JSON.stringify(id)} is not a check proposal of project ${project}.`);
+    if (row.status !== 'open') fail(field, `${id} is ${row.status} already${row.by ? ` (${row.by})` : ''}.`);
+    return { id: row.id, ...JSON.parse(row.data) };
+  };
+  if (input.decline !== undefined) {
+    const p = offered(input.decline, 'decline');
+    if (input.reason !== undefined && (!isStr(input.reason) || input.reason.length > 2000)) fail('reason', 'reason is the owner\'s own words, up to 2000 characters.');
+    return { decline: p.id, ...(input.reason ? { reason: input.reason } : {}) };
   }
-  for (const k of m.need) if (condition[k] === undefined) fail(k, `a ${input.measure} check needs ${k}.`);
+  const proposal = input.proposal !== undefined ? offered(input.proposal, 'proposal') : null;
+  if (proposal && input.measure !== undefined && input.measure !== proposal.measure) fail('measure', `${proposal.id} proposes ${proposal.measure}: leave measure out, or decline it and make your own check.`);
+  const measure = proposal ? proposal.measure : input.measure;
+  const condition = conditionOf(measure, proposal ? { ...proposal.condition, ...input } : input, fail);
+  input = { ...input, measure };
   if (['shot.length', 'export.duration'].includes(input.measure)) {
     if (condition.min === undefined && condition.max === undefined) fail('min', `a ${input.measure} check gives min, max or both, in seconds.`);
     if (condition.min !== undefined && condition.max !== undefined && condition.min > condition.max) fail('max', 'max is not under min.');
@@ -88,6 +218,7 @@ export function checkDraft(db, project, input = {}) {
   if (!CHECK_SCOPES.includes(scope)) fail('scope', `scope is ${CHECK_SCOPES.join(' or ')}: this film.`);
   if (input.asset !== undefined) {
     if (input.measure === 'export.duration') fail('asset', 'export.duration measures the whole export: leave asset out.');
+    if (MEASURES[input.measure].taste) fail('asset', `${input.measure} reads a whole version shot by shot: leave asset out.`);
     if (typeof input.asset !== 'string' || !db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND asset = ?').get(project, input.asset)) fail('asset', `asset is the id of an asset of project ${project}, e.g. "a0123456789abcdef".`);
   }
   const precedentIn = (id, field) => {
@@ -95,8 +226,8 @@ export function checkDraft(db, project, input = {}) {
     if (!row || row.project !== project) fail(field, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
     return id;
   };
-  if (input.precedent === undefined) fail('precedent', 'precedent is the precedent this check came from: the owner\'s words it enforces.');
-  const precedent = precedentIn(input.precedent, 'precedent');
+  if (input.precedent === undefined && !proposal?.precedent && !proposal) fail('precedent', 'precedent is the precedent this check came from: the owner\'s words it enforces.');
+  const precedent = input.precedent !== undefined ? precedentIn(input.precedent, 'precedent') : proposal?.precedent ?? null;
   if (input.cites !== undefined && (!Array.isArray(input.cites) || input.cites.length > 50)) fail('cites', 'cites lists up to 50 precedents the check also rests on.');
   const cites = [...new Set((input.cites ?? []).map((id, i) => precedentIn(id, `cites[${i}]`)))];
   let supersedes;
@@ -115,7 +246,40 @@ export function checkDraft(db, project, input = {}) {
   if (level === 'identity') { if (!at) fail('level', `work ${project} is in no identity yet: place it first.`); where.identity = at.identity; }
   if (level === 'outlet') { if (!at?.outlet) fail('level', `work ${project} has no outlet yet: place it on one first.`); where.outlet = at.outlet; }
   if (input.lock !== undefined && (!LOCKS.includes(input.lock) || level === 'work')) fail('lock', `lock is ${LOCKS.join(' or ')}, for a check above one work.`);
-  return { measure: input.measure, condition, scope, ...(input.asset ? { asset: input.asset } : {}), ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), precedent, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
+  const from = proposal ? { proposal: proposal.id, quote: proposal.quote, said: proposal.said } : {};
+  return { measure: input.measure, condition, scope, ...(input.asset ? { asset: input.asset } : {}), ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), ...(precedent ? { precedent } : {}), ...from, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
+}
+
+export function checkProposalDraft(db, project, input, fail) {
+  const measure = input.measure;
+  const condition = conditionOf(measure, input, fail);
+  const text = (k, max, fix) => {
+    const v = input[k];
+    if (v === undefined || v === null || v === '') return fail(k, fix);
+    if (!isStr(v) || v.length > max) return fail(k, `${k} is text, up to ${max} characters.`);
+    return v;
+  };
+  const quote = text('quote', 2000, 'add quote: the owner\'s own words this rule rests on, as he said or wrote them.');
+  const said = text('said', 500, 'add said: where the owner said them, e.g. a precedent, a post, or "from the owner\'s notes on this film".');
+  const why = input.why === undefined ? undefined : (isStr(input.why) && input.why.length <= 2000 ? input.why : fail('why', 'why is text, up to 2000 characters.'));
+  let precedent;
+  if (input.precedent !== undefined) {
+    const row = typeof input.precedent === 'string' ? db.prepare('SELECT project FROM precedents WHERE id = ?').get(input.precedent) : null;
+    if (row?.project !== project) fail('precedent', `precedent ${JSON.stringify(input.precedent)} does not exist in project ${project}.`);
+    else precedent = input.precedent;
+  }
+  if (MEASURES[measure]) {
+    const same = (rows) => rows.find((r) => sameCondition(JSON.parse(r.data).condition ?? {}, condition));
+    const before = same(db.prepare("SELECT id, status, by, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND json_extract(data, '$.measure') = ? AND status IN ('open', 'declined')").all(project, measure));
+    if (before?.status === 'declined') {
+      const reason = db.prepare("SELECT json_extract(payload, '$.reason') AS r FROM events WHERE id = ?").get(Number(String(before.by).slice(1)))?.r;
+      fail('measure', `the owner declined this as ${before.id}${reason ? ` ("${reason}")` : ''}: it is not offered again. Propose other numbers, or leave it.`);
+    } else if (before) fail('measure', `${before.id} proposes the same and is open: wait for the owner.`);
+    const stands = db.prepare("SELECT id, level, project, identity, outlet, data FROM checks WHERE status = 'standing' AND measure = ?").all(measure)
+      .find((q) => reaches(db, project, q) && sameCondition(JSON.parse(q.data).condition ?? {}, condition));
+    if (stands) fail('measure', `the owner's check ${stands.id} at level ${stands.level} already holds this for the work.`);
+  }
+  return { measure, condition, quote, said, ...(precedent ? { precedent } : {}), ...(why ? { why } : {}) };
 }
 
 export function applyCheck(db, ev, p) {
@@ -123,8 +287,13 @@ export function applyCheck(db, ev, p) {
     db.prepare("UPDATE checks SET status = 'retired' WHERE id = ?").run(p.retire);
     return;
   }
+  if (p.decline) {
+    db.prepare("UPDATE level_records SET status = 'declined', by = ? WHERE id = ? AND kind = 'check_proposal'").run(`e${ev.id}`, p.decline);
+    return;
+  }
+  if (p.proposal) db.prepare("UPDATE level_records SET status = 'accepted', by = ? WHERE id = ? AND kind = 'check_proposal'").run(ev.ref, p.proposal);
   db.prepare(`INSERT INTO checks (id, event, time, project, measure, scope, precedent, status, superseded_by, proof, level, identity, outlet, lock, data)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, p.measure, p.scope, p.precedent, 'standing',
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`).run(ev.ref, ev.id, ev.time, ev.project, p.measure, p.scope, p.precedent ?? null, 'standing',
     p.owner?.proof?.type ?? 'none', p.level ?? 'work', p.identity ?? null, p.outlet ?? null, p.lock ?? null, JSON.stringify(p));
   if (p.supersedes) db.prepare("UPDATE checks SET status = 'widened', superseded_by = ? WHERE id = ?").run(ev.ref, p.supersedes);
 }
@@ -135,7 +304,7 @@ export function checkOut(row) {
   return {
     id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope, ...(p.asset ? { asset: p.asset } : {}),
     level: row.level ?? 'work', ...(row.identity ? { identity: row.identity } : {}), ...(row.outlet ? { outlet: row.outlet } : {}), ...(row.lock ? { lock: row.lock } : {}),
-    precedent: row.precedent, cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
+    precedent: row.precedent, ...(p.proposal ? { proposal: p.proposal, quote: p.quote, said: p.said } : {}), cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
     says: `${MEASURES[row.measure]?.says(p.condition) ?? row.measure}${p.asset ? ` (asset ${p.asset})` : ''}`, confirmed: { event: row.event, proof: row.proof },
   };
 }
@@ -246,7 +415,8 @@ export function createChecks({ store }) {
   // item of its storyline) are what the length checks count, and unread ([{ what, count }], what
   // plays that cut0 cannot read) is listed in unchecked for each check that needs content.
   function run(project, ranges, { whole = false, only = null, length = null, shots = null, unread = null } = {}) {
-    const checks = only ? [].concat(only) : [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))];
+    const checks = (only ? [].concat(only) : [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))])
+      .filter((c) => !MEASURES[c.measure]?.taste);
     const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
     if (!checks.length) return out;
     const shown = ranges.filter((r) => {
@@ -267,7 +437,7 @@ export function createChecks({ store }) {
     for (const c of checks) {
       const mine = c.asset ? (shownByAsset.get(c.asset) ?? []) : shown;
       const from = () => (c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
-        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from precedent ${c.precedent}`);
+        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from ${c.precedent ? `precedent ${c.precedent}` : `proposal ${c.proposal}`}`);
       const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from()})` });
       const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
       if (c.measure === 'shot.length' && shots && !c.asset) {

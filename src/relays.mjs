@@ -35,6 +35,7 @@ export const RELAY_WRITES = Object.freeze({
   payoff: { reach: false, why: 'pays off a setup' },
   lift_proposal: { reach: false, why: 'asks the owner to lift a precedent; only the owner lifts' },
   conflict: { reach: false, why: 'lists two rules that disagree, for the owner' },
+  check_proposal: { reach: false, why: 'suggests a check to the owner; it changes nothing until the owner makes it a check' },
   decision: { reach: false, why: 'a question with options; a no keeps the options it named, a newer decision on the same choice included' },
   branch: { reach: false, why: 'a new version, never changed; one that answers a turned-down option is held by that no too' },
   version_state: { reach: false, why: 'updates a version\'s build state, built seconds, current row or hold; never replaces a state set by the owner' },

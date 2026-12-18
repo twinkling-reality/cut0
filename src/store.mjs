@@ -30,7 +30,7 @@ import { graphStore } from './graph.mjs';
 import { eventList, createActivity } from './activity.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { LATEST_WITH } from './moment-search.mjs';
-import { checkDraft } from './learning.mjs';
+import { checkDraft, checkProposalDraft } from './learning.mjs';
 import { levelStore } from './levels.mjs';
 import { roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
@@ -1781,7 +1781,7 @@ export function openStore(file, {
   Object.assign(store, personNameStore({ db }));
   Object.assign(store, clipLabelStore({ db }));
   Object.assign(store, levelStore({
-    db, tx, append, needProject,
+    db, tx, append, needProject, proposeCheck: (project, input, fail) => checkProposalDraft(db, project, input, fail),
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
   }));
   Object.assign(store, graphStore({

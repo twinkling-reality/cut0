@@ -51,7 +51,7 @@ import { queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject,
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
-import { countersOf, createChecks } from './learning.mjs';
+import { countersOf, createChecks, MEASURES } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
@@ -62,12 +62,13 @@ export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step'
 // concept added in the same call), and the event kind of each.
 // Level records lanes write (levels.mjs): setups and payoffs on ranges, platform facts with their
 // source, lift proposals, reported conflicts and lookbook references.
-export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference' };
-export const LEVEL_PROJECT_LISTS = new Set(['setups', 'payoffs', 'conflicts', 'references']);
+export const LEVEL_LISTS = { setups: 'setup', payoffs: 'payoff', facts: 'fact', lifts: 'lift_proposal', conflicts: 'conflict', references: 'reference', check_proposals: 'check_proposal' };
+export const LEVEL_PROJECT_LISTS = new Set(['setups', 'payoffs', 'conflicts', 'references', 'check_proposals']);
 const PROPOSE_LEVEL_FIELDS = {
   setups: ['range', 'promise', 'arc', 'class'],
   payoffs: ['range', 'setup', 'text', 'class'],
   conflicts: ['between', 'why'],
+  check_proposals: ['measure', 'quote', 'said', 'precedent', 'why', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {})]))],
 };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).

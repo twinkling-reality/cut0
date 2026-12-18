@@ -38,6 +38,13 @@ shortest and longest shot, or held frames. Checks run on every `propose` of rang
 `export_fcpxml`. When one fails, `checks.failed` says what, where and which precedent it came
 from. Fix the range or ask the owner. Only the owner makes or changes a check.
 
+Taste checks (`person.run`, `look.posed`, `hold.payoff`, `action.cut`, `scenery.reveal`,
+`person.introduced`) read a whole version shot by shot instead: `cut0://taste/<project>/<version>`
+lists what they find, advisory, never blocking. To suggest one, propose `check_proposals` with the
+measure, its numbers, `quote` (the owner's own words it rests on) and `said` (where he said them).
+It shows in the taste read with `standing: false` and changes nothing until the owner accepts it.
+One he declined is not offered again with the same numbers.
+
 ## Search
 
 - `find` with `phrasings`: write the same question 3 to 5 ways in the owner's vocabulary, and add

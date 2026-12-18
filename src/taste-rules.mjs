@@ -1,8 +1,14 @@
+// The taste read: what the owner's taste checks find in a version, a part or the whole film. A rule
+// is a record of the owner's (a check, learning.mjs, at a level, levels.mjs), never code: this read
+// takes the standing checks of a taste measure that reach the work (less those an override here sets
+// aside) and the open check proposals lanes made for it, and runs each measure's find over the
+// version's shots with that record's condition. A finding of a check stands (standing: true); one of
+// a proposal is a suggestion (standing: false). Advisory only: it flags and never blocks. No check
+// and no proposal: no findings.
 //
 //   GET /api/board/taste?project=<id>[&version=<ref>]   owner board read
 //   read("cut0://taste/<project>[/<version>]")          agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { facesOfProject } from './faces.mjs';
@@ -10,10 +16,11 @@ import { rankMoments } from './moments.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { formatClock } from './export-checks.mjs';
 import { FILM } from './scenes.mjs';
+import { MEASURES } from './learning.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const tasteCache = new WeakMap();
-const POSED_RE = /\b(?:posed|posing|staring at camera|smiling at camera|smiling for the camera|peace sign|group photo|looking at lens smiling)\b/i;
+const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 
 export function parseTasteQuery(q) {
   const allowed = new Set(['project', 'version', 'part']);
@@ -21,6 +28,78 @@ export function parseTasteQuery(q) {
     if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on taste.` });
   }
   return { version: q.get('version') || q.get('part') || FILM };
+}
+
+// The records the read measures with: standing taste checks that reach the work and are not set
+// aside here, then open proposals that no such check already holds.
+function rulesFor(store, project) {
+  const checks = store.checksFor(project).filter((c) => MEASURES[c.measure]?.taste && !c.overridden_here)
+    .map((c) => ({ check: c.id, measure: c.measure, condition: c.condition, level: c.level, standing: true }));
+  const proposals = store.checkProposals(project).filter((p) => MEASURES[p.measure]?.taste && !checks.some((c) => c.measure === p.measure && same(c.condition, p.condition)))
+    .map((p) => ({ proposal: p.id, measure: p.measure, condition: p.condition, level: 'work', standing: false, quote: p.quote, said: p.said }));
+  return [...checks, ...proposals];
+}
+
+// The version as the measures read it: each shot with its people (face group keys), what the shot
+// is described as, whether a line is spoken, its moments, whether it is empty of people and its
+function filmOf(store, project, versionRef, reader) {
+  const shotData = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
+  const shots = shotData.shots.filter((s) => !s.withheld && s.clip);
+  const faceRes = facesOfProject(store, project, { reader });
+  const clusters = faceRes.enabled ? (faceRes.clusters ?? []) : [];
+  const momentsRes = rankMoments(store, project, { limit: 10000 }, reader);
+  const songMapsRes = projectSongMaps(store, project, {}, reader);
+  const group = (map, k, v) => { let arr = map.get(k); if (!arr) { arr = []; map.set(k, arr); } arr.push(v); };
+
+  const appsByAsset = new Map();
+  for (const cl of clusters) for (const ap of cl.appearances ?? []) group(appsByAsset, ap.asset, { t: Number(ap.t) || 0, person_key: cl.person_key });
+  const momentsByAsset = new Map();
+  for (const m of momentsRes.moments) group(momentsByAsset, m.asset, m);
+
+  const clipIds = [...new Set(shots.map((s) => s.clip))];
+  const vlmByAsset = new Map();
+  const speechByAsset = new Map();
+  const visionByAsset = new Map();
+  if (clipIds.length) {
+    const ph = clipIds.map(() => '?').join(',');
+    for (const r of store.db.prepare(`SELECT asset, name, in_s, out_s, value FROM observations WHERE project = ? AND asset IN (${ph}) AND name IN ('vlm.shot','speech.text','vision.frames') ORDER BY event DESC`).all(project, ...clipIds)) {
+      if (r.name === 'vlm.shot') {
+        try { group(vlmByAsset, r.asset, { in_s: Number(r.in_s ?? 0), out_s: Number(r.out_s ?? 9999), val: JSON.parse(r.value) }); } catch { /* ignore */ }
+      } else if (r.name === 'speech.text') {
+        group(speechByAsset, r.asset, [Number(r.in_s ?? 0), Number(r.out_s ?? 0)]);
+      } else if (r.name === 'vision.frames' && !visionByAsset.has(r.asset)) {
+        try { visionByAsset.set(r.asset, JSON.parse(r.value)?.frames ?? []); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  const full = [];
+  const hits = [];
+  for (const song of songMapsRes.songs) {
+    for (const sec of song.sections ?? []) if (sec.kind === 'chorus_or_full') full.push([sec.from_s, sec.to_s]);
+    for (const h of song.hits ?? []) if (h.kind === 'drop' || h.kind === 'lift') hits.push(h.at_s);
+  }
+
+  const read = shots.map((s) => {
+    const inShot = (t) => t >= s.source_in_s - 0.5 && t <= s.source_out_s + 0.5;
+    const people = new Set((appsByAsset.get(s.clip) ?? []).filter((ap) => inShot(ap.t)).map((a) => a.person_key));
+    const vlm = (vlmByAsset.get(s.clip) ?? []).filter((v) => v.in_s < s.source_out_s && v.out_s > s.source_in_s);
+    const clipMoments = momentsByAsset.get(s.clip) ?? [];
+    const over = clipMoments.filter((m) => m.in_s < s.source_out_s && m.out_s > s.source_in_s).sort((a, b) => b.score - a.score);
+    const frames = (visionByAsset.get(s.clip) ?? []).filter((f) => inShot(Number(f.t)));
+    return {
+      index: s.index, film_in_s: s.film_in_s, duration_s: s.duration_s, source_in_s: s.source_in_s, source_out_s: s.source_out_s, people,
+      described: vlm.map((v) => [v.val?.shot_description, v.val?.action, v.val?.expression].filter(Boolean).join(' ')).join(' '),
+      spoken: (speechByAsset.get(s.clip) ?? []).some(([a, b]) => a < s.source_out_s && b > s.source_in_s),
+      moments: clipMoments, best: over[0] ?? null,
+      empty: people.size === 0 && !frames.some((f) => (Number(f.faces) || 0) > 0 || (Number(f.people) || 0) > 0),
+      place: (vlm[0]?.val?.place_setting ?? '').trim().toLowerCase(),
+    };
+  });
+  return {
+    version: shotData.version,
+    film: { shots: read, song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.is_me).map((c) => c.person_key), clock: formatClock },
+  };
 }
 
 export function evaluateTasteRules(store, project, versionRef = FILM, reader = OWNER_READER) {
@@ -44,167 +123,36 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
     if (hit) return hit;
   }
 
-  const shotData = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
-  const shots = shotData.shots.filter((s) => !s.withheld && s.clip);
-  const faceRes = facesOfProject(store, project, { reader });
-  const clusters = faceRes.enabled ? (faceRes.clusters ?? []) : [];
-  const momentsRes = rankMoments(store, project, { limit: 10000 }, reader);
-  const songMapsRes = projectSongMaps(store, project, {}, reader);
-
-  const appsByAsset = new Map();
-  for (const cl of clusters) {
-    for (const ap of cl.appearances ?? []) {
-      let arr = appsByAsset.get(ap.asset);
-      if (!arr) { arr = []; appsByAsset.set(ap.asset, arr); }
-      arr.push({ t: Number(ap.t) || 0, person_key: cl.person_key, recurring: Boolean(cl.recurring), is_me: Boolean(cl.is_me) });
-    }
-  }
-
-  const momentsByAsset = new Map();
-  for (const m of momentsRes.moments) {
-    let arr = momentsByAsset.get(m.asset);
-    if (!arr) { arr = []; momentsByAsset.set(m.asset, arr); }
-    arr.push(m);
-  }
-
-  const clipIds = [...new Set(shots.map((s) => s.clip))];
-  const vlmByAsset = new Map();
-  const speechByAsset = new Map();
-  const visionByAsset = new Map();
-  if (clipIds.length) {
-    const ph = clipIds.map(() => '?').join(',');
-    for (const r of store.db.prepare(`SELECT asset, name, in_s, out_s, value FROM observations WHERE project = ? AND asset IN (${ph}) AND name IN ('vlm.shot','speech.text','vision.frames') ORDER BY event DESC`).all(project, ...clipIds)) {
-      if (r.name === 'vlm.shot') {
-        let arr = vlmByAsset.get(r.asset);
-        if (!arr) { arr = []; vlmByAsset.set(r.asset, arr); }
-        try { arr.push({ in_s: Number(r.in_s ?? 0), out_s: Number(r.out_s ?? 9999), val: JSON.parse(r.value) }); } catch { /* ignore */ }
-      } else if (r.name === 'speech.text') {
-        let arr = speechByAsset.get(r.asset);
-        if (!arr) { arr = []; speechByAsset.set(r.asset, arr); }
-        arr.push([Number(r.in_s ?? 0), Number(r.out_s ?? 0)]);
-      } else if (r.name === 'vision.frames' && !visionByAsset.has(r.asset)) {
-        try { visionByAsset.set(r.asset, JSON.parse(r.value)?.frames ?? []); } catch { /* ignore */ }
-      }
-    }
-  }
-
-  const highEnergyIntervals = [];
-  for (const song of songMapsRes.songs) {
-    for (const sec of song.sections ?? []) {
-      if (sec.kind === 'chorus_or_full') highEnergyIntervals.push([sec.from_s, sec.to_s]);
-    }
-    for (const h of song.hits ?? []) {
-      if (h.kind === 'drop' || h.kind === 'lift') highEnergyIntervals.push([h.at_s, h.at_s + 8]);
-    }
-  }
-
+  const rules = rulesFor(store, project);
+  const { version, film } = rules.length ? filmOf(store, project, versionRef, reader) : { version: shotsOfVersion(store, project, versionRef, { limit: 1 }, reader).version, film: null };
   const warnings = [];
-  const addWarn = (rule, shot, sentence, detail = {}) => {
-    warnings.push({
-      rule,
-      severity: 'advisory',
-      blocking: false,
-      shot_index: shot?.index ?? null,
-      at_s: shot ? shot.film_in_s : 0,
-      time: formatClock(shot ? shot.film_in_s : 0),
-      sentence,
-      detail,
+  for (const r of rules) {
+    const m = MEASURES[r.measure];
+    const add = (shot, sentence, detail = {}) => warnings.push({
+      rule: m.taste, severity: 'advisory', blocking: false, shot_index: shot?.index ?? null, at_s: shot ? shot.film_in_s : 0, time: formatClock(shot ? shot.film_in_s : 0),
+      sentence, detail, ...(r.standing ? { check: r.check } : { proposal: r.proposal }), measure: r.measure, level: r.level, standing: r.standing, condition: r.condition,
     });
-  };
-
-  const shotPeople = shots.map((s) => {
-    const apps = (appsByAsset.get(s.clip) ?? []).filter((ap) => ap.t >= s.source_in_s - 0.5 && ap.t <= s.source_out_s + 0.5);
-    return new Set(apps.map((a) => a.person_key));
-  });
-
-  const streaks = new Map();
-  for (let i = 0; i < shots.length; i++) {
-    const curPeople = shotPeople[i];
-    for (const [pk, st] of [...streaks.entries()]) {
-      if (!curPeople.has(pk)) streaks.delete(pk);
-    }
-    for (const pk of curPeople) {
-      const prev = streaks.get(pk);
-      const nextCount = prev ? prev.count + 1 : 1;
-      streaks.set(pk, { count: nextCount, startIdx: prev ? prev.startIdx : shots[i].index });
-      if (nextCount === 3) {
-        addWarn('person_streak', shots[i], `At ${formatClock(shots[i].film_in_s)}, the same person appears in 3 or more shots in a row.`, { person_key: pk, start_shot: prev.startIdx, shot: shots[i].index });
-      }
-    }
+    m.find(film, r.condition, add);
   }
+  warnings.sort((a, b) => a.at_s - b.at_s || (a.shot_index ?? 0) - (b.shot_index ?? 0));
 
-  const sceneryPlacesSeen = new Map();
-  const introducedPeople = new Set();
-
-  for (let i = 0; i < shots.length; i++) {
-    const s = shots[i];
-    const people = shotPeople[i];
-    for (const pk of people) introducedPeople.add(pk);
-
-    const vlmHits = (vlmByAsset.get(s.clip) ?? []).filter((v) => v.in_s < s.source_out_s && v.out_s > s.source_in_s);
-    const vlmText = vlmHits.map((v) => [v.val?.shot_description, v.val?.action, v.val?.expression].filter(Boolean).join(' ')).join(' ');
-    const speechHits = (speechByAsset.get(s.clip) ?? []).filter(([a, b]) => a < s.source_out_s && b > s.source_in_s);
-    const clipMoments = momentsByAsset.get(s.clip) ?? [];
-    const overlappingMoments = clipMoments.filter((m) => m.in_s < s.source_out_s && m.out_s > s.source_in_s);
-    const bestMoment = overlappingMoments.sort((a, b) => b.score - a.score)[0] ?? null;
-
-    if (POSED_RE.test(vlmText)) {
-      const inHighEnergy = !highEnergyIntervals.length || highEnergyIntervals.some(([a, b]) => s.film_in_s >= a && s.film_in_s <= b);
-      if (inHighEnergy) {
-        addWarn('posed_smile_on_drop', s, `At ${formatClock(s.film_in_s)}, a posed smiling shot lands during a high-energy section.`, { shot: s.index });
-      }
-    }
-
-    if (s.duration_s > 2.6) {
-      const hasPayoff = speechHits.length > 0
-        || (bestMoment && (bestMoment.score >= 68 || bestMoment.why?.some((w) => /laughter|payoff|high motion|line said/i.test(w))));
-      if (!hasPayoff) {
-        addWarn('long_hold_no_payoff', s, `At ${formatClock(s.film_in_s)}, a shot holds for ${round6(s.duration_s)} seconds without a clear payoff or spoken line.`, { duration_s: s.duration_s });
-      }
-    }
-
-    const cutBeforePeak = clipMoments.find((m) => m.score >= 65 && m.peak_s > s.source_out_s && m.peak_s <= s.source_out_s + 2.5 && m.setup_s < s.source_out_s);
-    if (cutBeforePeak) {
-      addWarn('action_missing_setup_or_payoff', s, `At ${formatClock(s.film_in_s)}, a shot cuts out just before the clip's action peak.`, { source_out_s: s.source_out_s, peak_s: cutBeforePeak.peak_s });
-    } else if (bestMoment && bestMoment.score >= 65 && bestMoment.peak_s - s.source_in_s < 0.25 && bestMoment.peak_s > 0.5) {
-      addWarn('action_missing_setup_or_payoff', s, `At ${formatClock(s.film_in_s)}, a shot starts right on the peak with almost no set-up.`, { source_in_s: s.source_in_s, peak_s: bestMoment.peak_s });
-    }
-
-    const vFrames = (visionByAsset.get(s.clip) ?? []).filter((f) => Number(f.t) >= s.source_in_s - 0.5 && Number(f.t) <= s.source_out_s + 0.5);
-    const anyPersonInShot = people.size > 0 || vFrames.some((f) => (Number(f.faces) || 0) > 0 || (Number(f.people) || 0) > 0);
-    const placeKey = (vlmHits[0]?.val?.place_setting ?? '').trim().toLowerCase();
-    if (!anyPersonInShot && placeKey.length >= 6) {
-      const prevIdx = sceneryPlacesSeen.get(placeKey);
-      if (prevIdx !== undefined) {
-        addWarn('duplicate_scenery_reveal', s, `At ${formatClock(s.film_in_s)}, a second empty scenery reveal repeats the same setting as shot ${prevIdx}.`, { first_shot: prevIdx, shot: s.index });
-      } else {
-        sceneryPlacesSeen.set(placeKey, s.index);
-      }
-    }
-  }
-
-  const recurringGroup = clusters.filter((c) => c.recurring && !c.is_me);
-  const missingGroup = recurringGroup.filter((c) => !introducedPeople.has(c.person_key));
-  if (missingGroup.length > 0 && shots.length >= 4) {
-    addWarn('missing_group_introduction', shots[0], `${missingGroup.length} recurring group member${missingGroup.length === 1 ? '' : 's'} do not appear yet in this cut.`, {
-      missing_person_keys: missingGroup.map((c) => c.person_key),
-      introduced_count: recurringGroup.length - missingGroup.length,
-      total_group: recurringGroup.length,
-    });
-  }
-
-  const byRule = {};
-  for (const w of warnings) byRule[w.rule] = (byRule[w.rule] ?? 0) + 1;
-
+  const counts = {};
+  for (const w of warnings) counts[w.rule] = (counts[w.rule] ?? 0) + 1;
+  const standing = rules.filter((r) => r.standing).length;
   const out = {
     project,
-    version: shotData.version,
+    version,
     advisory_only: true,
     blocking: false,
     warning_count: warnings.length,
-    counts: byRule,
+    counts,
     warnings,
-    line: `Taste check for ${shotData.version}: ${warnings.length} advisory warning${warnings.length === 1 ? '' : 's'} (never blocking).`,
+    // What was measured: the owner's rules, then lanes' suggestions. The owner's own quoted words
+    // and where he said them go to the owner's board only.
+    rules: rules.map(({ quote, said, ...r }) => ({ ...r, says: MEASURES[r.measure].says(r.condition), ...(isOwner && !r.standing ? { quote, said } : {}) })),
+    line: rules.length
+      ? `Taste for ${version}: ${warnings.length} advisory warning${warnings.length === 1 ? '' : 's'} (never blocking) from ${standing} rule${standing === 1 ? '' : 's'} of the owner's and ${rules.length - standing} suggestion${rules.length - standing === 1 ? '' : 's'}.`
+      : `Taste for ${version}: no rule of the owner's and no suggestion reaches this work yet.`,
   };
   if (head) tasteCache.get(store)?.byKey.set(cacheKey, out);
   return out;

@@ -10,6 +10,7 @@ import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { LISTEN_TOOL } from './listen.mjs';
+import { MEASURES } from './learning.mjs';
 
 export const MODERN = '2026-07-28';
 export const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -278,6 +279,7 @@ export const TOOLS = [
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
       + 'facts {platform, text, source: {url, title}, as_of, measure, min, max, supersedes} (platform facts, not taste); lifts {precedent, level, works, precedents, why} (ask the owner to lift a precedent to outlet, identity or person level, citing the works where the call recurred); '
+      + 'check_proposals {measure, its numbers and words, quote, said, precedent, why} (suggest a check to the owner: quote is his own words it rests on, said where he said them; it changes nothing until he accepts it, and one he declined is not offered again); '
       + 'conflicts {between, why} (rules that clash, for the owner); references {level: "work", asset | url, reason, in, out, ai_made, source}; '
       + 'scenes {action, ..., reason} (a change to the film\'s scenes, as cut0://story shows them: split {scene, at_s, names}, divide {scene, at_s: [...], names}, merge {scenes, name}, boundary {scenes: [a, b], at_s}, '
       + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after, line}, rename {scene, name}, role {scene, role}, line {scene, line}, remove {scene}; it changes nothing until the owner accepts it). '
@@ -614,6 +616,18 @@ export const TOOLS = [
               precedents: { type: 'array', maxItems: 50, items: { type: 'string' } }, why: { type: 'string' },
             },
             required: ['precedent', 'level', 'works', 'why'],
+            additionalProperties: false,
+          },
+        },
+        check_proposals: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: {
+              measure: { type: 'string', enum: Object.keys(MEASURES) }, quote: { type: 'string' }, said: { type: 'string' }, precedent: { type: 'string' }, why: { type: 'string' },
+              ...Object.fromEntries(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params).map((k) => [k, { type: 'number' }]), ...Object.keys(m.lists ?? {}).map((k) => [k, { type: 'array', items: { type: 'string' } }])])),
+            },
+            required: ['measure', 'quote', 'said'],
             additionalProperties: false,
           },
         },
@@ -1103,7 +1117,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://places/{project}', name: 'inferred places', description: 'Clip places including chronological neighbor inference for clips without GPS, marked inferred: true with inferred_from provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://song-maps/{project}', name: 'song maps and joins', description: 'Structured song maps (real starts, bars, beats, downbeats, sections, vocal entries, hits) and part-boundary song joins (L-cut, pre-lap, ring-out, continuation)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://edit-table/{project}/{version}', name: 'edit table and pre-FCP checker', description: 'First-class edit table rows with pre-Final Cut checks (overlaps, gaps, source lengths, rate conform, duplicate clips, real song starts, boundary continuity, speech fades, duplicate sound beds)', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://taste/{project}/{version}', name: 'owner taste warnings', description: 'Advisory non-blocking craft warnings (person streak > 2, posed smile on drop/chorus, long hold without payoff, missing setup/payoff, duplicate scenery reveal, missing group introduction)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://taste/{project}/{version}', name: 'owner taste warnings', description: 'Advisory, never blocking: what the owner\'s taste checks that reach this work find in a version, and what open check proposals would find (standing false). Empty when there are none.', mimeType: 'application/json' },
   { uriTemplate: 'cut0://readback/{project}/{version}', name: 'FCP readback comparison', description: 'Read-only comparison of what Final Cut stored (from library copies only) vs intended frames, speeds, and audio levels', mimeType: 'application/json' },
   { uriTemplate: 'cut0://resolve/{project}/{sequence}', name: 'resolve timecode', description: 'Resolve a timecode (?t=<seconds or HH:MM:SS:FF>) on a sequence, branch, export, scene or film to the exact clip, source range, project row, scene and version', mimeType: 'application/json' },
   { uriTemplate: 'cut0://references/{project}', name: 'reference metrics', description: 'Measured editing metrics for reference videos in a project (?asset=&version=): shot lengths, beat-cut share, song changes, opening and ending profiles, plus numeric comparison against a version', mimeType: 'application/json' },

@@ -30,12 +30,12 @@ export const FACT_MEASURES = { 'export.duration': ['min', 'max'] };
 // Who writes what. Relayed events carry the owner's chat words and are agent events.
 export const LEVEL_KINDS = Object.freeze({
   owner: ['identity', 'outlet', 'placement', 'lift', 'override', 'arc', 'series', 'reference', 'fact', 'setup', 'payoff'],
-  agent: ['identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference', 'fact', 'setup', 'payoff', 'lift_proposal', 'conflict'],
+  agent: ['identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference', 'fact', 'setup', 'payoff', 'lift_proposal', 'conflict', 'check_proposal'],
   relayed: ['identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference'],
 });
 const VOICE = ['identity', 'outlet', 'placement', 'override', 'arc', 'series'];
-const RECORD_KINDS = ['fact', 'override', 'arc', 'series', 'setup', 'payoff', 'reference', 'lift_proposal', 'conflict'];
-const PREFIX = { fact: 'f', override: 'v', arc: 'h', series: 'i', setup: 'm', payoff: 'n', reference: 'z', lift_proposal: 'u', conflict: 'j' };
+const RECORD_KINDS = ['fact', 'override', 'arc', 'series', 'setup', 'payoff', 'reference', 'lift_proposal', 'conflict', 'check_proposal'];
+const PREFIX = { fact: 'f', override: 'v', arc: 'h', series: 'i', setup: 'm', payoff: 'n', reference: 'z', lift_proposal: 'u', conflict: 'j', check_proposal: 'y' };
 export const LEVEL_TYPES = { fact: 'fact', override: 'override', arc: 'arc', series: 'series', setup: 'setup', payoff: 'payoff', reference: 'reference', lift: 'lift_proposal', conflict: 'conflict' };
 
 export const LEVEL_TRIGGERS = `
@@ -103,7 +103,7 @@ export function applyLevels(db, ev, p) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
       ev.ref, ev.kind, ev.id, ev.time, ev.actor, ev.project ?? null, p.identity ?? null, p.outlet ?? null, p.platform ?? null, p.level ?? null,
       p.rule ?? p.setup ?? p.uses ?? p.precedent ?? p.arc ?? null, p.asset ?? null, p.in_s ?? null, p.out_s ?? null,
-      { setup: 'open', lift_proposal: 'open', conflict: 'open' }[ev.kind] ?? 'standing', ev.class, JSON.stringify(p));
+      { setup: 'open', lift_proposal: 'open', conflict: 'open', check_proposal: 'open' }[ev.kind] ?? 'standing', ev.class, JSON.stringify(p));
       if (p.supersedes) run("UPDATE level_records SET status = 'superseded', by = ? WHERE id = ?", ev.ref, p.supersedes);
       if (ev.kind === 'payoff') run("UPDATE level_records SET status = 'paid', by = ? WHERE id = ?", ev.ref, p.setup);
       return true;
@@ -181,7 +181,9 @@ function checker() {
 const voiced = (env) => ['owner', 'relayed'].includes(env.actor);
 const relayedBy = (env) => (env.relayed_by ? { relayed_by: env.relayed_by } : {});
 
-export function levelStore({ db, tx, append, needProject, assetIn }) {
+// proposeCheck(project, input, fail): the payload of a lane's check proposal (learning.mjs,
+// checkProposalDraft), given by the store so that levels does not import learning.
+export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck }) {
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const identityRow = (id) => (typeof id === 'string' ? get('SELECT * FROM identities WHERE id = ?', id) : null);
@@ -570,6 +572,17 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       c.done();
       return { kind: 'conflict', project: a.project, ref_prefix: PREFIX.conflict, class: 'D', payload: { between, why } };
     },
+    // A lane suggests a check to the owner (learning.mjs, checkProposalDraft). Only the owner makes
+    // it a check, with op check and its proposal; a lane never accepts one.
+    check_proposal(env, a = {}) {
+      needObj(a, 'check_proposal', 'a check proposal is {"measure", the measure\'s numbers and words, "quote", "said", "precedent"?, "why"?}.');
+      if (env.actor === 'owner') throw new Refusal({ field: 'check_proposal', fix: 'the owner makes a check himself: op check, with measure and its numbers.' }, 403);
+      needProject(a.project);
+      const c = checker();
+      const payload = proposeCheck(a.project, a, c.fail);
+      c.done();
+      return { kind: 'check_proposal', project: a.project, ref_prefix: PREFIX.check_proposal, class: 'D', payload };
+    },
   };
 
   // Write one record from a lane or the lead (relayed). The owner's go through begin and finish.
@@ -589,6 +602,7 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
     if (!row) return null;
     const p = JSON.parse(row.data);
     const { retire: _r, ...rest } = p;
+    if (row.kind === 'check_proposal') return { id: row.id, type: 'check_proposal', time: row.time, author: row.author, project: row.project, status: row.status, ...(row.by ? { by: row.by } : {}), ...rest };
     return { id: row.id, type: row.kind === 'lift_proposal' ? 'lift' : row.kind, uri: `cut0://${row.kind === 'lift_proposal' ? 'lift' : row.kind}/${row.id}`, time: row.time, author: row.author, ...(row.project ? { project: row.project } : {}), status: row.status, ...(row.by ? { by: row.by } : {}), class: row.class, ...rest };
   };
   const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ORDER BY event`, kind, ...args).map(recordOut);
@@ -672,13 +686,14 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
     const checks = checksFor(project, { overrides: overridesMap });
     const conflicts = conflictsOf(project, { where, overrides: overridesMap, checks, outlet });
     const lifts = records('lift_proposal', "AND project = ? AND status = 'open'", project);
+    const proposed = records('check_proposal', "AND project = ? AND status = 'open'", project);
     const setups = openSetups(project, where);
     const line = identity
       ? `Work ${project} is in identity ${identity.id}${outlet ? ` on outlet ${outlet.id} (${outlet.platform})` : ', with no outlet yet'}: ${arcs.length ? 'an arc' : 'no arc yet'}, ${series.length} series, ${setups.length} open setup${setups.length === 1 ? '' : 's'}, ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'} to show the owner.`
       : `Work ${project} is in no identity yet: only its own records and the owner's person-level rules reach it.`;
     return {
       work: { id: project, level: 'work' }, identity, outlet, person: { level: 'person' },
-      arcs, series, open_setups: setups, checks, overrides, conflicts, lift_proposals: lifts, references: referencesFor(project, where), line,
+      arcs, series, open_setups: setups, checks, check_proposals: proposed, overrides, conflicts, lift_proposals: lifts, references: referencesFor(project, where), line,
     };
   }
 
@@ -762,6 +777,8 @@ export function levelStore({ db, tx, append, needProject, assetIn }) {
       return row ? recordOut(row) : null;
     },
     precedentLevel: (id) => precedentLevelOf(db, id),
+    // Open check proposals for a work, oldest first.
+    checkProposals: (project) => records('check_proposal', "AND project = ? AND status = 'open'", project),
     overridesIn, conflictsOf, checksFor, levelsOf, identityView, skills, referencesFor, openSetups,
   };
 }

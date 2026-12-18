@@ -38,7 +38,7 @@ const DIRECT_FACT_FIELDS = ['asset', 'range', 'from_s', 'to_s', 'in', 'out', 'ki
 const ONE = {
   concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state',
   links: 'link', steps: 'step', guides: 'guide', actions: 'action', setups: 'setup', payoffs: 'payoff',
-  facts: 'fact', range_facts: 'range fact', fact_checks: 'fact check', lifts: 'lift', conflicts: 'conflict', references: 'reference', scenes: 'scene change',
+  facts: 'fact', range_facts: 'range fact', fact_checks: 'fact check', lifts: 'lift', check_proposals: 'check proposal', conflicts: 'conflict', references: 'reference', scenes: 'scene change',
   threads: 'thread', prior_routes: 'prior route',
 };
 const MANY = { scenes: 'scene changes', version_states: 'version states', prior_routes: 'prior routes', range_facts: 'range facts', fact_checks: 'fact checks' };
