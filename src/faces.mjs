@@ -23,8 +23,10 @@ const TIME_MATCH_PAD_S = 0.5;
 const FACE_SPAN_MERGE_GAP_S = 1.6;
 export const FACE_CLUSTERING_VERSION = 'track-first-v2';
 export const FACE_CLUSTERING_REID_VERSION = 'track-first-v2-auraface-512d';
-export const AURAFACE_THRESHOLD = 1.05;
-export const AURAFACE_TRACK_THRESHOLD = 1.12;
+export const AURAFACE_THRESHOLD = 1.18;
+export const AURAFACE_TRACK_THRESHOLD = 1.24; // within-shot track continuity threshold on 512-d ArcFace vectors
+export const AURAFACE_MIN_DET_SCORE = 0.68; // reject low-confidence tiny background detections during clustering
+export const AURAFACE_MIN_BOX_H = 0.05; // minimum normalized face height (~36 px at 720p) for clean re-ID clusters
 
 const round2 = (x) => Math.round(x * 100) / 100;
 const round3 = (x) => Math.round(x * 1000) / 1000;
@@ -417,7 +419,12 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
       if (Array.isArray(hold) && overlaps(Math.max(0, t - TIME_MATCH_PAD_S), t + TIME_MATCH_PAD_S, hold)) continue;
       const faces = Array.isArray(fr?.faces) ? fr.faces : [];
       for (let fi = 0; fi < faces.length; fi++) {
-        const vec = decodeFacePrint(faces[fi]);
+        const f = faces[fi];
+        if (useReid) {
+          if (typeof f?.det_score === 'number' && f.det_score < AURAFACE_MIN_DET_SCORE) continue;
+          if (Array.isArray(f?.box) && typeof f.box[3] === 'number' && f.box[3] < AURAFACE_MIN_BOX_H) continue;
+        }
+        const vec = decodeFacePrint(f);
         if (!vec) continue;
         detections.push({
           asset: can,

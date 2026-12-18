@@ -697,13 +697,15 @@ export function createIngest({
     let skipped = 0;
     let alreadyDone = 0;
     let failed = 0;
+    let consecutiveFailures = 0;
     let budgetStopped = false;
+    let quotaStopped = false;
     let inFlight = 0;
     const errors = [];
     const modelsDir = path.join(dataDir, 'models', 'qwen3-vl-8b');
 
     const worker = async () => {
-      while (!stopping && !budgetStopped) {
+      while (!stopping && !budgetStopped && !quotaStopped) {
         if (backend === 'cloud') {
           const spentNow = cloudVlmSpendUsd(store, job.project);
           if (spentNow + (inFlight * 0.025) >= capUsd - VLM_SAFETY_MARGIN_USD) {
@@ -745,24 +747,29 @@ export function createIngest({
                 localServerUrl,
                 force,
               });
-              if (r.status === 'done') done++;
+              if (r.status === 'done') { done++; consecutiveFailures = 0; }
               else if (r.status === 'budget_stopped') budgetStopped = true;
-              else if (r.reason === 'already_done') { skipped++; alreadyDone++; }
+              else if (r.reason === 'already_done') { skipped++; alreadyDone++; consecutiveFailures = 0; }
               else skipped++;
             }
           }
         } catch (e) {
           failed++;
-          const msg = `${aid}: ${String(e?.message || e).split('\n')[0].slice(0, 160)}`;
+          consecutiveFailures++;
+          const rawMsg = String(e?.message || e);
+          const msg = `${aid}: ${rawMsg.split('\n')[0].slice(0, 160)}`;
           if (errors.length < 25) errors.push(msg);
           log(`vlm-batch ${backend}/${pass} ${msg}`);
+          if (/weekly limit|usage limit|credit balance|quota exceeded/i.test(rawMsg) || consecutiveFailures >= 10) {
+            quotaStopped = true;
+          }
         } finally {
           inFlight--;
           processed++;
           const spent = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
           report(
             processed / Math.max(1, items.length),
-            `${backend} ${pass} VLM: ${processed}/${items.length} (${done} done, ${skipped} skip, ${failed} fail${backend === 'cloud' ? `, $${spent.toFixed(2)}` : ''}${budgetStopped ? ', cap hit' : ''})`,
+            `${backend} ${pass} VLM: ${processed}/${items.length} (${done} done, ${skipped} skip, ${failed} fail${backend === 'cloud' ? `, $${spent.toFixed(2)}` : ''}${budgetStopped ? ', cap hit' : ''}${quotaStopped ? ', quota stopped' : ''})`,
           );
         }
       }
@@ -771,8 +778,8 @@ export function createIngest({
     await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, items.length)) }, () => worker()));
     const spentUsd = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
     return {
-      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}`,
-      data: { backend, pass, total: items.length, done, skipped, already_done: alreadyDone, failed, budget_stopped: budgetStopped, spent_usd: spentUsd, errors },
+      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}${quotaStopped ? ' [stopped at provider quota/error limit]' : ''}`,
+      data: { backend, pass, total: items.length, done, skipped, already_done: alreadyDone, failed, budget_stopped: budgetStopped, quota_stopped: quotaStopped, spent_usd: spentUsd, errors },
     };
   }
 
