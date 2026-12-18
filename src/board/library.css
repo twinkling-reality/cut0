@@ -44,7 +44,8 @@
 .library .lib-pic.empty, .library .lib-large.empty, .library .lib-moment.empty, .library .lib-face.empty { background: var(--chapter-empty); }
 .library .empty[data-still=none] { background: none; border: 1px solid var(--hair); }
 .library .lib-img, .library .lib-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
-.library .lib-cell-name { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; word-break: break-word; }
+.library .lib-cell-name { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; }
+.library .lib-cell-name > span { max-width: 100%; white-space: nowrap; overflow: hidden; }
 .library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
 @supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
 /* The chosen mark: four thin ink corner marks, as on the main screen. */

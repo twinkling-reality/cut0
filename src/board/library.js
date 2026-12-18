@@ -137,9 +137,9 @@ function seenOf(p) {
 function peopleOf(p) {
   const by = new Map();
   for (const side of [p?.film, p?.unused]) for (const o of side?.people ?? []) {
-    const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: o.sample_still ?? null };
+    const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: secondsAsk(o.sample_still) };
     e.seconds += Number(o.seconds) || 0;
-    e.still ??= o.sample_still ?? null;
+    e.still ??= secondsAsk(o.sample_still);
     by.set(o.id, e);
   }
   return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.id.localeCompare(b.id));
@@ -232,6 +232,11 @@ function refilter() {
 // A clip's still at a time: asked of the daemon as the chapters screen asks, 24 at a time.
 // In and out as numbers of seconds: the daemon refuses times written as decimal strings.
 const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
+function secondsAsk(q) {
+  if (!q?.of || typeof q.of !== 'object') return q ?? null;
+  const num = (t) => (typeof t === 'string' && /^\d+(\.\d+)?s?$/.test(t.trim()) ? Number(t.trim().replace(/s$/, '')) : t);
+  return { ...q, of: { ...q.of, ...('in' in q.of ? { in: num(q.of.in) } : {}), ...('out' in q.of ? { out: num(q.of.out) } : {}) } };
+}
 // Half a second from t, kept inside the clip: a moment at its very end, or with no length, still
 // asks for a range the daemon reads (out after in, out at most the clip's length).
 const STILL_S = 0.5;
@@ -502,7 +507,9 @@ function drawGrid() {
     Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
     el.style.height = `${rowH - GAP}px`;
     const name = el.lastChild;
-    name.textContent = labelOf(c) ?? '';
+    const label = labelOf(c) ?? '';
+    const lines = label ? twoLines(label, cw, name) : [];
+    if (name.dataset.text !== `${label}|${cw}`) { name.replaceChildren(...lines.map((t) => h('span', { text: t }))); name.dataset.text = `${label}|${cw}`; }
     name.style.top = `${cw + 6}px`;
     el.classList.toggle('chosen', i === L.chosen);
     if (el.parentNode !== space) space.append(el);
@@ -872,6 +879,48 @@ function play() {
   L.play = { clip: c.id, el };
   el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
   draw();
+}
+
+let measure = null;
+const fitted = new Map();
+function twoLines(text, room, el) {
+  const key = `${room}|${text}`;
+  if (fitted.has(key)) return fitted.get(key);
+  measure ??= document.createElement('canvas').getContext('2d');
+  const cs = getComputedStyle(el);
+  measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  measure.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
+  const w = (t) => measure.measureText(t).width;
+  const lines = [];
+  let line = '';
+  const chars = [...String(text).replace(/\s+/g, ' ').trim()];
+  let i = 0;
+  while (i < chars.length && lines.length < 2) {
+    let j = i;
+    while (j < chars.length && chars[j] === ' ') j++;
+    let k = j;
+    while (k < chars.length && chars[k] !== ' ') k++;
+    const word = chars.slice(j, k).join('');
+    const next = line ? `${line} ${word}` : word;
+    if (w(next) <= room) { line = next; i = k; continue; }
+    if (line && w(word) <= room) { lines.push(line); line = ''; i = j; continue; }
+    let cut = line ? `${line} ` : '';
+    let m = j;
+    while (m < k && w(cut + chars[m]) <= room) cut += chars[m++];
+    if (m === j && !line) cut += chars[m++];
+    lines.push(cut.trimEnd());
+    line = '';
+    i = m;
+  }
+  if (line && lines.length < 2) { lines.push(line); line = ''; }
+  const rest = chars.slice(i).join('').trim();
+  if (rest && lines.length) {
+    let last = lines[lines.length - 1];
+    while (last && w(`${last}…`) > room) last = last.slice(0, -1);
+    lines[lines.length - 1] = `${last.trimEnd()}…`;
+  }
+  fitted.set(key, lines);
+  return lines;
 }
 
 // ---------- commands and keys ----------
