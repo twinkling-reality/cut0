@@ -13,6 +13,7 @@ import { applyScenes } from './scenes.mjs';
 import { applyBatches } from './batches.mjs';
 import { applyRangeFacts } from './range-facts-store.mjs';
 import { applyNoteStates } from './notes-store.mjs';
+import { applyVersionResults } from './version-results-store.mjs';
 import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
 import { applyAssetLabels } from './clip-labels-store.mjs';
@@ -667,6 +668,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       applyBatches(db, ev, p);
       applyRangeFacts({ db, index }, ev, p);
       applyNoteStates(db, ev, p);
+      applyVersionResults(db, ev, p);
       applyAgentAsks(db, ev, p);
       applyPersonNames(db, ev, p);
       applyAssetLabels(db, ev, p);

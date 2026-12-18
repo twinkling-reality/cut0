@@ -39,6 +39,7 @@ import { projectPlaces, parsePlacesQuery } from './places-infer.mjs';
 import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
 import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
+import { versionResultsOf } from './version-results.mjs';
 import { readbackProjectVersion, parseReadbackQuery } from './fcp/readback.mjs';
 import { readMovieCompare } from './movie-compare.mjs';
 import { resolveTimecode } from './resolve.mjs';
@@ -648,6 +649,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       open_notes: openNotes,
       open_asks: openAsks,
+      // What the newest version of this part broke of the owner's standing rules (version-results.mjs).
+      ...(scene && !none && !outOfScope ? { newest_version: versionResultsOf(store).newestOf(project, scene, seen) } : {}),
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
       scenes: scenesOf(project),
       levels,
@@ -1051,6 +1054,16 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj; let ver;
       try { proj = decodeURIComponent(mm[1]); ver = decodeURIComponent(mm[2]); } catch { throw new Refusal({ field: 'uri', fix: 'movie-compare address is cut0://movie-compare/<project>/<version>.' }); }
       return { uri, ...readMovieCompare(store, proj, ver, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://history/')) {
+      const hm = /^cut0:\/\/history\/([^/?]+)\/([^/?]+)$/.exec(uri);
+      if (!hm) throw new Refusal({ field: 'uri', fix: 'history address is cut0://history/<project>/<part>.' });
+      let proj; let part;
+      try { proj = decodeURIComponent(hm[1]); part = decodeURIComponent(hm[2]); } catch { throw new Refusal({ field: 'uri', fix: 'history address is cut0://history/<project>/<part>.' }); }
+      const lane = calling.getStore() ?? null;
+      const sc = scopeOf(store, lane);
+      if (sc && sc.project !== proj) throw new Refusal({ field: 'project', fix: `your work is in project ${sc.project}: read history inside that project.` }, 403);
+      return { uri, ...versionResultsOf(store).history(proj, part, { owner: false, seen, shown, lane }) };
     }
     if (uri.startsWith('cut0://readback/')) {
       const qIdx = uri.indexOf('?');

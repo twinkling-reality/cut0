@@ -91,6 +91,18 @@ material they now hold. A later mint without a scene or a thread ends the work.
 `readOnlyHint`. A refused call says which field to fix and how; a 429 means the lane's budget for
 the minute or hour is spent.
 
+### What a version breaks, told without asking
+
+Each version a `propose` makes or changes (`branches`, `version_states`) is measured against the
+owner's standing checks that reach the work, and the reply carries `measured` (per version:
+`version`, `state`, `rule_count`, `breaks`) and, when one is broken, `warnings`: one per rule a
+version breaks, with `version`, `check`, `measure`, `level`, `says`, `breaks`, `shots`, `line`,
+`severity: "advisory"`, `blocking: false`. Nothing is refused for it. A version no rule reaches adds
+nothing to the reply. `brief` with a `scene` carries `newest_version`: the newest version of that
+part, whether it was `measured`, its `rule_count`, `breaks` and `broke` (each rule it broke, by
+`check`, `measure`, `says`, `breaks`), and its `cut0://history` address. Versions that come in by
+other paths (a work folder, a Final Cut library read) are measured as they arrive.
+
 ## Addresses
 
 `read` takes these `cut0://` addresses. The common ones are also MCP resource templates.
@@ -129,6 +141,7 @@ the minute or hour is spent.
 | `cut0://checks/<project>` | The owner's checks: measurable rules run on proposals of ranges and on exports. |
 | `cut0://heard/<project>` | What the owner typed in followed agent chats, kept only where the owner turned heard on: each record's `id`, `time`, `about` (the version it is guessed to be about, `guess: false` once the owner said) and `text`, newest first. Unconfirmed words, not rules. One the owner dropped shows as `withheld`; so does every one to a token capped to class D. Refused (403) to a run's token. A check proposal or a relayed precedent naming one with `heard` has its quote checked (`quote_verified`). |
 | `cut0://taste/<project>[/<version>]` | What the owner's taste checks that reach the work find in a version (`standing: true`, with `check` and `level`), and what lanes' open check proposals would find (`standing: false`, with `proposal`). Each warning: `rule`, `at_s`, `time`, `sentence`, `shot_index`, `detail`, `severity`, `measure`, `condition`. Advisory, never blocking; empty with no check and no proposal. |
+| `cut0://history/<project>/<part>` | A part's versions in order, each with its `line`, `parent`, what `changed` against its parent (counts of clips added, removed, reordered and trimmed), the owner's `verdict` (its status, not his words), its `export`, and `result`: the newest measurement against the owner's standing rules (`rule_count`, `breaks`, `rules` with `check`, `measure`, `says`, `breaks`). |
 | `cut0://branch/<id>` | A version of a scene: its ranges in order, parent and rationale. |
 | `cut0://concept/<id>`, `cut0://concepts` | Editing concepts: definition, aliases, broader and related ones, Final Cut Pro steps, examples. |
 | `cut0://step/<id>`, `cut0://guide/<id>` | A step of the build log, a guide. |

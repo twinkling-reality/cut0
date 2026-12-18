@@ -22,6 +22,7 @@ import { ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
+import { versionResultsOf } from './version-results.mjs';
 import { checkShape } from './door-filter.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
@@ -58,6 +59,16 @@ export const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// The versions a propose made or changed, measured against the owner's standing rules: what they
+// break rides back as warnings, never a refusal (version-results.mjs).
+function measuredReply(store, project, records = {}) {
+  const list = [...(records.branches ?? []), ...(records.version_states ?? [])].filter((id) => typeof id === 'string' && /^b\d+$/.test(id));
+  if (!list.length) return { reply: {}, line: '' };
+  let reply = {};
+  try { reply = versionResultsOf(store).replyFor(versionResultsOf(store).measureMany(list.map((branch) => ({ project, branch })))); } catch { /* advisory: a write is never refused for it */ }
+  const n = reply.warnings?.length ?? 0;
+  return { reply, line: n ? ` ${plural(n, 'rule')} of the owner's broken in what you made, listed in warnings (advisory, nothing refused).` : '' };
+}
 
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
@@ -686,6 +697,7 @@ export function createDoorTools({
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
+      const measured = measuredReply(store, a.project, records);
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
@@ -698,7 +710,8 @@ export function createDoorTools({
         ...(listKeys.length ? { records } : {}),
         ...(standing ? { standing } : {}),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${checks.line(checked)}`,
+        ...measured.reply,
+        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${checks.line(checked)}${measured.line}`,
       };
     },
 
@@ -739,6 +752,7 @@ export function createDoorTools({
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
+      const measured = measuredReply(store, a.project, records);
       let criticHolds = null;
       if (records.branches?.length && store.settingsOf(a.project)['run.critic'] === true) {
         criticHolds = [];
@@ -765,8 +779,8 @@ export function createDoorTools({
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}`,
+        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...measured.reply,
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}`,
       };
     },
 

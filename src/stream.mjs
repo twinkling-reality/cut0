@@ -5,6 +5,9 @@
 // Kept messages come from the two logs, in order, each once, with an id:
 //   call   one row of the activity log, as the calls list shows it, with its lane's role and mark
 //          and its plain line
+//   event  one event of the event log of a kind in EVENT_KINDS, with a fixed set of its fields;
+//          and as kind version_result, each version measured against a standing rule of the
+//          owner's, with what it broke (version-results.mjs)
 // The id is "<log>-<event id>-<call id>": the log's fingerprint (the start of its first event's
 // hash), then where the client stands in both logs after that message. Both logs only append and
 // their ids only grow, so a client that comes back with Last-Event-ID gets everything after it and
@@ -58,6 +61,9 @@ const NO_LOG = '0'.repeat(8);
 const ROUNDS = 4;
 const MADE_MAX = 1000;
 const KINDS_SQL = EVENT_KINDS.map((k) => `'${k}'`).join(', ');
+// Kept too: a version measured against at least one standing rule of the owner's
+// (version-results.mjs).
+const KEPT_SQL = `(kind IN (${KINDS_SQL}) OR (kind = 'version_result' AND json_extract(payload, '$.rule_count') > 0))`;
 const pick = (p, keys) => Object.fromEntries(keys.filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
 // Two lists, each in its own log's order, as one list by time: each log's order is kept.
 function merge(a, b) {
@@ -88,9 +94,9 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
   const db = store.db;
   const q = {
-    events: db.prepare(`SELECT id, time, kind, project, actor, ref, class, payload FROM events WHERE id > ? AND id <= ? AND kind IN (${KINDS_SQL}) AND class != 'N' ORDER BY id LIMIT ?`),
+    events: db.prepare(`SELECT id, time, kind, project, actor, ref, class, payload FROM events WHERE id > ? AND id <= ? AND ${KEPT_SQL} AND class != 'N' ORDER BY id LIMIT ?`),
     lastCall: db.prepare('SELECT coalesce(max(id), 0) AS id FROM calls'),
-    behind: db.prepare(`SELECT (SELECT count(*) FROM (SELECT 1 FROM events WHERE id > ? AND kind IN (${KINDS_SQL}) AND class != 'N' LIMIT ?))
+    behind: db.prepare(`SELECT (SELECT count(*) FROM (SELECT 1 FROM events WHERE id > ? AND ${KEPT_SQL} AND class != 'N' LIMIT ?))
       + (SELECT count(*) FROM (SELECT 1 FROM calls WHERE id > ? LIMIT ?)) AS n`),
     first: db.prepare('SELECT hash FROM events ORDER BY id LIMIT 1'),
   };
@@ -170,6 +176,10 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     person_name: (p) => pick(p, ['person', 'name']),
     place_name: (p) => pick(p, ['cell', 'name']),
     asset_label: (p) => pick(p, ['asset', 'label']),
+    version_result: (p) => ({
+      ...pick(p, ['branch', 'scene', 'state', 'rule_count', 'breaks', 'line']),
+      rules: (p.rules ?? []).map((r) => pick(r, ['check', 'measure', 'level', 'says', 'breaks', 'shots'])),
+    }),
   };
   const eventOut = (ev) => ({
     id: ev.id, time: ev.time, kind: ev.kind, project: ev.project, ref: ev.ref, class: ev.class, by: ev.actor, data: DATA[ev.kind](JSON.parse(ev.payload)),

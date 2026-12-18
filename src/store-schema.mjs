@@ -15,6 +15,7 @@ import { NOTE_KINDS, NOTE_VIEWS, NOTE_TABLES } from './notes-store.mjs';
 import { ASK_KINDS, ASK_VIEWS, ASK_TABLES } from './agent-asks.mjs';
 import { PERSON_NAME_KINDS, PERSON_NAME_VIEWS, PERSON_NAME_TABLES } from './presence-store.mjs';
 import { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES } from './clip-labels-store.mjs';
+import { VERSION_RESULT_KINDS, VERSION_RESULT_VIEWS, VERSION_RESULT_TABLES } from './version-results-store.mjs';
 
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
@@ -24,7 +25,7 @@ export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 export const STEP_EXTRACTORS = ['cut0.fcp-library'];
-export const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon];
+export const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const ZERO = '0'.repeat(64);
 export const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
@@ -144,6 +145,7 @@ ${GRAPH_VIEWS}
 ${BATCH_VIEWS}
 ${RANGE_FACT_VIEWS}
 ${NOTE_VIEWS}
+${VERSION_RESULT_VIEWS}
 ${ASK_VIEWS}
 ${PERSON_NAME_VIEWS}
 ${CLIP_LABEL_VIEWS}`;
@@ -273,7 +275,7 @@ export const planOf = (kind, data = null) => {
 };
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
+  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   schema_version: SCHEMA_VERSION,

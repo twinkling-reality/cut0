@@ -1,0 +1,336 @@
+// Every version measured against the owner's standing rules, the result kept once per state.
+//
+// A version (a branch) is measured when it appears or changes, by any path: an agent's propose, the
+// owner's own ops, a version a work folder or the Final Cut library brought in. Measuring runs the
+// owner's standing checks that reach the work: the taste measures shot by shot (taste-rules.mjs)
+// and the other measures over the version's shots as ranges (learning.mjs run, as propose does).
+// The result is one event version_result (by the daemon, version-results-store.mjs) for that state
+// of the version: for each rule its check id, measure, level, how many breaks and at which shots.
+//
+// Findings are advisory: they ride back as warnings on the call that made the version, never as
+// a refusal.
+//
+//   GET /api/board/history?project=<id>&part=<scene>   owner board read: a part's versions in order
+//   read("cut0://history/<project>/<part>")             agent door read: the same, counts and names
+import crypto from 'node:crypto';
+import { Refusal, checkProjectId, DAEMON } from './refusal.mjs';
+import { shotsOfVersion } from './shots.mjs';
+import { evaluateTasteRules } from './taste-rules.mjs';
+import { compareVersions } from './compare.mjs';
+import { MEASURES, createChecks, measurableIn } from './learning.mjs';
+import { reaches } from './levels.mjs';
+import { FILM } from './scenes.mjs';
+
+export const RESULT = 'version_result';
+const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
+const MAX_SHOTS = 200;
+const PER_TICK = 10;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+
+const memo = new WeakMap();
+// The one measurer of a store: the door, the owner's views and the daemon share it.
+export function versionResultsOf(store) {
+  let r = memo.get(store);
+  if (!r) { r = createVersionResults({ store }); memo.set(store, r); }
+  return r;
+}
+
+export function createVersionResults({ store }) {
+  const db = store.db;
+  const checks = createChecks({ store });
+  const q = {
+    any: db.prepare('SELECT 1 FROM version_results WHERE project = ? AND branch = ? AND state = ? LIMIT 1'),
+    ofBranch: db.prepare('SELECT id, event, time, data FROM version_results WHERE project = ? AND branch = ? ORDER BY event'),
+    ofProject: db.prepare('SELECT id, event, time, data FROM version_results WHERE project = ? ORDER BY event'),
+    since: db.prepare(`SELECT id, kind, project, ref, about_asset, payload FROM events WHERE id > ? AND (kind IN ('branch', 'version_state')
+      OR (kind = 'observation' AND (json_extract(payload, '$.name') = 'work_folder.version' OR json_extract(payload, '$.name') LIKE 'fcp.%'))) ORDER BY id LIMIT 5000`),
+    usingAsset: db.prepare("SELECT id, project FROM branches WHERE EXISTS (SELECT 1 FROM json_each(data, '$.ranges') j WHERE json_extract(j.value, '$.asset') = ?)"),
+    branch: db.prepare('SELECT id, project, data FROM branches WHERE id = ?'),
+    timelineRun: db.prepare("SELECT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence' ORDER BY event DESC LIMIT 1"),
+    timeline: db.prepare("SELECT t_in, t_out, value FROM observations WHERE project = ? AND asset = ? AND run = ? AND name = 'fcp.placement' ORDER BY event"),
+  };
+  const outOf = (row) => ({ id: row.id, measured_at: row.time, ...parse(row.data) });
+
+  // The fingerprint of what a version plays, read from records alone (no layout): its ranges, each
+  // named asset's length, and each Final Cut project's newest timeline.
+  function stateOf(project, branch) {
+    const row = q.branch.get(branch);
+    const ranges = parse(row?.data)?.ranges ?? [];
+    const parts = [JSON.stringify(ranges)];
+    for (const a of [...new Set(ranges.map((r) => r?.asset).filter((x) => typeof x === 'string'))].sort()) {
+      const d = store.getAsset(a);
+      const run = q.timelineRun.get(project, a)?.run ?? null;
+      parts.push(`${a}\0${d?.duration ?? ''}\0${run ? JSON.stringify(q.timeline.all(project, a, run).map((x) => [x.t_in, x.t_out, x.value])) : ''}`);
+    }
+    return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
+  }
+
+  // One version measured now: the record it would get, or null when its state was measured before
+  // (or it cannot be read as a version).
+  function evaluate(project, branch) {
+    const b = store.getBranch(branch);
+    if (!b || b.project !== project) return null;
+    const state = stateOf(project, branch);
+    if (q.any.get(project, branch, state)) return null;
+    const standing = checks.standing(project);
+    const taste = standing.filter((c) => MEASURES[c.measure]?.taste);
+    const other = standing.filter((c) => !MEASURES[c.measure]?.taste);
+    const rules = [];
+    let shots = null;
+    if (standing.length) {
+      try { shots = shotsOfVersion(store, project, branch, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld); } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    }
+    if (taste.length) {
+      const t = evaluateTasteRules(store, project, branch, OWNER_READER);
+      for (const r of t.rules.filter((x) => x.standing)) {
+        const found = t.warnings.filter((w) => w.check === r.check);
+        const at = [...new Set(found.map((w) => w.shot_index).filter((n) => n !== null))];
+        rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS) });
+      }
+    }
+    if (other.length) {
+      const ranges = shots.filter((x) => x.clip).map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` }));
+      const run = checks.run(project, ranges, { only: other });
+      for (const c of other) {
+        const failed = run.failed.filter((f) => f.check === c.id);
+        const at = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])).filter((n) => Number.isInteger(n)))];
+        rules.push({
+          check: c.id, measure: c.measure, level: c.level ?? 'work', says: c.says, breaks: failed.length, shots: at.slice(0, MAX_SHOTS),
+          unmeasured: run.unmeasured.filter((u) => u.check === c.id).length,
+        });
+      }
+    }
+    const breaks = rules.reduce((n, r) => n + r.breaks, 0);
+    const broke = rules.filter((r) => r.breaks);
+    return {
+      branch, scene: b.scene ?? FILM, state, shots: shots ? shots.length : null, version_time: b.time,
+      rule_count: rules.length, breaks, rules,
+      line: !rules.length ? `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`
+        : broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((r) => `${r.check} ${r.says}: ${plural(r.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured. Advisory: nothing is refused.`
+          : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.`,
+    };
+  }
+
+  // Measure versions ([{ project, branch }]): all are measured first, then the new records are
+  // written together. Returns the newest record of each version asked, measured now or before.
+  function measureMany(list) {
+    const seen = new Set();
+    const fresh = [];
+    for (const { project, branch } of list) {
+      const k = `${project}\0${branch}`;
+      if (seen.has(k) || typeof branch !== 'string') continue;
+      seen.add(k);
+      const r = evaluate(project, branch);
+      if (r) fresh.push({ project, r });
+    }
+    if (fresh.length) {
+      store.appendEvents(fresh.map(({ project, r }) => ({ env: { ...DAEMON, project, ref: (id) => `vr${id}`, class: 'D' }, kind: RESULT, payload: r })));
+    }
+    return [...seen].map((k) => { const [project, branch] = k.split('\0'); return latest(project, branch); }).filter(Boolean);
+  }
+  const measure = (project, branch) => measureMany([{ project, branch }])[0] ?? null;
+
+  function results(project, branch) { return q.ofBranch.all(project, branch).map(outOf); }
+  function latest(project, branch) { const all = results(project, branch); return all.length ? all[all.length - 1] : null; }
+
+  function warningsOf(records) {
+    const out = [];
+    for (const r of records) {
+      for (const x of r.rules.filter((y) => y.breaks)) {
+        out.push({
+          version: r.branch, check: x.check, measure: x.measure, level: x.level, says: x.says, breaks: x.breaks, shots: x.shots,
+          severity: 'advisory', blocking: false, line: `${r.branch} breaks the owner's rule ${x.check} (${x.says}) ${plural(x.breaks, 'time')}${x.shots.length ? `, at shot${x.shots.length === 1 ? '' : 's'} ${x.shots.slice(0, 10).join(', ')}` : ''}.`,
+        });
+      }
+    }
+    return out;
+  }
+  // What a reply adds: { warnings, measured } for the versions it made, or {}.
+  // A version no rule reaches adds nothing to the reply.
+  function replyFor(records) {
+    const ruled = records.filter((r) => r.rule_count);
+    if (!ruled.length) return {};
+    const warnings = warningsOf(ruled);
+    return {
+      measured: ruled.map((r) => ({ version: r.branch, state: r.state, rule_count: r.rule_count, breaks: r.breaks })),
+      ...(warnings.length ? { warnings } : {}),
+    };
+  }
+  const eventAt = db.prepare("SELECT kind, project, ref FROM events WHERE id = ? AND kind IN ('branch', 'version_state')");
+  // The owner's finish: the versions its events ({ id }) made or changed, measured, as the reply's
+  // warnings.
+  function written(events) {
+    const list = (events ?? []).map((w) => eventAt.get(w?.id)).filter((e) => e?.project && e.ref).map((e) => ({ project: e.project, branch: e.ref }));
+    if (!list.length) return {};
+    try { return replyFor(measureMany(list)); } catch { return {}; }
+  }
+
+  // ---------- following the log, for versions made by any other path ----------
+
+  // From the head when the measurer starts: what the log held before was measured then, or is
+  // measured when it next changes.
+  let cursor = store.head?.()?.id ?? 0;
+  let queue = [];
+  let timer = null;
+  let stopped = false;
+  function pull() {
+    for (;;) {
+      const rows = q.since.all(cursor);
+      if (!rows.length) return;
+      for (const e of rows) {
+        cursor = e.id;
+        if (e.kind === 'branch' || e.kind === 'version_state') { queue.push({ project: e.project, branch: e.ref }); continue; }
+        const p = parse(e.payload);
+        if (p?.name === 'work_folder.version' && typeof p.value?.branch === 'string') queue.push({ project: e.project, branch: p.value.branch });
+        else if (e.about_asset) for (const b of q.usingAsset.all(e.about_asset)) queue.push({ project: b.project, branch: b.id });
+      }
+    }
+  }
+  // Measure what the log brought since the last look, a few versions at a time.
+  function step() {
+    timer = null;
+    if (stopped) return;
+    try {
+      pull();
+      const now = queue.splice(0, PER_TICK).filter((x) => q.branch.get(x.branch)?.project === x.project);
+      if (now.length) measureMany(now);
+    } catch { /* the next look tries again */ }
+    if (queue.length && !stopped) soon();
+  }
+  function soon() { if (!timer && !stopped) timer = setImmediate(step); }
+  function stop() { stopped = true; if (timer) clearImmediate(timer); timer = null; queue = []; }
+
+  // ---------- reads ----------
+
+  const agentRules = (r) => r.rules.map((x) => ({ check: x.check, measure: x.measure, says: x.says, breaks: x.breaks }));
+  function resultView(r, owner) {
+    if (!r) return null;
+    if (owner) return r;
+    return { state: r.state, measured_at: r.measured_at, rule_count: r.rule_count, breaks: r.breaks, rules: agentRules(r) };
+  }
+
+  function newestOf(project, scene, seen = () => true) {
+    const list = store.listBranches({ project, scene }).filter((b) => seen(project, b.class));
+    const b = list[list.length - 1];
+    if (!b) return null;
+    const r = latest(project, b.id);
+    return {
+      id: b.id, label: b.label, measured: !!r, ...(r ? { rule_count: r.rule_count, breaks: r.breaks, broke: agentRules(r).filter((x) => x.breaks) } : {}),
+      uri: `cut0://history/${project}/${scene}`,
+    };
+  }
+
+  function history(project, part, reader = OWNER_READER) {
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    if (part === undefined || part === null || part === '') throw new Refusal({ field: 'part', fix: 'add part: a part\'s scene id ("sc12"), its key or its name.' });
+    const sc = store.sceneFor(project, String(part), 'part');
+    if (!sc?.id) throw new Refusal({ field: 'part', fix: `no part ${JSON.stringify(part)} in project ${project}: read the story for its parts.` }, 404);
+    const owner = !!reader.owner;
+    const seen = owner ? () => true : reader.seen;
+    const list = store.listBranches({ project, scene: sc.id }).filter((b) => seen(project, b.class));
+    const versions = list.map((b) => {
+      let changed = null;
+      if (b.parent) {
+        try {
+          const c = compareVersions(store, project, b.parent, b.id, { reader });
+          changed = {
+            against: b.parent, line: c.line, duration_delta_s: c.duration_delta_s, shot_count: c.shot_count,
+            added: c.clips_added.length, removed: c.clips_removed.length, reordered: c.clips_reordered.length, trimmed: c.clips_trimmed.length,
+            ...(owner ? { clips_added: c.clips_added, clips_removed: c.clips_removed, clips_reordered: c.clips_reordered, clips_trimmed: c.clips_trimmed } : {}),
+          };
+        } catch (e) { if (!(e instanceof Refusal)) throw e; changed = { against: b.parent, line: e.problems?.[0]?.fix ?? 'not comparable' }; }
+      }
+      const all = results(project, b.id);
+      const r = all[all.length - 1] ?? null;
+      const { file: _f, ...exportShown } = b.export && typeof b.export === 'object' ? b.export : {};
+      return {
+        id: b.id, label: b.label, line: b.rationale ?? b.direction ?? b.label ?? null, time: b.time, date: b.date ?? null, author: b.author, parent: b.parent ?? null, state: b.state,
+        changed,
+        verdict: b.verdict ? (owner ? b.verdict : { status: b.verdict.status, verified: b.verdict.verified }) : null,
+        export: b.export ? (owner || typeof b.export !== 'object' ? b.export : exportShown) : null,
+        result: resultView(r, owner), states_measured: all.length,
+      };
+    });
+    const measured = versions.filter((v) => v.result);
+    return {
+      project, part: sc.id, versions,
+      line: `${plural(versions.length, 'version')} of ${sc.id}; ${measured.length} measured against the owner's rules${measured.length ? `, the newest with ${plural(measured[measured.length - 1].result.breaks, 'break')}` : ''}. Advisory only.`,
+    };
+  }
+
+  // Does it get better: per standing rule, the versions measured against it and how many times
+  // each broke it, in order; and how often a rule for the same measure was said again while one
+  // already stood.
+  function learning(project) {
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    const records = q.ofProject.all(project).map(outOf);
+    const all = db.prepare('SELECT * FROM checks ORDER BY event').all().filter((c) => reaches(db, project, c));
+    const retiredAt = new Map(db.prepare("SELECT time, json_extract(payload, '$.retire') AS id FROM events WHERE kind = 'check' AND json_extract(payload, '$.retire') IS NOT NULL").all().map((r) => [r.id, r.time]));
+    const timeOf = new Map(all.map((c) => [c.id, c.time]));
+    const endOf = (c) => retiredAt.get(c.id) ?? (c.superseded_by ? timeOf.get(c.superseded_by) ?? null : null);
+    const stoodAt = (c, t) => c.time < t && (c.status === 'standing' || (endOf(c) ?? '\uffff') > t);
+    const data = (c) => parse(c.data) ?? {};
+    const says = (c) => MEASURES[c.measure]?.says(data(c).condition ?? {}) ?? c.measure;
+
+    // Each time the owner (or a lane quoting him) said a rule for a measure.
+    const sayings = [];
+    for (const p of db.prepare("SELECT id, time, author, data FROM level_records WHERE kind = 'check_proposal' AND project = ? ORDER BY event").all(project)) {
+      const d = parse(p.data) ?? {};
+      sayings.push({ kind: 'suggestion', id: p.id, measure: d.measure, quote: d.quote ?? null, said: d.said ?? null, time: p.time, by: p.author });
+    }
+    for (const c of all.filter((x) => x.project === project)) {
+      const d = data(c);
+      if (d.proposal || d.supersedes) continue;
+      sayings.push({ kind: 'ruling', id: c.id, measure: c.measure, quote: d.text ?? d.quote ?? null, time: c.time, by: 'owner' });
+    }
+    for (const p of db.prepare("SELECT id, time, author, data FROM precedents WHERE project = ? AND author IN ('owner', 'relayed') ORDER BY event").all(project)) {
+      const d = parse(p.data) ?? {};
+      const text = [d.text, ...(d.source ?? []).map((s) => s?.quote)].filter(Boolean);
+      const m = text.length ? measurableIn(text) : null;
+      if (m) sayings.push({ kind: 'precedent', id: p.id, measure: m.measure, quote: d.text ?? text[0], time: p.time, by: p.author });
+    }
+    const again = [];
+    for (const s of sayings) {
+      const stood = all.find((c) => c.measure === s.measure && c.id !== s.id && stoodAt(c, s.time));
+      if (stood) again.push({ ...s, rule: stood.id, rule_since: stood.time });
+    }
+    again.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    const byDay = new Map();
+    for (const a of again) byDay.set(a.time.slice(0, 10), (byDay.get(a.time.slice(0, 10)) ?? 0) + 1);
+
+    const rules = all.filter((c) => c.status === 'standing').map((c) => {
+      const series = records.filter((r) => r.rules.some((x) => x.check === c.id))
+        .map((r) => ({ version: r.branch, state: r.state, measured_at: r.measured_at, breaks: r.rules.find((x) => x.check === c.id).breaks }));
+      return {
+        check: c.id, measure: c.measure, says: says(c), level: c.level, since: c.time,
+        versions_measured: new Set(series.map((x) => x.version)).size, versions_broke: new Set(series.filter((x) => x.breaks).map((x) => x.version)).size,
+        measured: series.length, series, said_again: again.filter((a) => a.rule === c.id).length,
+      };
+    });
+    return {
+      project, rules,
+      measured: { records: records.length, versions: new Set(records.map((r) => r.branch)).size, with_no_rule: records.filter((r) => !r.rule_count).length },
+      said_again: { count: again.length, by_day: [...byDay].map(([day, count]) => ({ day, count })), items: again },
+      line: `${plural(rules.length, 'standing rule')}; ${plural(records.length, 'version state')} measured; said again ${plural(again.length, 'time')} after a rule for it stood.`,
+    };
+  }
+
+  function route(p, query) {
+    if (p === '/api/board/history') {
+      const bad = [...query.keys()].find((k) => !['project', 'part'].includes(k));
+      if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on history: give project and part.` });
+      return history(query.get('project'), query.get('part'), OWNER_READER);
+    }
+    if (p === '/api/board/learning') {
+      const bad = [...query.keys()].find((k) => k !== 'project');
+      if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on learning: give project.` });
+      return learning(query.get('project'));
+    }
+    return undefined;
+  }
+
+  return { measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
+}
