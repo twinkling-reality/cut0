@@ -1,0 +1,49 @@
+
+.settings { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.settings > * { position: absolute; }
+
+
+.settings .st-film { color: var(--ink-3); min-width: 0; }
+
+
+.settings .st-groups { display: flex; flex-direction: column; overflow: hidden; }
+.settings .st-group { display: flex; align-items: center; height: 22px; margin-top: 10px; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; text-align: left; color: var(--ink-2); cursor: pointer; }
+.settings .st-group:first-child { margin-top: 0; }
+.settings .st-group.open { color: var(--ink); }
+.settings .st-group.cur { font-weight: 600; }
+
+
+.settings .st-rows { display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); padding-bottom: 32px; }
+.settings .st-rows::-webkit-scrollbar { display: none; }
+.settings .st-row { flex: none; display: flex; align-items: center; gap: var(--gap); width: 100%; height: 24px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; color: var(--ink-2); cursor: pointer; }
+.settings .st-row.sub { padding-left: 16px; }
+.settings .st-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .st-value { flex: 1 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.settings .st-row.sub .st-value { color: var(--ink-3); }
+.settings .st-value.pale, .settings .st-note { color: var(--ink-3); }
+.settings .st-note { margin-left: 8px; }
+.settings .st-row.chosen .st-label { color: var(--ink); }
+
+.settings .st-row[data-row=premise] .st-value { flex: 1 1 0; }
+
+.settings .st-row.cur .st-label { font-weight: 600; }
+.settings .st-row.busy .st-value { color: var(--ink-3); }
+.settings .st-head { flex: none; margin: 18px 0 4px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.settings .st-head:first-child { margin-top: 0; }
+.settings .st-pale { flex: none; margin: 3px 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.settings .st-said { flex: none; margin: 0 0 6px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.settings .st-said.refused { color: var(--ink); }
+
+.settings .st-field { flex: 1; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
+.settings .st-picking { flex: none; margin-left: auto; padding: 3px 8px; border-radius: 6px; background: var(--button); font-weight: 600; }
+
+
+.settings .st-detail { display: flex; flex-direction: column; overflow: hidden; }
+.settings .st-d-label { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); }
+.settings .st-d-value { margin: 2px 0 0; max-width: 420px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.settings .st-d-value.pale { color: var(--ink-3); }
+.settings .st-d-what { margin: 14px 0 0; max-width: 420px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.settings .st-facts { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; max-width: 420px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.settings .st-facts dt { color: var(--ink-3); }
+.settings .st-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.settings .st-d-note { margin: 14px 0 0; max-width: 420px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
