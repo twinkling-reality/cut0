@@ -2,7 +2,7 @@
 //
 import { h } from './view.js';
 import { still, previewOf } from './canvas.js';
-import { currentOf } from './model.js';
+import { currentOf, inFilm } from './model.js';
 import { renderCompare } from './chapters-compare.js';
 import { agentsTag, agentsList } from './chapters-agents.js';
 
@@ -28,7 +28,6 @@ function versionsOf(node) {
   return { row, others, list: row ? [row, ...others] : others };
 }
 const questionOf = (node) => node.choices.find((c) => c.kind === 'decision' && c.status === 'open' && c.question) ?? null;
-export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
 
 const MARK = { out: 6 };
 const TITLE = { top: 0.13, clear: 40 };
@@ -283,7 +282,7 @@ export function renderChapters(root, st, on) {
   Object.assign(title.style, { left: `${EDGE.left * W}px`, top: `${tTop}px`, maxWidth: `${(1 - EDGE.left - EDGE.right) * W - 180}px` });
   const filmName = compare ? h('p', { class: 'chapter-film-name', text: st.title ?? '' }) : null;
   if (filmName) Object.assign(filmName.style, { left: `${EDGE.left * W}px`, top: `${tTop - 0.12 * size - 22}px` });
-  if (compare) renderCompare(cmpLayer, st, ch, W, H); else cmpLayer.replaceChildren();
+  if (compare) renderCompare(cmpLayer, st, ch, W, H, { shapeKnown, stateOf, readingOf, shapeOf, titleSize }); else cmpLayer.replaceChildren();
   const context = compare ? null : column?.querySelector('.reading-context') ?? null;
   if (context && st.chap.why) {
     context.style.maxHeight = `${Math.max(3 * 20, place.bottom - context.getBoundingClientRect().top)}px`;

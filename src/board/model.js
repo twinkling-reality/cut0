@@ -194,6 +194,8 @@ export function normalize(read, made = null) {
   return { project: str(r.project), root, byId: ctx.byId };
 }
 
+export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
+
 // film's parts name current; in a part that plays nothing, its plan not built yet; else what plays.
 export const currentOf = (n) => (n?.plays === 'pick' && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;
 

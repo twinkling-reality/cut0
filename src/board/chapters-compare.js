@@ -1,6 +1,6 @@
 import { h } from './view.js';
 import { still } from './canvas.js';
-import { inFilm, shapeKnown, stateOf, readingOf, shapeOf, titleSize } from './chapters.js';
+import { inFilm } from './model.js';
 
 const EMPTY = { node: null, preview: null };
 const C = { gap: 32, most: 0.42, side: 0.116, clear: 40, labels: 44, under: 16 };
@@ -18,7 +18,7 @@ export function compareList(st, ch) {
   });
 }
 
-function compareLayout(st, ch, W, H, reading = 0) {
+function compareLayout(st, ch, W, H, reading, { shapeKnown, titleSize }) {
   const list = compareList(st, ch);
   const size = titleSize(H);
   const top = 0.13 * H + size + C.clear;
@@ -38,11 +38,12 @@ function compareLayout(st, ch, W, H, reading = 0) {
   return { items, top, height: hh, bottom: top + hh };
 }
 
-export function renderCompare(layer, st, ch, W, H) {
+export function renderCompare(layer, st, ch, W, H, kit) {
+  const { shapeOf, stateOf, readingOf } = kit;
   const block = readingOf(st, ch, { version: true });
   const col = block ? h('div', { class: 'compare-reading' }, block) : null;
   if (col) { Object.assign(col.style, { left: `${C.side * W}px`, top: '0px', visibility: 'hidden' }); layer.append(col); }
-  const lay = compareLayout(st, ch, W, H, col ? col.getBoundingClientRect().height : 0);
+  const lay = compareLayout(st, ch, W, H, col ? col.getBoundingClientRect().height : 0, kit);
   const kids = [];
   const pick = Math.min(lay.items.length - 1, st.chap.pick);
   const painted = [];
