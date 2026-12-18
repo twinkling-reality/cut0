@@ -34,7 +34,7 @@ import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
-import { queryFootage, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
+import { queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
@@ -114,7 +114,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 const SPEECH_PRIVATE = Object.freeze({ withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' });
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
@@ -1057,9 +1057,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://footage/<project>, not in the query string.' });
+      const parsed = parseFootageQuery(query);
+      const rdr = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      if (parsed.visual_q) {
+        return queryFootageAsync(store, proj, parsed, rdr, { bound, dataDir }).then((res) => ({ uri, ...res }));
+      }
       return {
         uri,
-        ...queryFootage(store, proj, parseFootageQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }, { bound }),
+        ...queryFootage(store, proj, parsed, rdr, { bound }),
       };
     }
     if (uri.startsWith('cut0://analyzers/')) {

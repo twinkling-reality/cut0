@@ -7,6 +7,12 @@ import { facesOfProject, FACE_CLUSTERING_VERSION } from './faces.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { continuityOf } from './continuity.mjs';
 import { vlmSearchText } from './vlm.mjs';
+import {
+  encodeVisualQuery,
+  searchVisualEmbeddings,
+  visualEmbeddingStats,
+  defaultSiglipModelsDir,
+} from './visual-search.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 export const DERIVED_ANALYZER_VERSION = '1.0.0';
@@ -2873,6 +2879,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
     }
   }
 
+  const visStats = visualEmbeddingStats(store, project);
   return {
     project,
     ...(asset ? { asset } : {}),
@@ -2881,6 +2888,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
     range_fact_analyzers: storedFactAnalyzers,
     multi_run_count: multiRunAssets.length,
     multi_run_assets: multiRunAssets.slice(0, limit),
+    ...(visStats.frames > 0 ? { visual_embeddings: visStats } : {}),
     ...(vlmComparison ? { vlm_comparison: vlmComparison } : {}),
     ...(comparison ? { comparison } : {}),
     line: `${inventory.length} analyzer version${inventory.length === 1 ? '' : 's'} across ${runsIdx.byId.size} runs (${multiRunAssets.length} re-run asset-layers preserved) in ${project}.`,
@@ -2890,7 +2898,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
 // ---------- Single-query compound footage search (cut0://footage/<project>?...) ----------
 
 const FOOTAGE_VIEWS = new Set(['ranges', 'clips', 'takes', 'beats', 'concepts', 'people']);
-const FOOTAGE_SORTS = new Set(['relevance', 'opening', 'aesthetics', 'motion', 'loudness', 'duration', 'time']);
+const FOOTAGE_SORTS = new Set(['relevance', 'opening', 'aesthetics', 'motion', 'loudness', 'duration', 'time', 'visual']);
 
 function parseBoolOpt(raw, field) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -2995,7 +3003,7 @@ function matchCameraMotionFilter(factLabel, filters) {
   ));
 }
 
-export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null } = {}) {
+export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -3307,6 +3315,14 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       if (!spans.length) continue;
     }
 
+    // 13. Local SigLIP 2 semantic visual search (visual_q)
+    const visHit = visualHits ? (visualHits.hitsByAsset.get(aid) ?? null) : null;
+    if (visualHits) {
+      if (!visHit || !visHit.spans.length) continue;
+      spans = intersectSpanLists(spans, mergeSpans(visHit.spans, 1.0));
+      if (!spans.length) continue;
+    }
+
     // Build rich match record for each surviving [from_s, to_s] span.
     for (const [fa, fb] of spans) {
       const spanDur = round2(fb - fa);
@@ -3328,6 +3344,12 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const vlmF = ovFacts
         .filter((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend))
         .sort((x, y) => ((y.raw?.pass === 'moment' ? 4 : 0) + (y.raw?.backend === 'cloud' ? 2 : 0)) - ((x.raw?.pass === 'moment' ? 4 : 0) + (x.raw?.backend === 'cloud' ? 2 : 0)))[0] ?? null;
+      let visBest = null;
+      if (visHit) {
+        const spanFrames = visHit.frames.filter((fr) => fr.t >= fa - 1.5 && fr.t <= fb + 1.5);
+        const top = (spanFrames.length ? spanFrames : visHit.frames).reduce((best, cur) => (!best || cur.score > best.score ? cur : best), null);
+        if (top) visBest = { score: round3(top.score), peak_t: round2(top.t), model: visualHits.model };
+      }
 
       const aes = qualF?.raw?.aesthetics_mean ?? c.quality?.aesthetics_mean ?? null;
       const spd = camF?.raw?.speed_mean ?? c.motion?.camera_speed_mean ?? null;
@@ -3367,6 +3389,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           visual_quality: qualF ? { label: qualF.label, ...qualF.raw } : null,
           framing: frameF ? { label: frameF.label, ...frameF.raw } : null,
           ...(vlmF ? { vlm: { ...vlmF.raw, run: vlmF.analyzer?.run ?? null } } : {}),
+          ...(visBest ? { visual_search: visBest } : {}),
           no_speech: !!silF,
           ...(silF ? { speech_silence: silF.raw } : {}),
           held_frames: c.motion?.held_frames ?? 0,
@@ -3377,13 +3400,16 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
         _mot: ydif ?? -99,
         _lufs: lufsVal ?? -120,
         _time: c.taken_time ?? '9999',
-        _rel: (ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur),
+        _vis: visBest ? visBest.score : -99,
+        _rel: visBest ? visBest.score : ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur)),
       });
     }
   }
 
   const sortMode = opts.sort ?? 'relevance';
-  if (sortMode === 'opening') {
+  if (sortMode === 'visual' || (visualHits && sortMode === 'relevance')) {
+    matches.sort((a, b) => b._vis - a._vis || b.duration_s - a.duration_s || a.asset.localeCompare(b.asset));
+  } else if (sortMode === 'opening') {
     matches.sort((a, b) => b._opening - a._opening || b.duration_s - a.duration_s || a.asset.localeCompare(b.asset));
   } else if (sortMode === 'aesthetics') {
     matches.sort((a, b) => b._aes - a._aes || b.duration_s - a.duration_s || a.asset.localeCompare(b.asset));
@@ -3412,15 +3438,17 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   }
 
   const lim = opts.limit ?? DEFAULT_LIMIT;
-  const outMatches = finalList.slice(0, lim).map(({ _opening, _aes, _mot, _lufs, _time, _rel, ...rest }) => ({
+  const outMatches = finalList.slice(0, lim).map(({ _opening, _aes, _mot, _lufs, _time, _vis, _rel, ...rest }) => ({
     ...rest,
     ...(sortMode === 'opening' ? { opening_score: _opening } : {}),
+    ...(visualHits && _vis > -90 ? { visual_score: _vis } : {}),
   }));
 
   return {
     project,
     view,
     sort: sortMode,
+    ...(visualHits ? { visual_search: { query: opts.visual_q ?? null, model: visualHits.model, indexed_frames: visualHits.indexed_frames } } : {}),
     total_ranges: matches.length,
     total_clips: new Set(matches.map((m) => m.asset)).size,
     count: outMatches.length,
@@ -3429,13 +3457,35 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   };
 }
 
-export function createFootageViews({ store }) {
+export async function queryFootageAsync(store, project, opts = {}, reader = OWNER_READER, { bound = null, dataDir = null, modelsDir = null, queryVec = null } = {}) {
+  if (!opts.visual_q && !queryVec) {
+    return queryFootage(store, project, opts, reader, { bound });
+  }
+  const t0 = performance.now();
+  const vec = queryVec ?? await encodeVisualQuery(opts.visual_q, { modelsDir: modelsDir ?? defaultSiglipModelsDir(dataDir) });
+  const tEnc = performance.now();
+  const visualHits = searchVisualEmbeddings(store, project, vec, {
+    reader,
+    asset: opts.asset ?? null,
+    limit: opts.limit ?? DEFAULT_LIMIT,
+  });
+  const res = queryFootage(store, project, opts, reader, { bound, visualHits });
+  if (res.visual_search) {
+    res.visual_search.encode_ms = round2(tEnc - t0);
+    res.visual_search.search_ms = round2(performance.now() - tEnc);
+  }
+  return res;
+}
+
+export function createFootageViews({ store, dataDir = null }) {
   return {
     route(p, q) {
       if (p === '/api/board/footage') {
         const project = q.get('project');
         checkProjectId(project, 'project');
-        return queryFootage(store, project, parseFootageQuery(q), OWNER_READER);
+        const parsed = parseFootageQuery(q);
+        if (parsed.visual_q) return queryFootageAsync(store, project, parsed, OWNER_READER, { dataDir });
+        return queryFootage(store, project, parsed, OWNER_READER);
       }
       if (p === '/api/board/analyzers') {
         const project = q.get('project');

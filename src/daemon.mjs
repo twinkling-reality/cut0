@@ -58,6 +58,7 @@ import { createPresenceViews } from './presence.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createBatches } from './batches.mjs';
+import { closeVisualWorkers } from './visual-search.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -340,7 +341,7 @@ export async function startDaemon(opts = {}) {
   const assemble = createAssemble({ store });
   const explain = createExplain({ store });
   const rangeFacts = createRangeFactViews({ store });
-  const footageViews = createFootageViews({ store });
+  const footageViews = createFootageViews({ store, dataDir: realData });
   const speechSearch = createSpeechViews({ store });
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
@@ -809,7 +810,7 @@ export async function startDaemon(opts = {}) {
           // an export that wrote nothing (a dry run, a base listed) has no id
           return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out);
         }
-        if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, door.read(ctx, url.searchParams.get('uri')));
+        if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, await door.read(ctx, url.searchParams.get('uri')));
         if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await bodyOf()));
         if (p === '/api/tokens/revoke' && req.method === 'POST') return sendJson(res, 200, door.revoke(ctx, await bodyOf()));
         if (p === '/api/import/board' && req.method === 'POST') {
@@ -911,6 +912,7 @@ export async function startDaemon(opts = {}) {
     claudeCode.stop();
     await ingest.stop();
     extractor.closeWorkers?.();
+    closeVisualWorkers();
     await previews.stop();
     await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
     store.close();

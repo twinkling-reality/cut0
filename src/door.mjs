@@ -93,7 +93,7 @@ export function createDoor({
   sweepExports();
   const calls = new Map();
   const { nValues, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
-  const graph = createGraphDoor({ store, notes, guard, markClean, previews });
+  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.
@@ -470,7 +470,13 @@ export function createDoor({
       if (Array.isArray(ctx?.tools) && !ctx.tools.includes('read')) {
         throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; read is not allowed.` }, 403);
       }
-      try { return guard(readUri(uri, boundOf(ctx))); } catch (e) { throw redact(e); }
+      try {
+        const res = readUri(uri, boundOf(ctx));
+        if (res && typeof res.then === 'function') {
+          return res.then((r) => guard(r), (e) => { throw redact(e); });
+        }
+        return guard(res);
+      } catch (e) { throw redact(e); }
     }),
     track,
     route(ctx, method, p, body) {

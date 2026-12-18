@@ -204,6 +204,19 @@ CREATE TABLE IF NOT EXISTS preview_queue (
 );
 CREATE INDEX IF NOT EXISTS preview_queue_pick ON preview_queue (kind, qos DESC, first DESC, id ASC);
 `;
+export const VISUAL_EMBEDDINGS = `
+CREATE TABLE IF NOT EXISTS visual_embeddings (
+  project TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  t REAL NOT NULL,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vec BLOB NOT NULL,
+  created TEXT NOT NULL,
+  PRIMARY KEY (project, asset, t, model)
+);
+CREATE INDEX IF NOT EXISTS visual_embeddings_project ON visual_embeddings (project, model, asset, t);
+`;
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], 'faces-reid': ['decode', 2], vlm: ['cpu', 2], 'vlm-batch': ['cpu', 2], 'visual-embed': ['decode', 2],
@@ -227,6 +240,7 @@ export const SCHEMA_HASH = sha256(JSON.stringify({
   jobs: JOBS,
   job_indexes: JOB_INDEXES,
   preview_queue: PREVIEW_QUEUE,
+  visual_embeddings: VISUAL_EMBEDDINGS,
   seen_table: SEEN_TABLE,
   calls: CALLS,
   calls_indexes: CALLS_INDEXES,
@@ -334,6 +348,7 @@ export function ensureSchema(db) {
   try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
   db.exec(JOB_INDEXES);
   db.exec(PREVIEW_QUEUE);
+  db.exec(VISUAL_EMBEDDINGS);
   db.exec(SEEN_TABLE);
   db.exec(CALLS);
   syncTriggers(db, CALLS);

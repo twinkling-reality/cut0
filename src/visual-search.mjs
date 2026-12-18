@@ -1,0 +1,353 @@
+// Local SigLIP 2 semantic visual search (100% offline):
+//   - Stores L2-normalized 1152-d float16 keyframe embeddings in SQLite `visual_embeddings`.
+//   - Keeps an in-memory contiguous Float32 matrix per (store, project), invalidated automatically
+//     when (COUNT(*), MAX(rowid)) changes.
+//   - Runs millisecond free-text semantic search (visual_q) via a persistent lazy local text-encoder
+//     worker (native/siglip2.py --text-worker) with LRU query vector caching and strict hold filtering.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { overlaps } from './holds.mjs';
+import { round6 } from './records.mjs';
+import { findOnnxPython } from './extract.mjs';
+
+export const SIGLIP2_MODEL = 'siglip2-so400m-patch14-384';
+export const SIGLIP2_DIM = 1152;
+const SIGLIP2_SCRIPT = fileURLToPath(new URL('../native/siglip2.py', import.meta.url));
+const QUERY_CACHE_MAX = 128;
+
+// Precomputed IEEE-754 float16 -> float32 lookup table (65,536 entries) for ultra-fast matrix load.
+const F16_LUT = new Float32Array(65536);
+(() => {
+  const buf = new ArrayBuffer(4);
+  const u32 = new Uint32Array(buf);
+  const f32 = new Float32Array(buf);
+  for (let h = 0; h < 65536; h++) {
+    const s = (h >>> 15) & 1;
+    const e = (h >>> 10) & 0x1f;
+    const f = h & 0x3ff;
+    if (e === 0) {
+      if (f === 0) u32[0] = s << 31;
+      else {
+        let m = f;
+        let exp = -14;
+        while ((m & 0x400) === 0) { m <<= 1; exp--; }
+        m &= 0x3ff;
+        u32[0] = (s << 31) | ((exp + 127) << 23) | (m << 13);
+      }
+    } else if (e === 31) {
+      u32[0] = (s << 31) | 0x7f800000 | (f << 13);
+    } else {
+      u32[0] = (s << 31) | ((e - 15 + 127) << 23) | (f << 13);
+    }
+    F16_LUT[h] = f32[0];
+  }
+})();
+
+export function encodeFloat32ToFloat16Buf(vec) {
+  const n = vec.length;
+  const out = Buffer.allocUnsafe(n * 2);
+  const f32 = new Float32Array(1);
+  const u32 = new Uint32Array(f32.buffer);
+  for (let i = 0; i < n; i++) {
+    f32[0] = vec[i];
+    const x = u32[0];
+    const sign = (x >>> 16) & 0x8000;
+    let exp = ((x >>> 23) & 0xff) - 127 + 15;
+    let frac = ((x >>> 13) & 0x3ff) + ((x >>> 12) & 1);
+    if (frac === 0x400) { frac = 0; exp += 1; }
+    let h;
+    if (exp <= 0) h = sign;
+    else if (exp >= 31) h = sign | 0x7c00;
+    else h = sign | (exp << 10) | frac;
+    out.writeUInt16LE(h, i * 2);
+  }
+  return out;
+}
+
+export function decodeFloat16BufInto(buf, dest, offset, dim) {
+  for (let i = 0; i < dim; i++) {
+    dest[offset + i] = F16_LUT[buf.readUInt16LE(i * 2)];
+  }
+}
+
+export function upsertVisualEmbeddings(store, project, asset, frames, { model = SIGLIP2_MODEL, dim = SIGLIP2_DIM } = {}) {
+  if (!Array.isArray(frames) || !frames.length) return 0;
+  const now = new Date().toISOString();
+  const stmt = store.db.prepare(`
+    INSERT OR REPLACE INTO visual_embeddings (project, asset, t, model, dim, vec, created)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  let written = 0;
+  store.atomic(() => {
+    for (const fr of frames) {
+      const t = round6(Number(fr.t ?? 0));
+      let buf = null;
+      if (Buffer.isBuffer(fr.vec)) buf = fr.vec;
+      else if (typeof fr.vec_f16_b64 === 'string') buf = Buffer.from(fr.vec_f16_b64, 'base64');
+      else if (fr.vec instanceof Float32Array || Array.isArray(fr.vec)) buf = encodeFloat32ToFloat16Buf(fr.vec);
+      if (!buf || buf.length !== dim * 2) continue;
+      stmt.run(project, asset, t, model, dim, buf, now);
+      written++;
+    }
+  });
+  return written;
+}
+
+export function visualEmbeddingStats(store, project, { model = SIGLIP2_MODEL } = {}) {
+  const row = store.db.prepare(`
+    SELECT COUNT(*) AS frames, COUNT(DISTINCT asset) AS assets, COALESCE(SUM(LENGTH(vec)), 0) AS bytes, MAX(dim) AS dim
+    FROM visual_embeddings
+    WHERE project = ? AND model = ?
+  `).get(project, model);
+  return {
+    project,
+    model,
+    dim: Number(row?.dim ?? SIGLIP2_DIM),
+    frames: Number(row?.frames ?? 0),
+    assets: Number(row?.assets ?? 0),
+    bytes: Number(row?.bytes ?? 0),
+  };
+}
+
+// Per-store, per-project contiguous Float32 index cache.
+const indexCache = new WeakMap();
+
+function loadVisualIndex(store, project, model = SIGLIP2_MODEL) {
+  const sigRow = store.db.prepare(
+    'SELECT COUNT(*) AS c, COALESCE(MAX(rowid), 0) AS m FROM visual_embeddings WHERE project = ? AND model = ?',
+  ).get(project, model);
+  const sig = `${sigRow?.c ?? 0}:${sigRow?.m ?? 0}`;
+
+  let byProj = indexCache.get(store);
+  if (!byProj) { byProj = new Map(); indexCache.set(store, byProj); }
+  const key = `${project}\0${model}`;
+  const cached = byProj.get(key);
+  if (cached && cached.sig === sig) return cached;
+
+  const count = Number(sigRow?.c ?? 0);
+  if (count === 0) {
+    const empty = { sig, model, dim: SIGLIP2_DIM, count: 0, assets: [], times: new Float64Array(0), matrix: new Float32Array(0) };
+    byProj.set(key, empty);
+    return empty;
+  }
+
+  const rows = store.db.prepare(
+    'SELECT asset, t, dim, vec FROM visual_embeddings WHERE project = ? AND model = ? ORDER BY asset ASC, t ASC',
+  ).all(project, model);
+  const dim = Number(rows[0]?.dim ?? SIGLIP2_DIM);
+  const assets = new Array(rows.length);
+  const times = new Float64Array(rows.length);
+  const matrix = new Float32Array(rows.length * dim);
+  let valid = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const buf = Buffer.isBuffer(r.vec) ? r.vec : Buffer.from(r.vec);
+    if (buf.length !== dim * 2) continue;
+    assets[valid] = r.asset;
+    times[valid] = Number(r.t);
+    decodeFloat16BufInto(buf, matrix, valid * dim, dim);
+    valid++;
+  }
+  const entry = {
+    sig,
+    model,
+    dim,
+    count: valid,
+    assets: valid === rows.length ? assets : assets.slice(0, valid),
+    times: valid === rows.length ? times : times.subarray(0, valid),
+    matrix: valid === rows.length ? matrix : matrix.subarray(0, valid * dim),
+  };
+  byProj.set(key, entry);
+  return entry;
+}
+
+// Fast brute-force dot product over the project's normalized visual embeddings, with strict hold filtering.
+export function searchVisualEmbeddings(store, project, queryVec, {
+  reader = { owner: true },
+  asset = null,
+  model = SIGLIP2_MODEL,
+  limit = 200,
+  windowHalfS = 1.5,
+  minScore = -1,
+} = {}) {
+  const idx = loadVisualIndex(store, project, model);
+  if (!idx.count || !queryVec || queryVec.length !== idx.dim) {
+    return { model: idx.model, indexed_frames: idx.count, hitsByAsset: new Map(), topFrames: [] };
+  }
+  const isOwner = !!reader?.owner;
+  const holdMemo = new Map();
+  const holdOf = (aid) => {
+    if (!holdMemo.has(aid)) holdMemo.set(aid, store.heldOf?.(aid) ?? null);
+    return holdMemo.get(aid);
+  };
+
+  // Normalize queryVec once
+  const dim = idx.dim;
+  const q = new Float32Array(dim);
+  let qNorm2 = 0;
+  for (let d = 0; d < dim; d++) { const v = queryVec[d]; q[d] = v; qNorm2 += v * v; }
+  const qInv = qNorm2 > 1e-12 ? 1 / Math.sqrt(qNorm2) : 1;
+  for (let d = 0; d < dim; d++) q[d] *= qInv;
+
+  const { count, assets, times, matrix } = idx;
+  const scored = [];
+  for (let i = 0; i < count; i++) {
+    const aid = assets[i];
+    if (asset && aid !== asset) continue;
+    const t = times[i];
+    if (!isOwner) {
+      const h = holdOf(aid);
+      if (h === true) continue;
+      if (Array.isArray(h) && overlaps(Math.max(0, t - 0.5), t + 0.5, h)) continue;
+    }
+    const base = i * dim;
+    let dot = 0;
+    for (let d = 0; d < dim; d++) dot += matrix[base + d] * q[d];
+    if (dot >= minScore) scored.push({ asset: aid, t, score: dot });
+  }
+  scored.sort((a, b) => b.score - a.score || a.asset.localeCompare(b.asset) || a.t - b.t);
+
+  // Keep top frames (generous pool so compound filters in queryFootage have strong coverage).
+  const poolSize = Math.max(limit * 8, 400);
+  const topFrames = scored.slice(0, poolSize);
+  const hitsByAsset = new Map();
+  for (const hit of topFrames) {
+    let entry = hitsByAsset.get(hit.asset);
+    if (!entry) {
+      entry = { bestScore: hit.score, peakT: hit.t, frames: [], spans: [] };
+      hitsByAsset.set(hit.asset, entry);
+    }
+    if (hit.score > entry.bestScore) { entry.bestScore = hit.score; entry.peakT = hit.t; }
+    entry.frames.push({ t: hit.t, score: Math.round(hit.score * 10000) / 10000 });
+    entry.spans.push([round6(Math.max(0, hit.t - windowHalfS)), round6(hit.t + windowHalfS)]);
+  }
+  return { model: idx.model, indexed_frames: idx.count, hitsByAsset, topFrames };
+}
+
+// ---------- Persistent lazy Python workers (text encoder + vision batch encoder) ----------
+
+function createLineWorker(scriptArgs) {
+  let proc = null;
+  let rl = null;
+  let queue = Promise.resolve();
+  let waiters = [];
+  let stderrTail = '';
+
+  function close() {
+    if (proc) {
+      try { proc.stdin.end(); } catch {}
+      try { proc.kill('SIGTERM'); } catch {}
+    }
+    proc = null;
+    rl = null;
+    for (const w of waiters.splice(0)) w.reject(new Error('siglip2 worker closed'));
+  }
+
+  function ensure() {
+    if (proc && proc.exitCode === null && !proc.killed) return proc;
+    const py = findOnnxPython();
+    stderrTail = '';
+    proc = spawn(py, [SIGLIP2_SCRIPT, ...scriptArgs], { stdio: ['pipe', 'pipe', 'pipe'] });
+    proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString('utf8')).slice(-2000); });
+    rl = readline.createInterface({ input: proc.stdout });
+    rl.on('line', (line) => {
+      const w = waiters.shift();
+      if (!w) return;
+      try { w.resolve(JSON.parse(line)); } catch (e) { w.reject(e); }
+    });
+    proc.on('error', (e) => {
+      for (const w of waiters.splice(0)) w.reject(e);
+      proc = null;
+      rl = null;
+    });
+    proc.on('close', (code) => {
+      const msg = `siglip2 worker exited (${code}): ${stderrTail.trim().slice(-240)}`;
+      for (const w of waiters.splice(0)) w.reject(new Error(msg));
+      proc = null;
+      rl = null;
+    });
+    return proc;
+  }
+
+  function send(payload, timeoutMs = 120000) {
+    const run = () => new Promise((resolve, reject) => {
+      const p = ensure();
+      const timer = setTimeout(() => {
+        close();
+        reject(new Error(`siglip2 worker timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      waiters.push({
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      p.stdin.write(`${JSON.stringify(payload)}\n`);
+    });
+    const next = queue.then(run, run);
+    queue = next.catch(() => {});
+    return next;
+  }
+
+  return { send, close };
+}
+
+const textWorkers = new Map();
+const visionWorkers = new Map();
+const queryVecCache = new Map();
+
+export function defaultSiglipModelsDir(dataDir) {
+  return dataDir ? path.join(dataDir, 'models', 'siglip2-so400m') : null;
+}
+
+export function siglipAvailable(modelsDir) {
+  if (!modelsDir) return false;
+  return fs.existsSync(path.join(modelsDir, 'tokenizer.model'))
+    && (fs.existsSync(path.join(modelsDir, 'onnx', 'text_model_int8.onnx')) || fs.existsSync(path.join(modelsDir, 'onnx', 'text_model.onnx')));
+}
+
+export async function encodeVisualQuery(query, { modelsDir } = {}) {
+  const clean = String(query ?? '').trim();
+  if (!clean) return null;
+  const cacheKey = `${modelsDir ?? ''}\0${clean.toLowerCase()}`;
+  if (queryVecCache.has(cacheKey)) return queryVecCache.get(cacheKey);
+  if (!siglipAvailable(modelsDir)) {
+    throw new Error(`SigLIP 2 models not available in ${modelsDir ?? '(none)'}`);
+  }
+  let w = textWorkers.get(modelsDir);
+  if (!w) {
+    w = createLineWorker(['--models-dir', modelsDir, '--text-worker']);
+    textWorkers.set(modelsDir, w);
+  }
+  const resp = await w.send({ q: clean }, 60000);
+  if (!resp?.ok || typeof resp.vec_b64 !== 'string') {
+    throw new Error(resp?.error || 'failed to encode visual query');
+  }
+  const buf = Buffer.from(resp.vec_b64, 'base64');
+  const vec = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+  const copy = new Float32Array(vec);
+  if (queryVecCache.size >= QUERY_CACHE_MAX) queryVecCache.delete(queryVecCache.keys().next().value);
+  queryVecCache.set(cacheKey, copy);
+  return copy;
+}
+
+export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = 12 } = {}) {
+  if (!modelsDir) throw new Error('modelsDir is required');
+  const key = `${modelsDir}\0${threads}`;
+  let w = visionWorkers.get(key);
+  if (!w) {
+    w = createLineWorker(['--models-dir', modelsDir, '--embed-batch', '--threads', String(threads), '--batch-size', String(batchSize)]);
+    visionWorkers.set(key, w);
+  }
+  const resp = await w.send({ file, timestamps, is_image: isImage, batch_size: batchSize }, 600000);
+  if (!resp?.ok) throw new Error(resp?.error || 'siglip2 vision embedding failed');
+  return resp;
+}
+
+export function closeVisualWorkers() {
+  for (const w of textWorkers.values()) w.close();
+  textWorkers.clear();
+  for (const w of visionWorkers.values()) w.close();
+  visionWorkers.clear();
+}

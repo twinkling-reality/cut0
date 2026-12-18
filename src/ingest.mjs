@@ -22,6 +22,7 @@ import { createFrameLookup } from './frame-lookup.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
 import { measureReferenceAsset } from './reference-metrics.mjs';
 import { analyseAssetVlm, cloudVlmSpendUsd, VLM_DEFAULT_CAP_USD, VLM_SAFETY_MARGIN_USD } from './vlm.mjs';
+import { embedMediaKeyframes, upsertVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable, SIGLIP2_MODEL } from './visual-search.mjs';
 import { Refusal } from './refusal.mjs';
 
 const VISION_TOLERANCE = 0.5; // seconds: each sample is the nearest frame that decodes cheaply
@@ -775,6 +776,70 @@ export function createIngest({
     };
   }
 
+  // Local SigLIP 2 keyframe visual embedding job: embeds unheld keyframes aligned to vision.frames
+  // timestamps into SQLite visual_embeddings (resumable, 100% local).
+  async function visualEmbed(job) {
+    const modelsDir = defaultSiglipModelsDir(dataDir);
+    if (!siglipAvailable(modelsDir)) {
+      return { status: 'skipped', note: 'SigLIP 2 ONNX models not installed in dataDir/models/siglip2-so400m' };
+    }
+    const asset = store.getAsset(job.ref);
+    if (!asset || (asset.type !== 'video' && asset.type !== 'image')) return { status: 'skipped', note: 'not a video or image' };
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
+    const src = sourceFile(job.project, asset.id);
+    if (store.holdOf(asset.id, src) === true) return HELD;
+    const served = asset.media?.serve;
+    const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
+    const file = asset.type === 'image' ? src : (proxied && fs.existsSync(served) ? served : src);
+    if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
+
+    let timestamps = null;
+    if (asset.type === 'video') {
+      const [vfObs] = store.listObservations({ project: job.project, asset: asset.id, name: 'vision.frames', full: true });
+      const tsList = (vfObs?.value?.frames ?? [])
+        .map((fr) => Number(fr?.t))
+        .filter((t) => Number.isFinite(t) && t >= 0 && (!Array.isArray(hold) || !overlaps(Math.max(0, t - 0.5), t + 0.5, hold)))
+        .map((t) => round6(t));
+      if (tsList.length) timestamps = [...new Set(tsList)].sort((a, b) => a - b);
+      else if (Array.isArray(hold)) {
+        const dur = Number(asset.duration) || 0;
+        timestamps = [];
+        for (let t = 0; t < dur; t += 1) {
+          if (!overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) timestamps.push(t);
+        }
+        if (!timestamps.length) return HELD;
+      }
+    }
+
+    const force = job.data?.force === true;
+    const existing = store.db.prepare(
+      'SELECT COUNT(*) AS c FROM visual_embeddings WHERE project = ? AND asset = ? AND model = ?',
+    ).get(job.project, asset.id, SIGLIP2_MODEL)?.c ?? 0;
+    const expected = timestamps ? timestamps.length : 1;
+    if (!force && existing >= expected && existing > 0) {
+      return { status: 'skipped', note: `already embedded (${existing} keyframes)` };
+    }
+
+    const out = await embedMediaKeyframes(file, {
+      modelsDir,
+      timestamps,
+      isImage: asset.type === 'image',
+      batchSize: Number(job.data?.batch_size) || 8,
+      threads: Number(job.data?.threads) || 12,
+    });
+    const safeFrames = (out.frames ?? []).filter((fr) => {
+      if (!Array.isArray(hold)) return true;
+      const t = Number(fr?.t ?? 0);
+      return !overlaps(Math.max(0, t - 0.5), t + 0.5, hold);
+    });
+    const written = upsertVisualEmbeddings(store, job.project, asset.id, safeFrames, {
+      model: out.model ?? SIGLIP2_MODEL,
+      dim: out.dim ?? 1152,
+    });
+    return { note: `embedded ${written} keyframes with ${out.model ?? SIGLIP2_MODEL} (${out.ms ?? '?'} ms)`, data: { frames: written, ms: out.ms ?? null } };
+  }
+
   async function music(job) {
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
@@ -991,7 +1056,7 @@ export function createIngest({
   }
 
   const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, 'faces-reid': facesReid, vlm, 'vlm-batch': vlmBatch, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, 'faces-reid': facesReid, vlm, 'vlm-batch': vlmBatch, 'visual-embed': visualEmbed, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   function backfillMeta() {
@@ -1268,6 +1333,7 @@ export function createIngest({
         faces: ['video', 'image'],
         'faces-reid': ['video', 'image'],
         vlm: ['video'],
+        'visual-embed': ['video', 'image'],
         motion: ['video'],
         loudness: ['video', 'audio'],
         sound: ['video', 'audio'],
@@ -1358,10 +1424,12 @@ export function createIngest({
           if (!file || store.holdOf(a.id, file) === true) { skipped++; continue; }
           if (layer === 'music' && a.type === 'video' && !store.assetPaths(a.id, project).some((p) => p.reference)) { skipped++; continue; }
           const proxy = store.jobFor('proxy', a.id, project);
-          const after = ['vision', 'faces', 'faces-reid', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
+          const after = ['vision', 'faces', 'faces-reid', 'visual-embed', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
           const data = layer === 'vlm'
             ? { backend, pass, cap_usd, local_server_url, ...(max_frames != null ? { max_frames } : {}), force: force === true }
-            : undefined;
+            : layer === 'visual-embed'
+              ? { force: force === true }
+              : undefined;
           const job = store.enqueueJob({ project, ref: a.id, kind: layer, after, ...(data ? { data } : {}) });
           jobs.push(job.id);
           if (downstream && DOWNSTREAM[layer]?.includes('segment') && a.type !== 'image') {

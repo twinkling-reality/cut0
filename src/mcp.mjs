@@ -1039,7 +1039,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://explain/{project}', name: 'explain film', description: 'Glass-box explanation of the film (?version=&compare_to=&clip=): premise, ordered arc of parts, craft methods with plain-English definitions, blind-audition-safe reasons (stated/hidden/missing), answered and open owner notes, owner verdicts, structured changed_since_last diff, and on-demand clip detail', mimeType: 'application/json' },
   { uriTemplate: 'cut0://explain/{project}/{version}', name: 'explain version', description: 'Glass-box explanation of one version of the film (?compare_to=&clip=)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://facts/{project}', name: 'range facts', description: 'Unified range fact search (?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&analyzer=&version=&run=&include_history=&limit=) combining stored open-vocabulary range facts and measured time-ranged layers with raw measurements and analyzer provenance', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'Single-query multi-layer footage search (?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&camera=&day=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&clipping=&stutter=&shot_change=&concept=&window_s=&sort=relevance|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts with raw measurements and analyzer provenance', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'Single-query multi-layer footage search (?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&vlm_q=&vlm_backend=cloud|local&visual_q=&camera=&day=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&clipping=&stutter=&shot_change=&concept=&window_s=&sort=relevance|visual|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts, VLM shot descriptions, and local SigLIP 2 visual search with raw measurements and analyzer provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://analyzers/{project}', name: 'analyzer inventory and run diff', description: 'List every analyzer and version that produced observations or range facts in a project (?layer=&asset=&run_a=&run_b=&compare=true), and compare two runs non-destructively', mimeType: 'application/json' },
   { uriTemplate: 'cut0://speech/{project}', name: 'speech search', description: 'Catalogue-wide structured speech search (?q=&asset=&speaker=&limit=) returning exact word-level [in_s, out_s], unnamed speaker turn, and context snippet (share.speech and hold gated)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}', name: 'owner notes', description: 'Open and answered time-anchored owner notes (?scene=&status=open|answered|all) grouped per part with whole-film pin and answering version linkage', mimeType: 'application/json' },
@@ -1150,7 +1150,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
     }
     case 'resources/list':
       try {
-        const { projects } = door.read(ctx, 'cut0://projects');
+        const { projects } = await door.read(ctx, 'cut0://projects');
         return { result: { resources: [{ uri: 'cut0://projects', name: 'projects', mimeType: 'application/json' }, ...FIXED, ...projects.map((p) => ({ uri: p.uri, name: p.id, title: p.title, mimeType: 'application/json' }))] } };
       } catch (e) {
         return { error: { code: -32603, message: door.scrub(e.message) } };
@@ -1159,7 +1159,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
       return { result: { resourceTemplates: TEMPLATES } };
     case 'resources/read':
       try {
-        const out = door.read(ctx, params.uri);
+        const out = await door.read(ctx, params.uri);
         if (out?.mimeType === 'text/markdown') return { result: { contents: [{ uri: params.uri, mimeType: 'text/markdown', text: out.markdown }] } };
         return { result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(out) }] } };
       } catch (e) {
