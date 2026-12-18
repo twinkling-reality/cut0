@@ -5,13 +5,13 @@ import { frameOf, frameBar, frameLine, commandButton } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
-import { renderAsk, askedBlock, askTarget } from './chapters-ask.js';
+import { renderAskPanel, askedBlock, askTarget, askWidth } from './chapters-ask.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
 const NAME = { under: 12, line: 14, lines: 2, dot: 12, count: 18, slot: 72, stub: 62 };
 const STUB = { at: 0.3, most: 40, corner: 12 };
-const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, ask: 28, askGap: 8, keysGap: 16 };
+const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, keysGap: 16 };
 const WORDS = { column: 440, beside: 48, asked: 440 };
 const MARK = { out: 6 };
 const EMPTY = { node: null, preview: null };
@@ -79,9 +79,8 @@ function nameLines(text, room, weight = 400) {
 
 export function bandOf(W, H) {
   const fr = frameOf(W, H);
-  const askTop = fr.barTop - LOWER.keysGap - LOWER.ask;
-  const wordsBottom = askTop - LOWER.askGap;
-  return { fr, line: fr.line, left: fr.left, right: fr.right, top: fr.top, keysTop: fr.barTop, askTop, wordsBottom };
+  const lowEnd = fr.barTop - LOWER.keysGap;
+  return { fr, line: fr.line, left: fr.left, right: fr.right, top: fr.top, keysTop: fr.barTop, lowEnd, wordsBottom: lowEnd };
 }
 
 export function filmMap(parts, W, H, shape = () => null) {
@@ -132,7 +131,7 @@ export function versionsRow(st, ch, W) {
     return { v, it, empty: it === EMPTY, key: `vrow:${v.id}`, a: it === EMPTY ? 16 / 9 : shapeKnown(st, it) ?? 16 / 9 };
   });
   const need = st.wordsNeed ?? LOWER.words;
-  const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest, band.askTop - LOWER.askGap - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
+  const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest, band.lowEnd - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
   const room = band.right - band.left;
   let V = (room - LOWER.pad * (list.length - 1)) / list.reduce((n, x) => n + x.a, 0);
   for (let i = 0; i < 12; i++) {
@@ -191,7 +190,7 @@ export function chosenOf(st) {
 const ORDER = ['parts', 'versions', 'answer', 'why', 'down', 'up', 'play', 'use', 'ask', 'agents', 'send', 'cancel'];
 function commandsOf(st, ch, long) {
   if (!ch) return [];
-  if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Cancel' }];
+  if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }];
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const agents = !!st.agentsToday && { id: 'agents', keys: ['A'], label: st.chap.agents ? 'Close' : 'Agents' };
@@ -435,7 +434,7 @@ export function renderChapters(root, st, on) {
   if (playing) {
     const r = ch.down ? vrow.find((x) => x.key === ch.key) : st.row.byKey.get(ch.key);
     const a = r && !r.empty ? shapeKnown(st, r.it) ?? 16 / 9 : 16 / 9;
-    const hh = Math.max(0, Math.min(band.askTop - LOWER.askGap - st.row.vt, (band.right - band.left) / a));
+    const hh = Math.max(0, Math.min(band.lowEnd - st.row.vt, (band.right - band.left) / a));
     if (!large) large = top.appendChild(h('div', { class: 'chapter-large' }));
     large.dataset.key = ch.key;
     Object.assign(large.style, { left: `${band.left}px`, top: `${st.row.vt}px`, width: `${hh * a}px`, height: `${hh}px` });
@@ -446,7 +445,7 @@ export function renderChapters(root, st, on) {
   } else if (large) { large.remove(); large = null; }
   lower.style.visibility = playing ? 'hidden' : '';
   const vBottom = vrow.length ? Math.max(...vrow.map((r) => r.y + r.h)) + LOWER.under + LOWER.labels : 0;
-  const wordsTop = vrow.length ? Math.min(band.askTop - LOWER.askGap - need, vBottom + LOWER.clear) : st.row.vt;
+  const wordsTop = vrow.length ? Math.min(band.lowEnd - need, vBottom + LOWER.clear) : st.row.vt;
   const wordsH = Math.max(0, band.wordsBottom - wordsTop);
   for (const x of [column, asked]) if (x) Object.assign(x.style, { top: `${wordsTop}px`, maxHeight: `${wordsH}px` });
   const swapped = !!ch && st.chap.shownKey !== ch.key && st.chap.shownKey != null && !calm;
@@ -478,12 +477,37 @@ export function renderChapters(root, st, on) {
   const door = commandButton({ id: 'library', keys: ['L'], label: 'Library' }, () => on.library?.());
   const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], door);
   fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
-  const wordsEnd = Math.max(wordsTop, ...[column, asked].filter((x) => x && !list).map((x) => x.getBoundingClientRect().bottom));
-  const askY = playing ? band.askTop : Math.min(band.askTop, wordsEnd + LOWER.clear);
-  const ask = renderAsk(top, st, on, askTarget(st, ch), { left: band.left, bottom: H - askY - LOWER.ask, right: askY + LOWER.ask > band.keysTop - 4 ? bar.getBoundingClientRect().left : band.right });
+  const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, boxes, vrow, view, calm));
   const fork = top.querySelector(':scope > svg.chapter-fork');
   if (fork) fork.style.visibility = playing || list ? 'hidden' : '';
   for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el)) el.remove();
+}
+
+function askPlace(st, ch, boxes, vrow, view, calm) {
+  if (!ch || !st.ask.on) return { calm };
+  const fr = st.row.band.fr;
+  const W = innerWidth;
+  const wide = askWidth(W);
+  const gap = 16;
+  const from = ch.down ? vrow.find((r) => r.key === ch.key) : boxes.get(ch.key);
+  if (!from) return { calm };
+  const origin = { x: from.x, y: from.y, w: from.w, h: from.h };
+  const lowest = fr.barTop - gap;
+  const under = ch.down ? from.y + from.h + LOWER.under + LOWER.labels + 12 : from.y + from.h + NAME.under + NAME.lines * NAME.line + NAME.count + 8;
+  const clampX = (x) => Math.max(fr.left, Math.min(fr.right - wide, x));
+  let place = { x: clampX(from.x), y: under, most: lowest - under, side: 'under', fit: false };
+  if (ch.down && lowest - under < 0.45 * (lowest - fr.top)) {
+    const right = from.x + from.w + gap;
+    const left = from.x - gap - wide;
+    const x = right + wide <= fr.right ? right : left >= fr.left ? left : null;
+    if (x != null) place = { x, y: from.y, most: lowest - fr.top, side: x === right ? 'right' : 'left', fit: true, top: fr.top, bottom: lowest };
+  }
+  const node = ch.part.node;
+  const v = ch.down ? ch.version : null;
+  const img = st.media.get(`still:${ch.key}`);
+  const about = { name: v ? v.label : node.name, sub: v ? node.name : ch.question ? 'A question waits here' : null, src: img?.src ?? null, trim: img?.dataset.trim ?? null };
+  const who = (view?.working ?? []).filter((x) => x.part && x.part === node.name).map((x) => x.title);
+  return { place, origin, about, who, calm, partId: node.id, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf };
 }
 
 export function stateOf(v, node) {

@@ -373,7 +373,8 @@ function layoutOf(W, H) {
   const left = { x: fr.left, r: mid - 20 };
   const right = { x: mid + 20, r: fr.right };
   const bar = fr.barTop;
-  const end = fr.barTop + fr.keys;
+  // The lists end one clear gap above the command row: the bottom band is the commands' alone.
+  const end = fr.barTop - 24;
   const groupsW = Math.round(clamp(0.12 * W, 176, 200));
   const below = top + 32 + 20;
   const gx = left.x + groupsW + 28;

@@ -300,7 +300,7 @@ on.wheel = (ev) => camera.wheel(ev);
 addEventListener('keydown', (ev) => {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
-  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
   // L opens the Library (library.js) over the film; while it is open its own keys take every key.
   if (ev.key === 'l' || ev.key === 'L') { ev.preventDefault(); on.library(); return; }
   // "/" gives the keys to the ask line.
@@ -365,7 +365,8 @@ function chapterDo(id) {
   }
   if (id === 'send') { if (shown.has('send')) on.askSend(); return; }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
-  if (id === 'agents') { if (shown.has('agents')) { st.chap.agents = !st.chap.agents; draw(); } return; }
+  // One panel at a time: the agents' card closes the ask, and the ask the card.
+  if (id === 'agents') { if (shown.has('agents')) { if (st.ask.on) on.askCancel(); st.chap.agents = !st.chap.agents; draw(); } return; }
   if (id === 'left' || id === 'right') {
     const d = id === 'left' ? -1 : 1;
     if (ch.down) {
@@ -398,8 +399,13 @@ on.library = () => {
   if (st.ask.on) on.askCancel();
   openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart: (id) => { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }, closed: draw });
 };
+// The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
+// or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
+// (the passkey when one is enrolled), empties the field and shows the question waiting.
 on.askOpen = () => {
   if (st.gone || !st.read || !askTarget(st, chosenOf(st))) return;
+  stopChapterPlay();
+  st.chap.agents = false;
   st.ask.on = true;
   st.ask.text = '';
   draw();
@@ -416,8 +422,8 @@ on.askSend = async () => {
   const target = askTarget(st, chosenOf(st));
   const text = st.ask.text.trim();
   if (!st.ask.on || !target || !text) return;
-  on.askCancel();
   const { label, part, ...where } = target;
+  st.ask.text = '';
   st.ask.sent = { part, text, status: 'open' };
   st.ask.refused = null;
   draw();

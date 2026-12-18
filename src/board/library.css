@@ -35,7 +35,8 @@
 
 /* The clips: each picture a squircle at its own shape; its plain label under it, else its file name
    pale; a clip used in the film carries the film's colour, 2 px, at its left. */
-.library .lib-grid, .library .lib-results { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+
+.library .lib-grid, .library .lib-results { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 .library .lib-space { position: relative; }
 .library .lib-cell { position: absolute; left: 0; top: 0; cursor: pointer; }
 .library .lib-cell .lib-pic { position: absolute; }

@@ -1,6 +1,6 @@
 import { h } from './view.js';
 
-const ASK = { wide: 440, most: 4000, clear: 24, line: 18, answer: 3 };
+const ASK = { most: 4000, answer: 3, wide: 400, least: 300, third: 1 / 3, line: 20, lines: 4, shown: 3, gap: 16, pad: 16 };
 
 let ctx = null;
 function textWidth(text) {
@@ -72,28 +72,81 @@ export function askedBlock(st, partId, room, { titleOf, agoOf }) {
   return h('div', { class: 'chapter-asked' }, ...kids);
 }
 
-export function renderAsk(top, st, on, target, { left, bottom, right }) {
-  let line = top.querySelector(':scope > .chapter-ask');
-  if (!line) {
-    const rest = h('button', { type: 'button', class: 'chapter-ask-rest', onclick: () => on.askOpen() });
-    const field = h('input', { type: 'text', class: 'chapter-ask-field', maxlength: String(ASK.most), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Ask the agents' });
-    field.addEventListener('input', () => { st.ask.text = field.value; });
+export function askWidth(W) { return Math.round(Math.max(Math.min(ASK.least, W - 2 * ASK.gap), Math.min(ASK.wide, ASK.third * W))); }
+
+export function renderAskPanel(top, st, on, target, { about, who, place, origin, calm, partId, titleOf, agoOf }) {
+  let panel = top.querySelector(':scope > .chapter-ask');
+  if (!panel) {
+    const field = h('textarea', { class: 'chapter-ask-field', rows: '1', maxlength: String(ASK.most), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your question' });
+    field.addEventListener('input', () => { st.ask.text = field.value; grow(field); });
     field.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') { ev.preventDefault(); on.askSend(); } else if (ev.key === 'Escape') { ev.preventDefault(); on.askCancel(); }
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); on.askSend(); } else if (ev.key === 'Escape') { ev.preventDefault(); on.askCancel(); }
     });
     field.addEventListener('blur', () => { if (st.ask.on) on.askCancel(); });
-    line = h('div', { class: 'chapter-ask' }, rest, field);
-    top.append(line);
+    panel = h('section', { class: 'chapter-ask', 'aria-label': 'Ask the agents', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
+      h('div', { class: 'ask-about' }), h('p', { class: 'ask-who' }), field, h('div', { class: 'ask-history' }));
+    top.append(panel);
   }
-  const [rest, field] = line.children;
-  if (!target) { line.style.display = 'none'; return line; }
-  line.style.display = '';
-  const room = Math.max(0, Math.min(ASK.wide, right - ASK.clear - left));
-  Object.assign(line.style, { left: `${left}px`, bottom: `${bottom}px`, width: `${room}px` });
-  rest.textContent = wordLines(target.label, room, 1).join(' ');
-  rest.style.display = st.ask.on ? 'none' : '';
-  field.style.display = st.ask.on ? '' : 'none';
+  const [head, whoLine, field, history] = panel.children;
+  const open = !!(st.ask.on && target && place);
+  if (!open) {
+    if (panel.dataset.open === '1' && !calm && panel.style.display !== 'none') {
+      panel.dataset.open = '0';
+      panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.9)' }], { duration: 140, easing: 'cubic-bezier(0.4, 0, 1, 1)' }).finished.then(() => { if (panel.dataset.open !== '1') panel.style.display = 'none'; }, () => {});
+    } else if (panel.dataset.open !== '1' || calm) { panel.dataset.open = '0'; panel.style.display = 'none'; }
+    if (field.value) field.value = '';
+    return panel;
+  }
+  const wide = askWidth(innerWidth);
+  head.replaceChildren(
+    h('div', { class: `ask-about-pic${about.src ? '' : ' empty'}` }, ...(about.src ? [thumb(about)] : [])),
+    h('div', { class: 'ask-about-words' }, h('p', { class: 'ask-about-name', text: about.name }), ...(about.sub ? [h('p', { class: 'ask-about-sub', text: about.sub })] : [])));
+  whoLine.replaceChildren(...(who.length
+    ? [h('span', { class: 'ask-who-to', text: 'To ' }), h('span', { class: 'ask-who-name', text: who[0] }), ...(who.length > 1 ? [h('span', { class: 'ask-who-to', text: ` and ${who.length - 1} more` })] : []), h('span', { class: 'ask-who-to', text: ', working on this part' })]
+    : [h('span', { class: 'ask-who-to', text: 'No agent is working on this part. Your question waits for one.' })]));
   field.placeholder = target.label;
-  if (!st.ask.on && field.value) field.value = '';
-  return line;
+  if (field.value !== st.ask.text) field.value = st.ask.text;
+  const room = wide - 2 * ASK.pad;
+  const asks = asksOf(st, partId);
+  const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
+  const sent = st.ask.sent?.part === partId && !asks.some((x) => x.text === st.ask.sent.text) ? st.ask.sent : null;
+  const list = [...(refused ? [{ ...refused, refused: true }] : []), ...(sent ? [{ ...sent, waiting: true }] : []), ...asks];
+  const items = list.slice(0, ASK.shown).map((x) => {
+    const kids = [h('p', { class: 'ask-q' }, ...wordLines(x.text, room, 2).map((t) => h('span', { text: t })))];
+    if (x.refused) kids.push(h('p', { class: 'ask-refused', text: x.line }));
+    else if (x.waiting || x.status !== 'answered') kids.push(h('p', { class: 'ask-waiting', text: 'Waiting for an answer' }));
+    else {
+      if (x.answer_text) kids.push(h('p', { class: 'ask-a' }, ...wordLines(x.answer_text, room, ASK.answer).map((t) => h('span', { text: t }))));
+      const by = titleOf(x.answered_by) ?? 'An agent';
+      kids.push(h('p', { class: 'ask-by', text: x.answered_time ? `${by}, ${agoOf(x.answered_time)}` : by }));
+    }
+    return h('div', { class: `ask-item${x.refused ? ' refused' : ''}` }, ...kids);
+  });
+  if (list.length > ASK.shown) items.push(h('p', { class: 'ask-earlier', text: `and ${list.length - ASK.shown} earlier` }));
+  history.replaceChildren(...items);
+  history.style.display = items.length ? '' : 'none';
+  const was = panel.dataset.open === '1' && panel.style.display !== 'none';
+  panel.style.display = '';
+  panel.dataset.open = '1';
+  Object.assign(panel.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${wide}px`, maxHeight: `${place.most}px` });
+  grow(field);
+  const ph = panel.getBoundingClientRect().height;
+  const y = place.fit ? Math.max(place.top, Math.min(place.y, place.bottom - ph)) : place.y;
+  panel.style.top = `${y}px`;
+  panel.dataset.side = place.side;
+  if (!was && !calm && origin) {
+    panel.style.transformOrigin = `${origin.x + origin.w / 2 - place.x}px ${origin.y + origin.h / 2 - y}px`;
+    panel.animate([{ opacity: 0, transform: 'scale(0.9)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+  }
+  return panel;
+}
+function thumb(about) {
+  const img = h('img', { src: about.src, alt: '', draggable: 'false' });
+  if (about.trim) img.style.setProperty('object-view-box', about.trim);
+  return img;
+}
+function grow(field) {
+  field.style.height = '0px';
+  const pad = 16;
+  field.style.height = `${Math.min(ASK.lines * ASK.line, Math.max(ASK.line, field.scrollHeight - pad)) + pad}px`;
 }
