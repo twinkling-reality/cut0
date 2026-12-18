@@ -30,6 +30,33 @@ export function frameBar(el, fr, cmds, run) {
   return el;
 }
 
+// The views, in the row's order: only those that are in and open (app.js sets them), and what opens
+let views = [];
+let goView = () => {};
+export function setViews(list, go) { views = list; goView = go; }
+export function viewsRow(here) {
+  if (views.length < 2) return null;
+  const at = views.findIndex((v) => v.id === here);
+  const step = (d) => { const v = views[at + d]; if (v) goView(v.id); };
+  const cap = (k, d) => h('button', { class: 'frame-view-key frame-key', type: 'button', 'data-step': String(d), text: k, onmousedown: (ev) => ev.preventDefault(), onclick: () => step(d) });
+  return h('nav', { class: 'frame-views', 'data-here': here, 'aria-label': 'Views' }, cap('Q', -1),
+    ...views.map((v) => h('button', { class: `frame-view${v.id === here ? ' here' : ''}`, type: 'button', 'data-view': v.id, text: v.label, onmousedown: (ev) => ev.preventDefault(), onclick: () => { if (v.id !== here) goView(v.id); } })),
+    cap('E', 1));
+}
+// Q and E step along the row from the view in front (the last row in the page that is not going),
+// whatever view takes the other keys; not while typing.
+addEventListener('keydown', (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
+  const k = ev.key.toLowerCase();
+  if ((k !== 'q' && k !== 'e') || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target?.isContentEditable) return;
+  const row = [...document.querySelectorAll('.frame-views')].filter((r) => !r.closest('.leaving')).at(-1);
+  if (!row) return;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();
+  row.querySelector(`.frame-view-key[data-step="${k === 'q' ? -1 : 1}"]`)?.click();
+}, true);
+
+// The top line on `el`: on the left what is shown, the film's name first; on the right the row of
 export function frameLine(el, fr, left, door = null) {
   el.classList.add('frame-line');
   el.replaceChildren(h('div', { class: 'frame-line-left' }, ...left), ...(door ? [door] : []));

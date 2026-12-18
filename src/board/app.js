@@ -3,13 +3,13 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, CanvasRefusal } from './model.js';
-import { only } from './frame.js';
+import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
-import { openLibrary, libraryOpen } from './library.js';
+import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -405,6 +405,11 @@ function chapterDo(id) {
   }
 }
 on.chapter = chapterDo;
+setViews([{ id: 'film', label: 'Film' }, { id: 'library', label: 'Library' }], (id) => {
+  if (id === 'film') { if (libraryOpen()) closeLibrary(); return; }
+  if (id === 'library') on.library();
+});
+// The Library over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
 on.library = () => {
   if (st.gone || !st.read || !st.project || libraryOpen()) return;

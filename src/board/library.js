@@ -9,7 +9,7 @@
 //                then what was found in it as label and value rows
 //
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine } from './frame.js';
+import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { MOVE, calmNow } from './motion.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
@@ -411,7 +411,8 @@ function draw() {
   // Top line: the film's name small, LIBRARY, and pale how many clips.
   const n = L.list.length;
   const count = !L.clips.length ? '' : n === L.clips.length ? plural(L.total || n, 'clip') : `${n} of ${plural(L.total || L.clips.length, 'clip')}`;
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title lib-film', text: L.title ?? '' }), h('span', { class: 'frame-title lib-name', text: 'Library' }), h('span', { class: 'lib-count', text: count })]);
+  // The film's name as on the film, then the Library's count; the row of views says where he is.
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: L.title ?? '' }), h('span', { class: 'lib-count', text: count })], viewsRow('library'));
   Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
   drawGroups(lay, H);
   const showResults = !!L.results;

@@ -6,7 +6,6 @@
 .library.leaving { pointer-events: none; }
 
 /* The top line is the frame's (frame.js): the film's name pale, LIBRARY, how many clips pale. */
-.library .lib-film { color: var(--ink-3); min-width: 0; }
 .library .lib-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The search field: the key cap grey, 13 px. */

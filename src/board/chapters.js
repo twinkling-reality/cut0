@@ -1,7 +1,7 @@
 //
 //
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine, commandButton } from './frame.js';
+import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
@@ -194,16 +194,15 @@ function commandsOf(st, ch, long) {
   if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }];
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
-  const agents = !!st.agentsToday && { id: 'agents', keys: ['A'], label: st.chap.agents ? 'Close' : 'Agents' };
   const ask = askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
   let want;
   if (ch.down) {
-    want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, { id: 'up', keys: ['↑'], label: 'Film' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, ask, agents];
+    want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, { id: 'up', keys: ['↑'], label: 'Film' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, ask];
   } else {
     const down = ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' };
     const answer = ch.question && { id: 'answer', keys: ch.question.versions.slice(0, 3).map((_, i) => String(i + 1)), label: 'Answer' };
     const why = ch.question && long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : 'Why' };
-    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, why, down, play, ask, agents];
+    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, why, down, play, ask];
   }
   return want.filter(Boolean).slice(0, 5).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
 }
@@ -391,6 +390,7 @@ export function renderChapters(root, st, on) {
   root.classList.add('chapters');
   root.dataset.parts = (st.row.parts ?? []).map((x) => x.id).join(' ');
   root.dataset.chosen = String(st.chap.chosen);
+  root.dataset.agents = String(st.agentsToday ?? 0);
   let top = root.querySelector(':scope > .plane');
   if (!top) {
     top = h('div', { class: 'plane', onpointerdown: (ev) => { hoverOn(top, st, null); on.panStart?.(ev); }, onwheel: (ev) => on.wheel?.(ev),
@@ -509,7 +509,7 @@ export function renderChapters(root, st, on) {
   const view = st.agents?.view() ?? null;
   st.agentsToday = view?.today ?? 0;
   const cmds = commandsOf(st, ch, long);
-  st.chap.shown = new Set(cmds.map((c) => c.id));
+  st.chap.shown = new Set([...cmds.map((c) => c.id), ...(st.agentsToday && !st.ask?.on ? ['agents'] : [])]);
   const bar = frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter?.(id));
   let list = null;
   if (view?.loaded && st.chap.agents) {
@@ -521,8 +521,7 @@ export function renderChapters(root, st, on) {
   }
   for (const x of [column, asked]) if (x) x.style.visibility = list || playing ? 'hidden' : '';
   if (list) lower.style.visibility = 'hidden';
-  const door = commandButton({ id: 'library', keys: ['L'], label: 'Library' }, () => on.library?.());
-  const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], door);
+  const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], viewsRow('film'));
   fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
   const spot = ch ? { x: band.left + colW + WORDS.beside, y: wordsTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: band.keysTop - LOWER.keysGap - wordsTop } : null;
   const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, spot, view, calm));

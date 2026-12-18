@@ -66,6 +66,15 @@ p { margin: 0; }
 .frame-label { transition: color 200ms ease-out; }
 .frame-command { transition: transform 120ms ease-out; }
 .frame-command:hover .frame-key { background: var(--hair); }
+
+.frame-views { display: flex; align-items: center; gap: 28px; height: 22px; pointer-events: auto; }
+.frame-view { position: relative; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
+.frame-view:hover { color: var(--ink-2); }
+.frame-view.here { color: var(--ink); cursor: default; }
+.frame-view.here::after { content: ''; position: absolute; left: 0; right: 0.06em; bottom: 0; height: 1px; background: var(--ink); }
+.frame-view-key { border: 0; cursor: pointer; font-family: inherit; transition: background-color 200ms ease-out; }
+.frame-view-key:hover { background: var(--hair); }
+@media (prefers-reduced-motion: reduce) { .frame-view, .frame-view-key { transition: none; } }
 .frame-command:hover .frame-label { color: var(--ink); }
 .frame-command:active { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) {
