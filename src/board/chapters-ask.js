@@ -3,7 +3,7 @@
 // who gets it and the model that will answer at its right end. One exchange at a time; Up and Down
 // step. The same places for an ask (the owner's op ask_agent, or a run of cut0's own agent,
 // (owner-views.mjs), runs from /api/board/runs (runner.mjs).
-import { h } from './view.js';
+import { h, modelName } from './view.js';
 import { commandButton } from './frame.js';
 
 // The ask op's own limit on its text (agent-asks.mjs TEXT_MAX).
@@ -75,14 +75,14 @@ const ENDED = new Set(['failed', 'timeout', 'interrupted', 'incomplete', 'declin
 export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
   const asks = asksOf(st, partId).map((a) => ({
     key: a.id, time: a.time, text: a.text, state: a.status === 'answered' ? 'answered' : 'waiting', answer: a.answer_text ?? null,
-    who: titleOf(a.answered_by) ?? 'An agent', model: typeof a.model === 'string' && a.model.trim() ? a.model.trim() : null, when: a.answered_time ? agoOf(a.answered_time) : null, waits: waitsFor,
+    who: titleOf(a.answered_by) ?? 'An agent', model: modelName(a.model), when: a.answered_time ? agoOf(a.answered_time) : null, waits: waitsFor,
   }));
   const runs = runsOf(st, partId).map((r) => {
     const stopped = st.ask.stopped?.get(r.run) ?? (r.status === 'stopped' ? r.ended ?? r.time : null);
     const state = r.reply_line ? 'answered' : stopped ? 'stopped' : r.status === 'running' && r.phase !== 'plan' ? 'working' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting';
     return {
       key: r.run, run: r.run, time: r.time, text: r.request ?? r.title ?? '', state, answer: state === 'stopped' ? null : r.reply_line ?? null,
-      who: OWN, model: r.served ?? r.model ?? null, when: agoOf(stopped ?? r.ended ?? r.time), waits: OWN, since: r.time,
+      who: OWN, model: r.served ?? modelName(r.model), when: agoOf(stopped ?? r.ended ?? r.time), waits: OWN, since: r.time,
     };
   });
   const list = [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));

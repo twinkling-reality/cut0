@@ -1,6 +1,6 @@
 //
 //
-import { h } from './view.js';
+import { h, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
@@ -564,9 +564,9 @@ export function receiversOf(st, ch) {
   const node = ch?.part.node;
   const all = st.agents?.view()?.working ?? [];
   const here = all.filter((x) => node && x.part && x.part === node.name)[0] ?? null;
-  const models = [...new Set(all.map((x) => x.model))];
+  const models = [...new Set(all.map((x) => modelName(x.model)))];
   const film = !all.length ? 'none connected' : models.length === 1 && models[0] ? models[0] : `${all.length} working`;
-  const agent = here ? { kind: 'agent', name: here.title, model: here.model ?? 'no model named' } : { kind: 'agent', name: FILMS, model: film };
+  const agent = here ? { kind: 'agent', name: here.title, model: modelName(here.model) ?? 'no model named' } : { kind: 'agent', name: FILMS, model: film };
   return [agent, { kind: 'cut0', name: OWN, model: routeWords(st) }];
 }
 const FILMS = "the film's agents";
