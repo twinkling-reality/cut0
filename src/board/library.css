@@ -98,7 +98,7 @@
 .library .lib-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
 .library .lib-rows.open dd { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .library .lib-rows:not(.open) .lib-said-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.library .lib-rows dd.lib-pale { margin: 0; }
+.library .lib-rows dd.lib-pale { margin: 0; align-self: center; }
 .library .lib-said-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .library .lib-said-line + .lib-said-line { margin-top: 4px; }
 .library .lib-said-line ~ .lib-pale { display: block; margin-top: 4px; }

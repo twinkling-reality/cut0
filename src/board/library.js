@@ -59,7 +59,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   L = {
     api, project, title, film, goPart, closed,
     clips: [], byId: new Map(), total: 0, facets: {}, presence: null, said: '',
-    open: 'seen', narrow: {}, seen: [], sound: null,
+    open: 'seen', narrow: {}, seen: [], sound: null, best: null, copies: null, delivery: null,
     list: [], chosen: 0, focus: 'grid', gcur: 0, lines: [],
     q: '', results: null, rchosen: 0, searching: false,
     records: new Map(), moment: 0, renaming: null, posters: new Map(),
@@ -95,6 +95,26 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   me.presence = await api.read(`/api/board/presence?${new URLSearchParams({ project })}`).catch(() => null);
   if (L !== me) return;
   me.seen = seenOf(me.presence);
+  draw();
+  // The best unused moments (ledger.mjs, view unused: scored 4 or 5, in no version), each clip at its
+  // the background (speech-meta.mjs, timings only). A read refused or missing leaves its group out.
+  const [best, copies, cam, back] = await Promise.all([
+    api.read(`/api/board/ledger?${new URLSearchParams({ project, view: 'unused', limit: '500' })}`).catch(() => null),
+    api.read(`/api/board/copies?${new URLSearchParams({ project })}`).catch(() => null),
+    api.read(`/api/board/speech-meta?${new URLSearchParams({ project, delivery: 'to_camera', limit: '2000' })}`).catch(() => null),
+    api.read(`/api/board/speech-meta?${new URLSearchParams({ project, delivery: 'background', limit: '2000' })}`).catch(() => null),
+  ]);
+  if (L !== me) return;
+  if (Array.isArray(best?.unused_moments)) {
+    me.best = new Map();
+    for (const m of best.unused_moments) if (typeof m?.asset === 'string' && Number.isFinite(Number(m.peak_s)) && !me.best.has(m.asset)) me.best.set(m.asset, Number(m.peak_s));
+  }
+  if (Array.isArray(copies?.groups)) {
+    me.copies = new Map();
+    for (const g of copies.groups) for (const x of g.copies ?? []) if (typeof x?.asset === 'string') me.copies.set(x.asset, (g.copies ?? []).length - 1);
+  }
+  const idsOf = (r) => (Array.isArray(r?.lines) ? new Set(r.lines.map((x) => x?.asset).filter((x) => typeof x === 'string')) : null);
+  if (idsOf(cam) && idsOf(back)) me.delivery = { camera: idsOf(cam), background: idsOf(back) };
   draw();
   // Music heard: one search, once the first pictures have had their turn.
   await new Promise((r) => setTimeout(r, 2000));
@@ -197,6 +217,8 @@ function groupsOf() {
     rows: [
       { key: 'with', text: 'With speech', count: count('said', (c) => has(c, 'speech.text')), on: n.said?.key === 'with', pick: () => ({ key: 'with', test: (c) => has(c, 'speech.text') }) },
       { key: 'without', text: 'Without speech', count: count('said', (c) => !has(c, 'speech.text')), on: n.said?.key === 'without', pick: () => ({ key: 'without', test: (c) => !has(c, 'speech.text') }) },
+      // Said to the camera, and in the background (speech-meta.mjs: timings only, no words).
+      ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => ({ key, text, count: count('said', (c) => L.delivery[key].has(c.id)), on: n.said?.key === key, pick: () => ({ key, ids: L.delivery[key] }) })) : []),
     ],
   });
   // SOUND: music heard, from the sound search. Listed only once it can narrow (or to say it is not
@@ -224,6 +246,13 @@ function groupsOf() {
       { key: 'unused', text: 'Not used', count: count('film', (c) => !usedOf(c)), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
     ],
   });
+  if (L.best?.size) {
+    const ids = new Set(L.best.keys());
+    groups.push({
+      key: 'best', title: 'Best unused',
+      rows: [{ key: 'all', text: 'Scored 4 or 5', count: count('best', (c) => ids.has(c.id)), on: n.best?.key === 'all', pick: () => ({ key: 'all', ids }) }],
+    });
+  }
   return groups;
 }
 function keep(c, except = null) {
@@ -263,6 +292,7 @@ function clipAsk(c, t) {
   return { project: L.project, recipe: 'range', of: { asset: c.id, in: a, out: b } };
 }
 const startOf = (c) => Math.min(1, (Number(c?.duration) || 0) / 2);
+const atOf = (c) => (L.narrow.best && L.best?.has(c.id) ? L.best.get(c.id) : startOf(c));
 // A still the daemon is making (pending) or has queued (waiting) is asked again AGAIN_MS later, one
 const AGAIN_MS = 1500;
 const FAILED_MS = 15000;
@@ -327,8 +357,8 @@ function posterOf(c, place) {
   }
   return p.state === 'failed' ? undefined : p.state === 'ready' ? p.img : null;
 }
-function clipPicture(place, c, t) {
-  const poster = posterOf(c, place);
+function clipPicture(place, c, t, exact = false) {
+  const poster = exact ? undefined : posterOf(c, place);
   if (poster !== undefined) return { img: poster, key: null };
   const key = `clip:${c.id}@${sec3(t)}`;
   stillFor(key, clipAsk(c, t));
@@ -520,7 +550,8 @@ function drawGrid() {
     const a = shapeOf(c);
     const [pw, ph] = a >= 1 ? [cw, cw / a] : [cw * a, cw];
     const pic = el.firstChild;
-    const got = clipPicture('grid', c, startOf(c));
+    const best = !!L.narrow.best && !!L.best?.has(c.id);
+    const got = clipPicture('grid', c, atOf(c), best);
     setPicture(pic, pw, ph, got.img, got.key ? stillState(got.key) : 'waiting');
     // At its own shape, its foot on the row's line, in the middle of its place.
     Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
@@ -724,6 +755,8 @@ function rowsOf(c, rec) {
   if (tDay) rows.push(['Taken', `${tDay}${/T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1] ? `, ${/T(\d{2}:\d{2})/.exec(taken.time)[1]}` : ''}`, null, 'taken']);
   const uses = (rec?.film ?? c.film)?.uses ?? [];
   if (uses.length) rows.push(['Used in', usesOf(uses), null, 'used']);
+  const others = L.copies?.get(c.id) ?? 0;
+  if (others > 0) rows.push(['Copies', `${plural(others, 'other copy', 'other copies')}`, null, 'copies']);
   return rows;
 }
 // The parts a clip is used in, by the main screen's names, each once, in film order.
@@ -754,7 +787,7 @@ function drawChosen(lay, W, H) {
   L.moment = clamp(L.moment, 0, Math.max(0, moments.length - 1));
   const m = moments[L.moment] ?? null;
   const fromSearch = L.results?.rows[L.rchosen]?.m?.at?.in_s;
-  const t = m ? m.in : fromSearch ?? startOf(c);
+  const t = L.narrow.best && L.best?.has(c.id) && fromSearch == null ? atOf(c) : m ? m.in : fromSearch ?? startOf(c);
   // The words: name, a small line, the moments, then the rows.
   const kids = [h('p', { class: 'lib-clip-name', text: nameOf(c) })];
   const sub = [time(c.duration)];
