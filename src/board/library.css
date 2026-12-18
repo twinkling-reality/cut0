@@ -47,6 +47,9 @@
 .library .lib-img, .library .lib-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
 .library .lib-cell-name { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; }
 .library .lib-cell-name > span { max-width: 100%; white-space: nowrap; overflow: hidden; }
+/* Where library.js measures a label's line as the page draws it. */
+.library .lib-measure { visibility: hidden; left: -10000px; right: auto; top: 0; }
+.library .lib-measure > span { max-width: none; white-space: pre; overflow: visible; }
 .library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
 @supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
 /* The chosen mark: four thin ink corner marks, as on the main screen. */

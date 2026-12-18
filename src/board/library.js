@@ -509,7 +509,7 @@ function drawGrid() {
     el.style.height = `${rowH - GAP}px`;
     const name = el.lastChild;
     const label = labelOf(c) ?? '';
-    const lines = label ? twoLines(label, cw, name) : [];
+    const lines = label ? twoLines(label, cw) : [];
     if (name.dataset.text !== `${label}|${cw}`) { name.replaceChildren(...lines.map((t) => h('span', { text: t }))); name.dataset.text = `${label}|${cw}`; }
     name.style.top = `${cw + 6}px`;
     el.classList.toggle('chosen', i === L.chosen);
@@ -882,16 +882,14 @@ function play() {
   draw();
 }
 
-let measure = null;
 const fitted = new Map();
-function twoLines(text, room, el) {
+function twoLines(text, room) {
   const key = `${room}|${text}`;
   if (fitted.has(key)) return fitted.get(key);
-  measure ??= document.createElement('canvas').getContext('2d');
-  const cs = getComputedStyle(el);
-  measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  measure.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
-  const w = (t) => measure.measureText(t).width;
+  let box = L.el.querySelector(':scope > .lib-measure');
+  if (!box) box = L.el.appendChild(h('span', { class: 'lib-cell-name lib-measure', 'aria-hidden': 'true' }, h('span', {})));
+  const probe = box.firstChild;
+  const fits = (t) => { probe.textContent = t; return probe.getBoundingClientRect().width <= room; };
   const lines = [];
   let line = '';
   const chars = [...String(text).replace(/\s+/g, ' ').trim()];
@@ -903,21 +901,21 @@ function twoLines(text, room, el) {
     while (k < chars.length && chars[k] !== ' ') k++;
     const word = chars.slice(j, k).join('');
     const next = line ? `${line} ${word}` : word;
-    if (w(next) <= room) { line = next; i = k; continue; }
-    if (line && w(word) <= room) { lines.push(line); line = ''; i = j; continue; }
+    if (fits(next)) { line = next; i = k; continue; }
+    if (line && fits(word)) { lines.push(line); line = ''; i = j; continue; }
+    // A word wider than the room goes in character by character.
     let cut = line ? `${line} ` : '';
     let m = j;
-    while (m < k && w(cut + chars[m]) <= room) cut += chars[m++];
+    while (m < k && fits(cut + chars[m])) cut += chars[m++];
     if (m === j && !line) cut += chars[m++];
     lines.push(cut.trimEnd());
     line = '';
     i = m;
   }
   if (line && lines.length < 2) { lines.push(line); line = ''; }
-  const rest = chars.slice(i).join('').trim();
-  if (rest && lines.length) {
+  if (chars.slice(i).join('').trim() && lines.length) {
     let last = lines[lines.length - 1];
-    while (last && w(`${last}…`) > room) last = last.slice(0, -1);
+    while (last && !fits(`${last.trimEnd()}…`)) last = last.slice(0, -1);
     lines[lines.length - 1] = `${last.trimEnd()}…`;
   }
   fitted.set(key, lines);
