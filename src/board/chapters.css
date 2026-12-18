@@ -39,7 +39,8 @@
 
 .chapters .chapter-tick { color: var(--film-line); font-weight: 600; letter-spacing: 0; }
 
-.chapters .chapter-count { position: absolute; max-height: 28px; font-size: var(--label-size); line-height: 14px; color: var(--ink-3); overflow: hidden; overflow-wrap: break-word; pointer-events: none; }
+.chapters .chapter-count { position: absolute; font-size: var(--label-size); line-height: 14px; color: var(--ink-3); pointer-events: none; }
+.chapters .chapter-count-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .chapters .version-label { position: absolute; display: flex; flex-direction: column; font-size: var(--text-size); line-height: var(--label-line); color: var(--ink); pointer-events: none; }
 .chapters .version-label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

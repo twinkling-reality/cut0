@@ -58,7 +58,7 @@ function fitLine(text, room, weight = 400) {
   while (t && w(`${t.trimEnd()}…`) > room) t = t.slice(0, -1);
   return `${t.trimEnd()}…`;
 }
-const countWidth = (text) => measure(text, '400 11px Inter, system-ui, sans-serif', '-0.11px') + 1;
+const countWidth = (text) => measure(text, '400 11px Inter, system-ui, sans-serif', '0px') + 12;
 const nameWidth = (text, weight) => measure(text.toUpperCase(), `${weight} 11px Inter, system-ui, sans-serif`, '0.66px');
 function nameLines(text, room, weight = 400) {
   const words = String(text ?? '').split(/\s+/).filter(Boolean);
@@ -121,12 +121,12 @@ export function filmMap(parts, W, H, shape = () => null, words = () => '') {
     x += r.slot + gap;
     return r;
   });
-  const two = items.some((r, i) => { const t = words(parts[i], parts); if (!t) return false; const room = Math.min(r.slot + gap - 8, r.others > 0 ? stubX(r, r.slot, gap) - r.x - 6 : Infinity); return countWidth(t) > room; });
+  const two = items.some((r, i) => { const t = words(parts[i], parts); if (!t) return false; const room = Math.min(r.slot + gap - 8, r.others > 0 ? stubX(r, r.slot, gap) - r.x - 6 : Infinity); return /waiting/.test(t) || countWidth(t) > room; });
   const bottom = band.top + P + NAME.under + NAME.lines * NAME.line + NAME.count + (two ? NAME.line : 0);
   const x1 = items.length ? items.at(-1).x + items.at(-1).slot + (tail ? stubOff(gap) + STUB.corner : 0) : band.left;
   const box = { x0: band.left, y0: band.top, x1: Math.max(x1, band.left), y1: bottom };
   const vt = bottom + LOWER.top;
-  return { items, parts, P, gap, band: { ...band, bottom }, box, fork: bottom + LOWER.fork, vt, byKey: new Map(items.map((r) => [r.key, r])) };
+  return { items, parts, P, gap, two, band: { ...band, bottom }, box, fork: bottom + LOWER.fork, vt, byKey: new Map(items.map((r) => [r.key, r])) };
 }
 
 export function versionsRow(st, ch, W) {
@@ -347,10 +347,10 @@ function drawMap(map, st, ch) {
       h('span', { class: 'chapter-name-text' }, ...lines.map((t, j) => h('span', { class: 'chapter-name-line' }, t, ...(tick && j === lines.length - 1 ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])))));
     Object.assign(name.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under}px`, width: `${room + (tick ? 14 : 0)}px` });
     words.push(name);
-    const said = countWords(st, row.parts, node);
-    if (said) {
-      const count = h('div', { class: 'chapter-count', 'data-part': String(i), text: said });
-      Object.assign(count.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under + NAME.lines * NAME.line + 4}px`, maxWidth: `${whole}px` });
+    const said = countLines(st, row.parts, node, whole, row.two ? 2 : 1);
+    if (said.length) {
+      const count = h('div', { class: 'chapter-count', 'data-part': String(i) }, ...said.flatMap((t, j) => [j ? ' ' : null, h('span', { class: 'chapter-count-line', text: t })]));
+      Object.assign(count.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under + NAME.lines * NAME.line + 4}px`, width: `${whole}px` });
       words.push(count);
     }
   });
@@ -642,10 +642,25 @@ function partOnLine(st, id, parts = st.row.parts ?? []) {
 export function plansAt(st, partId, parts = st.row.parts ?? []) {
   return (st.runs ?? []).filter((r) => r.needs === 'plan' && partOnLine(st, r.scene, parts) === partId);
 }
-export function countWords(st, parts, node) {
+const piecesOf = (st, parts, node) => {
   const v = versionsOf(node);
-  const said = [v.others.length ? `${v.list.length} versions` : null, plansAt(st, node.id, parts).length && 'plan waiting', proposalsAt(st, node.id, parts).length && 'change waiting', questionOf(node) && 'question waiting'].filter(Boolean).join(', ');
-  return said ? said[0].toUpperCase() + said.slice(1) : '';
+  return { versions: v.others.length ? `${v.list.length} versions` : null, waits: [plansAt(st, node.id, parts).length && 'plan waiting', proposalsAt(st, node.id, parts).length && 'change waiting', questionOf(node) && 'question waiting'].filter(Boolean) };
+};
+const sentence = (list) => { const t = list.filter(Boolean).join(', '); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
+export function countWords(st, parts, node) {
+  const p = piecesOf(st, parts, node);
+  return sentence([p.versions, ...p.waits]);
+}
+function countLines(st, parts, node, room, most) {
+  const p = piecesOf(st, parts, node);
+  const wrap = (t) => {
+    const out = [];
+    for (const w of t.split(' ').filter(Boolean)) { const next = out.length ? `${out.at(-1)} ${w}` : w; if (out.length && countWidth(next) <= room) out[out.length - 1] = next; else out.push(w); }
+    return out;
+  };
+  let lines = wrap(sentence([p.versions, ...p.waits]));
+  if (lines.length > most && p.versions && p.waits.length) lines = wrap(sentence(p.waits));
+  return lines.length > most ? [...lines.slice(0, most - 1), lines.slice(most - 1).join(' ')] : lines;
 }
 const clock = (s) => (typeof s === 'number' && Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : null);
 export function changeWords(p, film) {
