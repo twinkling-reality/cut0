@@ -31,6 +31,8 @@ let L = null;
 export const libraryOpen = () => !!L;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// The chosen clip's facts shown at rest; the rest fold under one row that F opens.
+const FACTS_AT_REST = 8;
 // How long on screen, said as a length: 40 s, 18 min, 2 h 37 min.
 const span = (t) => {
   const s = Math.max(0, Math.round(Number(t) || 0));
@@ -706,7 +708,7 @@ function rowsOf(c, rec) {
     rows.push(['People', parts.join(', '), null, 'people']);
   }
   const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);
-  if (lines.length) rows.push(['Said', lines.slice(0, 2), lines.length > 2 ? `and ${lines.length - 2} more ${lines.length - 2 === 1 ? 'line' : 'lines'}` : null, 'said']);
+  if (lines.length) rows.push(['Said', L.factsOpen ? lines.slice(0, 2) : lines.slice(0, 1), L.factsOpen && lines.length > 2 ? `and ${lines.length - 2} more ${lines.length - 2 === 1 ? 'line' : 'lines'}` : null, 'said']);
   const sound = (o.one('sound.labels')?.labels ?? []).slice(0, 4).map((l) => words(Array.isArray(l) ? l[0] : l)).filter(Boolean);
   const lufs = Number(o.one('loudness.summary')?.integrated);
   const loud = Number.isFinite(lufs) ? (lufs < QUIET_BELOW ? 'quiet' : lufs > LOUD_ABOVE ? 'loud' : 'even') : null;
@@ -715,10 +717,10 @@ function rowsOf(c, rec) {
   if (motion && Number.isFinite(Number(motion.median))) rows.push(['Motion', Number(motion.median) < HELD_BELOW ? 'Held' : 'Moving', null, 'motion']);
   const taken = rec?.taken ?? o.one('meta.taken');
   const tDay = dayName(taken?.day ?? taken?.time);
-  if (tDay) rows.push(['Taken', `${tDay}${/T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1] ? `, ${/T(\d{2}:\d{2})/.exec(taken.time)[1]}` : ''}`, null, 'taken']);
   const cam = rec?.camera ?? o.one('meta.camera');
   const camera = [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device || null;
   if (camera) rows.push(['Camera', camera, null, 'camera']);
+  if (tDay) rows.push(['Taken', `${tDay}${/T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1] ? `, ${/T(\d{2}:\d{2})/.exec(taken.time)[1]}` : ''}`, null, 'taken']);
   const uses = (rec?.film ?? c.film)?.uses ?? [];
   if (uses.length) rows.push(['Used in', usesOf(uses), null, 'used']);
   return rows;
@@ -776,9 +778,12 @@ function drawChosen(lay, W, H) {
     });
     kids.push(strip);
   }
-  const dl = h('dl', { class: 'lib-rows' });
+  const dl = h('dl', { class: `lib-rows${L.factsOpen ? ' open' : ''}` });
   if (rec === null && !L.records.has(c.id)) recordOf(c);
-  for (const [k, v, pale, id] of rec || rec === false ? rowsOf(c, rec || null) : []) {
+  const all = rec || rec === false ? rowsOf(c, rec || null) : [];
+  const shown = L.factsOpen || all.length <= FACTS_AT_REST ? all : all.slice(0, FACTS_AT_REST);
+  L.factsMore = all.length - shown.length;
+  for (const [k, v, pale, id] of shown) {
     let dd;
     if (id === 'label' && L.renaming?.kind === 'clip' && L.renaming.id === c.id) dd = h('dd', {}, renameBox(v ?? ''));
     else if (id === 'said') dd = h('dd', {}, ...v.map((line) => h('span', { class: 'lib-said-line', text: line })), pale ? h('span', { class: 'lib-pale', text: pale }) : null);
@@ -787,6 +792,7 @@ function drawChosen(lay, W, H) {
     dd.dataset.row = id;
     dl.append(h('dt', { text: k }), dd);
   }
+  if (L.factsMore) dl.append(h('dt', {}, h('span', { class: 'frame-key', text: 'F' })), h('dd', { class: 'lib-pale', 'data-row': 'more', text: `and ${L.factsMore} more` }));
   if (rec === false) dl.append(h('dt', { text: '' }), h('dd', { class: 'lib-pale', text: 'Its analysis could not be read.' }));
   kids.push(dl);
   P.words.replaceChildren(...kids);
@@ -949,10 +955,11 @@ function drawCommands(lay) {
     : inSearch
       ? [{ id: 'search', keys: ['Return'], label: 'Search' }, { id: 'back', keys: ['Esc'], label: 'Back' }]
       : [
+        { id: 'groups', keys: ['↑', '↓'], label: 'Groups' },
         { id: 'clips', keys: ['←', '→'], label: 'Clips' },
-        { id: 'search', keys: ['/'], label: 'Search' },
-        chosenClip()?.url && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' },
-        (chosenClip() || person) && { id: 'rename', keys: ['R'], label: person ? 'Name' : 'Rename' },
+        ...(L.focus === 'groups'
+          ? [{ id: 'search', keys: ['/'], label: 'Search' }, person && { id: 'rename', keys: ['R'], label: 'Name' }]
+          : [chosenClip()?.url && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' }, chosenClip() && { id: 'rename', keys: ['R'], label: 'Rename' }]),
         { id: 'back', keys: ['Esc'], label: L.play || L.results ? 'Back' : 'Film' },
       ].filter(Boolean);
   frameBar(L.parts.commands, lay.fr, cmds, command);
@@ -963,7 +970,8 @@ function command(id) {
   if (id === 'rename') return startRename();
   if (id === 'save') return saveRename(L.el.querySelector('.lib-rename')?.value ?? '');
   if (id === 'back') return escape();
-  if (id === 'clips') { L.focus = 'grid'; L.parts.search.blur(); draw(); }
+  if (id === 'clips') { L.focus = L.results ? 'results' : 'grid'; L.parts.search.blur(); draw(); }
+  if (id === 'groups') { L.focus = 'groups'; L.parts.search.blur(); draw(); }
 }
 function startRename() {
   const row = L.focus === 'groups' ? L.lines[L.gcur]?.row : null;
@@ -998,25 +1006,24 @@ function onKey(ev) {
   if (k === 'Escape') { done(); escape(); return; }
   if (k === ' ') { done(); play(); return; }
   if (k === 'r' || k === 'R') { done(); startRename(); return; }
+  if (k === 'f' || k === 'F') { done(); if (chosenClip()) { L.factsOpen = !L.factsOpen; draw(); } return; }
   if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); L.moment += k === 'ArrowLeft' ? -1 : 1; stopPlay(); draw(); return; }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
   done();
-  if (L.focus === 'groups') return groupKey(k);
+  if (k === 'ArrowUp' || k === 'ArrowDown') { if (L.focus !== 'groups') { L.focus = 'groups'; draw(); return; } return groupKey(k); }
+  if (L.focus === 'groups' && k === 'Enter') return groupKey(k);
   if (L.results) {
-    if (k === 'ArrowUp' || k === 'ArrowDown') { L.rchosen = clamp(L.rchosen + (k === 'ArrowUp' ? -1 : 1), 0, L.results.rows.length - 1); L.focus = 'results'; }
-    else if (k === 'ArrowLeft') L.focus = 'groups';
+    if (k === 'ArrowLeft' || k === 'ArrowRight') { L.rchosen = clamp(L.rchosen + (k === 'ArrowLeft' ? -1 : 1), 0, L.results.rows.length - 1); L.focus = 'results'; }
     else if (k === 'Enter') return enter();
-    L.moment = 0; stopPlay(); draw(); reveal();
+    L.moment = 0; L.factsOpen = false; stopPlay(); draw(); reveal();
     return;
   }
   const i = L.chosen;
   if (k === 'Enter') return enter();
-  const COLS = L.lay.cols;
-  if (k === 'ArrowLeft' && i % COLS === 0) { L.focus = 'groups'; draw(); return; }
-  const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLS, ArrowDown: COLS }[k];
+  const d = { ArrowLeft: -1, ArrowRight: 1 }[k];
   const to = clamp(i + d, 0, L.list.length - 1);
   L.focus = 'grid';
-  if (to !== i) { L.chosen = to; L.moment = 0; stopPlay(); }
+  if (to !== i) { L.chosen = to; L.moment = 0; L.factsOpen = false; stopPlay(); }
   draw();
   reveal();
 }

@@ -11,7 +11,9 @@ import { pictureCorner } from './picture.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
-const NAME = { under: 12, line: 14, lines: 2, dot: 12, count: 18, slot: 72, stub: 62 };
+const NAME = { under: 12, line: 14, lines: 2, count: 18, slot: 72, stub: 62 };
+// A length as the Breakdown says it: seconds, minutes and seconds, hours and minutes.
+const lengthWords = (t) => { const x = Math.max(0, Number(t) || 0); if (x > 0 && x < 0.5) return 'under 1 s'; const s = Math.round(x); if (s < 60) return `${s} s`; if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; const m = Math.round(s / 60); return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 const STUB = { at: 0.3, most: 40, corner: 12 };
 const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, keysGap: 16 };
 const WORDS = { column: 440, beside: 48, asked: 440 };
@@ -56,6 +58,7 @@ function fitLine(text, room, weight = 400) {
   while (t && w(`${t.trimEnd()}…`) > room) t = t.slice(0, -1);
   return `${t.trimEnd()}…`;
 }
+const countWidth = (text) => measure(text, '400 11px Inter, system-ui, sans-serif', '-0.11px') + 1;
 const nameWidth = (text, weight) => measure(text.toUpperCase(), `${weight} 11px Inter, system-ui, sans-serif`, '0.66px');
 function nameLines(text, room, weight = 400) {
   const words = String(text ?? '').split(/\s+/).filter(Boolean);
@@ -85,7 +88,7 @@ export function bandOf(W, H) {
   return { fr, line: fr.line, left: fr.left, right: fr.right, top: fr.top, keysTop: fr.barTop, lowEnd, wordsBottom: lowEnd };
 }
 
-export function filmMap(parts, W, H, shape = () => null) {
+export function filmMap(parts, W, H, shape = () => null, words = () => '') {
   const band = bandOf(W, H);
   const room = band.right - band.left;
   const known = parts.map((p) => (inFilm(p.node) && p.pic ? shape(p.pic) : null)).filter((a) => a > 0);
@@ -118,7 +121,8 @@ export function filmMap(parts, W, H, shape = () => null) {
     x += r.slot + gap;
     return r;
   });
-  const bottom = band.top + P + NAME.under + NAME.lines * NAME.line + NAME.count;
+  const two = items.some((r, i) => { const t = words(parts[i], parts); if (!t) return false; const room = Math.min(r.slot + gap - 8, r.others > 0 ? stubX(r, r.slot, gap) - r.x - 6 : Infinity); return countWidth(t) > room; });
+  const bottom = band.top + P + NAME.under + NAME.lines * NAME.line + NAME.count + (two ? NAME.line : 0);
   const x1 = items.length ? items.at(-1).x + items.at(-1).slot + (tail ? stubOff(gap) + STUB.corner : 0) : band.left;
   const box = { x0: band.left, y0: band.top, x1: Math.max(x1, band.left), y1: bottom };
   const vt = bottom + LOWER.top;
@@ -143,7 +147,7 @@ export function versionsRow(st, ch, W) {
   const usual = commonest ?? (part && !part.empty ? shapeKnown(st, part.it) : null) ?? 16 / 9;
   for (const o of list) if (!(o.a > 0)) o.a = usual;
   const need = st.wordsNeed ?? LOWER.words;
-  const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest, band.lowEnd - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
+  const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest / 2, band.lowEnd - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
   const room = band.right - band.left;
   let V = (room - LOWER.pad * (list.length - 1)) / list.reduce((n, x) => n + x.a, 0);
   for (let i = 0; i < 12; i++) {
@@ -332,21 +336,20 @@ function drawMap(map, st, ch) {
     if (!seen(b)) return;
     const node = row.parts[i].node;
     const chosen = !!ch && ch.index === i;
-    const dot = questionOf(node) || plansAt(st, node.id).length > 0 || proposalsAt(st, node.id).length > 0;
     const n = versionsOf(node).list.length;
     const tick = inFilm(node) && r.others > 0;
     const trunk = chosen && r.others > 0;
     const edge = row.band.right - b.x;
     const whole = Math.max(0, Math.min(edge, trunk ? stubX(b, r.slot * k, gap) - b.x - 6 : r.slot * k + gap - 8));
-    const room = Math.max(0, whole - (dot ? NAME.dot : 0) - (tick ? 14 : 0));
+    const room = Math.max(0, whole - (tick ? 14 : 0));
     const lines = nameLines(node.name, room, chosen ? 600 : 400);
     const name = h('div', { class: `chapter-name${inFilm(node) ? '' : ' out'}${chosen ? ' chosen' : ''}`, 'data-part': String(i) },
-      ...(dot ? [h('span', { class: 'chapter-dot', 'aria-label': '' })] : []),
       h('span', { class: 'chapter-name-text' }, ...lines.map((t, j) => h('span', { class: 'chapter-name-line' }, t, ...(tick && j === lines.length - 1 ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])))));
-    Object.assign(name.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under}px`, width: `${room + (dot ? NAME.dot : 0) + (tick ? 14 : 0)}px` });
+    Object.assign(name.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under}px`, width: `${room + (tick ? 14 : 0)}px` });
     words.push(name);
-    if (r.others) {
-      const count = h('div', { class: 'chapter-count', 'data-part': String(i), text: `${n} versions` });
+    const said = countWords(st, row.parts, node);
+    if (said) {
+      const count = h('div', { class: 'chapter-count', 'data-part': String(i), text: said });
       Object.assign(count.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under + NAME.lines * NAME.line + 4}px`, maxWidth: `${whole}px` });
       words.push(count);
     }
@@ -478,8 +481,8 @@ export function renderChapters(root, st, on) {
     const chosen = !!ch && ch.key === r.key;
     const ticked = r.v === ch.row && inFilm(ch.part.node);
     const label = h('div', { class: `version-label${r.v.state === 'superseded' ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': r.key },
-      h('span', { class: 'version-label-text' }, ...(r.v.waits ? [h('span', { class: 'chapter-dot version-held', 'aria-label': '' })] : []), h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0) - (r.v.waits ? NAME.dot : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
-      h('span', { class: 'version-state', text: stateOf(r.v, ch.part.node) }));
+      h('span', { class: 'version-label-text' }, h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
+      h('span', { class: 'version-state', text: r.v.waits ? 'Question waiting' : stateOf(r.v, ch.part.node) }));
     Object.assign(label.style, { left: `${r.x}px`, top: `${r.y + r.h + LOWER.under}px`, width: `${r.slot}px` });
     kids.push(label);
   }
@@ -553,7 +556,8 @@ export function renderChapters(root, st, on) {
   }
   for (const x of [column, asked]) if (x) x.style.visibility = list || playing ? 'hidden' : '';
   if (list) lower.style.visibility = 'hidden';
-  const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], viewsRow('film'));
+  const length = st.film ? st.film.root.out - st.film.root.in : 0;
+  const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
   fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
   const askBottom = band.keysTop - LOWER.keysGap;
   const askTop = Math.min(wordsTop, namesBottom(top) ?? wordsTop);
@@ -626,18 +630,22 @@ export function stateOf(v, node) {
   return v.state === 'superseded' ? 'Replaced' : v.state === 'not built' ? 'Not built yet' : v.state === 'building' ? 'Being built' : v === currentOf(node) && inFilm(node) ? 'In the film' : 'Not in the film';
 }
 
-export function proposalsAt(st, partId) {
+export function proposalsAt(st, partId, parts = st.row.parts ?? []) {
   const all = st.film?.proposals ?? [];
-  return all.length ? all.filter((p) => partOnLine(st, p.at) === partId) : [];
+  return all.length ? all.filter((p) => partOnLine(st, p.at, parts) === partId) : [];
 }
-function partOnLine(st, id) {
-  const parts = st.row.parts ?? [];
+function partOnLine(st, id, parts = st.row.parts ?? []) {
   const ids = new Set(parts.map((p) => p.id));
   for (let i = 0; id && i < 50; i++) { if (ids.has(id)) return id; id = st.film.byId.get(id)?.parent ?? null; }
   return parts[0]?.id ?? null;
 }
-export function plansAt(st, partId) {
-  return (st.runs ?? []).filter((r) => r.needs === 'plan' && partOnLine(st, r.scene) === partId);
+export function plansAt(st, partId, parts = st.row.parts ?? []) {
+  return (st.runs ?? []).filter((r) => r.needs === 'plan' && partOnLine(st, r.scene, parts) === partId);
+}
+export function countWords(st, parts, node) {
+  const v = versionsOf(node);
+  const said = [v.others.length ? `${v.list.length} versions` : null, plansAt(st, node.id, parts).length && 'plan waiting', proposalsAt(st, node.id, parts).length && 'change waiting', questionOf(node) && 'question waiting'].filter(Boolean).join(', ');
+  return said ? said[0].toUpperCase() + said.slice(1) : '';
 }
 const clock = (s) => (typeof s === 'number' && Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : null);
 export function changeWords(p, film) {

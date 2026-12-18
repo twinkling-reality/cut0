@@ -5,7 +5,7 @@ import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, CanvasRefusal } from './model.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
+import { renderChapters, filmMap, countWords, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
@@ -42,7 +42,7 @@ const st = {
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && p.status !== 'failed'; };
-const rowOut = () => { st.row = filmMap(storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)), innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
+const rowOut = () => { st.row = filmMap(storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)), innerWidth, innerHeight, (it) => shapeKnown(st, it), (p, parts) => countWords(st, parts, p.node)); };
 
 function draw() {
   if (st.gone) {
@@ -465,10 +465,19 @@ const VIEWS = {
   library: { label: 'Library', isOpen: libraryOpen, close: closeLibrary, open: () => openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart, closed: draw }) },
   breakdown: { label: 'Breakdown', isOpen: breakdownOpen, close: closeBreakdown, open: () => openBreakdown({ api, project: st.project, title: st.title, closed: draw }) },
   // Return on a finding or a note goes to FILM with its part chosen.
-  review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, onGoto: ({ part }) => { closeReview(); if (part?.id) goPart(part.id); }, closed: draw }) },
+  review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
   techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: () => openTechniques({ api, project: st.project, title: st.title, closed: draw }) },
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: () => openSettings({ api, project: st.project, title: st.title, closed: draw }) },
 };
+// Go to from Review: the finding's part, else the part its time in the film falls in. The film
+// screen places parts, not times inside them, so a time lands on its part.
+function reviewGoto({ part, film_s }) {
+  closeReview();
+  let id = part?.id && st.row.parts.some((p) => p.id === part.id) ? part.id : null;
+  for (let n = part?.id ? st.film?.byId.get(part.id) : null; !id && n; n = st.film.byId.get(n.parent)) if (st.row.parts.some((p) => p.id === n.id)) id = n.id;
+  if (!id && Number.isFinite(film_s)) id = st.row.parts.find((p) => film_s >= p.node.in && film_s < p.node.out)?.id ?? null;
+  if (id) goPart(id);
+}
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
 function goView(id) {
   if (st.gone || !st.read || !st.project) return;

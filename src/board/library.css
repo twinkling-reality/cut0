@@ -16,8 +16,8 @@
 .library .lib-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .library .lib-group:first-child { margin-top: 0; }
 .library .lib-group.open { color: var(--ink); }
-.library .lib-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: var(--text-size); color: var(--ink); }
-.library .lib-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.library .lib-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: var(--text-track); font-size: var(--text-size); color: var(--ink); }
+.library .lib-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-2); }
 .library .lib-row.pale .lib-row-text { color: var(--ink-3); }
 .library .lib-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library .lib-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
@@ -38,6 +38,7 @@
 .library .lib-cell { position: absolute; left: 0; top: 0; cursor: pointer; }
 .library .lib-cell .lib-pic { position: absolute; }
 .library .lib-pic, .library .lib-large, .library .lib-moment { overflow: visible; border-radius: var(--r, 0); }
+.library .lib-moment:not(.pic-empty) { background: none; }
 .library .lib-img, .library .lib-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
 .library .lib-cell-name { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; }
 .library .lib-cell-name > span { max-width: 100%; white-space: nowrap; overflow: hidden; }
@@ -93,7 +94,9 @@
 .library .lib-moment.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); }
 .library .lib-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .library .lib-rows dt { color: var(--ink-3); }
-.library .lib-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
+.library .lib-rows.open dd { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.library .lib-rows:not(.open) .lib-said-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library .lib-rows dd.lib-pale { margin: 0; }
 .library .lib-said-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .library .lib-said-line + .lib-said-line { margin-top: 4px; }

@@ -213,7 +213,7 @@ function noteOf(n) {
 
 // Opens Review over the board. `onGoto({ part, film_s })` is called on Return with the chosen
 // finding's or note's place in the film; `closed` when it closes.
-export async function openReview({ api, project, title, onGoto = null, closed = () => {} } = {}) {
+export async function openReview({ api, project, title, film = null, onGoto = null, closed = () => {} } = {}) {
   if (R || !api || !project) return;
   R = {
     api, project, title, onGoto, closed,
@@ -228,7 +228,10 @@ export async function openReview({ api, project, title, onGoto = null, closed = 
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
-  api.read(`/api/board/story?${new URLSearchParams({ project })}`).then(normalize).catch(() => false).then((film) => { if (R === me) { me.film = film; draw(); } });
+  // The parts, for their pictures: those the film screen holds, else read beside the checks and
+  // the notes, and not waited for.
+  if (film) me.film = film;
+  else api.read(`/api/board/story?${new URLSearchParams({ project })}`).then(normalize).catch(() => false).then((film) => { if (R === me) { me.film = film; draw(); } });
   const [cont, notes] = await Promise.all([
     api.read(`/api/board/continuity?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
     api.read(`/api/board/notes?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
@@ -700,7 +703,7 @@ function noteActions(x) {
 function drawCommands(lay) {
   const x = chosen();
   const cmds = [
-    R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Checks' },
+    R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Groups' },
     x?.kind !== 'note' && R.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Findings' },
     x && R.onGoto && x.film_s != null && { id: 'goto', keys: ['Return'], label: 'Go to' },
     ...noteActions(x),

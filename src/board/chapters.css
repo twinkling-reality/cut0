@@ -36,11 +36,10 @@
 .chapters .chapter-name.chosen { font-weight: 600; }
 .chapters .chapter-name-text { display: flex; flex-direction: column; min-width: 0; }
 .chapters .chapter-name-line { white-space: nowrap; }
-.chapters .chapter-dot { flex: none; width: 6px; height: 6px; margin-top: 4px; border-radius: 50%; background: var(--ink); }
 
 .chapters .chapter-tick { color: var(--film-line); font-weight: 600; letter-spacing: 0; }
 
-.chapters .chapter-count { position: absolute; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.chapters .chapter-count { position: absolute; max-height: 28px; font-size: var(--label-size); line-height: 14px; color: var(--ink-3); overflow: hidden; overflow-wrap: break-word; pointer-events: none; }
 
 .chapters .version-label { position: absolute; display: flex; flex-direction: column; font-size: var(--text-size); line-height: var(--label-line); color: var(--ink); pointer-events: none; }
 .chapters .version-label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -62,7 +61,6 @@
 .chapters .reading-said { color: var(--ink-2); }
 .chapters .reading-reason { margin: 0 0 var(--row); }
 .chapters .reading-plan li { display: block; }
-.chapters .version-held { display: inline-block; margin: 0 6px 1px 0; vertical-align: middle; }
 .chapters .reading-answers { list-style: none; margin: 0 0 var(--row); padding: 0; }
 .chapters .reading-answers li { display: flex; gap: var(--row); }
 .chapters .reading-answer { min-width: 0; }
