@@ -12,3 +12,13 @@ export function h(tag, props = {}, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
   return e;
 }
+
+// A model as a film person says it: "claude-opus-4-5-20251101" as Opus 4.5; any other as given.
+export const modelName = (m) => {
+  if (typeof m !== 'string' || !m.trim()) return null;
+  const x = /claude-(?:(\d+)-(\d+)-)?(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2}))?)?/i.exec(m);
+  if (!x) return m.trim();
+  const name = x[3][0].toUpperCase() + x[3].slice(1).toLowerCase();
+  const ver = x[4] ? `${x[4]}${x[5] ? `.${x[5]}` : ''}` : x[1] ? `${x[1]}.${x[2]}` : '';
+  return ver ? `${name} ${ver}` : name;
+};

@@ -10,7 +10,6 @@
 import { h } from './view.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
-const ROWS = 12;
 const STEPS = 40;
 const LANE_Q = /^[A-Za-z0-9][\w./:-]{0,119}$/;
 
@@ -177,21 +176,4 @@ export function createAgents(api, changed) {
     steps,
     stepsOf: (lane) => { const s = a.steps.get(lane); return s?.items ? { items: s.items, failed: !!s.failed } : null; },
   };
-}
-
-export function agentsList(view, { right, top, bottom }) {
-  const rowH = 44;
-  const fits = Math.max(1, Math.floor((bottom - top - 24 - 22 - 22) / rowH));
-  const room = Math.min(ROWS, fits);
-  const row = (x) => h('li', { class: `agents-row${x.working ? '' : ' earlier'}` }, h('span', { class: 'agents-row-title', text: x.title }),
-    h('span', { class: 'agents-row-line', text: [x.part, x.line, x.when].filter(Boolean).join(', ') }));
-  const on = view.working.slice(0, room);
-  const off = view.earlier.slice(0, Math.max(0, room - on.length));
-  const more = view.working.length + view.earlier.length - on.length - off.length;
-  const card = h('div', { class: 'agents-list' },
-    ...(on.length ? [h('ol', { class: 'agents-rows' }, ...on.map(row))] : []),
-    ...(off.length ? [h('p', { class: 'agents-earlier', text: 'Earlier today' }), h('ol', { class: 'agents-rows' }, ...off.map(row))] : []),
-    ...(more > 0 ? [h('p', { class: 'agents-more', text: `and ${more} more` })] : []));
-  Object.assign(card.style, { right: `${right}px`, top: `${top}px`, maxHeight: `${bottom - top}px` });
-  return { card, lanes: [...on, ...off].map((x) => x.lane) };
 }

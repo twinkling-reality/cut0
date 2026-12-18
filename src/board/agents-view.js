@@ -1,6 +1,6 @@
 //
 //
-import { h } from './view.js';
+import { h, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { createAgents } from './chapters-agents.js';
 
@@ -41,7 +41,7 @@ function servedBy(a) {
   const cut = r?.served ? r.served.indexOf(', ') : -1;
   const to = r?.served ? (cut < 0 ? r.served : r.served.slice(0, cut)) : r?.route === 'fireworks' ? 'Fireworks' : r?.anthropic ? 'Anthropic' : null;
   const id = (cut < 0 ? null : r.served.slice(cut + 2).replace(/^model /, '')) ?? a.model ?? r?.model ?? null;
-  return { model: id === 'auto' && to === 'Fireworks' ? 'Nexus Auto' : id, route: to ?? (a.client ? CLIENTS[a.client] ?? a.client : null) };
+  return { model: id === 'auto' && to === 'Fireworks' ? 'Nexus Auto' : modelName(id), route: to ?? (a.client ? CLIENTS[a.client] ?? a.client : null) };
 }
 
 export async function openAgentsView({ api, title, agents = null, closed = () => {} }) {

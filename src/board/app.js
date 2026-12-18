@@ -13,6 +13,7 @@ import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { openTechniques, techniquesOpen, closeTechniques } from './techniques.js';
+import { openAgentsView, agentsViewOpen, closeAgentsView, agentsViewChanged } from './agents-view.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { cornersOf, travel } from './motion.js';
 
@@ -71,7 +72,7 @@ function draw() {
 function setRead(read) {
   const firstRead = !st.read;
   st.read = read;
-  if (firstRead) { st.agents ??= createAgents(api, () => draw()); st.agents.start(); }
+  if (firstRead) { st.agents ??= createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
   rowOut();
 }
@@ -393,13 +394,13 @@ function playChapter() {
   draw();
 }
 function chapterDo(id) {
+  if (id === 'agents') { if (st.ask.on) on.askCancel(); goView('agents'); return; }
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
   if (st.chap.play && ['left', 'right', 'up', 'down'].includes(id)) { stopChapterPlay(); draw(); return; }
   if (id === 'escape') {
-    if (st.chap.agents) st.chap.agents = false;
-    else if (st.chap.play) stopChapterPlay();
+    if (st.chap.play) stopChapterPlay();
     else if (st.chap.why) st.chap.why = false;
     draw();
     return;
@@ -412,7 +413,6 @@ function chapterDo(id) {
   if (id === 'earlier') { if (shown.has('earlier')) on.askStep(1); return; }
   if (id === 'to') { if (shown.has('to')) on.askTo(); return; }
   // One panel at a time: the agents' card closes the ask, and the ask the card.
-  if (id === 'agents') { if (shown.has('agents')) { if (st.ask.on) on.askCancel(); st.chap.agents = !st.chap.agents; draw(); } return; }
   if (id === 'left' || id === 'right') {
     const d = id === 'left' ? -1 : 1;
     if (ch.down) {
@@ -467,6 +467,7 @@ const VIEWS = {
   // Return on a finding or a note goes to FILM with its part chosen.
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
   techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: () => openTechniques({ api, project: st.project, title: st.title, closed: draw }) },
+  agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({ api, title: st.title, agents: st.agents, closed: draw }) },
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: () => openSettings({ api, project: st.project, title: st.title, closed: draw }) },
 };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
@@ -488,7 +489,7 @@ function goView(id) {
   if (st.ask.on) on.askCancel();
   v.open();
 }
-setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
+setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'agents', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
 // The Library over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
 on.library = () => goView('library');
@@ -502,7 +503,6 @@ on.panelOpen = (mode) => {
   const ok = mode === 'ask' ? askTarget(st, ch) : mode === 'verdict' ? verdictTarget(ch) : newVersionTarget(ch);
   if (st.gone || !st.read || !ok) return;
   stopChapterPlay();
-  st.chap.agents = false;
   // A verdict opens with the current one chosen, its key cap in ink.
   const now = mode === 'verdict' ? VERDICTS.findIndex(([k]) => k === ch.version?.verdict?.status) + 1 : 0;
   Object.assign(st.ask, { on: true, mode, pick: now || null, line: null, text: '', at: 0, to: 0 });

@@ -3,7 +3,7 @@
 //            what the reads give about it as label and value rows; while it is being changed its
 //
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
-import { h } from './view.js';
+import { h, modelName as modelOf } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
@@ -61,15 +61,6 @@ const whenOf = (t, now = Date.now()) => {
   if (ms < 3600000) return `${Math.floor(ms / 60000)} min ago`;
   if (ms < 86400000) return `${Math.floor(ms / 3600000)} h ago`;
   return dayOf(t);
-};
-// A model as a film person says it: "claude-opus-4-5-20251101" as Opus 4.5; any other as given.
-const modelOf = (m) => {
-  if (typeof m !== 'string' || !m.trim()) return null;
-  const x = /claude-(?:(\d+)-(\d+)-)?(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2}))?)?/i.exec(m);
-  if (!x) return m.trim();
-  const name = x[3][0].toUpperCase() + x[3].slice(1).toLowerCase();
-  const ver = x[4] ? `${x[4]}${x[5] ? `.${x[5]}` : ''}` : x[1] ? `${x[1]}.${x[2]}` : '';
-  return ver ? `${name} ${ver}` : name;
 };
 // A Claude Code folder's name (the working folder's path with its slashes as dashes) without the
 // home folder in front: "-Users-me-dev-film" as "dev-film".

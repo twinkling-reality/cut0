@@ -4,7 +4,7 @@ import { h } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
-import { agentsList, agoOf } from './chapters-agents.js';
+import { agoOf } from './chapters-agents.js';
 import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 import { pictureCorner } from './picture.js';
@@ -544,28 +544,19 @@ export function renderChapters(root, st, on) {
   const view = st.agents?.view() ?? null;
   st.agentsToday = view?.today ?? 0;
   const cmds = commandsOf(st, ch, long);
-  st.chap.shown = new Set([...cmds.map((c) => c.id), ...(cmds.hidden ?? []), ...(st.agentsToday && !st.ask?.on ? ['agents'] : [])]);
+  st.chap.shown = new Set([...cmds.map((c) => c.id), ...(cmds.hidden ?? [])]);
   const bar = frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter?.(id));
-  let list = null;
-  if (view?.loaded && st.chap.agents) {
-    const made = agentsList(view, { right: W - band.right, top: st.row.vt, bottom: band.keysTop - 24 });
-    list = made.card;
-    const fresh = made.lanes.filter((l) => !st.agentsAsked?.has(l));
-    if (fresh.length) st.agents.lines(fresh);
-    st.agentsAsked = new Set([...(st.agentsAsked ?? []), ...made.lanes]);
-  }
-  for (const x of [column, asked]) if (x) x.style.visibility = list || playing ? 'hidden' : '';
-  if (list) lower.style.visibility = 'hidden';
+  for (const x of [column, asked]) if (x) x.style.visibility = playing ? 'hidden' : '';
   const length = st.film ? st.film.root.out - st.film.root.in : 0;
   const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
-  fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
+  fixed.replaceChildren(topLine, bar);
   const askBottom = band.keysTop - LOWER.keysGap;
   const askTop = Math.min(wordsTop, namesBottom(top) ?? wordsTop);
   const spot = ch ? { x: band.left + colW + WORDS.beside, y: askTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: askBottom - askTop } : null;
   const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, spot, calm));
-  if (asked && st.ask.on && !list) asked.style.visibility = 'hidden';
+  if (asked && st.ask.on) asked.style.visibility = 'hidden';
   const fork = top.querySelector(':scope > svg.chapter-fork');
-  if (fork) fork.style.visibility = playing || list ? 'hidden' : '';
+  if (fork) fork.style.visibility = playing ? 'hidden' : '';
   for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el) && !el.classList.contains('chapter-leaving')) el.remove();
 }
 
