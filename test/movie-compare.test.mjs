@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { hasFfmpeg, hasFilters, makeMovie, reencode } from './movie-compare-made.mjs';
 import {
-  readMovieSignature, compareSignatures, promisedNotSeen, compareVersionMovies,
-  PICTURE_CHANGED, DETAIL_CHANGED,
+  readMovieSignature, compareSignatures, promisedNotSeen, compareVersionMovies, movieSide,
+  PICTURE_CHANGED, DETAIL_CHANGED, CELLS, MAX_READ_FPS, NO_RATE_READ_FPS,
 } from '../src/movie-compare.mjs';
 import { startTestDaemon, boardGet, mint, tool } from './helpers.mjs';
 import { DAEMON } from '../src/store.mjs';
@@ -173,6 +173,24 @@ test('what a list promises: a dissolve, a moving reframe, a title; seen and not 
   const nm = promisedNotSeen(await sigOf('cut'), { shots: [{ id: 'z', from_s: 0, to_s: 2, scale: 120, speed: 50 }, { id: 'y', from_s: 2, to_s: 4 }] });
   assert.deepEqual(nm.not_measured.map((x) => x.kind).sort(), ['scale', 'speed']);
   assert.equal(nm.promised_not_seen.length, 0);
+});
+
+test('a movie that gives no frame rate is reported with none: the reading rate keeps its own name', () => {
+  // A made-up signature, two flat seconds read at the no-rate sampling rate; no movie is needed.
+  const frames = 2 * NO_RATE_READ_FPS;
+  const flat = (n) => new Uint8Array(n * CELLS).fill(100);
+  const noRate = { duration_s: 2, native_fps: null, read_fps: NO_RATE_READ_FPS, frames, coarse: flat(frames), fine: flat(frames), sound: null };
+  assert.deepEqual(movieSide(noRate), { duration_s: 2, fps: null, read_fps: NO_RATE_READ_FPS, frames, sound_channels: 0 });
+  // A list's dissolve frames cannot become seconds without the movie's own rate: not measured, said why.
+  const shots = [{ id: 's1', from_s: 0, to_s: 1, transition_out: { kind: 'dissolve', frames: 12 } }, { id: 's2', from_s: 1, to_s: 2 }];
+  const r = promisedNotSeen(noRate, { shots });
+  assert.equal(r.promised_seen.length + r.promised_not_seen.length, 0);
+  assert.equal(r.not_measured[0].kind, 'dissolve');
+  assert.match(r.not_measured[0].reason, /no frame rate/);
+  // A movie with its own rate keeps it, even when it is read at fewer frames a second.
+  const fast = { ...noRate, native_fps: 60, read_fps: MAX_READ_FPS };
+  assert.equal(movieSide(fast).fps, 60);
+  assert.equal(movieSide(fast).read_fps, MAX_READ_FPS);
 });
 
 test('the follower call stores once per pair of movie states; board and door read the stored result', { skip }, async () => {

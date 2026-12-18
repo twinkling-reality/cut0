@@ -36,6 +36,8 @@ export const GRID_H = READ_H / CELL;
 export const CELLS = GRID_W * GRID_H;
 // Frames are read at the movie's own rate, at most this many a second (a 60 fps movie is read at 30).
 export const MAX_READ_FPS = 30;
+// Frames are read at this many a second when the movie file gives no rate: the tool's sampling choice, never the movie's frame rate.
+export const NO_RATE_READ_FPS = 24;
 // Sound: resampled to this rate and measured as RMS loudness in dB per window, per channel.
 export const SOUND_RATE = 16000;
 export const SOUND_WINDOW_S = 0.05;
@@ -145,8 +147,8 @@ function grow(arr, need) {
 export async function readMovieSignature(file, { signal } = {}) {
   if (!file || !fs.existsSync(file)) throw new Refusal({ field: 'file', fix: 'give the path of a movie file that exists on this Mac.' }, 404);
   const pr = await probeMovie(file);
-  const fps = pr.native_fps ? Math.min(MAX_READ_FPS, pr.native_fps) : 24;
-  const sig = { duration_s: round6(pr.duration_s), native_fps: pr.native_fps, fps, frames: 0, coarse: new Uint8Array(0), fine: new Uint8Array(0), sound: null };
+  const fps = pr.native_fps ? Math.min(MAX_READ_FPS, pr.native_fps) : NO_RATE_READ_FPS;
+  const sig = { duration_s: round6(pr.duration_s), native_fps: pr.native_fps, read_fps: fps, frames: 0, coarse: new Uint8Array(0), fine: new Uint8Array(0), sound: null };
   if (pr.has_video) {
     const frameBytes = READ_W * READ_H;
     let coarse = new Uint8Array(CELLS * 256);
@@ -261,7 +263,7 @@ function soundDist(a, wa, b, wb) {
   return m;
 }
 
-const frameAt = (sig, t) => Math.max(0, Math.min(sig.frames - 1, Math.round(t * sig.fps)));
+const frameAt = (sig, t) => Math.max(0, Math.min(sig.frames - 1, Math.round(t * sig.read_fps)));
 const r3 = (x) => Math.round(x * 1000) / 1000;
 
 // Runs of flagged indexes joined across gaps of at most `gap`, each with the measures that caught it.
@@ -281,17 +283,17 @@ function runsOf(flags, gap, minLen = 1) {
 export function compareStretch(oldSig, newSig, old, nu, { sound = true } = {}) {
   const lenO = old[1] - old[0];
   const lenN = nu[1] - nu[0];
-  const frameS = 1 / Math.min(oldSig.fps || 24, newSig.fps || 24);
+  const frameS = 1 / Math.min(oldSig.read_fps || NO_RATE_READ_FPS, newSig.read_fps || NO_RATE_READ_FPS);
   const len = Math.max(0, Math.min(lenO, lenN));
   const stretches = [];
   let worst = { picture: 0, detail: 0, sound: 0 };
   if (oldSig.frames && newSig.frames) {
-    const j0 = Math.ceil(nu[0] * newSig.fps - 1e-6) + EDGE_FRAMES;
-    const j1 = Math.min(newSig.frames - 1, Math.ceil((nu[0] + len) * newSig.fps - 1e-6) - 1 - EDGE_FRAMES);
+    const j0 = Math.ceil(nu[0] * newSig.read_fps - 1e-6) + EDGE_FRAMES;
+    const j1 = Math.min(newSig.frames - 1, Math.ceil((nu[0] + len) * newSig.read_fps - 1e-6) - 1 - EDGE_FRAMES);
     const flags = [];
     for (let j = j0; j <= j1; j++) {
-      const t = j / newSig.fps - nu[0];
-      const i = Math.round((old[0] + t) * oldSig.fps);
+      const t = j / newSig.read_fps - nu[0];
+      const i = Math.round((old[0] + t) * oldSig.read_fps);
       if (i < 0 || i >= oldSig.frames) { flags.push({ k: j, by: ['picture'], v: 255 }); continue; }
       let pd = Infinity;
       let dd = Infinity;
@@ -309,8 +311,8 @@ export function compareStretch(oldSig, newSig, old, nu, { sound = true } = {}) {
       if (by.length) flags.push({ k: j, by, v: pd });
     }
     for (const r of runsOf(flags, JOIN_GAP_FRAMES)) {
-      const nf = r.from / newSig.fps;
-      const nt = (r.to + 1) / newSig.fps;
+      const nf = r.from / newSig.read_fps;
+      const nt = (r.to + 1) / newSig.read_fps;
       stretches.push({ new: [r3(nf), r3(nt)], old: [r3(old[0] + nf - nu[0]), r3(old[0] + nt - nu[0])], by: r.by.has('picture') ? ['picture', ...(r.by.has('detail') ? ['detail'] : [])] : ['detail'] });
     }
   } else if (!!oldSig.frames !== !!newSig.frames) {
@@ -389,7 +391,7 @@ const said = (s) => `${r3(s[0])}-${r3(s[1])} s`;
 // in the new clock: a pair it covers is expected to change. `pieces`: { old: [...], new: [...] } of
 // { from_s, to_s, file, what }: a finished piece is compared with the same piece in the movie before.
 export function compareSignatures(oldSig, newSig, { pairs = null, meant = [], pieces = null } = {}) {
-  const frameS = 1 / Math.min(oldSig.fps || 24, newSig.fps || 24);
+  const frameS = 1 / Math.min(oldSig.read_fps || NO_RATE_READ_FPS, newSig.read_fps || NO_RATE_READ_FPS);
   const slack = frameS * COVER_SLACK_FRAMES;
   const meantSpans = (meant ?? []).map((m, i) => ({ span: span([Number(m.from_s), Number(m.to_s)], `meant[${i}]`), what: m.what ?? null }));
   const piecesOld = pieces?.old ?? [];
@@ -492,8 +494,9 @@ export function promisedNotSeen(sig, { shots = [], titles = [] } = {}) {
   const seen = [];
   const missing = [];
   const notMeasured = [];
-  const fps = sig.fps || 24;
-  const rateOfList = sig.native_fps || fps;
+  const fps = sig.read_fps || NO_RATE_READ_FPS;
+  // A list counts its frames at the movie's own rate; with none, its frames cannot become seconds.
+  const rateOfList = sig.native_fps || null;
   const frame = 1 / fps;
   const hasPicture = sig.frames > 0;
   for (const [i, s] of shots.entries()) {
@@ -507,6 +510,7 @@ export function promisedNotSeen(sig, { shots = [], titles = [] } = {}) {
       const place = { kind: 'dissolve', id, at_s: r3(at), frames };
       if (!hasPicture) notMeasured.push({ ...place, reason: 'the movie has no picture.' });
       else if (i === shots.length - 1) notMeasured.push({ ...place, reason: 'a dissolve out of the last shot has no next shot to blend into.' });
+      else if (!rateOfList) notMeasured.push({ ...place, reason: `the movie gives no frame rate, so the list's ${frames} frames cannot be turned into seconds.` });
       else if (frames < DISSOLVE_MIN_FRAMES) notMeasured.push({ ...place, reason: `a dissolve of under ${DISSOLVE_MIN_FRAMES} frames cannot be told from a cut with one soft frame.` });
       else {
         const half = frames / rateOfList / 2;
@@ -590,6 +594,18 @@ const stateOf = (file) => {
 };
 const hashOf = (x) => crypto.createHash('sha256').update(JSON.stringify(x ?? null)).digest('hex').slice(0, 16);
 
+// One movie as a result names it: fps is the movie's own frame rate (null when the file gives none),
+// read_fps the rate its frames were read at.
+export function movieSide(sig) {
+  return {
+    duration_s: sig.duration_s,
+    fps: sig.native_fps ? round6(sig.native_fps) : null,
+    read_fps: round6(sig.read_fps),
+    frames: sig.frames,
+    sound_channels: sig.sound?.channels ?? 0,
+  };
+}
+
 // Both movies from disk, compared, and the new movie's list promises measured. No store.
 export async function compareMovies({ oldMovie, newMovie, pairs = null, meant = [], pieces = null, shots = [], titles = [], signal } = {}) {
   const oldSig = await readMovieSignature(oldMovie, { signal });
@@ -597,8 +613,8 @@ export async function compareMovies({ oldMovie, newMovie, pairs = null, meant = 
   const cmp = compareSignatures(oldSig, newSig, { pairs, meant, pieces });
   const prom = promisedNotSeen(newSig, { shots, titles });
   return {
-    old: { duration_s: oldSig.duration_s, fps: round6(oldSig.fps), frames: oldSig.frames, sound_channels: oldSig.sound?.channels ?? 0 },
-    new: { duration_s: newSig.duration_s, fps: round6(newSig.fps), frames: newSig.frames, sound_channels: newSig.sound?.channels ?? 0 },
+    old: movieSide(oldSig),
+    new: movieSide(newSig),
     ...cmp,
     promised_not_seen: prom.promised_not_seen,
     promised_seen: prom.promised_seen,
