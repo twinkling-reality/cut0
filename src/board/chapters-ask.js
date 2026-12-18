@@ -73,7 +73,7 @@ export function askedBlock(st, partId, room, { titleOf, agoOf }) {
 }
 
 export const ASK_WIDE = 400;
-export const ASK_LEAST = 220;
+export const ASK_LEAST = 230;
 
 export function renderAskPanel(top, st, on, target, { about, who, place, calm, partId, titleOf, agoOf }) {
   let panel = top.querySelector(':scope > .chapter-ask');
@@ -114,17 +114,18 @@ export function renderAskPanel(top, st, on, target, { about, who, place, calm, p
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
   const sent = st.ask.sent?.part === partId && !asks.some((x) => x.text === st.ask.sent.text) ? st.ask.sent : null;
   const list = [...(refused ? [{ ...refused, refused: true }] : []), ...(sent ? [{ ...sent, waiting: true }] : []), ...asks];
-  const items = list.map((x) => {
-    const kids = [h('p', { class: 'ask-q' }, ...wordLines(x.text, room, 2).map((t) => h('span', { text: t })))];
+  const itemOf = (x, qLines = 2, aLines = ASK.answer) => {
+    const kids = [h('p', { class: 'ask-q' }, ...wordLines(x.text, room, qLines).map((t) => h('span', { text: t })))];
     if (x.refused) kids.push(h('p', { class: 'ask-refused', text: x.line }));
     else if (x.waiting || x.status !== 'answered') kids.push(h('p', { class: 'ask-waiting', text: 'Waiting for an answer' }));
     else {
-      if (x.answer_text) kids.push(h('p', { class: 'ask-a' }, ...wordLines(x.answer_text, room, ASK.answer).map((t) => h('span', { text: t }))));
+      if (x.answer_text) kids.push(h('p', { class: 'ask-a' }, ...wordLines(x.answer_text, room, aLines).map((t) => h('span', { text: t }))));
       const by = titleOf(x.answered_by) ?? 'An agent';
       kids.push(h('p', { class: 'ask-by', text: x.answered_time ? `${by}, ${agoOf(x.answered_time)}` : by }));
     }
     return h('div', { class: `ask-item${x.refused ? ' refused' : ''}` }, ...kids);
-  });
+  };
+  const items = list.map((x) => itemOf(x));
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';
   panel.style.display = '';
   panel.dataset.open = '1';
@@ -137,8 +138,9 @@ export function renderAskPanel(top, st, on, target, { about, who, place, calm, p
     history.style.display = history.children.length ? '' : 'none';
   };
   fill();
-  while (shown > 0 && panel.getBoundingClientRect().height > place.most) { shown--; fill(); }
-  if (panel.getBoundingClientRect().height > place.most) { history.replaceChildren(); history.style.display = 'none'; }
+  const over = () => panel.getBoundingClientRect().height > place.most;
+  while (shown > 1 && over()) { shown--; fill(); }
+  for (let a = ASK.answer; shown === 1 && over() && a >= 1; a--) { items[0] = itemOf(list[0], 1, a); fill(); }
   panel.dataset.shown = String(shown);
   if (!was && !calm) {
     panel.style.transformOrigin = '0 0';
