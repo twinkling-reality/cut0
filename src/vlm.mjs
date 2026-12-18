@@ -5,6 +5,7 @@
 //     schema so Cloud vs Local runs compare side-by-side in cut0://analyzers/<project>.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -85,14 +86,27 @@ export function vlmSearchText(shot) {
 export function parseVlmJson(text) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('empty VLM output');
   let s = text.trim();
+  // Strip optional <think>...</think> reasoning block (closed or unclosed prefix) or markdown code fences
   s = s.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const openThink = s.indexOf('<think>');
+  if (openThink >= 0) {
+    const braceAfter = s.indexOf('{', openThink);
+    if (braceAfter >= 0) s = s.slice(braceAfter).trim();
+  }
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
   if (fenced) s = fenced[1].trim();
-  try { return JSON.parse(s); } catch { /* fall through to balanced brace extraction */ }
+  const tryParse = (candidate) => {
+    try { return JSON.parse(candidate); } catch {
+      try { return JSON.parse(candidate.replace(/,\s*([}\]])/g, '$1')); } catch { return null; }
+    }
+  };
+  const direct = tryParse(s);
+  if (direct && typeof direct === 'object') return direct;
   const first = s.indexOf('{');
   const last = s.lastIndexOf('}');
   if (first >= 0 && last > first) {
-    try { return JSON.parse(s.slice(first, last + 1)); } catch { /* fall through to truncated segments recovery */ }
+    const sliced = tryParse(s.slice(first, last + 1));
+    if (sliced && typeof sliced === 'object') return sliced;
   }
   // Recover complete segment objects from slightly truncated local-VLM JSON arrays.
   const segIdx = s.indexOf('"segments"');
@@ -117,13 +131,27 @@ export function parseVlmJson(text) {
         else if (ch === '}') {
           depth--;
           if (depth === 0 && objStart >= 0) {
-            try { recovered.push(JSON.parse(s.slice(objStart, i + 1))); } catch {}
+            const parsedObj = tryParse(s.slice(objStart, i + 1));
+            if (parsedObj && typeof parsedObj === 'object') recovered.push(parsedObj);
             objStart = -1;
           }
         }
       }
       if (recovered.length) return { segments: recovered };
     }
+  }
+  // Last-resort recovery for a truncated single-segment JSON object: extract known string fields.
+  const descMatch = /"shot_description"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(s);
+  if (descMatch) {
+    const grab = (k) => {
+      const m = new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(s);
+      if (!m) return '';
+      try { return JSON.parse(`"${m[1]}"`); } catch { return m[1]; }
+    };
+    const obj = {};
+    for (const k of VLM_STR_FIELDS) obj[k] = grab(k);
+    obj.ocr_signs = [];
+    if (obj.shot_description) return { segments: [obj] };
   }
   throw new Error('could not parse JSON from VLM output');
 }
@@ -402,12 +430,111 @@ export async function callAnthropicVision({
   throw lastErr;
 }
 
+// Auto-managed loopback-only llama-server lifecycle for local Qwen3-VL-8B batch runs.
+// Eliminates per-clip model reload (~5-8s/clip) while staying 100% offline on 127.0.0.1.
+const managedServers = new Set();
+
+function pickFreeLoopbackPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref?.();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+export async function startLocalVlmServer({
+  modelsDir,
+  slots = 1,
+  ctxPerSlot = 8192,
+  startupTimeoutMs = 60000,
+  bin = 'llama-server',
+  log = () => {},
+} = {}) {
+  if (!modelsDir) return null;
+  const gguf = path.join(modelsDir, 'Qwen3-VL-8B-Instruct-Q4_K_M.gguf');
+  const mmproj = path.join(modelsDir, 'mmproj-F16.gguf');
+  if (!fs.existsSync(gguf) || !fs.existsSync(mmproj)) return null;
+
+  const nSlots = Math.max(1, Math.min(4, Math.floor(Number(slots) || 1)));
+  let port;
+  try { port = await pickFreeLoopbackPort(); } catch { return null; }
+
+  const args = [
+    '-m', gguf,
+    '--mmproj', mmproj,
+    '--host', '127.0.0.1',
+    '--port', String(port),
+    '--no-warmup',
+    '-c', String(ctxPerSlot * nSlots),
+    '-np', String(nSlots),
+    '--image-max-tokens', '256',
+    '--alias', VLM_LOCAL_MODEL,
+  ];
+  let child;
+  try {
+    child = spawn(...nicedCmd(bin, args), { stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    log(`vlm: auto llama-server unavailable (${e.message}); falling back to llama-mtmd-cli`);
+    return null;
+  }
+
+  let exited = false;
+  let exitInfo = '';
+  let stderrTail = '';
+  child.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString('utf8')).slice(-2000); });
+  child.stdout.on('data', () => {});
+  child.on('error', (e) => { exited = true; exitInfo = e.message; });
+  child.on('close', (code) => { exited = true; exitInfo = `exited ${code}`; });
+
+  const stop = async () => {
+    managedServers.delete(handle);
+    if (exited || child.killed) return;
+    try { child.kill('SIGTERM'); } catch {}
+    await Promise.race([
+      new Promise((r) => child.once('close', r)),
+      sleepMs(2000).then(() => { try { child.kill('SIGKILL'); } catch {} }),
+    ]);
+  };
+  const url = `http://127.0.0.1:${port}`;
+  const handle = { url, port, pid: child.pid ?? null, slots: nSlots, stop };
+  managedServers.add(handle);
+
+  const deadline = Date.now() + startupTimeoutMs;
+  while (Date.now() < deadline) {
+    if (exited) {
+      await stop();
+      log(`vlm: auto llama-server failed to start (${exitInfo}: ${stderrTail.split('\n').filter(Boolean).slice(-2).join(' ')}); falling back to llama-mtmd-cli`);
+      return null;
+    }
+    try {
+      const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1500) });
+      if (res.ok) {
+        log(`vlm: auto loopback llama-server ready on ${url} (${nSlots} slot${nSlots === 1 ? '' : 's'})`);
+        return handle;
+      }
+    } catch { /* still warming up */ }
+    await sleepMs(250);
+  }
+  await stop();
+  log(`vlm: auto llama-server timed out after ${startupTimeoutMs} ms; falling back to llama-mtmd-cli`);
+  return null;
+}
+
+export async function stopLocalVlmServers() {
+  await Promise.all([...managedServers].map((h) => h.stop().catch(() => {})));
+}
+
 // Local 100% offline Qwen3-VL-8B-Instruct call via llama-mtmd-cli (or optional local loopback llama-server).
 export async function callLocalQwenVlm({
   frames,
   prompt,
   modelsDir,
   localServerUrl = null,
+  fallbackToCli = true,
   maxTokens = 1024,
   timeoutMs = 180000,
 }) {
@@ -424,22 +551,29 @@ export async function callLocalQwenVlm({
       content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } });
     }
     content.push({ type: 'text', text: prompt });
-    const res = await fetch(`${localServerUrl.replace(/\/$/, '')}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: VLM_LOCAL_MODEL,
-        temperature: 0.1,
-        max_tokens: maxTokens,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content }],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error?.message ?? `local llama-server HTTP ${res.status}`);
-    const text = data.choices?.[0]?.message?.content ?? '';
-    return { text, model: VLM_LOCAL_MODEL, cost_usd: 0, input_tokens: data.usage?.prompt_tokens ?? 0, output_tokens: data.usage?.completion_tokens ?? 0 };
+    try {
+      const res = await fetch(`${localServerUrl.replace(/\/$/, '')}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: VLM_LOCAL_MODEL,
+          temperature: 0.1,
+          max_tokens: maxTokens,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content }],
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message ?? `local llama-server HTTP ${res.status}`);
+      const text = data.choices?.[0]?.message?.content ?? '';
+      return { text, model: VLM_LOCAL_MODEL, cost_usd: 0, input_tokens: data.usage?.prompt_tokens ?? 0, output_tokens: data.usage?.completion_tokens ?? 0 };
+    } catch (e) {
+      const canFallback = fallbackToCli && modelsDir
+        && fs.existsSync(path.join(modelsDir, 'Qwen3-VL-8B-Instruct-Q4_K_M.gguf'))
+        && fs.existsSync(path.join(modelsDir, 'mmproj-F16.gguf'));
+      if (!canFallback) throw e;
+    }
   }
 
   const gguf = path.join(modelsDir, 'Qwen3-VL-8B-Instruct-Q4_K_M.gguf');

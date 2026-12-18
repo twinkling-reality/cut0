@@ -187,16 +187,23 @@ export function agentArgs({ mode, phase = null, config, model = null, maxBudgetU
   ];
 }
 
+export const DEFAULT_BATCH_MAX_RUNS = 4;
+
 export function createRunner({
-  store, door, api, dataDir, log = () => {}, command = ['claude'], maxRuns = 1, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
+  store, door, api, dataDir, log = () => {}, command = ['claude'], maxRuns: rawMaxRuns, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
   managedSettings = MANAGED_SETTINGS, fireworksKey = fireworksKeyOf(), onLiveChange = () => {},
 }) {
+  const explicitMaxRuns = rawMaxRuns !== undefined && rawMaxRuns !== null;
+  const parsedMaxRuns = Math.floor(Number(rawMaxRuns));
+  const maxRuns = explicitMaxRuns && Number.isInteger(parsedMaxRuns) && parsedMaxRuns >= 1 ? Math.min(32, parsedMaxRuns) : 1;
+  const batchMaxRuns = explicitMaxRuns ? maxRuns : Math.max(maxRuns, DEFAULT_BATCH_MAX_RUNS);
   const fw = fireworksKey && typeof fireworksKey === 'object' ? fireworksKey : { key: fireworksKey ?? null, fix: null };
   const key = typeof fw.key === 'string' && KEY_SHAPE.test(fw.key) ? fw.key : null;
   if (key) store.activity.secret?.(key);
   const runsDir = path.join(dataDir, 'runs');
   const limitsS = { ...DEFAULT_LIMITS, ...limits };
   const live = new Map();
+  let lastRunNum = 0;
   const db = store.db;
   const R = "via = 'runner'";
   const q = {
@@ -907,15 +914,16 @@ export function createRunner({
     };
   }
 
-  function busy() {
+  function busy(cap = maxRuns) {
+    const limit = Math.max(1, Math.floor(Number(cap) || maxRuns));
     const ended = [...live].filter(([, r]) => r.guiding);
-    if (live.size >= maxRuns && ended.length === live.size) {
+    if (live.size >= limit && ended.length === live.size) {
       const left = Math.max(1, Math.ceil(Math.max(...ended.map(([, r]) => limitsS.guide * 1000 - (Date.now() - r.guiding))) / 1000));
       const one = ended.length === 1;
       throw new Refusal({ field: 'run', fix: `${ended.map(([id]) => id).join(', ')} ${one ? 'has' : 'have'} ended, and cut0 is making the Final Cut Pro guide of ${one ? 'its version' : 'their versions'}, which takes at most ${left} s more: start the new run then.` }, 409);
     }
-    if (live.size >= maxRuns) {
-      throw new Refusal({ field: 'run', fix: `${[...live.keys()].join(', ')} is going: stop it or wait for it to end. cut0 runs ${maxRuns === 1 ? 'one agent' : `${maxRuns} agents`} at a time.` }, 409);
+    if (live.size >= limit) {
+      throw new Refusal({ field: 'run', fix: `${[...live.keys()].join(', ')} is going: stop it or wait for it to end. cut0 runs ${limit === 1 ? 'one agent' : `${limit} agents`} at a time.` }, 409);
     }
   }
 
@@ -1004,9 +1012,13 @@ export function createRunner({
 
   function start(body, internal = {}) {
     const r = check(body);
-    busy();
+    const slotCap = Number.isInteger(internal?.maxConcurrent)
+      ? Math.max(maxRuns, Math.min(internal.maxConcurrent, batchMaxRuns))
+      : maxRuns;
+    busy(slotCap);
     r.provider = providerFor(r.project);
-    const n = (q.maxRun.get().n ?? 0) + 1;
+    lastRunNum = Math.max(lastRunNum, q.maxRun.get().n ?? 0) + 1;
+    const n = lastRunNum;
     const id = `run-${n}`;
     const title = titleOf(r.text);
     const team = r.team ?? { id: `team-${n}`, name: title };
@@ -1150,7 +1162,7 @@ export function createRunner({
   store.ownerOp?.('run_pick', pickDraft);
   store.ownerOp?.('allow', allowDraft);
 
-  function autoGo(id, { parkOnConflict = true, versionsMax = null } = {}) {
+  function autoGo(id, { parkOnConflict = true, versionsMax = null, maxConcurrent = null } = {}) {
     const startRow = q.start.get(id);
     if (!startRow) return null;
     const sa = argsOf(startRow);
@@ -1172,7 +1184,10 @@ export function createRunner({
       return { run: id, status: 'planned', parked: true, reason: 'ruling-conflict', rulings: rulingIds, line };
     }
     const plan = s.plan.plan.join('\n');
-    busy();
+    const slotCap = Number.isInteger(maxConcurrent)
+      ? Math.max(maxRuns, Math.min(maxConcurrent, batchMaxRuns))
+      : maxRuns;
+    busy(slotCap);
     const versions = s.plan.versions ?? 1;
     const a = argsOf(startRow);
     const projectCeiling = store.settingsOf(startRow.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
@@ -1532,7 +1547,7 @@ export function createRunner({
   }
 
   return {
-    start, stop, stopLive, hold, go, autoGo, decline, pick, view, stateOf, live, maxRuns, limits: limitsS, guideAgain,
+    start, stop, stopLive, hold, go, autoGo, decline, pick, view, stateOf, live, maxRuns, batchMaxRuns, limits: limitsS, guideAgain,
     async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
     async owner(what, body, request) {
       if (what === 'run') return { status: 202, body: start(body) };

@@ -193,6 +193,7 @@ export const TOOLS = [
       + 'cut0://facts/<project> (unified time-ranged facts with raw measurements and analyzer provenance), '
       + 'cut0://footage/<project> (single-query compound multi-layer footage search across seen labels, sounds, people, camera motion, framing, speech/silence, takes, beat cuts, and concepts), '
       + 'cut0://analyzers/<project> (inventory of analyzers/versions and non-destructive run-to-run diff), '
+      + 'cut0://batches/<project> or cut0://batches/<project>/<batch> (durable batch status, shard fan-out progress shards_done/clips_done, active_runs, eta_s, reported_cost_usd), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
@@ -201,6 +202,68 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
+  },
+  {
+    name: 'read_many', title: 'Read up to 50 cut0 addresses in one call',
+    description: 'Read up to 50 cut0:// addresses (assets, moments, ranges, shots, batches, records) in one call with bounded total response bytes. Enforces all bound-token scopes, holds, and share.speech/share.private gates per URI.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        uris: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'list of 1 to 50 cut0:// addresses to read' },
+        max_bytes: { type: 'integer', minimum: 1024, maximum: 1048576, description: 'maximum serialized UTF-8 response bytes before truncating remaining URIs (default 524288)' },
+      },
+      required: ['uris'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'propose_many', title: 'Propose up to 50 clip claims or labels atomically',
+    description: 'Submit up to 50 clip proposals, labels (range_facts), moment claims, or proposal bundles in one atomic transactional commit. Enforces all bound-token scopes, write-scope locks, holds, and share gates; any invalid item rolls back the whole batch.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'project id' },
+        model: { type: 'string', description: 'model name' },
+        ...declareProps,
+        items: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 50,
+          description: 'list of 1 to 50 claims ({subject|asset, predicate, value, ...}), clip labels/range facts ({asset|range, from_s, to_s, kind?, label, ...}), or proposal bundles ({claims?, range_facts?, branches?, ...})',
+          items: {
+            type: 'object',
+            properties: {
+              subject: subjectSchema,
+              asset: { type: 'string' },
+              range: { type: ['string', 'object'] },
+              in: { type: ['number', 'string'] },
+              out: { type: ['number', 'string'] },
+              from_s: { type: ['number', 'string'] },
+              to_s: { type: ['number', 'string'] },
+              predicate: { type: 'string' },
+              kind: { type: 'string' },
+              label: { type: 'string' },
+              value: {},
+              confidence: { type: 'number', minimum: 0, maximum: 1 },
+              basis: { type: 'string', enum: ['measured', 'judged'] },
+              how: { type: 'string' },
+              note: { type: 'string' },
+              evidence: { type: 'array', items: { type: 'string' } },
+              supersedes: { type: 'string' },
+              class: { type: 'string', enum: ['D', 'P'] },
+              scene: { type: 'string' },
+              topics: { type: 'array', items: { type: 'string' } },
+              claims: { type: 'array', maxItems: 50, items: { type: 'object' } },
+              range_facts: { type: 'array', maxItems: 50, items: { type: 'object' } },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['project', 'items'],
+      additionalProperties: false,
+    },
   },
   LOOKUP_TOOL,
   {
@@ -1054,6 +1117,8 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://facts/{project}', name: 'range facts', description: 'Unified range fact search (?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&analyzer=&version=&run=&include_history=&limit=) combining stored open-vocabulary range facts and measured time-ranged layers with raw measurements and analyzer provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'Single-query multi-layer footage search (?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&vlm_q=&vlm_backend=cloud|local&visual_q=&camera=&day=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&clipping=&stutter=&shot_change=&concept=&window_s=&sort=relevance|visual|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts, VLM shot descriptions, and local SigLIP 2 visual search with raw measurements and analyzer provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://analyzers/{project}', name: 'analyzer inventory and run diff', description: 'List every analyzer and version that produced observations or range facts in a project (?layer=&asset=&run_a=&run_b=&compare=true), and compare two runs non-destructively', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://batches/{project}', name: 'batches', description: 'Durable unattended batches for a project with live progress, shard fan-out status (shards_done, clips_done, active_runs, eta_s, reported_cost_usd), and task counts', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://batches/{project}/{batch}', name: 'batch detail', description: 'One durable batch with per-task progress and shard status', mimeType: 'application/json' },
   { uriTemplate: 'cut0://speech/{project}', name: 'speech search', description: 'Catalogue-wide structured speech search (?q=&asset=&speaker=&limit=) returning exact word-level [in_s, out_s], unnamed speaker turn, and context snippet (share.speech and hold gated)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}', name: 'owner notes', description: 'Open and answered time-anchored owner notes (?scene=&status=open|answered|all) grouped per part with whole-film pin and answering version linkage', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}/{scene}', name: 'scene owner notes', description: 'Open and answered time-anchored owner notes for one scene (?status=open|answered|all)', mimeType: 'application/json' },

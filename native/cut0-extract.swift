@@ -62,11 +62,36 @@ let TOOL_VERSION = "6"
 let SOUND_FLOOR = 0.3       // a sound class is reported from this confidence up
 let LABEL_FLOOR: Float = 0.3
 
+struct CommandFailure: Error {
+    let message: String
+    let code: Int32
+}
+
+final class BatchContext: @unchecked Sendable {
+    var active = false
+    var reqId: Int? = nil
+}
+
+let batchCtx = BatchContext()
+
 func emit(_ obj: [String: Any]) {
-    guard JSONSerialization.isValidJSONObject(obj),
-          let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { fail("an output line is not valid JSON") }
+    var payload = obj
+    if batchCtx.active, let id = batchCtx.reqId { payload["_id"] = id }
+    guard JSONSerialization.isValidJSONObject(payload),
+          let d = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
+        let fallback = batchCtx.active && batchCtx.reqId != nil
+            ? "{\"_id\":\(batchCtx.reqId!),\"error\":\"an output line is not valid JSON\"}\n"
+            : "{\"error\":\"an output line is not valid JSON\"}\n"
+        FileHandle.standardOutput.write(Data(fallback.utf8))
+        if !batchCtx.active { exit(2) }
+        return
+    }
     FileHandle.standardOutput.write(d)
     FileHandle.standardOutput.write(Data([0x0A]))
+}
+
+func failThrow(_ s: String, code: Int32 = 2) throws -> Never {
+    throw CommandFailure(message: s, code: code)
 }
 
 func fail(_ s: String, code: Int32 = 2) -> Never {
@@ -98,9 +123,9 @@ final class Heard: NSObject, SNResultsObserving {
     func request(_ request: SNRequest, didFailWithError error: Error) { failure = error.localizedDescription }
 }
 
-func sound(_ path: String) {
+func sound(_ path: String) throws {
     let url = URL(fileURLWithPath: path)
-    guard let file = try? AVAudioFile(forReading: url) else { fail("not a sound file this Mac can read") }
+    guard let file = try? AVAudioFile(forReading: url) else { try failThrow("not a sound file this Mac can read") }
     let seconds = Double(file.length) / file.processingFormat.sampleRate
     let t0 = Date()
     do {
@@ -111,12 +136,14 @@ func sound(_ path: String) {
         let heard = Heard()
         try analyzer.add(request, withObserver: heard)
         analyzer.analyze()
-        if let f = heard.failure { fail("sound analysis failed: \(f)") }
+        if let f = heard.failure { try failThrow("sound analysis failed: \(f)") }
         for w in heard.windows { emit(w) }
         emit(["done": true, "seconds": round3(seconds), "windows": heard.windows.count,
               "wall_s": round3(Date().timeIntervalSince(t0)), "classifier": "SNClassifierIdentifier.version1"])
+    } catch let e as CommandFailure {
+        throw e
     } catch {
-        fail("sound analysis failed: \(error.localizedDescription)")
+        try failThrow("sound analysis failed: \(error.localizedDescription)")
     }
 }
 
@@ -370,15 +397,15 @@ func buildSpeakerTurns(_ segments: [[String: Any]]) -> [[String: Any]] {
     return turns
 }
 
-func speakersCommand(_ args: [String]) {
+func speakersCommand(_ args: [String]) throws {
     guard let filePath = args.last, !filePath.hasPrefix("--") else {
-        fail("usage: cut0-extract speakers --segments t0:t1,t2:t3 <audio file>")
+        try failThrow("usage: cut0-extract speakers --segments t0:t1,t2:t3 <audio file>")
     }
     guard let segStr = option(args, "--segments"), !segStr.isEmpty else {
-        fail("speakers requires --segments t0:t1,t2:t3,...")
+        try failThrow("speakers requires --segments t0:t1,t2:t3,...")
     }
     guard let pcm = readMonoFloatPCM(filePath) else {
-        fail("could not read audio samples from \(filePath)")
+        try failThrow("could not read audio samples from \(filePath)")
     }
     var spans: [(Double, Double)] = []
     for part in segStr.split(separator: ",") {
@@ -657,16 +684,16 @@ func stillImage(_ path: String, size: Int) -> CGImage? {
 
 let stillTypes: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "dng", "webp"]
 
-func vision(_ args: [String]) async {
-    guard let path = args.last, args.count >= 3 else { fail("usage: cut0-extract vision [--every s] [--size px] [--pair s] <file>") }
+func vision(_ args: [String]) async throws {
+    guard let path = args.last, args.count >= 3 else { try failThrow("usage: cut0-extract vision [--every s] [--size px] [--pair s] <file>") }
     let every = max(0.1, Double(option(args, "--every") ?? "1") ?? 1)
     let size = max(64, Int(option(args, "--size") ?? "512") ?? 512)
     let pair = max(0.0, Double(option(args, "--pair") ?? "0.1") ?? 0.1)
     let tolerance = min(every / 2, max(0.0, Double(option(args, "--tolerance") ?? "0") ?? 0))
     let t0 = Date()
     if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
-        guard let img = stillImage(path, size: size) else { fail("not a picture this Mac can read") }
-        var (f, _) = look(img)
+        guard let img = stillImage(path, size: size) else { try failThrow("not a picture this Mac can read") }
+        var (f, _) = autoreleasepool { look(img) }
         f["t"] = 0
         emit(f)
         emit(["done": true, "frames": 1, "wall_s": round3(Date().timeIntervalSince(t0))])
@@ -674,7 +701,7 @@ func vision(_ args: [String]) async {
     }
     let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     guard let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 else {
-        fail("not a movie this Mac can read")
+        try failThrow("not a movie this Mac can read")
     }
     let seconds = duration.seconds
     // Samples take the nearest frame within the tolerance; the pair frame is always exact.
@@ -776,22 +803,22 @@ func facePrintsInFrame(_ img: CGImage) -> [[String: Any]] {
     return out
 }
 
-func facesCommand(_ args: [String]) async {
-    guard let path = args.last, args.count >= 3 else { fail("usage: cut0-extract faces [--every s] [--size px] [--tolerance s] <file>") }
+func facesCommand(_ args: [String]) async throws {
+    guard let path = args.last, args.count >= 3 else { try failThrow("usage: cut0-extract faces [--every s] [--size px] [--tolerance s] <file>") }
     let every = max(0.25, Double(option(args, "--every") ?? "1") ?? 1)
     let size = max(128, Int(option(args, "--size") ?? "768") ?? 768)
     let tolerance = min(every / 2, max(0.0, Double(option(args, "--tolerance") ?? "0") ?? 0))
     let t0 = Date()
     if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
-        guard let img = stillImage(path, size: size) else { fail("not a picture this Mac can read") }
-        let found = facePrintsInFrame(img)
+        guard let img = stillImage(path, size: size) else { try failThrow("not a picture this Mac can read") }
+        let found = autoreleasepool { facePrintsInFrame(img) }
         if !found.isEmpty { emit(["t": 0, "faces": found]) }
         emit(["done": true, "frames": 1, "faces": found.count, "dims": 128, "wall_s": round3(Date().timeIntervalSince(t0))])
         return
     }
     let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     guard let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 else {
-        fail("not a movie this Mac can read")
+        try failThrow("not a movie this Mac can read")
     }
     let seconds = duration.seconds
     let gen = AVAssetImageGenerator(asset: asset)
@@ -827,12 +854,12 @@ func exifTime(_ s: String, _ offset: String?) -> String? {
     return p[0].replacingOccurrences(of: ":", with: "-") + "T" + p[1] + (offset ?? "")
 }
 
-func meta(_ path: String) {
+func meta(_ path: String) throws {
     let url = URL(fileURLWithPath: path)
     var out: [String: Any] = [:]
-    guard stillTypes.contains(url.pathExtension.lowercased()) else { fail("meta reads stills; movies and sound are read with ffprobe") }
+    guard stillTypes.contains(url.pathExtension.lowercased()) else { try failThrow("meta reads stills; movies and sound are read with ffprobe") }
     guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { fail("not a picture this Mac can read") }
+          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { try failThrow("not a picture this Mac can read") }
     let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]
     let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
     let gps = props[kCGImagePropertyGPSDictionary as String] as? [String: Any] ?? [:]
@@ -941,9 +968,9 @@ func writePrints(_ out: String, entries: [(Float, UInt32, [Float])]) throws {
     try d.write(to: URL(fileURLWithPath: out), options: .atomic)
 }
 
-func printsCommand(_ args: [String]) async {
+func printsCommand(_ args: [String]) async throws {
     guard let path = args.last, args.count >= 3, let out = option(args, "--out") else {
-        fail("usage: cut0-extract prints [--every s] [--tolerance s] [--size px] [--bands] [--skip a:b,...] --out <file> <movie or still>")
+        try failThrow("usage: cut0-extract prints [--every s] [--tolerance s] [--size px] [--bands] [--skip a:b,...] --out <file> <movie or still>")
     }
     let every = max(0.1, Double(option(args, "--every") ?? "1") ?? 1)
     let tolerance = min(every / 2, max(0.0, Double(option(args, "--tolerance") ?? "0") ?? 0))
@@ -955,18 +982,20 @@ func printsCommand(_ args: [String]) async {
     var frames = 0
     var failed = 0
     func add(_ t: Double, _ img: CGImage) {
-        frames += 1
-        if let p = framePrint(img) { entries.append((Float(t), 0, p)) } else { failed += 1 }
-        if bands && isPortrait(img), let b = variantOf(img, 1), let p = framePrint(b) { entries.append((Float(t), 1, p)) }
+        autoreleasepool {
+            frames += 1
+            if let p = framePrint(img) { entries.append((Float(t), 0, p)) } else { failed += 1 }
+            if bands && isPortrait(img), let b = variantOf(img, 1), let p = framePrint(b) { entries.append((Float(t), 1, p)) }
+        }
     }
     var seconds = 0.0
     if stillTypes.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
-        guard let img = stillImage(path, size: 1024) else { fail("not a picture this Mac can read") }
+        guard let img = stillImage(path, size: 1024) else { try failThrow("not a picture this Mac can read") }
         add(0, img)
     } else {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 else {
-            fail("not a movie this Mac can read")
+            try failThrow("not a movie this Mac can read")
         }
         seconds = duration.seconds
         let gen = AVAssetImageGenerator(asset: asset)
@@ -990,9 +1019,9 @@ func printsCommand(_ args: [String]) async {
             }
             if n % 10 == 0 { emit(["progress": round3(Double(n) / Double(max(1, times.count)))]) }
         }
-        if frames == 0 && !times.isEmpty { fail("no frame of this movie could be decoded") }
+        if frames == 0 && !times.isEmpty { try failThrow("no frame of this movie could be decoded") }
     }
-    do { try writePrints(out, entries: entries) } catch { fail("cannot write the prints: \(error.localizedDescription)") }
+    do { try writePrints(out, entries: entries) } catch { try failThrow("cannot write the prints: \(error.localizedDescription)") }
     let wall = Date().timeIntervalSince(t0)
     emit(["done": true, "entries": entries.count, "frames": frames, "failed": failed, "dims": entries.first?.2.count ?? PRINT_DIMS,
           "canon": PRINT_CANON, "revision": PRINT_REVISION, "format": Int(PRINT_FORMAT), "seconds": round3(seconds), "wall_s": round3(wall),
@@ -1500,8 +1529,8 @@ func melBank(n: Int, rate: Double) -> ([Float], [Double]) {
 }
 
 // Read a sound file in chunks, average its channels, and measure every frame.
-func songFrames(_ path: String) -> SongFrames {
-    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { fail("not a sound file this Mac can read") }
+func songFrames(_ path: String) throws -> SongFrames {
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { try failThrow("not a sound file this Mac can read") }
     let fmt = file.processingFormat
     var s = SongFrames()
     s.rate = fmt.sampleRate
@@ -1518,7 +1547,7 @@ func songFrames(_ path: String) -> SongFrames {
     let (bank, centres) = melBank(n: n, rate: s.rate)
     s.centres = centres
     let bassTop = max(1, min(bins - 1, Int(M_BASS_HZ * Double(n) / s.rate)))
-    guard let setup = vDSP_create_fftsetup(vDSP_Length(log2n), FFTRadix(kFFTRadix2)) else { fail("the FFT cannot be set up") }
+    guard let setup = vDSP_create_fftsetup(vDSP_Length(log2n), FFTRadix(kFFTRadix2)) else { try failThrow("the FFT cannot be set up") }
     defer { vDSP_destroy_fftsetup(setup) }
     var window = [Float](repeating: 0, count: n)
     vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_DENORM))
@@ -1556,7 +1585,7 @@ func songFrames(_ path: String) -> SongFrames {
         next += 1
     }
     let chunk: AVAudioFrameCount = 1 << 16
-    guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { fail("the sound cannot be read") }
+    guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { try failThrow("the sound cannot be read") }
     var read = 0
     var chunks = 0
     // A DC blocker (a one-pole high-pass at 10 Hz), so an offset in the recording is not heard as sound;
@@ -1564,7 +1593,7 @@ func songFrames(_ path: String) -> SongFrames {
     let pole = Float(exp(-2 * Double.pi * 10 / s.rate))
     var lastIn: Float? = nil, lastOut: Float = 0
     while read < s.samples {
-        do { try file.read(into: pcm, frameCount: AVAudioFrameCount(min(Int(chunk), s.samples - read))) } catch { fail("the sound cannot be read: \(error.localizedDescription)") }
+        do { try file.read(into: pcm, frameCount: AVAudioFrameCount(min(Int(chunk), s.samples - read))) } catch { try failThrow("the sound cannot be read: \(error.localizedDescription)") }
         let got = Int(pcm.frameLength)
         if got == 0 { break }
         var mono = [Float](repeating: 0, count: got)
@@ -1843,9 +1872,9 @@ func trackBeats(_ env: [Float], period: [Double], alpha: Double = M_ALPHA) -> [I
     return Array(beats[a...b])
 }
 
-func musicCommand(_ path: String) {
+func musicCommand(_ path: String) throws {
     let t0 = Date()
-    let s = songFrames(path)
+    let s = try songFrames(path)
     let F = s.count, fps = s.fps
     let seconds = Double(s.samples) / max(1, s.rate)
     var out: [String: Any] = ["done": true, "seconds": round3(seconds), "rate": Int(s.rate), "channels": s.channels, "frames": F,
@@ -1942,7 +1971,7 @@ func musicCommand(_ path: String) {
                     let period = run.reduce(0.0) { $0 + gaps[$1] } / Double(run.count)
                     return (i == 0 ? 0 : beats[run[0]], period, beats[run.last! + 1] - beats[run[0]])
                 }
-                guard let longest = curve.max(by: { $0.held < $1.held }) else { fail("no tempo curve from \(beats.count) beats") }
+                guard let longest = curve.max(by: { $0.held < $1.held }) else { try failThrow("no tempo curve from \(beats.count) beats") }
                 beatPeriod = longest.period
                 let mainBpm = round1(60 / beatPeriod)
                 let effConf = drifting ? max(confidence, conf12 * 0.75) : confidence
@@ -2505,48 +2534,122 @@ func musicCommand(_ path: String) {
     finish()
 }
 
+// ---------- persistent --batch JSONL daemon ----------
+
+func dispatchBatch(_ cmd: String, _ args: [String]) async throws {
+    let full = ["cut0-extract", cmd] + args
+    switch cmd {
+    case "ping":
+        emit(["done": true, "pong": true])
+    case "version":
+        emit(["done": true, "tool": "cut0-extract", "version": TOOL_VERSION,
+              "os": ProcessInfo.processInfo.operatingSystemVersionString,
+              "speech_available": SpeechTranscriber.isAvailable])
+    case "sound":
+        guard let file = args.last, !args.isEmpty else { try failThrow("usage: cut0-extract sound <file>") }
+        try sound(file)
+    case "speakers":
+        try speakersCommand(full)
+    case "vision":
+        try await vision(full)
+    case "faces":
+        try await facesCommand(full)
+    case "meta":
+        guard let file = args.last, !args.isEmpty else { try failThrow("usage: cut0-extract meta <file>") }
+        try meta(file)
+    case "prints":
+        try await printsCommand(full)
+    case "music":
+        guard let file = args.last, !args.isEmpty else { try failThrow("usage: cut0-extract music <file>") }
+        try musicCommand(file)
+    default:
+        try failThrow("unsupported batch command \(cmd)")
+    }
+}
+
+func batchCommand() async {
+    batchCtx.active = true
+    batchCtx.reqId = nil
+    emit(["ready": true, "tool": "cut0-extract", "version": TOOL_VERSION,
+          "os": ProcessInfo.processInfo.operatingSystemVersionString,
+          "speech_available": SpeechTranscriber.isAvailable])
+    while let line = readLine(strippingNewline: true) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { continue }
+        guard let data = trimmed.data(using: .utf8),
+              let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cmd = req["cmd"] as? String else {
+            emit(["error": "invalid batch request JSON", "code": 2])
+            continue
+        }
+        let reqId = req["id"] as? Int
+        let reqArgs = (req["args"] as? [Any])?.map { String(describing: $0) } ?? []
+        batchCtx.reqId = reqId
+        if cmd == "quit" || cmd == "exit" {
+            emit(["done": true])
+            break
+        }
+        do {
+            try await dispatchBatch(cmd, reqArgs)
+        } catch let e as CommandFailure {
+            emit(["error": e.message, "code": Int(e.code)])
+        } catch {
+            emit(["error": error.localizedDescription, "code": 2])
+        }
+        batchCtx.reqId = nil
+    }
+}
+
 // ---------- main ----------
 
 // Top-level code: build with `swiftc -O cut0-extract.swift` (no @main, no -parse-as-library).
 let mainArgs = CommandLine.arguments
-guard mainArgs.count >= 2 else { fail("usage: cut0-extract version | sound <file> | speech [--locale x] | vision [...] <file> | prints [...] <file> | lookup | music <file>") }
-switch mainArgs[1] {
-case "version":
-    emit(["tool": "cut0-extract", "version": TOOL_VERSION,
-          "os": ProcessInfo.processInfo.operatingSystemVersionString,
-          "speech_available": SpeechTranscriber.isAvailable])
-case "sound":
-    guard mainArgs.count >= 3 else { fail("usage: cut0-extract sound <file>") }
-    sound(mainArgs[2])
-case "speech":
-    await speech(mainArgs)
-case "speakers":
-    speakersCommand(mainArgs)
-case "vision":
-    await vision(mainArgs)
-case "faces":
-    await facesCommand(mainArgs)
-case "meta":
-    guard mainArgs.count >= 3 else { fail("usage: cut0-extract meta <file>") }
-    meta(mainArgs[2])
-case "prints":
-    await printsCommand(mainArgs)
-case "lookup":
-    await lookupCommand()
-case "music":
-    guard mainArgs.count >= 3 else { fail("usage: cut0-extract music <file>") }
-    musicCommand(mainArgs[2])
-case "fdpath":
-    for a in mainArgs.dropFirst(2) {
-        guard let fd = Int32(a) else { fail("usage: cut0-extract fdpath <fd>...") }
-        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        if fcntl(fd, F_GETPATH, &buf) == -1 {
-            emit(["fd": Int(fd), "error": String(cString: strerror(errno))])
-        } else {
-            emit(["fd": Int(fd), "path": String(cString: buf)])
+guard mainArgs.count >= 2 else { fail("usage: cut0-extract version | --batch | sound <file> | speech [--locale x] | vision [...] <file> | prints [...] <file> | lookup | music <file>") }
+do {
+    switch mainArgs[1] {
+    case "--batch", "batch":
+        await batchCommand()
+    case "version":
+        emit(["tool": "cut0-extract", "version": TOOL_VERSION,
+              "os": ProcessInfo.processInfo.operatingSystemVersionString,
+              "speech_available": SpeechTranscriber.isAvailable])
+    case "sound":
+        guard mainArgs.count >= 3 else { try failThrow("usage: cut0-extract sound <file>") }
+        try sound(mainArgs[2])
+    case "speech":
+        await speech(mainArgs)
+    case "speakers":
+        try speakersCommand(mainArgs)
+    case "vision":
+        try await vision(mainArgs)
+    case "faces":
+        try await facesCommand(mainArgs)
+    case "meta":
+        guard mainArgs.count >= 3 else { try failThrow("usage: cut0-extract meta <file>") }
+        try meta(mainArgs[2])
+    case "prints":
+        try await printsCommand(mainArgs)
+    case "lookup":
+        await lookupCommand()
+    case "music":
+        guard mainArgs.count >= 3 else { try failThrow("usage: cut0-extract music <file>") }
+        try musicCommand(mainArgs[2])
+    case "fdpath":
+        for a in mainArgs.dropFirst(2) {
+            guard let fd = Int32(a) else { fail("usage: cut0-extract fdpath <fd>...") }
+            var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            if fcntl(fd, F_GETPATH, &buf) == -1 {
+                emit(["fd": Int(fd), "error": String(cString: strerror(errno))])
+            } else {
+                emit(["fd": Int(fd), "path": String(cString: buf)])
+            }
         }
+        emit(["done": true])
+    default:
+        try failThrow("unknown command \(mainArgs[1])")
     }
-    emit(["done": true])
-default:
-    fail("unknown command \(mainArgs[1])")
+} catch let e as CommandFailure {
+    fail(e.message, code: e.code)
+} catch {
+    fail(error.localizedDescription)
 }

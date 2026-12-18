@@ -54,8 +54,8 @@ export function budgetOf(b = {}) {
 
 // Which scope each tool needs.
 export const TOOL_SCOPES = {
-  find: 'read', read: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
-  propose: 'propose', board_post: 'post', lane_checkpoint: 'post',
+  find: 'read', read: 'read', read_many: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
+  propose: 'propose', propose_many: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
   preview: 'read', listen: 'propose', film_parts: 'propose',
 };
@@ -237,6 +237,21 @@ export function createDoor({
   };
   const LANDS = {
     propose: (a, ctx) => [here(a), declaredScene(a), claimScenes(a), ...lists(a, ctx)],
+    propose_many: (a, ctx) => [
+      here(a),
+      declaredScene(a),
+      ...(Array.isArray(a?.items) ? a.items.flatMap((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+        const scoped = { ...item, project: a.project };
+        const singleClaim = item.subject !== undefined && item.predicate !== undefined ? [claimScenes({ project: a.project, claims: [item] })] : [];
+        return [
+          declaredScene(scoped),
+          claimScenes(scoped),
+          ...singleClaim,
+          ...lists(scoped, ctx),
+        ];
+      }) : []),
+    ],
     board_post: (a) => [here(a), declaredScene(a)],
     lane_checkpoint: () => OWN,
     ingest: (a) => [here(a)],
@@ -366,7 +381,7 @@ export function createDoor({
   const { tools, readUri } = createDoorTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-    exportDir, partOf, withHolds, wholly, baseShown, guard, markClean,
+    exportDir, partOf, withHolds, wholly, baseShown, guard, markClean, redact,
   });
 
   // ---------- lane tokens ----------

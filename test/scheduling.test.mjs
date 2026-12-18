@@ -209,7 +209,7 @@ test('the memory gate holds every job while memory is short, and lets them go wh
   assert.equal(d.ingest.paused.now, false);
 });
 
-test('one job per resource at once, and every proxy before any analysis', () => {
+test('resource pools respect slot caps, run in parallel, and finish every proxy before any analysis', () => {
   const jobs = d.store.listJobs({ project: 'demo', limit: 1000 }).filter((j) => j.started && j.ended);
   assert.equal(jobs.filter((j) => j.status === 'failed').length, 0, JSON.stringify(jobs.filter((j) => j.status === 'failed')));
   // Read from the order the worker started and ended jobs in, never from clock times, which a
@@ -226,11 +226,10 @@ test('one job per resource at once, and every proxy before any analysis', () => 
       if (x.kind === 'proxy') proxiesEnded++;
       continue;
     }
-    // No two jobs of one resource at once.
-    if (['encode', 'decode', 'cpu'].includes(x.resource)) {
-      const same = [...going.values()].find((g) => g.resource === x.resource);
-      assert.ok(!same, `${x.resource}: ${same?.kind} and ${x.kind} ran at once`);
-    }
+    // Concurrency within each resource pool never exceeds its configured slot cap.
+    const cap = d.ingest.pools?.[x.resource] ?? 1;
+    const sameCount = [...going.values()].filter((g) => g.resource === x.resource).length;
+    assert.ok(sameCount < cap, `${x.resource}: ${sameCount + 1} jobs ran at once, exceeding pool cap ${cap}`);
     // Every proxy ended before any analysis starts.
     if (ANALYSIS.has(x.kind)) assert.equal(proxiesEnded, proxies, `${x.kind} started before the last proxy ended`);
     if ([...going.values()].some((g) => g.resource !== x.resource)) sideBySide = true;

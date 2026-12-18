@@ -156,12 +156,265 @@ function safeCacheDir(dir) {
   return { ok: true, st };
 }
 
-export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), cacheDir, workDir, dataDir = null, log = () => {} } = {}) {
+export function createExtractor({
+  binDir = path.join(os.tmpdir(), 'cut0-bin'), cacheDir, workDir, dataDir = null, log = () => {},
+  batchWorkers = Math.min(4, Math.max(2, Math.floor(os.availableParallelism() / 4))),
+  workerIdleMs = 60000,
+} = {}) {
   const resolvedDataDir = dataDir ?? (workDir ? path.dirname(workDir) : null);
   let building = null;
   let versions = null;
   const rawCache = cacheDir !== undefined ? cacheDir : process.env.CUT0_EXTRACT_CACHE;
   const resolvedCache = typeof rawCache === 'string' && rawCache.trim() ? path.resolve(rawCache.trim()) : null;
+
+  // Persistent pool of cut0-extract --batch JSONL workers (avoids per-clip fork/exec + Apple Vision/SoundAnalysis
+  // framework cold startup). Gracefully restarts on crash/timeout and falls back cleanly to single-shot mode.
+  const maxSwiftWorkers = Math.max(0, Math.min(8, Math.floor(Number(batchWorkers) || 0)));
+  const swiftWorkers = new Set();
+  const swiftWaiters = [];
+  let swiftSeq = 0;
+  let batchSupportedBin = null; // null = unknown, string = supported bin, false = disabled for bin
+  let swiftBatchCalls = 0;
+  let swiftFallbackCalls = 0;
+
+  function killSwiftWorker(w, reason) {
+    if (w.dead) return;
+    w.dead = true;
+    if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+    swiftWorkers.delete(w);
+    const cur = w.current;
+    w.current = null;
+    try { w.proc.stdin.end(); } catch {}
+    try { w.proc.kill('SIGKILL'); } catch {}
+    if (cur) cur.onWorkerDead(reason);
+    pumpSwiftWaiters();
+  }
+
+  function armSwiftIdle(w) {
+    if (w.idleTimer) clearTimeout(w.idleTimer);
+    if (w.dead || w.current) return;
+    w.idleTimer = setTimeout(() => {
+      if (!w.dead && !w.current) {
+        w.dead = true;
+        swiftWorkers.delete(w);
+        try { w.proc.stdin.write(`${JSON.stringify({ id: ++swiftSeq, cmd: 'quit', args: [] })}\n`); } catch {}
+        try { w.proc.stdin.end(); } catch {}
+        setTimeout(() => { try { w.proc.kill('SIGTERM'); } catch {} }, 500).unref?.();
+      }
+    }, workerIdleMs);
+    w.idleTimer.unref?.();
+  }
+
+  function spawnSwiftWorker(bin) {
+    const proc = spawn(...nicedCmd(bin, ['--batch']), { stdio: ['pipe', 'pipe', 'pipe'] });
+    const w = {
+      bin, proc, ready: false, dead: false, current: null, buf: '', stderr: '', idleTimer: null,
+      readyResolve: null, readyReject: null, readyPromise: null,
+    };
+    w.readyPromise = new Promise((resolve, reject) => {
+      w.readyResolve = resolve;
+      w.readyReject = reject;
+    });
+    const readyTimer = setTimeout(() => {
+      if (!w.ready && !w.dead) {
+        w.readyReject?.(new Error('cut0-extract --batch ready timeout'));
+        killSwiftWorker(w, new Error('cut0-extract --batch ready timeout'));
+      }
+    }, 15000);
+    readyTimer.unref?.();
+
+    const handleLine = (line) => {
+      if (!line.trim()) return;
+      let o;
+      try { o = JSON.parse(line); } catch { return; }
+      if (!w.ready && o.ready === true) {
+        clearTimeout(readyTimer);
+        w.ready = true;
+        batchSupportedBin = bin;
+        w.readyResolve?.(w);
+        return;
+      }
+      const cur = w.current;
+      if (!cur) return;
+      if (o._id !== undefined && o._id !== cur.id) return;
+      const { _id, ...clean } = o;
+      if (clean.done) {
+        cur.finish(null, { done: clean, items: cur.items });
+      } else if (clean.error && !('file' in clean)) {
+        cur.finish(Object.assign(new Error(clean.error), { code: clean.code ?? 2, commandError: true }));
+      } else if (typeof clean.progress === 'number' && Object.keys(clean).length === 1) {
+        cur.onProgress?.(clean.progress);
+      } else {
+        cur.items.push(clean);
+        cur.onItem?.(clean);
+      }
+    };
+
+    proc.stdout.on('data', (d) => {
+      w.buf += d.toString('utf8');
+      let nl;
+      while ((nl = w.buf.indexOf('\n')) >= 0) {
+        const line = w.buf.slice(0, nl);
+        w.buf = w.buf.slice(nl + 1);
+        handleLine(line);
+      }
+    });
+    proc.stderr.on('data', (d) => { w.stderr = (w.stderr + d.toString('utf8')).slice(-2000); });
+    proc.on('error', (e) => {
+      clearTimeout(readyTimer);
+      if (!w.ready) w.readyReject?.(e);
+      killSwiftWorker(w, e);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(readyTimer);
+      if (w.buf) { handleLine(w.buf); w.buf = ''; }
+      const err = new Error(`cut0-extract --batch exited ${code}: ${w.stderr.split('\n').filter(Boolean).slice(-2).join(' ')}`);
+      if (!w.ready) w.readyReject?.(err);
+      killSwiftWorker(w, err);
+    });
+
+    swiftWorkers.add(w);
+    return w;
+  }
+
+  function pumpSwiftWaiters() {
+    while (swiftWaiters.length) {
+      const next = swiftWaiters[0];
+      if (next.aborted) { swiftWaiters.shift(); continue; }
+      let idle = null;
+      for (const w of swiftWorkers) {
+        if (!w.dead && !w.current && w.bin === next.bin) { idle = w; break; }
+      }
+      if (!idle && swiftWorkers.size < maxSwiftWorkers) {
+        idle = spawnSwiftWorker(next.bin);
+      }
+      if (!idle) return;
+      swiftWaiters.shift();
+      next.assign(idle);
+    }
+  }
+
+  function stopSwiftWorkers() {
+    while (swiftWaiters.length) {
+      const item = swiftWaiters.shift();
+      item.aborted = true;
+      item.reject(Object.assign(new Error('cut0-extract workers stopped'), { name: 'AbortError' }));
+    }
+    for (const w of [...swiftWorkers]) {
+      killSwiftWorker(w, Object.assign(new Error('cut0-extract workers stopped'), { name: 'AbortError' }));
+    }
+  }
+
+  async function runBatchWorker(bin, cmd, args, { onProgress, onItem, timeoutMs, signal } = {}) {
+    const sig = signal ?? jobSignalNow();
+    if (sig?.aborted) throw Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' });
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let worker = null;
+      let timer = null;
+      let onAbort = null;
+      const cleanup = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (sig && onAbort) { sig.removeEventListener('abort', onAbort); onAbort = null; }
+      };
+      const waiter = {
+        bin,
+        aborted: false,
+        reject: (e) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(e);
+        },
+        assign: (w) => {
+          worker = w;
+          if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+          const id = ++swiftSeq;
+          const req = {
+            id,
+            items: [],
+            onProgress,
+            onItem,
+            finish: (err, val) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              if (w.current === req) w.current = null;
+              if (!w.dead) armSwiftIdle(w);
+              pumpSwiftWaiters();
+              if (err) reject(err);
+              else resolve(val);
+            },
+            onWorkerDead: (reason) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              reject(Object.assign(reason instanceof Error ? reason : new Error(String(reason)), { workerCrashed: true }));
+            },
+          };
+          w.current = req;
+          if (timeoutMs) {
+            timer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              const err = new Error(`cut0-extract ${cmd} timed out after ${timeoutMs} ms`);
+              err.timedOut = true;
+              killSwiftWorker(w, err);
+              reject(err);
+            }, timeoutMs);
+            timer.unref?.();
+          }
+          w.readyPromise.then(() => {
+            if (settled || w.dead || w.current !== req) return;
+            try {
+              w.proc.stdin.write(`${JSON.stringify({ id, cmd, args })}\n`);
+            } catch (e) {
+              killSwiftWorker(w, e);
+            }
+          }, (e) => {
+            if (!settled) {
+              settled = true;
+              cleanup();
+              reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { batchUnavailable: true }));
+            }
+          });
+        },
+      };
+      if (sig) {
+        onAbort = () => {
+          waiter.aborted = true;
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const err = Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' });
+          if (worker) killSwiftWorker(worker, err);
+          reject(err);
+        };
+        sig.addEventListener('abort', onAbort, { once: true });
+      }
+      swiftWaiters.push(waiter);
+      pumpSwiftWaiters();
+    });
+  }
+
+  async function runSwift(cmd, args, opts = {}) {
+    const bin = await tool();
+    if (maxSwiftWorkers <= 0 || batchSupportedBin === false) {
+      swiftFallbackCalls++;
+      return runLines(bin, [cmd, ...args], opts);
+    }
+    try {
+      swiftBatchCalls++;
+      return await runBatchWorker(bin, cmd, args, opts);
+    } catch (e) {
+      if (e?.name === 'AbortError' || e?.commandError || e?.timedOut) throw e;
+      if (e?.batchUnavailable) batchSupportedBin = false;
+      log(`cut0-extract --batch fallback to single-shot (${cmd}): ${e.message}`);
+      swiftFallbackCalls++;
+      return runLines(bin, [cmd, ...args], opts);
+    }
+  }
 
   let reidProc = null;
   let reidModelsDir = null;
@@ -513,8 +766,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
 
     // SoundAnalysis over the file's sound: the top classes and the speech confidence per 1 s window (0.5 s hop).
     async sound(wavFile) {
-      const bin = await tool();
-      const { done, items } = await runLines(bin, ['sound', wavFile]);
+      const { done, items } = await runSwift('sound', [wavFile]);
       return { windows: items, seconds: done.seconds, wall_s: done.wall_s, classifier: done.classifier };
     },
 
@@ -536,9 +788,8 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
 
     // Local unnamed speaker turn clustering over explicit [start, end] segments of one WAV file.
     async speakers(wavFile, segments) {
-      const bin = await tool();
       const segArg = segments.map(([a, b]) => `${a}:${b}`).join(',');
-      const { done } = await runLines(bin, ['speakers', '--segments', segArg, wavFile]);
+      const { done } = await runSwift('speakers', ['--segments', segArg, wavFile]);
       return { speakers: done.speakers ?? 0, segments: done.segments ?? [], turns: done.turns ?? [] };
     },
 
@@ -555,7 +806,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
       const span = muteSpan(mute, { pad, rate: MUSIC_RATE, sourceRate: rate });
       const decoded = await wav(file, `${key}-music`, { stream, rate: MUSIC_RATE, duration: MUSIC_MAX_S, mute: span.mute });
       try {
-        const { done } = await runLines(bin, ['music', decoded], { onProgress, timeoutMs: MUSIC_TIMEOUT_MS });
+        const { done } = await runSwift('music', [decoded], { onProgress, timeoutMs: MUSIC_TIMEOUT_MS });
         const { done: _d, ...out } = done;
         return { ...out, muted: span.muted };
       } finally {
@@ -565,8 +816,7 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
 
     // What a still says about itself (ImageIO): make, model, software, lens, when and where it was taken.
     async meta(file) {
-      const bin = await tool();
-      const { done } = await runLines(bin, ['meta', file]);
+      const { done } = await runSwift('meta', [file]);
       const { done: _d, ...fields } = done;
       return fields;
     },
@@ -574,15 +824,13 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
     // Vision on one frame a second (a still is one frame). With a tolerance, each sample is the
     // nearest frame that decodes cheaply within that many seconds; its own time is reported.
     async vision(file, { every = 1, size = 512, tolerance = 0, onProgress } = {}) {
-      const bin = await tool();
-      const { done, items } = await runLines(bin, ['vision', '--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
+      const { done, items } = await runSwift('vision', ['--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
       return { frames: items, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
     },
 
     // Local unnamed face feature prints per frame (opt-in only; Apple Vision on this Mac, no names).
     async faces(file, { every = 1, size = 768, tolerance = 0, onProgress } = {}) {
-      const bin = await tool();
-      const { done, items } = await runLines(bin, ['faces', '--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
+      const { done, items } = await runSwift('faces', ['--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
       return { frames: items, faces: done.faces ?? 0, dims: done.dims ?? 128, wall_s: done.wall_s };
     },
 
@@ -604,17 +852,31 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
     },
 
     closeWorkers() {
+      stopSwiftWorkers();
       stopFacesReidWorker();
+    },
+
+    workerStats() {
+      let busy = 0;
+      for (const w of swiftWorkers) if (w.current) busy++;
+      return {
+        swift_workers: swiftWorkers.size,
+        swift_max_workers: maxSwiftWorkers,
+        swift_busy: busy,
+        swift_queued: swiftWaiters.length,
+        batch_supported: batchSupportedBin !== false,
+        batch_calls: swiftBatchCalls,
+        fallback_calls: swiftFallbackCalls,
+      };
     },
 
     // Frame prints of a movie (every `every` seconds, each the nearest frame within the
     // tolerance) or a still, written to `out`; none inside the skip ranges ([[t, t_end], ...]).
     async prints(file, { every = 1, tolerance = 0, size = 512, bands = true, skip = [], out, onProgress } = {}) {
-      const bin = await tool();
-      const args = ['prints', '--every', String(every || 1), '--tolerance', String(tolerance), '--size', String(size), '--out', out];
+      const args = ['--every', String(every || 1), '--tolerance', String(tolerance), '--size', String(size), '--out', out];
       if (bands) args.push('--bands');
       if (skip.length) args.push('--skip', skip.map(([a, b]) => `${a}:${b}`).join(','));
-      const { done } = await runLines(bin, [...args, file], { onProgress });
+      const { done } = await runSwift('prints', [...args, file], { onProgress });
       return done;
     },
 

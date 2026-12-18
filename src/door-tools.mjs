@@ -25,6 +25,15 @@ import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { checkShape } from './door-filter.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
+import { BATCH_ID, clampLimit } from './batches/schema.mjs';
+import { batchMetricsOf, taskCountsOf, elapsedSecondsOf } from './batches/digest.mjs';
+
+const READ_MANY_MAX = 50;
+const READ_MANY_DEFAULT_BYTES = 512 * 1024;
+const READ_MANY_MAX_BYTES = 1024 * 1024;
+const PROPOSE_MANY_MAX = 50;
+const DIRECT_CLAIM_FIELDS = ['subject', 'asset', 'in', 'out', 'predicate', 'value', 'confidence', 'basis', 'how', 'evidence', 'supersedes', 'class'];
+const DIRECT_FACT_FIELDS = ['asset', 'range', 'from_s', 'to_s', 'in', 'out', 'kind', 'label', 'value', 'raw', 'confidence', 'source', 'analyzer', 'analyzer_version', 'run', 'checked', 'note', 'class', 'supersedes'];
 
 const ONE = {
   concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state',
@@ -53,7 +62,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x,
+  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x, redact = (e) => e,
 }) {
   const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!store.settingOf(project, 'share.speech')));
   const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
@@ -300,6 +309,75 @@ export function createDoorTools({
       const { file, ...rest } = x;
       return { uri, export: rest };
     }
+    if ((m = /^cut0:\/\/batches\/([^/?]+)(?:\/([^/?]+))?(?:\?(.*))?$/.exec(uri))) {
+      const project = checkProjectId(m[1], 'project');
+      store.needProject(project);
+      const allowPrivate = privateAllowed('P', project);
+      const params = new URLSearchParams(m[3] ?? '');
+      const visibleAssets = (list) => (Array.isArray(list) ? list.filter((aid) => heldOf(aid) !== true) : undefined);
+      const formatBatch = (b, tasks, includeTasks = false) => {
+        const metrics = batchMetricsOf(store, b, tasks);
+        const base = {
+          id: b.id,
+          project: b.project,
+          title: allowPrivate ? b.title : null,
+          status: b.status,
+          stop_reason: b.stop_reason,
+          pause_reason: b.pause_reason,
+          stop_at: b.stop_at,
+          started_at: b.started_at,
+          ended_at: b.ended_at,
+          updated_at: b.updated_at,
+          elapsed_s: elapsedSecondsOf(b),
+          reported_cost_usd: b.reported_cost_usd,
+          limits: b.limits,
+          policy: b.policy,
+          ...(b.shard ? { shard: b.shard } : {}),
+          active_runs: metrics.active_runs,
+          shards_done: metrics.shards_done,
+          shards_total: metrics.shards_total,
+          clips_done: metrics.clips_done,
+          clips_total: metrics.clips_total,
+          eta_s: metrics.eta_s,
+          counts: taskCountsOf(tasks, b),
+          progress: metrics.progress,
+        };
+        if (includeTasks) {
+          base.tasks = tasks.map((t) => ({
+            key: t.key,
+            idx: t.idx,
+            scene: t.scene ?? null,
+            mode: t.mode,
+            status: t.status,
+            attempts: t.attempts,
+            run: t.run ?? null,
+            exports: t.exports,
+            cost_usd: t.cost_usd,
+            after: t.after,
+            ...(t.shard_assets ? { shard_assets: visibleAssets(t.shard_assets) } : {}),
+            ...(allowPrivate ? { text: t.text, ...(t.held ? { held: t.held } : {}) } : {}),
+            progress: store.getProgress?.('batch_task', `${b.id}:${t.key}`) ?? null,
+            started_at: t.started_at,
+            ended_at: t.ended_at,
+            updated_at: t.updated_at,
+          }));
+        }
+        return base;
+      };
+      if (m[2]) {
+        if (!BATCH_ID.test(m[2])) throw new Refusal({ field: 'uri', fix: `invalid batch id ${m[2]}.` });
+        const b = store.getBatch(m[2]);
+        if (!b || b.project !== project) throw new Refusal({ field: 'uri', fix: `no batch ${m[2]} in project ${project}.` }, 404);
+        const tasks = store.listBatchTasks(b.id);
+        return { uri, project, batch: formatBatch(b, tasks, true) };
+      }
+      const limit = clampLimit(params.get('limit'), 50, 200);
+      const statusParam = params.get('status');
+      const rows = store.listBatches({ project, ...(statusParam ? { status: statusParam.split(',').filter(Boolean) } : {}), limit });
+      const tasksByBatch = store.listBatchTasksFor(rows.map((b) => b.id));
+      const batches = rows.map((b) => formatBatch(b, tasksByBatch.get(b.id) ?? [], false));
+      return { uri, project, progress: store.batchProgressSummary?.(project) ?? null, batches };
+    }
     const story = graph.read(uri, bound);
     if (story) return story;
     throw new Refusal({ field: 'uri', fix: `${uri} is not a cut0 address this door knows. Try "cut0://projects".` }, 404);
@@ -410,6 +488,218 @@ export function createDoorTools({
     read(ctx, a = {}) {
       need(ctx, 'read');
       return readUri(a.uri, boundOf(ctx));
+    },
+
+    async read_many(ctx, a = {}) {
+      need(ctx, 'read');
+      const bad = unknownFields(a, ['uris', 'max_bytes'], { what: 'read_many' });
+      if (bad.length) throw new Refusal(bad);
+      if (!Array.isArray(a.uris) || a.uris.length < 1 || a.uris.length > READ_MANY_MAX) {
+        throw new Refusal({ field: 'uris', fix: `uris must be a list of 1 to ${READ_MANY_MAX} cut0:// addresses.` });
+      }
+      for (let i = 0; i < a.uris.length; i++) {
+        if (typeof a.uris[i] !== 'string' || !a.uris[i].startsWith('cut0://')) {
+          throw new Refusal({ field: `uris[${i}]`, fix: 'each entry in uris must be a cut0:// address.' });
+        }
+      }
+      let maxBytes = READ_MANY_DEFAULT_BYTES;
+      if (a.max_bytes !== undefined) {
+        if (!Number.isInteger(a.max_bytes) || a.max_bytes < 1024 || a.max_bytes > READ_MANY_MAX_BYTES) {
+          throw new Refusal({ field: 'max_bytes', fix: `max_bytes must be a whole number from 1024 to ${READ_MANY_MAX_BYTES}.` });
+        }
+        maxBytes = a.max_bytes;
+      }
+      const bound = boundOf(ctx);
+      const results = [];
+      let usedBytes = 0;
+      let truncated = false;
+      let okCount = 0;
+      let errorCount = 0;
+      for (const uri of a.uris) {
+        let entry;
+        try {
+          const raw = await readUri(uri, bound);
+          entry = { uri, ok: true, data: guard(raw) };
+        } catch (e) {
+          if (e instanceof Refusal) {
+            const safe = redact(e);
+            entry = { uri, ok: false, status: safe.status, error: 'refused', problems: safe.problems };
+          } else {
+            throw e;
+          }
+        }
+        const entryBytes = Buffer.byteLength(JSON.stringify(entry), 'utf8');
+        if (usedBytes + entryBytes > maxBytes) {
+          truncated = true;
+          break;
+        }
+        usedBytes += entryBytes;
+        results.push(entry);
+        if (entry.ok) okCount += 1;
+        else errorCount += 1;
+      }
+      const omitted = a.uris.length - results.length;
+      return {
+        requested: a.uris.length,
+        returned: results.length,
+        ok_count: okCount,
+        error_count: errorCount,
+        truncated,
+        omitted,
+        bytes: usedBytes,
+        max_bytes: maxBytes,
+        results,
+        line: `Read ${okCount} of ${a.uris.length} URIs${errorCount ? ` (${errorCount} refused)` : ''}${truncated ? ` (truncated at ${usedBytes} bytes; ${omitted} omitted)` : ''}.`,
+      };
+    },
+
+    propose_many(ctx, a = {}) {
+      const b = need(ctx, 'propose');
+      sameLane(ctx, a);
+      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'items', 'lane'], { what: 'propose_many' });
+      if (bad.length) throw new Refusal(bad);
+      checkProjectId(a.project, 'project');
+      store.needProject(a.project);
+      if (!Array.isArray(a.items) || a.items.length < 1 || a.items.length > PROPOSE_MANY_MAX) {
+        throw new Refusal({ field: 'items', fix: `items must be a list of 1 to ${PROPOSE_MANY_MAX} proposal objects.` });
+      }
+      checkShape(a.items, 'items');
+      const recordListKeys = Object.keys(RECORD_LISTS);
+      const bundleAllowed = ['scene', 'topics', 'claims', ...recordListKeys];
+      const allClaims = [];
+      const mergedLists = {};
+      const addListItem = (k, v) => {
+        if (!mergedLists[k]) mergedLists[k] = [];
+        mergedLists[k].push(v);
+      };
+
+      const checkHeldRef = (assetId, inVal, outVal, field) => {
+        if (typeof assetId !== 'string' || !ASSET_ID.test(assetId)) return;
+        const hold = heldOf(assetId);
+        if (!hold) return;
+        const lo = inVal !== undefined && inVal !== null ? (readTime(inVal)?.toNumber() ?? null) : null;
+        const hi = outVal !== undefined && outVal !== null ? (readTime(outVal)?.toNumber() ?? null) : null;
+        if (!visible({ asset: assetId, in_s: lo, out_s: hi })) {
+          throw new Refusal({ field, fix: `${assetId} is held by the owner; proposals on held media are not allowed.` }, 403);
+        }
+      };
+
+      const checkClaimHold = (c, field) => {
+        const sub = c?.subject;
+        if (typeof sub === 'string') {
+          let m = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(sub);
+          if (m) checkHeldRef(m[1], null, null, field);
+          m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/.exec(sub);
+          if (m) checkHeldRef(m[1], m[2], m[3], field);
+        } else if (sub && typeof sub === 'object' && !Array.isArray(sub) && sub.asset) {
+          checkHeldRef(sub.asset, sub.in, sub.out, field);
+        }
+      };
+
+      const checkFactHold = (f, field) => {
+        let assetId = f?.asset ?? null;
+        let inVal = f?.from_s ?? f?.in ?? null;
+        let outVal = f?.to_s ?? f?.out ?? null;
+        if (typeof f?.range === 'string') {
+          const m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/.exec(f.range.trim());
+          if (m) { assetId = assetId ?? m[1]; inVal = inVal ?? m[2]; outVal = outVal ?? m[3]; }
+        } else if (f?.range && typeof f.range === 'object') {
+          assetId = assetId ?? f.range.asset;
+          inVal = inVal ?? f.range.from_s ?? f.range.in;
+          outVal = outVal ?? f.range.to_s ?? f.range.out;
+        }
+        if (assetId) checkHeldRef(assetId, inVal, outVal, field);
+      };
+
+      for (let i = 0; i < a.items.length; i++) {
+        const item = a.items[i];
+        const pf = `items[${i}]`;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Refusal({ field: pf, fix: `${pf} must be a claim, clip label / range fact, or proposal bundle object.` });
+        }
+        const hasBundleKey = item.claims !== undefined || recordListKeys.some((k) => item[k] !== undefined);
+        if (hasBundleKey) {
+          const badItem = unknownFields(item, bundleAllowed, { prefix: pf, what: 'a proposal item' });
+          if (badItem.length) throw new Refusal(badItem);
+          if (item.claims !== undefined) {
+            if (!Array.isArray(item.claims) || !item.claims.length) {
+              throw new Refusal({ field: `${pf}.claims`, fix: 'claims must be a non-empty list.' });
+            }
+            item.claims.forEach((c, ci) => { checkClaimHold(c, `${pf}.claims[${ci}]`); allClaims.push(c); });
+          }
+          for (const k of recordListKeys) {
+            if (item[k] === undefined) continue;
+            if (!Array.isArray(item[k]) || !item[k].length) {
+              throw new Refusal({ field: `${pf}.${k}`, fix: `${k} must be a non-empty list.` });
+            }
+            for (let j = 0; j < item[k].length; j++) {
+              if (k === 'range_facts' || (k === 'facts' && isRangeFactInput(item[k][j]))) {
+                checkFactHold(item[k][j], `${pf}.${k}[${j}]`);
+              }
+              addListItem(k, item[k][j]);
+            }
+          }
+        } else if (item.predicate !== undefined) {
+          const badItem = unknownFields(item, DIRECT_CLAIM_FIELDS, { prefix: pf, what: 'a claim item' });
+          if (badItem.length) throw new Refusal(badItem);
+          const claim = { ...item };
+          if (claim.subject === undefined && typeof claim.asset === 'string') {
+            claim.subject = claim.in !== undefined || claim.out !== undefined
+              ? { asset: claim.asset, ...(claim.in !== undefined ? { in: claim.in } : {}), ...(claim.out !== undefined ? { out: claim.out } : {}) }
+              : `cut0://asset/${claim.asset}`;
+            delete claim.asset;
+            delete claim.in;
+            delete claim.out;
+          }
+          checkClaimHold(claim, pf);
+          allClaims.push(claim);
+        } else if (item.asset !== undefined || item.range !== undefined || item.label !== undefined || item.kind !== undefined) {
+          const badItem = unknownFields(item, DIRECT_FACT_FIELDS, { prefix: pf, what: 'a clip label or range fact item' });
+          if (badItem.length) throw new Refusal(badItem);
+          const fact = { ...item, kind: item.kind ?? 'label' };
+          checkFactHold(fact, pf);
+          addListItem('range_facts', fact);
+        } else {
+          throw new Refusal({ field: pf, fix: `${pf} must specify a claim (subject + predicate + value), a clip label / range fact (asset + from_s/to_s + kind/label), or a proposal bundle (claims / range_facts / branches / etc.).` });
+        }
+      }
+
+      const listKeys = Object.keys(mergedLists);
+      const totalCount = allClaims.length + listKeys.reduce((s, k) => s + mergedLists[k].length, 0);
+      if (totalCount === 0) throw new Refusal({ field: 'items', fix: 'items must contain at least one claim or record to propose.' });
+      if (allClaims.length > 500 || totalCount > 500) {
+        throw new Refusal({ field: 'items', fix: `propose_many accepts up to 500 total claims/records across up to ${PROPOSE_MANY_MAX} items (got ${totalCount}).` });
+      }
+      const used = store.countSince(ctx.lane, ['claim', 'project_premise', 'agent_ask_reply', ...Object.values(RECORD_LISTS)], hourAgo());
+      if (used + totalCount > b.claims_per_hour) {
+        throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims and records in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
+      }
+
+      const explicitModel = checkModel(a.model);
+      const who = env({ ...ctx, model: explicitModel ?? ctx.model });
+      const said = graph.declared(a);
+      const mergedBody = { project: a.project, ...mergedLists };
+      const { ids, records } = store.atomic(() => {
+        const outIds = allClaims.length ? store.propose(who, a.project, allClaims) : [];
+        const outRecords = listKeys.length ? graph.writeLists(who, a.project, mergedBody, listKeys) : {};
+        return { ids: outIds, records: outRecords };
+      });
+      const standing = graph.standing(a.project, said);
+      const checked = checks.run(a.project, checks.rangesOf(ids, records));
+      const counts = [
+        ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
+        ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
+      ];
+      return {
+        project: a.project,
+        items_count: a.items.length,
+        committed: totalCount,
+        ids,
+        ...(listKeys.length ? { records } : {}),
+        ...(standing ? { standing } : {}),
+        ...(checked.checks && checked.ranges ? { checks: checked } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${checks.line(checked)}`,
+      };
     },
 
     propose(ctx, a = {}) {

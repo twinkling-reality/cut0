@@ -11,9 +11,9 @@ import { placementOf, reaches } from './levels.mjs';
 
 export const BOUND = Object.freeze({
   tools: {
-    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', propose: 'own', export_fcpxml: 'own', ingest: 'own',
+    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', propose: 'own', propose_many: 'own', export_fcpxml: 'own', ingest: 'own',
     board_inbox: 'lane', lane_resume: 'lane', lane_checkpoint: 'lane', board_post: 'own',
-    read: 'uri', relay: 'refused',
+    read: 'uri', read_many: 'uri', relay: 'refused',
     // Asks to listen in its project, and looks up its own listens of that project alone.
     listen: 'own',
     film_parts: 'own',
@@ -25,7 +25,7 @@ export const BOUND = Object.freeze({
     // The film's Final Cut projects and likely sections, and one scene laid out: by project.
     film: 'own', scene: 'own',
     compare: 'own', continuity: 'own', moments: 'own', resolve: 'own', references: 'own', critic: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
-    coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', readback: 'own',
+    coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', readback: 'own', batches: 'own',
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
     fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
     concept: 'shared', concepts: 'shared', skills: 'shared', skill: 'shared', glossary: 'shared',
@@ -47,7 +47,8 @@ export const BOUND = Object.freeze({
     'GET /api/board/base': 'session', 'POST /api/board/base': 'session', 'GET /api/board/base/folder': 'session', 'POST /api/board/base/folder': 'session',
     // The listens waiting for the owner, and the owner's yes or no to one (listen.mjs).
     'GET /api/board/listens': 'session', 'POST /api/owner/listen/go': 'session', 'POST /api/owner/listen/stop': 'session',
-    'GET /api/board/batches': 'session', 'GET /api/board/batches/*': 'session', 'POST /api/board/seen': 'session', 'POST /api/board/lyrics': 'session',
+    // Unattended batch morning digests, live SSE events, owner watermark, and zero-log local lyric alignment.
+    'GET /api/board/batches': 'session', 'GET /api/board/batches/*': 'session', 'GET /api/board/events': 'session', 'POST /api/board/seen': 'session', 'POST /api/board/lyrics': 'session',
     // The board's own page and script: no records.
     'GET /': 'shared', 'GET /index.html': 'shared', 'GET /board.js': 'shared', 'GET /*': 'shared',
   },
@@ -55,7 +56,7 @@ export const BOUND = Object.freeze({
   // lands only inside its work (door.mjs LANDS, scene-work.mjs checkPlaces). Every other tool and
   // route of the agents' API reads. A preview is a write: it queues work.
   writes: {
-    tools: ['propose', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts'],
+    tools: ['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts'],
     routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
   },
   mcp: {
@@ -83,7 +84,7 @@ export function boundGate(store) {
   // project's and one that does not exist are both false, by the same lookups.
   function within(kind, uri, bound) {
     let m;
-    if (['project', 'checks', 'levels', 'story', 'precedents', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve', 'references', 'critic', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies', 'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'readback'].includes(kind)) return /^cut0:\/\/[a-z][a-z-]*\/([^/?]+)/.exec(uri)?.[1] === bound;
+    if (['project', 'checks', 'levels', 'story', 'precedents', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve', 'references', 'critic', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies', 'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'readback', 'batches'].includes(kind)) return /^cut0:\/\/[a-z][a-z-]*\/([^/?]+)/.exec(uri)?.[1] === bound;
     if (kind === 'md') return /^cut0:\/\/md\/([^/]+)\/[a-z]+$/.exec(uri)?.[1] === bound;
     if (kind === 'asset' || kind === 'range') return !!(m = /^cut0:\/\/(?:asset|range)\/(a[0-9a-f]{16})(?:\/|$)/.exec(uri)) && store.assetPaths(m[1], bound).length > 0;
     if (RECORD_TABLES[kind]) return !!(m = /^cut0:\/\/[a-z]+\/([a-z]+\d+)$/.exec(uri)) && get(`SELECT project FROM ${RECORD_TABLES[kind]} WHERE id = ?`, m[1])?.project === bound;

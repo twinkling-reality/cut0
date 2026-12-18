@@ -1,5 +1,6 @@
 // Store DDL, SQLite triggers, view definitions, schema hash, and schema/job migrations.
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { SCHEMA_VERSION, SCHEMA_KEYED } from './records.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES } from './graph.mjs';
 import { CALLS } from './activity.mjs';
@@ -217,15 +218,59 @@ CREATE TABLE IF NOT EXISTS visual_embeddings (
 );
 CREATE INDEX IF NOT EXISTS visual_embeddings_project ON visual_embeddings (project, model, asset, t);
 `;
+// Non-chain operational live progress state on jobs, batches, and batch_tasks (outside events & VIEW_TABLES).
+export const PROGRESS_TABLE = `
+CREATE TABLE IF NOT EXISTS live_progress (
+  scope TEXT NOT NULL CHECK (scope IN ('job', 'batch', 'batch_task')),
+  key TEXT NOT NULL,
+  project TEXT,
+  done INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 0,
+  rate_per_min REAL,
+  eta_s REAL,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  started_at TEXT,
+  updated_at TEXT NOT NULL,
+  note TEXT,
+  extra TEXT,
+  PRIMARY KEY (scope, key)
+);
+CREATE INDEX IF NOT EXISTS live_progress_project ON live_progress (project, scope, updated_at);
+`;
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
-  loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], 'faces-reid': ['decode', 2], vlm: ['cpu', 2], 'vlm-batch': ['cpu', 2], 'visual-embed': ['decode', 2],
-  segment: ['cpu', 3], hash: ['cpu', 3], 'fcp-read': ['light', 2], meta: ['light', 2], prints: ['decode', 2],
+  loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], music: ['cpu', 2],
+  motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], prints: ['decode', 2],
+  'faces-reid': ['gpu', 2], 'visual-embed': ['gpu', 2],
+  vlm: ['gpu', 2], 'vlm-batch': ['gpu', 2],
+  segment: ['cpu', 3], hash: ['cpu', 3],
+  'fcp-read': ['light', 2], meta: ['light', 2],
 };
-export const RESOURCES = ['encode', 'decode', 'cpu', 'light'];
+export const RESOURCES = ['encode', 'decode', 'cpu', 'gpu', 'cloud', 'light'];
+// Default multi-slot concurrency per resource pool, scaled to host CPU/RAM and throttled at runtime
+// by --load-limit and macOS memory pressure.
+export function defaultResourceSlots({ cpus = os.availableParallelism(), memGb = os.totalmem() / (1024 ** 3) } = {}) {
+  const c = Math.max(1, Number(cpus) || 4);
+  const m = Math.max(1, Number(memGb) || 16);
+  return Object.freeze({
+    encode: c >= 8 ? 2 : 1,
+    decode: Math.min(4, Math.max(2, Math.floor(c / 4))),
+    cpu: Math.min(4, Math.max(2, Math.floor(c / 4))),
+    gpu: m >= 24 ? 2 : 1,
+    cloud: 6,
+    light: 4,
+  });
+}
+export const DEFAULT_RESOURCE_SLOTS = defaultResourceSlots();
 // Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
 export const FIRST_ANALYSIS_TIER = 2;
-export const planOf = (kind) => JOB_PLAN[kind] ?? ['cpu', 2];
+export const planOf = (kind, data = null) => {
+  if ((kind === 'vlm' || kind === 'vlm-batch') && data?.backend === 'cloud') return ['cloud', 2];
+  return JOB_PLAN[kind] ?? ['cpu', 2];
+};
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
   'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
@@ -241,6 +286,7 @@ export const SCHEMA_HASH = sha256(JSON.stringify({
   job_indexes: JOB_INDEXES,
   preview_queue: PREVIEW_QUEUE,
   visual_embeddings: VISUAL_EMBEDDINGS,
+  progress_table: PROGRESS_TABLE,
   seen_table: SEEN_TABLE,
   calls: CALLS,
   calls_indexes: CALLS_INDEXES,
@@ -249,19 +295,33 @@ export const SCHEMA_HASH = sha256(JSON.stringify({
 // A jobs table from before resources and tiers: add the columns and count what each job waits on.
 export function migrateJobs(db) {
   const cols = new Set(db.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name));
-  if (cols.has('waiting')) return;
-  db.exec("ALTER TABLE jobs ADD COLUMN resource TEXT NOT NULL DEFAULT 'cpu'");
-  db.exec('ALTER TABLE jobs ADD COLUMN tier INTEGER NOT NULL DEFAULT 2');
-  db.exec('ALTER TABLE jobs ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0');
-  const set = db.prepare('UPDATE jobs SET resource = ?, tier = ? WHERE kind = ?');
-  for (const kind of db.prepare('SELECT DISTINCT kind FROM jobs').all().map((r) => r.kind)) set.run(...planOf(kind), kind);
-  const unfinished = db.prepare("SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued', 'running')");
-  const dep = db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)');
-  const wait = db.prepare('UPDATE jobs SET waiting = ? WHERE id = ?');
-  for (const row of db.prepare("SELECT id, after FROM jobs WHERE status IN ('queued', 'running')").all()) {
-    const deps = JSON.parse(row.after).filter((id) => unfinished.get(id));
-    for (const id of deps) dep.run(row.id, id);
-    wait.run(deps.length, row.id);
+  if (!cols.has('waiting')) {
+    db.exec("ALTER TABLE jobs ADD COLUMN resource TEXT NOT NULL DEFAULT 'cpu'");
+    db.exec('ALTER TABLE jobs ADD COLUMN tier INTEGER NOT NULL DEFAULT 2');
+    db.exec('ALTER TABLE jobs ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0');
+    const set = db.prepare('UPDATE jobs SET resource = ?, tier = ? WHERE id = ?');
+    for (const row of db.prepare('SELECT id, kind, data FROM jobs').all()) {
+      let data = null;
+      try { data = JSON.parse(row.data); } catch {}
+      set.run(...planOf(row.kind, data), row.id);
+    }
+    const unfinished = db.prepare("SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued', 'running')");
+    const dep = db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)');
+    const wait = db.prepare('UPDATE jobs SET waiting = ? WHERE id = ?');
+    for (const row of db.prepare("SELECT id, after FROM jobs WHERE status IN ('queued', 'running')").all()) {
+      const deps = JSON.parse(row.after).filter((id) => unfinished.get(id));
+      for (const id of deps) dep.run(row.id, id);
+      wait.run(deps.length, row.id);
+    }
+    return;
+  }
+  // Keep queued jobs aligned when a job kind moves to a dedicated pool (e.g. gpu or cloud).
+  const setQueued = db.prepare('UPDATE jobs SET resource = ?, tier = ? WHERE id = ?');
+  for (const row of db.prepare("SELECT id, kind, data, resource, tier FROM jobs WHERE status = 'queued'").all()) {
+    let data = null;
+    try { data = JSON.parse(row.data); } catch {}
+    const [res, tier] = planOf(row.kind, data);
+    if (res !== row.resource || tier !== row.tier) setQueued.run(res, tier, row.id);
   }
 }
 
@@ -331,6 +391,10 @@ export function ensureSchema(db) {
     if (hadAgentAsks && !hasCol('agent_asks', 'answered_model')) {
       db.exec('ALTER TABLE agent_asks ADD COLUMN answered_model TEXT');
     }
+    if (hadBatches) {
+      if (!hasCol('batches', 'shard')) db.exec('ALTER TABLE batches ADD COLUMN shard TEXT');
+      if (!hasCol('batch_tasks', 'shard_assets')) db.exec('ALTER TABLE batch_tasks ADD COLUMN shard_assets TEXT');
+    }
     if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || !hasCol('agent_asks', 'answered_model') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
@@ -349,6 +413,7 @@ export function ensureSchema(db) {
   db.exec(JOB_INDEXES);
   db.exec(PREVIEW_QUEUE);
   db.exec(VISUAL_EMBEDDINGS);
+  db.exec(PROGRESS_TABLE);
   db.exec(SEEN_TABLE);
   db.exec(CALLS);
   syncTriggers(db, CALLS);

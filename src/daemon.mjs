@@ -72,6 +72,7 @@ import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createBatches } from './batches.mjs';
 import { closeVisualWorkers } from './visual-search.mjs';
+import { stopLocalVlmServers } from './vlm.mjs';
 
 export const DEFAULT_PORT = 4756;
 // Where the keys of a data folder live unless --keys says: one folder per data folder.
@@ -105,7 +106,7 @@ const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.lengt
 export const BODY_LIMIT = 1024 * 1024;
 export { MAX_JSON_DEPTH, jsonDepthOver };
 // Tools whose call adds a record: answered 201 Created.
-const WRITES = new Set(['propose', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
+const WRITES = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
 const SECURITY_HEADERS = {
   'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'",
   'x-frame-options': 'DENY',
@@ -333,7 +334,11 @@ export async function startDaemon(opts = {}) {
     keepAwake.sync(needed, needed > 0);
   };
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
-  runner = createRunner({ store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), onLiveChange: syncKeepAwake, ...(opts.agent ?? {}) });
+  runner = createRunner({
+    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), onLiveChange: syncKeepAwake,
+    ...(opts.maxRuns !== undefined ? { maxRuns: opts.maxRuns } : {}),
+    ...(opts.agent ?? {}),
+  });
   // Durable unattended batches driven sequentially by the daemon (batches.mjs).
   batches = createBatches({ store, runner, previews, door, dataDir: realData, log, onActiveChange: syncKeepAwake, ...(opts.batches ?? {}) });
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
@@ -640,7 +645,7 @@ export async function startDaemon(opts = {}) {
         return sendJson(res, 404, { error: 'not found' });
       }
 
-      if (p === '/api/owner/stream') {
+      if (p === '/api/owner/stream' || p === '/api/board/events') {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
         // A same-origin GET carries no Origin (Fetch); any other origin is refused.
         if (!fromBoard(req) || (origin !== undefined && origin !== boardOrigin)) return notBoard(res);
@@ -883,9 +888,12 @@ export async function startDaemon(opts = {}) {
         if (p === '/api/status' && req.method === 'GET') {
           if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
           const { running, ...jobs } = store.jobSummary(bound ?? undefined);
+          const batchProgress = store.batchProgressSummary(bound ?? undefined);
           const { ok, events } = store.verifyChain({ incremental: true });
           return sendJson(res, 200, door.guard({
-            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events }, jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress })) },
+            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events },
+            jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(j.live_progress ? { live_progress: j.live_progress } : {}) })) },
+            progress: { jobs: jobs.progress, batches: batchProgress },
             paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !bound || id === bound),
           }));
         }
@@ -939,6 +947,7 @@ export async function startDaemon(opts = {}) {
     await ingest.stop();
     extractor.closeWorkers?.();
     closeVisualWorkers();
+    await stopLocalVlmServers();
     await previews.stop();
     await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
     store.close();

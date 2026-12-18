@@ -1,0 +1,225 @@
+// Media scan, proxy/poster/remux, post-media, metadata, full hash, and asset job queuing.
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import {
+  contentId, fullHash, inspect, makeProxy, makePoster, withHold, inputOf,
+  probeOf, resolveAsset, remuxable, makeRemux, run, nicedCmd, metaOfTags,
+  soundInfoOf, decodableCodec, isNoDecoderError,
+} from '../../media.mjs';
+import { extractorActor } from '../../store.mjs';
+import {
+  listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
+} from '../common.mjs';
+
+export function createMediaHandlers(ctx) {
+  const {
+    store, extractor, dataDir, keyDir, dirs, log, remuxHevc,
+    actor, progress, sourceFile, localFile, canMeta,
+  } = ctx;
+
+  function queueAsset(project, asset, after, { reference = false } = {}) {
+    const ref = asset.id;
+    if (canMeta(project, asset)) store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
+    const proxyJob = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
+    const ids = [proxyJob.id];
+    const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound && asset.sound_status !== 'no decoder' && (!asset.sound.codec || decodableCodec(asset.sound.codec)));
+    let sound = null;
+    if (audio) {
+      ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [after] }).id);
+      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [after] });
+      ids.push(sound.id);
+      ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
+    }
+    const isRef = reference || store.assetPaths(ref, project).some((p) => p.reference);
+    if (asset.type === 'audio' || (isRef && audio)) {
+      const mJob = store.enqueueJob({ project, ref, kind: 'music', after: sound ? [sound.id] : [after] });
+      if (isRef && asset.type === 'video') ids.push(mJob.id);
+    }
+    if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
+    if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxyJob.id] }).id);
+    if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, 'vision.faces') === true) {
+      store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id] });
+    }
+    // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
+    if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxyJob.id] });
+    let seg = null;
+    if (asset.type !== 'image') seg = store.enqueueJob({ project, ref, kind: 'segment', after: ids });
+    store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
+  }
+
+  async function scan(job) {
+    const { folder, reference, skip: names = [], derived = false } = job.data;
+    const skipped = [];
+    const files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped });
+    const report = progress(job);
+    const probe = await actor('probe', 'ffprobe');
+    let added = 0;
+    let failed = 0;
+    for (const [i, file] of files.entries()) {
+      report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`);
+      try {
+        const real = await fsp.realpath(file);
+        const sampled = (await contentId(real)).id;
+        if (store.assetPaths(sampled, job.project).some((p) => p.path === real)) continue;
+        const { id, full, known, split } = await resolveAsset(store, real, sampled, { project: job.project });
+        if (split && store.assetPaths(id, job.project).some((p) => p.path === real)) continue;
+        const info = await inspect(real, 'path', { id });
+        const { asset, added: isNew } = store.recordAsset(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
+        if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
+        if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
+        if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }
+      } catch (e) {
+        failed++;
+        log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
+      }
+    }
+    return {
+      note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}`,
+      data: { files: files.length, added, failed, skipped: skipped.length },
+    };
+  }
+
+  async function proxy(job) {
+    const asset = store.getAsset(job.ref);
+    const file = sourceFile(job.project, asset.id);
+    const hold = store.holdOf(asset.id, file);
+    let m = withHold({ ...asset, path: file, hash: asset.id, hold: hold ?? undefined, reasons: asset.reasons ?? [], proxy: !!asset.proxy, plan: asset.plan });
+    const env = await actor('proxy', 'ffmpeg');
+    if (hold === true) {
+      store.assetMedia(env, asset.id, { status: 'held', poster_status: 'held' });
+      return { note: 'held: no proxy or poster is made' };
+    }
+    let soundStatus = asset.sound_status ?? asset.media?.sound_status ?? null;
+    if (asset.type === 'video' || asset.type === 'audio') {
+      const probed = await soundInfoOf(m);
+      if (probed.undecodable) {
+        soundStatus = 'no decoder';
+        const reasons = m.reasons.includes('sound cannot be decoded') ? m.reasons : [...m.reasons, 'sound cannot be decoded'];
+        m = { ...m, soundStream: null, sound_status: 'no decoder', reasons, proxy: true };
+      } else if (m.soundStream === undefined) {
+        m = { ...m, soundStream: probed.index };
+      }
+    }
+    if (asset.type === 'audio' && soundStatus === 'no decoder') {
+      store.assetMedia(env, asset.id, { status: 'no decoder', sound_status: 'no decoder', proxy: false, remux: false, reasons: m.reasons, note: 'sound cannot be decoded', poster_status: 'none' });
+      return NO_DECODER;
+    }
+    let serve = file;
+    let note = null;
+    let tag = null;
+    const remux = m.proxy && remuxHevc && remuxable(m);
+    try {
+      if (remux) {
+        const made = await makeRemux(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        serve = made.out;
+        note = made.note;
+        if (made.sound_status) soundStatus = made.sound_status;
+      } else if (m.proxy) {
+        const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        serve = made.out;
+        note = made.note;
+        tag = made.held_tag ?? null;
+        if (made.sound_status) soundStatus = made.sound_status;
+      }
+    } catch (e) {
+      if (asset.type === 'audio' && (isNoDecoderError(e) || /no sound stream ffmpeg can decode/i.test(e.message))) {
+        const reasons = m.reasons.includes('sound cannot be decoded') ? m.reasons : [...m.reasons, 'sound cannot be decoded'];
+        store.assetMedia(env, asset.id, { status: 'no decoder', sound_status: 'no decoder', proxy: false, remux: false, reasons, note: 'sound cannot be decoded', poster_status: 'none' });
+        return NO_DECODER;
+      }
+      throw e;
+    }
+    const reasons = soundStatus === 'no decoder' && !m.reasons.includes('sound cannot be decoded') ? [...m.reasons, 'sound cannot be decoded'] : m.reasons;
+    const update = {
+      status: 'ready', serve, proxy: !!m.proxy, remux: !!remux, reasons, note, held_tag: tag, poster_status: 'none',
+      ...(soundStatus ? { sound_status: soundStatus } : {}),
+    };
+    if (asset.type !== 'audio') {
+      try {
+        const p = await makePoster({ ...m, hold: hold ?? undefined }, serve, { posterDir: dirs.posters });
+        Object.assign(update, { poster: p.out, poster_at: p.at, poster_status: 'ready' });
+      } catch (e) {
+        Object.assign(update, { poster_status: 'failed', poster_error: e.message.split('\n')[0] });
+      }
+    }
+    store.assetMedia(env, asset.id, update);
+    return { note: remux ? `remuxed (${reasons.join(', ')})` : m.proxy ? `proxy made (${reasons.join(', ')})` : 'plays as it is' };
+  }
+
+  async function hash(job) {
+    const asset = store.getAsset(job.ref);
+    if (asset.full_hash) return { status: 'skipped', note: 'already hashed' };
+    const sha = await fullHash(sourceFile(job.project, asset.id));
+    store.assetHash(await actor('hash', 'sha256'), asset.id, sha);
+    return { note: 'hashed' };
+  }
+
+  // A post's media item: its proxy and poster, made with the hold on its file as it is now.
+  async function postMedia(job) {
+    const post = store.getPost(job.ref);
+    const m = post?.media.find((x) => x.n === job.data.n);
+    if (!m) return { status: 'skipped', note: 'the post or its media is gone' };
+    const hold = store.holdOf(m.asset, m.source ?? m.path);
+    if (hold === true) {
+      store.postMediaUpdate(post.id, m.n, { status: 'held', poster_status: 'held' });
+      return { note: 'held' };
+    }
+    const item = withHold({ ...m, hash: m.asset, hold: hold ?? undefined });
+    const update = {};
+    let served = m.path;
+    try {
+      if (item.proxy) {
+        const made = await makeProxy(item, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        served = made.out;
+        Object.assign(update, { serve: served, status: 'ready', note: made.note, ...(made.sound_status ? { sound_status: made.sound_status } : {}), held_tag: made.held_tag ?? null });
+      } else Object.assign(update, { serve: m.path, status: 'ready', held_tag: null });
+    } catch (e) {
+      store.postMediaUpdate(post.id, m.n, { status: 'failed', error: String(e.stderr || e.message).split('\n')[0], poster_status: 'none' });
+      throw e;
+    }
+    if (m.type !== 'audio') {
+      try {
+        const p = await makePoster(item, served, { posterDir: dirs.posters });
+        Object.assign(update, { poster: p.out, poster_at: p.at, poster_status: 'ready' });
+      } catch (e) {
+        Object.assign(update, { poster_status: 'failed', poster_error: e.message.split('\n')[0] });
+      }
+    } else update.poster_status = 'none';
+    store.postMediaUpdate(post.id, m.n, update);
+    return { note: item.proxy ? 'proxy made' : 'plays as it is' };
+  }
+
+  // What the file says about itself: the camera and software and when it was taken (class D), and
+  // where (class N: never through the door; the owner's own views show it). A still is read with
+  // ImageIO, a movie or sound file from ffprobe's format tags.
+  async function meta(job) {
+    const asset = store.getAsset(job.ref);
+    const file = asset && localFile(job.project, asset.id);
+    if (!file) return { status: 'skipped', note: 'no file on this Mac to read (an asset by reference to a board or library)' };
+    if (store.holdOf(asset.id, file) === true) return HELD;
+    const v = await extractor.info();
+    let m;
+    let env;
+    if (IMAGEIO_STILLS.has(path.extname(file).toLowerCase())) {
+      const s = await extractor.meta(file);
+      m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
+      env = extractorActor('meta', 'ImageIO', `${v.extract}; macOS ${v.os}`);
+    } else {
+      const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format', '-show_streams']), { timeoutMs: 30000 });
+      const probed = JSON.parse(stdout);
+      m = metaOfTags(probed.format?.tags ?? {}, probed.streams ?? []);
+      env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${v.ffmpeg}`);
+    }
+    const run1 = store.startRun(env, job.project, { asset: asset.id, params: { reader: META_READER } });
+    const day = typeof m.taken === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.taken) ? m.taken.slice(0, 10) : null;
+    store.observe(run1, [
+      { name: 'meta.camera', value: m.camera },
+      ...(m.taken ? [{ name: 'meta.taken', value: { time: m.taken, day } }] : []),
+      ...(m.place ? [{ name: 'meta.place', value: m.place, class: 'N' }] : []),
+    ]);
+    const device = [m.camera.make, m.camera.model].filter(Boolean).join(' ');
+    return { note: `${device || 'no camera named'}${m.taken ? `, taken ${day ?? m.taken}` : ''}${m.place ? ', with a place' : ''}` };
+  }
+
+  return { queueAsset, scan, proxy, hash, postMedia, meta };
+}

@@ -14,7 +14,7 @@ const USAGE = `usage: cut0 <command> [options]
              [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
-             [--agent <program>] [--agent-model <name>]   (the claude CLI that runs Ask and Agent requests)
+             [--agent <program>] [--agent-model <name>] [--max-runs <n>]   (the claude CLI that runs Ask and Agent requests)
              [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
   demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
                                             (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
@@ -237,7 +237,11 @@ async function main(argv) {
         boardDir: typeof a.board === 'string' ? a.board : undefined, loadLimit: a['load-limit'] ? Number(a['load-limit']) : undefined,
         claudeProjects: typeof a['claude-projects'] === 'string' ? a['claude-projects'] : undefined,
         claudeSkip: typeof a['claude-skip'] === 'string' ? a['claude-skip'] : undefined,
-        agent: { ...(typeof a.agent === 'string' ? { command: [a.agent] } : {}), ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}) },
+        agent: {
+          ...(typeof a.agent === 'string' ? { command: [a.agent] } : {}),
+          ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}),
+          ...(a['max-runs'] !== undefined ? { maxRuns: Number(a['max-runs']) } : {}),
+        },
         ...(typeof a.separate === 'string' ? { listen: { separate: (await import('../src/listen.mjs')).separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') } } : {}),
       });
       const quit = async () => { await d.stop(); process.exit(0); };

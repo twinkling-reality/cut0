@@ -41,11 +41,11 @@ import { callLine } from './activity-lines.mjs';
 
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
-const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
+const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, progressThrottleMs: 250, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
 const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project_title', 'project_premise', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'place_name', 'asset_label'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
 const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
-const STATES = ['running', 'agents', 'waiting', 'jobs'];
+const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
 const ON_EVENT = ['agents', 'waiting'];
 const ON_CALL = ['running', 'agents', 'waiting'];
@@ -204,8 +204,13 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     }),
     jobs: () => {
       const j = store.jobSummary();
-      return { total: j.total, finished: j.finished, idle: j.idle, by_status: j.by_status, running: j.running };
+      return { total: j.total, finished: j.finished, idle: j.idle, by_status: j.by_status, progress: j.progress, running: j.running };
     },
+    progress: () => ({
+      jobs: store.jobProgressSummary?.() ?? null,
+      batches: store.batchProgressSummary?.() ?? null,
+      items: store.listProgress?.({ limit: 100 }) ?? [],
+    }),
     followed: () => ({ sessions: followed() }),
   };
   // A state is filtered again only when its source gives another value or the head moved (a path
@@ -309,9 +314,24 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     setImmediate(flush);
   }
   const onCalls = () => wake(onCall);
+  let progressTimer = null;
+  let lastProgressAt = 0;
+  function flushProgress() {
+    progressTimer = null;
+    if (stopped || !clients.size) return;
+    lastProgressAt = o.now();
+    compute(['progress']);
+    for (const c of [...clients]) safely(c, () => sendState(c));
+  }
+  function onProgress() {
+    if (stopped || !clients.size || progressTimer) return;
+    const wait = Math.max(0, o.progressThrottleMs - (o.now() - lastProgressAt));
+    progressTimer = setTimeout(flushProgress, wait);
+    progressTimer.unref?.();
+  }
   function tick() {
     if (stopped) return;
-    compute(['jobs']);
+    compute(['jobs', 'progress']);
     for (const c of [...clients]) safely(c, () => sendState(c));
   }
   // Paused clients get no heartbeat: nothing is written to them until they drain.
@@ -384,10 +404,12 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   }
 
   store.activity.watch(onCalls);
+  store.watchProgress?.(onProgress);
   return {
     wake,
     tick,
     attach,
+    // GET /api/owner/stream and GET /api/board/events, once the daemon has checked it is the owner's board.
     serve(req, res) {
       const after = parseCursor(req.headers['last-event-id']);
       admit();
@@ -403,6 +425,8 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       if (stopped) return;
       stopped = true;
       store.activity.unwatch(onCalls);
+      store.unwatchProgress?.(onProgress);
+      if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
       const bye = frame({ event: 'close', data: JSON.stringify({ line: 'cut0 is stopping: open the stream again once it has started.' }) });
       for (const c of [...clients]) {
         safely(c, () => c.out.end(bye));
