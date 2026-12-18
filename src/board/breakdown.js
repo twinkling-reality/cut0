@@ -680,14 +680,15 @@ function drawChosen(lay, H) {
     kids.push(strip);
   }
   const dl = h('dl', { class: 'bd-rows' });
-  const row = (id, k, v, pale = false) => { const dd = h('dd', { class: pale ? 'bd-pale' : '', text: v }); dd.dataset.row = id; dl.append(h('dt', { text: k }), dd); };
+  const row = (id, k, v) => { const dd = h('dd', { text: v }); dd.dataset.row = id; dl.append(h('dt', { text: k }), dd); };
   if (kind === 'songs') {
     // A song: its length, its tempo when the read has it, and where it gives way to the next song.
     if (item.seconds) row('length', 'Length', span(item.seconds));
     if (item.bpm) row('tempo', 'Tempo', `${Math.round(item.bpm)} bpm`);
     if (item.next) { row('next', 'Next song', item.next.song.label); row('joins', 'Joins at', clock(item.next.at)); }
   } else {
-    row('film', 'In the film', inFilm ? `${span(inFilm.seconds)}, ${percent(inFilm.share)}` : 'Not in the film', !inFilm);
+    // How much is in the film; one not in the film says nothing here (the list it stands in says it).
+    if (inFilm) row('film', 'In the film', `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
     // A place's clips are those the places read puts there, when it has any.
     const placed = kind === 'places' ? placedOf(item) : [];
     row('clips', 'Clips', String(placed.length || ((inFilm ?? notUsed).assets ?? 0)));

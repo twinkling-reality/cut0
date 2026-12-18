@@ -78,7 +78,6 @@
 .breakdown .bd-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; flex: none; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .breakdown .bd-rows dt { color: var(--ink-3); white-space: nowrap; }
 .breakdown .bd-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.breakdown .bd-rows dd.bd-pale { color: var(--ink-3); }
 .breakdown .bd-parts-title { display: flex; align-items: center; flex: none; height: 22px; margin: 18px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .breakdown .bd-parts { display: grid; grid-template-columns: fit-content(70%) max-content; column-gap: var(--block); row-gap: 6px; flex: none; margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .breakdown .bd-parts dt { min-width: 0; color: var(--ink-3); overflow-wrap: anywhere; }
