@@ -5,7 +5,7 @@ import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
-import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
+import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
@@ -181,20 +181,25 @@ export function chosenOf(st) {
   const inRow = !!row && version === row;
   const question = down ? null : questionOf(node);
   const hold = down && version?.waits && verdictTarget({ down, version }) ? version : null;
-  const proposal = down || question ? null : proposalsAt(st, p.id)[0] ?? null;
+  const plan = down || question ? null : plansAt(st, p.id)[0] ?? null;
+  const proposal = down || question || plan ? null : proposalsAt(st, p.id)[0] ?? null;
   // What plays: the part as it plays in the film, else a version's own preview once built.
   const preview = inRow ? (inFilm(node) ? node.preview ?? row.preview ?? null : null) : version && version.state !== 'not built' ? version.preview ?? null : null;
   const playable = !!preview?.id && preview.status !== 'failed' && preview.status !== 'none' && (!!preview.ask || preview.status === 'ready');
   const versionsChoice = node.choices.find((c2) => c2.kind === 'versions');
   const canUse = down && !inRow && versionsChoice?.status === 'open' && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing;
-  return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, question, hold, proposal, preview, playable, canUse, key: down ? `vrow:${version.id}` : `part:${p.id}` };
+  return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, question, hold, plan, proposal, preview, playable, canUse, key: down ? `vrow:${version.id}` : `part:${p.id}` };
 }
 
-const ORDER = ['parts', 'versions', 'reasons', 'answer', 'accept', 'refuse', 'why', 'lift', 'decline', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
+const ORDER = ['parts', 'versions', 'reasons', 'answer', 'go', 'no', 'accept', 'refuse', 'why', 'lift', 'decline', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
 const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it' };
 function commandsOf(st, ch, long) {
   if (!ch) return [];
-  if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: SEND[st.ask.mode] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }];
+  if (st.ask?.on) {
+    const asking = (st.ask.mode ?? 'ask') === 'ask';
+    return [{ id: 'send', keys: ['Return'], label: SEND[st.ask.mode] ?? 'Send' }, panelOf(st, ch).exchanges.length > 1 && { id: 'earlier', keys: ['↑', '↓'], label: 'Earlier' },
+      asking && { id: 'to', keys: ['Tab'], label: 'To' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }].filter(Boolean);
+  }
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const ask = askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
@@ -203,6 +208,8 @@ function commandsOf(st, ch, long) {
     const n = ch.hold.waitsOptions.length;
     want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, n && { id: 'answer', keys: ch.hold.waitsOptions.slice(0, 3).map((_, i) => String(i + 1)), label: 'Answer' },
       { id: 'lift', keys: ['G'], label: 'Let it go ahead' }, { id: 'decline', keys: ['X'], label: 'Turn it down' }];
+  } else if (ch.plan) {
+    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, { id: 'go', keys: ['1'], label: 'Go' }, { id: 'no', keys: ['2'], label: 'No' }, ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' }];
   } else if (ch.proposal) {
     want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, ch.proposal.hidden && { id: 'reasons', keys: ['R'], label: 'Reasons' },
       { id: 'accept', keys: ['1'], label: 'Accept' }, { id: 'refuse', keys: ['2'], label: 'Decline' }, ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' }];
@@ -314,7 +321,7 @@ function drawMap(map, st, ch) {
     if (!seen(b)) return;
     const node = row.parts[i].node;
     const chosen = !!ch && ch.index === i;
-    const dot = questionOf(node) || proposalsAt(st, node.id).length > 0;
+    const dot = questionOf(node) || plansAt(st, node.id).length > 0 || proposalsAt(st, node.id).length > 0;
     const n = versionsOf(node).list.length;
     const tick = inFilm(node) && r.others > 0;
     const trunk = chosen && r.others > 0;
@@ -427,7 +434,7 @@ export function renderChapters(root, st, on) {
     column.replaceChildren(...(block ? [block] : []));
     column.dataset.part = String(ch.index);
     Object.assign(column.style, { left: `${band.left}px`, width: `${colW}px`, maxHeight: 'none' });
-    const block2 = askedBlock(st, ch.part.node.id, askedW, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf });
+    const block2 = askedBlock(st, ch.part.node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name ?? 'an agent' });
     if (block2) {
       if (!asked) asked = top.appendChild(h('div', { class: 'chapter-asked-place' }));
       asked.replaceChildren(block2);
@@ -538,21 +545,42 @@ export function renderChapters(root, st, on) {
   const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], viewsRow('film'));
   fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
   const spot = ch ? { x: band.left + colW + WORDS.beside, y: wordsTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: band.keysTop - LOWER.keysGap - wordsTop } : null;
-  const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, spot, view, calm));
+  const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, spot, calm));
   if (asked && st.ask.on && !list) asked.style.visibility = 'hidden';
   const fork = top.querySelector(':scope > svg.chapter-fork');
   if (fork) fork.style.visibility = playing || list ? 'hidden' : '';
   for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el) && !el.classList.contains('chapter-leaving')) el.remove();
 }
 
-function askPlace(st, ch, spot, view, calm) {
-  if (!ch || !st.ask.on || !spot) return { calm };
+export function receiversOf(st, ch) {
+  const node = ch?.part.node;
+  const working = (st.agents?.view()?.working ?? []).filter((x) => node && x.part && x.part === node.name);
+  return [{ kind: 'agent', name: working[0]?.title ?? null, model: working[0]?.model ?? null }, { kind: 'cut0', name: OWN, model: routeWords(st) }];
+}
+function routeWords(st) {
+  const fireworks = st.route === 'fireworks';
+  const to = fireworks ? 'Fireworks' : 'Anthropic';
+  const served = (st.runs ?? []).map((r) => r.served).find((s) => typeof s === 'string' && s.startsWith(to));
+  return served ?? (fireworks ? 'Fireworks, Nexus Auto' : 'Anthropic');
+}
+// What the panel holds for the chosen thing: what it is about, who gets it, and its exchanges
+// (the asks and runs about the part, or the version's last verdict).
+function panelOf(st, ch) {
   const node = ch.part.node;
   const v = ch.down ? ch.version : null;
-  const img = st.media.get(`still:${ch.key}`);
-  const about = { name: v ? v.label : node.name, sub: v ? node.name : ch.question ? 'A question waits here' : null, src: img?.src ?? null, trim: img?.dataset.trim ?? null };
-  const who = (view?.working ?? []).filter((x) => x.part && x.part === node.name).map((x) => x.title);
-  return { place: spot, about, who, calm, partId: node.id, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf };
+  const mode = st.ask.mode ?? 'ask';
+  const to = receiversOf(st, ch)[mode === 'ask' ? st.ask.to ?? 0 : 0];
+  let exchanges = [];
+  if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name ?? 'an agent' });
+  else if (mode === 'verdict' && v?.verdict) {
+    const d = v.verdict;
+    exchanges = [{ key: 'verdict', text: [VERDICT_WORDS[d.status] ?? d.status, d.text].filter(Boolean).join('. '), state: 'answered', who: d.by ? `From ${d.by}` : null, when: dayOf(d.at) }];
+  }
+  return { about: v && mode !== 'version' ? v.label : node.name, to, exchanges };
+}
+function askPlace(st, ch, spot, calm) {
+  if (!ch || !st.ask.on || !spot) return { calm };
+  return { place: spot, calm, ...panelOf(st, ch) };
 }
 
 // A day as "16 Dec" (a bare date is read as that day wherever he is), or null.
@@ -576,11 +604,16 @@ export function stateOf(v, node) {
 
 export function proposalsAt(st, partId) {
   const all = st.film?.proposals ?? [];
-  if (!all.length) return [];
+  return all.length ? all.filter((p) => partOnLine(st, p.at) === partId) : [];
+}
+function partOnLine(st, id) {
   const parts = st.row.parts ?? [];
   const ids = new Set(parts.map((p) => p.id));
-  const topOf = (id) => { for (let i = 0; id && i < 50; i++) { if (ids.has(id)) return id; id = st.film.byId.get(id)?.parent ?? null; } return null; };
-  return all.filter((p) => (topOf(p.at) ?? parts[0]?.id) === partId);
+  for (let i = 0; id && i < 50; i++) { if (ids.has(id)) return id; id = st.film.byId.get(id)?.parent ?? null; }
+  return parts[0]?.id ?? null;
+}
+export function plansAt(st, partId) {
+  return (st.runs ?? []).filter((r) => r.needs === 'plan' && partOnLine(st, r.scene) === partId);
 }
 const clock = (s) => (typeof s === 'number' && Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : null);
 export function changeWords(p, film) {
@@ -616,6 +649,13 @@ export function readingOf(st, ch) {
     lines.push(h('p', { class: 'reading-question', text: v.waits }));
     if (v.waitsOptions.length) lines.push(h('ol', { class: 'reading-answers' }, ...v.waitsOptions.map((o, i) => h('li', {}, h('span', { class: 'reading-n', text: String(i + 1) }), h('span', { class: 'reading-answer', text: o.label })))));
     lines.push(h('p', { class: 'reading-who', text: [`${v.label}, held by ${v.waitsBy ?? 'an agent'}`, v.waitsTime ? agoOf(v.waitsTime) : null].filter(Boolean).join(', ') }));
+  } else if (ch.plan) {
+    const r = ch.plan;
+    const plan = st.plans?.get(r.run) ?? null;
+    lines.push(h('p', { class: 'reading-question', text: r.title ?? r.request ?? 'A change, planned' }));
+    if (plan?.lines?.length) lines.push(h('ol', { class: 'reading-answers reading-plan' }, ...plan.lines.map((t) => h('li', {}, h('span', { class: 'reading-answer', text: t })))));
+    if (plan?.estimate) lines.push(h('p', { class: 'reading-reason', text: plan.estimate }));
+    lines.push(h('p', { class: 'reading-who', text: [r.by?.name ?? r.agent?.name ?? OWN, r.time ? agoOf(r.time) : null].filter(Boolean).join(', ') }));
   } else if (ch.proposal) {
     const p = ch.proposal;
     const all = st.film.proposals ?? [];

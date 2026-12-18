@@ -33,7 +33,10 @@ const st = {
   // for, whether the part is opened (level 2), whether the agents' list is open, the commands shown.
   // The owner's asks to the agents (/api/board/asks, newest first), and the ask line: whether it has
   // the keys, the last one sent until the read has it, and the last refusal, each by part.
-  asks: [], ask: { on: false, mode: 'ask', pick: null, line: null, text: '', sent: null, refused: null },
+  asks: [], ask: { on: false, mode: 'ask', pick: null, line: null, text: '', at: 0, to: 0, sent: null, refused: null },
+  // cut0's own runs in this project (/api/board/runs), and the route its runs take (the project's
+  // run.route setting in the state read).
+  runs: [], route: null, plans: new Map(),
   chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set() },
 };
 
@@ -78,12 +81,17 @@ function say(line) { st.said = line; draw(); }
 async function reread() {
   lastRead = Date.now();
   try {
-    const [story, explain, asks] = await Promise.all([
+    const [story, explain, asks, runs] = await Promise.all([
       api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`),
       api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}`).catch(() => null),
       api.read(`/api/board/asks?project=${encodeURIComponent(st.project)}`).catch(() => null),
+      api.read(`/api/board/runs?project=${encodeURIComponent(st.project)}&limit=100`).catch(() => null),
     ]);
     if (Array.isArray(asks?.asks)) st.asks = asks.asks;
+    if (Array.isArray(runs?.runs)) st.runs = runs.runs;
+    const waiting = st.runs.filter((r) => r.needs === 'plan' && typeof r.run === 'string');
+    const plans = await Promise.all(waiting.map((r) => api.read(`/api/board/runs/${encodeURIComponent(r.run)}`).catch(() => null)));
+    st.plans = new Map(waiting.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null } : null]));
     // What the daemon explains of the film: each part's methods, hidden reasons and open notes.
     st.explain = explain;
     setRead(story);
@@ -401,6 +409,8 @@ function chapterDo(id) {
   if (id === 'new') { if (shown.has('new')) on.panelOpen('version'); return; }
   if (id === 'download') { if (ch.down && !st.ask.on) root.querySelector('.chapter-chosen .reading-download')?.click(); return; }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
+  if (id === 'earlier') { if (shown.has('earlier')) on.askStep(1); return; }
+  if (id === 'to') { if (shown.has('to')) on.askTo(); return; }
   // One panel at a time: the agents' card closes the ask, and the ask the card.
   if (id === 'agents') { if (shown.has('agents')) { if (st.ask.on) on.askCancel(); st.chap.agents = !st.chap.agents; draw(); } return; }
   if (id === 'left' || id === 'right') {
@@ -424,6 +434,11 @@ function chapterDo(id) {
     else if (id === 'lift' && shown.has('lift')) ownerOp({ op: 'hold_lift', project: st.project, branch }, 'It goes ahead.');
     else if (id === 'decline' && shown.has('decline')) ownerOp({ op: 'hold_decline', project: st.project, branch }, 'Turned down.');
     return;
+  }
+  if (ch.plan) {
+    if (id === 'answer:1' && shown.has('go')) ownerOp({ op: 'run_go', run: ch.plan.run }, 'It goes ahead.');
+    else if (id === 'answer:2' && shown.has('no')) ownerOp({ op: 'run_decline', run: ch.plan.run }, 'Not this one.');
+    if (id.startsWith('answer:')) return;
   }
   if (ch.proposal) {
     const p = ch.proposal;
@@ -479,10 +494,15 @@ on.panelOpen = (mode) => {
   if (st.gone || !st.read || !ok) return;
   stopChapterPlay();
   st.chap.agents = false;
-  Object.assign(st.ask, { on: true, mode, pick: null, line: null, text: '' });
+  Object.assign(st.ask, { on: true, mode, pick: null, line: null, text: '', at: 0, to: 0 });
   draw();
   root.querySelector('.chapter-ask-field')?.focus();
 };
+on.askRedraw = () => draw();
+// Up for an earlier exchange, Down for a newer one; one shown at a time.
+on.askStep = (d) => { if (!st.ask.on) return; st.ask.at = Math.max(0, (st.ask.at ?? 0) + d); draw(); };
+// Tab: the other of the two that an ask reaches.
+on.askTo = () => { if (!st.ask.on || st.ask.mode !== 'ask') return; st.ask.to = st.ask.to ? 0 : 1; draw(); };
 on.verdictPick = (n) => { if (!st.ask.on || st.ask.mode !== 'verdict') return; st.ask.pick = n; st.ask.line = null; draw(); root.querySelector('.chapter-ask-field')?.focus(); };
 // Return in a verdict: the owner's verdict on the version (records.mjs validateVerdict); in a new
 // the panel closes when taken, and shows the daemon's refusal in its words when not.
@@ -531,13 +551,20 @@ on.askSend = async () => {
   const target = askTarget(st, chosenOf(st));
   const text = st.ask.text.trim();
   if (!st.ask.on || !target || !text) return;
-  const { label, part, ...where } = target;
+  const { part, ...where } = target;
+  // To the working agent: the owner's op ask_agent. To cut0's own agent: a new run, mode ask, on the
+  // part or the version (runner.mjs check).
+  const own = st.ask.to === 1;
   st.ask.text = '';
-  st.ask.sent = { part, text, status: 'open' };
+  st.ask.at = 0;
+  st.ask.sent = { part, text, status: 'open', to: own ? 'cut0' : 'agent' };
   st.ask.refused = null;
   draw();
   try {
-    await api.act([{ op: 'ask_agent', project: st.project, text, ...where }]);
+    if (own) {
+      const started = await api.post('/api/owner/run', { mode: 'ask', project: st.project, text, ...where });
+      if (typeof started?.run === 'string') st.ask.sent.run = started.run;
+    } else await api.act([{ op: 'ask_agent', project: st.project, text, ...where }]);
   } catch (e) {
     if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
     st.ask.sent = null;
@@ -573,6 +600,7 @@ async function bootBoard() {
   st.project = list.find((p) => p.id === asked)?.id ?? [...list.filter(holds)].sort(newest)[0]?.id ?? list[0]?.id ?? null;
   // The film's name: its project's title in the state read (the story read gives only its id).
   st.title = String(list.find((p) => p.id === st.project)?.title ?? '').trim() || st.project;
+  st.route = list.find((p) => p.id === st.project)?.settings?.['run.route'] ?? null;
   // For a probe that counts: how many projects, and the open one's place among them (no names).
   root.dataset.projects = String(list.length);
   root.dataset.open = String(list.findIndex((p) => p.id === st.project) + 1);
