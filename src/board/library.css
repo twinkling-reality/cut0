@@ -9,10 +9,6 @@
 .library .lib-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The search field: the key cap grey, 13 px. */
-.library .lib-search { height: 32px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
-.library .lib-search::placeholder { color: var(--ink-3); }
-.library .lib-search:focus { background: var(--hair); }
-@supports (corner-shape: squircle) { .library .lib-search { corner-shape: squircle; border-radius: 16px; } }
 
 
 .library .lib-groups { display: flex; flex-direction: column; overflow: hidden; }
@@ -41,10 +37,7 @@
 .library .lib-space { position: relative; }
 .library .lib-cell { position: absolute; left: 0; top: 0; cursor: pointer; }
 .library .lib-cell .lib-pic { position: absolute; }
-.library .lib-pic, .library .lib-large, .library .lib-moment { overflow: visible; border-radius: var(--r, 0); background: none; }
-
-.library .lib-pic.empty, .library .lib-large.empty, .library .lib-moment.empty, .library .lib-face.empty { background: var(--chapter-empty); }
-.library .empty[data-still=none] { background: none; border: 1px solid var(--hair); }
+.library .lib-pic, .library .lib-large, .library .lib-moment { overflow: visible; border-radius: var(--r, 0); }
 .library .lib-img, .library .lib-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
 .library .lib-cell-name { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; }
 .library .lib-cell-name > span { max-width: 100%; white-space: nowrap; overflow: hidden; }
@@ -107,5 +100,5 @@
 .library .lib-said-line ~ .lib-pale { display: block; margin-top: 4px; }
 .library .lib-part { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .library .lib-part:hover { text-decoration-color: var(--ink); }
-.library .lib-rename { width: 100%; height: 24px; margin: -3px 0; padding: 0 8px; border: 0; border-radius: 6px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); outline: none; user-select: text; -webkit-user-select: text; }
+.library .lib-rename { width: 100%; margin: -3px 0; }
 

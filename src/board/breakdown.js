@@ -494,7 +494,7 @@ function drawChosen(lay, H) {
   const notUsed = list.side === 'unused' ? item : sameIn('unused', kind, item);
   const name = nameOf(kind, item);
   const kids = [B.renaming?.id === item.id
-    ? h('input', { class: 'bd-rename', type: 'text', value: name ?? '', placeholder: 'Name', maxlength: '160', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' })
+    ? h('input', { class: 'field in-row bd-rename', type: 'text', value: name ?? '', placeholder: 'Name', maxlength: '160', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' })
     : h('p', { class: `bd-name${name ? '' : ' bd-pale'}`, text: name ?? NO_NAME })];
   const dl = h('dl', { class: 'bd-rows' });
   const row = (id, k, v, pale = false) => { const dd = h('dd', { class: pale ? 'bd-pale' : '', text: v }); dd.dataset.row = id; dl.append(h('dt', { text: k }), dd); };

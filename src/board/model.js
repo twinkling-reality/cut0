@@ -264,9 +264,24 @@ export function beatsOf(film) {
 }
 // A beat not built yet: it plays nothing, or the version in the film there is not built.
 const unbuiltBeat = (n, part) => (n.plays === 'nothing' && n.out - n.in <= 0) || currentOf(n)?.state === 'not built' || currentOf(part)?.state === 'not built';
+// The top-level part a scene is, or is inside.
+const topOf = (film, n) => { let id = n.id; for (let i = 0; i < 50; i++) { const up = film.byId.get(id)?.parent; if (!up || up === film.root.id) break; id = up; } return film.byId.get(id) ?? n; };
+// The parts something waits at: a scene change naming a scene in it, or a run's plan (runner.mjs
+// needs "plan") on a scene in it.
+export function waitingParts(film, runs = []) {
+  const at = new Set();
+  const mark = (id) => { const n = id && film.byId.get(id); if (n) at.add(topOf(film, n).id); };
+  for (const p of film.proposals ?? []) { mark(p.at); for (const s of p.scenes ?? []) mark(s); }
+  for (const r of runs ?? []) if (r?.needs === 'plan') mark(r.scene);
+  return at;
+}
 // The parts in film order from the beats (beatsOf): each with whether anything in it is built and
-export function storyParts(film, beats, pic = () => false) {
-  const top = (n) => { let id = n.id; for (let i = 0; i < 50; i++) { const up = film.byId.get(id)?.parent; if (!up || up === film.root.id) break; id = up; } return film.byId.get(id) ?? n; };
+// the first beat with a picture to come (`pic(it)`). A part is drawn only when it plays in the
+// film, or has a version (built, or planned and not built), or a plan or a scene change waits at it
+// (`waiting`, from waitingParts); a part with none of those is left out, its stored question with
+// it. Drawn parts that play nothing come after those that play, in the read's order. A part with
+export function storyParts(film, beats, pic = () => false, waiting = new Set()) {
+  const top = (n) => topOf(film, n);
   const parts = [];
   for (const it of beats) {
     const node = top(it.node);
@@ -275,9 +290,10 @@ export function storyParts(film, beats, pic = () => false) {
     if (!unbuiltBeat(it.node, node)) p.built = true;
     if (!p.pic && pic(it)) p.pic = it;
   }
-  const kept = parts.filter((p) => (p.node.plays !== 'nothing' && p.length > 0) || p.node.versions.some((v) => !v.now));
+  const drawn = (n, length) => (n.plays !== 'nothing' && length > 0) || n.versions.some((v) => !v.now) || waiting.has(n.id);
+  const kept = parts.filter((p) => drawn(p.node, p.length));
   for (const n of film.root.children ?? []) {
-    if (kept.some((p) => p.id === n.id)) continue;
+    if (kept.some((p) => p.id === n.id) || !drawn(n, 0)) continue;
     kept.push({ id: n.id, node: n, built: false, pic: null, length: 0 });
   }
   for (const p of kept) {

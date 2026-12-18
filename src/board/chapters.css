@@ -126,10 +126,7 @@
 .chapters .ask-choice.on .frame-key { background: var(--ink); color: var(--page); }
 /* 6. The field, lowest: the Library's search field, the model that will answer at its right end. */
 .chapters .ask-field-box { position: relative; flex: none; }
-.chapters .chapter-ask-field { display: block; box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; }
-.chapters .chapter-ask-field::placeholder { color: var(--ink-3); }
-.chapters .chapter-ask-field:focus { background: var(--hair); }
-@supports (corner-shape: squircle) { .chapters .chapter-ask-field { corner-shape: squircle; border-radius: 16px; } }
+.chapters .chapter-ask-field { width: 100%; }
 .chapters .ask-model { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; pointer-events: none; }
 
 .chapters .chapter-asked { margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); }

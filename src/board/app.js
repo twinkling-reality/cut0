@@ -2,7 +2,7 @@
 // or the owner's passkey (the session is a cookie the page never reads), reads the film's story and
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
-import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, CanvasRefusal } from './model.js';
+import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, CanvasRefusal } from './model.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
@@ -42,7 +42,7 @@ const st = {
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && p.status !== 'failed'; };
-const rowOut = () => { st.row = filmMap(storyParts(st.film, beatsOf(st.film), hasPic), innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
+const rowOut = () => { st.row = filmMap(storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)), innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
 
 function draw() {
   if (st.gone) {

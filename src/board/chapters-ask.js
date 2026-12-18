@@ -103,7 +103,7 @@ export const ASK_LEAST = 230;
 export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null }) {
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
-    const field = h('input', { class: 'chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
+    const field = h('input', { class: 'field chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
     field.addEventListener('input', () => {
       st.ask.text = field.value;
       fitModel(panel);

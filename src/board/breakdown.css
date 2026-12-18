@@ -29,10 +29,7 @@
 .breakdown .bd-cell { cursor: pointer; }
 .breakdown .bd-cell .bd-pic { position: absolute; }
 .breakdown .bd-empty { position: absolute; left: 8px; top: 8px; white-space: nowrap; }
-.breakdown .bd-pic, .breakdown .bd-large { overflow: visible; border-radius: var(--r, 0); background: none; }
-
-.breakdown .bd-pic.empty, .breakdown .bd-large.empty { background: var(--chapter-empty); }
-.breakdown .empty[data-still=none] { background: none; border: 1px solid var(--hair); }
+.breakdown .bd-pic, .breakdown .bd-large { overflow: visible; border-radius: var(--r, 0); }
 .breakdown .bd-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
 /* A face: the whole frame placed by breakdown.js inside the picture and cut to its squircle. */
 @supports (corner-shape: squircle) { .breakdown .bd-pic, .breakdown .bd-large, .breakdown .bd-img { corner-shape: squircle; } }
@@ -80,7 +77,4 @@
 .breakdown .bd-parts dd { margin: 0; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Naming: the house field (the Library's search field) at the height of a row: the key cap grey,
    the hair grey while typing, a squircle of half its height, no border. */
-.breakdown .bd-rename { flex: none; width: 100%; height: 24px; margin: -3px 0; padding: 0 12px; border: 0; border-radius: 8px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
-.breakdown .bd-rename::placeholder { color: var(--ink-3); }
-.breakdown .bd-rename:focus { background: var(--hair); }
-@supports (corner-shape: squircle) { .breakdown .bd-rename { corner-shape: squircle; border-radius: 12px; } }
+.breakdown .bd-rename { flex: none; width: 100%; margin: -3px 0; }

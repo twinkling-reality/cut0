@@ -358,7 +358,7 @@ function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; 
 
 function build() {
   const el = h('section', { class: 'library', 'aria-label': 'Library' });
-  const search = h('input', { class: 'lib-search', type: 'text', placeholder: 'Search what is seen or said', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search what is seen or said' });
+  const search = h('input', { class: 'field lib-search', type: 'text', placeholder: 'Search what is seen or said', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search what is seen or said' });
   search.addEventListener('focus', () => { L.focus = 'search'; drawSoon(); });
   const grid = h('div', { class: 'lib-grid' }, h('div', { class: 'lib-space' }));
   grid.addEventListener('scroll', () => drawGrid(), { passive: true });
@@ -837,7 +837,7 @@ function goTo(scene) {
 // ---------- rename ----------
 
 function renameBox(value) {
-  const input = h('input', { class: 'lib-rename', type: 'text', value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name' });
+  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name' });
   return input;
 }
 async function saveRename(text) {

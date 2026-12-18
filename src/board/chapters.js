@@ -88,7 +88,12 @@ export function bandOf(W, H) {
 export function filmMap(parts, W, H, shape = () => null) {
   const band = bandOf(W, H);
   const room = band.right - band.left;
-  const aOf = (p) => { const pic = inFilm(p.node) ? p.pic : null; return { pic, a: pic ? shape(pic) ?? 16 / 9 : 16 / 9 }; };
+  const known = parts.map((p) => (inFilm(p.node) && p.pic ? shape(p.pic) : null)).filter((a) => a > 0);
+  const tally = new Map();
+  for (const a of known) tally.set(Math.round(a * 100), (tally.get(Math.round(a * 100)) ?? 0) + 1);
+  const commonest = [...tally].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
+  const usual = commonest ? known.find((a) => Math.round(a * 100) === commonest[0]) : 16 / 9;
+  const aOf = (p) => { const pic = inFilm(p.node) ? p.pic : null; return { pic, a: (pic ? shape(pic) : null) ?? usual }; };
   const shaped = parts.map((p) => ({ p, ...aOf(p) }));
   const g = PICK.gap;
   const tail = parts.length && building(parts.at(-1).node) ? STUB.at * g : 0;
@@ -130,8 +135,13 @@ export function versionsRow(st, ch, W) {
     let it = EMPTY;
     if (v === ch.row && inFilm(node) && part && !part.empty) it = part.it;
     else if (v !== ch.row && v.preview?.id && v.state !== 'not built') it = { node, preview: v.preview };
-    return { v, it, empty: it === EMPTY, key: `vrow:${v.id}`, a: it === EMPTY ? 16 / 9 : shapeKnown(st, it) ?? 16 / 9 };
+    return { v, it, empty: it === EMPTY, key: `vrow:${v.id}`, a: it === EMPTY ? null : shapeKnown(st, it) };
   });
+  const tally = new Map();
+  for (const o of list) if (o.a > 0) tally.set(Math.round(o.a * 100), [(tally.get(Math.round(o.a * 100))?.[0] ?? 0) + 1, o.a]);
+  const commonest = [...tally.values()].sort((x, y) => y[0] - x[0])[0]?.[1];
+  const usual = commonest ?? (part && !part.empty ? shapeKnown(st, part.it) : null) ?? 16 / 9;
+  for (const o of list) if (!(o.a > 0)) o.a = usual;
   const need = st.wordsNeed ?? LOWER.words;
   const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest, band.lowEnd - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
   const room = band.right - band.left;
@@ -445,7 +455,7 @@ export function renderChapters(root, st, on) {
     column?.remove(); column = null;
     asked?.remove(); asked = null;
   }
-  const need = Math.max(LOWER.least, ASK_LEAST, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
+  const need = st.chap.why && st.wordsNeed != null ? st.wordsNeed : Math.max(LOWER.least, ASK_LEAST, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
   st.wordsNeed = need;
   const vrow = versionsRow(st, ch, W);
   const lower = top.querySelector(':scope > .chapter-versions') ?? top.appendChild(h('div', { class: 'chapter-versions' }));

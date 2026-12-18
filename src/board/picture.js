@@ -27,6 +27,8 @@ export function faceCrop([x, y, w, hh], a, side) {
 }
 
 // A picture at a size, its corner the picture corner, its still inside and cut to its
+// shape. Without its still it is the empty fill, one look whether one is coming or not; `state`
+// (waiting or none) is kept on it for its view. With `crop` the still is the whole
 // frame placed at crop's box inside a cut, so only a part of it shows. Every still is trimmed by one
 export function setPicture(el, w, hh, img, state = 'waiting', crop = null) {
   const pw = w;
@@ -34,6 +36,7 @@ export function setPicture(el, w, hh, img, state = 'waiting', crop = null) {
   Object.assign(el.style, { width: `${pw}px`, height: `${ph}px` });
   el.style.setProperty('--r', `${pictureCorner(pw, ph)}px`);
   el.classList.toggle('empty', !img);
+  el.classList.toggle('pic-empty', !img);
   el.dataset.still = img ? 'ready' : state;
   let kid = img;
   if (img && crop) {
