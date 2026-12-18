@@ -152,6 +152,7 @@ const READS = {
   film: (p) => `/api/board/film?${new URLSearchParams({ project: p })}`,
   folders: (p) => `/api/board/folders?${new URLSearchParams({ project: p })}`,
   analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p })}`,
+  coverage: (p) => `/api/board/coverage?${new URLSearchParams({ project: p })}`,
   cc: () => '/api/board/claude-code',
   lanes: () => '/api/board/lanes',
   agents: () => '/api/board/agents',
@@ -182,6 +183,17 @@ const waiting = (k) => !S.d[k] && !S.failed.has(k);
 const unread = (k) => (S.failed.has(k) ? 'Could not be read' : null);
 const noneOf = (k, none) => (waiting(k) ? '' : unread(k) ?? none);
 const settingOp = (name) => (value) => ({ op: 'setting', project: S.project, name, value });
+
+// The share of the clips a layer covers, from the coverage read: "All", "97 percent" (never 100
+// short of all, never 0 above none), "None"; null when the read does not give it.
+function shareOf(c) {
+  const n = Number(c?.covered);
+  const all = Number(c?.total);
+  if (!Number.isFinite(n) || !Number.isFinite(all) || all <= 0 || n < 0) return null;
+  if (n >= all) return 'All';
+  if (n === 0) return 'None';
+  return `${clamp(Math.floor((n / all) * 100), 1, 99)} percent`;
+}
 
 //   absent     the value is not there ("None yet"): drawn pale
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
@@ -246,8 +258,9 @@ function groupsOf() {
     for (const g of made.slice(1, 4)) facts.push(['Earlier', [plural(g.assets, 'clip'), dayOf(g.last_time)].filter(Boolean).join(', ')]);
     if (made.length > 4) facts.push(['Earlier', `and ${made.length - 4} more`]);
     if (going) facts.push(['Now', `Analysing ${plural(going, 'clip')}${j.running ? `, ${j.running} at work` : ''}`]);
+    const share = shareOf(S.d.coverage?.layers?.[layer]);
     layers.push({
-      key: `layer:${layer}`, layer, name: word, value: now ? `${now.assets} of ${plural(total, 'clip')}` : 'Not yet', absent: !now, facts,
+      key: `layer:${layer}`, layer, name: word, value: share ?? (now ? `${now.assets} of ${plural(total, 'clip')}` : 'Not yet'), absent: share ? share === 'None' : !now, facts,
       blocked: layer === 'faces' && settingOf('vision.faces') !== true ? 'Find faces is off, so faces are not looked for again.' : null,
     });
   }
@@ -615,5 +628,5 @@ async function analyse() {
     me.said.set(r.key, { line: `Not queued. ${plain(e?.line ?? '', me.project)}`.trim(), refused: true });
   }
   me.busy = null;
-  await load(['state', 'analyzers']);
+  await load(['state', 'analyzers', 'coverage']);
 }
