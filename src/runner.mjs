@@ -604,17 +604,20 @@ export function createRunner({
     if (reply) {
       const clip = clipOf(run, reply.clip ?? text);
       const suggest = reply.suggest ? suggestOf(run, reply.suggest) : null;
+      const answerModel = run.models.at(-1) ?? run.agentModel ?? run.requestedModel ?? null;
       note(run, 'run_answer', {
         run: run.id, project: run.project, mode: run.mode, phase: run.phase, answer: text,
+        ...(answerModel ? { model: answerModel } : {}),
         reply: {
           line: reply.line, direction: reply.direction ?? null,
           why: reply.why ?? (run.mode === 'ask' && reply.rest.length ? cap(reply.rest.join(' '), 1000) : null),
           options: reply.options,
+          ...(answerModel ? { model: answerModel } : {}),
           ...(suggest ? { suggest } : {}),
         },
         clip,
         ...(suggest ? { suggest } : {}),
-      }, { cls: 'P', model: run.agentModel });
+      }, { cls: 'P', model: answerModel });
     }
     const exports = run.phase === 'make' ? q.exports.all(run.id).map((r) => r.record) : [];
     let options = [];
@@ -796,7 +799,7 @@ export function createRunner({
     let laneRoleName = null;
     if (b.lane !== undefined && b.lane !== null) {
       targetLane = checkTargetLane(b.lane, 'lane');
-      const lw = store.workOf?.(targetLane);
+      const lw = store.activeWorkOf?.(targetLane) ?? store.workOf?.(targetLane);
       if (lw && lw.project === b.project) {
         if (lw.scene) laneWorkScene = lw.scene;
         else if (lw.thread) laneWorkThread = lw.thread;
@@ -949,7 +952,7 @@ export function createRunner({
       exports: Number.isInteger(r.exports) ? r.exports : null,
       critic: r.critic === true,
       managedAutoGo: r.managedAutoGo === true,
-      seq: 0, client: null, agentModel: null, models: [], since: q.maxId.get().id ?? 0,
+      seq: 0, client: null, agentModel: null, requestedModel: r.model ?? null, models: [], since: q.maxId.get().id ?? 0,
       pending: [], pendingBytes: 0, pendingParent: null, uses: new Map(), seenUses: 0, matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
     live.set(r.id, run);
@@ -1336,6 +1339,9 @@ export function createRunner({
     const durationMs = wallMs !== null ? (phaseMsSum !== null ? Math.max(wallMs, phaseMsSum) : wallMs) : phaseMsSum;
     const stepsMs = Math.round(q.stepsMs.get(row.lane)?.ms ?? 0);
     const suggest = hideAns ? null : (aa?.suggest ?? aa?.reply?.suggest ?? null);
+    const ansModel = aa?.model ?? aa?.reply?.model ?? ansRow?.declared_model
+      ?? (Array.isArray(e.models) && e.models.length ? e.models.at(-1) : null)
+      ?? ready.model ?? a.model ?? null;
     return {
       run: row.lane,
       agent: { id: a.agent?.id ?? row.lane, name: agentName, ...(agentRole ? { role: agentRole } : {}), ...(agentMark ? { mark: agentMark } : {}) },
@@ -1346,7 +1352,7 @@ export function createRunner({
       state: stateWord,
       time: row.time, mode: a.mode, project: row.project,
       scene: a.work?.scene ?? null, thread: a.ask_thread ?? a.work?.thread ?? null, branch: a.branch ?? null,
-      range: a.range ?? null, request: a.request ?? null, model: a.model ?? null,
+      range: a.range ?? null, request: a.request ?? null, model: ansModel,
       status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
       needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
       starts_at: s.status === 'planned' && !s.held && (store.settingsOf(row.project)['run.start_after_s'] ?? 0) > 0
@@ -1392,7 +1398,10 @@ export function createRunner({
       else if (c.tool === 'run_plan') out.task.plan = c.args?.plan?.join('\n') ?? null;
       else if (c.tool === 'run_go') { out.task.plan = c.args?.plan ?? out.task.plan; out.task.plan_changed = c.args?.changed === true; }
       else if (c.tool === 'run_intent') { intent = { kind: 'intent', id, text: c.args?.intent ?? null, before: null }; out.reasons.push(intent); }
-      else if (c.tool === 'run_answer' && c.args?.reply?.why) out.reasons.push({ kind: 'why', id, text: hide ? HIDDEN : c.args.reply.why });
+      else if (c.tool === 'run_answer') {
+        if (c.args?.model || c.model) out.agent.model = c.args?.model ?? c.model ?? out.agent.model;
+        if (c.args?.reply?.why) out.reasons.push({ kind: 'why', id, text: hide ? HIDDEN : c.args.reply.why });
+      }
       else if (c.tool === 'run_pick') { if (c.args?.why) out.reasons.push({ kind: 'why', id, version: c.args.version, label: c.args.label, text: c.args.why }); }
       else if (!c.tool.startsWith('run_')) {
         if (intent && intent.before === null) intent.before = id;
@@ -1482,6 +1491,7 @@ export function createRunner({
     const endRow = ['versions', 'standing-noes'].includes(s.end?.reason) ? q.newest.get(lane, 'run_end') : null;
     const said = endRow ? lineOf({ ...endRow, args: json(endRow.args), result: json(endRow.result) }) : null;
     const revealedRun = store.listReveals(startRow.project).some((r) => r.choice === `run:${lane}`);
+    const replyModel = aa?.model ?? aa?.reply?.model ?? ans?.declared_model ?? sum.model ?? null;
     return {
       ...sum,
       plan: pa ? {
@@ -1492,6 +1502,7 @@ export function createRunner({
         ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
         direction: aa.reply?.direction ?? null,
         why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
+        model: replyModel,
         suggest: hide ? null : (aa.suggest ?? aa.reply?.suggest ?? null),
         ...(version ? { version: { id: version.id, name: version.name, downloaded: version.downloaded ?? null } } : {}),
         ...(s.end?.options ? {
@@ -1505,7 +1516,7 @@ export function createRunner({
           }),
         } : {}),
       } : null,
-      answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null } : null,
+      answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null, model: replyModel } : null,
       work: work(lane, sum, hide),
       ...trace,
     };

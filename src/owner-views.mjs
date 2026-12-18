@@ -470,16 +470,16 @@ export function createOwnerViews({ store, card = (a) => a }) {
         return boardCall(store, call);
       }
       const workSummary = (laneName) => {
-        const w = store.workOf?.(laneName);
+        const w = store.activeWorkOf?.(laneName);
         if (!w || (!w.scene && !w.thread)) return null;
-        const sc = w.scene ? store.sceneRow?.(w.project, w.scene) : null;
         return {
           project: w.project,
           scene: w.scene ?? null,
-          ...(sc && !sc.ended && sc.name ? { scene_name: sc.name } : {}),
+          ...(w.scene_name ? { scene_name: w.scene_name } : {}),
           thread: w.thread ?? null,
           run: w.run ?? null,
           by: w.by ?? null,
+          ...(w.reported ? { reported: true } : {}),
           time: w.time,
         };
       };
@@ -517,6 +517,10 @@ export function createOwnerViews({ store, card = (a) => a }) {
           scene: sceneId,
           status: rawStatus,
           limit,
+        }).map((a) => {
+          if (a.status !== 'answered') return a;
+          const model = a.model ?? (a.answered_by ? store.activity.laneModel(a.answered_by) : null) ?? null;
+          return { ...a, model };
         });
         return { project, asks };
       }

@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS agent_asks (
   answered_time TEXT,
   answered_ref TEXT,
   answer_text TEXT,
+  answered_model TEXT,
   class TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_asks_proj ON agent_asks (project, status, event);
@@ -95,7 +96,7 @@ export function checkAskInput(input, store, project) {
   } else if (branch?.scene && branch.scene !== 'film') {
     scene = branch.scene;
   } else if (lane) {
-    const w = store.workOf?.(lane);
+    const w = store.activeWorkOf?.(lane) ?? store.workOf?.(lane);
     if (w && w.project === project && w.scene) scene = w.scene;
   }
   const cls = input.class === undefined || input.class === null ? 'D' : input.class;
@@ -108,19 +109,20 @@ export function checkAskInput(input, store, project) {
 export function applyAgentAsks(db, ev, p) {
   if (ev.kind === 'agent_ask') {
     db.prepare(`INSERT OR REPLACE INTO agent_asks
-      (id, event, time, project, lane, role, scene, branch, text, status, answered_by, answered_event, answered_time, answered_ref, answer_text, class)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, NULL, NULL, NULL, ?)`)
+      (id, event, time, project, lane, role, scene, branch, text, status, answered_by, answered_event, answered_time, answered_ref, answer_text, answered_model, class)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, NULL, NULL, NULL, NULL, ?)`)
       .run(ev.ref, ev.id, ev.time, ev.project, p.lane ?? null, p.role ?? null, p.scene ?? null, p.branch ?? null, p.text, ev.class);
     return true;
   }
   if (ev.kind === 'agent_ask_reply') {
     const ids = Array.isArray(p.asks) ? p.asks : (p.ask ? [p.ask] : []);
     const upd = db.prepare(`UPDATE agent_asks
-      SET status = 'answered', answered_by = ?, answered_event = ?, answered_time = ?, answered_ref = ?, answer_text = ?
+      SET status = 'answered', answered_by = ?, answered_event = ?, answered_time = ?, answered_ref = ?, answer_text = ?, answered_model = ?
       WHERE id = ? AND project = ?`);
     const note = typeof p.note === 'string' && p.note.trim() ? singleLine(p.note, 500) : null;
+    const model = typeof p.model === 'string' && p.model.trim() ? singleLine(p.model, 120) : null;
     for (const id of ids) {
-      upd.run(ev.actor, ev.id, ev.time, p.ref ?? null, note, id, ev.project);
+      upd.run(ev.actor, ev.id, ev.time, p.ref ?? null, note, model, id, ev.project);
     }
     return true;
   }
@@ -143,6 +145,7 @@ const askRow = (r) => (r ? {
   answered_time: r.answered_time,
   answered_ref: r.answered_ref,
   answer_text: r.answer_text,
+  model: r.answered_model ?? null,
   class: r.class,
 } : null);
 
@@ -172,12 +175,13 @@ export function askStore({ db, tx, append }) {
       return db.prepare(`SELECT * FROM agent_asks WHERE project = ? AND status = 'open' AND (${clauses.join(' OR ')}) ORDER BY event ASC LIMIT ?`)
         .all(...args, lim).map(askRow);
     },
-    answerAsks(env, project, asks, { ref = null, note = null } = {}) {
+    answerAsks(env, project, asks, { ref = null, note = null, model = null } = {}) {
       const ids = checkAskIds(asks, 'answers_asks', {
         askExists: (id) => !!db.prepare('SELECT 1 FROM agent_asks WHERE id = ? AND project = ?').get(id, project),
       });
+      const cleanModel = typeof model === 'string' && model.trim() ? singleLine(model, 120) : null;
       return tx(() => append({ ...env, project, ref: ids[0], class: 'D' }, 'agent_ask_reply', {
-        asks: ids, ...(ref ? { ref } : {}), ...(note ? { note: singleLine(note, 500) } : {}),
+        asks: ids, ...(ref ? { ref } : {}), ...(note ? { note: singleLine(note, 500) } : {}), ...(cleanModel ? { model: cleanModel } : {}),
       }));
     },
   };

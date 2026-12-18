@@ -96,6 +96,7 @@ the single `divide` op that accepts all of a scene's suggested boundaries at onc
 | `question`, `context` | A decision's words, and a run's title as its question; null for the others. |
 | `status` | `open`, `picked`, `rejected`, `delegated`, `relayed` or `withheld`. |
 | `ruling` | The precedent that settled it (withheld when the reader may not see it), or null. |
+| `model` | When settled, the exact model that gave the relayed ruling (or null for a direct owner ruling). |
 | `options` | Its options (below). |
 | `compare` | For 2 to 4 options that can be shown: `{options, request, id, status, url}`, one grid preview of them played together on one clock. |
 | `withheld` | For versions: how many more versions there are that the reader may not see. |
@@ -171,9 +172,9 @@ open decisions of the scenes it came from.
 
 ## Who works where
 
-`{lane, by, scene, thread, run, since}`: the newest work of each lane with a live token, given a
-scene or a thread when its token was minted or its run started; a later mint without either ends
-it. `by` is the lane's `{lane, role, name, mark}`. A scene's work holds the scene and the scenes
+`{lane, by, scene, thread, run, since, reported?}`: the newest work of each lane with a live token, either given a
+scene or a thread when its token was minted or its run started (a later mint without either ends
+it), or reported by the lane via `lane_checkpoint` (`reported: true`, validated against live scenes without widening write permissions). `by` is the lane's `{lane, role, name, mark}`. A scene's work holds the scene and the scenes
 inside it; a thread's, the scenes it spans and the scenes inside them.
 
 ## The first cut

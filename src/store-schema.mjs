@@ -165,6 +165,7 @@ CREATE INDEX IF NOT EXISTS precedents_branches ON precedents (project, status, e
 CREATE INDEX IF NOT EXISTS precedent_levels_above ON precedent_levels (level, event) WHERE level <> 'work';
 CREATE INDEX IF NOT EXISTS claims_proj_live_event ON claims (project, event) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS claims_proj_pred_live ON claims (project, predicate, event) WHERE superseded_by IS NULL AND status <> 'rejected';
+CREATE INDEX IF NOT EXISTS checkpoints_lane_event ON checkpoints (lane, event);
 `;
 export const CALLS_INDEXES = "CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start';";
 
@@ -313,7 +314,10 @@ export function ensureSchema(db) {
         if (!hasCol('range_facts', col)) db.exec(`ALTER TABLE range_facts ADD COLUMN ${col} ${def}`);
       }
     }
-    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels))) {
+    if (hadAgentAsks && !hasCol('agent_asks', 'answered_model')) {
+      db.exec('ALTER TABLE agent_asks ADD COLUMN answered_model TEXT');
+    }
+    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || !hasCol('agent_asks', 'answered_model') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;

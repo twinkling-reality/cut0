@@ -10,7 +10,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { overlaps, underHold } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
-import { decodeFacePrint, clusterFaceDetections } from './faces.mjs';
+import { decodeFacePrint, clusterFaceDetections, sampleStillForRange } from './faces.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 
@@ -172,6 +172,8 @@ function buildAssetSignals(store, project, reader) {
       const hold = heldOf(assetId);
       if (hold === true) continue;
       const frames = Array.isArray(fObs.value.frames) ? fObs.value.frames : [];
+      const assetObj = assetById.get(assetId);
+      const isStill = assetObj?.type === 'image';
       for (const fr of frames) {
         const t = Number(fr?.t);
         if (!Number.isFinite(t)) continue;
@@ -181,26 +183,31 @@ function buildAssetSignals(store, project, reader) {
         for (let fi = 0; fi < list.length; fi++) {
           const vec = decodeFacePrint(list[fi]);
           if (!vec) continue;
-          detections.push({ asset: assetId, t, face_index: fi, vec });
+          detections.push({
+            asset: assetId,
+            t: isStill ? 0 : t,
+            is_still: isStill,
+            face_index: fi,
+            box: Array.isArray(list[fi].box) ? list[fi].box : null,
+            capture_quality: Number.isFinite(list[fi].capture_quality) ? list[fi].capture_quality : null,
+            vec,
+          });
         }
       }
     }
   }
   const clusters = facesEnabled && detections.length ? clusterFaceDetections(detections) : [];
   const personSampleById = new Map();
+  const personBoxById = new Map();
   for (const cl of clusters) {
     const namedRow = visibleNames.get(cl.id) ?? null;
-    const firstApp = cl.appearances?.[0] ?? null;
+    const firstApp = cl.appearances?.find((x) => x?.asset && assetById.get(x.asset)?.type === 'video') ?? cl.appearances?.[0] ?? null;
     if (isOwner && firstApp?.asset) {
-      const dur = assetById.get(firstApp.asset)?.duration ?? null;
-      const sIn = Math.max(0, round3((firstApp.t ?? 0) - 0.5));
-      const sOut = dur && dur > 0 ? Math.min(dur, Math.max(sIn + 0.5, round3((firstApp.t ?? 0) + 0.5))) : round3((firstApp.t ?? 0) + 0.5);
-      personSampleById.set(cl.id, {
-        project,
-        recipe: 'range',
-        of: dur && dur > 0 ? { asset: firstApp.asset, in: String(sIn), out: String(sOut) } : { asset: firstApp.asset },
-        ...(Array.isArray(firstApp.box) ? { box: firstApp.box } : {}),
-      });
+      const sample = sampleStillForRange(project, assetById.get(firstApp.asset), firstApp.t ?? 0);
+      if (sample) {
+        personSampleById.set(cl.id, sample);
+        if (Array.isArray(firstApp.box)) personBoxById.set(cl.id, firstApp.box);
+      }
     }
     for (const app of cl.appearances) {
       const dur = assetById.get(app.asset)?.duration ?? null;
@@ -212,6 +219,7 @@ function buildAssetSignals(store, project, reader) {
         name: namedRow?.name ?? null,
         named: !!namedRow?.name,
         ...(personSampleById.has(cl.id) ? { sample_still: personSampleById.get(cl.id) } : {}),
+        ...(personBoxById.has(cl.id) ? { sample_box: personBoxById.get(cl.id) } : {}),
         sources: ['vision.faces'],
       }, [a, b]);
     }
@@ -297,7 +305,8 @@ function buildAssetSignals(store, project, reader) {
           cs.assets += 1;
           cs.seconds += dur;
           if (!cs.sample_still && asset.type === 'video') {
-            cs.sample_still = { project, recipe: 'range', of: { asset: asset.id, in: '0', out: String(round3(Math.min(dur, 4))) } };
+            const end = Math.floor(dur * 1000) / 1000 || round3(dur);
+            cs.sample_still = { project, recipe: 'range', of: { asset: asset.id, in: 0, out: round3(Math.min(end, 4)) } };
           }
         }
         if (placeLabel) {
@@ -379,6 +388,7 @@ function recordProjected(acc, assetId, sig, srcIn, srcOut, dstIn, dstOut) {
           ...(e.name !== undefined ? { name: e.name, named: !!e.named } : {}),
           ...(e.cell ? { cell: e.cell } : {}),
           ...(e.sample_still ? { sample_still: e.sample_still } : {}),
+          ...(e.sample_box ? { sample_box: e.sample_box } : {}),
           intervals: [],
           clips: 0,
           assets: new Set(),
@@ -414,6 +424,7 @@ function finalizePresence(acc, durationS) {
         ...(isPeople ? { name: e.name ?? null, named: !!e.named } : {}),
         ...(e.cell ? { cell: e.cell } : {}),
         ...(e.sample_still ? { sample_still: e.sample_still } : {}),
+        ...(e.sample_box ? { sample_box: e.sample_box } : {}),
         seconds,
         share: durationS > 0 ? round3(Math.min(1, seconds / durationS)) : 0,
         clips: e.clips,

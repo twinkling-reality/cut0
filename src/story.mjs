@@ -320,7 +320,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const labels = cells.map((o) => o.label.trim());
       compare = { options: cells.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells: cells.map((o) => o.side), ...(labels.every((l) => LABEL.test(l)) ? { labels } : {}) }) };
     }
-    return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, options, compare };
+    return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, ...(ruling && !hidden ? { model: ruling.model ?? null } : {}), options, compare };
   }
   // An option's reasons: a decision's option `o` asked by `asker`, its version `b` and the steps made
   // for it. Until the choice is shown an agent reads the ones its lane wrote, each by its writer, and
@@ -586,16 +586,40 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   }
   const newestWork = new Map();
   for (const w of store.listWork(project)) newestWork.set(w.lane, w);
-  const working = [...newestWork.values()].filter((w) => tokened.has(w.lane) && (w.scene || w.thread)).map((w) => ({
-    lane: w.lane, by: byOf(w.lane), scene: w.scene, thread: w.thread, run: w.run, since: w.time, scenes: scopeOf(store, w.lane).scenes,
-  }));
+  const reportedByLane = new Map();
+  for (const rp of store.listReportedParts?.(project) ?? []) reportedByLane.set(rp.lane, rp);
+  const working = [];
+  const seenWorking = new Set();
+  for (const w of newestWork.values()) {
+    if (!tokened.has(w.lane) || (!w.scene && !w.thread)) continue;
+    const scScope = scopeOf(store, w.lane);
+    if (!scScope) continue;
+    const rp = reportedByLane.get(w.lane);
+    if (rp && rp.event > w.event && scScope.scenes.has(rp.scene)) {
+      working.push({
+        lane: w.lane, by: byOf(w.lane), scene: rp.scene, thread: w.thread, run: w.run, since: rp.time, reported: true, scenes: store.scenesUnder(project, rp.scene),
+      });
+    } else {
+      working.push({
+        lane: w.lane, by: byOf(w.lane), scene: w.scene, thread: w.thread, run: w.run, since: w.time, scenes: scScope.scenes,
+      });
+    }
+    seenWorking.add(w.lane);
+  }
+  for (const rp of reportedByLane.values()) {
+    if (seenWorking.has(rp.lane) || !tokened.has(rp.lane)) continue;
+    working.push({
+      lane: rp.lane, by: byOf(rp.lane), scene: rp.scene, thread: null, run: null, since: rp.time, reported: true, scenes: store.scenesUnder(project, rp.scene),
+    });
+  }
   const workOut = ({ scenes: _s, ...w }) => w;
   // The chats connected to this work: each lane with a live token that writes only here (connect.mjs,
   // or cut0 connect --project), by name, for the owner to see and disconnect. No token.
   const connected = [...tokened].filter((lane) => !/^run-/.test(lane) && writeScopeOf(store, lane)?.project === project).sort().map((lane) => {
     const w = writeScopeOf(store, lane);
+    const rp = reportedByLane.get(lane);
     const t = store.tokens().filter((x) => x.lane === lane && !x.revoked).pop();
-    return { lane, by: byOf(lane), scene: w.scene, thread: w.thread, since: t?.time ?? null };
+    return { lane, by: byOf(lane), scene: w.scene ?? rp?.scene ?? null, thread: w.thread, since: t?.time ?? null };
   });
   function sceneFieldOf(n, col, claimsMap) {
     const r = n.row;

@@ -191,8 +191,9 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
   const qLaneRole = db.prepare('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1');
   const qLaneJoinLast = db.prepare('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1');
   const qTeamTitle = db.prepare('SELECT team_title FROM role_joins WHERE team = ? AND team_title IS NOT NULL ORDER BY event LIMIT 1');
-  const qLaneWork = db.prepare('SELECT project, scene, thread, run, by, time FROM scene_work WHERE lane = ? ORDER BY event DESC LIMIT 1');
-  const qLiveScene = db.prepare('SELECT name FROM scenes WHERE project = ? AND id = ? AND ended IS NULL');
+  const qLaneWork = db.prepare('SELECT event, project, scene, thread, run, by, time FROM scene_work WHERE lane = ? ORDER BY event DESC LIMIT 1');
+  const qLaneReported = db.prepare("SELECT event, time, data FROM checkpoints WHERE lane = ? AND json_type(data, '$.scene') IS NOT NULL ORDER BY event DESC LIMIT 1");
+  const qLiveScene = db.prepare("SELECT name FROM scenes WHERE project = ? AND id = ? AND status = 'live' AND ended IS NULL");
   const qRolesOpen = db.prepare('SELECT * FROM roles WHERE merged_into IS NULL ORDER BY event');
   const qCurrentLanes = db.prepare('SELECT lane, role, max(event) AS event FROM role_joins GROUP BY lane');
   const qLastCalls = db.prepare('SELECT c.* FROM calls c JOIN (SELECT lane, max(id) AS id FROM calls WHERE lane IN (SELECT lane FROM role_joins) GROUP BY lane) m ON c.id = m.id');
@@ -227,7 +228,31 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     if (typeof lane !== 'string' || !lane) return null;
     try {
       const w = qLaneWork.get(lane);
-      if (!w || (!w.scene && !w.thread)) return null;
+      const hasAssigned = !!(w && (w.scene || w.thread));
+      let rep = null;
+      const cp = qLaneReported.get(lane);
+      if (cp) {
+        try {
+          const d = JSON.parse(cp.data);
+          if (typeof d?.scene === 'string' && typeof d?.project === 'string') {
+            const sc = qLiveScene.get(d.project, d.scene);
+            if (sc) rep = { event: cp.event, time: cp.time, project: d.project, scene: d.scene, scene_name: sc.name ?? null };
+          }
+        } catch { /* ignore malformed checkpoint */ }
+      }
+      if (rep && (!hasAssigned || (w.project === rep.project && rep.event > w.event))) {
+        return {
+          project: rep.project,
+          scene: rep.scene,
+          ...(rep.scene_name ? { scene_name: rep.scene_name } : {}),
+          thread: hasAssigned ? (w.thread ?? null) : null,
+          run: hasAssigned ? (w.run ?? null) : null,
+          by: 'agent',
+          reported: true,
+          time: rep.time,
+        };
+      }
+      if (!hasAssigned) return null;
       const sc = w.scene ? qLiveScene.get(w.project, w.scene) : null;
       return {
         project: w.project,
@@ -323,7 +348,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
           const sk = `${w.project}/${w.scene}`;
           if (!seenScene.has(sk)) {
             seenScene.add(sk);
-            laneWorks.push({ project: w.project, scene: w.scene, ...(w.scene_name ? { scene_name: w.scene_name } : {}) });
+            laneWorks.push({ project: w.project, scene: w.scene, ...(w.scene_name ? { scene_name: w.scene_name } : {}), ...(w.reported ? { reported: true } : {}) });
           }
         }
       }

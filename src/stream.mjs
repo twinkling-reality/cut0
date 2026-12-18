@@ -160,7 +160,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     range_fact_check: (p) => pick(p, ['fact', 'checked', 'dispute']),
     note_status: (p) => pick(p, ['note', 'status', 'version', 'verified', 'reason']),
     agent_ask: (p) => pick(p, ['lane', 'role', 'scene', 'branch', 'text']),
-    agent_ask_reply: (p) => pick(p, ['asks', 'ref', 'note']),
+    agent_ask_reply: (p) => pick(p, ['asks', 'ref', 'note', 'model']),
     person_name: (p) => pick(p, ['person', 'name']),
     place_name: (p) => pick(p, ['cell', 'name']),
     asset_label: (p) => pick(p, ['asset', 'label']),

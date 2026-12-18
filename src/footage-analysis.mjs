@@ -1152,6 +1152,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       mean_distance: cl.mean_distance ?? null,
       ...(cl.box_height_mean !== undefined ? { box_height_mean: cl.box_height_mean } : {}),
       ...(isOwner && cl.sample_still ? { sample_still: cl.sample_still } : {}),
+      ...(isOwner && cl.sample_box ? { sample_box: cl.sample_box } : {}),
       clips,
     });
     for (const c of clips) {

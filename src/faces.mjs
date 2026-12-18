@@ -334,6 +334,19 @@ function timelineItemsFor(store, project, versionRef, reader) {
 
 const facesMemo = new WeakMap();
 
+// Build a strict POST /api/board/stills range request with numeric in/out seconds (no extra fields).
+export function sampleStillForRange(project, assetObj, t = 0) {
+  if (!assetObj?.id || assetObj.type !== 'video') return null;
+  const dur = typeof assetObj.duration === 'number' && Number.isFinite(assetObj.duration) && assetObj.duration > 0 ? assetObj.duration : null;
+  if (!dur) return null;
+  const end = Math.floor(dur * 1000) / 1000 || round3(dur);
+  const center = Math.max(0, Math.min(end, Number.isFinite(Number(t)) ? Number(t) : 0));
+  let to = Math.min(end, round3(Math.max(0.5, center + 0.5)));
+  let from = Math.max(0, round3(Math.min(center - 0.5, to - 0.5)));
+  if (to <= from) { from = 0; to = end; }
+  return { project, recipe: 'range', of: { asset: assetObj.id, in: from, out: to } };
+}
+
 export function facesOfProject(store, project, { version = null, endS = DEFAULT_END_S, reader = OWNER_READER } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
@@ -399,27 +412,21 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   }
 
   const rawNameMap = store.personNameMap?.(project) ?? new Map();
-  const sampleStillOf = (cl) => {
-    const app = cl.appearances?.[0];
-    if (!app?.asset) return null;
-    const aObj = store.getAsset(app.asset);
-    const dur = typeof aObj?.duration === 'number' && Number.isFinite(aObj.duration) && aObj.duration > 0 ? aObj.duration : null;
-    const from = Math.max(0, round3((app.t ?? 0) - 0.5));
-    const to = dur ? Math.min(dur, Math.max(from + 0.5, round3((app.t ?? 0) + 0.5))) : round3((app.t ?? 0) + 0.5);
-    return {
-      project,
-      recipe: 'range',
-      of: dur ? { asset: app.asset, in: String(from), out: String(to) } : { asset: app.asset },
-      ...(Array.isArray(app.box) ? { box: app.box } : {}),
-    };
+  const sampleInfoOf = (cl) => {
+    const app = cl.appearances?.find((x) => x?.asset && store.getAsset(x.asset)?.type === 'video') ?? cl.appearances?.[0];
+    if (!app?.asset) return { sample: null, box: null };
+    const sample = sampleStillForRange(project, store.getAsset(app.asset), app.t ?? 0);
+    const box = sample && Array.isArray(app.box) ? app.box : null;
+    return { sample, box };
   };
   const clusters = clusterFaceDetections(detections).map((cl) => {
     const named = rawNameMap.get(cl.id);
-    const sample = isOwner ? sampleStillOf(cl) : null;
+    const { sample, box } = isOwner ? sampleInfoOf(cl) : { sample: null, box: null };
     return {
       ...cl,
       ...(named && (isOwner || reader.seen(project, named.class)) ? { name: named.name } : {}),
       ...(sample ? { sample_still: sample } : {}),
+      ...(box ? { sample_box: box } : {}),
     };
   });
 

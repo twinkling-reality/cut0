@@ -616,7 +616,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
     const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
     const laneRoleKey = laneNow ? (store.roleOfLane?.(laneNow)?.role ?? null) : null;
-    const openAsks = none || outOfScope ? [] : (store.openAsksFor?.(project, { lane: laneNow || null, role: laneRoleKey, scene }) ?? [])
+    const reportedScene = !scene && laneNow ? (() => {
+      const aw = store.activeWorkOf?.(laneNow);
+      return aw?.project === project ? aw.scene : null;
+    })() : null;
+    const openAsks = none || outOfScope ? [] : (store.openAsksFor?.(project, { lane: laneNow || null, role: laneRoleKey, scene: scene ?? reportedScene }) ?? [])
       .filter((ak) => seen(project, ak.class))
       .map((ak) => ({
         id: ak.id, time: ak.time, lane: ak.lane, role: ak.role, scene: ak.scene, branch: ak.branch, text: ak.text,

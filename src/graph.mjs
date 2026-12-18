@@ -710,7 +710,7 @@ export function graphStore(ctx) {
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
         ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
-        ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}),
+        ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}), ...(relayed && env.relayed_model ? { model: env.relayed_model } : {}),
       },
     };
   }
@@ -1349,7 +1349,7 @@ export function graphStore(ctx) {
       id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
       choice: d.choice, scene: row.scene, topics: d.topics, question: d.question, options: d.options,
       context: d.context ?? null, post: d.post ?? null, branch: d.branch ?? null, source: d.source ?? null,
-      superseded_by: row.superseded_by, status, ruling: live ? live.id : null, precedents: rulings.map((p) => p.id),
+      superseded_by: row.superseded_by, status, ruling: live ? live.id : null, ...(live ? { model: live.model ?? null } : {}), precedents: rulings.map((p) => p.id),
     };
   }
   function precedentOut(row, decisionData = undefined) {
@@ -1365,7 +1365,9 @@ export function graphStore(ctx) {
     return {
       id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
       ...lv,
-      voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}), class: row.class,
+      voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}),
+      model: p.model ?? (p.relayed_by ? ctx.laneModel?.(p.relayed_by) ?? null : null),
+      class: row.class,
       decision: p.decision ?? null, scene: row.scene, thread: p.thread ?? null, topics: p.topics ?? [],
       question: d?.question ?? p.question ?? null,
       options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : versions ? [...versions].map(([id, l]) => ({ id, label: l })) : (p.options ?? []).map((o) => ({ label: o })),

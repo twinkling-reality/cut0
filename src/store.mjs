@@ -321,7 +321,12 @@ export function openStore(file, {
     if (author === 'relayed') out.relayed = true;
     return out;
   }
-  const answerOut = (row) => voice(row.event, row.time, row.author, row.data);
+  const commentOut = (row) => voice(row.event, row.time, row.author, row.data);
+  const answerOut = (row) => {
+    const out = voice(row.event, row.time, row.author, row.data);
+    const model = out.model ?? (out.relayed_by ? store.activity?.laneModel?.(out.relayed_by) ?? null : null);
+    return { ...out, model: model ?? null };
+  };
 
   function getPost(id) {
     if (typeof id !== 'string') return null;
@@ -329,7 +334,7 @@ export function openStore(file, {
     if (!row) return null;
     const data = JSON.parse(row.data);
     const answers = q.answersOf.all(id).map(answerOut);
-    const comments = q.commentsOf.all(id).map(answerOut);
+    const comments = q.commentsOf.all(id).map(commentOut);
     const older = [];
     for (let s = row.supersedes; s; s = q.postRow.get(s)?.supersedes) older.push(s);
     return {
@@ -1066,10 +1071,14 @@ export function openStore(file, {
       const list = (k) => cp[k] === undefined || (Array.isArray(cp[k]) && cp[k].every((x) => typeof x === 'string')) || problems.push({ field: k, fix: `${k} must be a list of strings.` });
       str('done'); str('next'); list('open_questions'); list('files');
       if (cp.cursor !== undefined && !(Number.isInteger(cp.cursor) && cp.cursor >= 0)) problems.push({ field: 'cursor', fix: 'cursor must be the "next" number from your last inbox read.' });
+      if (cp.project !== undefined && cp.project !== null && typeof cp.project !== 'string') problems.push({ field: 'project', fix: 'project must be a project id.' });
+      if (cp.scene !== undefined && cp.scene !== null && typeof cp.scene !== 'string') problems.push({ field: 'scene', fix: 'scene must be a scene id or null.' });
       if (problems.length) throw new Refusal(problems);
       const payload = { done: cp.done ?? '', next: cp.next ?? '', open_questions: cp.open_questions ?? [], files: cp.files ?? [] };
       if (cp.cursor !== undefined) payload.cursor = cp.cursor;
-      return tx(() => append(env, 'checkpoint', payload));
+      if (typeof cp.project === 'string' && cp.project) payload.project = cp.project;
+      if (cp.scene !== undefined) payload.scene = cp.scene;
+      return tx(() => append({ ...env, ...(payload.project ? { project: payload.project } : {}) }, 'checkpoint', payload));
     },
 
     postMediaUpdate(postId, n, info) {
@@ -1081,10 +1090,11 @@ export function openStore(file, {
     ownerAnswer(input, request) { return writeOwner([draftOf('answer', input, request)])[0]; },
     ownerConfirm(input, request) { return writeOwner([draftOf('confirm', input, request)])[0]; },
     ownerComment(input, request) { return writeOwner([draftOf('comment', input, request)])[0]; },
-    relay(lane, input) {
+    relay(lane, input, { model = null } = {}) {
       const post = getPost(input?.post);
       const r = validateRelay(input || {}, post);
-      return tx(() => append({ actor: 'relayed', type: 'agent', project: post.project, ref: post.id }, 'answer', { ...r, relayed_by: lane }));
+      const cleanModel = typeof model === 'string' && model.trim() ? singleLine(model, 120) : null;
+      return tx(() => append({ actor: 'relayed', type: 'agent', project: post.project, ref: post.id }, 'answer', { ...r, relayed_by: lane, ...(cleanModel ? { model: cleanModel } : {}) }));
     },
 
     listPosts({ project, lane, kind, all = false } = {}) {
@@ -1104,7 +1114,7 @@ export function openStore(file, {
     inbox(lane, after = 0, limit = 100) {
       const roleObj = store.roleOfLane?.(lane) ?? null;
       const roleKeyStr = roleObj?.role ?? null;
-      const wRow = store.workOf?.(lane) ?? null;
+      const wRow = store.activeWorkOf?.(lane) ?? store.workOf?.(lane) ?? null;
       const workJoin = store.workOfLane?.(lane) ?? null;
       const workProject = wRow?.project ?? workJoin?.project ?? null;
       const workScene = wRow?.scene ?? null;
@@ -1130,7 +1140,8 @@ export function openStore(file, {
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
         if (r.kind === 'precedent') {
-          return { event: id, type: 'precedent', project: r.project, precedent: r.ref, class: r.class, ...v };
+          const model = v.model ?? (v.relayed_by ? store.activity?.laneModel?.(v.relayed_by) ?? null : null);
+          return { event: id, type: 'precedent', project: r.project, precedent: r.ref, class: r.class, ...v, model: model ?? null };
         }
         if (r.kind === 'version_hold') {
           return { event: id, type: 'version_hold', project: r.project, branch: r.ref, class: r.class, ...v };
@@ -1144,7 +1155,8 @@ export function openStore(file, {
         }
         const target = r.kind === 'verdict' ? q.claim.get(r.ref) : q.postRow.get(r.ref);
         const about = r.kind === 'verdict' ? { claim: r.ref, predicate: target?.predicate, subject: target?.subject } : { post: r.ref, post_title: target?.title, post_kind: target?.kind };
-        return { event: id, type: r.kind, project: r.project, ...about, ...v };
+        const answerModel = r.kind === 'answer' ? { model: (v.model ?? (v.relayed_by ? store.activity?.laneModel?.(v.relayed_by) ?? null : null)) ?? null } : {};
+        return { event: id, type: r.kind, project: r.project, ...about, ...v, ...answerModel };
       });
       return { lane, after, next: items.length ? items[items.length - 1].event : after, more, items };
     },
@@ -1152,6 +1164,71 @@ export function openStore(file, {
     lastCheckpoint(lane) {
       const row = db.prepare('SELECT * FROM checkpoints WHERE lane = ? ORDER BY event DESC LIMIT 1').get(lane);
       return row ? { event: row.event, time: row.time, ...JSON.parse(row.data) } : null;
+    },
+    reportedPartOf(lane) {
+      if (typeof lane !== 'string' || !lane) return null;
+      const row = db.prepare("SELECT event, time, data FROM checkpoints WHERE lane = ? AND json_type(data, '$.scene') IS NOT NULL ORDER BY event DESC LIMIT 1").get(lane);
+      if (!row) return null;
+      let d;
+      try { d = JSON.parse(row.data); } catch { return null; }
+      if (d.scene === null || typeof d.scene !== 'string' || typeof d.project !== 'string') return null;
+      const sc = store.sceneRow?.(d.project, d.scene);
+      if (!sc || sc.status !== 'live' || sc.ended) return null;
+      return { event: row.event, time: row.time, project: d.project, scene: d.scene, scene_name: sc.name ?? null, reported: true };
+    },
+    activeWorkOf(lane) {
+      if (typeof lane !== 'string' || !lane) return null;
+      const assigned = store.workOf?.(lane) ?? null;
+      const hasAssigned = !!(assigned && (assigned.scene || assigned.thread));
+      const reported = store.reportedPartOf(lane);
+      if (reported && (!hasAssigned || (assigned.project === reported.project && reported.event > assigned.event))) {
+        return {
+          project: reported.project,
+          scene: reported.scene,
+          ...(reported.scene_name ? { scene_name: reported.scene_name } : {}),
+          thread: hasAssigned ? (assigned.thread ?? null) : null,
+          run: hasAssigned ? (assigned.run ?? null) : null,
+          by: 'agent',
+          reported: true,
+          time: reported.time,
+          event: reported.event,
+        };
+      }
+      if (!hasAssigned) return null;
+      const sc = assigned.scene ? store.sceneRow?.(assigned.project, assigned.scene) : null;
+      return {
+        project: assigned.project,
+        scene: assigned.scene ?? null,
+        ...(sc && sc.status === 'live' && !sc.ended && sc.name ? { scene_name: sc.name } : {}),
+        thread: assigned.thread ?? null,
+        run: assigned.run ?? null,
+        by: assigned.by ?? null,
+        time: assigned.time,
+        event: assigned.event,
+      };
+    },
+    listReportedParts(project) {
+      const rows = db.prepare(`
+        SELECT c.lane, c.event, c.time, c.data
+        FROM checkpoints c
+        JOIN (
+          SELECT lane, max(event) AS event
+          FROM checkpoints
+          WHERE json_type(data, '$.scene') IS NOT NULL
+          GROUP BY lane
+        ) m ON c.lane = m.lane AND c.event = m.event
+        ORDER BY c.event
+      `).all();
+      const out = [];
+      for (const r of rows) {
+        let d;
+        try { d = JSON.parse(r.data); } catch { continue; }
+        if (d.project !== project || typeof d.scene !== 'string') continue;
+        const sc = store.sceneRow?.(project, d.scene);
+        if (!sc || sc.status !== 'live' || sc.ended) continue;
+        out.push({ lane: r.lane, event: r.event, time: r.time, project, scene: d.scene, scene_name: sc.name ?? null, reported: true });
+      }
+      return out;
     },
     pendingPostMedia() {
       return db.prepare('SELECT post, n, data FROM media').all()
@@ -1390,6 +1467,7 @@ export function openStore(file, {
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
     skills: () => store.skills(),
+    laneModel: (lane) => store.activity?.laneModel?.(lane) ?? null,
     sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread, threadsOver: store.threadsOver,
   }));
   if (stale) store.rebuild();

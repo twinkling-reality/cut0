@@ -17,6 +17,7 @@ import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv } from './time.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
+import { FILM } from './scenes.mjs';
 import { ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
@@ -63,6 +64,14 @@ export function createDoorTools({
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const muted = mutedBy(store);
   const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
+  const checkModel = (v, field = 'model') => {
+    if (v === undefined || v === null) return null;
+    if (typeof v !== 'string' || !v.trim() || v.length > 120) {
+      throw new Refusal({ field, fix: 'model is the name of the model you run on, up to 120 characters.' });
+    }
+    return v.trim();
+  };
+  const resolveModel = (ctx, explicit = null) => checkModel(explicit) ?? checkModel(ctx.model) ?? store.activity?.laneModel?.(ctx.lane) ?? null;
 
   // ---------- views an agent sees ----------
 
@@ -419,7 +428,9 @@ export function createDoorTools({
       if (Array.isArray(a.claims)) checkShape(a.claims, 'claims');
       if (hasPremise) checkShape(a.premise, 'premise');
       for (const k of lists) checkShape(a[k], k);
-      const who = env({ ...ctx, model: a.model ?? ctx.model });
+      const explicitModel = checkModel(a.model);
+      const answerModel = resolveModel(ctx, explicitModel);
+      const who = env({ ...ctx, model: explicitModel ?? ctx.model });
       const { ids, records, premiseRecorded, asksAnswered } = store.atomic(() => {
         const outIds = a.claims !== undefined ? store.propose(who, a.project, a.claims) : [];
         const outRecords = lists.length ? graph.writeLists(who, a.project, a, lists) : {};
@@ -431,7 +442,7 @@ export function createDoorTools({
         let answered = null;
         if (hasAsks) {
           const linkedRef = outRecords.branches?.[0] ?? outRecords.version_states?.[0] ?? outRecords.decisions?.[0] ?? outIds[0] ?? null;
-          const ev = store.answerAsks(who, a.project, a.answers_asks, { ref: linkedRef });
+          const ev = store.answerAsks(who, a.project, a.answers_asks, { ref: linkedRef, model: answerModel });
           answered = ev.id;
         }
         return { ids: outIds, records: outRecords, premiseRecorded: prem, asksAnswered: answered };
@@ -524,13 +535,16 @@ export function createDoorTools({
         const { hold: _h, ...file } = item;
         files.push({ ...file, n: i, asset: id, status: hold === true ? 'held' : item.status, poster_status: hold === true ? 'held' : item.poster_status });
       }
+      const explicitModel = checkModel(input.model);
+      const answerModel = resolveModel(ctx, explicitModel);
+      const who = env({ ...ctx, model: explicitModel ?? ctx.model });
       const was = new Map(holds.map((h) => [h.asset, JSON.stringify(store.heldOf(h.asset))]));
       const { post, duplicate } = store.atomic(() => {
-        const out = store.addPost(env(ctx), { ...p, media: pub }, files);
+        const out = store.addPost(who, { ...p, media: pub }, files);
         if (!out.duplicate) {
-          for (const h of holds) store.hold(env(ctx), { ...h, project: p.project });
+          for (const h of holds) store.hold(who, { ...h, project: p.project });
           if (input.answers_asks !== undefined) {
-            store.answerAsks(env(ctx), p.project, input.answers_asks, { ref: out.post.id, note: p.title });
+            store.answerAsks(who, p.project, input.answers_asks, { ref: out.post.id, note: p.title, model: answerModel });
           }
         }
         return out;
@@ -559,11 +573,71 @@ export function createDoorTools({
     lane_checkpoint(ctx, cp = {}) {
       need(ctx, 'post');
       sameLane(ctx, cp);
-      const bad = unknownFields(cp, ['done', 'next', 'open_questions', 'files', 'cursor', 'lane'], { what: 'lane_checkpoint' });
+      const bad = unknownFields(cp, ['done', 'next', 'open_questions', 'files', 'cursor', 'project', 'scene', 'lane'], { what: 'lane_checkpoint' });
       if (bad.length) throw new Refusal(bad);
-      checkShape({ done: cp.done, next: cp.next, open_questions: cp.open_questions }, 'checkpoint');
-      const ev = store.checkpoint(env(ctx), cp);
-      return { id: ev.id, line: `Checkpoint ${ev.id} stored for ${ctx.lane}${Number.isInteger(cp?.cursor) ? `; inbox cursor now ${cp.cursor}` : ''}.` };
+      checkShape({
+        done: cp.done,
+        next: cp.next,
+        open_questions: cp.open_questions,
+        ...(typeof cp.scene === 'string' ? { scene: cp.scene } : {}),
+      }, 'checkpoint');
+      const bound = boundOf(ctx);
+      const ws = writeScopeOf(store, ctx.lane);
+      let resolvedProject = null;
+      if (cp.project !== undefined && cp.project !== null) {
+        checkProjectId(cp.project, 'project');
+        store.needProject(cp.project);
+        if (bound && bound !== cp.project) throw new Refusal({ field: 'project', fix: `this token is bound to project ${bound}.` }, 403);
+        if (ws && ws.project !== cp.project) throw new Refusal({ field: 'project', fix: `your work is in project ${ws.project}: write there, or ask the lead for work in ${cp.project}.` }, 403);
+        resolvedProject = cp.project;
+      }
+      let hasScene = false;
+      let resolvedScene = null;
+      if (cp.scene !== undefined) {
+        hasScene = true;
+        if (cp.scene === null) {
+          resolvedScene = null;
+        } else {
+          if (!resolvedProject) {
+            resolvedProject = bound
+              ?? ws?.project
+              ?? store.workOfLane(ctx.lane)?.project
+              ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
+          }
+          if (!resolvedProject) {
+            throw new Refusal({ field: 'project', fix: 'give project alongside scene so cut0 knows which project that scene belongs to.' });
+          }
+          checkProjectId(resolvedProject, 'project');
+          store.needProject(resolvedProject);
+          if (bound && bound !== resolvedProject) throw new Refusal({ field: 'project', fix: `this token is bound to project ${bound}.` }, 403);
+          if (ws && ws.project !== resolvedProject) throw new Refusal({ field: 'project', fix: `your work is in project ${ws.project}: write there, or ask the lead for work in ${resolvedProject}.` }, 403);
+          const s = store.sceneFor(resolvedProject, cp.scene, 'scene');
+          if (!s?.id) {
+            throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(cp.scene)} in project ${resolvedProject}: read cut0://story/${resolvedProject} for its scenes.` }, 404);
+          }
+          if (s.id === FILM) {
+            throw new Refusal({ field: 'scene', fix: 'scene is a part of the film, not "film"; pass scene: null to clear.' });
+          }
+          if (ws?.scenes && !ws.scenes.has(s.id)) {
+            const where = ws.scene ? `${ws.scene} and the scenes inside it` : `the scenes ${ws.thread} spans`;
+            throw new Refusal({ field: 'scene', fix: `${s.id} is outside your work: you write on ${where}.` }, 403);
+          }
+          resolvedScene = s.id;
+        }
+      }
+      const nextCp = {
+        ...cp,
+        ...(resolvedProject ? { project: resolvedProject } : {}),
+        ...(hasScene ? { scene: resolvedScene } : {}),
+      };
+      const ev = store.checkpoint(env(ctx), nextCp);
+      const sceneNote = hasScene ? (resolvedScene ? `; active scene ${resolvedScene}` : '; cleared active scene') : '';
+      return {
+        id: ev.id,
+        ...(resolvedProject ? { project: resolvedProject } : {}),
+        ...(hasScene ? { scene: resolvedScene } : {}),
+        line: `Checkpoint ${ev.id} stored for ${ctx.lane}${Number.isInteger(cp?.cursor) ? `; inbox cursor now ${cp.cursor}` : ''}${sceneNote}.`,
+      };
     },
 
     lane_resume(ctx, a = {}) {
@@ -1072,11 +1146,12 @@ export function createDoorTools({
     relay(ctx, a = {}) {
       need(ctx, 'relay');
       const bad = unknownFields(a, [
-        'post', 'text', 'chat_time', 'option', 'yes', 'project', 'about', 'context', 'class',
+        'post', 'text', 'chat_time', 'option', 'yes', 'project', 'about', 'context', 'class', 'model',
         'precedent', 'practice', 'identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference',
       ], { what: 'relay', skip: ['author', 'words'] });
       if (bad.length) throw new Refusal(bad);
-      const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane };
+      const relayModel = resolveModel(ctx, a.model);
+      const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane, ...(relayModel ? { relayed_model: relayModel } : {}) };
       if (a.precedent !== undefined || a.practice !== undefined) {
         const what = a.precedent !== undefined ? 'precedent' : 'practice';
         checkShape(a[what], what);
@@ -1091,7 +1166,7 @@ export function createDoorTools({
       if (lv) { checkShape(a[lv], lv); return graph.relayLevel(voice, lv, a[lv]); }
       checkShape({ text: a.text, context: a.context }, 'relay');
       if (a.post !== undefined) {
-        const ev = store.relay(ctx.lane, a);
+        const ev = store.relay(ctx.lane, a, { model: relayModel });
         return { id: ev.id, line: `Relayed the owner's chat words on ${a.post} (event ${ev.id}, author relayed).` };
       }
       const ev = store.words(voice, a);

@@ -643,7 +643,7 @@ export const TOOLS = [
         media: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, preview: { type: 'string' }, label: { type: 'string' }, hold: { description: 'true, or [[t, t_end], ...]: keep the file, or parts of it, from being shown or served. A hold stays on the file.' } }, additionalProperties: false } },
         made: madeSchema, detail: { type: 'object' }, supersedes: { type: 'string' },
         where: { type: 'object', properties: { section: { type: 'string' }, film_t: { type: ['number', 'null'] }, film_t_end: { type: ['number', 'null'] } }, required: ['section'], additionalProperties: false },
-        key: { type: 'string' }, answers_asks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'owner ask ids ("k12") this post answers' }, ...declareProps,
+        key: { type: 'string' }, model: { type: 'string', maxLength: 120, description: 'the model you run on, as you know it' }, answers_asks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'owner ask ids ("k12") this post answers' }, ...declareProps,
       },
       required: ['project', 'kind', 'title', 'made'],
       additionalProperties: false,
@@ -660,8 +660,8 @@ export const TOOLS = [
   },
   {
     name: 'lane_checkpoint', title: 'Save where this lane is',
-    description: 'Store where your lane is, so a fresh session can pick up with lane_resume. cursor is the next value from your last board_inbox read.',
-    inputSchema: { type: 'object', properties: { done: { type: 'string' }, next: { type: 'string' }, open_questions: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } }, cursor: { type: 'integer', minimum: 0 } }, additionalProperties: false },
+    description: 'Store where your lane is, so a fresh session can pick up with lane_resume. cursor is the next value from your last board_inbox read. Optional project and scene report which part/scene of the film you are actively working on (validated against live project scenes without widening a scoped lane\'s write permissions; pass scene: null to clear).',
+    inputSchema: { type: 'object', properties: { done: { type: 'string' }, next: { type: 'string' }, open_questions: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } }, cursor: { type: 'integer', minimum: 0 }, project: { type: 'string' }, scene: { type: ['string', 'null'], description: 'scene id or key you are actively working on (null to clear)' } }, additionalProperties: false },
   },
   {
     name: 'lane_resume', title: 'Pick up a lane',
@@ -933,7 +933,7 @@ export const TOOLS = [
       properties: {
         post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' },
         chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' },
-        project: { type: 'string' }, about: subjectSchema, context: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] },
+        project: { type: 'string' }, about: subjectSchema, context: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] }, model: { type: 'string', maxLength: 120, description: 'the model that relayed this answer' },
         precedent: {
           type: 'object',
           properties: {
