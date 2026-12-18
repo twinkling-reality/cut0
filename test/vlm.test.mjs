@@ -44,10 +44,13 @@ function jpegDimensions(filePath) {
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const AGENT_READER = Object.freeze({ owner: false, seen: (_p, cls) => cls === 'D', speechSeen: () => false, shown: () => true });
 
-test('parseVlmJson handles fenced JSON and thinking blocks', () => {
+test('parseVlmJson handles fenced JSON, thinking blocks, and truncated segment arrays', () => {
   const parsed = parseVlmJson('<think>considering framing</think>\n```json\n{"shot_description":"Coastal cliffs","ocr_signs":["TRAIL"]}\n```');
   assert.equal(parsed.shot_description, 'Coastal cliffs');
   assert.deepEqual(parsed.ocr_signs, ['TRAIL']);
+  const rec = parseVlmJson('{"segments":[{"from_s":0,"to_s":4,"shot_description":"First shot"},{"from_s":4,"to_s":8,"shot_desc');
+  assert.equal(rec.segments.length, 1);
+  assert.equal(rec.segments[0].shot_description, 'First shot');
 });
 
 test('selectUnheldTimestamps strictly excludes whole and partial holds', () => {

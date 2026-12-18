@@ -92,7 +92,38 @@ export function parseVlmJson(text) {
   const first = s.indexOf('{');
   const last = s.lastIndexOf('}');
   if (first >= 0 && last > first) {
-    return JSON.parse(s.slice(first, last + 1));
+    try { return JSON.parse(s.slice(first, last + 1)); } catch { /* fall through to truncated segments recovery */ }
+  }
+  // Recover complete segment objects from slightly truncated local-VLM JSON arrays.
+  const segIdx = s.indexOf('"segments"');
+  if (segIdx >= 0) {
+    const arrStart = s.indexOf('[', segIdx);
+    if (arrStart >= 0) {
+      const recovered = [];
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      let objStart = -1;
+      for (let i = arrStart + 1; i < s.length; i++) {
+        const ch = s[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === '{') { if (depth === 0) objStart = i; depth++; }
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0 && objStart >= 0) {
+            try { recovered.push(JSON.parse(s.slice(objStart, i + 1))); } catch {}
+            objStart = -1;
+          }
+        }
+      }
+      if (recovered.length) return { segments: recovered };
+    }
   }
   throw new Error('could not parse JSON from VLM output');
 }
@@ -377,7 +408,7 @@ export async function callLocalQwenVlm({
   prompt,
   modelsDir,
   localServerUrl = null,
-  maxTokens = 512,
+  maxTokens = 1024,
   timeoutMs = 180000,
 }) {
   if (!Array.isArray(frames) || !frames.length) throw new Error('no keyframes to analyze');
@@ -400,6 +431,7 @@ export async function callLocalQwenVlm({
         model: VLM_LOCAL_MODEL,
         temperature: 0.1,
         max_tokens: maxTokens,
+        response_format: { type: 'json_object' },
         messages: [{ role: 'user', content }],
       }),
       signal: AbortSignal.timeout(timeoutMs),
