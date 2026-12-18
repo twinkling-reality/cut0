@@ -2,47 +2,67 @@
 .settings { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .settings > * { position: absolute; }
 
-
+/* The top line is the frame's (frame.js): the film's name. */
 
 
 .settings .st-groups { display: flex; flex-direction: column; overflow: hidden; }
-.settings .st-group { display: flex; align-items: center; height: 22px; margin-top: 10px; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; text-align: left; color: var(--ink-2); cursor: pointer; }
-.settings .st-group:first-child { margin-top: 0; }
-.settings .st-group.open { color: var(--ink); }
-.settings .st-group.cur { font-weight: 600; }
+.settings .st-group { display: flex; align-items: center; flex: none; gap: var(--row); width: 100%; height: 24px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
+.settings .st-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .st-group-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.settings .st-group.on .st-group-name { color: var(--ink); font-weight: 600; }
+.settings .st-group.on .st-group-count { color: var(--ink); }
 
 
-.settings .st-rows { display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); padding-bottom: 32px; }
-.settings .st-rows::-webkit-scrollbar { display: none; }
-.settings .st-row { flex: none; display: flex; align-items: center; gap: var(--gap); width: 100%; height: 24px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; color: var(--ink-2); cursor: pointer; }
-.settings .st-row.sub { padding-left: 16px; }
-.settings .st-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings .st-value { flex: 1 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
-.settings .st-row.sub .st-value { color: var(--ink-3); }
-.settings .st-value.pale, .settings .st-note { color: var(--ink-3); }
-.settings .st-note { margin-left: 8px; }
-.settings .st-row.chosen .st-label { color: var(--ink); }
+.settings .st-rows { display: flex; flex-direction: column; align-items: flex-start; padding-bottom: 32px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+.settings .st-row { display: flex; align-items: center; flex: none; gap: var(--row); width: var(--w); height: 24px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
+/* A row too long for its line: the name gives way to its value and is cut, whole on the right; a
+   typed value (the title, the premise) gives way to its name. */
+.settings .st-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .st-value { flex: 1 0 auto; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.settings .st-row.value-gives .st-name { flex: none; }
+.settings .st-row.value-gives .st-value { flex: 1 1 0; min-width: 0; max-width: none; }
+/* A value that is not there, and one on its way to the daemon. */
+.settings .st-value.absent, .settings .st-row.busy .st-value { color: var(--ink-3); }
 
-.settings .st-row[data-row=premise] .st-value { flex: 1 1 0; }
+.settings .st-row.chosen .st-name { color: var(--ink); font-weight: 600; }
 
-.settings .st-row.cur .st-label { font-weight: 600; }
-.settings .st-row.busy .st-value { color: var(--ink-3); }
-.settings .st-head { flex: none; margin: 18px 0 4px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.settings .st-head:first-child { margin-top: 0; }
-.settings .st-pale { flex: none; margin: 3px 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.settings .st-said { flex: none; margin: 0 0 6px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
-.settings .st-said.refused { color: var(--ink); }
+.settings .st-head { display: flex; align-items: center; flex: none; width: var(--w); height: 22px; margin: 12px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
+.settings .st-rows > .st-head:first-child { margin-top: 0; }
+.settings .st-head.on { color: var(--ink); }
 
-.settings .st-field { flex: 1; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
-.settings .st-picking { flex: none; margin-left: auto; padding: 3px 8px; border-radius: 6px; background: var(--button); font-weight: 600; }
+.settings .st-rest, .settings .st-none { display: flex; align-items: center; flex: none; width: var(--w); height: 24px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.settings .st-rest { cursor: pointer; }
 
-
-.settings .st-detail { display: flex; flex-direction: column; overflow: hidden; }
-.settings .st-d-label { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); }
-.settings .st-d-value { margin: 2px 0 0; max-width: 420px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.settings .st-d-value.pale { color: var(--ink-3); }
-.settings .st-d-what { margin: 14px 0 0; max-width: 420px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.settings .st-facts { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; max-width: 420px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
-.settings .st-facts dt { color: var(--ink-3); }
-.settings .st-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.settings .st-d-note { margin: 14px 0 0; max-width: 420px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+/* The chosen setting: its name, its value whole, then what the reads give about it as label and
+   value rows (the Breakdown's). */
+/* Its name stands on the line of the first row beside it (a row's words sit 3 down in its 24). */
+.settings .st-detail { display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding-top: 3px; overflow: hidden; }
+.settings .st-detail > * { flex: none; max-width: 100%; }
+.settings .st-d-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.settings .st-d-value { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+.settings .st-d-value.absent, .settings .st-d-value.busy { color: var(--ink-3); }
+/* What the last change said, where the value stands: a refusal in the ink. */
+.settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.settings .st-d-said.refused { color: var(--ink); }
+.settings .st-d-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.settings .st-facts { display: grid; grid-template-columns: minmax(72px, max-content) 1fr; column-gap: var(--gap); row-gap: 6px; width: 100%; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.settings .st-facts dt { color: var(--ink-3); white-space: nowrap; }
+.settings .st-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+.settings .st-facts dd.absent { color: var(--ink-3); }
+/* Changing a setting with fixed choices: key cap and word, as the panel draws a verdict's
+   (chapters.css); the one it is on in ink. They stand where the value stood. */
+.settings .st-choices { display: flex; flex-wrap: wrap; gap: var(--row) 18px; margin: 0; }
+.settings .st-choices:not(:last-child) { margin-bottom: -2px; }
+.settings .st-choice { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-3); cursor: pointer; }
+.settings .st-choice .frame-label { color: inherit; }
+.settings .st-choice.on { color: var(--ink); }
+.settings .st-choice.on .frame-key { background: var(--ink); color: var(--page); }
+/* Changing a typed value: the house field (the Library's search field) at the height of a row: the
+   key cap grey, the hair grey while typing, a squircle of half its height, no border. It takes the
+   value's place and moves nothing under it; a number's is as wide as a number. */
+.settings .st-field { width: 100%; height: 24px; margin: 2px 0 0; padding: 0 12px; border: 0; border-radius: 8px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
+.settings .st-field:not(:last-child) { margin-bottom: -6px; }
+.settings .st-field.number { width: 72px; }
+.settings .st-field::placeholder { color: var(--ink-3); }
+.settings .st-field:focus { background: var(--hair); }
+@supports (corner-shape: squircle) { .settings .st-field { corner-shape: squircle; border-radius: 12px; } }
