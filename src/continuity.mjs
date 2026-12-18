@@ -920,6 +920,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
           offset_frames: offsetFrames,
           ...(c.from_asset ? { from_asset: c.from_asset } : {}),
           ...(c.to_asset ? { to_asset: c.to_asset } : {}),
+          ...(c.to_source_in_s !== null ? { to_source_in_s: c.to_source_in_s } : {}),
         });
       }
     }
@@ -1991,6 +1992,75 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   for (const um of unducked_music) {
     if (!um.pin) um.pin = pinAt({ localS: um.film_in_s, sceneId: um.scene });
   }
+  for (const ob of beat_sync.off_beat_cuts ?? []) {
+    if (!ob.pin) ob.pin = pinAt({ localS: ob.film_at_s, sceneId: ob.scene, sourceS: ob.to_source_in_s ?? null });
+  }
+
+  const fmtClock = (sec) => {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const plainRaw = [];
+  for (const d of duplicate_footage) {
+    const t1 = fmtClock(d.occurrences?.[0]?.film_in_s ?? 0);
+    const t2 = fmtClock(d.occurrences?.[1]?.film_in_s ?? 0);
+    plainRaw.push({ kind: 'duplicate_footage', at_s: d.occurrences?.[0]?.film_in_s ?? 0, time: t1, sentence: `The same shot appears twice, at ${t1} and ${t2}.`, pin: d.pin });
+  }
+  for (const ff of flash_frames) {
+    const t = fmtClock(ff.film_in_s);
+    plainRaw.push({ kind: 'flash_frame', at_s: ff.film_in_s, time: t, sentence: `At ${t}, a shot flashes by for less than half a second.`, pin: ff.pin });
+  }
+  for (const g of gaps) {
+    const t = fmtClock(g.film_in_s);
+    plainRaw.push({ kind: 'gap', at_s: g.film_in_s, time: t, sentence: `At ${t}, there is an empty black gap in the timeline.`, pin: g.pin });
+  }
+  for (const lj of loudness_jumps) {
+    const t = fmtClock(lj.film_at_s);
+    const db = Math.round(Math.abs(Number(lj.delta_lu ?? 0)));
+    plainRaw.push({ kind: 'loudness_jump', at_s: lj.film_at_s, time: t, sentence: `At ${t}, the sound level jumps noticeably across the cut (${db} dB).`, pin: lj.pin });
+  }
+  for (const adj of adjacent_same_moment) {
+    const t = fmtClock(adj.film_at_s);
+    plainRaw.push({ kind: 'adjacent_same_moment', at_s: adj.film_at_s, time: t, sentence: `At ${t}, two back-to-back shots show the same moment.`, pin: adj.pin });
+  }
+  for (const wd of weak_drop_pick) {
+    const t = fmtClock(wd.film_at_s);
+    plainRaw.push({ kind: 'weak_drop_pick', at_s: wd.film_at_s, time: t, sentence: `At ${t}, a low-energy shot lands right on a big musical hit.`, pin: wd.pin });
+  }
+  for (const sf of song_fade_cut) {
+    const t = fmtClock(sf.film_at_s);
+    plainRaw.push({ kind: 'song_fade_cut', at_s: sf.film_at_s, time: t, sentence: `At ${t}, the song cuts or fades abruptly instead of landing cleanly.`, pin: sf.pin });
+  }
+  for (const sm of song_mid_phrase_cut) {
+    const t = fmtClock(sm.film_at_s ?? sm.at_s ?? 0);
+    plainRaw.push({ kind: 'song_mid_phrase_cut', at_s: sm.film_at_s ?? sm.at_s ?? 0, time: t, sentence: `At ${t}, the song is cut mid-phrase.`, pin: sm.pin ?? null });
+  }
+  for (const cp of clipped_before_payoff) {
+    const t = fmtClock(cp.film_at_s ?? cp.at_s ?? 0);
+    plainRaw.push({ kind: 'clipped_before_payoff', at_s: cp.film_at_s ?? cp.at_s ?? 0, time: t, sentence: `At ${t}, a shot cuts off just before its payoff.`, pin: cp.pin ?? null });
+  }
+  for (const mw of mid_word_cut) {
+    const t = fmtClock(mw.film_at_s);
+    plainRaw.push({ kind: 'mid_word_cut', at_s: mw.film_at_s, time: t, sentence: `At ${t}, a cut lands in the middle of a spoken line.`, pin: mw.pin });
+  }
+  for (const um of unducked_music) {
+    const t = fmtClock(um.film_in_s);
+    plainRaw.push({ kind: 'unducked_music', at_s: um.film_in_s, time: t, sentence: `At ${t}, the music stays loud over spoken dialogue.`, pin: um.pin });
+  }
+  for (const cc of camera_clash) {
+    const t = fmtClock(cc.film_at_s);
+    plainRaw.push({ kind: 'camera_clash', at_s: cc.film_at_s, time: t, sentence: `At ${t}, the picture jumps between very different camera looks.`, pin: cc.pin });
+  }
+  for (const pd of placeholder_done) {
+    const t = fmtClock(pd.range?.film_in_s ?? 0);
+    plainRaw.push({ kind: 'placeholder_done', at_s: pd.range?.film_in_s ?? 0, time: t, sentence: `At ${t}, a placeholder clip is still in the cut.`, pin: pd.pin });
+  }
+  plainRaw.sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0) || a.kind.localeCompare(b.kind));
+  const plain_findings = [];
+  for (const pf of plainRaw) {
+    const dup = plain_findings.some((e) => e.kind === pf.kind && Math.abs((e.at_s ?? 0) - (pf.at_s ?? 0)) <= 1.0);
+    if (!dup) plain_findings.push(pf);
+  }
 
   const totalIssues = duplicate_footage.length + flash_frames.length + gaps.length + loudness_jumps.length
     + songJoinLevelJumps + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length
@@ -2015,6 +2085,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     unducked_music: unducked_music.length,
     song_joins: song_joins.length,
     findings: findings.length,
+    plain_findings: plain_findings.length,
     off_beat_cuts: beat_sync.available ? beat_sync.off_beat : 0,
     total_issues: totalIssues,
   };
@@ -2029,6 +2100,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     threshold_lu: threshold,
     counts,
     findings,
+    plain_findings,
     duplicate_footage,
     clip_used_twice: duplicate_footage,
     flash_frames,

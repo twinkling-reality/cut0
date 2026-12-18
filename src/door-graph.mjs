@@ -26,6 +26,19 @@ import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { compareVersions } from './compare.mjs';
 import { continuityOf, continuitySummary, checkLoudnessThreshold } from './continuity.mjs';
 import { rankMoments, parseMomentsQuery } from './moments.mjs';
+import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
+import { projectCopies, parseCopiesQuery } from './copies.mjs';
+import { projectLedger, parseLedgerQuery } from './ledger.mjs';
+import { shotsOfVersion, parseShotsQuery } from './shots.mjs';
+import { readExportChecks, parseExportChecksQuery } from './export-checks.mjs';
+import { peoplePerMoment, parsePeopleMomentsQuery } from './people-moments.mjs';
+import { speechMetaOfProject, parseSpeechMetaQuery } from './speech-meta.mjs';
+import { projectFlagProposals, parseFlagsQuery } from './flag-proposals.mjs';
+import { projectPlaces, parsePlacesQuery } from './places-infer.mjs';
+import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
+import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
+import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
+import { readbackProjectVersion, parseReadbackQuery } from './fcp/readback.mjs';
 import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
@@ -808,7 +821,26 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return { uri, fact: rf };
     }
     if ((m = /^cut0:\/\/(fact|override|arc|series|setup|payoff|reference|lift|conflict)\/([a-z]\d+)$/.exec(uri))) return { uri, [m[1]]: found(levelRecordView(m[1], m[2]), m[1], m[2]) };
-    if (uri === 'cut0://concepts') return { uri, concepts: store.listConcepts().map((c) => ({ id: c.id, uri: c.uri, label: c.prefLabel, aliases: c.altLabel, broader: c.broader, narrower: c.narrower })) };
+    if (uri === 'cut0://concepts') {
+      const allConcepts = store.listConcepts();
+      const labelById = new Map(allConcepts.map((c) => [c.id, c.prefLabel]));
+      return {
+        uri,
+        concepts: allConcepts.map((c) => {
+          const broaderLabels = (c.broader ?? []).map((id) => ({ id, label: labelById.get(id) ?? id }));
+          return {
+            id: c.id,
+            uri: c.uri,
+            label: c.prefLabel,
+            aliases: c.altLabel,
+            broader: c.broader,
+            broader_labels: broaderLabels,
+            ...(broaderLabels.length ? { broader_label: broaderLabels[0].label } : {}),
+            narrower: c.narrower,
+          };
+        }),
+      };
+    }
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(bound), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
     if ((m = /^cut0:\/\/film\/([^/]+)$/.exec(uri))) return { uri, ...filmChoices(store, m[1], { seen, shown }) };
     if (uri.startsWith('cut0://compare/')) {
@@ -853,10 +885,164 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const mm = /^cut0:\/\/moments\/([^/]+)$/.exec(baseUri);
-      if (!mm) throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>[?from=&to=&max_s=&in_film=false&sort=climax&limit=].' });
+      if (!mm) throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>[?from=&to=&max_s=&in_film=false&sort=climax&limit=&min_score=].' });
       let proj;
       try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
       return { uri, ...rankMoments(store, proj, parseMomentsQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://coverage/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const cm = /^cut0:\/\/coverage\/([^/]+)$/.exec(baseUri);
+      if (!cm) throw new Refusal({ field: 'uri', fix: 'coverage address is cut0://coverage/<project>[?prefix=&layer=&missing_only=true].' });
+      let proj;
+      try { proj = decodeURIComponent(cm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'coverage address is cut0://coverage/<project>.' }); }
+      return { uri, ...projectCoverage(store, proj, parseCoverageQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://copies/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const cm = /^cut0:\/\/copies\/([^/]+)$/.exec(baseUri);
+      if (!cm) throw new Refusal({ field: 'uri', fix: 'copies address is cut0://copies/<project>[?asset=<aid>].' });
+      let proj;
+      try { proj = decodeURIComponent(cm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'copies address is cut0://copies/<project>.' }); }
+      return { uri, ...projectCopies(store, proj, parseCopiesQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://ledger/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const lm = /^cut0:\/\/ledger\/([^/]+)$/.exec(baseUri);
+      if (!lm) throw new Refusal({ field: 'uri', fix: 'ledger address is cut0://ledger/<project>[?view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=].' });
+      let proj;
+      try { proj = decodeURIComponent(lm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'ledger address is cut0://ledger/<project>.' }); }
+      return { uri, ...projectLedger(store, proj, parseLedgerQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://shots/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const sm = /^cut0:\/\/shots\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'shots address is cut0://shots/<project>[/<version>][?part=&limit=].' });
+      let proj; let ver = null;
+      try {
+        proj = decodeURIComponent(sm[1]);
+        ver = sm[2] ? decodeURIComponent(sm[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'shots address is cut0://shots/<project>[/<version>].' }); }
+      const pq = parseShotsQuery(query);
+      return { uri, ...shotsOfVersion(store, proj, ver ?? pq.version, { limit: pq.limit }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://export-checks/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const em = /^cut0:\/\/export-checks\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!em) throw new Refusal({ field: 'uri', fix: 'export-checks address is cut0://export-checks/<project>[/<export>][?version=&scene=].' });
+      let proj; let expId = null;
+      try {
+        proj = decodeURIComponent(em[1]);
+        expId = em[2] ? decodeURIComponent(em[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'export-checks address is cut0://export-checks/<project>[/<export>].' }); }
+      const pq = parseExportChecksQuery(query);
+      return { uri, ...readExportChecks(store, proj, { ...pq, exportId: expId ?? pq.exportId }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://people-moments/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const pm = /^cut0:\/\/people-moments\/([^/]+)$/.exec(baseUri);
+      if (!pm) throw new Refusal({ field: 'uri', fix: 'people-moments address is cut0://people-moments/<project>[?asset=&person=&strangers=true&me_alone=true&limit=].' });
+      let proj;
+      try { proj = decodeURIComponent(pm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'people-moments address is cut0://people-moments/<project>.' }); }
+      return { uri, ...peoplePerMoment(store, proj, parsePeopleMomentsQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://speech-meta/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const sm = /^cut0:\/\/speech-meta\/([^/]+)$/.exec(baseUri);
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'speech-meta address is cut0://speech-meta/<project>[?asset=&delivery=to_camera|background&mentions_name=true&limit=].' });
+      let proj;
+      try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech-meta address is cut0://speech-meta/<project>.' }); }
+      return { uri, ...speechMetaOfProject(store, proj, parseSpeechMetaQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://flags/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const fm = /^cut0:\/\/flags\/([^/]+)$/.exec(baseUri);
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'flags address is cut0://flags/<project>[?kind=number_plate|readable_sign|private_talk|food|strangers&asset=&limit=].' });
+      let proj;
+      try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'flags address is cut0://flags/<project>.' }); }
+      return { uri, ...projectFlagProposals(store, proj, parseFlagsQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://places/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const plm = /^cut0:\/\/places\/([^/]+)$/.exec(baseUri);
+      if (!plm) throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>[?asset=&inferred_only=true&max_gap_s=].' });
+      let proj;
+      try { proj = decodeURIComponent(plm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>.' }); }
+      return { uri, ...projectPlaces(store, proj, parsePlacesQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://song-maps/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const sm = /^cut0:\/\/song-maps\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'song-maps address is cut0://song-maps/<project>[/<song>].' });
+      let proj; let song = null;
+      try {
+        proj = decodeURIComponent(sm[1]);
+        song = sm[2] ? decodeURIComponent(sm[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'song-maps address is cut0://song-maps/<project>[/<song>].' }); }
+      const pq = parseSongMapsQuery(query);
+      return { uri, ...projectSongMaps(store, proj, { song: song ?? pq.song }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://edit-table/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const em = /^cut0:\/\/edit-table\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!em) throw new Refusal({ field: 'uri', fix: 'edit-table address is cut0://edit-table/<project>[/<version>].' });
+      let proj; let ver = null;
+      try {
+        proj = decodeURIComponent(em[1]);
+        ver = em[2] ? decodeURIComponent(em[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'edit-table address is cut0://edit-table/<project>[/<version>].' }); }
+      const pq = parseEditTableQuery(query);
+      return { uri, ...editTableOfVersion(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://taste/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const tm = /^cut0:\/\/taste\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!tm) throw new Refusal({ field: 'uri', fix: 'taste address is cut0://taste/<project>[/<version>].' });
+      let proj; let ver = null;
+      try {
+        proj = decodeURIComponent(tm[1]);
+        ver = tm[2] ? decodeURIComponent(tm[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'taste address is cut0://taste/<project>[/<version>].' }); }
+      const pq = parseTasteQuery(query);
+      return { uri, ...evaluateTasteRules(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://readback/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const rm = /^cut0:\/\/readback\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!rm) throw new Refusal({ field: 'uri', fix: 'readback address is cut0://readback/<project>[/<version>][?sequence=<aid>].' });
+      let proj; let ver = null;
+      try {
+        proj = decodeURIComponent(rm[1]);
+        ver = rm[2] ? decodeURIComponent(rm[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'readback address is cut0://readback/<project>[/<version>].' }); }
+      const pq = parseReadbackQuery(query);
+      return { uri, ...readbackProjectVersion(store, proj, { ...pq, version: ver ?? pq.version }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://resolve/')) {
       const qIdx = uri.indexOf('?');

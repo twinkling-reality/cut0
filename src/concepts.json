@@ -2,6 +2,89 @@
  "about": "Editing techniques cut0 seeds as concepts: names, aliases, definitions, what each is for, steps in Final Cut Pro, and sources.",
  "concepts": [
   {
+   "id": "cut",
+   "prefLabel": "Cut",
+   "altLabel": [
+    "cuts",
+    "edits"
+   ],
+   "definition": "How two shots meet and join in sequence.",
+   "scopeNote": "Grouping kind for cutting techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
+   "id": "transition",
+   "prefLabel": "Transition",
+   "altLabel": [
+    "transitions"
+   ],
+   "definition": "Visual bridges that carry the eye from one shot or scene to the next.",
+   "scopeNote": "Grouping kind for visual transition techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
+   "id": "pace",
+   "prefLabel": "Pace and time",
+   "altLabel": [
+    "pacing and time",
+    "rhythm",
+    "time"
+   ],
+   "definition": "How speed, holds, rhythm, and compression shape the feel of time.",
+   "scopeNote": "Grouping kind for rhythm, pacing, and speed techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
+   "id": "camera",
+   "prefLabel": "Camera",
+   "altLabel": [
+    "camera work",
+    "framing and movement"
+   ],
+   "definition": "How the camera frames, scales, and moves around a subject.",
+   "scopeNote": "Grouping kind for camera framing and movement techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
+   "id": "picture",
+   "prefLabel": "Picture",
+   "altLabel": [
+    "image",
+    "visual style"
+   ],
+   "definition": "How the frame itself is composed, windowed, titled, or coloured.",
+   "scopeNote": "Grouping kind for picture and graphic techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
+   "id": "sound",
+   "prefLabel": "Sound",
+   "altLabel": [
+    "audio"
+   ],
+   "definition": "How voices, natural sound, silence, and music shape the edit.",
+   "scopeNote": "Grouping kind for sound and audio-bridge techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
+   "id": "story",
+   "prefLabel": "Story",
+   "altLabel": [
+    "structure",
+    "narrative"
+   ],
+   "definition": "How openings, callbacks, and framing devices shape the whole film.",
+   "scopeNote": "Grouping kind for narrative structure techniques.",
+   "broader": [],
+   "related": []
+  },
+  {
    "id": "hard-cut",
    "prefLabel": "Hard cut",
    "altLabel": [
@@ -10,7 +93,9 @@
    ],
    "definition": "One shot ends and the next begins on the very next frame, with no transition between them.",
    "scopeNote": "The default join: it keeps time moving and stays invisible when the two shots belong together.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -41,7 +126,9 @@
    ],
    "definition": "The sound of the next shot starts before its picture appears, so you hear the new moment while still seeing the old one.",
    "scopeNote": "Pulls the viewer forward into the next moment and makes a scene change feel motivated rather than abrupt.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -73,7 +160,9 @@
    ],
    "definition": "The picture cuts to the next shot while the sound of the previous shot carries on underneath it for a moment.",
    "scopeNote": "Lets a feeling, a laugh or a line linger after we have moved on, smoothing the change.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -104,7 +193,9 @@
    ],
    "definition": "A sound, music or a voice that runs across a change of scene, tying the two scenes together; the J-cut and L-cut are its short forms.",
    "scopeNote": "Makes two places or times feel connected, so the viewer reads them as one thought.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -135,7 +226,9 @@
    ],
    "definition": "A join where the shape, position, colour or movement in the first shot lines up with something similar in the next shot.",
    "scopeNote": "Links two moments by their look, which can make a leap in time or place feel meaningful or witty.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -166,7 +259,9 @@
    ],
    "definition": "The cut happens in the middle of a movement, which starts in one shot and finishes in the next.",
    "scopeNote": "The movement carries the eye across the cut, so the join is felt as one continuous action and is barely noticed.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -196,7 +291,9 @@
    ],
    "definition": "A cut between two moments of the same shot, taken from the same position, so the subject seems to jump in place.",
    "scopeNote": "Compresses time and adds energy or restlessness; in personal films it often reads as playful.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -227,7 +324,9 @@
    ],
    "definition": "An abrupt cut from one mood or level of energy straight into a very different one, usually with no warning.",
    "scopeNote": "Creates surprise, a laugh or a jolt by the contrast itself.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -257,7 +356,9 @@
    ],
    "definition": "A cut placed where the viewer cannot see it, for example in darkness, in the blur of a fast pan, or as something passes close to the lens.",
    "scopeNote": "Makes two shots feel like one continuous shot, or hides a join in the music or picture.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -289,7 +390,9 @@
    ],
    "definition": "A cut to a tighter framing of the same view along the same line, as if the camera jumped forward.",
    "scopeNote": "Adds emphasis to a reaction, a word or a detail, often with comic timing.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -321,7 +424,9 @@
    ],
    "definition": "A short shot of something other than the main action, after which the film returns to the main action.",
    "scopeNote": "Gives context or a detail, hides a join in the main shot, or lets time pass.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -350,7 +455,9 @@
    ],
    "definition": "Switching back and forth between two or more lines of action happening in different places.",
    "scopeNote": "Builds tension or comparison, and suggests the actions are related or happening at the same time.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -380,7 +487,9 @@
    ],
    "definition": "A shot of someone responding to what just happened or was said.",
    "scopeNote": "Tells the viewer how to feel about a moment by showing a person feeling it.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -411,7 +520,9 @@
    ],
    "definition": "The first shot fades out while the next fades in, so for a moment both are seen on top of each other.",
    "scopeNote": "Softens a change and often marks time passing or a shift into memory.",
-   "broader": [],
+   "broader": [
+    "transition"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -440,7 +551,9 @@
    ],
    "definition": "The picture gradually darkens to black, or rises out of black, over several frames.",
    "scopeNote": "Opens or closes a section with a sense of beginning, ending or rest.",
-   "broader": [],
+   "broader": [
+    "transition"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -474,7 +587,9 @@
    ],
    "definition": "The picture passes briefly through a flat colour, often white or black, on its way to the next shot.",
    "scopeNote": "A white dip feels like a flash, a memory or a burst of light; a black dip is a short breath.",
-   "broader": [],
+   "broader": [
+    "transition"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -504,7 +619,9 @@
    ],
    "definition": "The camera turns so fast that the picture smears into a blur, often used to carry the viewer to a new shot.",
    "scopeNote": "Adds speed and excitement, and can hide a cut inside the blur.",
-   "broader": [],
+   "broader": [
+    "transition"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -534,7 +651,9 @@
    ],
    "definition": "Placing cuts so they fall on beats or strong accents in the music.",
    "scopeNote": "Makes the picture feel driven by the music; too many beat cuts feel mechanical.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -564,7 +683,9 @@
    ],
    "definition": "A specific frame where a strong musical event and a strong picture event are meant to land together.",
    "scopeNote": "Gives a moment its punch: the music and picture confirm each other.",
-   "broader": [],
+   "broader": [
+    "cut"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -596,7 +717,9 @@
    ],
    "definition": "Staying on a shot noticeably longer than the shots around it, often with the camera still.",
    "scopeNote": "Gives the viewer time to feel something, or lets a moment land before moving on.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -626,7 +749,9 @@
    ],
    "definition": "How fast shots change over a stretch of film, and how that speed rises and falls.",
    "scopeNote": "Sets the energy: fast stretches excite, slow ones calm; the change between them shapes the arc.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -655,7 +780,9 @@
    ],
    "definition": "A run of short shots, usually under music, that together sum up a stretch of time or an idea.",
    "scopeNote": "Covers a lot of time or experience quickly, and carries a mood more than a plot.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -685,7 +812,9 @@
    ],
    "definition": "Leaving out part of an event or of time, trusting the viewer to fill the gap.",
    "scopeNote": "Keeps the film moving and focuses on the moments that matter.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -716,7 +845,9 @@
    ],
    "definition": "The playback speed changes smoothly within a shot, for example from normal into slow motion.",
    "scopeNote": "Draws attention to a peak moment and gives it weight or style.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -747,7 +878,9 @@
    ],
    "definition": "Action plays slower than real time.",
    "scopeNote": "Stretches a moment so it feels precious, dreamy or important.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -777,7 +910,9 @@
    ],
    "definition": "One frame is held still for a while, stopping the action.",
    "scopeNote": "Stops time on a face or moment, for emphasis, a joke or an ending.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -807,7 +942,9 @@
    ],
    "definition": "Time is sped up so that slow changes, like clouds or light, happen in seconds.",
    "scopeNote": "Shows the passing of time or the scale of a place.",
-   "broader": [],
+   "broader": [
+    "pace"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -838,7 +975,9 @@
    ],
    "definition": "How large the subject appears in the frame, from a wide view of the place to a close view of a face.",
    "scopeNote": "Controls closeness: wide shots place us, close-ups make us feel with someone.",
-   "broader": [],
+   "broader": [
+    "camera"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -869,7 +1008,9 @@
    ],
    "definition": "A wide shot near the start of a scene that shows where we are.",
    "scopeNote": "Orients the viewer before the closer shots.",
-   "broader": [],
+   "broader": [
+    "camera"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -900,7 +1041,9 @@
    ],
    "definition": "The view moves steadily closer to the subject during a shot.",
    "scopeNote": "Builds attention, intimacy or tension; a push through a screen or window carries us into another world.",
-   "broader": [],
+   "broader": [
+    "camera"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -932,7 +1075,9 @@
    ],
    "definition": "The view moves away from the subject during a shot, showing more of the surroundings.",
    "scopeNote": "Reveals context, often with a twist (what we were watching was on a screen) or a sense of ending and distance.",
-   "broader": [],
+   "broader": [
+    "camera"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -962,7 +1107,9 @@
    ],
    "definition": "The camera turns sideways (pan) or up and down (tilt) from a fixed spot.",
    "scopeNote": "Follows action or reveals space gradually.",
-   "broader": [],
+   "broader": [
+    "camera"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -992,7 +1139,9 @@
    ],
    "definition": "The camera is held by hand, so the frame moves with small, irregular shakes.",
    "scopeNote": "Feels immediate, personal and real, like being there.",
-   "broader": [],
+   "broader": [
+    "camera"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1022,7 +1171,9 @@
    ],
    "definition": "A shape inside the picture, such as a TV, window or doorway, frames part of the image a second time.",
    "scopeNote": "Draws the eye and can signal watching, memory or a world inside a world.",
-   "broader": [],
+   "broader": [
+    "picture"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1055,7 +1206,9 @@
    ],
    "definition": "The picture sits inside black bars at a different shape from the frame, for example a 4:3 home video inside a 16:9 film.",
    "scopeNote": "Marks footage as from another source or time, such as an old camcorder; opening the bars can feel like a release.",
-   "broader": [],
+   "broader": [
+    "picture"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1085,7 +1238,9 @@
    ],
    "definition": "Sound that belongs to the world of the film, such as voices, waves or a TV speaker, as opposed to music added only for the audience.",
    "scopeNote": "Grounds the film in a real place; moving between the two changes how close we feel.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1115,7 +1270,9 @@
    ],
    "definition": "Sound drops away, fully or almost, for a moment.",
    "scopeNote": "Makes what follows land harder, or gives weight and stillness.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1146,7 +1303,9 @@
    ],
    "definition": "The music dips and the real sound of the moment, like a laugh or waves, comes up on its own for a beat.",
    "scopeNote": "Lets real life break through the music and makes a moment feel present.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1175,7 +1334,9 @@
    ],
    "definition": "A voice heard over pictures in which the speaker is not seen talking.",
    "scopeNote": "Gives a point of view, a memory or context.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1206,7 +1367,9 @@
    ],
    "definition": "Cutting the music itself, usually on a bar line, to shorten it or move a section to where the picture needs it.",
    "scopeNote": "Fits the song to the film without the listener noticing the join.",
-   "broader": [],
+   "broader": [
+    "sound"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1238,7 +1401,9 @@
    ],
    "definition": "The film starts straight into a striking moment, often from later in the story, before any titles or setup.",
    "scopeNote": "Hooks the viewer at once and sets a question the rest of the film answers.",
-   "broader": [],
+   "broader": [
+    "story"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1269,7 +1434,9 @@
    ],
    "definition": "The ending returns to the image, place or idea of the opening, so the film closes a circle.",
    "scopeNote": "Gives a sense of completion and lets the viewer feel how much has changed since the start.",
-   "broader": [],
+   "broader": [
+    "story"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1301,7 +1468,9 @@
    ],
    "definition": "A later moment deliberately echoes an earlier one: a line, a gesture, a place or a song.",
    "scopeNote": "Rewards attention and builds meaning or a laugh through recognition.",
-   "broader": [],
+   "broader": [
+    "story"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1333,7 +1502,9 @@
    ],
    "definition": "Text shown on screen, either over the picture or on its own.",
    "scopeNote": "Names people, places or times, or sets a tone, without anyone speaking.",
-   "broader": [],
+   "broader": [
+    "picture"
+   ],
    "related": [],
    "app_steps": [
     {
@@ -1364,7 +1535,9 @@
    ],
    "definition": "The overall treatment of colour and contrast across shots, which gives a film or section its look.",
    "scopeNote": "Sets mood and era, and makes shots from different cameras belong together.",
-   "broader": [],
+   "broader": [
+    "picture"
+   ],
    "related": [],
    "app_steps": [
     {

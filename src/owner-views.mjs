@@ -558,8 +558,17 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/skills') return { skills: store.skills() };
       if (p === '/api/board/concepts') {
         const concepts = store.listConcepts();
+        const labelById = new Map(concepts.map((c) => [c.id, c.prefLabel]));
+        const withBroader = (c) => {
+          const broaderLabels = (c.broader ?? []).map((id) => ({ id, label: labelById.get(id) ?? id }));
+          return {
+            ...c,
+            broader_labels: broaderLabels,
+            ...(broaderLabels.length ? { broader_label: broaderLabels[0].label } : {}),
+          };
+        };
         const proj = q.get('project');
-        if (!proj) return { concepts };
+        if (!proj) return { concepts: concepts.map(withBroader) };
         checkProjectId(proj, 'project');
         store.needProject(proj);
         const measured = measureConceptLinks(store, proj, {}, OWNER_READER);
@@ -569,7 +578,8 @@ export function createOwnerViews({ store, card = (a) => a }) {
           measured_summary: { linked_concepts: measured.linked_concepts, total_measured_examples: measured.total_measured_examples },
           concepts: concepts.map((c) => {
             const m = byConcept.get(c.id);
-            return m ? { ...c, measured_count: m.measured_count, measured_examples: m.measured_examples } : { ...c, measured_count: 0, measured_examples: [] };
+            const base = withBroader(c);
+            return m ? { ...base, measured_count: m.measured_count, measured_examples: m.measured_examples } : { ...base, measured_count: 0, measured_examples: [] };
           }),
         };
       }

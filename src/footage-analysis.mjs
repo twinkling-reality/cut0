@@ -2700,6 +2700,8 @@ export function parseAnalyzersQuery(q) {
   return { asset, layer, extractor, run_a: runA, run_b: runB, limit };
 }
 
+const analyzersCache = new WeakMap();
+
 export function analyzersOfProject(store, project, opts = {}, reader = OWNER_READER) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
@@ -2710,6 +2712,17 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
   store.needProject(project);
 
   const { asset = null, layer = null, extractor = null, run_a = null, run_b = null, limit = 100 } = opts;
+  const head = store.head?.()?.hash ?? null;
+  const aKey = `${project}\0${isOwner ? 'O' : 'A'}\0${asset ?? ''}\0${layer ?? ''}\0${extractor ?? ''}\0${run_a ?? ''}\0${run_b ?? ''}\0${limit}`;
+  if (head) {
+    let entry = analyzersCache.get(store);
+    if (!entry || entry.head !== head) {
+      entry = { head, byKey: new Map() };
+      analyzersCache.set(store, entry);
+    }
+    const hit = entry.byKey.get(aKey);
+    if (hit) return hit;
+  }
   const targetExtractor = extractor ?? (layer ? (layer.startsWith('cut0.') ? layer : `cut0.${layer}`) : null);
   const runsIdx = loadRunsIndex(store, project);
 
@@ -2880,7 +2893,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
   }
 
   const visStats = visualEmbeddingStats(store, project);
-  return {
+  const out = {
     project,
     ...(asset ? { asset } : {}),
     ...(targetExtractor ? { extractor: targetExtractor } : {}),
@@ -2893,6 +2906,8 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
     ...(comparison ? { comparison } : {}),
     line: `${inventory.length} analyzer version${inventory.length === 1 ? '' : 's'} across ${runsIdx.byId.size} runs (${multiRunAssets.length} re-run asset-layers preserved) in ${project}.`,
   };
+  if (head) analyzersCache.get(store)?.byKey.set(aKey, out);
+  return out;
 }
 
 // ---------- Single-query compound footage search (cut0://footage/<project>?...) ----------
@@ -3003,6 +3018,8 @@ function matchCameraMotionFilter(factLabel, filters) {
   ));
 }
 
+const queryFootageCache = new WeakMap();
+
 export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
@@ -3011,6 +3028,18 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: query footage inside that project.` }, 403);
   }
   store.needProject(project);
+
+  const head = !visualHits && !bound ? (store.head?.()?.hash ?? null) : null;
+  const qfKey = head ? `${project}\0${isOwner ? 'O' : `A:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}\0${JSON.stringify(opts)}` : null;
+  if (head && qfKey) {
+    let entry = queryFootageCache.get(store);
+    if (!entry || entry.head !== head) {
+      entry = { head, byKey: new Map() };
+      queryFootageCache.set(store, entry);
+    }
+    const hit = entry.byKey.get(qfKey);
+    if (hit) return hit;
+  }
 
   const view = opts.view ?? 'ranges';
   if (view === 'takes') {
@@ -3114,8 +3143,11 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   const matches = [];
   const personWant = opts.person ? opts.person.toLowerCase() : null;
+  const candidateClips = visualHits
+    ? [...visualHits.hitsByAsset.keys()].map((aid) => prof.clips.get(aid)).filter(Boolean)
+    : prof.clips.values();
 
-  for (const c of prof.clips.values()) {
+  for (const c of candidateClips) {
     const aid = c.asset.id;
     if (opts.asset && aid !== opts.asset) continue;
     if (opts.in_film !== null && opts.in_film !== undefined && c.in_film !== opts.in_film) continue;
@@ -3444,7 +3476,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(visualHits && _vis > -90 ? { visual_score: _vis } : {}),
   }));
 
-  return {
+  const out = {
     project,
     view,
     sort: sortMode,
@@ -3455,6 +3487,14 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     matches: outMatches,
     line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.`,
   };
+  if (head && qfKey) {
+    const slot = queryFootageCache.get(store);
+    if (slot) {
+      if (slot.byKey.size >= 64) slot.byKey.clear();
+      slot.byKey.set(qfKey, out);
+    }
+  }
+  return out;
 }
 
 export async function queryFootageAsync(store, project, opts = {}, reader = OWNER_READER, { bound = null, dataDir = null, modelsDir = null, queryVec = null } = {}) {

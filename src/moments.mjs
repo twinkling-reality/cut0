@@ -11,6 +11,7 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
+import { copyIndexOf } from './copies.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const EXCITE_RE = /laugh|giggl|chuckl|snicker|cackle|cheer|applau|crowd|scream|whoop|singing|shout|yell|yay/i;
@@ -44,7 +45,7 @@ export function parseBoolParam(raw, field) {
 }
 
 export function parseMomentsQuery(q) {
-  const allowed = new Set(['project', 'from', 'to', 'max_s', 'in_film', 'sort', 'limit', 'asset']);
+  const allowed = new Set(['project', 'from', 'to', 'max_s', 'in_film', 'sort', 'limit', 'asset', 'min_score']);
   for (const k of q.keys()) {
     if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on moments.` });
   }
@@ -67,9 +68,16 @@ export function parseMomentsQuery(q) {
     if (!/^\d{1,4}$/.test(rawLim) || Number(rawLim) < 1) throw new Refusal({ field: 'limit', fix: 'limit is a whole number from 1 to 200.' });
     limit = Math.min(200, Number(rawLim));
   }
+  let minScore = null;
+  const rawMin = q.get('min_score');
+  if (rawMin !== null && rawMin !== '') {
+    const n = Number(rawMin);
+    if (!Number.isFinite(n) || n < 1 || n > 100) throw new Refusal({ field: 'min_score', fix: 'min_score is 1 to 5 (band) or up to 100.' });
+    minScore = n;
+  }
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
-  return { from, to, maxS, inFilm, sort, limit, asset };
+  return { from, to, maxS, inFilm, sort, limit, asset, minScore };
 }
 
 // Collect all playable leaf scenes in film order under `top`.
@@ -141,6 +149,17 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     if (use.in_s !== null && use.out_s !== null && use.out_s > use.in_s) entry.rawRanges.push([use.in_s, use.out_s]);
   };
 
+  const copyIdx = copyIndexOf(store, project);
+  const pushUseWithCopies = (assetId, use) => {
+    pushUse(assetId, use);
+    const sibs = copyIdx.siblingsOf.get(assetId);
+    if (sibs) {
+      for (const sib of sibs) {
+        if (sib !== assetId) pushUse(sib, { ...use, via_copy: assetId });
+      }
+    }
+  };
+
   for (const n of leaves) {
     const startAt = n.film_in ?? cursor;
     const expanded = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
@@ -154,7 +173,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
       const use = { scene: n.id, version, in_s: inS, out_s: outS, at_s: atS };
       const targets = new Set([it.asset, it.libAsset].filter(Boolean));
       for (const t of targets) {
-        for (const alias of ctx.aliasesOf(t)) pushUse(alias, use);
+        for (const alias of ctx.aliasesOf(t)) pushUseWithCopies(alias, use);
       }
     }
     for (const tr of expanded.audioTracks) {
@@ -165,7 +184,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
       const use = { scene: n.id, version, in_s: inS, out_s: outS, at_s: atS };
       const targets = new Set([tr.asset, tr.libAsset].filter(Boolean));
       for (const t of targets) {
-        for (const alias of ctx.aliasesOf(t)) pushUse(alias, use);
+        for (const alias of ctx.aliasesOf(t)) pushUseWithCopies(alias, use);
       }
     }
     cursor = startAt.add(expanded.duration);
@@ -348,6 +367,191 @@ function scoreWindow(a, b, sigs) {
   return { score: total, why: parts.map((p) => p.label) };
 }
 
+// Map 0-100 composite score to a 1-5 editorial band.
+export function scoreToBand5(score) {
+  if (score >= 82) return 5;
+  if (score >= 66) return 4;
+  if (score >= 48) return 3;
+  if (score >= 30) return 2;
+  return 1;
+}
+
+// Build a 0.25 s composite energy curve for one clip from motion, loudness, excitement/laughter,
+// faces/people, speech, and verified payoffs. Strictly respects holds (no energy read inside holds).
+function buildEnergyCurve(dur, sigs) {
+  const step = 0.25;
+  const n = Math.max(1, Math.min(4800, Math.ceil(Math.max(0.25, dur) / step) + 1));
+  const energy = new Float32Array(n);
+  const sigTag = new Array(n).fill('motion');
+  const maxComp = new Float32Array(n);
+
+  const add = (i, val, tag) => {
+    if (i < 0 || i >= n || !(val > 0)) return;
+    energy[i] += val;
+    if (val > maxComp[i]) { maxComp[i] = val; sigTag[i] = tag; }
+  };
+
+  if (sigs.motion?.values?.length) {
+    const { times = [], values = [] } = sigs.motion;
+    for (let k = 0; k < values.length; k++) {
+      const t = Number(times[k] ?? 0);
+      const v = Number(values[k]);
+      if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
+      const i = Math.floor(t / step);
+      const norm = clamp(v / 10, 0, 1) * 0.34;
+      add(i, norm, 'motion');
+    }
+  }
+  if (sigs.loud?.values?.length) {
+    const { t0 = 0, step: lStep = 0.05, values = [] } = sigs.loud;
+    for (let i = 0; i < n; i++) {
+      const a = i * step;
+      const b = a + step;
+      const i0 = Math.max(0, Math.floor((a - t0) / lStep));
+      const i1 = Math.min(values.length - 1, Math.ceil((b - t0) / lStep));
+      let peak = -120;
+      for (let k = i0; k <= i1; k++) {
+        const v = Number(values[k]);
+        if (Number.isFinite(v) && v > peak) peak = v;
+      }
+      if (peak > -120) {
+        add(i, clamp((peak + 40) / 34, 0, 1) * 0.30, 'sound');
+      }
+    }
+  }
+  for (const w of sigs.soundWindows ?? []) {
+    const wt = Number(w.t);
+    const wd = Number(w.d) > 0 ? Number(w.d) : 1;
+    if (!Number.isFinite(wt)) continue;
+    let best = 0;
+    let tag = 'sound';
+    for (const pair of w.top ?? []) {
+      const lbl = String(pair[0] ?? '');
+      const conf = Number(pair[1] ?? 0);
+      if (conf >= 0.30 && EXCITE_RE.test(lbl) && conf > best) {
+        best = conf;
+        tag = LAUGH_RE.test(lbl) ? 'laughter' : 'excitement';
+      }
+    }
+    if (best > 0) {
+      const i0 = Math.max(0, Math.floor(wt / step));
+      const i1 = Math.min(n - 1, Math.ceil((wt + wd) / step));
+      for (let i = i0; i <= i1; i++) add(i, clamp(best, 0, 1) * 0.32, tag);
+    }
+  }
+  for (const f of sigs.visionFrames ?? []) {
+    const ft = Number(f.t);
+    if (!Number.isFinite(ft)) continue;
+    const faces = Number(f.faces) || 0;
+    const people = Number(f.people) || 0;
+    const aes = Number.isFinite(f.aesthetics) ? clamp(f.aesthetics, 0, 1) : 0;
+    const val = faces > 0 ? clamp(0.10 + faces * 0.03 + aes * 0.04, 0, 0.22) : people > 0 ? clamp(0.06 + aes * 0.03, 0, 0.14) : aes * 0.04;
+    if (val > 0) {
+      const i0 = Math.max(0, Math.floor(ft / step));
+      const i1 = Math.min(n - 1, Math.floor((ft + 0.99) / step));
+      for (let i = i0; i <= i1; i++) add(i, val, faces > 0 ? 'faces' : 'people');
+    }
+  }
+  for (const [sa, sb] of sigs.speechRanges ?? []) {
+    const i0 = Math.max(0, Math.floor(sa / step));
+    const i1 = Math.min(n - 1, Math.ceil(sb / step));
+    for (let i = i0; i <= i1; i++) add(i, 0.14, 'speech');
+  }
+  for (const pf of sigs.payoffs ?? []) {
+    const i0 = Math.max(0, Math.floor(pf.from_s / step));
+    const i1 = Math.min(n - 1, Math.ceil(pf.to_s / step));
+    for (let i = i0; i <= i1; i++) add(i, 0.45, 'payoff');
+  }
+  return { step, n, dur, energy, sigTag };
+}
+
+function findPeakInRange(curve, a, b) {
+  const i0 = Math.max(0, Math.floor(a / curve.step));
+  const i1 = Math.min(curve.n - 1, Math.floor(Math.max(a, b) / curve.step));
+  let bestI = i0;
+  let bestE = -1;
+  for (let i = i0; i <= i1; i++) {
+    if (curve.energy[i] > bestE) { bestE = curve.energy[i]; bestI = i; }
+  }
+  const t = round6(clamp(bestI * curve.step + curve.step * 0.5, a, Math.max(a, b)));
+  return { t, e: bestE, sig: curve.sigTag[bestI] ?? 'motion' };
+}
+
+// Compute explicit setup_s, peak_s, payoff_s for a candidate window, extending past naive
+// segment boundaries whenever a stronger peak or reaction sits immediately ahead.
+function shapeMomentPeak(inS, outS, clipDur, curve, hold, deadRanges, maxS) {
+  const capDur = clipDur > 0 ? clipDur : Math.max(outS, curve.dur);
+  const blocked = (a, b) => (Array.isArray(hold) && overlaps(a, b, hold))
+    || deadRanges.some((d) => d.from_s < b - 1e-4 && d.to_s > a + 1e-4);
+
+  let a = round6(clamp(inS, 0, capDur));
+  let b = round6(clamp(outS, a, capDur));
+  let pk = findPeakInRange(curve, a, b);
+
+  // Anti-cutoff lookahead: if an energy peak or laughter/payoff burst occurs right after `b`
+  // (up to +5.0 s ahead), extend the moment to include the peak and its reaction tail!
+  const lookEnd = Math.min(capDur, b + 5.0);
+  if (lookEnd > b + 0.35) {
+    const ahead = findPeakInRange(curve, b, lookEnd);
+    const strongerAhead = ahead.e >= Math.max(0.32, pk.e * 0.92)
+      || ((ahead.sig === 'laughter' || ahead.sig === 'payoff') && ahead.e >= 0.40);
+    if (strongerAhead && ahead.t - b <= 4.5) {
+      const wantEnd = round6(Math.min(capDur, Math.max(ahead.t + 1.5, b + 1.0)));
+      const wantStart = (maxS !== null && wantEnd - a > maxS)
+        ? round6(Math.max(0, wantEnd - maxS))
+        : a;
+      if (wantEnd > wantStart + 0.4 && !blocked(wantStart, wantEnd) && (maxS === null || wantEnd - wantStart <= maxS + 1e-6)) {
+        a = wantStart;
+        b = wantEnd;
+        pk = ahead;
+      }
+    }
+  }
+
+  // Ensure setup lead-in before peak_s (at least 0.75 s when room exists and unblocked).
+  if (pk.t - a < 0.75 && a > 0) {
+    const wantA = round6(Math.max(0, pk.t - 1.25));
+    if (wantA < a && !blocked(wantA, b) && (maxS === null || b - wantA <= maxS + 1e-6)) {
+      a = wantA;
+    }
+  }
+
+  // Ensure reaction/payoff tail after peak_s (at least 1.0 s when room exists and unblocked).
+  if (b - pk.t < 1.0 && b < capDur) {
+    const wantB = round6(Math.min(capDur, pk.t + 1.35));
+    if (wantB > b && !blocked(a, wantB) && (maxS === null || wantB - a <= maxS + 1e-6)) {
+      b = wantB;
+    }
+  }
+
+  const peakS = round6(clamp(pk.t, a, b));
+  return { setup_s: a, peak_s: peakS, payoff_s: b, peak_signal: pk.sig };
+}
+
+// Find top non-overlapping local energy maxima on a clip to synthesize coherent peak-anchored
+// windows (preventing fragmented 1 s segments from chopping an action in half).
+function localEnergyPeaks(curve, maxPeaks = 6, minSepS = 3.0) {
+  const peaks = [];
+  for (let i = 1; i < curve.n - 1; i++) {
+    const e = curve.energy[i];
+    if (e < 0.28) continue;
+    if (e >= curve.energy[i - 1] && e >= curve.energy[i + 1]) {
+      peaks.push({ t: round6(i * curve.step + curve.step * 0.5), e });
+    }
+  }
+  peaks.sort((x, y) => y.e - x.e || x.t - y.t);
+  const kept = [];
+  for (const p of peaks) {
+    if (kept.every((k) => Math.abs(k.t - p.t) >= minSepS)) {
+      kept.push(p);
+      if (kept.length >= maxPeaks) break;
+    }
+  }
+  return kept;
+}
+
+const rankMomentsCache = new WeakMap();
+
 // Find the highest-energy sub-window of length <= maxS inside [a, b].
 function peakSubWindow(a, b, maxS, sigs) {
   const len = Math.min(maxS, b - a);
@@ -363,17 +567,22 @@ function peakSubWindow(a, b, maxS, sigs) {
   return best;
 }
 
-export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
-  checkProjectId(project, 'project');
+function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, reader) {
   const isOwner = !!reader.owner;
-  const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
-  if (scope && scope.project !== project) {
-    throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: read moments inside that project.` }, 403);
-  }
-  store.needProject(project);
-
   const db = store.db;
-  const { from = null, to = null, maxS = null, inFilm = null, sort = 'climax', limit = 50, asset: onlyAsset = null } = opts;
+  const head = store.head?.()?.hash ?? null;
+  const cacheKey = `${project}\0${isOwner ? 'owner' : `agent:${reader?.seen?.(project, 'P') ? '1' : '0'}:${shownFnKey(reader?.shown)}`}\0${maxS ?? 'none'}`;
+
+  if (head && !onlyAsset) {
+    let entry = rankMomentsCache.get(store);
+    if (!entry || entry.head !== head) {
+      entry = { head, byKey: new Map() };
+      rankMomentsCache.set(store, entry);
+    }
+    const hit = entry.byKey.get(cacheKey);
+    if (hit) return hit;
+  }
+
   const firstPath = store.assetFirstPaths(project);
   const assets = store.listAssets(project).filter((a) => {
     if (a.type === 'sequence' || a.type === 'image') return false;
@@ -388,27 +597,12 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
   const muted = mutedBy(store);
   const ctx = createProjectContext(store, project, reader);
   const filmUses = filmUsesByAsset(store, project, reader);
+  const copyIdx = copyIndexOf(store, project);
   const guidanceByAsset = activeGuidanceFactsByAsset(db, project, {
     canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
     isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
     includeCrossProject: true,
   });
-
-  const dateMatches = (takenStr) => {
-    if (!from && !to) return true;
-    if (!takenStr) return false;
-    const day = dayOf(takenStr);
-    const ms = Date.parse(takenStr);
-    if (from) {
-      if (from.dayOnly && day) { if (day < from.day) return false; }
-      else if (!Number.isFinite(ms) || ms < from.ms) return false;
-    }
-    if (to) {
-      if (to.dayOnly && day) { if (day > to.day) return false; }
-      else if (!Number.isFinite(ms) || ms > to.ms) return false;
-    }
-    return true;
-  };
 
   let heldCount = 0;
   const all = [];
@@ -420,7 +614,6 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     const takenObs = map?.get('meta.taken')?.[0]?.value ?? null;
     const takenTime = takenObs?.time ?? takenObs?.day ?? a.taken ?? a.created ?? null;
     const takenDay = takenObs?.day ?? dayOf(takenTime);
-    if (!dateMatches(takenTime ?? takenDay)) continue;
 
     const motionObs = map?.get('motion.ydif')?.[0] ?? null;
     const loudObs = map?.get('loudness.momentary')?.[0] ?? null;
@@ -446,7 +639,15 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     const payoffRanges = guidance.payoffs;
     const baseSigs = { motion, loud, soundWindows, visionFrames, speechRanges, segMotion: null, segLoud: null, segSpeech: null, dead: deadRanges, payoffs: payoffRanges };
     const candidates = [];
-    const clipDur = Number(a.duration) || 0;
+    const clipDur = Number(a.duration) || Math.max(
+      motion?.times?.at(-1) ?? 0,
+      soundWindows.length ? Math.max(...soundWindows.map((w) => (Number(w.t) || 0) + (Number(w.d) || 1))) : 0,
+      visionFrames.length ? Math.max(...visionFrames.map((f) => (Number(f.t) || 0) + 1)) : 0,
+      speechRanges.length ? Math.max(...speechRanges.map(([, e]) => e)) : 0,
+      payoffRanges.length ? Math.max(...payoffRanges.map((pf) => pf.to_s)) : 0,
+      segObs.length ? Math.max(...segObs.map((s) => Number(s.out_s) || 0)) : 0,
+    );
+    const curve = buildEnergyCurve(clipDur, baseSigs);
 
     // Subtract verified dead ranges from a candidate interval, keeping clean pieces >= 0.5 s.
     const cleanPieces = (inS, outS) => {
@@ -498,25 +699,32 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
         }
       }
     } else if (motion || loud || soundWindows.length || visionFrames.length || speechRanges.length || payoffRanges.length) {
-      const dur = Number(a.duration) || Math.max(
-        motion?.times?.at(-1) ?? 0,
-        soundWindows.length ? Math.max(...soundWindows.map((w) => (Number(w.t) || 0) + (Number(w.d) || 1))) : 0,
-        visionFrames.length ? Math.max(...visionFrames.map((f) => (Number(f.t) || 0) + 1)) : 0,
-        speechRanges.length ? Math.max(...speechRanges.map(([, e]) => e)) : 0,
-        payoffRanges.length ? Math.max(...payoffRanges.map((pf) => pf.to_s)) : 0,
-      );
-      if (dur > 0) {
-        const winLen = Math.min(dur, maxS ?? Math.min(dur, 6));
+      if (clipDur > 0) {
+        const winLen = Math.min(clipDur, maxS ?? Math.min(clipDur, 6));
         const step = Math.max(1, winLen / 2);
-        for (let s = 0; s < dur; s += step) {
-          const e = Math.min(dur, s + winLen);
+        for (let s = 0; s < clipDur; s += step) {
+          const e = Math.min(clipDur, s + winLen);
           if (e - s < 0.5) continue;
           if (Array.isArray(hold) && overlaps(s, e, hold)) { heldCount++; continue; }
           for (const [pa, pb] of cleanPieces(round6(s), round6(e))) {
             candidates.push({ in_s: pa, out_s: extendForPayoff(pa, pb), sigs: baseSigs });
           }
-          if (e >= dur) break;
+          if (e >= clipDur) break;
         }
+      }
+    }
+
+    // Add peak-anchored setup-to-payoff candidates so multi-second actions are not sliced across peak boundaries.
+    if (clipDur >= 3.0) {
+      const half = Math.min(2.75, maxS !== null ? maxS / 2 : 2.75);
+      const maxPeaks = Math.min(24, Math.max(6, Math.ceil(clipDur / 8)));
+      for (const lp of localEnergyPeaks(curve, maxPeaks, 2.5)) {
+        const pIn = round6(Math.max(0, lp.t - half));
+        const pOut = round6(Math.min(clipDur, lp.t + half));
+        if (pOut - pIn < 1.0) continue;
+        if (Array.isArray(hold) && overlaps(pIn, pOut, hold)) continue;
+        if (deadRanges.some((d) => d.from_s < pOut - 1e-4 && d.to_s > pIn + 1e-4)) continue;
+        candidates.push({ in_s: pIn, out_s: pOut, sigs: baseSigs });
       }
     }
 
@@ -533,38 +741,99 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     }
 
     const usedRanges = filmUses.get(a.id)?.ranges ?? [];
+    const canonicalAsset = copyIdx.canonicalOf.get(a.id) ?? a.id;
+    const copyGroup = copyIdx.groupOf.get(a.id) ?? null;
     const scored = [];
     for (const c of candidates) {
-      if (maxS !== null && c.out_s - c.in_s > maxS + 1e-6) continue;
-      if (!isOwner && !reader.shown({ asset: a.id, in_s: c.in_s, out_s: c.out_s })) { heldCount++; continue; }
-      const used = usedRanges.some(([ua, ub]) => c.in_s < ub - 1e-6 && c.out_s > ua + 1e-6);
-      if (inFilm !== null && used !== inFilm) continue;
-      const r = scoreWindow(c.in_s, c.out_s, c.sigs);
+      const shaped = shapeMomentPeak(c.in_s, c.out_s, clipDur, curve, hold, deadRanges, maxS);
+      const inS = shaped.setup_s;
+      const outS = shaped.payoff_s;
+      if (outS <= inS + 1e-4) continue;
+      if (maxS !== null && outS - inS > maxS + 1e-6) continue;
+      if (!isOwner && !reader.shown({ asset: a.id, in_s: inS, out_s: outS })) { heldCount++; continue; }
+      const used = usedRanges.some(([ua, ub]) => inS < ub - 1e-6 && outS > ua + 1e-6);
+      const r = scoreWindow(inS, outS, c.sigs);
       if (!r) continue;
       scored.push({
         asset: a.id,
-        in_s: c.in_s,
-        out_s: c.out_s,
-        duration_s: round6(c.out_s - c.in_s),
+        in_s: inS,
+        out_s: outS,
+        setup_s: shaped.setup_s,
+        peak_s: shaped.peak_s,
+        payoff_s: shaped.payoff_s,
+        peak_signal: shaped.peak_signal,
+        duration_s: round6(outS - inS),
         score: r.score,
+        score_5: scoreToBand5(r.score),
         why: r.why,
         taken: takenDay ?? null,
         in_film: used,
+        ...(copyGroup ? { canonical_asset: canonicalAsset, copy_group: copyGroup } : {}),
+        _takenTime: takenTime ?? takenDay ?? null,
         _takenSort: takenTime ?? takenDay ?? '9999',
       });
     }
 
-    scored.sort((x, y) => y.score - x.score || x.in_s - y.in_s);
+    // Suppress near-duplicate overlapping windows on the same asset that share the same peak
+    // or have high union overlap, while preserving distinct nearby peaks!
+    scored.sort((x, y) => y.score - x.score || y.duration_s - x.duration_s || x.in_s - y.in_s);
     const kept = [];
     for (const m of scored) {
       const dup = kept.some((k) => {
         const ov = Math.min(k.out_s, m.out_s) - Math.max(k.in_s, m.in_s);
-        return ov > 0 && ov / Math.min(k.duration_s, m.duration_s) > 0.5;
+        if (ov <= 0) return false;
+        const union = Math.max(k.out_s, m.out_s) - Math.min(k.in_s, m.in_s);
+        const samePeak = Math.abs(k.peak_s - m.peak_s) <= 1.25;
+        return (samePeak && ov / Math.min(k.duration_s, m.duration_s) > 0.65) || (union > 0 && ov / union > 0.75);
       });
       if (!dup) kept.push(m);
     }
     all.push(...kept);
   }
+
+  const computed = { all, heldCount };
+  if (head && !onlyAsset) rankMomentsCache.get(store)?.byKey.set(cacheKey, computed);
+  return computed;
+}
+
+export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
+  checkProjectId(project, 'project');
+  const isOwner = !!reader.owner;
+  const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
+  if (scope && scope.project !== project) {
+    throw new Refusal({ field: 'project', fix: `your work is in project ${scope.project}: read moments inside that project.` }, 403);
+  }
+  store.needProject(project);
+
+  const { from = null, to = null, maxS = null, inFilm = null, sort = 'climax', limit = 50, asset: onlyAsset = null, minScore = null } = opts;
+  const { all: baseAll, heldCount } = computeAllMoments(store, project, { maxS, onlyAsset }, reader);
+
+  const dateMatches = (takenStr) => {
+    if (!from && !to) return true;
+    if (!takenStr) return false;
+    const day = dayOf(takenStr);
+    const ms = Date.parse(takenStr);
+    if (from) {
+      if (from.dayOnly && day) { if (day < from.day) return false; }
+      else if (!Number.isFinite(ms) || ms < from.ms) return false;
+    }
+    if (to) {
+      if (to.dayOnly && day) { if (day > to.day) return false; }
+      else if (!Number.isFinite(ms) || ms > to.ms) return false;
+    }
+    return true;
+  };
+
+  const all = baseAll.filter((m) => {
+    if (onlyAsset && m.asset !== onlyAsset) return false;
+    if (inFilm !== null && m.in_film !== inFilm) return false;
+    if (!dateMatches(m._takenTime)) return false;
+    if (minScore !== null) {
+      if (minScore <= 5 && m.score_5 < minScore) return false;
+      if (minScore > 5 && m.score < minScore) return false;
+    }
+    return true;
+  });
 
   if (sort === 'climax') {
     all.sort((x, y) => y.score - x.score || y.why.length - x.why.length || x.asset.localeCompare(y.asset) || x.in_s - y.in_s);
@@ -575,7 +844,7 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
   }
 
   const total = all.length;
-  const moments = all.slice(0, limit).map(({ _takenSort, ...rest }) => rest);
+  const moments = all.slice(0, limit).map(({ _takenSort, _takenTime, ...rest }) => rest);
   return {
     project,
     sort,
@@ -583,6 +852,7 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     from: from?.raw ?? null,
     to: to?.raw ?? null,
     max_s: maxS,
+    ...(minScore !== null ? { min_score: minScore } : {}),
     total,
     held: heldCount,
     moments,

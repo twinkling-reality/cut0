@@ -17,6 +17,7 @@ import { MAX_RANGE_S } from './preview-plan.mjs';
 
 const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
+const resolveTimelineCache = new WeakMap();
 
 // Parse t as seconds: number, decimal/integer string, exact rational ("25/2"), MM:SS(.fff),
 export function parseTimecode(raw, { rate = null, field = 't' } = {}) {
@@ -101,7 +102,17 @@ function previewRequestFor(project, sequence, tS, totalS) {
   return null;
 }
 
-export function resolveTimecode(store, project, { sequence, t, reader = OWNER_READER } = {}) {
+function resolvePartOrSeq(store, project, raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return FILM;
+  if (s === FILM || /^sc\d+(?:-\d+)?$/.test(s) || /^b\d+$/.test(s) || /^x\d+$/.test(s) || /^a[0-9a-f]{16}$/.test(s)) return s;
+  const rows = store.db.prepare("SELECT id, key, name, status FROM scenes WHERE project = ? ORDER BY CASE WHEN status = 'live' THEN 0 ELSE 1 END, event DESC").all(project);
+  const low = s.toLowerCase();
+  const hit = rows.find((r) => (r.key && r.key.toLowerCase() === low) || (r.name && r.name.toLowerCase() === low));
+  return hit ? hit.id : s;
+}
+
+export function resolveTimecode(store, project, { sequence, part, version: versionArg, t, reader = OWNER_READER } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -110,72 +121,93 @@ export function resolveTimecode(store, project, { sequence, t, reader = OWNER_RE
   }
   store.needProject(project);
 
-  const seqRef = typeof sequence === 'string' ? sequence.trim() : '';
-  if (!seqRef) throw new Refusal({ field: 'sequence', fix: 'sequence is a Final Cut sequence id (a<hex>), branch id (b<n>), export id (x<n>), scene id (sc<n>), or "film".' });
-
-  const ctx = createProjectContext(store, project, reader);
-  const film = filmForReader(ctx);
-  const opsCounter = { count: 0 };
-
-  let items = [];
-  let audioTracks = [];
-  let rate = null;
-  let totalDur = ZERO;
-  let resolvedScene = null;
-  let resolvedVersion = null;
-  let resolvedBranch = null;
-  let canonicalSeq = seqRef;
-
-  if (seqRef === FILM || /^sc\d+$/.test(seqRef)) {
-    const s = store.sceneFor(project, seqRef, 'sequence');
-    const top = s?.id ? film.nodes.get(s.id) : null;
-    if (!top) throw new Refusal({ field: 'sequence', fix: `no scene ${JSON.stringify(seqRef)} in project ${project}.` }, 404);
-    if (scope && top.id !== FILM && !scope.scenes.has(top.id)) {
-      throw new Refusal({ field: 'sequence', fix: `${top.id} is outside your scene scope.` }, 403);
+  const rawRef = (typeof sequence === 'string' && sequence.trim())
+    || (typeof versionArg === 'string' && versionArg.trim())
+    || (typeof part === 'string' && part.trim())
+    || (sequence === undefined && part === undefined && versionArg === undefined ? FILM : '');
+  if (!rawRef) throw new Refusal({ field: 'sequence', fix: 'sequence (or part/version) is a Final Cut sequence id (a<hex>), branch id (b<n>), export id (x<n>), scene id/name (sc<n> or "Part B"), or "film".' });
+  const seqRef = resolvePartOrSeq(store, project, rawRef);
+  const head = store.head?.()?.hash ?? null;
+  const tlKey = `${project}\0${seqRef}\0${isOwner ? 'O' : `A:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}`;
+  let tlSnap = null;
+  if (head) {
+    let entry = resolveTimelineCache.get(store);
+    if (!entry || entry.head !== head) {
+      entry = { head, byKey: new Map() };
+      resolveTimelineCache.set(store, entry);
     }
-    const leaves = [];
-    const walk = (n) => {
-      if (n.plays === 'pick') { leaves.push(n); return; }
-      if (n.children.length) { for (const c of n.children) walk(c); return; }
-      if (n.segs.length) leaves.push(n);
-    };
-    walk(top);
-    let cursor = ZERO;
-    for (const n of leaves) {
-      const startAt = top.id === FILM ? (n.film_in ?? cursor) : cursor;
-      const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
-      if (!rate && exp.rate) rate = exp.rate;
-      for (const it of exp.items) items.push({ ...it, _version: n.pick?.version?.branch ?? null });
-      for (const tr of exp.audioTracks) audioTracks.push({ ...tr, _version: n.pick?.version?.branch ?? null });
-      cursor = startAt.add(exp.duration);
+    tlSnap = entry.byKey.get(tlKey) ?? null;
+  }
+
+  let items = tlSnap?.items ?? [];
+  let audioTracks = tlSnap?.audioTracks ?? [];
+  let rate = tlSnap?.rate ?? null;
+  let totalDur = tlSnap?.totalDur ?? ZERO;
+  let resolvedScene = tlSnap?.resolvedScene ?? null;
+  let resolvedVersion = tlSnap?.resolvedVersion ?? null;
+  let resolvedBranch = tlSnap?.resolvedBranch ?? null;
+  let canonicalSeq = tlSnap?.canonicalSeq ?? seqRef;
+  let film = tlSnap?.film ?? null;
+
+  if (!tlSnap) {
+    const ctx = createProjectContext(store, project, reader);
+    film = filmForReader(ctx);
+    const opsCounter = { count: 0 };
+
+    if (seqRef === FILM || /^sc\d+(?:-\d+)?$/.test(seqRef)) {
+      const s = store.sceneFor(project, seqRef, 'sequence');
+      const top = s?.id ? film.nodes.get(s.id) : null;
+      if (!top) throw new Refusal({ field: 'sequence', fix: `no scene ${JSON.stringify(seqRef)} in project ${project}.` }, 404);
+      if (scope && top.id !== FILM && !scope.scenes.has(top.id)) {
+        throw new Refusal({ field: 'sequence', fix: `${top.id} is outside your scene scope.` }, 403);
+      }
+      const leaves = [];
+      const walk = (n) => {
+        if (n.plays === 'pick') { leaves.push(n); return; }
+        if (n.children.length) { for (const c of n.children) walk(c); return; }
+        if (n.segs.length) leaves.push(n);
+      };
+      walk(top);
+      let cursor = ZERO;
+      for (const n of leaves) {
+        const startAt = top.id === FILM ? (n.film_in ?? cursor) : cursor;
+        const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
+        if (!rate && exp.rate) rate = exp.rate;
+        for (const it of exp.items) items.push({ ...it, _version: n.pick?.version?.branch ?? null });
+        for (const tr of exp.audioTracks) audioTracks.push({ ...tr, _version: n.pick?.version?.branch ?? null });
+        cursor = startAt.add(exp.duration);
+      }
+      totalDur = cursor;
+      resolvedScene = top.id === FILM ? null : top.id;
+    } else {
+      const resolved = resolveRef(ctx, film, seqRef, 'sequence', { scope });
+      items = resolved.items;
+      audioTracks = resolved.audioTracks;
+      rate = resolved.rate;
+      totalDur = resolved.duration;
+      if (resolved.kind === 'branch') {
+        const b = store.getBranch(resolved.ref);
+        resolvedBranch = b;
+        resolvedVersion = b?.id ?? resolved.ref;
+        resolvedScene = b?.scene ?? null;
+        if (b?.sequence) canonicalSeq = b.sequence;
+      } else if (resolved.kind === 'sequence') {
+        const found = sceneAndVersionForSequence(store, project, film, resolved.ref, reader);
+        resolvedScene = found.scene;
+        resolvedVersion = found.version;
+        resolvedBranch = found.branch;
+      } else if (resolved.kind === 'export') {
+        const x = store.getExport(resolved.ref);
+        resolvedScene = x?.scene ?? null;
+        resolvedVersion = x?.branch ?? null;
+        if (resolvedVersion) resolvedBranch = store.getBranch(resolvedVersion);
+      }
+      if (scope && resolvedScene && !scope.scenes.has(resolvedScene)) {
+        throw new Refusal({ field: 'sequence', fix: `${seqRef} is outside your scene scope.` }, 403);
+      }
     }
-    totalDur = cursor;
-    resolvedScene = top.id === FILM ? null : top.id;
-  } else {
-    const resolved = resolveRef(ctx, film, seqRef, 'sequence', { scope });
-    items = resolved.items;
-    audioTracks = resolved.audioTracks;
-    rate = resolved.rate;
-    totalDur = resolved.duration;
-    if (resolved.kind === 'branch') {
-      const b = store.getBranch(resolved.ref);
-      resolvedBranch = b;
-      resolvedVersion = b?.id ?? resolved.ref;
-      resolvedScene = b?.scene ?? null;
-      if (b?.sequence) canonicalSeq = b.sequence;
-    } else if (resolved.kind === 'sequence') {
-      const found = sceneAndVersionForSequence(store, project, film, resolved.ref, reader);
-      resolvedScene = found.scene;
-      resolvedVersion = found.version;
-      resolvedBranch = found.branch;
-    } else if (resolved.kind === 'export') {
-      const x = store.getExport(resolved.ref);
-      resolvedScene = x?.scene ?? null;
-      resolvedVersion = x?.branch ?? null;
-      if (resolvedVersion) resolvedBranch = store.getBranch(resolvedVersion);
-    }
-    if (scope && resolvedScene && !scope.scenes.has(resolvedScene)) {
-      throw new Refusal({ field: 'sequence', fix: `${seqRef} is outside your scene scope.` }, 403);
+    if (head) {
+      resolveTimelineCache.get(store)?.byKey.set(tlKey, { items, audioTracks, rate, totalDur, resolvedScene, resolvedVersion, resolvedBranch, canonicalSeq, film });
     }
   }
 
@@ -267,6 +299,24 @@ export function resolveTimecode(store, project, { sequence, t, reader = OWNER_RE
     }));
 
   const totalS = round6(totalDur.toNumber());
+  const exactRate = rate ? rate.toNumber() : (24000 / 1001);
+  const fps = Math.round(exactRate * 1000) / 1000;
+  const shotObj = hit ? {
+    index: rowIndex,
+    row,
+    clip: asset,
+    source_in_s: sourceInS,
+    source_out_s: sourceOutS,
+    source_at_s: sourceAtS,
+    film_in_s: clipInS,
+    film_out_s: clipOutS,
+    film_in_frame: clipInS !== null ? Math.round(clipInS * exactRate) : null,
+    film_out_frame: clipOutS !== null ? Math.round(clipOutS * exactRate) : null,
+    fps,
+    ...(asset && sourceAtS !== null ? {
+      sample_still: { project, recipe: 'stills', of: { asset, in: sourceAtS, out: sourceAtS }, count: 1 },
+    } : {}),
+  } : null;
   const preview = previewRequestFor(project, ASSET_ID.test(canonicalSeq) ? canonicalSeq : seqRef, parsed.s, totalS);
 
   return {
@@ -274,7 +324,9 @@ export function resolveTimecode(store, project, { sequence, t, reader = OWNER_RE
     sequence: seqRef,
     t: parsed.s,
     duration_s: totalS,
+    fps,
     asset,
+    clip: asset,
     library_asset: libraryAsset,
     source_in_s: sourceInS,
     source_out_s: sourceOutS,
@@ -288,6 +340,7 @@ export function resolveTimecode(store, project, { sequence, t, reader = OWNER_RE
     branch_row: branchRow,
     scene,
     version,
+    shot: shotObj,
     connected,
     ...(preview ? { preview } : {}),
     line: hit
@@ -297,30 +350,35 @@ export function resolveTimecode(store, project, { sequence, t, reader = OWNER_RE
 }
 
 export function createResolve({ store }) {
+  // Owner op `note`: { op: "note", project, sequence?, part?, version?, t, text, class? }
+  // Stores a verbatim timecode-pinned note precedent carrying the exact version/shot/clip resolution.
   store.ownerOp('note', (input, request) => {
     const a = input ?? {};
-    const bad = unknownFields(a, ['project', 'sequence', 't', 'text', 'class'], { what: 'note' });
+    const bad = unknownFields(a, ['project', 'sequence', 'part', 'version', 't', 'text', 'class'], { what: 'note' });
     if (bad.length) throw new Refusal(bad);
-    const { project, sequence, t, text, class: cls } = a;
+    const { project, sequence, part, version: versionArg, t, text, class: cls } = a;
     checkProjectId(project, 'project');
     store.needProject(project);
     if (typeof text !== 'string' || !text.trim() || text.trim().length > 2000) {
       throw new Refusal({ field: 'text', fix: 'text is a non-empty note up to 2000 characters.' });
     }
-    const res = resolveTimecode(store, project, { sequence, t, reader: OWNER_READER });
+    const res = resolveTimecode(store, project, { sequence, part, version: versionArg, t, reader: OWNER_READER });
     const draft = store.precedentDraft(OWNER, project, {
       kind: 'note',
-      text: text.trim(),
+      text,
+      verbatim: true,
       ...(res.scene ? { scene: res.scene } : {}),
       ...(cls !== undefined ? { class: cls } : {}),
     });
     const resolution = {
       asset: res.asset,
+      clip: res.asset,
       source_in_s: res.source_in_s,
       source_out_s: res.source_out_s,
       source_at_s: res.source_at_s,
       row: res.row,
       row_index: res.row_index,
+      shot: res.shot,
       scene: res.scene,
       version: res.version,
     };
@@ -332,8 +390,10 @@ export function createResolve({ store }) {
       about,
       payload: {
         ...draft.payload,
+        verbatim: true,
         sequence: res.sequence,
         t: res.t,
+        version: res.version,
         resolution,
         request: requestMeta(request),
       },
@@ -346,9 +406,11 @@ export function createResolve({ store }) {
       if (p !== '/api/board/resolve') return undefined;
       const project = q.get('project');
       checkProjectId(project, 'project');
-      const sequence = q.get('sequence');
+      const sequence = q.get('sequence') ?? undefined;
+      const part = q.get('part') ?? undefined;
+      const version = q.get('version') ?? undefined;
       const t = q.get('t');
-      return resolveTimecode(store, project, { sequence, t, reader: OWNER_READER });
+      return resolveTimecode(store, project, { sequence, part, version, t, reader: OWNER_READER });
     },
     written(events) {
       const notes = [];

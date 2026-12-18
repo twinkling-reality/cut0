@@ -5,6 +5,7 @@
 //
 //   GET /api/board/faces?project=<id>[&version=<ref>][&end_s=<n>]   owner board read
 //   read("cut0://faces/<project>[?version=<ref>&end_s=<n>]")        agent door read
+import crypto from 'node:crypto';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { round6 } from './records.mjs';
 import { overlaps } from './holds.mjs';
@@ -345,7 +346,8 @@ function facesDomainWatermark(store, project, version) {
   const holds = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds').get();
   const names = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?').get(project);
   const assets = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets').get();
-  const base = `${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${assets.m}:${assets.c}`;
+  const meSetting = String(store.settingOf(project, 'faces.me') ?? '').trim();
+  const base = `${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${assets.m}:${assets.c}|${meSetting}`;
   if (!version) return base;
   return `${base}|${store.head?.()?.hash ?? ''}`;
 }
@@ -450,11 +452,26 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   const effThreshold = useReid ? AURAFACE_THRESHOLD : DEFAULT_THRESHOLD;
   const effTrackThreshold = useReid ? AURAFACE_TRACK_THRESHOLD : TRACK_VEC_THRESHOLD;
   const effAlgorithm = useReid ? FACE_CLUSTERING_REID_VERSION : FACE_CLUSTERING_VERSION;
+  const rawMe = String(store.settingOf(project, 'faces.me') ?? '').trim();
+  const stablePersonKey = (cl) => {
+    const apps = [...(cl.appearances ?? [])].sort((a, b) =>
+      (Number(b.capture_quality) || 0) - (Number(a.capture_quality) || 0)
+      || String(a.asset).localeCompare(String(b.asset))
+      || (Number(a.t) || 0) - (Number(b.t) || 0)
+    );
+    const anchor = apps[0];
+    const seed = anchor ? `${anchor.asset}:${Math.round((Number(anchor.t) || 0) * 10)}` : cl.id;
+    return `pk_${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 10)}`;
+  };
   const clusters = clusterFaceDetections(detections, { threshold: effThreshold, trackThreshold: effTrackThreshold }).map((cl) => {
-    const named = rawNameMap.get(cl.id);
+    const personKey = stablePersonKey(cl);
+    const named = rawNameMap.get(cl.id) ?? rawNameMap.get(personKey);
+    const isMe = Boolean(rawMe) && (rawMe === personKey || rawMe === cl.id);
     const { sample, box } = isOwner ? sampleInfoOf(cl) : { sample: null, box: null };
     return {
       ...cl,
+      person_key: personKey,
+      is_me: isMe,
       ...(named && (isOwner || reader.seen(project, named.class)) ? { name: named.name } : {}),
       ...(sample ? { sample_still: sample } : {}),
       ...(box ? { sample_box: box } : {}),

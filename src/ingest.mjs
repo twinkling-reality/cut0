@@ -93,6 +93,23 @@ export async function memoryPressure() {
 
 export { probeOf, resolveAsset };
 
+// Detect Apple Live Photo motion clips (paired .HEIC/.JPG still in same directory, QuickTime
+// content identifier, or short <= 4.0 s video clip) so ingest preserves full motion at 5 fps.
+export function isLivePhotoClip(asset, srcPath) {
+  if (!asset || asset.type !== 'video') return false;
+  const dur = Number(asset.duration) || 0;
+  if (!(dur > 0 && dur <= 4.2)) return false;
+  if (asset.live_photo || asset.content_id) return true;
+  if (srcPath) {
+    const dir = path.dirname(srcPath);
+    const stem = path.parse(srcPath).name;
+    for (const ext of ['.heic', '.HEIC', '.jpg', '.JPG', '.jpeg', '.JPEG']) {
+      if (fs.existsSync(path.join(dir, `${stem}${ext}`))) return true;
+    }
+  }
+  return dur <= 3.6;
+}
+
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, fcpWait, reads = null,
@@ -496,11 +513,13 @@ export function createIngest({
     const file = asset.type === 'image' ? src : big && proxied ? served : AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
     // Vision reads through AVFoundation or ImageIO, not FFmpeg: the file passes the same format check first.
     if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
-    const tolerance = asset.type === 'video' ? VISION_TOLERANCE : 0;
-    const out = await extractor.vision(file, { every: 1, size: 512, tolerance, onProgress: progress(job) });
+    const livePhoto = isLivePhotoClip(asset, src);
+    const every = livePhoto ? 0.2 : 1;
+    const tolerance = asset.type === 'video' ? (livePhoto ? 0.05 : VISION_TOLERANCE) : 0;
+    const out = await extractor.vision(file, { every, size: 512, tolerance, onProgress: progress(job) });
     out.frames = clip('vision.frames', { frames: out.frames }, hold).frames;
     const env = await actor('vision', 'Vision');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 512, label_floor: 0.3, tolerance_s: tolerance, read: file === src ? 'source' : 'proxy' } });
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: every, size: 512, label_floor: 0.3, tolerance_s: tolerance, read: file === src ? 'source' : 'proxy', ...(livePhoto ? { live_photo: true, motion_preserved: true } : {}) } });
     const frames = out.frames;
     const labels = topLabels(frames.map((f) => ({ top: f.labels ?? [], d: 1 })));
     const people = frames.map((f) => f.people ?? 0);
@@ -1522,7 +1541,15 @@ export function topLabels(windows, n = 8) {
 // sound heard changes and stays changed, loudness jumps by 8 LU or more, or the picture goes from
 // still to moving or back. Pieces are at least a second long and cover the whole asset.
 export function moments(asset, { windows = [], momentary = null, motion = null, speech = [] }) {
-  const D = asset.duration ?? 0;
+  const rawD = asset.duration ?? 0;
+  let exactD = null;
+  if (typeof asset.duration_exact === 'string' && asset.duration_exact.includes('/')) {
+    const [num, den] = asset.duration_exact.split('/').map(Number);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) exactD = num / den;
+  } else if (Number.isFinite(Number(asset.duration_exact)) && Number(asset.duration_exact) > 0) {
+    exactD = Number(asset.duration_exact);
+  }
+  const D = exactD !== null && rawD > 0 ? Math.min(rawD, exactD) : (exactD ?? rawD);
   const n = Math.floor(D);
   if (n < 1) return D > 0 ? [{ t: 0, t_end: D, why: ['start'], speech: 0, loudness: null, motion: null, sound: null }] : [];
   const sec = Array.from({ length: n }, () => ({ speech: false, label: null, loud: [], motion: [] }));

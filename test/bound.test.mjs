@@ -29,9 +29,9 @@ test('every tool, HTTP route, MCP method and kind of address is in the table of 
   // Every kind of address the door, the story records and the roles read, and MCP lists.
   const kinds = new Set();
   for (const f of ['door.mjs', 'door-graph.mjs', 'roles.mjs', 'mcp.mjs']) {
-    for (const m of src(f).matchAll(/cut0:(?:\\\/\\\/|\/\/)([a-z]+)/g)) kinds.add(m[1]);
+    for (const m of src(f).matchAll(/cut0:(?:\\\/\\\/|\/\/)([a-z][a-z-]*)/g)) kinds.add(m[1]);
   }
-  for (const r of [...TEMPLATES.map((x) => x.uriTemplate), ...FIXED.map((x) => x.uri)]) kinds.add(r === 'cut0://md/glossary' ? 'glossary' : /^cut0:\/\/([a-z]+)/.exec(r)[1]);
+  for (const r of [...TEMPLATES.map((x) => x.uriTemplate), ...FIXED.map((x) => x.uri)]) kinds.add(r === 'cut0://md/glossary' ? 'glossary' : /^cut0:\/\/([a-z][a-z-]*)/.exec(r)[1]);
   for (const k of kinds) assert.ok(BOUND.resources[k], `the address kind ${k} is not in BOUND.resources`);
   // Every route the daemon answers: a path it names, or a path it takes the start of.
   const paths = Object.keys(BOUND.routes).map((k) => k.split(' ')[1]);
