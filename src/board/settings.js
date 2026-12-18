@@ -1,6 +1,8 @@
 //
 //   right    the chosen setting: its name, its value, a sentence only where a read gives one, then
 //            what the reads give about it as label and value rows; while it is being changed its
+//            numbered choices, or the field, stand where the value stood; a Claude Code folder has
+//            up to three switches, so while it is changed each stands as a label and value row
 //
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
 import { h, modelName as modelOf } from './view.js';
@@ -67,6 +69,12 @@ const whenOf = (t, now = Date.now()) => {
 // A Claude Code folder's name (the working folder's path with its slashes as dashes) without the
 // home folder in front: "-Users-me-dev-film" as "dev-film".
 const folderName = (n) => String(n ?? '').replace(/^-Users-[^-]+-/, '').replace(/^-/, '') || String(n ?? '');
+// The name Claude Code gives the folder of a working folder: each character of its path that is
+// not a letter or a digit as a dash (claude-code/connector.mjs folderNameOf). A path gives its name;
+// a name never gives its path back.
+const dashed = (dir) => String(dir ?? '').replace(/[^a-zA-Z0-9]/g, '-');
+// The last part of a folder's path, as its name.
+const lastPart = (dir) => String(dir ?? '').split('/').filter(Boolean).pop() ?? String(dir ?? '');
 const wordsOf = (key) => { const s = String(key ?? '').replace(/[._-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
 const firstWord = (key) => { const i = String(key ?? '').indexOf('.'); return i > 0 ? key.slice(0, i) : null; };
 // Who wrote something, from a read's `by`: the owner as You, an agent by its name, never its lane.
@@ -88,6 +96,16 @@ const SETTING = {
   'run.keep_awake': { label: 'Keep the Mac awake during runs', value: SWITCH },
 };
 const ON_OFF = [[true, 'On'], [false, 'Off']];
+// The three switches of a Claude Code folder, and what is said with the second and the third.
+const CHATS = 'Read its chats';
+const TYPED = 'Keep what I type';
+const TYPED_LINE = 'Keeps the words you type in this folder\'s chats, as your own words. Nothing is sent anywhere.';
+const VERSIONS = 'Follow its version files';
+const VERSIONS_LINE = 'Reads the version files agents save in this folder. cut0 never writes there.';
+// What stands in the third's place on a folder whose path cut0 does not have, so it cannot be
+// switched there: the whole of it while its chats are not read, its second half once they are.
+const NO_PATH_LINE = 'Turn on Read its chats first, or add the folder by its full path below.';
+const NO_PATH_ON_LINE = 'Add the folder by its full path below.';
 
 // The daemon's reason for a refusal in the screen's own words: each setting by its name here, each
 // value as the screen shows it, the film's id as "this film".
@@ -101,7 +119,8 @@ function plain(line, project) {
   }
   if (project) s = s.replace(new RegExp(`\\bfor ${project.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), 'for this film');
   s = s.replace(/"(anthropic|fireworks)"/g, (_, v) => (v === 'fireworks' ? 'Fireworks' : 'Anthropic'));
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  // A capital first, but never on cut0's own name.
+  return /^cut0\b/.test(s) ? s : s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // ---------- open and close ----------
@@ -115,7 +134,7 @@ export async function openSettings(hostOrDeps, maybeDeps) {
     api, project, title, closed, host,
     d: {}, failed: new Set(),
     open: 'film', at: {}, win: new Map(),
-    editing: null, field: null, said: new Map(), busy: null,
+    editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
     groups: [], rows: [], cur: null,
   };
   const me = S;
@@ -156,6 +175,7 @@ const READS = {
   analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p })}`,
   coverage: (p) => `/api/board/coverage?${new URLSearchParams({ project: p })}`,
   cc: () => '/api/board/claude-code',
+  wf: (p) => `/api/board/work-folders?${new URLSearchParams({ project: p })}`,
   lanes: () => '/api/board/lanes',
   agents: () => '/api/board/agents',
 };
@@ -198,6 +218,9 @@ function shareOf(c) {
 }
 
 //   absent     the value is not there ("None yet"): drawn pale
+//              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
+//              more than one On and Off (one without `op` is named with its sentence and cannot be
+//              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
 function settingRow(name) {
@@ -272,14 +295,46 @@ function groupsOf() {
 
   const connections = [];
   const cc = S.d.cc;
-  const ccRow = (x) => ({
-    key: `cc:${x.name}`, name: folderName(x.name), value: x.skipped ? 'Never read' : x.on ? 'On' : 'Off', absent: !!x.skipped,
-    sentence: typeof x.skipped === 'string' && x.skipped.trim() ? x.skipped.trim() : null,
-    facts: [x.sessions != null ? ['Sessions', String(x.sessions)] : null, x.on && x.since ? ['Since', dayOf(x.since)] : null, x.on && x.project && x.project !== S.project ? ['Film', 'Followed for another film'] : null],
-    change: x.skipped ? null : { kind: 'choice', options: ON_OFF, now: !!x.on, op: (v) => (v ? { op: 'connector', folder: x.name, on: true, project: S.project } : { op: 'connector', folder: x.name, on: false }), again: ['cc'] },
-  });
   const byName = (a, b) => Number(!!a.skipped) - Number(!!b.skipped) || String(a.name).localeCompare(String(b.name));
   const ccAll = (cc?.folders ?? []).slice().sort(byName);
+  // The folders followed for version files (the work folders read gives each by its real path).
+  // One is a Claude Code folder's own when the read names that folder for it, or when its path
+  const wf = S.d.wf;
+  const mine = new Map();
+  const loose = [];
+  const ccNames = new Set(ccAll.filter((x) => !x.skipped).map((x) => x.name));
+  for (const f of (wf?.folders ?? []).filter((x) => typeof x?.folder === 'string' && x.folder)) {
+    const name = typeof f.claude_code_folder === 'string' ? f.claude_code_folder : dashed(f.folder);
+    if (ccNames.has(name) && !mine.has(name)) mine.set(name, f); else loose.push(f);
+  }
+  // What the read says is wrong in a folder, in its own words: the first as the row's sentence (a
+  const problemsOf = (f) => (wf?.problems ?? []).filter((x) => x?.folder === f.folder && typeof x.reason === 'string' && x.reason.trim());
+  const problemLine = (x) => (!x ? null : !x.warning && typeof x.file === 'string' && x.file ? `${x.file}: ${x.reason.trim()}` : x.reason.trim().charAt(0).toUpperCase() + x.reason.trim().slice(1));
+  const versionFacts = (f) => {
+    const n = Number(f.versions) || 0;
+    const wrong = problemsOf(f).length;
+    return [f.on || n ? ['Versions', n ? String(n) : 'None yet', !n] : null, wrong > 1 ? ['Problems', String(wrong)] : null];
+  };
+  const folderOp = (folder) => (v) => ({ op: 'work_folder', project: S.project, ...folder, on: v });
+  const ccRow = (x) => {
+    const f = mine.get(x.name) ?? null;
+    // Its switches: its chats; what is typed in them, only while they are read; its version files,
+    // by its path where the work folders read gives one, by its name where the Claude Code read
+    // says cut0 has its path, and not at all where neither does.
+    const switches = [{ name: CHATS, now: !!x.on, op: (v) => (v ? { op: 'connector', folder: x.name, on: true, project: S.project } : { op: 'connector', folder: x.name, on: false }), again: ['cc'] }];
+    if (x.on) switches.push({ name: TYPED, now: !!x.heard, sentence: TYPED_LINE, op: (v) => ({ op: 'connector', source: 'claude-code', folder: x.name, heard: v }), again: ['cc'] });
+    if (f) switches.push({ name: VERSIONS, now: !!f.on, sentence: VERSIONS_LINE, op: folderOp({ folder: f.folder }), again: ['wf'] });
+    else if (wf && x.has_path === true) switches.push({ name: VERSIONS, now: false, sentence: VERSIONS_LINE, op: folderOp({ claude_code_folder: x.name }), again: ['wf'] });
+    else if (wf) switches.push({ name: VERSIONS, sentence: x.on ? NO_PATH_ON_LINE : NO_PATH_LINE });
+    return {
+      key: `cc:${x.name}`, name: folderName(x.name), value: x.skipped ? 'Never read' : x.on ? 'On' : 'Off', absent: !!x.skipped,
+      // Why a folder is never read: the read's own sentence. Else what is wrong in it for its version files.
+      sentence: typeof x.skipped === 'string' && x.skipped.trim() ? x.skipped.trim() : f ? problemLine(problemsOf(f)[0]) : null,
+      facts: [x.sessions != null ? ['Sessions', String(x.sessions)] : null, x.on && x.since ? ['Since', dayOf(x.since)] : null, x.on && x.project && x.project !== S.project ? ['Film', 'Followed for another film'] : null,
+        x.on && x.heard && dayOf(x.heard_since) ? ['Typed words', `Kept since ${dayOf(x.heard_since)}`] : null, ...(f ? versionFacts(f) : [])],
+      change: x.skipped ? null : { kind: 'switches', switches },
+    };
+  };
   if (!ccAll.length) connections.push({ head: 'Claude Code folders', rows: [], none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') });
   else {
     const on = ccAll.filter((x) => x.on && !x.skipped);
@@ -287,6 +342,16 @@ function groupsOf() {
     connections.push({ head: 'Claude Code folders followed', rows: on.map(ccRow), none: 'None yet' });
     if (off.length) connections.push({ head: 'Claude Code folders not followed', rows: off.map(ccRow) });
   }
+  // The folders followed for version files that are no Claude Code folder's own, those on first;
+  // then the row that adds one by its path, typed.
+  const wfRow = (f) => ({
+    key: `wf:${f.folder}`, name: lastPart(f.folder), value: f.on ? 'On' : 'Off', sentence: problemLine(problemsOf(f)[0]),
+    facts: [['Path', f.folder], f.on && f.since ? ['Since', dayOf(f.since)] : null, ...versionFacts(f)],
+    change: { kind: 'choice', options: ON_OFF, now: !!f.on, op: folderOp({ folder: f.folder }), again: ['wf'] },
+  });
+  const addRow = { key: 'wf-add', name: 'Add a folder', value: '', facts: [], change: { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024, op: (t) => folderOp({ folder: t })(true), again: ['wf'] } };
+  const byPath = (a, b) => Number(!a.on) - Number(!b.on) || String(a.folder).localeCompare(String(b.folder));
+  connections.push({ head: 'Folders followed for versions', rows: wf ? [...loose.slice().sort(byPath).map(wfRow), addRow] : [], none: noneOf('wf', '') });
   const lanes = S.d.lanes?.lanes;
   const now = Date.now();
   const titles = new Map((S.d.agents?.agents ?? []).filter((a) => a?.lane && typeof a.title === 'string' && a.title.trim()).map((a) => [a.lane, a.title.trim()]));
@@ -448,6 +513,12 @@ function drawRows(lay, g, cur) {
   fadeHead(box);
 }
 
+const picksOf = (c) => (c.kind === 'switches' ? c.switches.filter((sw) => sw.op).flatMap((sw) => ON_OFF.map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again })))
+  : c.options.map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })));
+// A choice as it is drawn: its number on a key cap and its word, the one it is on in ink.
+const choiceEl = (n, word, on) => h('button', { class: `st-choice${on ? ' on' : ''}`, type: 'button', 'data-pick': String(n), onclick: () => pick(n) },
+  h('span', { class: 'frame-key', text: String(n) }), h('span', { class: 'frame-label', text: word }));
+
 // The chosen setting: its name, its value (or, while it is changed, its choices or the field), what
 // was said about the last change, a sentence only when a read gives one, then its facts.
 function drawDetail(lay, r) {
@@ -457,28 +528,37 @@ function drawDetail(lay, r) {
   if (r) {
     kids.push(h('p', { class: 'st-d-name', text: r.name }));
     if (e?.kind === 'choice') {
-      kids.push(h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => h('button', { class: `st-choice${v === r.change.now ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => pick(i + 1) },
-        h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: word })))));
-    } else if (e) kids.push(S.field);
-    else if (r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
+      kids.push(h('div', { class: 'st-choices' }, ...picksOf(r.change).map((o, i) => choiceEl(i + 1, o.word, o.v === o.now))));
+    } else if (e && e.kind !== 'switches') kids.push(S.field);
+    else if (!e && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
     if (r.sentence) kids.push(h('p', { class: 'st-d-sentence', text: r.sentence }));
+    // A row with switches, while it is changed: each switch as a label and value row at the head
+    // of its facts, its choice where a value stands and its sentence under that; the numbers run
+    // on from one switch to the next.
+    let n = 0;
+    const switches = e?.kind !== 'switches' ? [] : r.change.switches.flatMap((sw) => [
+      h('dt', { text: sw.name }),
+      h('dd', {},
+        sw.op ? h('div', { class: 'st-choices' }, ...ON_OFF.map(([v, word]) => choiceEl(++n, word, v === sw.now))) : null,
+        sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null),
+    ]);
     const facts = (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
-    if (facts.length) kids.push(h('dl', { class: 'st-facts' }, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), h('dd', { class: absent ? 'absent' : null, text: v })])));
+    if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), h('dd', { class: absent ? 'absent' : null, text: v })])));
   }
   box.replaceChildren(...kids);
   box.dataset.row = r?.key ?? '';
   Object.assign(box.style, { left: `${lay.detail.x}px`, top: `${lay.top}px`, width: `${lay.detail.w}px`, maxHeight: `${lay.end - lay.top}px` });
-  if (e && e.kind !== 'choice' && document.activeElement !== S.field) S.field.focus();
+  if (e && S.field && document.activeElement !== S.field) S.field.focus();
 }
 
 // ---------- commands and keys ----------
 
 function commandsOf(r) {
   const e = S.editing;
-  if (e?.kind === 'choice') {
-    const n = r.change.options.length;
+  if (e?.kind === 'choice' || e?.kind === 'switches') {
+    const n = picksOf(r.change).length;
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
   if (e) return [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
@@ -564,25 +644,29 @@ function change() {
   S.said.delete(r.key);
   const c = r.change;
   S.editing = { key: r.key, kind: c.kind };
-  if (c.kind !== 'choice') {
-    S.field = h('input', { class: `st-field${c.kind === 'number' ? ' number' : ''}`, type: 'text', value: c.text ?? '', maxlength: String(c.max ?? 200), spellcheck: 'false', autocomplete: 'off', 'aria-label': r.name, inputmode: c.kind === 'number' ? 'numeric' : null });
+  if (c.kind !== 'choice' && c.kind !== 'switches') {
+    // What was typed and refused stands in the field again, so a long path is not typed twice.
+    S.field = h('input', { class: `st-field${c.kind === 'number' ? ' number' : ''}`, type: 'text', value: S.typed.get(r.key) ?? c.text ?? '', placeholder: c.hint ?? null, maxlength: String(c.max ?? 200), spellcheck: 'false', autocomplete: 'off', 'aria-label': r.name, inputmode: c.kind === 'number' ? 'numeric' : null });
     draw();
     S.field.setSelectionRange(S.field.value.length, S.field.value.length);
     return;
   }
   draw();
+  // A folder's switches are read again as they open: the daemon learns a folder's path a while
+  // after its chats are first read and says so nowhere else, so the third switch may be there now.
+  if (c.kind === 'switches') load(['cc']);
 }
 
 // A number key on an open choice: the one it is on already goes back with nothing sent; another is
 // sent, once.
 function pick(n) {
   const r = S.cur;
-  if (S.editing?.kind !== 'choice' || !r?.change) return;
-  const option = r.change.options[n - 1];
-  if (!option) return;
+  if ((S.editing?.kind !== 'choice' && S.editing?.kind !== 'switches') || !r?.change) return;
+  const o = picksOf(r.change)[n - 1];
+  if (!o) return;
   stopEditing();
-  if (option[0] === r.change.now) { draw(); return; }
-  return send(r, r.change.op(option[0]), r.change.again);
+  if (o.v === o.now) { draw(); return; }
+  return send(r, o.op(o.v), o.again);
 }
 
 // Return in the field: what was typed is sent, once, unless it is what was there.
@@ -592,11 +676,12 @@ function save() {
   if (!e || e.kind === 'choice' || !r?.change) return;
   const text = String(S.field?.value ?? '').trim();
   stopEditing();
+  S.typed.delete(r.key);
   if (text === String(r.change.text ?? '').trim()) { draw(); return; }
-  return send(r, r.change.op(text), r.change.again);
+  return send(r, r.change.op(text), r.change.again, r.change.hint ? text : null);
 }
 
-async function send(r, op, again) {
+async function send(r, op, again, typed = null) {
   const me = S;
   me.busy = r.key;
   me.said.delete(r.key);
@@ -607,6 +692,7 @@ async function send(r, op, again) {
     if (S !== me) return;
     me.busy = null;
     me.said.set(r.key, { line: `Not changed. ${plain(e?.line ?? e?.message ?? '', me.project)}`.trim(), refused: true });
+    if (typed) me.typed.set(r.key, typed);
     draw();
     return;
   }

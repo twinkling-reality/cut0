@@ -53,6 +53,13 @@
 .settings .st-choice .frame-label { color: inherit; }
 .settings .st-choice.on { color: var(--ink); }
 .settings .st-choice.on .frame-key { background: var(--ink); color: var(--page); }
+/* A folder's switches while they are changed: label and value rows at the head of its facts,
+   each switch's choice where a value stands and its sentence under that. Layout only: a name
+   on the line its choice, its sentence or its value begins on; 8 over and under a sentence, none
+   over one that stands on its name's line. */
+.settings .st-switches { align-items: baseline; }
+.settings .st-switches .st-d-sentence { margin: var(--row) 0; }
+.settings .st-switches .st-d-sentence:first-child { margin-top: 0; }
 /* Changing a typed value: the house field (the Library's search field) at the height of a row: the
    key cap grey, the hair grey while typing, a squircle of half its height, no border. It takes the
    value's place and moves nothing under it; a number's is as wide as a number. */

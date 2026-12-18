@@ -7,6 +7,7 @@
 //   export-checks, taste, flags Review's Export, Taste and Flags
 //   readback, edit-table        Review's Final Cut (no readback: no heading)
 //   coverage                    Settings' share of each analysed layer
+//   work-folders                Settings' folders followed for versions (none followed)
 export const EMPTY_READS = Object.freeze({
   '/api/board/faces': { clusters: [] },
   '/api/board/places': { places: [] },
@@ -21,6 +22,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/readback': { missing_in_fcp: [], extra_in_fcp: [], frame_drifts: [], level_mismatches: [], speed_mismatches: [] },
   '/api/board/edit-table': { rows: [], checks: { faults: [], warnings: [], notes: [] } },
   '/api/board/coverage': { layers: {} },
+  '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
 });
 
 // The empty answer for a path, leaving out those named in `but`; null for any other path.
