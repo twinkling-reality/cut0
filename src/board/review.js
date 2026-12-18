@@ -511,11 +511,13 @@ function drawGroups(lay) {
   R.rows = [];
   if (R.open !== 'checks') R.allChecks = false;
   const loaded = R.cont !== null;
-  const head = (g, title, rows) => {
+  // A heading carries its count at its right, open or folded, when the read gives rows to list.
+  const head = (g, title, rows, n) => {
     const open = R.open === g;
     const on = rows.find((r) => r.key === R.row);
     kids.push(h('button', { class: `rv-group${open ? ' open' : ''}`, type: 'button', 'data-group': g, onclick: () => toggle(g) },
-      h('span', { class: 'rv-group-title', text: title }), on && !open ? h('span', { class: 'rv-group-on', text: on.text }) : null));
+      h('span', { class: 'rv-group-title', text: title }), on && !open ? h('span', { class: 'rv-group-on', text: on.text }) : null,
+      n == null ? null : h('span', { class: 'rv-group-count', text: String(n) })));
     return open;
   };
   const row = (r) => {
@@ -523,12 +525,14 @@ function drawGroups(lay) {
     kids.push(h('button', { class: `rv-row${r.key === R.row ? ' on' : ''}${r.count ? '' : ' pale'}`, type: 'button', 'data-group': r.group, 'data-row': r.key, onclick: () => pickRow(r.key) },
       h('span', { class: 'rv-row-text', text: r.text }), h('span', { class: 'rv-row-count', text: String(r.count) })));
   };
-  if (head('notes', 'Notes', noteRows)) {
+  const notesN = loaded && R.notes?.failed === undefined && (R.notes?.notes ?? []).length ? noteRows.length : null;
+  const checksN = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? checkRows.length : null;
+  if (head('notes', 'Notes', noteRows, notesN)) {
     if (!loaded) { /* the reads are on their way */ } else if (R.notes?.failed !== undefined) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'notes', text: 'The notes could not be read.' }));
     else if (!(R.notes?.notes ?? []).length) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'notes', text: 'No notes.' }));
     else noteRows.forEach(row);
   } else if (loaded) noteRows.filter((r) => r.count).forEach((r) => R.rows.push(r));
-  if (head('checks', 'Checks', checkRows)) {
+  if (head('checks', 'Checks', checkRows, checksN)) {
     if (!loaded) { /* waiting */ } else if (R.cont?.failed !== undefined) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'checks', text: 'The checks could not be read.' }));
     else if (nothingRan(R.cont)) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'checks', text: 'No checks have run on this film yet.' }));
     else {

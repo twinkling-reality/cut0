@@ -188,7 +188,7 @@ function groupsOf() {
   groups.push({
     key: 'people', title: 'People',
     empty: L.presence && (!L.presence.vision_faces_enabled || !people.length) ? 'Not analysed yet' : null,
-    head: people.length ? `${plural(people.length, 'face')}, ${named ? `${named} named` : 'none named yet'}` : null,
+    head: people.length ? (named ? `${named} named` : 'None named yet') : null,
     rows: people.map((p) => ({ key: p.id, person: p, text: p.name ?? '', count: span(p.seconds) })),
   });
   groups.push({
@@ -435,7 +435,8 @@ function drawGroups(lay, H) {
     const active = g.rows.find((r) => r.on);
     const head = h('button', { class: `lib-group${open ? ' open' : ''}${L.focus === 'groups' && L.gcur === at ? ' cur' : ''}`, type: 'button', 'data-group': g.key, onclick: () => { L.focus = 'groups'; L.gcur = at; toggle(g); } },
       h('span', { class: 'lib-group-title', text: g.title }),
-      active && !open ? h('span', { class: 'lib-group-on', text: active.text }) : null);
+      active && !open ? h('span', { class: 'lib-group-on', text: active.text }) : null,
+      g.empty || !g.rows.length ? null : h('span', { class: 'lib-group-count', text: String(g.rows.length) }));
     kids.push(head);
     if (g.empty) { kids.push(h('p', { class: 'lib-pale', 'data-empty': g.key, text: g.empty })); continue; }
     if (!open) continue;

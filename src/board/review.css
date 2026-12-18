@@ -11,6 +11,7 @@
 .review .rv-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
 .review .rv-group:first-child { margin-top: 0; }
 .review .rv-group.open { color: var(--ink); }
+.review .rv-group-count { margin-left: auto; flex: none; font-weight: 400; letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .review .rv-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: var(--text-track); font-size: var(--text-size); color: var(--ink); }
 .review .rv-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .review .rv-row.pale .rv-row-text, .review .rv-row.pale .rv-row-count { color: var(--ink-3); }
