@@ -3,7 +3,6 @@
 .breakdown > * { position: absolute; }
 
 
-.breakdown .bd-film { color: var(--ink-3); min-width: 0; }
 .breakdown .bd-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 

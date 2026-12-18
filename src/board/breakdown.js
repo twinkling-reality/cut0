@@ -2,7 +2,7 @@
 //
 //
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine } from './frame.js';
+import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 
 const ROWS_IN_GROUP = 12;
 const STILLS_ASKED = 24;
@@ -259,7 +259,7 @@ function draw() {
   const P = B.parts;
   const film = B.presence?.film;
   const count = film ? [span(film.duration_s), ...KINDS.map((k) => plural((film[k.kind] ?? []).length, k.one, k.many))].join(', ') : '';
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title bd-film', text: B.title ?? '' }), h('span', { class: 'frame-title bd-name', text: 'Breakdown' }), h('span', { class: 'bd-count', text: count })]);
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: B.title ?? '' }), h('span', { class: 'bd-count', text: count })], viewsRow('breakdown'));
   P.sheet.style.setProperty('--list-w', `${lay.listW}px`);
   Object.assign(P.sheet.style, { left: `${lay.sheet.x}px`, top: `${lay.sheet.y}px`, width: `${lay.sheet.r - lay.sheet.x}px`, height: `${lay.sheet.h}px` });
   drawSheet(lay, parts);

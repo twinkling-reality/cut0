@@ -3,7 +3,6 @@
 .review > * { position: absolute; }
 
 /* The top line is the frame's (frame.js): the film's name pale, REVIEW, how many pale. */
-.review .rv-film { color: var(--ink-3); min-width: 0; }
 .review .rv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 

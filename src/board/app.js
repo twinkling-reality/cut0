@@ -10,6 +10,8 @@ import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
+import { openReview, reviewOpen, closeReview } from './review.js';
+import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -405,18 +407,29 @@ function chapterDo(id) {
   }
 }
 on.chapter = chapterDo;
-setViews([{ id: 'film', label: 'Film' }, { id: 'library', label: 'Library' }], (id) => {
-  if (id === 'film') { if (libraryOpen()) closeLibrary(); return; }
-  if (id === 'library') on.library();
-});
-// The Library over the film, from L or its name in the row of views; a part chosen in it is
-// chosen here. The film is drawn again when it closes.
-on.library = () => {
-  if (st.gone || !st.read || !st.project || libraryOpen()) return;
+// The views in the top line's row, in its order; one is added here as each comes in and opens. One
+// view at a time over the film: going to another closes the one open, going to FILM closes it alone;
+// leaving FILM stops its play and sends its ask back.
+const VIEWS = {
+  library: { label: 'Library', isOpen: libraryOpen, close: closeLibrary, open: () => openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart, closed: draw }) },
+  breakdown: { label: 'Breakdown', isOpen: breakdownOpen, close: closeBreakdown, open: () => openBreakdown({ api, project: st.project, title: st.title, closed: draw }) },
+  // Return on a finding or a note goes to FILM with its part chosen.
+  review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, onGoto: ({ part }) => { closeReview(); if (part?.id) goPart(part.id); }, closed: draw }) },
+};
+function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
+function goView(id) {
+  if (st.gone || !st.read || !st.project) return;
+  for (const [k, v] of Object.entries(VIEWS)) if (k !== id && v.isOpen()) v.close();
+  const v = VIEWS[id];
+  if (!v || v.isOpen()) return;
   stopChapterPlay();
   if (st.ask.on) on.askCancel();
-  openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart: (id) => { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }, closed: draw });
-};
+  v.open();
+}
+setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
+// The Library over the film, from L or its name in the row of views; a part chosen in it is
+// chosen here. The film is drawn again when it closes.
+on.library = () => goView('library');
 // The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
 // or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
 // (the passkey when one is enrolled), empties the field and shows the question waiting.

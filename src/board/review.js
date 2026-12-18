@@ -1,7 +1,7 @@
 // Review: what cut0's checks found in the cut, and the notes on the film, opened over the board and
 //
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine } from './frame.js';
+import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 
 let R = null;
 export const reviewOpen = () => !!R;
@@ -326,7 +326,7 @@ function draw() {
   const n = R.cont && R.cont.failed === undefined && !nothingRan(R.cont) ? R.checks.found.reduce((s, k) => s + R.checks.by.get(k).length, 0) : null;
   const m = R.notes && R.notes.failed === undefined ? (R.notes.notes ?? []).length : null;
   const count = [n != null && plural(n, 'finding'), m != null && plural(m, 'note')].filter(Boolean).join(', ');
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title rv-film', text: R.title ?? '' }), h('span', { class: 'frame-title rv-name', text: 'Review' }), h('span', { class: 'rv-count', text: count })]);
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: R.title ?? '' }), h('span', { class: 'rv-count', text: count })], viewsRow('review'));
   drawGroups(lay);
   drawList(lay);
   drawChosen(lay);
