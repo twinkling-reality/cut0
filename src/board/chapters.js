@@ -6,12 +6,12 @@ import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
 import { renderAsk, askedBlock, askTarget } from './chapters-ask.js';
 
-const PICK = { w: 492 / 1920, gap: (690 - 492) / 492 };
+const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const EDGE = { side: 0.05, right: 0.07 };
 const PAGE = { top: 0.05, topLeast: 44, under: 16, tall: 0.16, most: 12, bottom: 0.08, keys: 22 };
 const NAME = { under: 12, line: 14, lines: 2, dot: 12, count: 18, slot: 72, stub: 62 };
 const STUB = { at: 0.3, most: 40, corner: 12 };
-const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, ask: 28, askGap: 8, keysGap: 16 };
+const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, ask: 28, askGap: 8, keysGap: 16 };
 const WORDS = { column: 440, beside: 48, asked: 440 };
 const MARK = { out: 6 };
 const EMPTY = { node: null, preview: null };
@@ -27,6 +27,7 @@ export function shapeKnown(st, it) {
   return url ? shapes.get(url.split('?')[0]) ?? null : null;
 }
 
+const building = (node) => node.versions.some((v) => v.state === 'building');
 const RANK = { building: 1, 'not built': 2, superseded: 4 };
 function versionsOf(node) {
   const row = currentOf(node);
@@ -89,8 +90,8 @@ export function filmMap(parts, W, H, shape = () => null) {
   const room = band.right - band.left;
   const aOf = (p) => { const pic = inFilm(p.node) ? p.pic : null; return { pic, a: pic ? shape(pic) ?? 16 / 9 : 16 / 9 }; };
   const shaped = parts.map((p) => ({ p, ...aOf(p) }));
-  const g = PICK.gap * (16 / 9);
-  const tail = parts.length && versionsOf(parts.at(-1).node).others.length ? STUB.at * g : 0;
+  const g = PICK.gap;
+  const tail = parts.length && building(parts.at(-1).node) ? STUB.at * g : 0;
   const fitP = (as) => {
     let P = room / Math.max(1e-6, as.reduce((n, a) => n + a, 0) + Math.max(0, as.length - 1) * g + tail);
     for (let i = 0; i < 12; i++) {
@@ -132,7 +133,7 @@ export function versionsRow(st, ch, W) {
     return { v, it, empty: it === EMPTY, key: `vrow:${v.id}`, a: it === EMPTY ? 16 / 9 : shapeKnown(st, it) ?? 16 / 9 };
   });
   const need = st.wordsNeed ?? LOWER.words;
-  const tall = Math.max(LOWER.smallest, band.askTop - LOWER.askGap - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt);
+  const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest, band.askTop - LOWER.askGap - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
   const room = band.right - band.left;
   let V = (room - LOWER.pad * (list.length - 1)) / list.reduce((n, x) => n + x.a, 0);
   for (let i = 0; i < 12; i++) {
@@ -140,8 +141,12 @@ export function versionsRow(st, ch, W) {
     V = (room - LOWER.pad * (list.length - 1) - narrow * LOWER.slot) / Math.max(1e-6, list.filter((o) => o.a * V >= LOWER.slot).reduce((n, x) => n + x.a, 0));
   }
   V = Math.max(LOWER.smallest / 2, Math.min(tall, V));
-  let x = band.left;
-  return list.map((o) => { const r = { ...o, x, y: row.vt, w: o.a * V, h: V, slot: Math.max(o.a * V, LOWER.slot) }; x += r.slot + LOWER.pad; return r; });
+  const slots = list.map((o) => Math.max(o.a * V, LOWER.slot));
+  const wide = slots.reduce((n, w) => n + w, 0) + LOWER.pad * (list.length - 1);
+  const p = row.items[ch.index];
+  const drop = stubX(p, p.slot, row.gap);
+  let x = clamp(drop - wide / 2, band.left, Math.max(band.left, band.right - wide));
+  return list.map((o, i) => { const r = { ...o, x, y: row.vt, w: o.a * V, h: V, slot: slots[i] }; x += r.slot + LOWER.pad; return r; });
 }
 
 // A still's shape, read once it is decoded: its inside after any black bars are trimmed (canvas.js
@@ -268,11 +273,11 @@ function drawMap(map, st, ch) {
       const film = inFilm(row.parts[i].node) && inFilm(row.parts[i + 1].node);
       pathOf(paths, `M ${f2(a.x + a.w)} ${f2(y)} H ${f2(z.x)}`, film ? 'join film' : 'join', { from: i, x0: f2(a.x + a.w), y0: f2(y), x1: f2(z.x), y1: f2(y) });
     }
-    if (!r.others || (ch && ch.index === i)) return;
+    if (!building(row.parts[i].node) || (ch && ch.index === i)) return;
     const s = stubX(a, r.slot * k, gap);
     const stubEnd = a.y + a.h;
     const c = Math.min(STUB.corner, STUB.at * gap, (stubEnd - y) / 3);
-    const built = versionsOf(row.parts[i].node).others.some((v) => v.state === 'building') && !calmNow();
+    const built = !calmNow();
     pathOf(paths, drop(a.x + a.w, y, s, stubEnd, c), `stub${built ? ' building' : ''}`, { part: i, x0: f2(a.x + a.w), y0: f2(y), x1: f2(s), y1: f2(stubEnd) });
   });
   svg.replaceChildren(...paths);
@@ -340,7 +345,7 @@ function drawFork(top, st, ch, boxes, vrow) {
       const film = v.v === ch.row && inFilm(ch.part.node);
       const building = v.v.state === 'building' && !calmNow();
       pathOf(paths, Math.abs(cx - s) < 2 * c ? `${drop(part.x + part.w, y, s, v.y, c)} H ${f2(cx)} V ${f2(v.y)}` : d,
-        `route${film ? ' film' : ''}${building ? ' building' : ''}`, { to: v.key, x0: f2(part.x + part.w), y0: f2(y), x1: f2(cx), y1: f2(v.y) });
+        `route${film ? ' film' : ''}${building ? ' building' : ''}`, { to: v.key, s: f2(s), x0: f2(part.x + part.w), y0: f2(y), x1: f2(cx), y1: f2(v.y) });
     }
   }
   svg.replaceChildren(...paths);
