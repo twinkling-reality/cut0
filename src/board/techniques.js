@@ -1,7 +1,7 @@
 //
 //
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine } from './frame.js';
+import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 
 const COLS = 4;
 const CELL_LEAST = 72;
@@ -229,7 +229,7 @@ function draw() {
   const lay = layoutOf(W, H);
   T.lay = lay;
   const P = T.parts;
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title tq-film', text: T.title ?? '' }), h('span', { class: 'frame-title tq-name', text: 'Techniques' }), h('span', { class: 'tq-count', text: countLine() })]);
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: T.title ?? '' }), h('span', { class: 'tq-count', text: countLine() })], viewsRow('techniques'));
   drawGroups(lay);
   const row = chosenRow();
   if (row?.rule) drawRules(lay, row.rule); else drawExamples(lay);
