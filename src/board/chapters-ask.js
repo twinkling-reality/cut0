@@ -43,6 +43,17 @@ export function askTarget(st, ch) {
   return { label: `Ask the agents about ${part.name}`, part: part.id, scene: part.id };
 }
 
+// A verdict goes on a version the daemon keeps as a branch ("b12"); a new version is planned on a
+export function verdictTarget(ch) {
+  if (!ch?.down || !ch.version) return null;
+  return [ch.version.branch, ch.version.id].find((x) => typeof x === 'string' && /^b\d+$/.test(x)) ?? null;
+}
+export function newVersionTarget(ch) {
+  if (!ch || ch.down) return null;
+  return (ch.part.node.children ?? []).length ? null : ch.part.node.id;
+}
+export const VERDICTS = [['keep', 'Keep'], ['revise', 'Revise'], ['maybe', 'Maybe'], ['cut', 'Cut']];
+
 // The asks about a part: on it or anything inside it, or on one of its versions; newest first.
 export function asksOf(st, partId) {
   const film = st.film;
@@ -79,9 +90,15 @@ export function renderAskPanel(top, st, on, target, { about, who, place, calm, p
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
     const field = h('textarea', { class: 'chapter-ask-field', rows: '1', maxlength: String(ASK.most), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your question' });
-    field.addEventListener('input', () => { st.ask.text = field.value; grow(field); });
+    field.addEventListener('input', () => {
+      st.ask.text = field.value;
+      grow(field);
+      // A line said about what was missing goes once something is typed.
+      if (st.ask.line && st.ask.mode === 'version') { st.ask.line = null; panel.querySelector('.ask-history').replaceChildren(); panel.querySelector('.ask-history').style.display = 'none'; }
+    });
     field.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); on.askSend(); } else if (ev.key === 'Escape') { ev.preventDefault(); on.askCancel(); }
+      else if (st.ask.mode === 'verdict' && /^[1-4]$/.test(ev.key) && !field.value) { ev.preventDefault(); on.verdictPick(Number(ev.key)); }
     });
     field.addEventListener('blur', () => { if (st.ask.on) on.askCancel(); });
     panel = h('section', { class: 'chapter-ask', 'aria-label': 'Ask the agents', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
@@ -107,8 +124,36 @@ export function renderAskPanel(top, st, on, target, { about, who, place, calm, p
   whoLine.replaceChildren(...(who.length
     ? [h('span', { class: 'ask-who-to', text: 'To ' }), h('span', { class: 'ask-who-name', text: who[0] }), ...(who.length > 1 ? [h('span', { class: 'ask-who-to', text: ` and ${who.length - 1} more` })] : []), h('span', { class: 'ask-who-to', text: ', working on this part' })]
     : [h('span', { class: 'ask-who-to', text: 'No agent is working on this part. Your question waits for one.' })]));
-  field.placeholder = target.label;
   if (field.value !== st.ask.text) field.value = st.ask.text;
+  const mode = st.ask.mode ?? 'ask';
+  panel.dataset.mode = mode;
+  if (mode !== 'ask') {
+    panel.setAttribute('aria-label', mode === 'verdict' ? 'Verdict on this version' : 'A new version');
+    whoLine.style.display = mode === 'verdict' ? '' : 'none';
+    if (mode === 'verdict') {
+      whoLine.replaceChildren(h('span', { class: 'ask-choices' }, ...VERDICTS.map(([, label], i) => h('button', { class: `ask-choice${st.ask.pick === i + 1 ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => on.verdictPick(i + 1) },
+        h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label })))));
+      field.placeholder = 'Words with it, if any';
+    } else {
+      whoLine.replaceChildren();
+      field.placeholder = 'What should this version do differently?';
+    }
+    history.replaceChildren(...(st.ask.line ? [h('p', { class: 'ask-refused', text: st.ask.line })] : []));
+    history.style.display = history.children.length ? '' : 'none';
+    const was = panel.dataset.open === '1' && panel.style.display !== 'none';
+    panel.style.display = '';
+    panel.dataset.open = '1';
+    Object.assign(panel.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${wide}px`, maxHeight: 'none' });
+    grow(field);
+    if (!was && !calm) {
+      panel.style.transformOrigin = '0 0';
+      panel.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    }
+    return panel;
+  }
+  panel.setAttribute('aria-label', 'Ask the agents');
+  whoLine.style.display = '';
+  field.placeholder = target.label;
   const room = wide - 2 * ASK.pad;
   const asks = asksOf(st, partId);
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;

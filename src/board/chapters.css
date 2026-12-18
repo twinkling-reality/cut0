@@ -112,6 +112,12 @@
 .chapters .ask-who { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
 .chapters .ask-about-words .ask-who { white-space: normal; }
 .chapters .ask-who-name { color: var(--ink); }
+
+.chapters .ask-choices { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.chapters .ask-choice { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-3); cursor: pointer; }
+.chapters .ask-choice .frame-label { color: inherit; }
+.chapters .ask-choice.on { color: var(--ink); }
+.chapters .ask-choice.on .frame-key { background: var(--ink); color: var(--page); }
 .chapters .chapter-ask-field { display: block; flex: none; width: 100%; padding: 8px 10px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/20px var(--face); letter-spacing: var(--text-track); outline: none; resize: none; overflow: auto; }
 .chapters .chapter-ask-field::placeholder { color: var(--ink-3); }
 .chapters .ask-history { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden; padding-top: 10px; box-shadow: inset 0 1px 0 var(--hair); font-size: var(--text-size); line-height: var(--text-line); }

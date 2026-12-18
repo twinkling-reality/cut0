@@ -7,7 +7,7 @@ import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
-import { askTarget } from './chapters-ask.js';
+import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
@@ -33,7 +33,7 @@ const st = {
   // for, whether the part is opened (level 2), whether the agents' list is open, the commands shown.
   // The owner's asks to the agents (/api/board/asks, newest first), and the ask line: whether it has
   // the keys, the last one sent until the read has it, and the last refusal, each by part.
-  asks: [], ask: { on: false, text: '', sent: null, refused: null },
+  asks: [], ask: { on: false, mode: 'ask', pick: null, line: null, text: '', sent: null, refused: null },
   chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set() },
 };
 
@@ -324,7 +324,7 @@ addEventListener('keydown', (ev) => {
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', Enter: 'download' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', Enter: 'download' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -381,6 +381,8 @@ function chapterDo(id) {
     return;
   }
   if (id === 'send') { if (shown.has('send')) on.askSend(); return; }
+  if (id === 'verdict') { if (shown.has('verdict')) on.panelOpen('verdict'); return; }
+  if (id === 'new') { if (shown.has('new')) on.panelOpen('version'); return; }
   if (id === 'download') { if (ch.down && !st.ask.on) root.querySelector('.chapter-chosen .reading-download')?.click(); return; }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
   // One panel at a time: the agents' card closes the ask, and the ask the card.
@@ -438,15 +440,54 @@ on.library = () => goView('library');
 // The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
 // or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
 // (the passkey when one is enrolled), empties the field and shows the question waiting.
-on.askOpen = () => {
-  if (st.gone || !st.read || !askTarget(st, chosenOf(st))) return;
+on.askOpen = () => on.panelOpen('ask');
+// The same small panel for a verdict on the chosen version (V) and a new version of the chosen part (N).
+on.panelOpen = (mode) => {
+  const ch = chosenOf(st);
+  const ok = mode === 'ask' ? askTarget(st, ch) : mode === 'verdict' ? verdictTarget(ch) : newVersionTarget(ch);
+  if (st.gone || !st.read || !ok) return;
   stopChapterPlay();
   st.chap.agents = false;
-  st.ask.on = true;
-  st.ask.text = '';
+  Object.assign(st.ask, { on: true, mode, pick: null, line: null, text: '' });
   draw();
   root.querySelector('.chapter-ask-field')?.focus();
 };
+on.verdictPick = (n) => { if (!st.ask.on || st.ask.mode !== 'verdict') return; st.ask.pick = n; st.ask.line = null; draw(); root.querySelector('.chapter-ask-field')?.focus(); };
+// Return in a verdict: the owner's verdict on the version (records.mjs validateVerdict); in a new
+// the panel closes when taken, and shows the daemon's refusal in its words when not.
+async function panelSend() {
+  const ch = chosenOf(st);
+  const text = st.ask.text.trim();
+  let op;
+  if (st.ask.mode === 'verdict') {
+    const target = verdictTarget(ch);
+    if (!target) return;
+    if (!st.ask.pick) { st.ask.line = 'Choose 1 to 4 first.'; draw(); return; }
+    op = { op: 'verdict', target, verdict: VERDICTS[st.ask.pick - 1][0], ...(text ? { note: text } : {}) };
+  } else {
+    const scene = newVersionTarget(ch);
+    if (!scene) return;
+    if (!text) { st.ask.line = 'Say what it should do differently first.'; draw(); return; }
+    op = { op: 'version', project: st.project, scene, direction: text };
+  }
+  if (st.ask.busy) return;
+  st.ask.busy = true;
+  try {
+    await api.act([op]);
+  } catch (e) {
+    st.ask.busy = false;
+    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    st.ask.line = e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.';
+    draw();
+    return;
+  }
+  st.ask.busy = false;
+  Object.assign(st.ask, { on: false, text: '', pick: null, line: null });
+  st.said = op.op === 'verdict' ? 'Verdict saved.' : 'New version planned.';
+  root.querySelector('.chapter-ask-field')?.blur();
+  draw();
+  reread();
+}
 on.askCancel = () => {
   if (!st.ask.on) return;
   st.ask.on = false;
@@ -455,6 +496,7 @@ on.askCancel = () => {
   draw();
 };
 on.askSend = async () => {
+  if (st.ask.on && st.ask.mode !== 'ask') return panelSend();
   const target = askTarget(st, chosenOf(st));
   const text = st.ask.text.trim();
   if (!st.ask.on || !target || !text) return;

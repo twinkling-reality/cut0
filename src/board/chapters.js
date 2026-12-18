@@ -5,7 +5,7 @@ import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
-import { renderAskPanel, askedBlock, askTarget, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
+import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
@@ -188,23 +188,28 @@ export function chosenOf(st) {
   return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, question, preview, playable, canUse, key: down ? `vrow:${version.id}` : `part:${p.id}` };
 }
 
-const ORDER = ['parts', 'versions', 'answer', 'why', 'down', 'up', 'play', 'use', 'ask', 'agents', 'send', 'cancel'];
+const ORDER = ['parts', 'versions', 'answer', 'why', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
+const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it' };
 function commandsOf(st, ch, long) {
   if (!ch) return [];
-  if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }];
+  if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: SEND[st.ask.mode] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }];
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const ask = askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
   let want;
   if (ch.down) {
-    want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, { id: 'up', keys: ['↑'], label: 'Film' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, ask];
+    const verdict = verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' };
+    want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, verdict, ask];
   } else {
     const down = ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' };
     const answer = ch.question && { id: 'answer', keys: ch.question.versions.slice(0, 3).map((_, i) => String(i + 1)), label: 'Answer' };
     const why = ch.question && long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : 'Why' };
-    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, why, down, play, ask];
+    const nv = !ch.question && newVersionTarget(ch) && { id: 'new', keys: ['N'], label: 'New version' };
+    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, why, down, play, ask, nv];
   }
-  return want.filter(Boolean).slice(0, 5).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  const out = want.filter(Boolean).slice(0, 5).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  out.hidden = ch.down ? ['up'] : [];
+  return out;
 }
 
 const stubOff = (gap) => Math.min(STUB.at * gap, STUB.most);
@@ -509,7 +514,7 @@ export function renderChapters(root, st, on) {
   const view = st.agents?.view() ?? null;
   st.agentsToday = view?.today ?? 0;
   const cmds = commandsOf(st, ch, long);
-  st.chap.shown = new Set([...cmds.map((c) => c.id), ...(st.agentsToday && !st.ask?.on ? ['agents'] : [])]);
+  st.chap.shown = new Set([...cmds.map((c) => c.id), ...(cmds.hidden ?? []), ...(st.agentsToday && !st.ask?.on ? ['agents'] : [])]);
   const bar = frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter?.(id));
   let list = null;
   if (view?.loaded && st.chap.agents) {
