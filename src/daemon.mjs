@@ -899,6 +899,7 @@ export async function startDaemon(opts = {}) {
     await door.bases.stop();
     claudeCode.stop();
     await ingest.stop();
+    extractor.closeWorkers?.();
     await previews.stop();
     await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
     store.close();

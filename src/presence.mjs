@@ -10,7 +10,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { overlaps, underHold } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
-import { decodeFacePrint, clusterFaceDetections, sampleStillForRange } from './faces.mjs';
+import { decodeFacePrint, clusterFaceDetections, sampleStillForRange, AURAFACE_THRESHOLD, AURAFACE_TRACK_THRESHOLD } from './faces.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 
@@ -126,7 +126,7 @@ function buildAssetSignals(store, project, reader) {
   const assets = store.listAssets(project).filter((a) => a.type !== 'sequence');
   const assetById = new Map(assets.map((a) => [a.id, a]));
   const facesEnabled = store.settingOf(project, 'vision.faces') === true;
-  const obsNames = ['vision.frames', 'vision.labels', ...(isOwner ? ['meta.place'] : []), ...(facesEnabled ? ['vision.faces'] : [])];
+  const obsNames = ['vision.frames', 'vision.labels', ...(isOwner ? ['meta.place'] : []), ...(facesEnabled ? ['vision.faces', 'vision.faces_reid'] : [])];
   const obsMap = latestObsByAsset(store.db, project, obsNames);
 
   // Owner-assigned person and place names (respecting class P gating for non-owner readers).
@@ -164,9 +164,14 @@ function buildAssetSignals(store, project, reader) {
   };
 
   const detections = [];
+  let useReid = false;
   if (facesEnabled) {
+    for (const am of obsMap.values()) {
+      if (am.has('vision.faces_reid')) { useReid = true; break; }
+    }
+    const faceObsName = useReid ? 'vision.faces_reid' : 'vision.faces';
     for (const [assetId, am] of obsMap) {
-      const fObs = am.get('vision.faces');
+      const fObs = am.get(faceObsName);
       if (!fObs?.value) continue;
       if (!isOwner && !reader.seen(project, fObs.class)) continue;
       const hold = heldOf(assetId);
@@ -196,7 +201,9 @@ function buildAssetSignals(store, project, reader) {
       }
     }
   }
-  const clusters = facesEnabled && detections.length ? clusterFaceDetections(detections) : [];
+  const clusters = facesEnabled && detections.length
+    ? clusterFaceDetections(detections, useReid ? { threshold: AURAFACE_THRESHOLD, trackThreshold: AURAFACE_TRACK_THRESHOLD } : undefined)
+    : [];
   const personSampleById = new Map();
   const personBoxById = new Map();
   for (const cl of clusters) {

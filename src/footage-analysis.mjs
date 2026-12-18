@@ -1068,115 +1068,343 @@ export function deriveSoundEventFacts(windows, assetId, soundRun, obsId, obsTime
 
 // ---------- Memoized per-project rich clip & moment analysis index ----------
 
+// Per-store, per-(project, visKey) incremental per-asset profile cache.
+// Invalidates individual assets ONLY when their observations, holds, or project person/place names
+// change, never on unrelated story, branch, checkpoint, post, or ask writes.
 const profileCache = new WeakMap();
+
+const WANT_OBS_BASE = [
+  'vision.frames', 'vision.labels', 'vision.people', 'vision.faces', 'vision.faces_reid',
+  'vlm.shot',
+  'motion.ydif', 'motion.held', 'motion.summary',
+  'loudness.momentary', 'loudness.summary',
+  'sound.windows', 'sound.speech',
+  'speech.text', 'speech.turn',
+  'segment.moment',
+  'meta.camera', 'meta.taken',
+  'music.beats', 'music.tempo', 'music.section', 'music.mark', 'music.phrase', 'music.entry', 'music.ending',
+];
+
+function watermarkRow(db, sql, ...args) {
+  const r = db.prepare(sql).get(...args);
+  return { m: Number(r?.m ?? 0), c: Number(r?.c ?? 0) };
+}
+
+function wmKey(r) { return `${r.m}:${r.c}`; }
+
+function readProfileWatermarks(store, project, facesEnabled) {
+  const db = store.db;
+  const obs = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ?', project);
+  const faceObs = facesEnabled
+    ? watermarkRow(db, "SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')", project)
+    : { m: 0, c: 0 };
+  const runs = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM runs WHERE project = ?', project);
+  const holds = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds');
+  const assetPaths = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_paths WHERE project = ?', project);
+  const assets = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets');
+  const personNames = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project);
+  const placeNames = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM place_names WHERE project = ?', project);
+  const scenes = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scenes WHERE project = ?', project);
+  const sceneChanges = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scene_changes WHERE project = ?', project);
+  const branches = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM branches WHERE project = ?', project);
+  const picks = watermarkRow(db, "SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM precedents WHERE project = ? AND kind = 'pick'", project);
+  return {
+    obs,
+    obsKey: wmKey(obs),
+    runsKey: wmKey(runs),
+    holdKey: wmKey(holds),
+    assetKey: `${wmKey(assetPaths)}|${wmKey(assets)}`,
+    facesKey: `${facesEnabled ? 1 : 0}|${wmKey(faceObs)}|${wmKey(holds)}|${wmKey(personNames)}|${wmKey(assets)}`,
+    placeNamesKey: wmKey(placeNames),
+    filmUsesKey: `${wmKey(scenes)}|${wmKey(sceneChanges)}|${wmKey(branches)}|${wmKey(picks)}|${wmKey(obs)}|${wmKey(holds)}`,
+  };
+}
+
+export function profileCacheStats(store, project, reader = OWNER_READER) {
+  const isOwner = !!reader.owner;
+  const visKey = isOwner
+    ? 'O'
+    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}`;
+  const slot = profileCache.get(store)?.get(`${project}\0${visKey}`);
+  return slot ? { ...slot.stats, cached_assets: slot.perAsset.size } : null;
+}
 
 export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const isOwner = !!reader.owner;
-  const head = store.head?.()?.hash ?? null;
   const visKey = isOwner
     ? 'O'
     : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}`;
   const key = `${project}\0${visKey}`;
-  if (head) {
-    let slot = profileCache.get(store);
-    if (!slot || slot.head !== head) {
-      slot = { head, entries: new Map() };
-      profileCache.set(store, slot);
-    }
-    const hit = slot.entries.get(key);
-    if (hit) return hit;
+  const facesEnabled = store.settingOf(project, 'vision.faces') === true;
+  const wm = readProfileWatermarks(store, project, facesEnabled);
+
+  let storeMap = profileCache.get(store);
+  if (!storeMap) {
+    storeMap = new Map();
+    profileCache.set(store, storeMap);
+  }
+  let pc = storeMap.get(key);
+  if (!pc) {
+    if (storeMap.size >= MAX_CACHE) storeMap.clear();
+    pc = {
+      obsMaxEv: -1,
+      obsCount: -1,
+      obsKey: null,
+      runsKey: null,
+      holdKey: null,
+      assetKey: null,
+      facesKey: null,
+      placeNamesKey: null,
+      filmUsesKey: null,
+      runsIdx: null,
+      assets: [],
+      assetById: new Map(),
+      faceOut: { enabled: false, clusters: [] },
+      peopleIndex: [],
+      peopleByAsset: new Map(),
+      placeNameMap: new Map(),
+      filmUses: new Map(),
+      perAsset: new Map(), // assetId -> { assetSig, holdSig, peopleSig, placeSig, clip, facts }
+      result: null,
+      stats: { hits: 0, partial_rebuilds: 0, full_rebuilds: 0, assets_built: 0 },
+    };
+    storeMap.set(key, pc);
+  }
+
+  // 1. Exact fast path: nothing relevant changed at all (checkpoints, posts, asks, rulings, etc.).
+  if (
+    pc.result
+    && pc.obsKey === wm.obsKey
+    && pc.runsKey === wm.runsKey
+    && pc.holdKey === wm.holdKey
+    && pc.assetKey === wm.assetKey
+    && pc.facesKey === wm.facesKey
+    && pc.placeNamesKey === wm.placeNamesKey
+    && pc.filmUsesKey === wm.filmUsesKey
+  ) {
+    pc.stats.hits += 1;
+    return pc.result;
   }
 
   const db = store.db;
-  const runsIdx = loadRunsIndex(store, project);
-  const assets = store.listAssets(project).filter((a) => a.type !== 'sequence');
-  const assetById = new Map(assets.map((a) => [a.id, a]));
   const heldOf = (id) => (typeof store.heldOf === 'function' ? store.heldOf(id) : null);
   const muted = mutedBy(store);
-  const filmUses = filmUsesByAsset(store, project, reader);
 
-  const WANT_OBS = [
-    'vision.frames', 'vision.labels', 'vision.people', 'vision.faces',
-    'motion.ydif', 'motion.held', 'motion.summary',
-    'loudness.momentary', 'loudness.summary',
-    'sound.windows', 'sound.speech',
-    'speech.text', 'speech.turn',
-    'segment.moment',
-    'meta.camera', 'meta.taken', ...(isOwner ? ['meta.place'] : []),
-    'music.beats', 'music.tempo', 'music.section', 'music.mark', 'music.phrase', 'music.entry', 'music.ending',
-  ];
-  const rows = db.prepare(`
-    SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
-    FROM observations
-    WHERE project = ? AND asset IS NOT NULL AND name IN (${WANT_OBS.map(() => '?').join(',')})
-    ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC
-  `).all(project, ...WANT_OBS);
+  const coreChanged = (
+    !pc.result
+    || pc.obsKey !== wm.obsKey
+    || pc.runsKey !== wm.runsKey
+    || pc.holdKey !== wm.holdKey
+    || pc.assetKey !== wm.assetKey
+    || pc.facesKey !== wm.facesKey
+  );
 
-  const topRun = new Map();
-  const obsByAsset = new Map();
-  for (const r of rows) {
-    const k = `${r.asset}\0${r.name}`;
-    const rn = Number(String(r.run).slice(1));
-    const cur = topRun.get(k);
-    if (cur === undefined) topRun.set(k, rn);
-    else if (rn !== cur) continue;
-    let am = obsByAsset.get(r.asset);
-    if (!am) { am = new Map(); obsByAsset.set(r.asset, am); }
-    let arr = am.get(r.name);
-    if (!arr) { arr = []; am.set(r.name, arr); }
-    arr.push(r);
+  // 2. Story-only or place-name-only cheap overlay path (zero observation reads, zero fact derivations!).
+  if (!coreChanged) {
+    if (pc.placeNamesKey !== wm.placeNamesKey) {
+      pc.placeNameMap = store.placeNameMap?.(project) ?? new Map();
+      pc.placeNamesKey = wm.placeNamesKey;
+      if (isOwner) {
+        for (const entry of pc.perAsset.values()) {
+          const cell = entry.clip.place_cell ?? null;
+          entry.clip.place_name = cell ? (pc.placeNameMap.get(cell)?.name ?? null) : null;
+        }
+      }
+    }
+    if (pc.filmUsesKey !== wm.filmUsesKey) {
+      pc.filmUses = filmUsesByAsset(store, project, reader);
+      pc.filmUsesKey = wm.filmUsesKey;
+      for (const [aid, entry] of pc.perAsset) {
+        const fu = pc.filmUses.get(aid) ?? null;
+        entry.clip.in_film = !!fu;
+        entry.clip.film_seconds = fu ? round2(fu.s) : 0;
+      }
+    }
+    pc.stats.hits += 1;
+    return pc.result;
   }
 
-  const facesEnabled = store.settingOf(project, 'vision.faces') === true;
-  const faceOut = facesEnabled ? facesOfProject(store, project, { reader }) : { enabled: false, clusters: [] };
-  const personNameMap = store.personNameMap?.(project) ?? new Map();
-  const placeNameMap = store.placeNameMap?.(project) ?? new Map();
+  // 3. Incremental or cold rebuild of dirty assets only.
+  const cold = !pc.result || wm.obs.c < pc.obsCount || pc.obsMaxEv < 0;
+  if (cold) pc.stats.full_rebuilds += 1;
+  else pc.stats.partial_rebuilds += 1;
 
-  const peopleByAsset = new Map();
-  const peopleIndex = [];
-  for (const cl of faceOut.clusters ?? []) {
-    const namedRow = personNameMap.get(cl.id) ?? null;
-    const visibleName = namedRow && (isOwner || reader.seen?.(project, namedRow.class)) ? namedRow.name : null;
-    const clips = (cl.clips ?? []).filter((c) => {
-      const hold = heldOf(c.asset);
-      return isOwner || hold !== true;
-    });
-    peopleIndex.push({
-      id: cl.id,
-      name: visibleName,
-      named: !!visibleName,
-      recurring: !!cl.recurring,
-      clip_count: clips.length,
-      appearance_count: cl.appearance_count,
-      total_seconds: cl.total_seconds ?? round2(clips.reduce((s, c) => s + c.seconds, 0)),
-      mean_distance: cl.mean_distance ?? null,
-      ...(cl.box_height_mean !== undefined ? { box_height_mean: cl.box_height_mean } : {}),
-      ...(isOwner && cl.sample_still ? { sample_still: cl.sample_still } : {}),
-      ...(isOwner && cl.sample_box ? { sample_box: cl.sample_box } : {}),
-      clips,
-    });
-    for (const c of clips) {
-      let arr = peopleByAsset.get(c.asset);
-      if (!arr) { arr = []; peopleByAsset.set(c.asset, arr); }
-      arr.push({
+  if (cold || pc.runsKey !== wm.runsKey) {
+    pc.runsIdx = loadRunsIndex(store, project);
+    pc.runsKey = wm.runsKey;
+  }
+  const runsIdx = pc.runsIdx;
+
+  if (cold || pc.assetKey !== wm.assetKey) {
+    pc.assets = store.listAssets(project).filter((a) => a.type !== 'sequence');
+    pc.assetById = new Map(pc.assets.map((a) => [a.id, a]));
+  }
+  const assets = pc.assets;
+
+  if (cold || pc.placeNamesKey !== wm.placeNamesKey) {
+    pc.placeNameMap = store.placeNameMap?.(project) ?? new Map();
+    pc.placeNamesKey = wm.placeNamesKey;
+  }
+  const placeNameMap = pc.placeNameMap;
+
+  if (cold || pc.filmUsesKey !== wm.filmUsesKey) {
+    pc.filmUses = filmUsesByAsset(store, project, reader);
+    pc.filmUsesKey = wm.filmUsesKey;
+  }
+  const filmUses = pc.filmUses;
+
+  if (cold || pc.facesKey !== wm.facesKey) {
+    const faceOut = facesEnabled ? facesOfProject(store, project, { reader }) : { enabled: false, clusters: [] };
+    const personNameMap = store.personNameMap?.(project) ?? new Map();
+    const peopleByAsset = new Map();
+    const peopleIndex = [];
+    for (const cl of faceOut.clusters ?? []) {
+      const namedRow = personNameMap.get(cl.id) ?? null;
+      const visibleName = namedRow && (isOwner || reader.seen?.(project, namedRow.class)) ? namedRow.name : null;
+      const clipsList = (cl.clips ?? []).filter((c) => {
+        const hold = heldOf(c.asset);
+        return isOwner || hold !== true;
+      });
+      peopleIndex.push({
         id: cl.id,
         name: visibleName,
         named: !!visibleName,
         recurring: !!cl.recurring,
-        seconds: c.seconds,
-        appearances: c.appearances,
-        ranges: c.ranges,
-        ...(c.box_height_mean !== undefined ? { box_height_mean: c.box_height_mean } : {}),
+        clip_count: clipsList.length,
+        appearance_count: cl.appearance_count,
+        total_seconds: cl.total_seconds ?? round2(clipsList.reduce((s, c) => s + c.seconds, 0)),
+        mean_distance: cl.mean_distance ?? null,
+        ...(cl.box_height_mean !== undefined ? { box_height_mean: cl.box_height_mean } : {}),
+        ...(isOwner && cl.sample_still ? { sample_still: cl.sample_still } : {}),
+        ...(isOwner && cl.sample_box ? { sample_box: cl.sample_box } : {}),
+        clips: clipsList,
       });
+      for (const c of clipsList) {
+        let arr = peopleByAsset.get(c.asset);
+        if (!arr) { arr = []; peopleByAsset.set(c.asset, arr); }
+        arr.push({
+          id: cl.id,
+          name: visibleName,
+          named: !!visibleName,
+          recurring: !!cl.recurring,
+          seconds: c.seconds,
+          appearances: c.appearances,
+          ranges: c.ranges,
+          ...(c.box_height_mean !== undefined ? { box_height_mean: c.box_height_mean } : {}),
+        });
+      }
+    }
+    pc.faceOut = faceOut;
+    pc.peopleIndex = peopleIndex;
+    pc.peopleByAsset = peopleByAsset;
+    pc.facesKey = wm.facesKey;
+  }
+  const faceOut = pc.faceOut;
+  const peopleIndex = pc.peopleIndex;
+  const peopleByAsset = pc.peopleByAsset;
+
+  // Determine exact set of dirty assets whose per-asset derived facts must be (re)computed.
+  const dirtyAssets = new Set();
+  const liveIds = new Set();
+  if (cold) {
+    pc.perAsset.clear();
+    for (const a of assets) {
+      liveIds.add(a.id);
+      if (isOwner || heldOf(a.id) !== true) dirtyAssets.add(a.id);
+    }
+  } else {
+    // Assets with new observations since pc.obsMaxEv
+    if (pc.obsKey !== wm.obsKey) {
+      const changedObs = db.prepare(
+        'SELECT DISTINCT asset FROM observations WHERE project = ? AND event > ? AND asset IS NOT NULL',
+      ).all(project, pc.obsMaxEv);
+      for (const r of changedObs) dirtyAssets.add(r.asset);
+    }
+    for (const a of assets) {
+      liveIds.add(a.id);
+      const hold = heldOf(a.id);
+      if (!isOwner && hold === true) {
+        pc.perAsset.delete(a.id);
+        continue;
+      }
+      const prev = pc.perAsset.get(a.id);
+      if (!prev) {
+        dirtyAssets.add(a.id);
+        continue;
+      }
+      const aSig = `${a.type}|${a.duration ?? ''}|${a.taken ?? ''}|${a.created ?? ''}|${a.codec ?? ''}|${a.width ?? ''}x${a.height ?? ''}`;
+      if (prev.assetSig !== aSig) { dirtyAssets.add(a.id); continue; }
+      if (pc.holdKey !== wm.holdKey) {
+        const hSig = JSON.stringify(hold ?? null);
+        if (prev.holdSig !== hSig) { dirtyAssets.add(a.id); continue; }
+      }
+      const pSig = JSON.stringify(peopleByAsset.get(a.id) ?? []);
+      if (prev.peopleSig !== pSig) { dirtyAssets.add(a.id); continue; }
+      // Refresh cheap overlays on clean cached entries
+      const fu = filmUses.get(a.id) ?? null;
+      prev.clip.in_film = !!fu;
+      prev.clip.film_seconds = fu ? round2(fu.s) : 0;
+      if (isOwner) {
+        const cell = prev.clip.place_cell ?? null;
+        prev.clip.place_name = cell ? (placeNameMap.get(cell)?.name ?? null) : null;
+      }
+    }
+    for (const oldId of [...pc.perAsset.keys()]) {
+      if (!liveIds.has(oldId)) pc.perAsset.delete(oldId);
     }
   }
 
-  const clips = new Map();
-  const allMeasuredFacts = [];
+  // Pull newest observations per (asset, name) ONLY for dirty assets!
+  const WANT_OBS = isOwner ? [...WANT_OBS_BASE, 'meta.place'] : WANT_OBS_BASE;
+  const obsByAsset = new Map();
+  if (dirtyAssets.size > 0) {
+    const dirtyList = [...dirtyAssets].filter((id) => pc.assetById.has(id));
+    const fetchAll = cold || dirtyList.length >= Math.max(64, Math.floor(assets.length * 0.5));
+    const topRun = new Map();
+    const ingestRows = (rows) => {
+      for (const r of rows) {
+        if (!fetchAll && !dirtyAssets.has(r.asset)) continue;
+        const k = `${r.asset}\0${r.name}`;
+        const rn = Number(String(r.run).slice(1));
+        const cur = topRun.get(k);
+        if (cur === undefined) topRun.set(k, rn);
+        else if (rn !== cur) continue;
+        let am = obsByAsset.get(r.asset);
+        if (!am) { am = new Map(); obsByAsset.set(r.asset, am); }
+        let arr = am.get(r.name);
+        if (!arr) { arr = []; am.set(r.name, arr); }
+        arr.push(r);
+      }
+    };
+    const obsPlaceholders = WANT_OBS.map(() => '?').join(',');
+    if (fetchAll) {
+      const rows = db.prepare(`
+        SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
+        FROM observations
+        WHERE project = ? AND asset IS NOT NULL AND name IN (${obsPlaceholders})
+        ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC
+      `).all(project, ...WANT_OBS);
+      ingestRows(rows);
+    } else {
+      for (let i = 0; i < dirtyList.length; i += 200) {
+        const chunk = dirtyList.slice(i, i + 200);
+        const rows = db.prepare(`
+          SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
+          FROM observations
+          WHERE project = ? AND asset IN (${chunk.map(() => '?').join(',')}) AND name IN (${obsPlaceholders})
+          ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC
+        `).all(project, ...chunk, ...WANT_OBS);
+        ingestRows(rows);
+      }
+    }
+  }
 
-  for (const a of assets) {
+  for (const aid of dirtyAssets) {
+    const a = pc.assetById.get(aid);
+    if (!a) { pc.perAsset.delete(aid); continue; }
     const hold = heldOf(a.id);
-    if (!isOwner && hold === true) continue;
+    if (!isOwner && hold === true) { pc.perAsset.delete(aid); continue; }
+    pc.stats.assets_built += 1;
     const dur = Number(a.duration) || 0;
     const am = obsByAsset.get(a.id) ?? new Map();
 
@@ -1209,6 +1437,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
 
     const vf = readOne('vision.frames');
     const vfaces = facesEnabled ? readOne('vision.faces') : null;
+    const vfacesReid = facesEnabled ? readOne('vision.faces_reid') : null;
     const mydif = readOne('motion.ydif');
     const mheld = readOne('motion.held');
     const msum = readOne('motion.summary');
@@ -1432,10 +1661,13 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     // Face appearances for this asset (with improved clustering provenance & box ratios)
     const clipPeople = peopleByAsset.get(a.id) ?? [];
     if (facesEnabled && clipPeople.length) {
-      const fRun = vfaces?.runMeta ?? null;
+      const activeFaceObs = (faceOut.clustering?.embedding_source === 'cut0.faces-reid' && vfacesReid) ? vfacesReid : vfaces;
+      const fRun = activeFaceObs?.runMeta ?? null;
+      const fAlgo = faceOut.clustering?.algorithm ?? FACE_CLUSTERING_VERSION;
+      const fExt = faceOut.clustering?.embedding_source ?? 'cut0.faces';
       const fAn = {
-        ...analyzerMetaOfRun(fRun, 'cut0.faces', FACE_CLUSTERING_VERSION),
-        clustering: FACE_CLUSTERING_VERSION,
+        ...analyzerMetaOfRun(fRun, fExt, fAlgo),
+        clustering: fAlgo,
       };
       for (const cp of clipPeople) {
         cp.ranges.forEach(([fa, fb], idx) => {
@@ -1460,9 +1692,9 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
             source: 'measured',
             checked: 'measured',
             checked_by: null,
-            by: { kind: 'extractor', name: 'cut0.faces' },
+            by: { kind: 'extractor', name: fExt },
             analyzer: fAn,
-            at: vfaces?.time ?? null,
+            at: activeFaceObs?.time ?? null,
             note: null,
             class: 'D',
           });
@@ -1474,7 +1706,6 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const safeAssetFacts = isOwner || !Array.isArray(hold)
       ? assetFacts
       : assetFacts.filter((f) => !overlaps(f.from_s, f.to_s, hold));
-    for (const f of safeAssetFacts) allMeasuredFacts.push(f);
 
     // ---- Build compact clip-level & moment-level summary (for /api/board/media & queryFootage) ----
     // Seen summary (grouped by label, sorted by frames * mean_confidence)
@@ -1634,6 +1865,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     for (const [extName, layerKey] of [
       ['cut0.vision', 'vision'],
       ['cut0.faces', 'faces'],
+      ['cut0.faces-reid', 'faces_reid'],
+      ['cut0.vlm', 'vlm'],
       ['cut0.motion', 'motion'],
       ['cut0.loudness', 'loudness'],
       ['cut0.sound', 'sound'],
@@ -1664,7 +1897,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const placeNamed = placeCell ? (placeNameMap.get(placeCell)?.name ?? null) : null;
     const filmUse = filmUses.get(a.id) ?? null;
 
-    clips.set(a.id, {
+    const clipObj = {
       asset: a,
       duration_s: round2(dur),
       device,
@@ -1693,23 +1926,218 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       moments: momentsRich,
       analyzers,
       facts: safeAssetFacts,
+    };
+
+    pc.perAsset.set(a.id, {
+      assetSig: `${a.type}|${a.duration ?? ''}|${a.taken ?? ''}|${a.created ?? ''}|${a.codec ?? ''}|${a.width ?? ''}x${a.height ?? ''}`,
+      holdSig: JSON.stringify(hold ?? null),
+      peopleSig: JSON.stringify(clipPeople),
+      audioEnv: lmom && (isOwner || !Array.isArray(hold)) ? buildAudioEnvelope(lmom.value, lmom.runMeta) : null,
+      clip: clipObj,
+      facts: safeAssetFacts,
     });
   }
 
-  const out = { clips, people: peopleIndex, measuredFacts: allMeasuredFacts, runsIdx, facesEnabled, faceClustering: faceOut.clustering ?? null };
-  if (head) {
-    const slot = profileCache.get(store);
-    if (slot) {
-      if (slot.entries.size >= MAX_CACHE) slot.entries.clear();
-      slot.entries.set(key, out);
+  const clips = new Map();
+  const audioEnvs = new Map();
+  const allMeasuredFacts = [];
+  for (const a of assets) {
+    const entry = pc.perAsset.get(a.id);
+    if (!entry) continue;
+    clips.set(a.id, entry.clip);
+    if (entry.audioEnv) audioEnvs.set(a.id, entry.audioEnv);
+    for (const f of entry.facts) allMeasuredFacts.push(f);
+  }
+
+  pc.obsMaxEv = wm.obs.m;
+  pc.obsCount = wm.obs.c;
+  pc.obsKey = wm.obsKey;
+  pc.holdKey = wm.holdKey;
+  pc.assetKey = wm.assetKey;
+  pc.result = {
+    clips,
+    audioEnvs,
+    people: peopleIndex,
+    measuredFacts: allMeasuredFacts,
+    runsIdx,
+    facesEnabled,
+    faceClustering: faceOut.clustering ?? null,
+  };
+  return pc.result;
+}
+
+// ---------- Local DSP Audio-Envelope Multi-Cam Sync ----------
+
+export const AUDIO_SYNC_ANALYZER = Object.freeze({
+  name: 'cut0.audio-sync',
+  tool: 'local BS.1770 onset-envelope cross-correlation',
+  version: '1.0.0',
+  method: 'onset-envelope-ncc-50ms',
+  source_layer: 'cut0.loudness',
+});
+
+const AUDIO_ENV_MAX_SAMPLES = 2400;
+const AUDIO_SYNC_MIN_CORR = 0.42;
+const AUDIO_SYNC_MIN_PSR = 4.5;
+const AUDIO_SYNC_MIN_OVERLAP_S = 2.0;
+const AUDIO_SYNC_MAX_PAIRS = 250;
+
+export function buildAudioEnvelope(lmomValue, runMeta = null) {
+  if (!lmomValue || !Array.isArray(lmomValue.values)) return null;
+  const step = Number(lmomValue.step);
+  if (!Number.isFinite(step) || step <= 0 || step > 0.5) return null;
+  const raw = lmomValue.values;
+  const n = Math.min(raw.length, AUDIO_ENV_MAX_SAMPLES);
+  if (n < Math.ceil(AUDIO_SYNC_MIN_OVERLAP_S / step)) return null;
+  const env = new Float32Array(n);
+  let sum = 0;
+  let sum2 = 0;
+  for (let i = 0; i < n; i++) {
+    const v = Number(raw[i]);
+    const c = Number.isFinite(v) ? Math.max(-70, Math.min(0, v)) : -70;
+    env[i] = c;
+    sum += c;
+    sum2 += c * c;
+  }
+  const mean = sum / n;
+  const variance = (sum2 / n) - (mean * mean);
+  if (variance < 0.64) return null; // std < 0.8 dB: flat/silent signal
+  const diff = new Float32Array(n);
+  for (let i = 1; i < n; i++) diff[i] = env[i] - env[i - 1];
+  return {
+    step,
+    len: n,
+    env,
+    diff,
+    run: runMeta?.id ?? null,
+    source_version: runMeta?.version ?? null,
+  };
+}
+
+function nccAtLag(sigA, sigB, lag, minOverlap) {
+  const startA = Math.max(0, lag);
+  const startB = Math.max(0, -lag);
+  const count = Math.min(sigA.length - startA, sigB.length - startB);
+  if (count < minOverlap) return null;
+  let sA = 0;
+  let sB = 0;
+  for (let i = 0; i < count; i++) {
+    sA += sigA[startA + i];
+    sB += sigB[startB + i];
+  }
+  const mA = sA / count;
+  const mB = sB / count;
+  let num = 0;
+  let dA = 0;
+  let dB = 0;
+  for (let i = 0; i < count; i++) {
+    const a = sigA[startA + i] - mA;
+    const b = sigB[startB + i] - mB;
+    num += a * b;
+    dA += a * a;
+    dB += b * b;
+  }
+  const denom = Math.sqrt(dA * dB);
+  if (!(denom > 1e-9)) return null;
+  return { corr: num / denom, count };
+}
+
+export function correlateAudioEnvelopes(envA, envB, { clockOffsetS = 0, maxDriftS = 60 } = {}) {
+  if (!envA || !envB) return null;
+  if (Math.abs(envA.step - envB.step) > 1e-4) return null;
+  const step = envA.step;
+  const minOv = Math.max(
+    Math.ceil(AUDIO_SYNC_MIN_OVERLAP_S / step),
+    Math.min(Math.ceil(4.0 / step), Math.floor(Math.min(envA.len, envB.len) * 0.45)),
+  );
+  if (Math.min(envA.len, envB.len) < minOv) return null;
+
+  const nominalLag = Math.round(clockOffsetS / step);
+  const driftLag = Math.round(Math.max(10, maxDriftS) / step);
+  const minLag = Math.max(-(envB.len - minOv), nominalLag - driftLag);
+  const maxLag = Math.min(envA.len - minOv, nominalLag + driftLag);
+  if (minLag > maxLag) return null;
+
+  // Evaluate every sample lag (stride 1) so sharp 50 ms onset peaks at odd lags are never missed.
+  const scores = new Map();
+  let bestLag = null;
+  let bestCorr = -2;
+  let bestCount = 0;
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const r = nccAtLag(envA.diff, envB.diff, lag, minOv);
+    if (!r) continue;
+    scores.set(lag, r.corr);
+    if (r.corr > bestCorr) {
+      bestCorr = r.corr;
+      bestLag = lag;
+      bestCount = r.count;
     }
   }
-  return out;
+  if (bestLag === null) return null;
+
+  // Peak-to-sidelobe ratio (excluding +-0.5 s around peak) to reject periodic/noisy false matches.
+  const excl = Math.max(4, Math.round(0.5 / step));
+  let bgN = 0;
+  let bgSum = 0;
+  let bgSum2 = 0;
+  for (const [lag, val] of scores) {
+    if (Math.abs(lag - bestLag) <= excl) continue;
+    bgN += 1;
+    bgSum += val;
+    bgSum2 += val * val;
+  }
+  const bgMean = bgN > 5 ? bgSum / bgN : 0;
+  const bgVar = bgN > 5 ? Math.max(1e-6, (bgSum2 / bgN) - (bgMean * bgMean)) : 0.04;
+  const psr = (bestCorr - bgMean) / Math.sqrt(bgVar);
+
+  // Parabolic 3-point sub-sample interpolation around bestLag.
+  let subLag = bestLag;
+  const cLeft = scores.get(bestLag - 1);
+  const cRight = scores.get(bestLag + 1);
+  if (Number.isFinite(cLeft) && Number.isFinite(cRight)) {
+    const denom = cLeft - 2 * bestCorr + cRight;
+    if (Math.abs(denom) > 1e-9) {
+      const delta = Math.max(-0.5, Math.min(0.5, 0.5 * (cLeft - cRight) / denom));
+      subLag = bestLag + delta;
+    }
+  }
+
+  const envCheck = nccAtLag(envA.env, envB.env, bestLag, minOv);
+  const envCorr = envCheck ? round3(envCheck.corr) : null;
+  const offsetS = round3(subLag * step);
+  const overlapS = round2(bestCount * step);
+  const verified = bestCorr >= AUDIO_SYNC_MIN_CORR && psr >= AUDIO_SYNC_MIN_PSR && overlapS >= AUDIO_SYNC_MIN_OVERLAP_S;
+
+  return {
+    verified,
+    offset_s: offsetS,
+    clock_drift_s: round3(offsetS - clockOffsetS),
+    correlation: round3(bestCorr),
+    envelope_correlation: envCorr,
+    peak_snr: round2(psr),
+    overlap_s: overlapS,
+    step_s: step,
+    samples: bestCount,
+    analyzer: {
+      ...AUDIO_SYNC_ANALYZER,
+      runs: [envA.run, envB.run].filter(Boolean),
+    },
+  };
 }
 
 
-export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly = true, includeInferred = true, limit = 50 } = {}, reader = OWNER_READER) {
-  const { clips } = projectClipProfiles(store, project, reader);
+const takesMemo = new WeakMap();
+
+export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly = true, includeInferred = true, audioSync = true, limit = 50 } = {}, reader = OWNER_READER) {
+  const profiles = projectClipProfiles(store, project, reader);
+  const { clips, audioEnvs } = profiles;
+  let memoMap = takesMemo.get(profiles);
+  if (!memoMap) { memoMap = new Map(); takesMemo.set(profiles, memoMap); }
+  const memoKey = `${windowS}|${diffCameraOnly ? 1 : 0}|${includeInferred ? 1 : 0}|${audioSync ? 1 : 0}|${limit}`;
+  const memoHit = memoMap.get(memoKey);
+  if (memoHit) return memoHit;
+
   const items = [];
   for (const c of clips.values()) {
     if (c.asset.type !== 'video') continue;
@@ -1731,11 +2159,13 @@ export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly 
       day: c.day,
       seenSet,
       inFilm: c.in_film,
+      audioEnv: audioEnvs?.get(c.asset.id) ?? null,
     });
   }
   items.sort((a, b) => a.startMs - b.startMs || a.asset.localeCompare(b.asset));
 
   const pairs = [];
+  let audioSyncAttempts = 0;
   for (let i = 0; i < items.length; i++) {
     const a = items[i];
     for (let j = i + 1; j < items.length; j++) {
@@ -1744,8 +2174,11 @@ export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly 
       if (gapS > windowS) break;
       const diffCam = a.cam !== b.cam;
       if (diffCameraOnly && !diffCam) continue;
+      const clockOffsetS = round3((b.startMs - a.startMs) / 1000);
       const overlapMs = Math.min(a.endMs, b.endMs) - Math.max(a.startMs, b.startMs);
-      const overlapS = overlapMs > 0 ? round2(overlapMs / 1000) : 0;
+      let overlapS = overlapMs > 0 ? round2(overlapMs / 1000) : 0;
+      let offsetS = round2(clockOffsetS);
+      let effectiveGapS = overlapS > 0 ? 0 : round2(gapS);
       let aRange = null;
       let bRange = null;
       if (overlapMs > 0) {
@@ -1754,22 +2187,51 @@ export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly 
         aRange = [round2((ovStart - a.startMs) / 1000), round2((ovEnd - a.startMs) / 1000)];
         bRange = [round2((ovStart - b.startMs) / 1000), round2((ovEnd - b.startMs) / 1000)];
       }
+
+      let audioSyncResult = null;
+      if (audioSync && a.audioEnv && b.audioEnv && audioSyncAttempts < AUDIO_SYNC_MAX_PAIRS) {
+        audioSyncAttempts += 1;
+        audioSyncResult = correlateAudioEnvelopes(a.audioEnv, b.audioEnv, {
+          clockOffsetS,
+          maxDriftS: Math.max(windowS, 60),
+        });
+        if (audioSyncResult?.verified) {
+          offsetS = audioSyncResult.offset_s;
+          const aStart = Math.max(0, offsetS);
+          const aEnd = Math.min(a.durS, offsetS + b.durS);
+          const bStart = Math.max(0, -offsetS);
+          const bEnd = Math.min(b.durS, a.durS - offsetS);
+          const syncedOv = round2(Math.max(0, Math.min(aEnd - aStart, bEnd - bStart)));
+          if (syncedOv > 0) {
+            overlapS = syncedOv;
+            effectiveGapS = 0;
+            aRange = [round3(aStart), round3(aStart + syncedOv)];
+            bRange = [round3(bStart), round3(bStart + syncedOv)];
+          }
+        }
+      }
+
       let inter = 0;
       for (const lbl of a.seenSet) if (b.seenSet.has(lbl)) inter++;
       const union = a.seenSet.size + b.seenSet.size - inter;
       const visualOverlap = union > 0 ? round3(inter / union) : 0;
-      const confidence = (a.timingSource === 'meta.taken' && b.timingSource === 'meta.taken')
+      let confidence = (a.timingSource === 'meta.taken' && b.timingSource === 'meta.taken')
         ? (overlapS > 0 ? 0.92 : 0.72)
         : (overlapS > 0 ? round3(0.45 + visualOverlap * 0.35) : round3(0.3 + visualOverlap * 0.3));
+      if (audioSyncResult?.verified) {
+        confidence = Math.max(confidence, round3(Math.min(0.99, 0.85 + Math.max(0, audioSyncResult.correlation - 0.42) * 0.25)));
+      }
       pairs.push({
         kind: overlapS > 0 ? 'simultaneous_overlap' : 'near_moment',
         confidence,
         overlap_s: overlapS,
-        gap_s: overlapS > 0 ? 0 : round2(gapS),
-        offset_s: round2((b.startMs - a.startMs) / 1000),
+        gap_s: effectiveGapS,
+        offset_s: offsetS,
+        clock_offset_s: clockOffsetS,
         same_camera: !diffCam,
         visual_label_jaccard: visualOverlap,
         timing_sources: [a.timingSource, b.timingSource],
+        ...(audioSyncResult ? { audio_sync: audioSyncResult } : {}),
         takes: [
           {
             asset: a.asset,
@@ -1793,13 +2255,15 @@ export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly 
   }
 
   pairs.sort((x, y) => (
-    (y.overlap_s > 0 ? 1 : 0) - (x.overlap_s > 0 ? 1 : 0)
+    (y.audio_sync?.verified ? 1 : 0) - (x.audio_sync?.verified ? 1 : 0)
+    || (y.overlap_s > 0 ? 1 : 0) - (x.overlap_s > 0 ? 1 : 0)
     || y.confidence - x.confidence
     || y.overlap_s - x.overlap_s
     || x.gap_s - y.gap_s
   ));
   const exactPairs = pairs.filter((p) => p.timing_sources[0] === 'meta.taken' && p.timing_sources[1] === 'meta.taken');
-  return {
+  const audioSyncedCount = pairs.filter((p) => p.audio_sync?.verified).length;
+  const out = {
     project,
     window_s: windowS,
     diff_camera_only: diffCameraOnly,
@@ -1808,12 +2272,15 @@ export function detectTakeGroups(store, project, { windowS = 60, diffCameraOnly 
     clips_with_exact_taken: items.filter((x) => x.timingSource === 'meta.taken').length,
     total_pairs: pairs.length,
     simultaneous_pairs: pairs.filter((p) => p.overlap_s > 0).length,
+    audio_synced_pairs: audioSyncedCount,
     exact_taken_pairs: exactPairs.length,
     exact_taken_simultaneous: exactPairs.filter((p) => p.overlap_s > 0).length,
     pairs: pairs.slice(0, limit),
-    analyzer: { name: 'cut0.takes', version: DERIVED_ANALYZER_VERSION },
-    line: `${pairs.length} multi-camera take pair${pairs.length === 1 ? '' : 's'} (${pairs.filter((p) => p.overlap_s > 0).length} simultaneous, ${exactPairs.filter((p) => p.overlap_s > 0).length} exact meta.taken overlaps) in ${project}.`,
+    analyzer: { name: 'cut0.takes', version: DERIVED_ANALYZER_VERSION, audio_sync: AUDIO_SYNC_ANALYZER },
+    line: `${pairs.length} multi-camera take pair${pairs.length === 1 ? '' : 's'} (${pairs.filter((p) => p.overlap_s > 0).length} simultaneous, ${audioSyncedCount} audio-sync verified, ${exactPairs.filter((p) => p.overlap_s > 0).length} exact meta.taken overlaps) in ${project}.`,
   };
+  memoMap.set(memoKey, out);
+  return out;
 }
 
 

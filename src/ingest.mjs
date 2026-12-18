@@ -557,6 +557,77 @@ export function createIngest({
     return { note: `${count} unnamed face detections across ${kept.length} frames` };
   }
 
+  // Opt-in local 512-d AuraFace/ArcFace face re-ID via onnxruntime CoreML EP (strictly local,
+  // strictly unnamed, preserves earlier Apple Vision vision.faces runs for side-by-side comparison).
+  let reidMeta = null;
+  async function facesReid(job) {
+    if (store.settingOf(job.project, 'vision.faces') !== true) {
+      return { status: 'skipped', note: 'vision.faces is off for this project' };
+    }
+    const modelsDir = path.join(dataDir, 'models', 'auraface-v1');
+    if (!fs.existsSync(path.join(modelsDir, 'glintr100.onnx'))) {
+      return { status: 'skipped', note: 'AuraFace-v1 ONNX models not installed in dataDir/models/auraface-v1' };
+    }
+    const asset = store.getAsset(job.ref);
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
+    const src = sourceFile(job.project, asset.id);
+    const served = asset.media?.serve;
+    const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
+    const file = asset.type === 'image' ? src : (proxied && fs.existsSync(served) ? served : src);
+    if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
+
+    let timestamps = null;
+    if (asset.type === 'video') {
+      const tsSet = new Set();
+      const [vfObs] = store.listObservations({ project: job.project, asset: asset.id, name: 'vision.frames', full: true });
+      const [fObs] = store.listObservations({ project: job.project, asset: asset.id, name: 'vision.faces', full: true });
+      for (const fr of vfObs?.value?.frames ?? []) {
+        const t = Number(fr?.t);
+        if (Number.isFinite(t) && t >= 0) tsSet.add(round6(t));
+      }
+      for (const fr of fObs?.value?.frames ?? []) {
+        const t = Number(fr?.t);
+        if (Number.isFinite(t) && t >= 0) tsSet.add(round6(t));
+      }
+      if (tsSet.size) {
+        timestamps = [...tsSet].sort((a, b) => a - b).filter((t) => {
+          if (!Array.isArray(hold)) return true;
+          return !overlaps(Math.max(0, t - 0.5), t + 0.5, hold);
+        });
+      }
+    }
+
+    const out = await extractor.facesReid(file, {
+      timestamps,
+      step: 1.0,
+      maxFrames: 90,
+      isImage: asset.type === 'image',
+      modelsDir,
+    });
+    const kept = (out.frames ?? []).filter((fr) => {
+      if (!Array.isArray(hold)) return true;
+      const t = Number(fr?.t ?? 0);
+      return !overlaps(Math.max(0, t - 0.5), t + 0.5, hold);
+    });
+    if (!reidMeta) {
+      try { reidMeta = await extractor.facesReidInfo(modelsDir); } catch { reidMeta = { model: 'auraface-v1', onnxruntime: 'unknown', providers: [] }; }
+    }
+    const ver = `auraface-v1; onnxruntime ${reidMeta?.onnxruntime ?? 'local'} (${(reidMeta?.providers ?? ['CPU'])[0]})`;
+    const env = extractorActor('faces-reid', 'AuraFace-v1 ONNX 512-d', ver);
+    const run = store.startRun(env, job.project, {
+      asset: asset.id,
+      params: { model: 'auraface-v1', dim: 512, detector: 'scrfd_10g_bnkps', local_only: true, sampled: out.sampled ?? kept.length },
+    });
+    const count = kept.reduce((acc, fr) => acc + (Array.isArray(fr.faces) ? fr.faces.length : 0), 0);
+    store.observe(run, [{
+      name: 'vision.faces_reid',
+      value: { model: 'auraface-v1', dim: 512, frames: kept, count, local_only: true },
+      text: count > 0 ? `${count} unnamed faces` : '',
+    }]);
+    return { note: `${count} unnamed 512-d face detections across ${kept.length} frames (${out.ms ?? '?'} ms)` };
+  }
+
   async function music(job) {
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
@@ -773,7 +844,7 @@ export function createIngest({
   }
 
   const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, 'faces-reid': facesReid, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   function backfillMeta() {
@@ -1044,6 +1115,7 @@ export function createIngest({
       const LAYER_TYPES = {
         vision: ['video', 'image'],
         faces: ['video', 'image'],
+        'faces-reid': ['video', 'image'],
         motion: ['video'],
         loudness: ['video', 'audio'],
         sound: ['video', 'audio'],
@@ -1058,7 +1130,7 @@ export function createIngest({
         throw new Error(`unknown analysis layer ${JSON.stringify(layer)}; use one of ${Object.keys(LAYER_TYPES).join(', ')}`);
       }
       store.needProject(project);
-      if (layer === 'faces' && store.settingOf(project, 'vision.faces') !== true) {
+      if ((layer === 'faces' || layer === 'faces-reid') && store.settingOf(project, 'vision.faces') !== true) {
         return { project, layer, queued: 0, skipped: 0, jobs: [], note: 'vision.faces is off for this project' };
       }
       const filterSet = Array.isArray(assets) && assets.length ? new Set(assets) : null;
@@ -1072,7 +1144,7 @@ export function createIngest({
           if (!file || store.holdOf(a.id, file) === true) { skipped++; continue; }
           if (layer === 'music' && a.type === 'video' && !store.assetPaths(a.id, project).some((p) => p.reference)) { skipped++; continue; }
           const proxy = store.jobFor('proxy', a.id, project);
-          const after = ['vision', 'faces', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
+          const after = ['vision', 'faces', 'faces-reid', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
           const job = store.enqueueJob({ project, ref: a.id, kind: layer, after });
           jobs.push(job.id);
           if (downstream && DOWNSTREAM[layer]?.includes('segment') && a.type !== 'image') {

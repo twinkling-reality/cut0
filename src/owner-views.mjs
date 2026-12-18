@@ -97,9 +97,32 @@ const inFolder = (filePath, dir) => {
 export function createOwnerViews({ store, card = (a) => a }) {
   const db = store.db;
   const search = createMomentSearch({ store, card });
-  let mediaCacheHash = null;
   const mediaCache = new Map();
   const mediaRespCache = new Map();
+
+  function mediaWatermark(project) {
+    const qMax = (sql, ...args) => {
+      const r = db.prepare(sql).get(...args);
+      return `${r?.m ?? 0}:${r?.c ?? 0}`;
+    };
+    return [
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM runs WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_paths WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets'),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds'),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_tags WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_labels WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM place_names WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM folders WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scenes WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scene_changes WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM branches WHERE project = ?', project),
+      qMax("SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM precedents WHERE project = ? AND kind = 'pick'", project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM settings WHERE project = ?', project),
+    ].join('|');
+  }
 
   // Map each library asset id to its ingested file asset id in this project (or absent if not ingested).
   function fileMapFor(project) {
@@ -280,15 +303,15 @@ export function createOwnerViews({ store, card = (a) => a }) {
   );
 
   function mediaData(project, sources) {
-    const hash = store.head().hash;
-    if (hash !== mediaCacheHash) {
-      mediaCacheHash = hash;
-      mediaCache.clear();
-      mediaRespCache.clear();
-    }
+    const wm = mediaWatermark(project);
     const key = `${project}\0${sources}`;
-    const hit = mediaCache.get(key);
-    if (hit) return hit;
+    const prev = mediaCache.get(key);
+    if (prev && prev.wm === wm) return prev.entry;
+    // Invalidate response cache entries for this project only.
+    const prefix = `${project}\0`;
+    for (const k of mediaRespCache.keys()) {
+      if (k.startsWith(prefix)) mediaRespCache.delete(k);
+    }
     const { folderList, rows, people, faceClustering } = mediaRows(project, sources);
     const folderById = new Map(folderList.map((f) => [f.id, f]));
     const folderByPath = new Map(folderList.map((f) => [f.path, f]));
@@ -296,7 +319,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
     const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
     const entry = { folderList, folderById, folderByPath, rows, labels, people: people ?? [], peopleById, faceClustering: faceClustering ?? null };
     if (mediaCache.size >= 16) mediaCache.delete(mediaCache.keys().next().value);
-    mediaCache.set(key, entry);
+    mediaCache.set(key, { wm, entry });
     return entry;
   }
 

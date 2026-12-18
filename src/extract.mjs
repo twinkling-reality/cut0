@@ -14,6 +14,21 @@ import { readRegularNoFollow } from './io-safe.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
+export const FACES_REID_SCRIPT = path.join(HERE, '..', 'native', 'faces-reid.py');
+
+export function findOnnxPython() {
+  const candidates = [
+    process.env.CUT0_PYTHON,
+    '/usr/local/bin/python3.11',
+    '/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11',
+    '/opt/homebrew/bin/python3.11',
+    'python3',
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (p === 'python3' || fs.existsSync(p)) return p;
+  }
+  return 'python3';
+}
 // BS.1770 K-weighting at 48 kHz: the high shelf, then the high pass.
 const K_WEIGHT = 'biquad=b0=1.53512485958697:b1=-2.69169618940638:b2=1.19839281085285:a0=1:a1=-1.69065929318241:a2=0.73248077421585,'
   + 'biquad=b0=1:b1=-2:b2=1:a0=1:a1=-1.99004745483398:a2=0.99007225036621';
@@ -141,11 +156,105 @@ function safeCacheDir(dir) {
   return { ok: true, st };
 }
 
-export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), cacheDir, workDir, log = () => {} } = {}) {
+export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), cacheDir, workDir, dataDir = null, log = () => {} } = {}) {
+  const resolvedDataDir = dataDir ?? (workDir ? path.dirname(workDir) : null);
   let building = null;
   let versions = null;
   const rawCache = cacheDir !== undefined ? cacheDir : process.env.CUT0_EXTRACT_CACHE;
   const resolvedCache = typeof rawCache === 'string' && rawCache.trim() ? path.resolve(rawCache.trim()) : null;
+
+  let reidProc = null;
+  let reidModelsDir = null;
+  let reidBuf = '';
+  let reidQueue = [];
+  let reidIdleTimer = null;
+  let reidSeq = 0;
+
+  function stopFacesReidWorker() {
+    if (reidIdleTimer) { clearTimeout(reidIdleTimer); reidIdleTimer = null; }
+    const p = reidProc;
+    reidProc = null;
+    reidModelsDir = null;
+    reidBuf = '';
+    if (p) {
+      try { p.stdin.end(); } catch {}
+      try { p.kill('SIGTERM'); } catch {}
+    }
+    const pending = reidQueue;
+    reidQueue = [];
+    for (const item of pending) item.reject(new Error('faces-reid worker stopped'));
+  }
+
+  function armReidIdle() {
+    if (reidIdleTimer) clearTimeout(reidIdleTimer);
+    reidIdleTimer = setTimeout(() => {
+      if (reidQueue.length === 0) stopFacesReidWorker();
+    }, 60000);
+    reidIdleTimer.unref?.();
+  }
+
+  function ensureFacesReidWorker(mDir) {
+    if (reidProc && !reidProc.killed && reidModelsDir === mDir) return reidProc;
+    stopFacesReidWorker();
+    const py = findOnnxPython();
+    const proc = spawn(...nicedCmd(py, [FACES_REID_SCRIPT, '--models', mDir, '--batch']), { stdio: ['pipe', 'pipe', 'pipe'] });
+    reidProc = proc;
+    reidModelsDir = mDir;
+    reidBuf = '';
+    let stderrTail = '';
+    proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d).slice(-2000); });
+    proc.stdout.on('data', (d) => {
+      reidBuf += d.toString('utf8');
+      let nl;
+      while ((nl = reidBuf.indexOf('\n')) >= 0) {
+        const line = reidBuf.slice(0, nl).trim();
+        reidBuf = reidBuf.slice(nl + 1);
+        if (!line) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        const cur = reidQueue.shift();
+        if (cur) {
+          if (obj.error) cur.reject(new Error(obj.error));
+          else cur.resolve(obj);
+        }
+        armReidIdle();
+      }
+    });
+    proc.on('error', (e) => {
+      if (reidProc === proc) {
+        reidProc = null;
+        const pending = reidQueue;
+        reidQueue = [];
+        for (const item of pending) item.reject(e);
+      }
+    });
+    proc.on('close', (code) => {
+      if (reidProc === proc) {
+        reidProc = null;
+        const pending = reidQueue;
+        reidQueue = [];
+        const err = new Error(`faces-reid worker exited ${code}: ${stderrTail.trim().slice(-300)}`);
+        for (const item of pending) item.reject(err);
+      }
+    });
+    armReidIdle();
+    return proc;
+  }
+
+  function callFacesReidWorker(mDir, req) {
+    return new Promise((resolve, reject) => {
+      const proc = ensureFacesReidWorker(mDir);
+      const id = ++reidSeq;
+      reidQueue.push({ id, resolve, reject });
+      try {
+        proc.stdin.write(`${JSON.stringify({ ...req, id })}\n`);
+      } catch (e) {
+        const idx = reidQueue.findIndex((x) => x.id === id);
+        if (idx >= 0) reidQueue.splice(idx, 1);
+        reject(e);
+      }
+    });
+  }
 
   // Build the Swift tool once per source version, into binDir, named by the source's hash.
   // When cacheDir (or CUT0_EXTRACT_CACHE) is set, reuse a verified cached binary across fresh runs
@@ -475,6 +584,27 @@ export function createExtractor({ binDir = path.join(os.tmpdir(), 'cut0-bin'), c
       const bin = await tool();
       const { done, items } = await runLines(bin, ['faces', '--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
       return { frames: items, faces: done.faces ?? 0, dims: done.dims ?? 128, wall_s: done.wall_s };
+    },
+
+    // Local 512-d AuraFace/ArcFace face re-ID via onnxruntime CoreML EP (strictly local, unnamed).
+    async facesReid(file, { timestamps = null, step = 1.0, maxFrames = 90, isImage = false, modelsDir = null } = {}) {
+      const mDir = modelsDir ?? (resolvedDataDir ? path.join(resolvedDataDir, 'models', 'auraface-v1') : null);
+      if (!mDir || !fs.existsSync(path.join(mDir, 'scrfd_10g_bnkps.onnx')) || !fs.existsSync(path.join(mDir, 'glintr100.onnx'))) {
+        throw new Error(`AuraFace models not found in ${mDir ?? '(no dataDir)'}`);
+      }
+      return callFacesReidWorker(mDir, { path: file, timestamps, step, max_frames: maxFrames, is_image: isImage });
+    },
+
+    async facesReidInfo(modelsDir = null) {
+      const mDir = modelsDir ?? (resolvedDataDir ? path.join(resolvedDataDir, 'models', 'auraface-v1') : null);
+      if (!mDir || !fs.existsSync(path.join(mDir, 'glintr100.onnx'))) return null;
+      const py = findOnnxPython();
+      const { stdout } = await run(py, [FACES_REID_SCRIPT, '--models', mDir, '--info'], { timeoutMs: 30000 });
+      return JSON.parse(stdout.trim().split('\n').pop());
+    },
+
+    closeWorkers() {
+      stopFacesReidWorker();
     },
 
     // Frame prints of a movie (every `every` seconds, each the nearest frame within the

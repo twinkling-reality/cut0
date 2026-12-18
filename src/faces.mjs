@@ -22,6 +22,9 @@ const DEFAULT_END_S = 10;
 const TIME_MATCH_PAD_S = 0.5;
 const FACE_SPAN_MERGE_GAP_S = 1.6;
 export const FACE_CLUSTERING_VERSION = 'track-first-v2';
+export const FACE_CLUSTERING_REID_VERSION = 'track-first-v2-auraface-512d';
+export const AURAFACE_THRESHOLD = 1.05;
+export const AURAFACE_TRACK_THRESHOLD = 1.12;
 
 const round2 = (x) => Math.round(x * 100) / 100;
 const round3 = (x) => Math.round(x * 1000) / 1000;
@@ -334,6 +337,17 @@ function timelineItemsFor(store, project, versionRef, reader) {
 
 const facesMemo = new WeakMap();
 
+function facesDomainWatermark(store, project, version) {
+  const db = store.db;
+  const obs = db.prepare("SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')").get(project);
+  const holds = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds').get();
+  const names = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?').get(project);
+  const assets = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets').get();
+  const base = `${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${assets.m}:${assets.c}`;
+  if (!version) return base;
+  return `${base}|${store.head?.()?.hash ?? ''}`;
+}
+
 // Build a strict POST /api/board/stills range request with numeric in/out seconds (no extra fields).
 export function sampleStillForRange(project, assetObj, t = 0) {
   if (!assetObj?.id || assetObj.type !== 'video') return null;
@@ -347,7 +361,7 @@ export function sampleStillForRange(project, assetObj, t = 0) {
   return { project, recipe: 'range', of: { asset: assetObj.id, in: from, out: to } };
 }
 
-export function facesOfProject(store, project, { version = null, endS = DEFAULT_END_S, reader = OWNER_READER } = {}) {
+export function facesOfProject(store, project, { version = null, endS = DEFAULT_END_S, extractor = null, reader = OWNER_READER } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
   const enabled = store.settingOf(project, 'vision.faces') === true;
@@ -363,19 +377,26 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
 
   const endWindowS = Number.isFinite(endS) && endS > 0 ? Math.min(300, endS) : DEFAULT_END_S;
   const isOwner = !!reader.owner;
-  const headHash = store.head?.()?.hash ?? null;
+  const wm = facesDomainWatermark(store, project, version);
   let cache = facesMemo.get(store);
-  if (!cache || cache.head !== headHash) {
-    cache = { head: headHash, byKey: new Map() };
+  if (!cache) {
+    cache = { byKey: new Map() };
     facesMemo.set(store, cache);
   }
-  const cacheKey = `${project}\0${version ?? ''}\0${endWindowS}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${isOwner ? '1' : (reader.seen?.(project, 'P') ? '1' : '0')}`;
-  if (headHash && cache.byKey.has(cacheKey)) return cache.byKey.get(cacheKey);
+  const cacheKey = `${project}\0${version ?? ''}\0${endWindowS}\0${extractor ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${isOwner ? '1' : (reader.seen?.(project, 'P') ? '1' : '0')}`;
+  const prev = cache.byKey.get(cacheKey);
+  if (prev && prev.wm === wm) return prev.value;
   const ctx = createProjectContext(store, project, reader);
 
+  const hasReid = extractor !== 'cut0.faces' && !!store.db.prepare(
+    "SELECT 1 FROM observations WHERE project = ? AND name = 'vision.faces_reid' AND asset IS NOT NULL LIMIT 1",
+  ).get(project);
+  const useReid = extractor === 'cut0.faces-reid' || (extractor === null && hasReid);
+  const obsName = useReid ? 'vision.faces_reid' : 'vision.faces';
+
   const rows = store.db.prepare(
-    "SELECT id, asset, run, value FROM observations WHERE project = ? AND name = 'vision.faces' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
-  ).all(project);
+    'SELECT id, asset, run, value FROM observations WHERE project = ? AND name = ? AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC',
+  ).all(project, obsName);
   const seenRun = new Set();
   const detections = [];
 
@@ -419,7 +440,10 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
     const box = sample && Array.isArray(app.box) ? app.box : null;
     return { sample, box };
   };
-  const clusters = clusterFaceDetections(detections).map((cl) => {
+  const effThreshold = useReid ? AURAFACE_THRESHOLD : DEFAULT_THRESHOLD;
+  const effTrackThreshold = useReid ? AURAFACE_TRACK_THRESHOLD : TRACK_VEC_THRESHOLD;
+  const effAlgorithm = useReid ? FACE_CLUSTERING_REID_VERSION : FACE_CLUSTERING_VERSION;
+  const clusters = clusterFaceDetections(detections, { threshold: effThreshold, trackThreshold: effTrackThreshold }).map((cl) => {
     const named = rawNameMap.get(cl.id);
     const { sample, box } = isOwner ? sampleInfoOf(cl) : { sample: null, box: null };
     return {
@@ -521,9 +545,11 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
     enabled: true,
     local_only: true,
     clustering: {
-      algorithm: FACE_CLUSTERING_VERSION,
-      threshold: DEFAULT_THRESHOLD,
-      track_threshold: TRACK_VEC_THRESHOLD,
+      algorithm: effAlgorithm,
+      embedding_source: useReid ? 'cut0.faces-reid' : 'cut0.faces',
+      ...(useReid ? { embedding_dim: 512 } : {}),
+      threshold: effThreshold,
+      track_threshold: effTrackThreshold,
       cannot_link: true,
       recurring_people: recurringCount,
       singleton_clusters: clusters.length - recurringCount,
@@ -536,10 +562,8 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
       ? `${clusters.length} unnamed ${clusters.length === 1 ? 'person' : 'people'} (${recurringCount} recurring) clustered locally in ${project}${everyone ? ` (${everyone.present_count}/${everyone.total_people} in ${everyone.version})` : ''}.`
       : `No faces clustered yet in ${project} (vision.faces is on).`,
   };
-  if (headHash) {
-    if (cache.byKey.size >= 32) cache.byKey.clear();
-    cache.byKey.set(cacheKey, result);
-  }
+  if (cache.byKey.size >= 32) cache.byKey.clear();
+  cache.byKey.set(cacheKey, { wm, value: result });
   return result;
 }
 
@@ -547,13 +571,17 @@ export function createFaceViews({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/faces') return undefined;
-      const allowed = new Set(['project', 'version', 'end_s']);
+      const allowed = new Set(['project', 'version', 'end_s', 'extractor']);
       for (const k of q.keys()) {
         if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on faces.` });
       }
       const project = q.get('project');
       checkProjectId(project, 'project');
       const version = q.get('version') || null;
+      const extractor = q.get('extractor') || null;
+      if (extractor && extractor !== 'cut0.faces' && extractor !== 'cut0.faces-reid') {
+        throw new Refusal({ field: 'extractor', fix: 'extractor is "cut0.faces" or "cut0.faces-reid".' });
+      }
       let endS = DEFAULT_END_S;
       const rawEnd = q.get('end_s');
       if (rawEnd !== null && rawEnd !== '') {
@@ -561,7 +589,7 @@ export function createFaceViews({ store }) {
         if (!Number.isFinite(n) || n <= 0 || n > 300) throw new Refusal({ field: 'end_s', fix: 'end_s is a positive number of seconds up to 300.' });
         endS = n;
       }
-      return facesOfProject(store, project, { version, endS, reader: OWNER_READER });
+      return facesOfProject(store, project, { version, endS, extractor, reader: OWNER_READER });
     },
   };
 }
