@@ -1,0 +1,46 @@
+
+.review { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.review > * { position: absolute; }
+
+/* The top line is the frame's (frame.js): the film's name pale, REVIEW, how many pale. */
+.review .rv-film { color: var(--ink-3); min-width: 0; }
+.review .rv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+
+.review .rv-groups { display: flex; flex-direction: column; overflow: hidden; }
+.review .rv-group, .review .rv-row, .review .rv-nothing { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.review .rv-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
+.review .rv-group:first-child { margin-top: 0; }
+.review .rv-group.open { color: var(--ink); }
+.review .rv-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: var(--text-size); color: var(--ink); }
+.review .rv-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.review .rv-row.pale .rv-row-text, .review .rv-row.pale .rv-row-count { color: var(--ink-3); }
+.review .rv-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review .rv-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.review .rv-row.on .rv-row-text { color: var(--ink); font-weight: 600; }
+.review .rv-row.on .rv-row-count { color: var(--ink); }
+.review .rv-nothing { height: 24px; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.review .rv-nothing.open { color: var(--ink-2); }
+.review .rv-none { margin: 0; height: 22px; font-size: var(--text-size); line-height: 22px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.review .rv-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+
+
+.review .rv-list { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; padding-left: 8px; box-sizing: border-box; }
+.review .rv-list-empty { margin: 2px 0 0; }
+.review .rv-line { display: flex; align-items: center; gap: var(--gap); width: 100%; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; color: var(--ink-2); cursor: pointer; }
+.review .rv-at { flex: none; width: 40px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.review .rv-part { flex: none; min-width: 0; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-line.chosen .rv-text { color: var(--ink); font-weight: 600; }
+.review .rv-line.chosen .rv-at, .review .rv-line.chosen .rv-part { color: var(--ink-2); }
+
+
+.review .rv-words { display: flex; flex-direction: column; overflow: hidden; }
+.review .rv-title { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.review .rv-message { margin: var(--gap) 0 0; max-width: 34em; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); user-select: text; -webkit-user-select: text; }
+.review .rv-rows { display: grid; grid-template-columns: 84px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.review .rv-rows dt { color: var(--ink-3); }
+.review .rv-rows dd { margin: 0; min-width: 0; max-width: 34em; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }
+.review .rv-rows dd.rv-looks { color: var(--ink-2); }
