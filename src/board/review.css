@@ -11,7 +11,7 @@
 .review .rv-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
 .review .rv-group:first-child { margin-top: 0; }
 .review .rv-group.open { color: var(--ink); }
-.review .rv-group-count { margin-left: auto; flex: none; font-weight: 400; letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.review .rv-group-count { margin-left: auto; flex: none; font-weight: 400; letter-spacing: var(--text-track); text-transform: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .review .rv-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: var(--text-track); font-size: var(--text-size); color: var(--ink); }
 .review .rv-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .review .rv-row.pale .rv-row-text, .review .rv-row.pale .rv-row-count { color: var(--ink-3); }
@@ -33,9 +33,38 @@
 .review .rv-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 64px; height: 48px; }
 .review .rv-pic { position: relative; flex: none; display: block; }
 .review .rv-line-words { flex: 1; min-width: 0; display: block; }
-.review .rv-at { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.review .rv-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.review .rv-at { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-text { display: block; overflow: hidden; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.review .rv-text > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-line.chosen .rv-text { font-weight: 600; }
+
+/* A kind drawn as pictures, in the Breakdown's measures (breakdown.css): each picture a squircle at
+   its own shape, ONE line under it in the label size, the chosen one's line in ink; the pointer
+   over one not in hand shows its corner marks at low strength, and pressed it gives a little
+   (scale 0.97), neither with Reduce motion. The box itself is placed by review.js. */
+.review .rv-list.tiles { padding-left: 0; }
+.review .rv-tile { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); color: inherit; cursor: pointer; }
+.review .rv-tile .rv-pic { position: absolute; }
+.review .rv-tile-at { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-tile.chosen .rv-tile-at { color: var(--ink); }
+.review .rv-tile .rv-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
+  --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
+    var(--c) left bottom / 8px 2px no-repeat, var(--c) left bottom / 2px 8px no-repeat, var(--c) right bottom / 8px 2px no-repeat, var(--c) right bottom / 2px 8px no-repeat; }
+.review .rv-tile:not(.chosen):hover .rv-pic::after { opacity: 0.3; }
+.review .rv-tile .rv-pic { transition: transform 120ms ease-out; }
+.review .rv-tile:active .rv-pic { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .review .rv-tile .rv-pic { transition: none; }
+  .review .rv-tile:active .rv-pic { transform: none; }
+}
+/* The chosen mark: four thin ink corner marks round the chosen picture, as in the Breakdown. */
+.review .rv-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
+.review .rv-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }
+.review .rv-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+.review .rv-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+.review .rv-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+.review .rv-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
 
 /* The film's picture at a finding or note, small in its row and large for the chosen one: a
    squircle at its own shape; the tone just off the ground while it is on its way. A still with
