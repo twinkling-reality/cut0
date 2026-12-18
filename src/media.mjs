@@ -235,7 +235,7 @@ export async function copyIntoStore(file, id, storeDir) {
   fs.mkdirSync(storeDir, { recursive: true, mode: 0o700 });
   const out = path.join(storeDir, id + path.extname(file).toLowerCase());
   if (fs.existsSync(out)) return out;
-  const tmp = `${out}.part-${process.pid}`;
+  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   await fsp.copyFile(file, tmp, fs.constants.COPYFILE_FICLONE);
   await fsp.rename(tmp, out);
   return out;
@@ -830,7 +830,7 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   const ext = m.type === 'audio' ? '.m4a' : '.mp4';
   const out = path.join(proxyDir, `${m.hash}-held-${tag}${ext}`);
   if (fs.existsSync(out)) return { out, noDecoder: false };
-  const tmp = `${out}.part-${process.pid}${ext}`;
+  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}${ext}`;
   const when = whileIn(m.hold);
   const pad = padOf(m, base);
   const muteRate = m.sound?.rate > 0 ? m.sound.rate : 100;
@@ -890,7 +890,7 @@ export async function makeRemux(m, { proxyDir, log = () => {}, onProgress } = {}
       ? { out, note: 'HEVC as it is, in MP4; sound cannot be decoded', sound_status: 'no decoder' }
       : { out, note: 'HEVC as it is, in MP4' };
   }
-  const tmp = `${out}.part-${process.pid}.mp4`;
+  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}.mp4`;
   const probed = await soundInfoOf(m);
   let k = probed.index;
   let noDecoder = probed.undecodable || hadNoDecoder;
@@ -939,7 +939,7 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
   const out = path.join(proxyDir, m.hash + ext);
   const hadNoDecoder = m.sound_status === 'no decoder' || (m.reasons ?? []).includes('sound cannot be decoded');
   if (fs.existsSync(out)) return hadNoDecoder ? { out, note: 'sound cannot be decoded', sound_status: 'no decoder' } : { out, note: null };
-  const tmp = `${out}.part-${process.pid}${ext}`;
+  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}${ext}`;
   let note = null;
   let noDecoder = hadNoDecoder;
   try {
@@ -1011,7 +1011,7 @@ export async function makePoster(m, served, { posterDir }) {
   const tag = Array.isArray(m.hold) ? `-held-${holdTag(m.hold)}` : '';
   const out = path.join(posterDir, `${m.hash}${tag}.jpg`);
   if (fs.existsSync(out)) return { out, at };
-  const tmp = `${out}.part-${process.pid}.jpg`;
+  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}.jpg`;
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   if (m.type === 'video') args.push('-ss', String(at));
   args.push(...inputOf(served), '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3', '-f', 'image2', tmp);

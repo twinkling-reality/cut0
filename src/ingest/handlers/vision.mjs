@@ -13,7 +13,7 @@ export function createVisionHandlers(ctx, frames) {
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const file = sourceFile(job.project, asset.id);
-    const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job), stream: Number.isInteger(asset.plan?.video) ? asset.plan.video : 0 });
+    const out = await extractor.motion(file, { duration: asset.duration, key: `${asset.id}-${job.id}-motion`, interlaced: !!asset.plan?.interlaced, onProgress: progress(job), stream: Number.isInteger(asset.plan?.video) ? asset.plan.video : 0 });
     const env = await actor('motion', 'ffmpeg signalstats YDIF');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { scale: 320, deinterlace: asset.plan?.interlaced ? 'bwdif send_field' : null, held_rule: 'under 15% of the median of 4 frames each side, median 1.0 or more, alone within 2 frames' } });
     const ydif = clip('motion.ydif', { times: out.times, values: out.ydif, unit: 'mean luma change from the frame before, 8-bit' }, hold);

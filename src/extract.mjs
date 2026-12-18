@@ -173,15 +173,42 @@ export function createExtractor({
   const swiftWorkers = new Set();
   const swiftWaiters = [];
   let swiftSeq = 0;
+  let tempSeq = 0;
   let batchSupportedBin = null; // null = unknown, string = supported bin, false = disabled for bin
   let swiftBatchCalls = 0;
   let swiftFallbackCalls = 0;
+  let exitHookInstalled = false;
+
+  const onProcessExit = () => {
+    for (const w of [...swiftWorkers]) {
+      try { w.proc.kill('SIGKILL'); } catch {}
+    }
+  };
+
+  function syncExitHook() {
+    if (swiftWorkers.size > 0 && !exitHookInstalled) {
+      process.on('exit', onProcessExit);
+      exitHookInstalled = true;
+    } else if (swiftWorkers.size === 0 && exitHookInstalled) {
+      process.off('exit', onProcessExit);
+      exitHookInstalled = false;
+    }
+  }
+
+  function setSwiftWorkerRef(w, active) {
+    const fn = active ? 'ref' : 'unref';
+    try { w.proc[fn]?.(); } catch {}
+    try { w.proc.stdin?.[fn]?.(); } catch {}
+    try { w.proc.stdout?.[fn]?.(); } catch {}
+    try { w.proc.stderr?.[fn]?.(); } catch {}
+  }
 
   function killSwiftWorker(w, reason) {
     if (w.dead) return;
     w.dead = true;
     if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
     swiftWorkers.delete(w);
+    syncExitHook();
     const cur = w.current;
     w.current = null;
     try { w.proc.stdin.end(); } catch {}
@@ -193,10 +220,12 @@ export function createExtractor({
   function armSwiftIdle(w) {
     if (w.idleTimer) clearTimeout(w.idleTimer);
     if (w.dead || w.current) return;
+    setSwiftWorkerRef(w, false);
     w.idleTimer = setTimeout(() => {
       if (!w.dead && !w.current) {
         w.dead = true;
         swiftWorkers.delete(w);
+        syncExitHook();
         try { w.proc.stdin.write(`${JSON.stringify({ id: ++swiftSeq, cmd: 'quit', args: [] })}\n`); } catch {}
         try { w.proc.stdin.end(); } catch {}
         setTimeout(() => { try { w.proc.kill('SIGTERM'); } catch {} }, 500).unref?.();
@@ -274,6 +303,7 @@ export function createExtractor({
     });
 
     swiftWorkers.add(w);
+    syncExitHook();
     return w;
   }
 
@@ -329,6 +359,7 @@ export function createExtractor({
         assign: (w) => {
           worker = w;
           if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+          setSwiftWorkerRef(w, true);
           const id = ++swiftSeq;
           const req = {
             id,
@@ -618,7 +649,7 @@ export function createExtractor({
     fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const out = path.join(workDir, `${key}.wav`);
     if (fs.existsSync(out)) return out;
-    const tmp = `${out}.part-${process.pid}.wav`;
+    const tmp = `${out}.part-${process.pid}-${++tempSeq}.wav`;
     const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
     if (start !== undefined) args.push('-ss', String(start));
     args.push(...inputOf(file));
@@ -681,7 +712,7 @@ export function createExtractor({
     // integrated loudness, loudness range and true peak from ffmpeg's ebur128 on the same pass.
     async loudness(file, { duration, key, onProgress, stream = 0 }) {
       fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
-      const blocksFile = path.join(workDir, `${key}.k50`);
+      const blocksFile = path.join(workDir, `${key}-${++tempSeq}.k50`);
       const graph = `[0:a:${stream}]aresample=48000,asplit=2[k][e];[k]${K_WEIGHT},asetnsamples=n=2400:p=0,`
         + `astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=mode=print:file='${graphPath(blocksFile)}'[ko];`
         + '[e]ebur128=peak=true:framelog=quiet[eo]';
@@ -738,7 +769,7 @@ export function createExtractor({
     // and the frames held when the picture around them moves (a duplicated or frozen frame).
     async motion(file, { duration, key, interlaced = false, onProgress, stream = 0 }) {
       fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
-      const out = path.join(workDir, `${key}.ydif`);
+      const out = path.join(workDir, `${key}-${++tempSeq}.ydif`);
       const vf = [interlaced ? 'bwdif=mode=send_field' : null, 'scale=320:-2:flags=fast_bilinear', 'format=yuv420p', 'signalstats',
         `metadata=mode=print:key=lavfi.signalstats.YDIF:file='${graphPath(out)}'`].filter(Boolean).join(',');
       const args = (hw) => ['-nostdin', '-hide_banner', '-loglevel', 'error', ...(hw ? ['-hwaccel', 'videotoolbox'] : []), ...inputOf(file),
@@ -801,16 +832,17 @@ export function createExtractor({
     // ranges silent). The analysis is stopped after MUSIC_TIMEOUT_MS.
     async music(file, { key, stream = 0, mute = [], pad = 0, sourceRate, onProgress } = {}) {
       const bin = await tool();
-      await dropWav(`${key}-music`);
+      const musicKey = `${key}-music-${++tempSeq}`;
+      await dropWav(musicKey);
       const rate = sourceRate > 0 ? sourceRate : mute.length ? await soundRateOf(file, stream) : undefined;
       const span = muteSpan(mute, { pad, rate: MUSIC_RATE, sourceRate: rate });
-      const decoded = await wav(file, `${key}-music`, { stream, rate: MUSIC_RATE, duration: MUSIC_MAX_S, mute: span.mute });
+      const decoded = await wav(file, musicKey, { stream, rate: MUSIC_RATE, duration: MUSIC_MAX_S, mute: span.mute });
       try {
         const { done } = await runSwift('music', [decoded], { onProgress, timeoutMs: MUSIC_TIMEOUT_MS });
         const { done: _d, ...out } = done;
         return { ...out, muted: span.muted };
       } finally {
-        await dropWav(`${key}-music`);
+        await dropWav(musicKey);
       }
     },
 

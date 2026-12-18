@@ -1,0 +1,309 @@
+// Flash frames, primary-storyline gaps, camera clashes, mid-word cuts, clipped-before-payoff, and outside-group face checks.
+import { round6 } from '../records.mjs';
+import { overlaps } from '../holds.mjs';
+import { seconds } from '../time.mjs';
+import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
+import { clusterFaceDetections, decodeFacePrint } from '../faces.mjs';
+import {
+  FLASH_FRAME_LIMIT, FALLBACK_VIDEO_RATE, WORD_CUT_MARGIN_S, SPLIT_BRIDGE_MIN_S,
+  framesCount, rangeEntry,
+} from './context.mjs';
+
+export function checkFlashFramesAndGaps({ allItems, isOwner, timelineRate, ctx, sceneNameOf }) {
+  const flash_frames = [];
+  const gaps = [];
+
+  for (const it of allItems) {
+    if (it.enabled === false) continue;
+    if (!isOwner && it.held) continue;
+    const itemRate = it.rate ?? timelineRate;
+    if (it.kind === 'gap') {
+      gaps.push({
+        scene: it.scene,
+        scene_name: sceneNameOf(it.scene),
+        kind: 'gap',
+        ...(it.item ? { item: it.item } : {}),
+        film_in: it.at.toString(),
+        film_out: it.end.toString(),
+        film_in_s: round6(it.at.toNumber()),
+        film_out_s: round6(it.end.toNumber()),
+        duration: it.duration.toString(),
+        duration_s: round6(it.duration.toNumber()),
+        frames: framesCount(it.duration, itemRate),
+      });
+      continue;
+    }
+    if (it.kind === 'transition') continue;
+    const assetType = it.asset ? ctx.assetOf(it.asset)?.type : null;
+    const flashRate = itemRate ?? (assetType !== 'audio' ? FALLBACK_VIDEO_RATE : null);
+    if (!flashRate) continue;
+    const fQ = it.duration.mul(flashRate);
+    if (fQ.cmp(FLASH_FRAME_LIMIT) < 0) {
+      flash_frames.push({
+        scene: it.scene,
+        scene_name: sceneNameOf(it.scene),
+        asset: it.asset,
+        kind: it.kind,
+        ...(it.item ? { item: it.item } : {}),
+        film_in: it.at.toString(),
+        film_out: it.end.toString(),
+        film_in_s: round6(it.at.toNumber()),
+        film_out_s: round6(it.end.toNumber()),
+        duration: it.duration.toString(),
+        duration_s: round6(it.duration.toNumber()),
+        frames: fQ.isInteger() ? Number(fQ.n) : round6(fQ.toNumber()),
+      });
+    }
+  }
+  return { flash_frames, gaps };
+}
+
+export function checkCameraClash({ activeItems, allAudio, isOwner, helpers, exportTransitionAts, songMarkTimes, sceneNameOf, targetVersion, findings }) {
+  const camera_clash = [];
+  const transitionRangesBySeq = new Map();
+  const hasTransitionAt = (it, projEdgeQ) => {
+    if (!it.sequence || !it.run || !projEdgeQ) return false;
+    const k = `${it.sequence}\0${it.run}`;
+    if (!transitionRangesBySeq.has(k)) {
+      const list = helpers.seqObs(it.sequence, it.run, 'fcp.transition')
+        .filter((o) => o.about?.in && o.about?.out)
+        .map((o) => [seconds(o.about.in).toNumber(), seconds(o.about.out).toNumber()]);
+      transitionRangesBySeq.set(k, list);
+    }
+    const t = projEdgeQ.toNumber();
+    return transitionRangesBySeq.get(k).some(([a, b]) => t >= a - 0.1 && t <= b + 0.1);
+  };
+  const hasAudioBridgeAt = (edgeQ, prev = null, next = null) => {
+    const t = edgeQ.toNumber();
+    if (allAudio.some((tr) => !helpers.isMusicTrack(tr) && tr.at.toNumber() <= t - SPLIT_BRIDGE_MIN_S && tr.end.toNumber() >= t + SPLIT_BRIDGE_MIN_S)) return true;
+    if (prev && typeof prev.splitTrailS === 'number' && prev.splitTrailS >= SPLIT_BRIDGE_MIN_S) return true;
+    if (next && typeof next.splitLeadS === 'number' && next.splitLeadS >= SPLIT_BRIDGE_MIN_S) return true;
+    return false;
+  };
+  const hasMusicHandoverAt = (edgeQ) => {
+    const t = edgeQ.toNumber();
+    return songMarkTimes.some((mt) => Math.abs(mt - t) <= 0.5);
+  };
+
+  for (let i = 0; i + 1 < activeItems.length; i++) {
+    const prev = activeItems[i];
+    const next = activeItems[i + 1];
+    if (prev.kind === 'gap' || next.kind === 'gap' || prev.kind === 'title' || next.kind === 'title' || prev.kind === 'generator' || next.kind === 'generator') continue;
+    if (!prev.end.eq(next.at)) continue;
+    if (!isOwner && (prev.held || next.held)) continue;
+    const camA = helpers.cameraOf(prev.asset ?? prev.libAsset);
+    const camB = helpers.cameraOf(next.asset ?? next.libAsset);
+    if (!camA || !camB || camA === camB) continue;
+    if (hasTransitionAt(prev, prev.projTo) || hasTransitionAt(next, next.projFrom)) continue;
+    if (exportTransitionAts.some((at) => Math.abs(at - next.at.toNumber()) <= 0.15)) continue;
+    if (hasAudioBridgeAt(next.at, prev, next) || hasMusicHandoverAt(next.at)) continue;
+    const entry = {
+      scene: next.scene,
+      scene_name: sceneNameOf(next.scene),
+      film_at_s: round6(next.at.toNumber()),
+      from_camera: camA,
+      to_camera: camB,
+      clips: [rangeEntry(prev, sceneNameOf), rangeEntry(next, sceneNameOf)],
+    };
+    camera_clash.push(entry);
+    findings.push({
+      check: 'camera_clash',
+      severity: 'warning',
+      message: `Cut at ${entry.film_at_s} s jumps from ${camA} to ${camB} with no transition or sound bridge.`,
+      scene: next.scene,
+      version: targetVersion,
+      ranges: entry.clips,
+      detail: { from_camera: camA, to_camera: camB, film_at_s: entry.film_at_s },
+    });
+  }
+  return camera_clash;
+}
+
+export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings }) {
+  const mid_word_cut = [];
+  if (canSeeSpeech) {
+    for (const it of mediaActive) {
+      if (!isOwner && it.held) continue;
+      const aAsset = it.audioAsset ?? it.asset;
+      const aInQ = it.audioIn ?? it.sourceIn;
+      const aOutQ = it.audioOut ?? it.sourceOut;
+      if (!aAsset || aInQ === null || aOutQ === null) continue;
+      const { words } = helpers.speechInfoOf(aAsset);
+      if (!words.length) continue;
+      const aIn = aInQ.toNumber();
+      const aOut = aOutQ.toNumber();
+      const aAt = (it.audioAt ?? it.at).toNumber();
+      const aEnd = (it.audioEnd ?? it.end).toNumber();
+      const assetDur = Number(ctx.assetOf(aAsset)?.duration) || 0;
+
+      const checkEdge = (edge, srcT, filmT) => {
+        if (edge === 'in' && srcT <= WORD_CUT_MARGIN_S) return;
+        if (edge === 'out' && assetDur > 0 && srcT >= assetDur - WORD_CUT_MARGIN_S) return;
+        const hit = words.find(([w0, w1]) => srcT > w0 + WORD_CUT_MARGIN_S && srcT < w1 - WORD_CUT_MARGIN_S);
+        if (!hit) return;
+        const entry = {
+          scene: it.scene,
+          scene_name: sceneNameOf(it.scene),
+          asset: aAsset,
+          edge,
+          film_at_s: round6(filmT),
+          source_at_s: round6(srcT),
+          word_in_s: round6(hit[0]),
+          word_out_s: round6(hit[1]),
+          ...(hit[2] ? { word: hit[2] } : {}),
+          clip: rangeEntry(it, sceneNameOf),
+        };
+        mid_word_cut.push(entry);
+        findings.push({
+          check: 'mid_word_cut',
+          severity: 'warning',
+          message: `Cut ${edge === 'in' ? 'starts' : 'ends'} mid-word at ${entry.film_at_s} s (source ${entry.source_at_s} s inside word ${entry.word_in_s}-${entry.word_out_s} s).`,
+          scene: it.scene,
+          version: targetVersion,
+          at_s: entry.film_at_s,
+          ranges: [entry.clip],
+          detail: { asset: aAsset, edge, source_at_s: entry.source_at_s, word_in_s: entry.word_in_s, word_out_s: entry.word_out_s },
+        });
+      };
+      checkEdge('in', aIn, aAt);
+      checkEdge('out', aOut, aEnd);
+    }
+  }
+  return mid_word_cut;
+}
+
+export function checkClippedBeforePayoff({ store, project, preloaded, mediaActive, isOwner, reader, ctx, pinAt, sceneNameOf, targetVersion, findings }) {
+  const clipped_before_payoff = [];
+  const guidanceByAsset = preloaded?.guidanceByAsset ?? activeGuidanceFactsByAsset(store.db, project, {
+    canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
+    isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
+    includeCrossProject: true,
+  });
+  for (const it of mediaActive) {
+    if (!isOwner && it.held) continue;
+    if (!it.asset || it.sourceIn === null || it.sourceOut === null) continue;
+    const payoffs = guidanceByAsset.get(it.asset)?.payoffs ?? [];
+    if (!payoffs.length) continue;
+    const sIn = round6(it.sourceIn.toNumber());
+    const sOut = round6(it.sourceOut.toNumber());
+    for (const pf of payoffs) {
+      if (pf.to_s <= sIn + 0.1) continue;
+      if (pf.from_s <= sOut + 1.0 && pf.to_s > sOut + 0.08 && pf.to_s <= sOut + 4.0) {
+        const atS = round6(it.end.toNumber());
+        const pin = pinAt({ localS: atS, sceneId: it.scene, clip: it, sourceS: sOut });
+        const entry = {
+          scene: it.scene,
+          scene_name: sceneNameOf(it.scene),
+          asset: it.asset,
+          fact_id: pf.id,
+          kind: pf.kind,
+          label: pf.label,
+          source_out_s: sOut,
+          payoff_in_s: pf.from_s,
+          payoff_out_s: pf.to_s,
+          clipped_by_s: round6(pf.to_s - sOut),
+          film_at_s: atS,
+          clip: rangeEntry(it, sceneNameOf),
+          pin,
+        };
+        clipped_before_payoff.push(entry);
+        findings.push({
+          check: 'clipped_before_payoff',
+          severity: 'warning',
+          message: `Clip ${it.asset} cuts out at ${sOut} s, ${entry.clipped_by_s} s before recorded ${pf.kind}${pf.label ? ` (${pf.label})` : ''} finishes at ${pf.to_s} s.`,
+          scene: it.scene,
+          version: targetVersion,
+          at_s: atS,
+          pin,
+          ranges: [entry.clip],
+          detail: { asset: it.asset, fact_id: pf.id, kind: pf.kind, label: pf.label, source_out_s: sOut, payoff_in_s: pf.from_s, payoff_out_s: pf.to_s, clipped_by_s: entry.clipped_by_s },
+        });
+      }
+    }
+  }
+  return clipped_before_payoff;
+}
+
+export function checkOutsideGroupFace({ store, project, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings }) {
+  const outside_group_face = [];
+  const visionFacesOn = preloaded ? preloaded.visionFacesEnabled : (store.settingOf(project, 'vision.faces') === true);
+  if (visionFacesOn) {
+    let clusters = preloaded ? preloaded.faceClusters : null;
+    if (!clusters) {
+      const faceRows = store.db.prepare(
+        "SELECT asset, run, value FROM observations WHERE project = ? AND name = 'vision.faces' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
+      ).all(project);
+      const topFaceRun = new Map();
+      const detections = [];
+      for (const r of faceRows) {
+        const can = ctx.canonicalAsset(r.asset);
+        const rn = Number(String(r.run).slice(1));
+        const cur = topFaceRun.get(can);
+        if (cur === undefined) topFaceRun.set(can, rn);
+        else if (rn !== cur) continue;
+        const hold = ctx.mergedHoldOf(can);
+        if (!isOwner && hold === true) continue;
+        let val;
+        try { val = JSON.parse(r.value); } catch { continue; }
+        for (const fr of val?.frames ?? []) {
+          const t = Number(fr?.t);
+          if (!Number.isFinite(t) || t < 0) continue;
+          if (!isOwner && Array.isArray(hold) && overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) continue;
+          (fr.faces ?? []).forEach((f, faceIdx) => {
+            const vec = decodeFacePrint(f);
+            if (vec) detections.push({ asset: can, t, face_index: faceIdx, vec, box: Array.isArray(f.box) ? f.box : null });
+          });
+        }
+      }
+      clusters = detections.length ? clusterFaceDetections(detections) : [];
+    }
+    if (clusters.length) {
+      const recurring = clusters.filter((c) => c.asset_count >= 2);
+      const outliers = clusters.filter((c) => c.asset_count === 1);
+      if (recurring.length >= 1 && outliers.length >= 1) {
+        const seenOutlierOnClip = new Set();
+        for (const it of mediaActive) {
+          if (!isOwner && it.held) continue;
+          const can = it.asset ? ctx.canonicalAsset(it.asset) : null;
+          if (!can || it.sourceIn === null || it.sourceOut === null) continue;
+          const sIn = it.sourceIn.toNumber();
+          const sOut = it.sourceOut.toNumber();
+          for (const ol of outliers) {
+            const ap = ol.appearances.find((a) => a.asset === can && a.t >= sIn - 0.5 && a.t <= sOut + 0.5);
+            if (!ap) continue;
+            const k = `${ol.id}\0${can}\0${it.at.toString()}`;
+            if (seenOutlierOnClip.has(k)) continue;
+            seenOutlierOnClip.add(k);
+            const relS = Math.max(0, Math.min(it.duration.toNumber(), ap.t - sIn));
+            const atS = round6(it.at.toNumber() + relS);
+            const pin = pinAt({ localS: atS, sceneId: it.scene, clip: it, sourceS: ap.t });
+            const entry = {
+              scene: it.scene,
+              scene_name: sceneNameOf(it.scene),
+              person: ol.id,
+              asset: can,
+              source_at_s: round6(ap.t),
+              film_at_s: atS,
+              recurring_group_size: recurring.length,
+              clip: rangeEntry(it, sceneNameOf),
+              pin,
+            };
+            outside_group_face.push(entry);
+            findings.push({
+              check: 'outside_group_face',
+              severity: 'warning',
+              message: `Unnamed face cluster ${ol.id} at ${atS} s is an outlier outside the project's ${recurring.length} recurring group cluster${recurring.length === 1 ? '' : 's'}.`,
+              scene: it.scene,
+              version: targetVersion,
+              at_s: atS,
+              pin,
+              ranges: [entry.clip],
+              detail: { person: ol.id, asset: can, source_at_s: entry.source_at_s, recurring_group_size: recurring.length },
+            });
+          }
+        }
+      }
+    }
+  }
+  return outside_group_face;
+}

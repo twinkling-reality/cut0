@@ -1,0 +1,434 @@
+// Decisions and owner precedents: strict validation, output formatting, FTS search, standing resolution, and store ops.
+import { Refusal, isStr, isBool, unknownFields } from '../refusal.mjs';
+import { precedentLevel, precedentLevelOf, reaches } from '../levels.mjs';
+import { subjectOf } from '../rulings.mjs';
+import { FILM, THREAD_ID } from '../scenes.mjs';
+import {
+  PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
+  OPTION_ID, CHOICE, ISO, LINE_NO, terms, anyOf, check, branchLabels, onePick,
+} from './schema.mjs';
+
+export function createPrecedentStore(ctx, h) {
+  const { db, tx, append, needProject } = ctx;
+  const { get, all, decisionRow, sceneField, plannedAfterField, mediaList, song, sourceKey, liveDecision } = h;
+
+  function checkDecision(project, input) {
+    const c = check();
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'decision', fix: 'a decision is an object: {"choice", "scene", "question", "options": [{"id", "label"}]}.' });
+    c.problems.push(...unknownFields(input, ['choice', 'question', 'scene', 'planned_after', 'topics', 'context', 'options', 'post', 'branch', 'source', 'class'], { what: 'decision', skip: ['part'] }));
+    const choice = input.choice;
+    if (!(typeof choice === 'string' && CHOICE.test(choice) && choice.length <= 120)) c.fail('choice', 'add choice: a stable key for this question across versions, dotted lowercase, e.g. "opening.song". A new decision with the same choice is its next version.');
+    const question = c.text(input.question, 'question', { required: true, max: 1000, fix: 'add question: what the owner is asked, in one sentence.' });
+    const scene = sceneField(project, input, c);
+    const plannedAfter = plannedAfterField(project, input, scene, c);
+    const topics = c.topics(input.topics);
+    const context = c.text(input.context, 'context', { max: 4000 });
+    const options = c.list(input.options, 'options', { max: 12 });
+    if (options.length < 2) c.fail('options', 'give at least two options, each {"id": "A", "label": "short text"}. For a yes or no question use ids "yes" and "no".');
+    const ids = new Set();
+    let recommended = 0;
+    const opts = options.map((o, i) => {
+      const f = `options[${i}]`;
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return c.fail(f, 'each option is {"id", "label", "recommended", "media", "song", "branch", "version"}.');
+      c.problems.push(...unknownFields(o, ['id', 'label', 'recommended', 'media', 'song', 'branch', 'version', 'note'], { prefix: f, what: 'decision option' }));
+      if (!(typeof o.id === 'string' && OPTION_ID.test(o.id))) c.fail(`${f}.id`, 'id is short: letters, digits, dots, dashes, e.g. "A" or "warm-blue".');
+      else if (ids.has(o.id)) c.fail(`${f}.id`, `option id ${o.id} is used twice.`);
+      ids.add(o.id);
+      const label = c.text(o.label, `${f}.label`, { required: true, max: 300, fix: 'add label: the short text the owner reads for this option.' });
+      if (o.recommended !== undefined && !isBool(o.recommended)) c.fail(`${f}.recommended`, 'recommended is true or false.');
+      if (o.recommended === true) recommended++;
+      const media = mediaList(project, o.media, `${f}.media`, c).map((s) => s.subject);
+      const sg = song(project, o.song, `${f}.song`, c);
+      let branch;
+      if (o.branch !== undefined) {
+        const b = typeof o.branch === 'string' ? get('SELECT id, project FROM branches WHERE id = ?', o.branch) : null;
+        if (!b || b.project !== project) c.fail(`${f}.branch`, `branch ${JSON.stringify(o.branch)} does not exist in project ${project}.`);
+        else branch = b.id;
+      }
+      let version;
+      if (o.version !== undefined && o.version !== null) {
+        if (typeof o.version === 'string' && /^b\d+$/.test(o.version)) {
+          const b = get('SELECT id, project FROM branches WHERE id = ?', o.version);
+          if (!b || b.project !== project) c.fail(`${f}.version`, `branch ${JSON.stringify(o.version)} does not exist in project ${project}.`);
+          else if (branch && branch !== b.id) c.fail(`${f}.version`, 'give branch or version, not conflicting ids.');
+          else branch = b.id;
+        } else if (typeof o.version === 'string' && /^x\d+$/.test(o.version)) {
+          const ex = get('SELECT id, project FROM exports WHERE id = ?', o.version);
+          if (!ex || ex.project !== project) c.fail(`${f}.version`, `export ${JSON.stringify(o.version)} does not exist in project ${project}.`);
+          else if (branch) c.fail(`${f}.version`, 'give branch or version, not both.');
+          else version = ex.id;
+        } else {
+          c.fail(`${f}.version`, `version is a branch id ("b12") or export id ("x12") of project ${project}.`);
+        }
+      }
+      const note = c.text(o.note, `${f}.note`, { max: 2000 });
+      return { choice, id: o.id, label, ...(o.recommended === true ? { recommended: true } : {}), ...(media.length ? { media } : {}), ...(sg ? { song: sg } : {}), ...(branch ? { branch } : {}), ...(version ? { version } : {}), ...(note ? { note } : {}) };
+    });
+    if (recommended > 1) c.fail('options', 'recommend at most one option.');
+    let post;
+    if (input.post !== undefined) {
+      const p = typeof input.post === 'string' ? ctx.getPost(input.post) : null;
+      if (!p || p.project !== project) c.fail('post', `post ${JSON.stringify(input.post)} is not on the board for project ${project}.`);
+      else post = p.id;
+    }
+    let branch;
+    if (input.branch !== undefined && input.branch !== null) {
+      const b = typeof input.branch === 'string' ? get('SELECT id, project FROM branches WHERE id = ?', input.branch) : null;
+      if (!b || b.project !== project) c.fail('branch', `branch ${JSON.stringify(input.branch)} does not exist in project ${project}.`);
+      else branch = b.id;
+    }
+    const { source, src } = sourceKey(input.source, c);
+    const cls = c.cls(input.class);
+    c.done();
+    return { class: cls, payload: { choice, question, ...scene, ...plannedAfter, topics, options: opts, ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
+  }
+
+  function checkPrecedent(env, project, input) {
+    const c = check();
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'precedent', fix: 'a precedent is an object: {"kind", "decision" or "question", "pick", "rejected", "scope", "text", "words_kind"}.' });
+    const relayed = env.actor === 'relayed';
+    if (relayed) {
+      c.problems.push(...unknownFields(input, [
+        'kind', 'decision', 'branches', 'scene', 'thread', 'topics', 'question', 'options', 'pick', 'rejected',
+        'scope', 'kind_of', 'text', 'words_kind', 'supersedes', 'cites', 'feeling', 'source', 'origin',
+        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock',
+      ], { what: 'precedent', skip: ['part'] }));
+    }
+    const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
+    let d = null;
+    if (input.decision !== undefined && input.decision !== null) d = liveDecision(project, input.decision, 'decision', c);
+    // Versions of one scene the owner compared without a decision: their branches.
+    let versions = null;
+    if (input.branches !== undefined && input.branches !== null) {
+      if (d) c.fail('branches', 'give decision or branches, not both: branches are versions of a scene compared without a decision.');
+      const list = c.list(input.branches, 'branches', { max: MAX_COMPARED });
+      if (list.length < 2) c.fail('branches', 'branches lists at least two versions of one scene that the owner compared.');
+      if (new Set(list).size !== list.length) c.fail('branches', 'a branch is listed twice.');
+      versions = list.map((id, i) => {
+        const row = typeof id === 'string' ? get('SELECT id, project, scene, label, class, data FROM branches WHERE id = ?', id) : null;
+        return row && row.project === project ? row : c.fail(`branches[${i}]`, `${JSON.stringify(id)} is not a branch of project ${project}.`);
+      }).filter(Boolean);
+      if (new Set(versions.map((r) => r.scene)).size > 1) c.fail('branches', 'branches are versions of one scene; these are of several.');
+    }
+    const asked = d ?? (versions?.length ? { ids: versions.map((r) => r.id) } : null);
+    // Its scene: the one named, else its decision's, else the versions'.
+    const named = sceneField(project, input, c);
+    if (versions?.length && named.scene && named.scene !== versions[0].scene) c.fail('scene', `the branches are versions of ${versions[0].scene}: leave scene out.`);
+    const scene = input.scene !== undefined && input.scene !== null ? named : d?.scene ? { scene: d.scene } : versions?.length ? { scene: versions[0].scene } : {};
+    // Or on a thread across scenes (threads.mjs), in place of a scene.
+    let thread = null;
+    if (input.thread !== undefined && input.thread !== null) {
+      const t = isStr(input.thread) && THREAD_ID.test(input.thread) ? ctx.getThread(input.thread) : null;
+      if (!t || t.project !== project) c.fail('thread', `thread is a thread of project ${project}, by its id ("th12"): read cut0://story/${project} for its threads.`);
+      else if (t.status !== 'live') c.fail('thread', `${t.id} was ended.`);
+      else thread = t.id;
+      if (scene.scene || scene.scene_name) c.fail('thread', 'a precedent is on a scene or on a thread: give one of them.');
+    }
+    const topics = input.topics !== undefined ? c.topics(input.topics) : d?.data.topics ?? [];
+    const question = d ? undefined : c.text(input.question, 'question', { max: 1000 });
+    if (versions && input.options !== undefined) c.fail('options', 'the options are the branches compared: leave options out.');
+    const options = d || versions ? undefined : c.list(input.options, 'options', { max: 20 }).map((o, i) => c.text(o, `options[${i}]`, { required: true, max: 300 })).filter(Boolean);
+    const ids = d ? d.data.options.map((o) => o.id) : asked?.ids ?? null;
+    const among = d ? `one of decision ${d.id}'s option ids: ${ids?.join(', ')}` : `one of ${ids?.join(', ')}, the versions compared`;
+    let pick;
+    if (input.pick !== undefined && input.pick !== null) {
+      if (asked) {
+        if (!ids.includes(input.pick)) c.fail('pick', `pick is ${among}.`);
+        else pick = input.pick;
+      } else pick = c.text(input.pick, 'pick', { max: 300 });
+    }
+    if (kind === 'pick' && !pick) c.fail('pick', asked ? `a pick names the ${d ? 'option' : 'version'} the owner chose: ${among}.` : 'a pick names what the owner chose.');
+    const rejected = c.list(input.rejected, 'rejected', { max: 20 }).map((r, i) => {
+      const f = `rejected[${i}]`;
+      if (!r || typeof r !== 'object' || Array.isArray(r)) return c.fail(f, 'each turned-down option is {"option", "reason"}: the reason in the owner\'s words, or left out.');
+      if (relayed) c.problems.push(...unknownFields(r, ['option', 'reason'], { prefix: f, what: 'rejected item' }));
+      if (asked && !ids.includes(r.option)) return c.fail(`${f}.option`, `option is one of ${ids.join(', ')}.`);
+      if (asked && r.option === pick) return c.fail(`${f}.option`, `${r.option} is the pick; it cannot also be turned down.`);
+      const option = asked ? r.option : c.text(r.option, `${f}.option`, { required: true, max: 300 });
+      const reason = c.text(r.reason, `${f}.reason`, { max: 2000 });
+      return option ? { option, ...(reason ? { reason } : {}) } : null;
+    }).filter(Boolean);
+    const scope = c.oneOf(input.scope, 'scope', REACH, { dflt: kind === 'rule' ? 'rule' : 'item' });
+    if (kind === 'rule' && scope !== 'rule') c.fail('scope', 'a rule has scope "rule". For a no to one thing use kind "rejection" with scope "item".');
+    const kindOf = c.text(input.kind_of, 'kind_of', { max: 300 });
+    if (scope === 'kind' && !kindOf) c.fail('kind_of', 'a no to a kind of item says which kind, in the owner\'s terms, e.g. "drama soundtrack songs".');
+    let text = c.text(input.text, 'text', { max: 8000 });
+    if (relayed && !text) c.fail('text', 'add text: the owner\'s words. A relayed precedent always carries them.');
+    let wordsKind = c.oneOf(input.words_kind, 'words_kind', WORDS_KINDS);
+    if (env.actor === 'owner') wordsKind = text ? 'verbatim' : undefined;
+    else if (text && !wordsKind) c.fail('words_kind', 'add words_kind: "verbatim" when text is exactly what the owner said or wrote, "paraphrase" when it is not.');
+    if (relayed && scope !== 'item' && wordsKind !== 'verbatim') {
+      c.fail('scope', `a paraphrase cannot set scope "${scope}": quote the owner verbatim, or record scope "item" and ask the owner to confirm the wider rule on the board.`);
+    }
+    const supersedes = c.list(input.supersedes, 'supersedes', { max: 20 });
+    const replaced = [];
+    supersedes.forEach((id, i) => {
+      const row = typeof id === 'string' ? get('SELECT * FROM precedents WHERE id = ?', id) : null;
+      const f = `supersedes[${i}]`;
+      if (!row || row.project !== project) return c.fail(f, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
+      replaced.push(row.class);
+      if (row.superseded_by) return c.fail(f, `precedent ${id} was already replaced by ${row.superseded_by}: supersede that one.`);
+      // A relayed record never changes what the owner decided, and never loosens a standing no,
+      // whoever recorded it: a relay only makes things stricter. Only the owner does, on the board.
+      if (env.actor !== 'owner' && row.author === 'owner') return c.fail(f, `${id} is the owner's own: only the owner replaces or reverses it; the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
+      if (env.actor !== 'owner' && row.kind === 'rejection' && row.status === 'standing') return c.fail(f, `${id} is a standing no, and a relay only makes things stricter: the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
+      if (REACH.indexOf(scope) > REACH.indexOf(row.scope) && env.actor !== 'owner') {
+        return c.fail('scope', `${id} has scope "${row.scope}"; only the owner, on the board, widens a precedent to "${scope}". Record scope "${row.scope}" and post a decision asking the owner.`);
+      }
+      return null;
+    });
+    if (kind === 'reversal' && !supersedes.length) c.fail('supersedes', 'a reversal names the precedent it reverses: "supersedes": ["t12"].');
+    // The precedents a rule rests on, as the owner confirms a suggestion (see learning.mjs).
+    const cites = c.list(input.cites, 'cites', { max: 50 });
+    cites.forEach((id, i) => {
+      const row = typeof id === 'string' ? get('SELECT project FROM precedents WHERE id = ?', id) : null;
+      if (!row || row.project !== project) c.fail(`cites[${i}]`, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
+    });
+    const feeling = c.list(input.feeling, 'feeling', { max: 12 }).map((w, i) => c.text(w, `feeling[${i}]`, { required: true, max: 60 })).filter(Boolean);
+    const source = c.source(input.source, 'source', { strict: relayed });
+    const origin = c.text(input.origin, 'origin', { max: 300 });
+    const saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
+    const context = c.text(input.context, 'context', { max: 4000 });
+    const { source: from, src } = sourceKey(input.from, c, 'from');
+    // A ruling relayed on a decision, or on versions compared, that the owner ruled on already, or
+    // where a standing no holds, would replace that ruling: refused. The owner rules again on the board.
+    if (env.actor !== 'owner' && RULINGS.has(kind)) {
+      const held = `status IN ('standing', 'open') AND ((author = 'owner' AND kind IN ('pick', 'rejection', 'delegation')) OR (kind = 'rejection' AND status = 'standing'))`;
+      const ruled = d ? get(`SELECT id, author FROM precedents WHERE decision = ? AND ${held} LIMIT 1`, d.id)
+        : asked ? get(`SELECT id, author FROM precedents WHERE project = ? AND scene IS ? AND decision IS NULL AND ${held}
+          AND json_extract(data, '$.branches') IS NOT NULL LIMIT 1`, project, versions[0].scene) : null;
+      if (ruled) {
+        c.fail(d ? 'decision' : 'branches', ruled.author === 'owner'
+          ? `the owner ruled on this already (${ruled.id}): only the owner changes that ruling, on the board. Post a decision asking the owner, or relay the owner's words as a note.`
+          : `a standing no holds here (${ruled.id}), and a relay only makes things stricter: the owner lifts it on the board. Post a decision asking the owner, or relay the owner's words as a note.`);
+      }
+    }
+    // A no the owner lifted for good is given again by the owner alone: a relay of the same no (the
+    // same decision or versions and options, kind of item, or words on the scene or thread) is refused.
+    if (env.actor !== 'owner' && kind === 'rejection') {
+      const key = subjectOf({ decision: d?.id, branches: asked && !d ? ids : undefined, rejected, kind_of: kindOf, text, scene: scene.scene ?? scene.scene_name, thread: thread ?? undefined });
+      const lifted = key ? all(`SELECT p.data, p.scene FROM precedents p JOIN precedents r ON r.id = p.superseded_by
+        WHERE p.project = ? AND p.kind = 'rejection' AND p.status = 'reversed' AND r.author = 'owner'`, project).some((x) => subjectOf({ ...JSON.parse(x.data), scene: x.scene ?? undefined }) === key) : false;
+      if (lifted) c.fail('text', 'the owner lifted this for good; only the owner can give it again. Post a decision asking the owner.');
+    }
+    const wanted = c.cls(input.class);
+    const cls = [d?.class, ...(versions ?? []).map((r) => r.class), ...replaced].includes('P') ? 'P' : wanted;
+    // Where it applies: this work unless the owner says otherwise (levels.mjs).
+    const lv = precedentLevel(db, env, project, input);
+    c.problems.push(...lv.problems);
+    c.done();
+    return {
+      class: cls, decision: d,
+      payload: {
+        ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, ...(thread ? { thread } : {}), topics,
+        ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
+        scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
+        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
+        ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}), ...(relayed && env.relayed_model ? { model: env.relayed_model } : {}),
+      },
+    };
+  }
+
+  // rulingRows: the precedents on it, when a list read them all at once.
+  function decisionOut(row, rulingRows = null) {
+    if (!row) return null;
+    const d = JSON.parse(row.data);
+    const rulings = (rulingRows ?? all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+      FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id WHERE p.decision = ? ORDER BY p.event`, row.id)).map((r) => precedentOut(r, d));
+    const live = rulings.filter((p) => p.status === 'standing' && RULINGS.has(p.kind)).at(-1) ?? null;
+    // A ruling relayed from chat stays "relayed" until the owner confirms or corrects it on the board
+    // (an owner ruling on the same decision then supersedes it).
+    const status = live?.voice === 'relayed' ? 'relayed'
+      : live ? RULING_STATUS[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
+    return {
+      id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
+      choice: d.choice, scene: row.scene, topics: d.topics, question: d.question, options: d.options,
+      context: d.context ?? null, post: d.post ?? null, branch: d.branch ?? null, source: d.source ?? null,
+      superseded_by: row.superseded_by, status, ruling: live ? live.id : null, ...(live ? { model: live.model ?? null } : {}), precedents: rulings.map((p) => p.id),
+    };
+  }
+  function precedentOut(row, decisionData = undefined) {
+    if (!row) return null;
+    const p = JSON.parse(row.data);
+    const d = decisionData !== undefined ? decisionData : (p.decision ? JSON.parse(decisionRow(p.decision)?.data ?? 'null') : null);
+    const versions = branchLabels(db, p.branches);
+    const label = (id) => d?.options.find((o) => o.id === id)?.label ?? versions?.get(id) ?? null;
+    const named = d || versions;
+    const lv = 'l_level' in row
+      ? (row.l_level ? { level: row.l_level, ...(row.l_identity ? { identity: row.l_identity } : {}), ...(row.l_outlet ? { outlet: row.l_outlet } : {}), ...(row.l_lock ? { lock: row.l_lock } : {}) } : { level: 'work' })
+      : precedentLevelOf(db, row.id);
+    return {
+      id: row.id, uri: `cut0://precedent/${row.id}`, project: row.project, time: row.time, kind: p.kind, status: row.status, superseded_by: row.superseded_by,
+      ...lv,
+      voice: row.author, ...(p.relayed_by ? { relayed_by: p.relayed_by } : {}),
+      model: p.model ?? (p.relayed_by ? ctx.laneModel?.(p.relayed_by) ?? null : null),
+      class: row.class,
+      decision: p.decision ?? null, scene: row.scene, thread: p.thread ?? null, topics: p.topics ?? [],
+      question: d?.question ?? p.question ?? null,
+      options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : versions ? [...versions].map(([id, l]) => ({ id, label: l })) : (p.options ?? []).map((o) => ({ label: o })),
+      ...(versions ? { branches: p.branches } : {}),
+      pick: p.pick ? (named ? { id: p.pick, label: label(p.pick) } : { label: p.pick }) : null,
+      rejected: (p.rejected ?? []).map((r) => (named ? { id: r.option, label: label(r.option), reason: r.reason ?? null } : { label: r.option, reason: r.reason ?? null })),
+      scope: p.scope, kind_of: p.kind_of ?? null,
+      words: p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null, feeling: p.feeling ?? [],
+      source: p.source ?? [], origin: p.origin ?? null, said_at: p.said_at ?? null, supersedes: p.supersedes ?? [], context: p.context ?? null,
+      ...(p.from ? { from: p.from } : {}),
+    };
+  }
+
+  // Precedents ranked for the words given: an OR of their words, best first by bm25, with
+  // superseded and reversed ones after what replaced them. Topics, when given, keep precedents that
+  // share one (or that carry none).
+  function searchPrecedents({ phrasings = [], project, scene, topics = [], classes = ['D'], limit = 10, projects } = {}) {
+    const ts = [...new Set(phrasings.flatMap(terms))];
+    if (!ts.length) return [];
+    const rows = all('SELECT rowid, bm25(precedent_search) AS score FROM precedent_search WHERE precedent_search MATCH ? ORDER BY score LIMIT 400', anyOf(ts));
+    const want = new Set(topics);
+    const near = scene && project ? ctx.scenesAround(project, scene) : null;
+    const out = [];
+    for (const r of rows) {
+      const p = get('SELECT * FROM precedents WHERE event = ?', r.rowid);
+      const d = p ? null : get('SELECT * FROM decisions WHERE event = ?', r.rowid);
+      const rec = p ?? d;
+      if (!rec) continue;
+      if (project && rec.project !== project) continue;
+      if (projects && !projects(rec.project, rec.class)) continue;
+      if (!projects && !classes.includes(rec.class)) continue;
+      const data = JSON.parse(rec.data);
+      if (near && rec.scene !== null && rec.scene !== FILM && !near.has(rec.scene)) continue;
+      const tp = data.topics ?? [];
+      if (want.size && tp.length && !tp.some((t) => want.has(t))) continue;
+      const status = p ? p.status : 'open';
+      out.push({ type: p ? 'precedent' : 'decision', id: rec.id, project: rec.project, status, score: r.score, rank: ['superseded', 'reversed'].includes(status) ? 1 : 0 });
+    }
+    out.sort((a, b) => a.rank - b.rank || a.score - b.score);
+    return out.slice(0, limit);
+  }
+
+  // The precedents an agent must see for a scene and topics, without searching: every standing
+  // precedent of that scene and of the scenes around it up to the film and inside it (scenes.mjs),
+  // every one on the whole film, and every standing rule or kind-wide no that shares a topic.
+  // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
+  // outlet, its identity, the person): a work-level precedent of another work never reaches it.
+  function standingFor({ project, scene, thread = null, topics = [], projects, otherOnly = false }) {
+    const near = !otherOnly && scene ? ctx.scenesAround(project, scene) : null;
+    // The threads that span the scene, or the one thread worked on (threads.mjs).
+    const threads = new Set(otherOnly ? [] : thread ? [thread] : scene ? ctx.threadsOver(project, scene) : []);
+    const rows = otherOnly
+      ? all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+          FROM precedent_levels l JOIN precedents p ON p.id = l.precedent
+          WHERE l.level <> 'work' AND p.project <> ? AND p.status IN ('standing', 'open')
+          ORDER BY p.event DESC`, project)
+      : all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+          FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+          WHERE p.project = ? AND p.status IN ('standing', 'open')
+          UNION ALL
+          SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+          FROM precedent_levels l JOIN precedents p ON p.id = l.precedent
+          WHERE l.level <> 'work' AND p.project <> ? AND p.status IN ('standing', 'open')
+          ORDER BY event DESC`, project, project);
+    const want = new Set(topics);
+    const hits = [];
+    for (const r of rows) {
+      if (projects && !projects(r.project, r.class)) continue;
+      const here = r.project === project;
+      const above = (r.l_level ?? 'work') !== 'work';
+      if (!here && !(above && reaches(db, project, { level: r.l_level, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
+      const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
+      const sameScene = here && near && near.has(r.scene);
+      const onThread = here && r.scene === null ? JSON.parse(r.data).thread ?? null : null;
+      const whole = here && (r.scene === FILM || (r.scene === null && !onThread));
+      const shared = want.size > 0 && JSON.parse(r.topics).some((t) => want.has(t));
+      if (sameScene || whole || shared || (onThread && threads.has(onThread)) || (above && !here)) hits.push({ row: r, wide });
+    }
+    hits.sort((a, b) => Number(b.wide) - Number(a.wide));
+    return hits.slice(0, 40).map((h) => precedentOut(h.row));
+  }
+
+  return {
+    checkDecision,
+    checkPrecedent,
+    decisionOut,
+    precedentOut,
+    searchPrecedents,
+    standingFor,
+    addDecision(env, project, input) {
+      needProject(project);
+      const d = checkDecision(project, input);
+      return tx(() => {
+        if (d.payload.src) {
+          const seen = get('SELECT id FROM decisions WHERE project = ? AND src = ?', project, d.payload.src);
+          if (seen) return { id: seen.id, duplicate: true };
+        }
+        return { id: append({ ...env, project, ref: (id) => `d${id}`, class: d.class }, 'decision', d.payload).ref, duplicate: false };
+      });
+    },
+    precedentDraft(env, project, input) {
+      needProject(project);
+      const p = checkPrecedent(env, project, input);
+      return { kind: 'precedent', project, ref_prefix: 't', class: p.class, payload: p.payload, check: (earlier) => onePick(project, p.payload, earlier) };
+    },
+    addPrecedent(env, project, input, request) {
+      needProject(project);
+      const p = checkPrecedent(env, project, input);
+      const payload = { ...p.payload, ...(env.type === 'owner' && request ? { request } : {}) };
+      return tx(() => {
+        if (payload.src) {
+          const seen = get('SELECT id FROM precedents WHERE project = ? AND src = ?', project, payload.src);
+          if (seen) return { id: seen.id, duplicate: true };
+        }
+        return { id: append({ actor: env.actor, type: env.type, project, ref: (id) => `t${id}`, class: p.class }, 'precedent', payload).ref, duplicate: false };
+      });
+    },
+    getDecision: (id) => decisionOut(decisionRow(id)),
+    listDecisions({ project, scene, live = true } = {}) {
+      const inside = scene && project ? ctx.scenesUnder(project, scene) : null;
+      const rulings = new Map();
+      for (const r of all(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+        FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+        WHERE p.decision IS NOT NULL ${project ? 'AND p.project = ?' : ''} ORDER BY p.event`, ...(project ? [project] : []))) {
+        let list = rulings.get(r.decision);
+        if (!list) { list = []; rulings.set(r.decision, list); }
+        list.push(r);
+      }
+      return all(`SELECT * FROM decisions WHERE 1 = 1 ${project ? 'AND project = ?' : ''} ${live ? 'AND superseded_by IS NULL' : ''} ORDER BY event`, ...(project ? [project] : []))
+        .filter((r) => !inside || inside.has(r.scene)).map((r) => decisionOut(r, rulings.get(r.id) ?? []));
+    },
+    getPrecedent: (id) => precedentOut(get(`SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+      FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id WHERE p.id = ?`, id)),
+    listPrecedents({ project, scene, status, kind, classes, branchesOnly = false, wideOnly = false } = {}) {
+      const near = scene && project ? ctx.scenesAround(project, scene) : null;
+      const where = [];
+      const args = [];
+      if (project) { where.push('p.project = ?'); args.push(project); }
+      if (status) {
+        const list = [].concat(status);
+        if (list.length === 1) { where.push('p.status = ?'); args.push(list[0]); }
+        else if (list.length) { where.push(`p.status IN (${list.map(() => '?').join(', ')})`); args.push(...list); }
+      }
+      if (kind) {
+        const list = [].concat(kind);
+        if (list.length === 1) { where.push('p.kind = ?'); args.push(list[0]); }
+        else if (list.length) { where.push(`p.kind IN (${list.map(() => '?').join(', ')})`); args.push(...list); }
+      }
+      if (classes) {
+        const list = [].concat(classes);
+        if (!list.length) return [];
+        if (list.length === 1) { where.push('p.class = ?'); args.push(list[0]); }
+        else { where.push(`p.class IN (${list.map(() => '?').join(', ')})`); args.push(...list); }
+      }
+      if (branchesOnly) where.push("json_extract(p.data, '$.branches') IS NOT NULL");
+      if (wideOnly) where.push(`(p.scope <> 'item' OR p.kind IN ('rule', 'reversal', 'correction') OR p.scene IS NULL OR p.scene = '${FILM}')`);
+      const sql = `SELECT p.*, l.level AS l_level, l.identity AS l_identity, l.outlet AS l_outlet, l.lock AS l_lock
+        FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id
+        ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.event`;
+      const rows = all(sql, ...args);
+      const out = [];
+      for (const r of rows) {
+        if (near && !near.has(r.scene) && r.scene !== FILM && r.scene !== null) continue;
+        out.push(precedentOut(r));
+      }
+      return out;
+    },
+  };
+}

@@ -25,7 +25,7 @@ export function createAudioHandlers(ctx) {
     if (stream === null) return undecodable ? markNoDecoder(asset) : NO_SOUND;
     let out;
     try {
-      out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-loud`, onProgress: progress(job), stream });
+      out = await extractor.loudness(file, { duration: asset.duration, key: `${asset.id}-${job.id}-loud`, onProgress: progress(job), stream });
     } catch (e) {
       if (isNoDecoderError(e)) return markNoDecoder(asset);
       throw e;
@@ -48,7 +48,7 @@ export function createAudioHandlers(ctx) {
     if (stream === null) return undecodable ? markNoDecoder(asset) : NO_SOUND;
     let wav;
     try {
-      wav = await extractor.wav(file, `${asset.id}-16k`, { stream });
+      wav = await extractor.wav(file, `${asset.id}-${job.project}-16k`, { stream });
     } catch (e) {
       if (isNoDecoderError(e)) return markNoDecoder(asset);
       throw e;
@@ -69,7 +69,7 @@ export function createAudioHandlers(ctx) {
 
   // The 16 kHz WAV is made for sound and speech; once speech is done with it, it is deleted.
   async function speech(job) {
-    const wavKeys = [`${job.ref}-16k`];
+    const wavKeys = [`${job.ref}-${job.project}-16k`];
     try {
       return await transcribe(job, wavKeys);
     } finally {
@@ -104,7 +104,7 @@ export function createAudioHandlers(ctx) {
       store.startRun(env, job.project, { asset: asset.id, params: { locale: null, pieces: 0, ...baseParams } });
       return { status: 'skipped', note: 'all heard speech is inside held ranges: not transcribed' };
     }
-    const wavKey = held.length ? `${asset.id}-speech-${holdTag(held)}-16k` : `${asset.id}-16k`;
+    const wavKey = held.length ? `${asset.id}-${job.project}-speech-${holdTag(held)}-16k` : `${asset.id}-${job.project}-16k`;
     wavKeys.push(wavKey);
     let wav;
     try {
@@ -115,7 +115,7 @@ export function createAudioHandlers(ctx) {
     }
     const pieces = [];
     for (const [i, [start, end]] of padded.entries()) {
-      const piece = path.join(dirs.work, `${asset.id}-speech-${i}.wav`);
+      const piece = path.join(dirs.work, `${asset.id}-${job.id}-speech-${i}.wav`);
       await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...inputOf(wav), '-ss', String(start), '-t', String(end - start), '-c:a', 'pcm_s16le', piece]);
       pieces.push({ file: piece, offset: round6(start) });
     }
@@ -199,7 +199,7 @@ export function createAudioHandlers(ctx) {
     if (why) out = { no_beat: why, silent: false, tempo: null, beats: [], downbeats: [], meter: null, sections: [], marks: [], phrases: [], endings: [], entries: [], hop_s: null };
     else {
       try {
-        out = await extractor.music(file, { key: asset.id, stream, mute: hold || [], pad, sourceRate: sourceRate ?? undefined, onProgress: progress(job) });
+        out = await extractor.music(file, { key: `${asset.id}-${job.id}`, stream, mute: hold || [], pad, sourceRate: sourceRate ?? undefined, onProgress: progress(job) });
       } catch (e) {
         if (isNoDecoderError(e)) return markNoDecoder(asset);
         throw e;
