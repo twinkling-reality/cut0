@@ -261,7 +261,7 @@ test('turned on, each tool call is one row in an external lane, redacted, with i
   // The call still waiting for its result is shown as running.
   const st = await boardGet(d, '/api/board/claude-code');
   assert.deepEqual(st.json.running.map((x) => [x.lane, x.tool, x.line]), [[lane, 'Grep', 'Searched file contents for "held frame"']]);
-  assert.deepEqual(st.json.folders.find((x) => x.name === FOLDER), { name: FOLDER, on: true, project: 'film', since: st.json.folders.find((x) => x.name === FOLDER).since, found: true, sessions: 1, followed: 1, calls: 6, off_times: 0 });
+  assert.deepEqual(st.json.folders.find((x) => x.name === FOLDER), { name: FOLDER, on: true, project: 'film', since: st.json.folders.find((x) => x.name === FOLDER).since, found: true, sessions: 1, heard: false, heard_since: null, followed: 1, calls: 6, off_times: 0 });
   // The lane is in the owner's activity views like any lane.
   const now = await boardGet(d, '/api/board/activity/now');
   const me = now.json.lanes.find((l) => l.lane === lane);

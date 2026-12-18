@@ -3,6 +3,7 @@ import { Refusal, isStr, isBool, unknownFields } from '../refusal.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from '../levels.mjs';
 import { subjectOf } from '../rulings.mjs';
 import { FILM, THREAD_ID } from '../scenes.mjs';
+import { checkHeardQuote } from '../claude-code/heard.mjs';
 import {
   PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
   OPTION_ID, CHOICE, ISO, LINE_NO, terms, anyOf, check, branchLabels, onePick,
@@ -91,7 +92,7 @@ export function createPrecedentStore(ctx, h) {
       c.problems.push(...unknownFields(input, [
         'kind', 'decision', 'branches', 'scene', 'thread', 'topics', 'question', 'options', 'pick', 'rejected',
         'scope', 'kind_of', 'text', 'words_kind', 'supersedes', 'cites', 'feeling', 'source', 'origin',
-        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock',
+        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock', 'heard',
       ], { what: 'precedent', skip: ['part'] }));
     }
     const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
@@ -187,7 +188,17 @@ export function createPrecedentStore(ctx, h) {
     const feeling = c.list(input.feeling, 'feeling', { max: 12 }).map((w, i) => c.text(w, `feeling[${i}]`, { required: true, max: 60 })).filter(Boolean);
     const source = c.source(input.source, 'source', { strict: relayed });
     const origin = c.text(input.origin, 'origin', { max: 300 });
-    const saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
+    let saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
+    // Words from a heard record (claude-code/heard.mjs): checked against its text, kept either way;
+    // matched, said_at is the record's time.
+    let heard = null;
+    if (input.heard !== undefined) {
+      if (!isStr(input.heard) || input.heard.length > 64) c.fail('heard', 'heard is the id of a heard record ("hd12"), as cut0://heard/<project> lists them.');
+      else {
+        heard = checkHeardQuote(db, project, input.heard, text ?? '');
+        if (heard.quote_verified) saidAt = heard.said_at;
+      }
+    }
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
     // A ruling relayed on a decision, or on versions compared, that the owner ruled on already, or
@@ -223,7 +234,7 @@ export function createPrecedentStore(ctx, h) {
         ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, ...(thread ? { thread } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
-        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
+        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
         ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}), ...(relayed && env.relayed_model ? { model: env.relayed_model } : {}),
       },
     };
@@ -271,7 +282,7 @@ export function createPrecedentStore(ctx, h) {
       rejected: (p.rejected ?? []).map((r) => (named ? { id: r.option, label: label(r.option), reason: r.reason ?? null } : { label: r.option, reason: r.reason ?? null })),
       scope: p.scope, kind_of: p.kind_of ?? null,
       words: p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null, feeling: p.feeling ?? [],
-      source: p.source ?? [], origin: p.origin ?? null, said_at: p.said_at ?? null, supersedes: p.supersedes ?? [], context: p.context ?? null,
+      source: p.source ?? [], origin: p.origin ?? null, said_at: p.said_at ?? null, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}), supersedes: p.supersedes ?? [], context: p.context ?? null,
       ...(p.from ? { from: p.from } : {}),
     };
   }

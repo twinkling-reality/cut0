@@ -21,6 +21,9 @@
 // meta.json when there is one, else from its parent's call), and the plain line: the step's own
 // short words for itself (a Bash description, an action_summary) when it has them, else the
 // template of activity-lines.mjs.
+// With heard on for a folder (an owner switch, off by default), what the person typed in its main
+// sessions is kept as heard records (heard.mjs), from each session's start: typed text only, never
+// a subagent's prompt, the agent's text or a tool result. With heard off nothing of a prompt is kept.
 // A subagent joins as its role (roles.mjs) the first time one of its calls is kept: its type, else
 // its description, with the description as the title of its work and the session as its team.
 // With full text on for a session, text is kept instead of its hash, still with secrets and paths
@@ -37,12 +40,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Refusal } from '../refusal.mjs';
+import { Refusal, checkProjectId } from '../refusal.mjs';
 import { lineFor, stepLine, callLine, splitTool, word } from '../activity-lines.mjs';
 import { redactInput, redactText, textField, sha256 } from '../redact.mjs';
-import { parseLine, itemsOf, outputOf, endingOf, titleOfRecord, usageOfRecord } from './transcript.mjs';
+import { parseLine, itemsOf, outputOf, endingOf, titleOfRecord, usageOfRecord, typedOf } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
-import { SOURCE, FOLDER, SESSION, readSwitches, whileOff } from './settings.mjs';
+import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from './settings.mjs';
+import { keepHeard, lineKey, heardDraft, heardBoard } from './heard.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
 
 export const defaultRoot = () => path.join(os.homedir(), '.claude', 'projects');
@@ -121,8 +125,8 @@ function writeFile(file, text) {
   fs.renameSync(tmp, file);
 }
 const fresh = () => ({
-  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {}, titles: {}, usage: {},
-  stats: { lines: 0, not_json: 0, calls: 0, orphans: 0, skipped_lines: 0, restarts: 0, no_result: 0, while_off: 0, linked: 0, errors: 0 },
+  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {}, titles: {}, usage: {}, heard: {},
+  stats: { lines: 0, not_json: 0, calls: 0, orphans: 0, skipped_lines: 0, restarts: 0, no_result: 0, while_off: 0, linked: 0, errors: 0, heard: 0, heard_while_off: 0 },
 });
 
 export function createClaudeCode({
@@ -133,6 +137,8 @@ export function createClaudeCode({
   const stateFile = path.join(dir, 'state.json');
   const switches = { folders: new Map(), sessions: new Map(), last: 0 };
   let state = load();
+  // The owner's drops and corrections of heard records.
+  store.ownerOp?.('heard', (input, request) => heardDraft(store.db, input, request));
   let dirty = false;
   let timer = null;
   let key = null;
@@ -531,6 +537,37 @@ export function createClaudeCode({
 
   const onFolders = () => [...switches.folders].filter(([name, f]) => f.on && !skipped(name));
 
+  // ---------- heard: what the person typed ----------
+
+  // Read what is new in each main session of a folder with heard on, for typed text only. Its own
+  // offsets, from each session's start, whatever the calls were read to. A folder with no project
+  // waits, unread, until it has one. Returns the bytes read.
+  function hear(name, folder, folderDir, budget) {
+    if (!folder.heard || !folder.project) return 0;
+    let read = 0;
+    for (const t of transcripts(folderDir)) {
+      if (t.agent || budget - read <= 0) continue;
+      const fileKey = `${name}/${t.rel}`;
+      const had = state.heard[fileKey] ?? {};
+      const r = readNew(path.join(folderDir, t.rel), had, { maxBytes: Math.max(64 * 1024, Math.min(READ_MAX, budget - read)) });
+      if (r.gone) { if (state.heard[fileKey]) { delete state.heard[fileKey]; dirty = true; } continue; }
+      read += r.bytes;
+      for (const line of r.lines) {
+        const o = parseLine(line);
+        const text = typedOf(o);
+        if (!text) continue;
+        const time = typeof o.timestamp === 'string' && Number.isFinite(Date.parse(o.timestamp)) ? new Date(Date.parse(o.timestamp)).toISOString() : null;
+        // A message with no time cannot be placed against the switches: not kept.
+        if (!time || whileOff(folder, time) || whileHeardOff(folder, time)) { state.stats.heard_while_off++; continue; }
+        const session = typeof o.sessionId === 'string' && SESSION.test(o.sessionId) ? o.sessionId : t.session;
+        if (keepHeard(store.db, { key: lineKey(session, o, line), project: folder.project, folder: name, session, time, text, now: iso(now()) })) state.stats.heard++;
+      }
+      if (r.state.offset !== had.offset || r.state.ino !== had.ino || r.state.skipping !== had.skipping) dirty = true;
+      state.heard[fileKey] = { ino: r.state.ino, dev: r.state.dev, offset: r.state.offset, skipping: r.state.skipping };
+    }
+    return read;
+  }
+
   // One pass: read the switches from the log, then what is new in each folder that is on.
   function tick() {
     showRunning();
@@ -559,6 +596,21 @@ export function createClaudeCode({
         }
       }
       stale(new Set(on.map(([name]) => name)));
+      let heardBudget = os.loadavg()[0] > loadLimit ? BUSY_BYTES : tickBytes;
+      for (const [name, folder] of on) {
+        if (heardBudget <= 0) break;
+        const fp = folderPath(real, name);
+        if (!fp) continue;
+        try {
+          const n = hear(name, folder, fp, heardBudget);
+          read += n;
+          heardBudget -= n;
+        } catch (e) {
+          state.stats.errors++;
+          dirty = true;
+          log(`claude-code connector: heard could not be read (${e.code ?? 'error'})`);
+        }
+      }
     }
     const shown = JSON.stringify(running());
     if (shown !== lastShown) { lastShown = shown; store.activity.changed?.(); }
@@ -601,13 +653,14 @@ export function createClaudeCode({
       if (fp) { try { sessions = fs.readdirSync(fp).filter((n) => SESSION_FILE.test(n)).length; } catch { /* none */ } }
       return {
         name, on: !!sw?.on, project: sw?.on ? sw.project : null, since: sw?.on ? sw.since : null, found: !!fp, sessions,
+        heard: !!sw?.heard, heard_since: sw?.heard ? sw.heard_since : null,
         followed: mine.length, calls: mine.reduce((s, f) => s + (f.calls ?? 0), 0), off_times: sw?.gaps?.length ?? 0,
         ...(skipped(name) ? { skipped: 'cut0 runs agents here itself; their own stream is the record of those runs' } : {}),
       };
     });
     return {
       source: SOURCE, found: !!real, folders, running: running(), last_tick: lastTick, stats: { ...state.stats, pending: Object.keys(state.pending).length },
-      line: `${folders.filter((f) => f.on && !f.skipped).length} of ${folders.length} Claude Code folders are on. Every folder is off until the owner turns it on; full text is off for every session until the owner turns it on for that session.`,
+      line: `${folders.filter((f) => f.on && !f.skipped).length} of ${folders.length} Claude Code folders are on. Every folder is off until the owner turns it on; full text is off for every session until the owner turns it on for that session; heard (keeping what the person types) is off for every folder until the owner turns it on for that folder.`,
     };
   }
 
@@ -726,6 +779,12 @@ export function createClaudeCode({
       if (p === '/api/board/claude-code') return status();
       if (p === '/api/board/claude-code/sessions') return sessions(q);
       if (p === '/api/board/claude-code/session') return session(q);
+      if (p === '/api/board/heard') {
+        const project = q.get('project');
+        checkProjectId(project, 'project');
+        store.needProject?.(project);
+        return { time: iso(now()), ...heardBoard(store.db, project) };
+      }
       return undefined;
     },
     start() {

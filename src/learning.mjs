@@ -19,6 +19,7 @@ import { terms } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 import { flushActivityDb } from './activity.mjs';
+import { checkHeardQuote } from './claude-code/heard.mjs';
 
 export const CHECK_VIEWS = `
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
@@ -246,7 +247,7 @@ export function checkDraft(db, project, input = {}) {
   if (level === 'identity') { if (!at) fail('level', `work ${project} is in no identity yet: place it first.`); where.identity = at.identity; }
   if (level === 'outlet') { if (!at?.outlet) fail('level', `work ${project} has no outlet yet: place it on one first.`); where.outlet = at.outlet; }
   if (input.lock !== undefined && (!LOCKS.includes(input.lock) || level === 'work')) fail('lock', `lock is ${LOCKS.join(' or ')}, for a check above one work.`);
-  const from = proposal ? { proposal: proposal.id, quote: proposal.quote, said: proposal.said } : {};
+  const from = proposal ? { proposal: proposal.id, quote: proposal.quote, said: proposal.said, ...(proposal.heard ? { heard: proposal.heard, quote_verified: proposal.quote_verified === true } : {}) } : {};
   return { measure: input.measure, condition, scope, ...(input.asset ? { asset: input.asset } : {}), ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), ...(precedent ? { precedent } : {}), ...from, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
 }
 
@@ -260,7 +261,11 @@ export function checkProposalDraft(db, project, input, fail) {
     return v;
   };
   const quote = text('quote', 2000, 'add quote: the owner\'s own words this rule rests on, as he said or wrote them.');
-  const said = text('said', 500, 'add said: where the owner said them, e.g. a precedent, a post, or "from the owner\'s notes on this film".');
+  // A quote from a heard record (claude-code/heard.mjs) is checked against its text: matched, said
+  // is the record's; not matched, it is kept as unverified, never refused.
+  if (input.heard !== undefined && (!isStr(input.heard) || input.heard.length > 64)) fail('heard', 'heard is the id of a heard record ("hd12"), as cut0://heard/<project> lists them.');
+  const heard = isStr(input.heard) && input.heard.length <= 64 && isStr(quote) ? checkHeardQuote(db, project, input.heard, quote) : null;
+  const said = heard?.quote_verified ? heard.said : text('said', 500, 'add said: where the owner said them, e.g. a precedent, a post, or "from the owner\'s notes on this film"; or heard, the heard record the quote is from.');
   const why = input.why === undefined ? undefined : (isStr(input.why) && input.why.length <= 2000 ? input.why : fail('why', 'why is text, up to 2000 characters.'));
   let precedent;
   if (input.precedent !== undefined) {
@@ -279,7 +284,7 @@ export function checkProposalDraft(db, project, input, fail) {
       .find((q) => reaches(db, project, q) && sameCondition(JSON.parse(q.data).condition ?? {}, condition));
     if (stands) fail('measure', `the owner's check ${stands.id} at level ${stands.level} already holds this for the work.`);
   }
-  return { measure, condition, quote, said, ...(precedent ? { precedent } : {}), ...(why ? { why } : {}) };
+  return { measure, condition, quote, said, ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(precedent ? { precedent } : {}), ...(why ? { why } : {}) };
 }
 
 export function applyCheck(db, ev, p) {
@@ -304,7 +309,7 @@ export function checkOut(row) {
   return {
     id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope, ...(p.asset ? { asset: p.asset } : {}),
     level: row.level ?? 'work', ...(row.identity ? { identity: row.identity } : {}), ...(row.outlet ? { outlet: row.outlet } : {}), ...(row.lock ? { lock: row.lock } : {}),
-    precedent: row.precedent, ...(p.proposal ? { proposal: p.proposal, quote: p.quote, said: p.said } : {}), cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
+    precedent: row.precedent, ...(p.proposal ? { proposal: p.proposal, quote: p.quote, said: p.said, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}) } : {}), cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
     says: `${MEASURES[row.measure]?.says(p.condition) ?? row.measure}${p.asset ? ` (asset ${p.asset})` : ''}`, confirmed: { event: row.event, proof: row.proof },
   };
 }

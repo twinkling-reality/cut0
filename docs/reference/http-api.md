@@ -150,6 +150,7 @@ is disconnected. Class N never goes out.
 | `/api/board/guides?project=&version=` | A project's guides, or those of one version (`x<n>`), each step with its fade. A run's version whose guide was not made is made again first, at most once a minute. |
 | `/api/board/base?project=`, `/api/board/base/folder` | A project's newest base of each timeline, newest first; the folders cut0 looks in, with how many files each took and how many it refused or could not read. |
 | `/api/board/checks?project=`, `/api/board/suggestions?project=` | The owner's checks; rules or checks the board may offer the owner. |
+| `/api/board/heard?project=` | What the person typed in followed chats where heard is on, newest first (at most 500): each record's `id`, `time`, `session`, `text` (redacted; `truncated` and `chars` past 8000 characters), `about` (`{version, label, scene, guess}` or null), `dropped` (the time) in place of the text for one the owner dropped, and `cited_by` (the rule suggestions and rulings naming it, each with `quote_verified`); with `kept`, `dropped`, counts per `days` and per `versions`. |
 | `/api/board/preview/<id>`, `/api/board/previews?project=` | One preview with a URL on the board's origin, signed with the owner session, that expires in an hour; a project's newest previews. |
 
 ### One followed session

@@ -57,6 +57,7 @@ import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
+import { heardDoor } from './claude-code/heard.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -69,7 +70,7 @@ const PROPOSE_LEVEL_FIELDS = {
   setups: ['range', 'promise', 'arc', 'class'],
   payoffs: ['range', 'setup', 'text', 'class'],
   conflicts: ['between', 'why'],
-  check_proposals: ['measure', 'quote', 'said', 'precedent', 'why', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {})]))],
+  check_proposals: ['measure', 'quote', 'said', 'precedent', 'why', 'heard', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {})]))],
 };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
@@ -1018,6 +1019,16 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       } catch { throw new Refusal({ field: 'uri', fix: 'edit-table address is cut0://edit-table/<project>[/<version>].' }); }
       const pq = parseEditTableQuery(query);
       return { uri, ...editTableOfVersion(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    // What the owner typed in followed chats, unconfirmed (claude-code/heard.mjs). A run's token is
+    // refused before this (bound.mjs); a token capped to class D sees each record withheld.
+    if (uri.startsWith('cut0://heard/')) {
+      const hm = /^cut0:\/\/heard\/([^/?#]+)$/.exec(uri);
+      if (!hm) throw new Refusal({ field: 'uri', fix: 'heard address is cut0://heard/<project>.' });
+      let proj;
+      try { proj = decodeURIComponent(hm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'heard address is cut0://heard/<project>.' }); }
+      store.needProject(proj);
+      return { uri, ...heardDoor(store.db, proj, { sharesP: allows('P') }) };
     }
     if (uri.startsWith('cut0://taste/')) {
       const qIdx = uri.indexOf('?');

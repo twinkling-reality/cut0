@@ -1,7 +1,9 @@
 // Reading one line of a Claude Code session transcript (JSON Lines, one object a line). Only what
 // the activity log needs is taken: each tool call (its id, tool, input, model and time), each tool
 // result (its id, whether it failed, its content), and where the owner's prompts start new turns.
-// Prompts, the agent's text and its thinking are never taken. A line of any other shape is skipped.
+// Prompts, the agent's text and its thinking are never taken for the activity log. A line of any
+// other shape is skipped. typedOf gives a prompt's typed text, used only for the heard records
+// (heard.mjs) of a folder the owner turned heard on for.
 import { sha256, bytesOf, redactText } from '../redact.mjs';
 
 const str = (v, n = 200) => (typeof v === 'string' && v ? v.slice(0, n) : null);
@@ -116,6 +118,30 @@ export function titleOfRecord(o, { isSubagent = false } = {}) {
   }
   const t = raw ? cleanTitle(raw, 80) : null;
   return t ? { title: t, explicit: false } : null;
+}
+
+// What the person typed on one line of a main session, for the heard records (heard.mjs): the
+// text blocks of a user line that carries no tool result, with Claude Code's wrappers (system
+// reminders, slash command names, arguments and output, hook output, opened files) taken out with
+// their content. Pictures, tool results, the agent's text, meta lines, compaction summaries,
+// interrupts and subagent or sidechain lines give null. The text is as typed: redaction is the
+// caller's.
+const WRAP_NAME = /<([a-z][a-z0-9]*(?:[-_][a-z0-9]+)+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi;
+const WRAP_OPEN = /<\/?[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+(?:\s[^>]*)?\/?>/gi;
+export function typedOf(o) {
+  if (!o || typeof o !== 'object' || o.type !== 'user' || o.isMeta === true || o.isSidechain === true || o.agentId) return null;
+  if (o.isCompactSummary === true || o.isVisibleInTranscriptOnly === true || o.toolUseResult !== undefined) return null;
+  const content = o.message?.content;
+  let texts;
+  if (typeof content === 'string') texts = [content];
+  else if (Array.isArray(content)) {
+    if (content.some((b) => b?.type === 'tool_result')) return null;
+    texts = content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text);
+  } else return null;
+  const text = texts.map((t) => t.replace(XML_WRAP, ' ').replace(WRAP_NAME, ' ').replace(WRAP_OPEN, ' ')).join('\n')
+    .replace(UNSEEN, '').replace(/[^\P{Cc}\n\t]/gu, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!text || INTERRUPT.test(text)) return null;
+  return text;
 }
 
 // Token usage and optional cost recorded on an assistant message or result line (no message text).

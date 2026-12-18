@@ -31,6 +31,32 @@ and SHA-256. To keep one session's text instead, still with secrets and paths ta
 
 `"full_text": false` goes back to sizes and hashes.
 
+## Keep what the person types (heard)
+
+Off for every folder until the owner turns it on, and off again with `"heard": false`:
+
+```json
+{ "op": "connector", "folder": "<name>", "heard": true }
+```
+
+What is kept, and only while heard and the folder are both on: each message the person typed in
+the folder's main sessions, from each session's start (also sessions older than a day), as one
+heard record with its project (the folder's), session, time and text, and the newest version of
+the project that existed then, marked as a guess. Only the typed text: no pictures, no tool
+results, no agent text, no subagent prompts, no system or command wrappers. Secrets and paths are
+taken out, and a message is cut at 8000 characters (marked `truncated`). A folder with no project
+keeps nothing until it has one. What was typed while the folder or heard was off, after it was
+first on, is never kept. With heard off, nothing the person types is kept as words, apart from a
+session's title as before (its own title, or a short redacted start of its first prompt).
+
+The owner reads them at `GET /api/board/heard?project=<id>`, drops one with
+`{"op": "heard", "id": "hd12", "drop": true}` (the text goes, with no copy left in any file of
+the data folder; a marker stays, and it is not kept again), and says which version one is about with `{"op": "heard", "id": "hd12", "about": "b3"}`.
+Agents read them at `cut0://heard/<project>`; a run of cut0's own (its token is bound to a project)
+is refused, and a token capped to class D sees each one withheld, so they never reach a model
+through cut0's runner or a cloud route. A rule suggestion or a ruling that quotes one names it as
+`heard`, and cut0 marks whether the quote is really in it (`quote_verified`).
+
 ## Choose where transcripts are read from
 
 These are options of `cut0 serve`:

@@ -37,6 +37,8 @@ export const BOUND = Object.freeze({
     roles: 'shared',
     // A role's history spans works.
     role: 'refused',
+    // What the owner typed in followed chats: never to cut0's own runs or a cloud route.
+    heard: 'refused',
   },
   routes: {
     'POST /api/tools/<tool>': 'tool', 'GET /api/read': 'uri', 'POST /mcp': 'mcp', 'GET /api/status': 'own',
