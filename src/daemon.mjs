@@ -638,10 +638,21 @@ export async function startDaemon(opts = {}) {
           checkProjectId(body?.project, 'project');
           store.needProject(body.project);
           const assets = body.assets === undefined || body.assets === null ? null : (Array.isArray(body.assets) ? body.assets : [body.assets]);
-          if (assets && (!assets.length || assets.length > 500 || !assets.every((id) => typeof id === 'string' && /^a[0-9a-f]{16}$/.test(id)))) {
-            throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 500 asset ids.' });
+          if (assets && (!assets.length || assets.length > 2000 || !assets.every((id) => typeof id === 'string' && /^a[0-9a-f]{16}$/.test(id)))) {
+            throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 2000 asset ids.' });
           }
-          const r = ingest.reanalyseLayer(body.project, body.layer, { assets, downstream: body.downstream === true });
+          const r = ingest.reanalyseLayer(body.project, body.layer, {
+            assets,
+            downstream: body.downstream === true,
+            ...(body.backend !== undefined ? { backend: body.backend } : {}),
+            ...(body.pass !== undefined ? { pass: body.pass } : {}),
+            ...(body.cap_usd !== undefined ? { cap_usd: body.cap_usd } : {}),
+            ...(body.local_server_url !== undefined ? { local_server_url: body.local_server_url } : {}),
+            ...(body.max_frames !== undefined ? { max_frames: body.max_frames } : {}),
+            ...(body.concurrency !== undefined ? { concurrency: body.concurrency } : {}),
+            ...(body.force !== undefined ? { force: body.force === true } : {}),
+            ...(Array.isArray(body.items) ? { items: body.items } : {}),
+          });
           return sendJson(res, 201, {
             ...r,
             line: `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${body.project}; previous runs stay intact for comparison.`,

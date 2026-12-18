@@ -671,7 +671,7 @@ export function createDoorTools({
 
     async ingest(ctx, a = {}) {
       need(ctx, 'ingest');
-      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream'], { what: 'ingest' });
+      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream', 'backend', 'pass', 'cap_usd', 'local_server_url', 'max_frames', 'concurrency', 'force', 'items'], { what: 'ingest' });
       if (bad.length) throw new Refusal(bad);
       checkProjectId(a.project);
       if (a.layer !== undefined) {
@@ -680,10 +680,21 @@ export function createDoorTools({
         }
         store.needProject(a.project);
         const assets = a.assets === undefined ? null : (Array.isArray(a.assets) ? a.assets : [a.assets]);
-        if (assets && (!assets.length || assets.length > 500 || !assets.every((id) => typeof id === 'string' && ASSET_ID.test(id)))) {
-          throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 500 asset ids.' });
+        if (assets && (!assets.length || assets.length > 2000 || !assets.every((id) => typeof id === 'string' && ASSET_ID.test(id)))) {
+          throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 2000 asset ids.' });
         }
-        const r = ingest.reanalyseLayer(a.project, a.layer, { assets, downstream: a.downstream === true });
+        const r = ingest.reanalyseLayer(a.project, a.layer, {
+          assets,
+          downstream: a.downstream === true,
+          ...(a.backend !== undefined ? { backend: a.backend } : {}),
+          ...(a.pass !== undefined ? { pass: a.pass } : {}),
+          ...(a.cap_usd !== undefined ? { cap_usd: a.cap_usd } : {}),
+          ...(a.local_server_url !== undefined ? { local_server_url: a.local_server_url } : {}),
+          ...(a.max_frames !== undefined ? { max_frames: a.max_frames } : {}),
+          ...(a.concurrency !== undefined ? { concurrency: a.concurrency } : {}),
+          ...(a.force !== undefined ? { force: a.force === true } : {}),
+          ...(Array.isArray(a.items) ? { items: a.items } : {}),
+        });
         return {
           ...r,
           line: `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,

@@ -21,6 +21,8 @@ import { toRange, round6 } from './records.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
 import { measureReferenceAsset } from './reference-metrics.mjs';
+import { analyseAssetVlm, cloudVlmSpendUsd, VLM_DEFAULT_CAP_USD, VLM_SAFETY_MARGIN_USD } from './vlm.mjs';
+import { Refusal } from './refusal.mjs';
 
 const VISION_TOLERANCE = 0.5; // seconds: each sample is the nearest frame that decodes cheaply
 const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read from its proxy
@@ -628,6 +630,151 @@ export function createIngest({
     return { note: `${count} unnamed 512-d face detections across ${kept.length} frames (${out.ms ?? '?'} ms)` };
   }
 
+  function vlmInputFile(project, asset) {
+    const src = sourceFile(project, asset.id);
+    const served = asset.media?.serve;
+    const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
+    return { src, file: proxied && fs.existsSync(served) ? served : src };
+  }
+
+  // Progressive VLM layer (cut0.vlm): supports BOTH local Qwen3-VL-8B (default, 100% offline)
+  // and opt-in first-party Anthropic Cloud Vision (gated on vlm.cloud: true, unheld keyframes only,
+  async function vlm(job) {
+    const d = job.data ?? {};
+    const backend = d.backend === 'cloud' ? 'cloud' : 'local';
+    if (backend === 'cloud' && store.settingOf(job.project, 'vlm.cloud') !== true) {
+      return { status: 'skipped', note: 'vlm.cloud is off for this project' };
+    }
+    const asset = store.getAsset(job.ref);
+    if (!asset || asset.type !== 'video') return { status: 'skipped', note: 'not a video asset' };
+    const hold = store.heldOf(asset.id);
+    if (hold === true) return HELD;
+    const { src, file } = vlmInputFile(job.project, asset);
+    if (store.holdOf(asset.id, src) === true) return HELD;
+    if (file === src) await checkInput(src, 'video');
+    const r = await analyseAssetVlm({
+      store,
+      project: job.project,
+      assetId: asset.id,
+      file,
+      backend,
+      pass: d.pass === 'moment' ? 'moment' : 'clip',
+      momentRange: Array.isArray(d.moment_range) ? d.moment_range : null,
+      capUsd: Number.isFinite(Number(d.cap_usd)) ? Number(d.cap_usd) : VLM_DEFAULT_CAP_USD,
+      maxFrames: Number.isFinite(Number(d.max_frames)) ? Number(d.max_frames) : 6,
+      workDir: dirs.work,
+      modelsDir: path.join(dataDir, 'models', 'qwen3-vl-8b'),
+      localServerUrl: typeof d.local_server_url === 'string' && d.local_server_url ? d.local_server_url : null,
+      force: d.force === true,
+    });
+    if (r.status === 'budget_stopped') return { status: 'skipped', note: r.reason, data: r };
+    if (r.status === 'skipped') return { status: 'skipped', note: r.reason, data: r };
+    return {
+      note: `${backend} ${r.pass} VLM: ${r.segments} seg${r.segments === 1 ? '' : 's'}, ${r.keyframes} frames${r.cost_usd ? `, $${r.cost_usd.toFixed(4)}` : ''} (${r.wall_ms} ms)`,
+      data: r,
+    };
+  }
+
+  async function vlmBatch(job) {
+    const d = job.data ?? {};
+    const backend = d.backend === 'cloud' ? 'cloud' : 'local';
+    const pass = d.pass === 'moment' ? 'moment' : 'clip';
+    const capUsd = Number.isFinite(Number(d.cap_usd)) ? Number(d.cap_usd) : VLM_DEFAULT_CAP_USD;
+    const maxFrames = Number.isFinite(Number(d.max_frames)) ? Number(d.max_frames) : (pass === 'moment' ? 3 : 6);
+    const localServerUrl = typeof d.local_server_url === 'string' && d.local_server_url ? d.local_server_url : null;
+    const force = d.force === true;
+    const maxConc = backend === 'cloud' ? 6 : 2;
+    const concurrency = Math.max(1, Math.min(maxConc, Number(d.concurrency) || (backend === 'cloud' ? 4 : 1)));
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (backend === 'cloud' && store.settingOf(job.project, 'vlm.cloud') !== true) {
+      return { status: 'skipped', note: 'vlm.cloud is off for this project' };
+    }
+    const report = progress(job);
+    let cursor = 0;
+    let processed = 0;
+    let done = 0;
+    let skipped = 0;
+    let alreadyDone = 0;
+    let failed = 0;
+    let budgetStopped = false;
+    let inFlight = 0;
+    const errors = [];
+    const modelsDir = path.join(dataDir, 'models', 'qwen3-vl-8b');
+
+    const worker = async () => {
+      while (!stopping && !budgetStopped) {
+        if (backend === 'cloud') {
+          const spentNow = cloudVlmSpendUsd(store, job.project);
+          if (spentNow + (inFlight * 0.025) >= capUsd - VLM_SAFETY_MARGIN_USD) {
+            budgetStopped = true;
+            break;
+          }
+        }
+        const idx = cursor++;
+        if (idx >= items.length) break;
+        const item = items[idx];
+        const aid = typeof item === 'string' ? item : item?.asset;
+        const momentRange = Array.isArray(item?.moment_range) ? item.moment_range : null;
+        inFlight++;
+        try {
+          const asset = store.getAsset(aid);
+          if (!asset || asset.type !== 'video' || store.heldOf(asset.id) === true) {
+            skipped++;
+          } else {
+            const src = localFile(job.project, asset.id);
+            if (!src || store.holdOf(asset.id, src) === true) {
+              skipped++;
+            } else {
+              const served = asset.media?.serve;
+              const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
+              const file = proxied && fs.existsSync(served) ? served : src;
+              if (file === src) await checkInput(src, 'video');
+              const r = await analyseAssetVlm({
+                store,
+                project: job.project,
+                assetId: asset.id,
+                file,
+                backend,
+                pass,
+                momentRange,
+                capUsd,
+                maxFrames,
+                workDir: dirs.work,
+                modelsDir,
+                localServerUrl,
+                force,
+              });
+              if (r.status === 'done') done++;
+              else if (r.status === 'budget_stopped') budgetStopped = true;
+              else if (r.reason === 'already_done') { skipped++; alreadyDone++; }
+              else skipped++;
+            }
+          }
+        } catch (e) {
+          failed++;
+          const msg = `${aid}: ${String(e?.message || e).split('\n')[0].slice(0, 160)}`;
+          if (errors.length < 25) errors.push(msg);
+          log(`vlm-batch ${backend}/${pass} ${msg}`);
+        } finally {
+          inFlight--;
+          processed++;
+          const spent = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
+          report(
+            processed / Math.max(1, items.length),
+            `${backend} ${pass} VLM: ${processed}/${items.length} (${done} done, ${skipped} skip, ${failed} fail${backend === 'cloud' ? `, $${spent.toFixed(2)}` : ''}${budgetStopped ? ', cap hit' : ''})`,
+          );
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, items.length)) }, () => worker()));
+    const spentUsd = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
+    return {
+      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}`,
+      data: { backend, pass, total: items.length, done, skipped, already_done: alreadyDone, failed, budget_stopped: budgetStopped, spent_usd: spentUsd, errors },
+    };
+  }
+
   async function music(job) {
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
@@ -844,7 +991,7 @@ export function createIngest({
   }
 
   const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
-  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, 'faces-reid': facesReid, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
+  const KINDS = { scan, proxy, loudness, motion, sound, speech, vision, faces, 'faces-reid': facesReid, vlm, 'vlm-batch': vlmBatch, music, segment, hash, meta, prints, 'post-media': postMedia, 'fcp-read': fcpRead };
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   function backfillMeta() {
@@ -1111,11 +1258,16 @@ export function createIngest({
       wakeAll();
     },
     // Measure one specific analysis layer again across a project or chosen assets.
-    reanalyseLayer(project, layer, { assets = null, downstream = false } = {}) {
+    reanalyseLayer(project, layer, {
+      assets = null, downstream = false, backend = 'local', pass = 'clip',
+      cap_usd = VLM_DEFAULT_CAP_USD, local_server_url = null, max_frames = null,
+      force = false, concurrency = 1, items = null,
+    } = {}) {
       const LAYER_TYPES = {
         vision: ['video', 'image'],
         faces: ['video', 'image'],
         'faces-reid': ['video', 'image'],
+        vlm: ['video'],
         motion: ['video'],
         loudness: ['video', 'audio'],
         sound: ['video', 'audio'],
@@ -1133,9 +1285,71 @@ export function createIngest({
       if ((layer === 'faces' || layer === 'faces-reid') && store.settingOf(project, 'vision.faces') !== true) {
         return { project, layer, queued: 0, skipped: 0, jobs: [], note: 'vision.faces is off for this project' };
       }
+      if (layer === 'vlm') {
+        if (backend !== 'local' && backend !== 'cloud') {
+          throw new Refusal({ field: 'backend', fix: 'backend is "local" or "cloud".' }, 422);
+        }
+        if (backend === 'cloud' && store.settingOf(project, 'vlm.cloud') !== true) {
+          throw new Refusal({ field: 'vlm.cloud', fix: `cloud VLM is off for project ${project}. Enable owner setting vlm.cloud to allow downscaled unheld keyframes.` }, 403);
+        }
+        if (local_server_url) {
+          let u;
+          try { u = new URL(local_server_url); } catch { throw new Refusal({ field: 'local_server_url', fix: 'local_server_url must be a valid loopback URL (http://127.0.0.1:<port>).' }, 422); }
+          if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
+            throw new Refusal({ field: 'local_server_url', fix: 'local_server_url must point to loopback (127.0.0.1 / localhost) only.' }, 422);
+          }
+        }
+      }
       const filterSet = Array.isArray(assets) && assets.length ? new Set(assets) : null;
       const seen = new Map();
       const all = store.listAssets(project).filter((a) => allowedTypes.includes(a.type) && (!filterSet || filterSet.has(a.id)));
+
+      if (layer === 'vlm' && ((Number(concurrency) || 1) > 1 || (Array.isArray(items) && items.length))) {
+        const assetMap = new Map(all.map((a) => [a.id, a]));
+        const rawTargets = Array.isArray(items) && items.length
+          ? items
+          : all.map((a) => ({ asset: a.id }));
+        const validItems = [];
+        let skipped = 0;
+        for (const it of rawTargets) {
+          const aid = typeof it === 'string' ? it : it?.asset;
+          const a = assetMap.get(aid) ?? store.getAsset(aid);
+          if (!a || a.type !== 'video' || !store.inProject(project, a.id)) { skipped++; continue; }
+          const file = localFile(project, a.id, seen);
+          if (!file || store.holdOf(a.id, file) === true || store.heldOf(a.id) === true) { skipped++; continue; }
+          validItems.push(Array.isArray(it?.moment_range) ? { asset: a.id, moment_range: it.moment_range } : { asset: a.id });
+        }
+        const job = validItems.length
+          ? store.enqueueJob({
+            project,
+            ref: `vlm-${backend}-${pass}-${Date.now()}`,
+            kind: 'vlm-batch',
+            data: {
+              backend,
+              pass,
+              cap_usd,
+              local_server_url,
+              ...(max_frames != null ? { max_frames } : {}),
+              force: force === true,
+              concurrency: Number(concurrency) || 1,
+              items: validItems,
+            },
+          })
+          : null;
+        if (job) wakeAll();
+        return {
+          project,
+          layer: 'vlm',
+          backend,
+          pass,
+          queued: validItems.length,
+          skipped,
+          jobs: job ? [job.id] : [],
+          preserves_history: true,
+          line: `Queued ${backend} ${pass} VLM batch for ${validItems.length} target${validItems.length === 1 ? '' : 's'} in ${project} (${skipped} skipped; previous runs kept).`,
+        };
+      }
+
       const jobs = [];
       let skipped = 0;
       store.atomic(() => {
@@ -1145,7 +1359,10 @@ export function createIngest({
           if (layer === 'music' && a.type === 'video' && !store.assetPaths(a.id, project).some((p) => p.reference)) { skipped++; continue; }
           const proxy = store.jobFor('proxy', a.id, project);
           const after = ['vision', 'faces', 'faces-reid', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
-          const job = store.enqueueJob({ project, ref: a.id, kind: layer, after });
+          const data = layer === 'vlm'
+            ? { backend, pass, cap_usd, local_server_url, ...(max_frames != null ? { max_frames } : {}), force: force === true }
+            : undefined;
+          const job = store.enqueueJob({ project, ref: a.id, kind: layer, after, ...(data ? { data } : {}) });
           jobs.push(job.id);
           if (downstream && DOWNSTREAM[layer]?.includes('segment') && a.type !== 'image') {
             store.enqueueJob({ project, ref: a.id, kind: 'segment', after: [job.id] });
@@ -1156,6 +1373,7 @@ export function createIngest({
       return {
         project,
         layer,
+        ...(layer === 'vlm' ? { backend, pass } : {}),
         queued: jobs.length,
         skipped,
         jobs,

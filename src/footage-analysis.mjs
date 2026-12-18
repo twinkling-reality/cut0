@@ -6,6 +6,7 @@ import { scopeOf } from './scene-work.mjs';
 import { facesOfProject, FACE_CLUSTERING_VERSION } from './faces.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { continuityOf } from './continuity.mjs';
+import { vlmSearchText } from './vlm.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 export const DERIVED_ANALYZER_VERSION = '1.0.0';
@@ -1066,6 +1067,109 @@ export function deriveSoundEventFacts(windows, assetId, soundRun, obsId, obsTime
   });
 }
 
+export function deriveVlmShotFacts(vlmRows, assetId, assetDur) {
+  if (!Array.isArray(vlmRows) || !vlmRows.length) return [];
+  const out = [];
+  for (const r of vlmRows) {
+    const v = r.value && typeof r.value === 'object' ? r.value : null;
+    if (!v) continue;
+    const fromS = round6(Math.max(0, Number.isFinite(r.in_s) ? r.in_s : Number(v.from_s ?? 0)));
+    const rawTo = Number.isFinite(r.out_s) ? r.out_s : Number(v.to_s ?? assetDur);
+    const toS = round6(Math.max(fromS + 0.05, assetDur > 0 ? Math.min(assetDur, rawTo) : rawTo));
+    const an = analyzerMetaOfRun(r.runMeta, r.extractor || 'cut0.vlm');
+    const backend = v.backend ?? r.runMeta?.params?.backend ?? null;
+    const model = v.model ?? r.runMeta?.params?.model ?? null;
+    const pass = v.pass ?? r.runMeta?.params?.pass ?? 'clip';
+    const raw = {
+      shot_description: String(v.shot_description ?? ''),
+      action: String(v.action ?? ''),
+      framing: String(v.framing ?? ''),
+      camera_motion: String(v.camera_motion ?? ''),
+      place_setting: String(v.place_setting ?? ''),
+      ocr_signs: Array.isArray(v.ocr_signs) ? v.ocr_signs : [],
+      lighting: String(v.lighting ?? ''),
+      expression: String(v.expression ?? ''),
+      wardrobe: String(v.wardrobe ?? ''),
+      quality_notes: String(v.quality_notes ?? ''),
+      backend,
+      model,
+      pass,
+      ...(Array.isArray(v.keyframes_s) ? { keyframes_s: v.keyframes_s } : {}),
+      ...(typeof v.cost_usd === 'number' ? { cost_usd: v.cost_usd } : {}),
+    };
+    out.push({
+      id: r.id,
+      subject: rangeUri(assetId, r.t_in ?? String(fromS), r.t_out ?? String(toS)),
+      asset: assetId,
+      from_s: fromS,
+      to_s: toS,
+      kind: 'vlm_shot',
+      label: raw.shot_description || raw.action || 'vlm shot',
+      value: raw,
+      raw,
+      confidence: null,
+      source: 'measured',
+      checked: 'measured',
+      checked_by: null,
+      by: { kind: 'extractor', name: an.name },
+      analyzer: { ...an, backend, model, pass },
+      at: r.time,
+      note: null,
+      class: 'D',
+      observation: r.id,
+    });
+  }
+  return out;
+}
+
+function summarizeVlmFacts(vlmFacts) {
+  if (!Array.isArray(vlmFacts) || !vlmFacts.length) return null;
+  const backends = [...new Set(vlmFacts.map((f) => f.raw?.backend).filter(Boolean))];
+  const models = [...new Set(vlmFacts.map((f) => f.raw?.model).filter(Boolean))];
+  const passes = [...new Set(vlmFacts.map((f) => f.raw?.pass).filter(Boolean))];
+  // Prefer cloud clip-pass for the top-level summary when present, falling back to any cloud then local.
+  const rank = (f) => (f.raw?.backend === 'cloud' ? 4 : 1) + (f.raw?.pass === 'clip' ? 2 : 0);
+  const sorted = [...vlmFacts].sort((a, b) => rank(b) - rank(a) || a.from_s - b.from_s);
+  const primary = sorted[0].raw;
+  const allSigns = [...new Set(vlmFacts.flatMap((f) => (Array.isArray(f.raw?.ocr_signs) ? f.raw.ocr_signs : [])).filter(Boolean))].slice(0, 20);
+  return {
+    backends,
+    models,
+    passes,
+    primary_backend: primary.backend ?? null,
+    primary_model: primary.model ?? null,
+    shot_description: primary.shot_description,
+    action: primary.action,
+    framing: primary.framing,
+    camera_motion: primary.camera_motion,
+    place_setting: primary.place_setting,
+    ocr_signs: allSigns,
+    lighting: primary.lighting,
+    expression: primary.expression,
+    wardrobe: primary.wardrobe,
+    quality_notes: primary.quality_notes,
+    segments: vlmFacts.map((f) => ({
+      id: f.id,
+      from_s: f.from_s,
+      to_s: f.to_s,
+      backend: f.raw.backend,
+      model: f.raw.model,
+      pass: f.raw.pass,
+      run: f.analyzer?.run ?? null,
+      shot_description: f.raw.shot_description,
+      action: f.raw.action,
+      framing: f.raw.framing,
+      camera_motion: f.raw.camera_motion,
+      place_setting: f.raw.place_setting,
+      ocr_signs: f.raw.ocr_signs,
+      lighting: f.raw.lighting,
+      expression: f.raw.expression,
+      wardrobe: f.raw.wardrobe,
+      quality_notes: f.raw.quality_notes,
+    })),
+  };
+}
+
 // ---------- Memoized per-project rich clip & moment analysis index ----------
 
 // Per-store, per-(project, visKey) incremental per-asset profile cache.
@@ -1364,7 +1468,14 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const ingestRows = (rows) => {
       for (const r of rows) {
         if (!fetchAll && !dirtyAssets.has(r.asset)) continue;
-        const k = `${r.asset}\0${r.name}`;
+        let k = `${r.asset}\0${r.name}`;
+        if (r.name === 'vlm.shot') {
+          const rm = runsIdx.byId.get(r.run);
+          const bk = rm?.params?.backend ?? '';
+          const ps = rm?.params?.pass ?? 'clip';
+          const mr = Array.isArray(rm?.params?.moment_range) ? rm.params.moment_range.map((x) => Math.round(Number(x) * 4) / 4).join('-') : '';
+          k = `${r.asset}\0${r.name}\0${bk}\0${ps}\0${mr}`;
+        }
         const rn = Number(String(r.run).slice(1));
         const cur = topRun.get(k);
         if (cur === undefined) topRun.set(k, rn);
@@ -1454,6 +1565,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const speechRows = readMany('speech.text');
     const turnRows = readMany('speech.turn');
     const segRows = readMany('segment.moment');
+    const vlmRows = readMany('vlm.shot');
     const musicSections = readMany('music.section');
     const musicMarks = readMany('music.mark');
     const musicPhrases = readMany('music.phrase');
@@ -1477,8 +1589,9 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const soundFacts = swin ? deriveSoundEventFacts(swin.value.windows, a.id, swin.runMeta, swin.id, swin.time) : [];
     const speechRangesAll = speechRows.filter((s) => s.in_s !== null && s.out_s !== null).map((s) => [s.in_s, s.out_s]);
     const silenceFacts = swin ? deriveSpeechSilenceFacts(swin.value.windows, speechRangesAll, a.id, dur, swin.runMeta, swin.id, swin.time) : [];
+    const vlmFacts = deriveVlmShotFacts(vlmRows, a.id, dur);
 
-    assetFacts.push(...vLabelFacts, ...camMotFacts, ...qualFacts, ...cutFacts, ...framingFacts, ...motFacts, ...loudFacts, ...soundFacts, ...silenceFacts);
+    assetFacts.push(...vLabelFacts, ...camMotFacts, ...qualFacts, ...cutFacts, ...framingFacts, ...motFacts, ...loudFacts, ...soundFacts, ...silenceFacts, ...vlmFacts);
 
     // Segment moments (with raw measurements & provenance)
     for (const seg of segRows) {
@@ -1836,6 +1949,9 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
         const aesList = mQual.map((q) => q.raw?.aesthetics_mean).filter((v) => typeof v === 'number');
         const mLoud = loudFacts.filter((f) => f.kind === 'loudness_level' && ov(f));
         const peakL = mLoud.length ? Math.max(...mLoud.map((l) => l.raw.peak_lufs ?? -120)) : null;
+        const mVlm = vlmFacts
+          .filter(ov)
+          .sort((x, y) => ((y.raw?.pass === 'moment' ? 4 : 0) + (y.raw?.backend === 'cloud' ? 2 : 0)) - ((x.raw?.pass === 'moment' ? 4 : 0) + (x.raw?.backend === 'cloud' ? 2 : 0)))[0] ?? null;
         return {
           id: s.id,
           in_s: a0,
@@ -1855,8 +1971,9 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
             mean_lufs: typeof s.value?.loudness === 'number' ? s.value.loudness : null,
             ...(peakL !== null && peakL > -119 ? { peak_lufs: round2(peakL) } : {}),
           },
-          framing: mFrame[0]?.label ?? null,
+          framing: mFrame[0]?.label ?? mVlm?.raw?.framing ?? null,
           ...(aesList.length ? { aesthetics_mean: round3(aesList.reduce((x, y) => x + y, 0) / aesList.length) } : {}),
+          ...(mVlm ? { vlm_description: mVlm.raw.shot_description, vlm_action: mVlm.raw.action, vlm_backend: mVlm.raw.backend } : {}),
         };
       });
 
@@ -1879,7 +1996,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       const history = runsIdx.byAssetExtractor.get(`${a.id}\0${extName}`);
       if (!history?.length) continue;
       const latest = history[history.length - 1];
-      analyzers[layerKey] = {
+      const entry = {
         extractor: latest.extractor,
         tool: latest.tool,
         version: latest.version,
@@ -1887,6 +2004,22 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
         runs: history.length,
         at: latest.time,
       };
+      if (extName === 'cut0.vlm') {
+        const byBackend = {};
+        for (const h of history) {
+          const bk = h.params?.backend ?? 'local';
+          byBackend[bk] = {
+            tool: h.tool,
+            version: h.version,
+            model: h.params?.model ?? null,
+            run: h.id,
+            runs: (byBackend[bk]?.runs ?? 0) + 1,
+            at: h.time,
+          };
+        }
+        entry.backends = byBackend;
+      }
+      analyzers[layerKey] = entry;
     }
 
     const camVal = camObs?.value ?? null;
@@ -1923,6 +2056,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
         has_laughter: hasLaughter,
       },
       quality: qualitySummary,
+      vlm: summarizeVlmFacts(vlmFacts),
       moments: momentsRich,
       analyzers,
       facts: safeAssetFacts,
@@ -2446,6 +2580,20 @@ function factsOfRun(store, project, runId, reader) {
       facts.push(...deriveMotionFacts(null, safe.value, r.asset, dur, runMeta, r.id, r.id, r.time));
     } else if (r.name === 'loudness.momentary') {
       facts.push(...deriveLoudnessFacts(safe.value, null, r.asset, dur, runMeta, r.id, r.time));
+    } else if (r.name === 'vlm.shot') {
+      const an = analyzerMetaOfRun(runMeta, r.extractor || 'cut0.vlm');
+      const v = safe.value ?? {};
+      facts.push({
+        id: r.id,
+        asset: r.asset,
+        from_s: r.in_s !== null ? round6(r.in_s) : round6(Number(v.from_s ?? 0)),
+        to_s: r.out_s !== null ? round6(r.out_s) : round6(Number(v.to_s ?? dur)),
+        kind: 'vlm_shot',
+        label: 'vlm_shot',
+        value: v,
+        raw: v,
+        analyzer: { ...an, backend: v.backend ?? runMeta.params?.backend ?? null, model: v.model ?? runMeta.params?.model ?? null },
+      });
     } else {
       const an = analyzerMetaOfRun(runMeta, r.extractor);
       facts.push({
@@ -2626,6 +2774,105 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
     throw new Refusal({ field: run_a ? 'run_b' : 'run_a', fix: 'give both run_a and run_b to compare two analyzer runs.' });
   }
 
+  // Side-by-side Cloud vs Local VLM summary stats when cut0.vlm runs exist.
+  let vlmComparison = null;
+  if (!targetExtractor || targetExtractor === 'cut0.vlm') {
+    const vlmRuns = runsIdx.byExtractor.get('cut0.vlm') ?? [];
+    if (vlmRuns.length) {
+      const cloudAssets = new Set();
+      const localAssets = new Set();
+      const cloudClipRun = new Map();
+      const localClipRun = new Map();
+      let cloudRuns = 0;
+      let cloudMomentRuns = 0;
+      let localRuns = 0;
+      let cloudCostUsd = 0;
+      let cloudWallSum = 0;
+      let cloudWallN = 0;
+      let localWallSum = 0;
+      let localWallN = 0;
+      for (const r of vlmRuns) {
+        if (asset && r.asset !== asset) continue;
+        if (r.asset && !isOwner && store.heldOf(r.asset) === true) continue;
+        const bk = r.params?.backend ?? 'local';
+        const ps = r.params?.pass ?? 'clip';
+        const w = Number(r.params?.wall_ms);
+        if (bk === 'cloud') {
+          cloudRuns++;
+          if (ps === 'moment') cloudMomentRuns++;
+          cloudCostUsd += Number(r.params?.cost_usd ?? 0);
+          if (Number.isFinite(w) && w > 0) { cloudWallSum += w; cloudWallN++; }
+          if (r.asset) {
+            cloudAssets.add(r.asset);
+            if (ps === 'clip') cloudClipRun.set(r.asset, r.id);
+          }
+        } else {
+          localRuns++;
+          if (Number.isFinite(w) && w > 0) { localWallSum += w; localWallN++; }
+          if (r.asset) {
+            localAssets.add(r.asset);
+            if (ps === 'clip') localClipRun.set(r.asset, r.id);
+          }
+        }
+      }
+      const bothAssets = [...cloudClipRun.keys()].filter((aid) => localClipRun.has(aid));
+      let framingAgree = 0;
+      let motionAgree = 0;
+      let ocrBothCount = 0;
+      let ocrCloudClips = 0;
+      let ocrLocalClips = 0;
+      let comparedClips = 0;
+      if (bothAssets.length) {
+        const obsByRun = new Map();
+        const runIds = [...new Set([...bothAssets.map((a) => cloudClipRun.get(a)), ...bothAssets.map((a) => localClipRun.get(a))])];
+        for (let i = 0; i < runIds.length; i += 400) {
+          const chunk = runIds.slice(i, i + 400);
+          const rows = store.db.prepare(`SELECT run, value FROM observations WHERE project = ? AND name = 'vlm.shot' AND run IN (${chunk.map(() => '?').join(',')})`).all(project, ...chunk);
+          for (const row of rows) {
+            const parsed = safeJson(row.value);
+            if (!parsed) continue;
+            let arr = obsByRun.get(row.run);
+            if (!arr) { arr = []; obsByRun.set(row.run, arr); }
+            arr.push(parsed);
+          }
+        }
+        for (const aid of bothAssets) {
+          const cSegs = obsByRun.get(cloudClipRun.get(aid)) ?? [];
+          const lSegs = obsByRun.get(localClipRun.get(aid)) ?? [];
+          if (!cSegs.length || !lSegs.length) continue;
+          comparedClips++;
+          const cFrames = new Set(cSegs.map((s) => String(s.framing ?? '').toLowerCase()).filter(Boolean));
+          const lFrames = new Set(lSegs.map((s) => String(s.framing ?? '').toLowerCase()).filter(Boolean));
+          if ([...cFrames].some((x) => lFrames.has(x))) framingAgree++;
+          const cMots = new Set(cSegs.map((s) => String(s.camera_motion ?? '').toLowerCase()).filter(Boolean));
+          const lMots = new Set(lSegs.map((s) => String(s.camera_motion ?? '').toLowerCase()).filter(Boolean));
+          if ([...cMots].some((x) => lMots.has(x))) motionAgree++;
+          const cOcr = cSegs.flatMap((s) => s.ocr_signs ?? []).filter(Boolean);
+          const lOcr = lSegs.flatMap((s) => s.ocr_signs ?? []).filter(Boolean);
+          if (cOcr.length) ocrCloudClips++;
+          if (lOcr.length) ocrLocalClips++;
+          if (cOcr.length && lOcr.length) ocrBothCount++;
+        }
+      }
+      vlmComparison = {
+        cloud_runs: cloudRuns,
+        cloud_moment_runs: cloudMomentRuns,
+        cloud_clips: cloudAssets.size,
+        cloud_cost_usd: Math.round(cloudCostUsd * 1e6) / 1e6,
+        cloud_mean_wall_ms: cloudWallN ? Math.round(cloudWallSum / cloudWallN) : null,
+        local_runs: localRuns,
+        local_clips: localAssets.size,
+        local_mean_wall_ms: localWallN ? Math.round(localWallSum / localWallN) : null,
+        both_clips: comparedClips,
+        framing_agreement_pct: comparedClips ? round2((framingAgree / comparedClips) * 100) : null,
+        camera_motion_agreement_pct: comparedClips ? round2((motionAgree / comparedClips) * 100) : null,
+        ocr_cloud_clips: ocrCloudClips,
+        ocr_local_clips: ocrLocalClips,
+        ocr_both_clips: ocrBothCount,
+      };
+    }
+  }
+
   return {
     project,
     ...(asset ? { asset } : {}),
@@ -2634,6 +2881,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
     range_fact_analyzers: storedFactAnalyzers,
     multi_run_count: multiRunAssets.length,
     multi_run_assets: multiRunAssets.slice(0, limit),
+    ...(vlmComparison ? { vlm_comparison: vlmComparison } : {}),
     ...(comparison ? { comparison } : {}),
     line: `${inventory.length} analyzer version${inventory.length === 1 ? '' : 's'} across ${runsIdx.byId.size} runs (${multiRunAssets.length} re-run asset-layers preserved) in ${project}.`,
   };
@@ -2668,6 +2916,7 @@ function parseListOpt(q, key) {
 export function parseFootageQuery(q) {
   const allowed = new Set([
     'project', 'view', 'asset', 'person', 'seen', 'not_seen', 'sound', 'no_speech', 'has_speech', 'speech_q',
+    'vlm_q', 'vlm_backend', 'visual_q',
     'camera_motion', 'framing', 'min_aesthetics', 'max_aesthetics', 'exclude_utility',
     'min_motion', 'max_motion', 'min_lufs', 'max_lufs', 'no_clipping', 'has_stutter',
     'device', 'day', 'from', 'to', 'place', 'in_film', 'concept', 'analyzer', 'analyzer_version',
@@ -2698,6 +2947,13 @@ export function parseFootageQuery(q) {
     no_speech: parseBoolOpt(q.get('no_speech'), 'no_speech'),
     has_speech: parseBoolOpt(q.get('has_speech'), 'has_speech'),
     speech_q: q.get('speech_q') ? String(q.get('speech_q')).trim() : null,
+    vlm_q: q.get('vlm_q') ? String(q.get('vlm_q')).trim() : null,
+    vlm_backend: (() => {
+      const vb = q.get('vlm_backend') ? String(q.get('vlm_backend')).trim().toLowerCase() : null;
+      if (vb && vb !== 'cloud' && vb !== 'local') throw new Refusal({ field: 'vlm_backend', fix: 'vlm_backend is "cloud" or "local".' });
+      return vb;
+    })(),
+    visual_q: q.get('visual_q') ? String(q.get('visual_q')).trim() : null,
     camera_motion: parseListOpt(q, 'camera_motion'),
     framing: parseListOpt(q, 'framing'),
     min_aesthetics: parseNumOpt(q.get('min_aesthetics'), 'min_aesthetics', { min: -2, max: 2 }),
@@ -2835,6 +3091,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   const speechAllowed = canSeeSpeech(reader, project, 'P');
   const speechTokens = opts.speech_q ? opts.speech_q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const vlmTokens = opts.vlm_q ? opts.vlm_q.toLowerCase().split(/\s+/).filter(Boolean) : [];
   if (speechTokens.length && !speechAllowed) {
     return {
       project,
@@ -2868,7 +3125,8 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const anList = Object.values(c.analyzers);
       const hitAn = anList.some((a) => (
         (!opts.analyzer || String(a.extractor ?? '').toLowerCase().includes(opts.analyzer))
-        && (!opts.analyzer_version || String(a.version ?? '').toLowerCase().includes(opts.analyzer_version))
+        && (!opts.analyzer_version || String(a.version ?? '').toLowerCase().includes(opts.analyzer_version)
+          || Object.values(a.backends ?? {}).some((b) => String(b.version ?? '').toLowerCase().includes(opts.analyzer_version)))
       ));
       if (!hitAn) continue;
     }
@@ -2877,11 +3135,13 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     const baseDur = dur > 0 ? dur : 1;
     const allFacts = [...c.facts, ...(storedFactsByAsset.get(aid) ?? [])];
 
+    // Place filter: matches owner place_name/cell (owner only), stored place range_fact, Vision place label, OR VLM place_setting.
     if (opts.place) {
       const ownerPlaceHit = isOwner && ((c.place_name && c.place_name.toLowerCase().includes(opts.place)) || (c.place_cell && c.place_cell.toLowerCase() === opts.place));
       const factPlaceHit = allFacts.some((f) => ['place', 'location', 'setting', 'venue', 'scene_place', 'landmark'].includes(String(f.kind).toLowerCase()) && String(f.label ?? '').toLowerCase().includes(opts.place));
       const visPlaceHit = allFacts.some((f) => f.kind === 'vision_label' && f.label.toLowerCase().includes(opts.place));
-      if (!ownerPlaceHit && !factPlaceHit && !visPlaceHit) continue;
+      const vlmPlaceHit = allFacts.some((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend) && String(f.raw?.place_setting ?? '').toLowerCase().includes(opts.place));
+      if (!ownerPlaceHit && !factPlaceHit && !visPlaceHit && !vlmPlaceHit) continue;
     }
 
     // Start with the full clip span [0, baseDur] and intersect every active time-ranged predicate!
@@ -2901,9 +3161,19 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       if (!spans.length) continue;
     }
 
+    // 2. Seen (Vision labels / VLM descriptions / stored description/action/object facts): ANY of the comma-separated labels.
     if (opts.seen?.length) {
       const hitSpans = allFacts
-        .filter((f) => (f.kind === 'vision_label' || ['shot_description', 'action', 'object', 'place'].includes(f.kind)) && opts.seen.some((w) => String(f.label ?? '').toLowerCase().includes(w) || String(f.raw?.key ?? '').toLowerCase().includes(w)))
+        .filter((f) => {
+          if (f.kind === 'vision_label' || ['shot_description', 'action', 'object', 'place'].includes(f.kind)) {
+            return opts.seen.some((w) => String(f.label ?? '').toLowerCase().includes(w) || String(f.raw?.key ?? '').toLowerCase().includes(w));
+          }
+          if (f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend)) {
+            const txt = vlmSearchText(f.raw).toLowerCase();
+            return opts.seen.some((w) => txt.includes(w));
+          }
+          return false;
+        })
         .map((f) => [f.from_s, f.to_s]);
       spans = intersectSpanLists(spans, mergeSpans(hitSpans, 0.5));
       if (!spans.length) continue;
@@ -2951,7 +3221,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     // 6. Camera motion filter
     if (opts.camera_motion?.length) {
       const cmSpans = allFacts
-        .filter((f) => f.kind === 'camera_motion' && matchCameraMotionFilter(f.label, opts.camera_motion))
+        .filter((f) => (
+          (f.kind === 'camera_motion' && matchCameraMotionFilter(f.label, opts.camera_motion))
+          || (f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend) && matchCameraMotionFilter(f.raw?.camera_motion, opts.camera_motion))
+        ))
         .map((f) => [f.from_s, f.to_s]);
       spans = intersectSpanLists(spans, mergeSpans(cmSpans, 0.5));
       if (!spans.length) continue;
@@ -2960,7 +3233,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     // 7. Framing filter
     if (opts.framing?.length) {
       const frSpans = allFacts
-        .filter((f) => f.kind === 'shot_framing' && opts.framing.includes(String(f.label ?? '').toLowerCase()))
+        .filter((f) => (
+          (f.kind === 'shot_framing' && opts.framing.includes(String(f.label ?? '').toLowerCase()))
+          || (f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend) && opts.framing.includes(String(f.raw?.framing ?? '').toLowerCase()))
+        ))
         .map((f) => [f.from_s, f.to_s]);
       spans = intersectSpanLists(spans, mergeSpans(frSpans, 0.5));
       if (!spans.length) continue;
@@ -3016,6 +3292,21 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       if (!spans.length) continue;
     }
 
+    // 12. VLM structured free-text search (across shot_description, action, place_setting, ocr_signs, lighting, expression, wardrobe, quality_notes)
+    if (vlmTokens.length || opts.vlm_backend) {
+      const vSpans = allFacts
+        .filter((f) => {
+          if (f.kind !== 'vlm_shot') return false;
+          if (opts.vlm_backend && f.raw?.backend !== opts.vlm_backend) return false;
+          if (!vlmTokens.length) return true;
+          const hay = vlmSearchText(f.raw).toLowerCase();
+          return vlmTokens.every((t) => hay.includes(t));
+        })
+        .map((f) => [f.from_s, f.to_s]);
+      spans = intersectSpanLists(spans, mergeSpans(vSpans, 0.5));
+      if (!spans.length) continue;
+    }
+
     // Build rich match record for each surviving [from_s, to_s] span.
     for (const [fa, fb] of spans) {
       const spanDur = round2(fb - fa);
@@ -3034,6 +3325,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const qualF = ovFacts.find((f) => f.kind === 'visual_quality');
       const frameF = ovFacts.find((f) => f.kind === 'shot_framing');
       const silF = ovFacts.find((f) => f.kind === 'speech_silence');
+      const vlmF = ovFacts
+        .filter((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend))
+        .sort((x, y) => ((y.raw?.pass === 'moment' ? 4 : 0) + (y.raw?.backend === 'cloud' ? 2 : 0)) - ((x.raw?.pass === 'moment' ? 4 : 0) + (x.raw?.backend === 'cloud' ? 2 : 0)))[0] ?? null;
 
       const aes = qualF?.raw?.aesthetics_mean ?? c.quality?.aesthetics_mean ?? null;
       const spd = camF?.raw?.speed_mean ?? c.motion?.camera_speed_mean ?? null;
@@ -3072,6 +3366,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           loudness: loudF ? { label: loudF.label, ...loudF.raw } : null,
           visual_quality: qualF ? { label: qualF.label, ...qualF.raw } : null,
           framing: frameF ? { label: frameF.label, ...frameF.raw } : null,
+          ...(vlmF ? { vlm: { ...vlmF.raw, run: vlmF.analyzer?.run ?? null } } : {}),
           no_speech: !!silF,
           ...(silF ? { speech_silence: silF.raw } : {}),
           held_frames: c.motion?.held_frames ?? 0,

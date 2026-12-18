@@ -13,6 +13,7 @@ import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { underHold, recordUnderHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage-analysis.mjs';
+import { vlmSearchText } from './vlm.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SOUND_EVENT_FLOOR = 0.35;
@@ -236,7 +237,7 @@ function buildCorpus(store, project, reader, { bound = null, includeHistory = fa
   // analyzer runs remain queryable and comparable alongside newer runs.
   if (includeHistory) {
     const runsIdx = loadRunsIndex(store, project);
-    const HIST_NAMES = ['segment.moment', 'speech.text', 'music.mark', 'music.phrase', 'music.entry', 'music.ending', 'music.section', 'sound.windows'];
+    const HIST_NAMES = ['segment.moment', 'speech.text', 'music.mark', 'music.phrase', 'music.entry', 'music.ending', 'music.section', 'sound.windows', 'vlm.shot'];
     const obsRows = store.db.prepare(`SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
       FROM observations
       WHERE project = ? AND asset IS NOT NULL AND name IN (${HIST_NAMES.map(() => '?').join(',')})
@@ -281,13 +282,13 @@ function buildCorpus(store, project, reader, { bound = null, includeHistory = fa
         if ((r.name.startsWith('music.') || r.name.startsWith('speech.')) && heardHeld(hold, muted(r.run))) continue;
         if (overlaps(...heardRange(r.name, fromS, toS), hold)) continue;
       }
-      const kindMap = { 'segment.moment': 'moment', 'speech.text': 'speech', 'music.mark': 'music_mark', 'music.phrase': 'music_phrase', 'music.entry': 'music_entry', 'music.ending': 'music_ending', 'music.section': 'music_section' };
+      const kindMap = { 'segment.moment': 'moment', 'speech.text': 'speech', 'music.mark': 'music_mark', 'music.phrase': 'music_phrase', 'music.entry': 'music_entry', 'music.ending': 'music_ending', 'music.section': 'music_section', 'vlm.shot': 'vlm_shot' };
       facts.push({
         id: r.id,
         subject: rangeUri(r.asset, r.t_in ?? String(fromS), r.t_out ?? String(toS)),
         asset: r.asset, from_s: fromS, to_s: toS,
         kind: kindMap[r.name] ?? r.name,
-        label: r.name === 'segment.moment' ? (Array.isArray(val?.why) && val.why.length ? val.why.join(', ') : 'moment') : (val?.kind ?? val?.speaker ?? r.name),
+        label: r.name === 'segment.moment' ? (Array.isArray(val?.why) && val.why.length ? val.why.join(', ') : 'moment') : r.name === 'vlm.shot' ? (val?.shot_description || val?.action || 'vlm shot') : (val?.kind ?? val?.speaker ?? r.name),
         value: safeObs.value, raw: safeObs.value,
         confidence: typeof val?.confidence === 'number' ? val.confidence : null,
         source: 'measured', checked: 'measured', checked_by: null,
@@ -371,7 +372,9 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
     if (qTokens.length) {
       const valText = f.kind === 'speech'
         ? String(f.value?.text ?? '')
-        : (typeof f.value === 'string' ? f.value : '');
+        : f.kind === 'vlm_shot'
+          ? vlmSearchText(f.raw ?? f.value)
+          : (typeof f.value === 'string' ? f.value : '');
       const hay = `${f.kind} ${f.label ?? ''} ${f.note ?? ''} ${valText}`.toLowerCase();
       if (!qTokens.every((t) => hay.includes(t))) continue;
     }

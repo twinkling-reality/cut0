@@ -23,7 +23,8 @@ export const BASES = ['measured', 'judged'];
 // (anthropic). run.route: where a run's model calls go, Anthropic (anthropic) or Fireworks
 // (fireworks); see runner.mjs. run.versions_max: the most versions one run may make, whatever its
 // agent.film_parts: owner-signed delegation letting connected lanes call film_parts even when
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'agent.film_parts': 'boolean' };
+// owner scenes exist. vlm.cloud: opt-in cloud vision keyframes for unheld clips only (default false).
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean' };
 const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.

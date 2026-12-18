@@ -281,6 +281,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
           loudness: prof?.loudness ?? null,
           sound: prof?.sound ?? null,
           quality: prof?.quality ?? null,
+          vlm: prof?.vlm ?? null,
           moments: prof?.moments ?? [],
           analyzers: prof?.analyzers ?? {},
         }];
@@ -398,6 +399,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
           loudness: row.loudness,
           sound: row.sound,
           quality: row.quality,
+          vlm: row.vlm,
           moments: row.moments,
           analyzers: row.analyzers,
         };
@@ -464,6 +466,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
         loudness: prof.loudness,
         sound: prof.sound,
         quality: prof.quality,
+        vlm: prof.vlm ?? null,
         moments: prof.moments,
         analyzers: prof.analyzers,
       } : null,
