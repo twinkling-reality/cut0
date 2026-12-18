@@ -1,65 +1,94 @@
-
+/* Techniques (techniques.js) on the tokens of board.css, in the Library's three boxes with the
+   Library's and the Breakdown's own values (library.css, breakdown.css): the same ground, greys,
+   two type sizes, squircles, corner marks and key caps. Everything is placed by techniques.js in
+   window pixels. */
 .techniques { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .techniques > * { position: absolute; }
 
-
+/* The top line is the frame's (frame.js): the film's name, how many techniques pale. */
 .techniques .tq-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 
-.techniques .tq-groups { display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; overscroll-behavior: contain; }
-.techniques .tq-groups::-webkit-scrollbar { display: none; }
-.techniques .tq-group, .techniques .tq-row { flex: none; display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.techniques .tq-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
-.techniques .tq-group:first-child { margin-top: 0; }
+.techniques .tq-groups { display: flex; flex-direction: column; overflow: hidden; }
+.techniques .tq-group, .techniques .tq-kind { display: flex; align-items: center; flex: none; height: 22px; margin: 10px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; color: var(--ink-3); }
+.techniques .tq-col > .tq-kind:first-child { margin-top: 0; }
 .techniques .tq-group.open { color: var(--ink); }
-.techniques .tq-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.techniques .tq-group-n { margin-left: auto; letter-spacing: 0; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.techniques .tq-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.techniques .tq-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.techniques .tq-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.techniques .tq-row.on .tq-row-text { color: var(--ink); font-weight: 600; }
+.techniques .tq-row, .techniques .tq-line { display: flex; align-items: center; flex: none; gap: var(--row); width: 100%; height: 24px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
+.techniques .tq-row-text, .techniques .tq-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.techniques .tq-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.techniques .tq-row.on .tq-row-text, .techniques .tq-line.chosen .tq-line-name { color: var(--ink); font-weight: 600; }
 .techniques .tq-row.on .tq-row-count { color: var(--ink); }
-.techniques .tq-group.cur, .techniques .tq-row.cur .tq-row-text { color: var(--ink); font-weight: 600; }
-.techniques .tq-pale { flex: none; margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
 .techniques .tq-said { flex: none; margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
 
-.techniques .tq-centre { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+.techniques .tq-centre { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+.techniques .tq-centre.long { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+.techniques .tq-centre.long::after { content: ''; display: block; height: 32px; }
+.techniques .tq-centre.long[data-show=words] { -webkit-mask-image: linear-gradient(to bottom, transparent 8px, #000 8px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, transparent 8px, #000 8px, #000 calc(100% - 32px), transparent); }
+.techniques .tq-centre.long[data-show=words]::after { height: 64px; }
 .techniques .tq-space { position: relative; }
 .techniques .tq-cell { position: absolute; left: 0; top: 0; cursor: pointer; }
-.techniques .tq-pic { position: absolute; overflow: visible; border-radius: var(--r, 0); background: none; }
-.techniques .tq-large { position: absolute; overflow: visible; border-radius: var(--r, 0); background: none; }
-.techniques .tq-pic.empty, .techniques .tq-large.empty { background: var(--chapter-empty); }
-.techniques .empty[data-still=none] { background: none; border: 1px solid var(--hair); }
+.techniques .tq-cell .tq-pic { position: absolute; }
+/* Each is the shared picture (picture.js); a place with no picture, one coming or none ever, is
+   its empty fill with no outline (board.css). */
+.techniques .tq-pic, .techniques .tq-large, .techniques .tq-moment { overflow: visible; border-radius: var(--r, 0); }
 .techniques .tq-img, .techniques .tq-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
-.techniques .tq-cell-name { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; }
-.techniques .tq-cell-name > span { max-width: 100%; white-space: nowrap; overflow: hidden; }
-.techniques .tq-cell-at { position: absolute; left: 0; right: 0; text-align: center; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+@supports (corner-shape: squircle) { .techniques .tq-pic, .techniques .tq-large, .techniques .tq-moment, .techniques .tq-img, .techniques .tq-video { corner-shape: squircle; } }
+/* A technique's name under its picture: whole, in two lines when it is wider than its place (its
+   row is then a line higher, techniques.js), an ellipsis only past two. */
+.techniques .tq-cell-name { position: absolute; left: 0; right: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); }
 .techniques .tq-cell.chosen .tq-cell-name { color: var(--ink); }
-.techniques .tq-measure { visibility: hidden; left: -10000px; right: auto; top: 0; }
-.techniques .tq-measure > span { max-width: none; white-space: pre; overflow: visible; }
-@supports (corner-shape: squircle) { .techniques .tq-pic, .techniques .tq-large, .techniques .tq-img, .techniques .tq-video { corner-shape: squircle; } }
+/* Where a name's width in one line is measured. */
+.techniques .tq-measure { visibility: hidden; left: -10000px; right: auto; top: 0; display: block; white-space: pre; }
+/* The pointer over a technique not chosen: its picture's corner marks at low strength; over an
+   example not in hand, its underline at low strength. Pressed, either gives a little (scale 0.97).
+   None of it moves with Reduce motion. */
+.techniques .tq-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
+  --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
+    var(--c) left bottom / 8px 2px no-repeat, var(--c) left bottom / 2px 8px no-repeat, var(--c) right bottom / 8px 2px no-repeat, var(--c) right bottom / 2px 8px no-repeat; }
+.techniques .tq-cell:not(.chosen):hover .tq-pic::after { opacity: 0.3; }
+.techniques .tq-moment:not(.on)::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); opacity: 0; }
+.techniques .tq-moment:not(.on):hover::after { opacity: 0.3; }
+.techniques .tq-pic, .techniques .tq-moment { transition: transform 120ms ease-out; }
+.techniques .tq-cell:active .tq-pic, .techniques .tq-moment:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .techniques .tq-pic, .techniques .tq-moment { transition: none; }
+  .techniques .tq-cell:active .tq-pic, .techniques .tq-moment:active { transform: none; }
+}
+/* The chosen mark: four thin ink corner marks, as in the Library. */
 .techniques .tq-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
 .techniques .tq-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }
 .techniques .tq-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
 .techniques .tq-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
 .techniques .tq-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
 .techniques .tq-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
-.techniques .tq-more { position: absolute; left: 0; top: 0; margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); white-space: nowrap; }
-.techniques .tq-plain { margin: 8px 0 0 8px; max-width: 30em; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.techniques .tq-rules { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
-.techniques .tq-rule { display: flex; gap: var(--gap); margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
-.techniques .tq-rule-text { min-width: 0; overflow-wrap: anywhere; }
+/* Names in two columns, 24 apart; techniques.js measures them in the strong weight. */
+.techniques .tq-cols { display: flex; align-items: flex-start; gap: 24px; margin: 8px 8px 0; }
+.techniques .tq-col { display: flex; flex-direction: column; flex: none; }
+.techniques .tq-measuring .tq-line-name { font-weight: 600; }
+/* Under folded names: one line with the count of the rest, in the tone of what is absent. */
+.techniques .tq-more { display: block; height: 24px; margin: 0 8px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; white-space: nowrap; cursor: pointer; }
+.techniques .tq-lines { display: flex; flex-direction: column; margin: 8px 8px 0; }
+/* What a group with nothing in it says, in the grey of a value that is absent. */
+.techniques .tq-plain { margin: 8px 22px 0 8px; font-size: var(--text-size); line-height: 24px; color: var(--ink-3); }
+
+.techniques .tq-rule { display: flex; align-items: baseline; gap: var(--row); margin: 0; padding: 3px 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.techniques .tq-rule-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .techniques .tq-rule-pale { flex: none; color: var(--ink-3); }
 
-
+/* The right box: the example in hand large at its own shape; under it (beside it when upright) the
+   technique's name in the Library's name style, its one sentence, its examples as the Library's
+   strip of moments (the one in hand underlined), then label and value rows, a value one line. */
 .techniques .tq-words { display: flex; flex-direction: column; overflow: hidden; }
-.techniques .tq-title { margin: 0; font-size: 24px; line-height: 30px; font-weight: var(--title-weight); letter-spacing: -0.015em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
-.techniques .tq-def { margin: 8px 0 0; max-width: 34em; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
-.techniques .tq-rows { display: grid; grid-template-columns: 104px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.techniques .tq-name { flex: none; margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+.techniques .tq-def { flex: none; margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.techniques .tq-strip { display: flex; flex: none; flex-wrap: nowrap; gap: 6px; margin-top: var(--gap); padding-bottom: 6px; overflow: hidden; }
+.techniques .tq-moment { position: relative; flex: none; padding: 0; border: 0; cursor: pointer; }
+.techniques .tq-moment:not(.pic-empty) { background: none; }
+.techniques .tq-moment.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); }
+.techniques .tq-rows { display: grid; grid-template-columns: 104px 1fr; column-gap: var(--gap); row-gap: 6px; flex: none; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .techniques .tq-rows dt { color: var(--ink-3); }
-.techniques .tq-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.techniques .tq-rows dd { margin: 0; min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
 .techniques .tq-rows dd.tq-pale-v { color: var(--ink-3); }
-.techniques .tq-large-cap { margin-bottom: 18px; }
-.techniques .tq-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.techniques .tq-clip-at { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
