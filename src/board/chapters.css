@@ -23,9 +23,15 @@
 
 .chapters .chapter-count { position: absolute; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; pointer-events: none; }
 
-.chapters .chapter-chosen { position: absolute; display: flex; flex-direction: column; pointer-events: auto; }
+.chapters .chapter-large { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; }
+.chapters .chapter-large.empty { background: var(--chapter-empty); }
+.chapters .chapter-large > img, .chapters .chapter-large > video { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; border-radius: var(--r, 0px); }
+@supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video { corner-shape: squircle; } }
+.chapters .chapter-chosen { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
+.chapters .chapter-part-name { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); }
+.chapters .chapter-versions { margin: var(--row) 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
 .chapters .chapter-sub { display: flex; gap: var(--gap); width: max-content; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.chapters .chapter-reading { width: 60ch; max-width: calc(100vw - 24px); margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.chapters .chapter-reading { width: 100%; max-width: 60ch; margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
 .chapters .chapter-reading p { margin: 0 0 var(--row); }
 .chapters .reading-version { font-weight: var(--name-weight); }
 .chapters .reading-none, .chapters .reading-context, .chapters .reading-who, .chapters .reading-status { color: var(--ink-3); }
@@ -41,8 +47,6 @@
 .chapters .reading-list { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--block); row-gap: var(--row); margin: 0; }
 .chapters .reading-list dt { color: var(--ink-3); }
 .chapters .reading-list dd { margin: 0; }
-.chapters .item video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0px); }
-@supports (corner-shape: squircle) { .chapters .item video { corner-shape: squircle; } }
 
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
 .chapters .chapter-title { position: absolute; margin: 0; font-size: calc(var(--cap) / 0.727); line-height: 1; font-weight: var(--title-weight); letter-spacing: 0.02em; text-transform: uppercase; color: var(--ink); white-space: nowrap; max-width: 76vw; overflow: hidden; text-overflow: ellipsis; }
@@ -91,5 +95,5 @@
 .chapters .compare-reading { position: absolute; pointer-events: auto; }
 .chapters .compare-reading .chapter-reading { margin-top: 0; }
 
-.chapters.playing-large .item:not(.large), .chapters.playing-large .joins, .chapters.playing-large .labels, .chapters.playing-large .chapter-mark { opacity: 0.15; }
-.chapters .item.large { z-index: 2; }
+.chapters .item video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0px); }
+@supports (corner-shape: squircle) { .chapters .item video { corner-shape: squircle; } }

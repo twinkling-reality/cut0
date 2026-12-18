@@ -9,6 +9,7 @@ import { agentsTag, agentsList } from './chapters-agents.js';
 const PICK = { w: 492 / 1920, step: 690 / 1920, tall: 0.4 };
 const EDGE = { left: 0.12, right: 0.07 };
 const EMPTY = { node: null, preview: null };
+const LARGE = { tall: 360, clear: 24, beside: 32, words: 320, column: 440, swap: 150, round: 28 };
 
 const shapes = new Map();
 let told = null;
@@ -31,7 +32,7 @@ export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in >
 
 const MARK = { out: 6 };
 const TITLE = { top: 0.13, clear: 40 };
-const NAME = { under: 12, line: 14, lines: 2, count: 4, block: 24, dot: 12 };
+const NAME = { under: 12, line: 14, lines: 2, count: 4, dot: 12 };
 
 let ctx = null;
 function nameWidth(text, weight) {
@@ -73,6 +74,19 @@ export function chaptersRow(parts, W, H, shape = () => null) {
     return r;
   });
   return { items, parts, height: ph, gap, top, left, right: left + room, byKey: new Map(items.map((r) => [r.key, r])) };
+}
+
+export function largeOf(st, ch, W, H, a) {
+  const rowBottom = st.row.top + st.row.height;
+  const top = rowBottom + NAME.under + (NAME.lines + 1) * NAME.line + NAME.count + LARGE.clear;
+  const bottom = H - 0.08 * H - 22 - LARGE.clear;
+  const left = st.row.left;
+  const item = st.row.items[ch.index];
+  if (ch.question && item?.empty) return { top, bottom, left, pic: null, words: { x: left, w: Math.min(LARGE.column, st.row.right - left) } };
+  const hh = Math.max(0, Math.min(LARGE.tall, bottom - top, (st.row.right - left - LARGE.beside - LARGE.words) / a));
+  const pic = { x: left, y: top, w: hh * a, h: hh };
+  const x = left + pic.w + LARGE.beside;
+  return { top, bottom, left, pic, words: { x, w: Math.min(LARGE.column, st.row.right - x) } };
 }
 
 // A still's shape, read once it is decoded: its inside after any black bars are trimmed (canvas.js
@@ -153,7 +167,7 @@ export function renderChapters(root, st, on) {
   const level = compare ? '2' : '1';
   const was = root.dataset.level;
   const turn = !!was && was !== level && !calm;
-  const fromEl = turn ? (level === '2' ? st.media.get(`pic:part:${ch?.part.id}`) : cmpLayer.querySelector('.compare-item.chosen')) : null;
+  const fromEl = turn ? (level === '2' ? world.querySelector(':scope > .chapter-large') : cmpLayer.querySelector('.compare-item.chosen')) : null;
   const from = fromEl?.getBoundingClientRect() ?? null;
   root.dataset.level = level;
   const keep = new Set();
@@ -170,10 +184,7 @@ export function renderChapters(root, st, on) {
     el.style.setProperty('--r', `${0.35 * Math.min(r.w, r.h)}px`);
     const img = r.empty ? null : still(st, r);
     if (!r.empty) shapeOf(st.media.get(`still:${r.key}`));
-    const video = !compare && st.chap.play?.key === r.key ? st.chap.play.el : null;
-    const kids = [img, video].filter(Boolean);
-    if (kids.length !== el.children.length || kids.some((k, i) => el.children[i] !== k)) el.replaceChildren(...kids);
-    if (video && img?.dataset.trim) video.style.setProperty('object-view-box', img.dataset.trim);
+    if (img ? el.firstChild !== img || el.children.length !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
     if (el.parentNode !== layer) layer.append(el);
   }
   for (const [k, el] of st.media) if (k.startsWith('pic:') && !keep.has(k)) { el.remove(); st.media.delete(k); }
@@ -226,17 +237,44 @@ export function renderChapters(root, st, on) {
       words.push(count);
     }
   });
+  labels.replaceChildren(...words);
+  let large = world.querySelector(':scope > .chapter-large');
+  let column = world.querySelector(':scope > .chapter-chosen');
+  const held0 = ch ? st.row.items[ch.index] : null;
+  const place = held0 ? largeOf(st, ch, W, H, held0.empty ? 16 / 9 : shapeKnown(st, held0.it) ?? 16 / 9) : null;
+  if (place?.pic) {
+    if (!large) { large = h('div', { class: 'chapter-large' }); world.append(large); }
+    const p = place.pic;
+    large.classList.toggle('empty', held0.empty);
+    large.dataset.part = String(ch.index);
+    large.dataset.key = held0.key;
+    Object.assign(large.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
+    large.style.setProperty('--r', `${Math.min(0.35 * Math.min(p.w, p.h), LARGE.round)}px`);
+    const lr = { key: `large:${held0.key}`, it: held0.it };
+    const img = held0.empty ? null : still(st, lr);
+    if (!held0.empty) shapeOf(st.media.get(`still:${lr.key}`));
+    const video = !compare && st.chap.play?.key === ch.key ? st.chap.play.el : null;
+    if (video && img?.dataset.trim) video.style.setProperty('object-view-box', img.dataset.trim);
+    const kids = [img, video].filter(Boolean);
+    if (kids.length !== large.children.length || kids.some((k, i) => large.children[i] !== k)) large.replaceChildren(...kids);
+  } else if (large) { large.remove(); large = null; }
   if (ch) {
     const node = ch.part.node;
     const sub = inFilm(node)
       ? [h('span', { text: `Starts ${time(node.in)}` }), h('span', { text: `${time(node.out - node.in)} long` })]
       : [h('span', { text: currentOf(node)?.state === 'not built' ? 'Not built yet' : 'Planned' })];
+    const n = versionsOf(node).list.length;
     const block = readingOf(st, ch);
-    const col = h('div', { class: 'chapter-chosen', 'data-part': String(ch.index) }, h('div', { class: 'chapter-sub' }, ...sub), ...(block ? [block] : []));
-    Object.assign(col.style, { left: `${st.row.left}px`, top: `${rowBottom + NAME.under + (NAME.lines + 1) * NAME.line + NAME.count + NAME.block}px` });
-    words.push(col);
-  }
-  labels.replaceChildren(...words);
+    const kids = [h('p', { class: 'chapter-part-name', text: node.name }), h('div', { class: 'chapter-sub' }, ...sub),
+      ...(n >= 2 ? [h('p', { class: 'chapter-versions', text: `${n} versions` })] : []), ...(block ? [block] : [])];
+    if (!column) { column = h('div', { class: 'chapter-chosen' }); world.append(column); }
+    column.replaceChildren(...kids);
+    column.dataset.part = String(ch.index);
+    Object.assign(column.style, { left: `${place.words.x}px`, top: `${place.top}px`, width: `${place.words.w}px`, maxHeight: `${Math.max(0, place.bottom - place.top)}px` });
+  } else if (column) { column.remove(); column = null; }
+  const swapped = !!ch && st.chap.shownPart !== ch.index && st.chap.shownPart != null && !compare && !turn && !calm;
+  st.chap.shownPart = ch ? ch.index : null;
+  if (swapped) for (const x of [large, column]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LARGE.swap, easing: 'ease-out' });
   const fixed = top.querySelector(':scope > .chapter-fixed') ?? top.appendChild(h('div', { class: 'chapter-fixed' }));
   const title = h('h1', { class: 'chapter-title', text: compare ? ch.part.node.name ?? '' : st.title ?? '' });
   title.style.setProperty('--cap', `${0.049 * H}px`);
@@ -246,9 +284,9 @@ export function renderChapters(root, st, on) {
   const filmName = compare ? h('p', { class: 'chapter-film-name', text: st.title ?? '' }) : null;
   if (filmName) Object.assign(filmName.style, { left: `${EDGE.left * W}px`, top: `${tTop - 0.12 * size - 22}px` });
   if (compare) renderCompare(cmpLayer, st, ch, W, H); else cmpLayer.replaceChildren();
-  const context = compare ? null : labels.querySelector('.reading-context');
+  const context = compare ? null : column?.querySelector('.reading-context') ?? null;
   if (context && st.chap.why) {
-    context.style.maxHeight = `${Math.max(3 * 20, H - 24 - context.getBoundingClientRect().top)}px`;
+    context.style.maxHeight = `${Math.max(3 * 20, place.bottom - context.getBoundingClientRect().top)}px`;
     let t = 0;
     context.addEventListener('scroll', () => { context.classList.add('scrolling'); clearTimeout(t); t = setTimeout(() => context.classList.remove('scrolling'), 700); }, { passive: true });
   }
@@ -269,39 +307,23 @@ export function renderChapters(root, st, on) {
     if (fresh.length) st.agents.lines(fresh);
     st.agentsAsked = new Set([...(st.agentsAsked ?? []), ...made.lanes]);
   }
+  if (column) column.style.visibility = list ? 'hidden' : '';
   fixed.replaceChildren(...[filmName, title, tag, list, bar].filter(Boolean));
   if (title.scrollWidth > title.clientWidth + 1) title.style.setProperty('--cap', `${0.049 * H * (title.clientWidth / title.scrollWidth) * 0.98}px`);
   for (const el of [...top.children]) if (el !== world && el !== fixed && el !== cmpLayer) el.remove();
   world.getAnimations().forEach((a) => a.cancel());
   world.style.visibility = compare && !turn ? 'hidden' : '';
   if (turn) {
-    const toEl = level === '2' ? cmpLayer.querySelector('.compare-item.chosen') : st.media.get(`pic:part:${ch?.part.id}`);
+    const toEl = level === '2' ? cmpLayer.querySelector('.compare-item.chosen') : large;
     const to = toEl?.getBoundingClientRect();
     const ease = { duration: 260, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
     if (from && to?.width && to.height) {
       toEl.animate([{ transformOrigin: '0 0', transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { transformOrigin: '0 0', transform: 'none' }], ease);
     }
-    const coming = level === '2' ? [...cmpLayer.children] : [...layer.children, joins, labels, mark];
+    const coming = level === '2' ? [...cmpLayer.children] : [...layer.children, joins, labels, mark, column].filter(Boolean);
     for (const el of coming) if (el !== toEl) el.animate([{ opacity: 0 }, { opacity: 1 }], ease);
     if (level === '2') world.animate([{ opacity: 1 }, { opacity: 0 }], ease).finished.then(() => { if (root.dataset.level === '2') world.style.visibility = 'hidden'; }, () => {});
   }
-  const pl = st.chap.play;
-  const el = pl && !compare ? st.media.get(`pic:${pl.key}`) : null;
-  root.classList.toggle('playing-large', !!el);
-  for (const x of layer.children) if (x !== el && x.style.transform) x.style.transform = '';
-  if (el) {
-    const q = el.getBoundingClientRect();
-    const t0 = tTop + size + 24;
-    const t1 = H - 0.08 * H - 22 - 24;
-    const a = q.width / q.height;
-    const hh = Math.min(t1 - t0, (W * 0.768) / a);
-    const ww = hh * a;
-    const k = hh / q.height;
-    el.classList.add('large');
-    el.style.transformOrigin = '0 0';
-    el.style.transform = `translate(${(W - ww) / 2 - q.left}px, ${t0 + (t1 - t0 - hh) / 2 - q.top}px) scale(${k})`;
-  }
-  for (const x of layer.querySelectorAll('.item.large')) if (x !== el) x.classList.remove('large');
 }
 
 export function stateOf(v, node) {
