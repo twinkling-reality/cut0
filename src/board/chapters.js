@@ -7,10 +7,16 @@ import { renderCompare } from './chapters-compare.js';
 import { agentsTag, agentsList, agoOf } from './chapters-agents.js';
 import { renderAsk, askedBlock, askTarget } from './chapters-ask.js';
 
-const PICK = { w: 492 / 1920, step: 690 / 1920, tall: 0.4 };
-const EDGE = { left: 0.12, right: 0.07 };
+const PICK = { w: 492 / 1920, tall: 0.4, gap: (690 - 492) / 492 };
+const EDGE = { left: 0.05, right: 0.07 };
+const PAGE = { top: 0.05, topLeast: 44, under: 16, gutter: 48, large: 0.44, bottom: 0.08, keys: 22, clear: 24 };
 const EMPTY = { node: null, preview: null };
-const LARGE = { tall: 360, clear: 24, beside: 32, words: 320, column: 440, swap: 150, round: 28 };
+const ROUTE = { vh: 0.45, pad: 0.1, padLeast: 6, rise: 0.35, corner: 24, under: 8, label: 14, clear: 12 };
+const NAME = { under: 12, line: 14, lines: 2, dot: 12 };
+const WORDS = { clear: 24, column: 440, share: 0.55, beside: 40, askedLeast: 150 };
+const MARK = { out: 6 };
+const ASKROW = { high: 28, over: 12, clear: 16 };
+const LABELS_AT = 30;
 
 const shapes = new Map();
 let told = null;
@@ -30,64 +36,134 @@ function versionsOf(node) {
 }
 const questionOf = (node) => node.choices.find((c) => c.kind === 'decision' && c.status === 'open' && c.question) ?? null;
 
-const MARK = { out: 6 };
-const TITLE = { top: 0.13, clear: 40 };
-const NAME = { under: 12, line: 14, lines: 2, count: 4, dot: 12 };
-
 let ctx = null;
-function nameWidth(text, weight) {
+function measure(text, font, spacing = '0px') {
   if (typeof document === 'undefined') return text.length * 8;
   ctx ??= document.createElement('canvas').getContext('2d');
-  ctx.font = `${weight} 11px Inter, system-ui, sans-serif`;
-  ctx.letterSpacing = '0.66px';
-  return ctx.measureText(text.toUpperCase()).width;
+  ctx.font = font;
+  ctx.letterSpacing = spacing;
+  return ctx.measureText(text).width;
 }
-function nameLines(text, room, weight = 400, measure = nameWidth) {
+const nameWidth = (text, weight) => measure(text.toUpperCase(), `${weight} 11px Inter, system-ui, sans-serif`, '0.66px');
+const labelWidth = (text) => measure(text, '600 11px Inter, system-ui, sans-serif');
+function nameLines(text, room, weight = 400) {
   const lines = [];
   let line = '';
   for (const w of String(text ?? '').split(/\s+/).filter(Boolean)) {
     const next = line ? `${line} ${w}` : w;
-    if (measure(next, weight) <= room) { line = next; continue; }
+    if (nameWidth(next, weight) <= room) { line = next; continue; }
     if (!line || lines.length === NAME.lines - 1) break;
     lines.push(line);
-    line = measure(w, weight) <= room ? w : '';
+    line = nameWidth(w, weight) <= room ? w : '';
     if (!line) break;
   }
   if (line) lines.push(line);
   return lines;
 }
 
-export function chaptersRow(parts, W, H, shape = () => null) {
-  const left = EDGE.left * W;
-  const room = W - EDGE.right * W - left;
-  const most = Math.min((PICK.w * W * 9) / 16, PICK.tall * H);
-  const gapOf = (ph) => (ph * 16 / 9) * ((PICK.step - PICK.w) / PICK.w);
-  const shaped = parts.map((p) => { const pic = inFilm(p.node) ? p.pic : null; return { p, pic, a: pic ? shape(pic) ?? 16 / 9 : 16 / 9 }; });
-  const sum = shaped.reduce((s, x) => s + x.a, 0) + Math.max(0, parts.length - 1) * gapOf(1);
-  const ph = sum > 0 ? Math.min(most, room / sum) : most;
-  const gap = gapOf(ph);
-  const top = TITLE.top * H + titleSize(H) + TITLE.clear;
-  let x = left;
-  const items = shaped.map(({ p, pic, a }, i) => {
-    const r = { key: `part:${p.id}`, it: pic ?? EMPTY, empty: !pic, part: i, x, y: top, w: ph * a, h: ph };
-    x += r.w + gap;
-    return r;
-  });
-  return { items, parts, height: ph, gap, top, left, right: left + room, byKey: new Map(items.map((r) => [r.key, r])) };
+export const titleSize = (H) => (0.049 * H) / 0.727;
+
+export function bandOf(W, H) {
+  const line = Math.max(PAGE.topLeast, PAGE.top * H);
+  const keysTop = H - PAGE.bottom * H - PAGE.keys;
+  const top = line + PAGE.under;
+  const x0 = W / 2 + PAGE.gutter / 2;
+  const x1 = W - EDGE.right * W;
+  const askBottom = PAGE.bottom * H + PAGE.keys + ASKROW.over;
+  const askTop = H - askBottom - ASKROW.high;
+  return {
+    line, left: EDGE.left * W, right: W / 2 - PAGE.gutter / 2, top, bottom: keysTop - PAGE.clear,
+    half: { x0, x1, top, most: PAGE.large * H, askBottom, wordsBottom: askTop - ASKROW.clear },
+  };
 }
 
-export function largeOf(st, ch, W, H, a) {
-  const rowBottom = st.row.top + st.row.height;
-  const top = rowBottom + NAME.under + (NAME.lines + 1) * NAME.line + NAME.count + LARGE.clear;
-  const bottom = H - 0.08 * H - 22 - LARGE.clear;
-  const left = st.row.left;
-  const item = st.row.items[ch.index];
-  if (ch.question && item?.empty) return { top, bottom, left, pic: null, words: { x: left, w: Math.min(LARGE.column, st.row.right - left) } };
-  const hh = Math.max(0, Math.min(LARGE.tall, bottom - top, (st.row.right - left - LARGE.beside - LARGE.words) / a));
-  const pic = { x: left, y: top, w: hh * a, h: hh };
-  const x = left + pic.w + LARGE.beside;
-  return { top, bottom, left, pic, words: { x, w: Math.min(LARGE.column, st.row.right - x) } };
+const WRAP = { gap: 28, out: 0.5, back: 0.2, lead: 1 };
+function mapAt(parts, P, shape, room = Infinity) {
+  const vh = ROUTE.vh * P;
+  const gap = PICK.gap * (16 / 9) * P;
+  const pad = Math.max(ROUTE.padLeast, ROUTE.pad * P);
+  const rise = ROUTE.rise * gap;
+  const lift = ROUTE.clear + ROUTE.label + ROUTE.under + vh;
+  const items = [];
+  const versions = [];
+  const routes = [];
+  const rows = [[]];
+  let x = 0;
+  let reach = -Infinity;
+  const first = parts.length && versionsOf(parts[0].node).others.length ? rise : 0;
+  parts.forEach((p, i) => {
+    const pic = inFilm(p.node) ? p.pic : null;
+    const a = pic ? shape(pic) ?? 16 / 9 : 16 / 9;
+    const { others } = versionsOf(p.node);
+    const w = P * a;
+    const vws = others.map((v) => ((v.preview?.id && v.state !== 'not built' ? shape({ node: p.node, preview: v.preview }) ?? 16 / 9 : 16 / 9) * vh));
+    const place = (at) => (others.length && at - rise < reach + 2 * pad ? reach + 2 * pad + rise : at);
+    let at = place(x);
+    const end = (s) => Math.max(s + w + WRAP.out * gap, others.length ? s + vws.reduce((n, v) => n + v + pad, -pad) : -Infinity);
+    if (rows.at(-1).length && end(at) - (rows.length === 1 ? -first : 0) > room) {
+      rows.push([]);
+      reach = -Infinity;
+      at = WRAP.lead * gap;
+    }
+    const r = { key: `part:${p.id}`, it: pic ?? EMPTY, empty: !pic, part: i, row: rows.length - 1, x: at, y: 0, w, h: P };
+    rows.at(-1).push(r);
+    items.push(r);
+    if (others.length) {
+      let sx = at;
+      const mine = others.map((v, k) => {
+        const it = { node: p.node, preview: v.preview?.id && v.state !== 'not built' ? v.preview : null };
+        const o = { key: `ver:${v.id}`, it: it.preview ? it : EMPTY, empty: !it.preview, part: i, row: r.row, index: k + 1, v, x: sx, y: 0, w: vws[k], h: vh };
+        sx += vws[k] + pad;
+        return o;
+      });
+      versions.push(...mine);
+      reach = sx - pad;
+      routes.push({ part: i, up: at - rise, versions: mine });
+    }
+    x = at + w + gap;
+  });
+  let y = 0;
+  const lines = rows.map((row) => {
+    const tall = row.some((r) => routes.some((b) => b.part === r.part));
+    y += tall ? lift : 0;
+    const at = y;
+    for (const r of row) r.y = at;
+    y += P + NAME.under + NAME.lines * NAME.line + WRAP.gap;
+    return at;
+  });
+  for (const v of versions) v.y = lines[v.row] - lift;
+  const turns = [];
+  for (let k = 0; k + 1 < rows.length; k++) {
+    const a = rows[k].at(-1);
+    turns.push({ from: a.part, out: a.x + a.w + WRAP.out * gap, back: WRAP.back * gap, down: lines[k] + P + NAME.under + NAME.lines * NAME.line + WRAP.gap / 2 });
+  }
+  const x0 = Math.min(0, ...routes.map((b) => b.up));
+  const x1 = Math.max(0, ...items.map((r) => r.x + r.w), ...versions.map((v) => v.x + v.w), ...turns.map((t) => t.out), ...items.slice(-1).map((r) => r.x + r.w + WRAP.out * gap));
+  const y0 = 0;
+  const y1 = y - WRAP.gap;
+  return { items, versions, routes, turns, rows: rows.length, gap, pad, rise, vh, x0, x1, y0, y1 };
 }
+
+export function filmMap(parts, W, H, shape = () => null) {
+  const band = bandOf(W, H);
+  const room = band.right - band.left;
+  const most = Math.min((PICK.w * W * 9) / 16, PICK.tall * H);
+  const fits = (P) => { const m = mapAt(parts, P, shape, room); return m.x1 - m.x0 <= room && m.y1 - m.y0 <= band.bottom - band.top; };
+  let best = 4;
+  for (let P = most; P >= 4; P -= 2) if (fits(P)) { best = P; break; }
+  let lo = best;
+  let hi = Math.min(most, best + 2);
+  for (let i = 0; i < 20 && hi - lo > 0.05; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+  const m = mapAt(parts, lo, shape, room);
+  const dx = band.left - m.x0;
+  const dy = band.top + (band.bottom - band.top - (m.y1 - m.y0)) / 2 - m.y0;
+  for (const r of [...m.items, ...m.versions]) { r.x += dx; r.y += dy; }
+  for (const b of m.routes) b.up += dx;
+  for (const t of m.turns) { t.out += dx; t.back += dx; t.down += dy; }
+  const box = { x0: m.x0 + dx, y0: m.y0 + dy, x1: m.x1 + dx, y1: m.y1 + dy };
+  return { ...m, parts, P: lo, band, box, byKey: new Map([...m.items, ...m.versions].map((r) => [r.key, r])) };
+}
+
 
 // A still's shape, read once it is decoded: its inside after any black bars are trimmed (canvas.js
 // sets --fw and --fh, the inside's share of a 16 by 9 box, on a trimmed still), else the file's.
@@ -116,10 +192,10 @@ export function chosenOf(st) {
   const node = p.node;
   const { row, others, list } = versionsOf(node);
   const open = !!c.compare && list.length > 0;
-  const pick = open ? clamp(c.pick, 0, list.length - 1) : 0;
-  const version = open ? list[pick] : row;
+  const pick = list.length ? clamp(c.pick, 0, list.length - 1) : 0;
+  const version = list[pick] ?? row;
   const inRow = !!row && version === row;
-  const question = open ? null : questionOf(node);
+  const question = open || (!inRow && version) ? null : questionOf(node);
   // What plays: the part as it plays in the film, else a version's own preview once built.
   const preview = inRow ? (inFilm(node) ? node.preview ?? row.preview ?? null : null) : version && version.state !== 'not built' ? version.preview ?? null : null;
   const playable = !!preview?.id && preview.status !== 'failed' && preview.status !== 'none' && (!!preview.ask || preview.status === 'ready');
@@ -137,14 +213,153 @@ function commandsOf(st, ch, long) {
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const agents = !!st.agentsToday && { id: 'agents', keys: ['A'], label: st.chap.agents ? 'Close' : 'Agents' };
   const open = openOffered(ch) && { id: 'open', keys: ['Return'], label: 'Open' };
+  const versions = ch.list.length >= 2 && { id: 'versions', keys: ['↑', '↓'], label: 'Versions' };
   let want;
+  let most = 5;
   if (st.chap.compare) {
+    most = 4;
     want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, { id: 'back', keys: ['Esc'], label: 'Back' }, agents];
   } else if (ch.question) {
     const answer = { id: 'answer', keys: ch.question.versions.slice(0, 3).map((_, i) => String(i + 1)), label: 'Answer' };
-    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : 'Why' }, agents, open, play];
-  } else want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, open, play, agents];
-  return want.filter(Boolean).slice(0, 4).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : 'Why' }, agents, versions, open, play];
+  } else want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, versions, open, play, agents];
+  return want.filter(Boolean).slice(0, most).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+}
+
+const onScreen = (cam, r) => ({ x: (r.x - cam.x) * cam.k, y: (r.y - cam.y) * cam.k, w: r.w * cam.k, h: r.h * cam.k });
+const f2 = (v) => Math.round(v * 100) / 100;
+
+function drawMap(map, st, ch) {
+  const { cam } = st;
+  const row = st.row;
+  const W = innerWidth;
+  const k = cam.k;
+  const layer = map.querySelector(':scope > .items') ?? map.appendChild(h('div', { class: 'items' }));
+  const labels = map.querySelector(':scope > .labels') ?? map.appendChild(h('div', { class: 'labels' }));
+  let svg = map.querySelector(':scope > svg.chapter-lines');
+  if (!svg) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'chapter-lines');
+    map.insertBefore(svg, layer);
+  }
+  const keep = new Set();
+  const seen = (b) => b.x + b.w > -W * 0.25 && b.x < W * 1.25;
+  const boxes = new Map();
+  for (const r of [...row.items, ...row.versions]) {
+    const b = onScreen(cam, r);
+    boxes.set(r.key, b);
+    const key = `pic:${r.key}`;
+    keep.add(key);
+    let el = st.media.get(key);
+    if (!el) { el = h('div', { class: 'item', 'data-key': r.key }); st.media.set(key, el); }
+    if (!seen(b)) { el.style.display = 'none'; continue; }
+    el.classList.toggle('empty', r.empty);
+    el.classList.toggle('version', !!r.v);
+    el.classList.toggle('replaced', r.v?.state === 'superseded');
+    el.classList.toggle('building', r.v?.state === 'building');
+    Object.assign(el.style, { display: '', left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+    el.style.setProperty('--r', `${0.35 * Math.min(b.w, b.h)}px`);
+    const img = r.empty ? null : still(st, r);
+    if (!r.empty) shapeOf(st.media.get(`still:${r.key}`));
+    if (img ? el.firstChild !== img || el.children.length !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
+    if (el.parentNode !== layer) layer.append(el);
+  }
+  for (const [kk, el] of st.media) if (kk.startsWith('pic:') && !keep.has(kk)) { el.remove(); st.media.delete(kk); }
+  const paths = [];
+  const path = (d, cls, data) => {
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('class', cls);
+    for (const [a, v] of Object.entries(data)) p.setAttribute(`data-${a}`, String(v));
+    paths.push(p);
+    return p;
+  };
+  for (let i = 0; i + 1 < row.items.length; i++) {
+    const a = boxes.get(row.items[i].key);
+    const z = boxes.get(row.items[i + 1].key);
+    const y = a.y + a.h / 2;
+    const film = inFilm(row.parts[i].node) && inFilm(row.parts[i + 1].node);
+    const t = row.turns.find((x) => x.from === i);
+    if (!t) { path(`M ${f2(a.x + a.w)} ${f2(y)} H ${f2(z.x)}`, film ? 'join film' : 'join', { from: i, x0: f2(a.x + a.w), y0: f2(y), x1: f2(z.x), y1: f2(y) }); continue; }
+    const out = (t.out - cam.x) * k;
+    const back = (t.back - cam.x) * k;
+    const down = (t.down - cam.y) * k;
+    const yz = z.y + z.h / 2;
+    const c = Math.max(2, Math.min(ROUTE.corner, (down - y) / 3, (yz - down) / 3, (out - a.x - a.w) / 2, (z.x - back) / 2));
+    path(`M ${f2(a.x + a.w)} ${f2(y)} H ${f2(out - c)} Q ${f2(out)} ${f2(y)} ${f2(out)} ${f2(y + c)} V ${f2(down - c)} Q ${f2(out)} ${f2(down)} ${f2(out - c)} ${f2(down)} H ${f2(back + c)} Q ${f2(back)} ${f2(down)} ${f2(back)} ${f2(down + c)} V ${f2(yz - c)} Q ${f2(back)} ${f2(yz)} ${f2(back + c)} ${f2(yz)} H ${f2(z.x)}`,
+      film ? 'join turn film' : 'join turn', { from: i, x0: f2(a.x + a.w), y0: f2(y), x1: f2(z.x), y1: f2(yz), back: f2(back) });
+  }
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const rt of row.routes) {
+    const p = boxes.get(row.items[rt.part].key);
+    const vs = rt.versions.map((v) => boxes.get(v.key));
+    const yMid = p.y + p.h / 2;
+    const ry = vs[0].y + vs[0].h / 2;
+    const up = (rt.up - cam.x) * k;
+    const first = rt.part === 0;
+    const turnIn = row.turns.find((x) => x.from === rt.part - 1);
+    const c = Math.max(2, Math.min(ROUTE.corner, (yMid - ry) / 3, first ? (p.x - up) / 2 : (row.gap - row.rise) * k * 0.8, turnIn ? (up - (turnIn.back - cam.x) * k) / 2 : Infinity));
+    const start = first ? `M ${f2(p.x)} ${f2(yMid)} H ${f2(up + c)} Q ${f2(up)} ${f2(yMid)} ${f2(up)} ${f2(yMid - c)}` : `M ${f2(up - c)} ${f2(yMid)} Q ${f2(up)} ${f2(yMid)} ${f2(up)} ${f2(yMid - c)}`;
+    const building = (v) => v.v.state === 'building' && !calm;
+    path(`${start} V ${f2(ry + c)} Q ${f2(up)} ${f2(ry)} ${f2(up + c)} ${f2(ry)} H ${f2(vs[0].x)}`, `route${building(rt.versions[0]) ? ' building' : ''}`,
+      { part: rt.part, to: rt.versions[0].key, x0: f2(first ? p.x : up - c), y0: f2(yMid), x1: f2(vs[0].x), y1: f2(ry) });
+    for (let j = 0; j + 1 < vs.length; j++) {
+      path(`M ${f2(vs[j].x + vs[j].w)} ${f2(ry)} H ${f2(vs[j + 1].x)}`, `route${building(rt.versions[j + 1]) ? ' building' : ''}`,
+        { part: rt.part, from: rt.versions[j].key, to: rt.versions[j + 1].key, x0: f2(vs[j].x + vs[j].w), y0: f2(ry), x1: f2(vs[j + 1].x), y1: f2(ry) });
+    }
+  }
+  for (const p of paths) if (p.classList.contains('building')) p.setAttribute('pathLength', '1');
+  svg.replaceChildren(...paths);
+  let mark = map.querySelector(':scope > .chapter-mark');
+  if (!mark) { mark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x }))); map.append(mark); }
+  const held = ch ? boxes.get(ch.key) : null;
+  if (held) {
+    mark.style.display = '';
+    mark.style.transform = `translate(${held.x - MARK.out}px, ${held.y - MARK.out}px)`;
+    Object.assign(mark.style, { width: `${held.w + 2 * MARK.out}px`, height: `${held.h + 2 * MARK.out}px` });
+    mark.dataset.key = ch.key;
+  } else mark.style.display = 'none';
+  const words = [];
+  row.items.forEach((r, i) => {
+    const b = boxes.get(r.key);
+    if (!seen(b)) return;
+    const node = row.parts[i].node;
+    const chosen = !!ch && ch.index === i;
+    const dot = questionOf(node);
+    const tick = inFilm(node) && versionsOf(node).others.length > 0;
+    const last = row.turns.some((x) => x.from === i) || i === row.items.length - 1;
+    const room = Math.max(0, b.w + row.gap * k * (last ? 0.5 : 1) - (last ? 12 : 8) - (dot ? NAME.dot : 0) - (tick ? 14 : 0));
+    const lines = nameLines(node.name, room, chosen ? 600 : 400);
+    const name = h('div', { class: `chapter-name${inFilm(node) ? '' : ' out'}${chosen ? ' chosen' : ''}`, 'data-part': String(i) },
+      ...(dot ? [h('span', { class: 'chapter-dot', 'aria-label': '' })] : []),
+      h('span', { class: 'chapter-name-text' }, ...lines.map((t, j) => h('span', { class: 'chapter-name-line' }, t, ...(tick && j === lines.length - 1 ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])))));
+    Object.assign(name.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under}px`, width: `${room + (dot ? NAME.dot : 0) + (tick ? 14 : 0)}px` });
+    words.push(name);
+  });
+  for (const rt of row.routes) {
+    const vs = rt.versions.map((v) => ({ v, b: boxes.get(v.key) }));
+    if (!vs.some((x) => seen(x.b))) continue;
+    const ws = vs.map((x) => Math.ceil(labelWidth(x.v.v.label ?? '')) + 2);
+    const cx = vs.map((x) => x.b.x + x.b.w / 2);
+    if (vs[0].b.h < LABELS_AT || ws.some((w, j) => j > 0 && cx[j] - cx[j - 1] < (ws[j - 1] + w) / 2 + 8)) continue;
+    for (const [j, { v, b }] of vs.entries()) {
+      const chosen = !!ch && ch.key === v.key;
+      const el = h('div', { class: `version-label${v.v.state === 'superseded' ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': v.key, text: v.v.label ?? '' });
+      Object.assign(el.style, { left: `${cx[j] - ws[j] / 2}px`, top: `${b.y + b.h + ROUTE.under}px`, width: `${ws[j]}px` });
+      words.push(el);
+    }
+  }
+  labels.replaceChildren(...words);
+  const band = row.band;
+  map.style.clipPath = `inset(${f2(band.top - 2 * MARK.out)}px ${f2(W - band.right - 12)}px ${f2(innerHeight - band.bottom - 2 * MARK.out)}px 0px)`;
+  map.dataset.k = cam.k.toFixed(4);
+  map.dataset.box = [row.box.x0, row.box.y0, row.box.x1, row.box.y1].map((v, j) => f2((v - (j % 2 ? cam.y : cam.x)) * k)).join(' ');
+}
+
+export function moveMap(root, st) {
+  const map = root.querySelector(':scope > .plane > .world');
+  if (!map || st.chap.compare) return;
+  drawMap(map, st, chosenOf(st));
 }
 
 export function renderChapters(root, st, on) {
@@ -153,142 +368,93 @@ export function renderChapters(root, st, on) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   root.classList.add('chapters');
   root.dataset.parts = (st.row.parts ?? []).map((x) => x.id).join(' ');
+  root.dataset.chosen = String(st.chap.chosen);
   let top = root.querySelector(':scope > .plane');
   if (!top) {
-    top = h('div', { class: 'plane' });
+    top = h('div', { class: 'plane', onpointerdown: (ev) => on.panStart?.(ev), onwheel: (ev) => on.wheel?.(ev) });
     root.replaceChildren(top);
   }
   const world = top.querySelector(':scope > .world') ?? top.appendChild(h('div', { class: 'world' }));
-  const joins = world.querySelector(':scope > .joins') ?? world.appendChild(h('div', { class: 'joins' }));
-  const layer = world.querySelector(':scope > .items') ?? world.appendChild(h('div', { class: 'items' }));
-  const labels = world.querySelector(':scope > .labels') ?? world.appendChild(h('div', { class: 'labels' }));
   const cmpLayer = top.querySelector(':scope > .chapter-compare') ?? top.appendChild(h('div', { class: 'chapter-compare' }));
   const ch = chosenOf(st);
   const compare = !!st.chap.compare && !!ch;
   const level = compare ? '2' : '1';
   const was = root.dataset.level;
   const turn = !!was && was !== level && !calm;
-  const fromEl = turn ? (level === '2' ? world.querySelector(':scope > .chapter-large') : cmpLayer.querySelector('.compare-item.chosen')) : null;
+  const pictureOf = () => (ch ? st.media.get(`pic:${ch.key}`) ?? null : null);
+  const fromEl = turn ? (level === '2' ? top.querySelector(':scope > .chapter-large') ?? pictureOf() : cmpLayer.querySelector('.compare-item.chosen')) : null;
   const from = fromEl?.getBoundingClientRect() ?? null;
   root.dataset.level = level;
-  const keep = new Set();
-  for (const r of st.row.items) {
-    const key = `pic:${r.key}`;
-    keep.add(key);
-    let el = st.media.get(key);
-    if (!el) {
-      el = h('div', { class: 'item', 'data-key': r.key });
-      st.media.set(key, el);
-    }
-    el.classList.toggle('empty', r.empty);
-    Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-    el.style.setProperty('--r', `${0.35 * Math.min(r.w, r.h)}px`);
-    const img = r.empty ? null : still(st, r);
-    if (!r.empty) shapeOf(st.media.get(`still:${r.key}`));
-    if (img ? el.firstChild !== img || el.children.length !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
-    if (el.parentNode !== layer) layer.append(el);
-  }
-  for (const [k, el] of st.media) if (k.startsWith('pic:') && !keep.has(k)) { el.remove(); st.media.delete(k); }
-  const o = world.getBoundingClientRect();
-  const painted = (r) => {
-    const el = st.media.get(`pic:${r.key}`);
-    if (!el?.isConnected) return r;
-    const q = (el.querySelector(':scope > img') ?? el).getBoundingClientRect();
-    return { x: q.left - o.left, y: q.top - o.top, w: q.width, h: q.height };
-  };
-  const lines = [];
-  for (let i = 0; i + 1 < st.row.items.length; i++) {
-    const a = painted(st.row.items[i]);
-    const z = painted(st.row.items[i + 1]);
-    const x = a.x + a.w;
-    const film = inFilm(st.row.parts[i].node) && inFilm(st.row.parts[i + 1].node);
-    const el = h('i', { class: film ? 'join film' : 'join', 'data-from': String(i) });
-    Object.assign(el.style, { left: `${x}px`, top: `${a.y + a.h / 2 - (film ? 1 : 0.5)}px`, width: `${Math.max(0, z.x - x)}px`, height: `${film ? 2 : 1}px` });
-    lines.push(el);
-  }
-  joins.replaceChildren(...lines);
-  let mark = world.querySelector(':scope > .chapter-mark');
-  if (!mark) { mark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k }))); world.append(mark); }
-  const held = ch ? st.row.items[ch.index] : null;
-  if (held) {
-    const q = painted(held);
-    mark.style.display = '';
-    mark.style.transform = `translate(${q.x - MARK.out}px, ${q.y - MARK.out}px)`;
-    Object.assign(mark.style, { width: `${q.w + 2 * MARK.out}px`, height: `${q.h + 2 * MARK.out}px` });
-    mark.dataset.key = held.key;
-  } else mark.style.display = 'none';
-  const words = [];
-  const gap = st.row.gap;
-  const rowBottom = st.row.top + st.row.height;
-  st.row.items.forEach((r, i) => {
-    const node = st.row.parts[i].node;
-    const chosen = !!ch && ch.index === i;
-    const dot = questionOf(node);
-    const room = Math.max(0, Math.min(r.w + gap - 8, st.row.right - r.x) - (dot ? NAME.dot : 0));
-    const lines = nameLines(node.name, room, chosen ? 600 : 400);
-    const n = versionsOf(node).list.length;
-    const name = h('div', { class: `chapter-name${inFilm(node) ? '' : ' out'}${chosen ? ' chosen' : ''}`, 'data-part': String(i) },
-      ...(dot ? [h('span', { class: 'chapter-dot', 'aria-label': '' })] : []),
-      h('span', { class: 'chapter-name-text' }, ...lines.map((t) => h('span', { class: 'chapter-name-line', text: t }))));
-    Object.assign(name.style, { left: `${r.x}px`, top: `${rowBottom + NAME.under}px`, width: `${room + (dot ? NAME.dot : 0)}px` });
-    words.push(name);
-    if (n >= 2) {
-      const count = h('div', { class: 'chapter-count', 'data-part': String(i), text: `${n} versions` });
-      Object.assign(count.style, { left: `${r.x}px`, top: `${rowBottom + NAME.under + NAME.lines * NAME.line + NAME.count}px`, maxWidth: `${room}px` });
-      words.push(count);
-    }
-  });
-  labels.replaceChildren(...words);
-  let large = world.querySelector(':scope > .chapter-large');
-  let column = world.querySelector(':scope > .chapter-chosen');
-  const held0 = ch ? st.row.items[ch.index] : null;
-  const place = held0 ? largeOf(st, ch, W, H, held0.empty ? 16 / 9 : shapeKnown(st, held0.it) ?? 16 / 9) : null;
-  if (place?.pic) {
-    if (!large) { large = h('div', { class: 'chapter-large' }); world.append(large); }
-    const p = place.pic;
-    large.classList.toggle('empty', held0.empty);
+  drawMap(world, st, ch);
+  world.style.visibility = '';
+  const half = st.row.band.half;
+  let large = top.querySelector(':scope > .chapter-large');
+  const r = ch ? st.row.byKey.get(ch.key) : null;
+  let wordsTop = half.top;
+  if (ch && !compare && r && !r.empty) {
+    const a = r.empty ? 16 / 9 : shapeKnown(st, r.it) ?? 16 / 9;
+    const hh = Math.max(0, Math.min(half.most, (half.x1 - half.x0) / a, half.wordsBottom - half.top - 140));
+    if (!large) large = top.appendChild(h('div', { class: 'chapter-large' }));
+    large.dataset.key = ch.key;
     large.dataset.part = String(ch.index);
-    large.dataset.key = held0.key;
-    Object.assign(large.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
-    large.style.setProperty('--r', `${Math.min(0.35 * Math.min(p.w, p.h), LARGE.round)}px`);
-    const lr = { key: `large:${held0.key}`, it: held0.it };
-    const img = held0.empty ? null : still(st, lr);
-    if (!held0.empty) shapeOf(st.media.get(`still:${lr.key}`));
-    const video = !compare && st.chap.play?.key === ch.key ? st.chap.play.el : null;
+    large.classList.toggle('empty', r.empty);
+    Object.assign(large.style, { left: `${half.x0}px`, top: `${half.top}px`, width: `${hh * a}px`, height: `${hh}px` });
+    large.style.setProperty('--r', `${Math.min(0.35 * hh, 28)}px`);
+    const lr = { key: `large:${r.key}`, it: r.it };
+    const img = r.empty ? null : still(st, lr);
+    if (!r.empty) shapeOf(st.media.get(`still:${lr.key}`));
+    const video = st.chap.play?.key === ch.key ? st.chap.play.el : null;
     if (video && img?.dataset.trim) video.style.setProperty('object-view-box', img.dataset.trim);
     const kids = [img, video].filter(Boolean);
     if (kids.length !== large.children.length || kids.some((k, i) => large.children[i] !== k)) large.replaceChildren(...kids);
+    wordsTop = half.top + hh + WORDS.clear;
   } else if (large) { large.remove(); large = null; }
-  if (ch) {
+  let column = top.querySelector(':scope > .chapter-chosen');
+  let asked = top.querySelector(':scope > .chapter-asked-place');
+  const room = half.x1 - half.x0;
+  const colW = Math.min(WORDS.column, room * WORDS.share);
+  const askedW = room - colW - WORDS.beside;
+  const wordsH = Math.max(0, half.wordsBottom - wordsTop);
+  if (ch && !compare) {
     const node = ch.part.node;
-    const sub = inFilm(node)
-      ? [h('span', { text: `Starts ${time(node.in)}` }), h('span', { text: `${time(node.out - node.in)} long` })]
-      : [h('span', { text: currentOf(node)?.state === 'not built' ? 'Not built yet' : 'Planned' })];
-    const n = versionsOf(node).list.length;
+    const v = ch.version;
+    const sub = !ch.inRow && v ? [h('span', { text: stateOf(v, node) }), h('span', { text: `In ${node.name}` })]
+      : inFilm(node) ? [h('span', { text: `Starts ${time(node.in)}` }), h('span', { text: `${time(node.out - node.in)} long` })]
+        : [h('span', { text: currentOf(node)?.state === 'not built' ? 'Not built yet' : 'Planned' })];
     const block = readingOf(st, ch);
-    const kids = [h('p', { class: 'chapter-part-name', text: node.name }), h('div', { class: 'chapter-sub' }, ...sub),
-      ...(n >= 2 ? [h('p', { class: 'chapter-versions', text: `${n} versions` })] : []), ...(block ? [block] : []),
-      askedBlock(st, node.id, place.words.w, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf })].filter(Boolean);
-    if (!column) { column = h('div', { class: 'chapter-chosen' }); world.append(column); }
+    const beside = askedW >= WORDS.askedLeast;
+    const block2 = askedBlock(st, node.id, beside ? askedW : colW, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf });
+    const kids = [h('p', { class: 'chapter-part-name', text: !ch.inRow && v ? v.label ?? '' : node.name }), h('div', { class: 'chapter-sub' }, ...sub), ...(block ? [block] : []), ...(block2 && !beside ? [block2] : [])];
+    if (!column) column = top.appendChild(h('div', { class: 'chapter-chosen' }));
     column.replaceChildren(...kids);
     column.dataset.part = String(ch.index);
-    Object.assign(column.style, { left: `${place.words.x}px`, top: `${place.top}px`, width: `${place.words.w}px`, maxHeight: `${Math.max(0, place.bottom - place.top)}px` });
-  } else if (column) { column.remove(); column = null; }
-  const swapped = !!ch && st.chap.shownPart !== ch.index && st.chap.shownPart != null && !compare && !turn && !calm;
-  st.chap.shownPart = ch ? ch.index : null;
-  if (swapped) for (const x of [large, column]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LARGE.swap, easing: 'ease-out' });
+    Object.assign(column.style, { left: `${half.x0}px`, top: `${wordsTop}px`, width: `${beside ? colW : room}px`, maxHeight: `${wordsH}px` });
+    if (block2 && beside) {
+      if (!asked) asked = top.appendChild(h('div', { class: 'chapter-asked-place' }));
+      asked.replaceChildren(block2);
+      Object.assign(asked.style, { left: `${half.x0 + colW + WORDS.beside}px`, top: `${wordsTop}px`, width: `${askedW}px`, maxHeight: `${wordsH}px` });
+    } else if (asked) { asked.remove(); asked = null; }
+  } else {
+    column?.remove(); column = null;
+    asked?.remove(); asked = null;
+  }
+  const swapped = !!ch && st.chap.shownKey !== ch.key && st.chap.shownKey != null && !compare && !turn && !calm;
+  st.chap.shownKey = ch ? ch.key : null;
+  if (swapped) for (const x of [large, column, asked]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
   const fixed = top.querySelector(':scope > .chapter-fixed') ?? top.appendChild(h('div', { class: 'chapter-fixed' }));
-  const title = h('h1', { class: 'chapter-title', text: compare ? ch.part.node.name ?? '' : st.title ?? '' });
-  title.style.setProperty('--cap', `${0.049 * H}px`);
-  const size = titleSize(H);
-  const tTop = TITLE.top * H;
-  Object.assign(title.style, { left: `${EDGE.left * W}px`, top: `${tTop}px`, maxWidth: `${(1 - EDGE.left - EDGE.right) * W - 180}px` });
-  const filmName = compare ? h('p', { class: 'chapter-film-name', text: st.title ?? '' }) : null;
-  if (filmName) Object.assign(filmName.style, { left: `${EDGE.left * W}px`, top: `${tTop - 0.12 * size - 22}px` });
+  const line = st.row.band.line;
+  const filmName = h('p', { class: compare ? 'chapter-film-name' : 'chapter-title', text: st.title ?? '' });
+  Object.assign(filmName.style, { left: `${EDGE.left * W}px`, top: `${(line - 18) / 2}px`, maxWidth: `${W / 2 - EDGE.left * W}px` });
+  let title = null;
+  if (compare) {
+    title = h('h1', { class: 'chapter-title chapter-title-large', text: ch.part.node.name ?? '' });
+    title.style.setProperty('--cap', `${0.049 * H}px`);
+    Object.assign(title.style, { left: `${0.12 * W}px`, top: `${0.13 * H}px`, maxWidth: `${0.81 * W - 180}px` });
+  }
   if (compare) renderCompare(cmpLayer, st, ch, W, H, { shapeKnown, stateOf, readingOf, shapeOf, titleSize }); else cmpLayer.replaceChildren();
   const context = compare ? null : column?.querySelector('.reading-context') ?? null;
   if (context && st.chap.why) {
-    context.style.maxHeight = `${Math.max(3 * 20, place.bottom - context.getBoundingClientRect().top)}px`;
+    context.style.maxHeight = `${Math.max(3 * 20, half.wordsBottom - context.getBoundingClientRect().top)}px`;
     let t = 0;
     context.addEventListener('scroll', () => { context.classList.add('scrolling'); clearTimeout(t); t = setTimeout(() => context.classList.remove('scrolling'), 700); }, { passive: true });
   }
@@ -296,44 +462,44 @@ export function renderChapters(root, st, on) {
   const cmds = commandsOf(st, ch, long);
   st.chap.shown = new Set(cmds.map((c) => c.id));
   const bar = h('div', { class: 'chapter-commands' }, ...cmds.map((c) => h('button', { class: 'chapter-command', type: 'button', 'data-command': c.id, onmousedown: (ev) => ev.preventDefault(), onclick: () => on.chapter?.(c.id) },
-    ...c.keys.map((k) => h('span', { class: 'chapter-key', text: k })), h('span', { class: 'chapter-command-label', text: c.label }))));
-  Object.assign(bar.style, { right: `${EDGE.right * W}px`, bottom: `${0.08 * H}px` });
+    ...c.keys.map((x) => h('span', { class: 'chapter-key', text: x })), h('span', { class: 'chapter-command-label', text: c.label }))));
+  Object.assign(bar.style, { right: `${EDGE.right * W}px`, bottom: `${PAGE.bottom * H}px` });
   const view = st.agents?.view() ?? null;
   st.agentsToday = view?.today ?? 0;
-  const tag = view?.loaded ? agentsTag(view, { right: EDGE.right * W, top: tTop }) : null;
+  const tag = view?.loaded ? agentsTag(view, { right: EDGE.right * W, top: (line - 20) / 2 }) : null;
   let list = null;
   if (tag && st.chap.agents) {
-    const made = agentsList(view, { right: EDGE.right * W, top: tTop + 58, bottom: H - 0.08 * H - 22 - 24 });
+    const made = agentsList(view, { right: EDGE.right * W, top: line + PAGE.under, bottom: H - PAGE.bottom * H - PAGE.keys - PAGE.clear });
     list = made.card;
     const fresh = made.lanes.filter((l) => !st.agentsAsked?.has(l));
     if (fresh.length) st.agents.lines(fresh);
     st.agentsAsked = new Set([...(st.agentsAsked ?? []), ...made.lanes]);
   }
-  if (column) column.style.visibility = list ? 'hidden' : '';
+  for (const x of [large, column, asked]) if (x) x.style.visibility = list ? 'hidden' : '';
   fixed.replaceChildren(...[filmName, title, tag, list, bar].filter(Boolean));
-  if (title.scrollWidth > title.clientWidth + 1) title.style.setProperty('--cap', `${0.049 * H * (title.clientWidth / title.scrollWidth) * 0.98}px`);
-  const ask = renderAsk(top, st, on, askTarget(st, ch), { left: EDGE.left * W, bottom: 0.08 * H - 3, right: bar.getBoundingClientRect().left });
-  for (const el of [...top.children]) if (el !== world && el !== fixed && el !== cmpLayer && el !== ask) el.remove();
+  if (title && title.scrollWidth > title.clientWidth + 1) title.style.setProperty('--cap', `${0.049 * H * (title.clientWidth / title.scrollWidth) * 0.98}px`);
+  const ask = renderAsk(top, st, on, askTarget(st, ch), compare ? { left: 0.12 * W, bottom: PAGE.bottom * H - 3, right: bar.getBoundingClientRect().left } : { left: half.x0, bottom: half.askBottom, right: half.x1 + WORDS.clear });
+  for (const el of [...top.children]) if (![world, fixed, cmpLayer, ask, column, asked, large].includes(el)) el.remove();
   world.getAnimations().forEach((a) => a.cancel());
-  world.style.visibility = compare && !turn ? 'hidden' : '';
+  if (compare && !turn) world.style.visibility = 'hidden';
   if (turn) {
-    const toEl = level === '2' ? cmpLayer.querySelector('.compare-item.chosen') : large;
+    const toEl = level === '2' ? cmpLayer.querySelector('.compare-item.chosen') : large ?? pictureOf();
     const to = toEl?.getBoundingClientRect();
     const ease = { duration: 260, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
     if (from && to?.width && to.height) {
       toEl.animate([{ transformOrigin: '0 0', transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { transformOrigin: '0 0', transform: 'none' }], ease);
     }
-    const coming = level === '2' ? [...cmpLayer.children] : [...layer.children, joins, labels, mark, column].filter(Boolean);
-    for (const el of coming) if (el !== toEl) el.animate([{ opacity: 0 }, { opacity: 1 }], ease);
+    const coming = level === '2' ? [...cmpLayer.children] : [...world.children, large, column, asked].filter(Boolean);
+    for (const el of coming) if (el !== toEl && !el.contains(toEl)) el.animate([{ opacity: 0 }, { opacity: 1 }], ease);
     if (level === '2') world.animate([{ opacity: 1 }, { opacity: 0 }], ease).finished.then(() => { if (root.dataset.level === '2') world.style.visibility = 'hidden'; }, () => {});
   }
 }
+
 
 export function stateOf(v, node) {
   if (!v) return '';
   return v.state === 'superseded' ? 'Replaced' : v.state === 'not built' ? 'Not built yet' : v === currentOf(node) && inFilm(node) ? 'In the film' : 'Not in the film';
 }
-export const titleSize = (H) => (0.049 * H) / 0.727;
 
 export function readingOf(st, ch, { version = false } = {}) {
   const lines = [];

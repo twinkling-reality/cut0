@@ -5,7 +5,8 @@ import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, CanvasRefusal } from './model.js';
 import { only } from './view.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, chaptersRow, shapeKnown, onShape, chosenOf, openOffered } from './chapters.js';
+import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, openOffered } from './chapters.js';
+import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
 import { compareList } from './chapters-compare.js';
@@ -20,7 +21,8 @@ const st = {
   media: new Map(), stills: new Map(), stillsRefused: 0,
   // Previews asked for since the read, by id, until the read catches up.
   made: new Map(),
-  row: chaptersRow([], innerWidth, innerHeight),
+  row: filmMap([], innerWidth, innerHeight),
+  cam: { x: 0, y: 0, k: 1 },
   // The chapters (chapters.js): the chosen part, the version chosen in it on level 2 (0: the first of
   // its versions), whether a question's whole background is open, what plays, what preview was asked
   // for, whether the part is opened (level 2), whether the agents' list is open, the commands shown.
@@ -32,7 +34,7 @@ const st = {
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && p.status !== 'failed'; };
-const rowOut = () => { st.row = chaptersRow(storyParts(st.film, beatsOf(st.film), hasPic), innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
+const rowOut = () => { st.row = filmMap(storyParts(st.film, beatsOf(st.film), hasPic), innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
 
 function draw() {
   if (st.gone) {
@@ -144,7 +146,7 @@ const retried = new Set();
 function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
 function inView() {
   const cmp = st.chap.compare ? compareList(st, chosenOf(st)).filter((x) => !x.empty).map((x) => previewOf(x.it)) : [];
-  return [...cmp, ...st.row.items.map((r) => previewOf(r.it))];
+  return [...cmp, ...st.row.items.map((r) => previewOf(r.it)), ...(st.row.versions ?? []).map((r) => previewOf(r.it))];
 }
 async function askStills() {
   if (stillsBusy || st.gone || !st.project || document.hidden) return;
@@ -255,25 +257,45 @@ const on = {
   },
 };
 
+const camera = createCamera(st, {
+  root,
+  moved: () => moveMap(root, st),
+  rested: () => draw(),
+  choose(key) {
+    const r = st.row.byKey.get(key);
+    if (!r || st.chap.compare) return;
+    if (r.part !== st.chap.chosen) { stopChapterPlay(); Object.assign(st.chap, { chosen: r.part, pick: 0, why: false, want: null }); st.said = ''; }
+    const ch = chosenOf(st);
+    const k = r.v && ch ? ch.list.indexOf(r.v) : 0;
+    st.chap.pick = Math.max(0, k);
+    draw();
+  },
+});
+on.panStart = (ev) => camera.panStart(ev);
+on.wheel = (ev) => camera.wheel(ev);
+
 addEventListener('keydown', (ev) => {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
   // "/" gives the keys to the ask line.
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ' ': 'play', Enter: 'open', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); if (!st.chap.compare) camera.fit(); return; }
+  if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); if (!st.chap.compare) camera.toPart(st.chap.chosen); return; }
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Enter: 'open', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
 });
 // The chapters are laid out at the window's size, the same part chosen.
-addEventListener('resize', () => { if (!st.read) return; rowOut(); draw(); });
+addEventListener('resize', () => { if (!st.read) return; camera.hold(); st.cam = { x: 0, y: 0, k: 1 }; rowOut(); draw(); });
 function chooseChapter(i) {
   const n = st.row.items.length;
   if (!n) return;
   const to = Math.min(n - 1, Math.max(0, i));
   if (to !== st.chap.chosen) { stopChapterPlay(); Object.assign(st.chap, { chosen: to, pick: 0, why: false, want: null }); st.said = ''; }
   draw();
+  camera.show(chosenOf(st)?.key);
 }
 function stopChapterPlay() {
   const p = st.chap.play;
@@ -303,7 +325,7 @@ function chapterDo(id) {
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
-  if (st.chap.play && (id === 'left' || id === 'right')) { stopChapterPlay(); draw(); return; }
+  if (st.chap.play && ['left', 'right', 'up', 'down'].includes(id)) { stopChapterPlay(); draw(); return; }
   if (id === 'escape') {
     if (st.chap.agents) st.chap.agents = false;
     else if (st.chap.play) stopChapterPlay();
@@ -324,8 +346,14 @@ function chapterDo(id) {
     } else chooseChapter(st.chap.chosen + d);
     return;
   }
+  if (id === 'up' || id === 'down') {
+    if (st.chap.compare || !shown.has('versions')) return;
+    const pick = Math.min(ch.list.length - 1, Math.max(0, ch.pick + (id === 'up' ? 1 : -1)));
+    if (pick !== ch.pick) { Object.assign(st.chap, { pick, why: false, want: null }); st.said = ''; draw(); camera.show(chosenOf(st)?.key); }
+    return;
+  }
   if (id === 'open') {
-    if (!st.chap.compare && shown.has('open') && openOffered(ch)) { stopChapterPlay(); Object.assign(st.chap, { compare: true, why: false, pick: 0, want: null }); st.said = ''; draw(); }
+    if (!st.chap.compare && shown.has('open') && openOffered(ch)) { stopChapterPlay(); Object.assign(st.chap, { compare: true, why: false, want: null }); st.said = ''; draw(); }
     return;
   }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
@@ -343,7 +371,7 @@ function chapterDo(id) {
 }
 function back() {
   stopChapterPlay();
-  Object.assign(st.chap, { compare: false, pick: 0, want: null });
+  Object.assign(st.chap, { compare: false, want: null });
   st.said = '';
 }
 on.chapter = chapterDo;

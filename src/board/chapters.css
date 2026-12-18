@@ -1,12 +1,24 @@
 
+
+.chapters .world { width: 100%; height: 100%; }
+.chapters .plane { touch-action: none; }
 .chapters .item { cursor: default; overflow: hidden; border-radius: var(--r, 0px); background: none; }
 .chapters .item.empty, .chapters .item:not(:has(img)) { background: var(--chapter-empty); }
 .chapters .item .picture { border-radius: var(--r, 0px); box-shadow: none; background: none; }
 
 .chapters .item .picture { position: absolute; left: 0; top: 0; bottom: auto; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; object-position: 50% 50%; }
-.chapters .joins { position: absolute; left: 0; top: 0; }
-.chapters .join { position: absolute; display: block; background: var(--chapter-line); pointer-events: none; }
-.chapters .join.film { background: var(--film-line); }
+
+.chapters .chapter-lines { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.chapters .chapter-lines path { fill: none; stroke: var(--chapter-line); stroke-width: 1px; }
+.chapters .chapter-lines path.film { stroke: var(--film-line); stroke-width: 2px; }
+
+.chapters .chapter-lines path.building { stroke: var(--ink-3); stroke-dasharray: 1 1; animation: chapter-draw-on 2.4s cubic-bezier(0.2, 0, 0, 1) infinite; }
+@keyframes chapter-draw-on { 0% { stroke-dashoffset: 1; } 70%, 100% { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .chapters .chapter-lines path.building { animation: none; stroke-dasharray: none; } }
+.chapters .items { position: absolute; left: 0; top: 0; }
+.chapters .item { position: absolute; }
+.chapters .item.version.replaced > img { opacity: 0.45; }
+.chapters .item.version.empty.replaced { opacity: 0.6; }
 @supports (corner-shape: squircle) {
   .chapters .item, .chapters .item .picture { corner-shape: squircle; }
 }
@@ -21,15 +33,19 @@
 .chapters .chapter-name-line { white-space: nowrap; }
 .chapters .chapter-dot { flex: none; width: 6px; height: 6px; margin-top: 4px; border-radius: 50%; background: var(--ink); }
 
-.chapters .chapter-count { position: absolute; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; pointer-events: none; }
+.chapters .chapter-tick { color: var(--film-line); font-weight: 600; letter-spacing: 0; }
+
+.chapters .version-label { position: absolute; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); white-space: nowrap; overflow: hidden; pointer-events: none; }
+.chapters .version-label.replaced { color: var(--ink-3); }
+.chapters .version-label.chosen { color: var(--ink); font-weight: 600; }
 
 .chapters .chapter-large { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; }
 .chapters .chapter-large.empty { background: var(--chapter-empty); }
 .chapters .chapter-large > img, .chapters .chapter-large > video { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; border-radius: var(--r, 0px); }
 @supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video { corner-shape: squircle; } }
-.chapters .chapter-chosen { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
+.chapters .chapter-chosen, .chapters .chapter-asked-place { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
+.chapters .chapter-asked-place > .chapter-asked { margin-top: 0; }
 .chapters .chapter-part-name { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); }
-.chapters .chapter-versions { margin: var(--row) 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
 .chapters .chapter-sub { display: flex; gap: var(--gap); width: max-content; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .chapters .chapter-reading { width: 100%; max-width: 60ch; margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
 .chapters .chapter-reading p { margin: 0 0 var(--row); }
@@ -112,3 +128,7 @@
 .chapters .asked-answer-line { white-space: nowrap; }
 .chapters .asked-waiting, .chapters .asked-who, .chapters .asked-earlier, .chapters .asked-refused { margin-top: 4px !important; color: var(--ink-3); }
 .chapters .asked-who, .chapters .asked-earlier { font-size: var(--label-size); line-height: var(--label-line); }
+
+.chapters p.chapter-title { margin: 0; font-size: var(--text-size); line-height: 18px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chapters .agents-tag { flex-direction: row; align-items: baseline; gap: 10px; }
+.chapters .agents-tag-value { font-size: 20px; }
