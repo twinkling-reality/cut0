@@ -13,6 +13,7 @@ import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { openTechniques, techniquesOpen, closeTechniques } from './techniques.js';
+import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -418,6 +419,7 @@ const VIEWS = {
   // Return on a finding or a note goes to FILM with its part chosen.
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, onGoto: ({ part }) => { closeReview(); if (part?.id) goPart(part.id); }, closed: draw }) },
   techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: () => openTechniques({ api, project: st.project, title: st.title, closed: draw }) },
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: () => openSettings({ api, project: st.project, title: st.title, closed: draw }) },
 };
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
 function goView(id) {
@@ -429,7 +431,7 @@ function goView(id) {
   if (st.ask.on) on.askCancel();
   v.open();
 }
-setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
+setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
 // The Library over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
 on.library = () => goView('library');

@@ -3,7 +3,6 @@
 .settings > * { position: absolute; }
 
 
-.settings .st-film { color: var(--ink-3); min-width: 0; }
 
 
 .settings .st-groups { display: flex; flex-direction: column; overflow: hidden; }

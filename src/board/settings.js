@@ -1,7 +1,7 @@
 //
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine } from './frame.js';
+import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
@@ -336,7 +336,8 @@ function draw() {
   S.lay = lay;
   const P = S.parts;
   const name = projectOf()?.title ?? S.title ?? '';
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title st-film', text: name }), h('span', { class: 'frame-title st-name', text: 'Settings' })]);
+  // The film's name as on the film; SETTINGS is said once, in the row of views.
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: name })], viewsRow('settings'));
   const groups = groupsOf();
   S.groups = groups;
   const g = groups.find((x) => x.key === S.open) ?? groups[0];
