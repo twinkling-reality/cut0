@@ -4,7 +4,8 @@ import { h } from './view.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { renderCompare } from './chapters-compare.js';
-import { agentsTag, agentsList } from './chapters-agents.js';
+import { agentsTag, agentsList, agoOf } from './chapters-agents.js';
+import { renderAsk, askedBlock, askTarget } from './chapters-ask.js';
 
 const PICK = { w: 492 / 1920, step: 690 / 1920, tall: 0.4 };
 const EDGE = { left: 0.12, right: 0.07 };
@@ -128,9 +129,10 @@ export function chosenOf(st) {
 }
 
 export const openOffered = (ch) => !!ch && ch.list.length > 0;
-const ORDER = ['parts', 'versions', 'open', 'answer', 'why', 'play', 'use', 'back', 'agents'];
+const ORDER = ['parts', 'versions', 'open', 'answer', 'why', 'play', 'use', 'back', 'agents', 'send', 'cancel'];
 function commandsOf(st, ch, long) {
   if (!ch) return [];
+  if (st.ask?.on) return [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Cancel' }];
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const agents = !!st.agentsToday && { id: 'agents', keys: ['A'], label: st.chap.agents ? 'Close' : 'Agents' };
@@ -265,7 +267,8 @@ export function renderChapters(root, st, on) {
     const n = versionsOf(node).list.length;
     const block = readingOf(st, ch);
     const kids = [h('p', { class: 'chapter-part-name', text: node.name }), h('div', { class: 'chapter-sub' }, ...sub),
-      ...(n >= 2 ? [h('p', { class: 'chapter-versions', text: `${n} versions` })] : []), ...(block ? [block] : [])];
+      ...(n >= 2 ? [h('p', { class: 'chapter-versions', text: `${n} versions` })] : []), ...(block ? [block] : []),
+      askedBlock(st, node.id, place.words.w, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf })].filter(Boolean);
     if (!column) { column = h('div', { class: 'chapter-chosen' }); world.append(column); }
     column.replaceChildren(...kids);
     column.dataset.part = String(ch.index);
@@ -292,7 +295,7 @@ export function renderChapters(root, st, on) {
   const long = !!context && (st.chap.why || context.scrollHeight > context.clientHeight + 1);
   const cmds = commandsOf(st, ch, long);
   st.chap.shown = new Set(cmds.map((c) => c.id));
-  const bar = h('div', { class: 'chapter-commands' }, ...cmds.map((c) => h('button', { class: 'chapter-command', type: 'button', 'data-command': c.id, onclick: () => on.chapter?.(c.id) },
+  const bar = h('div', { class: 'chapter-commands' }, ...cmds.map((c) => h('button', { class: 'chapter-command', type: 'button', 'data-command': c.id, onmousedown: (ev) => ev.preventDefault(), onclick: () => on.chapter?.(c.id) },
     ...c.keys.map((k) => h('span', { class: 'chapter-key', text: k })), h('span', { class: 'chapter-command-label', text: c.label }))));
   Object.assign(bar.style, { right: `${EDGE.right * W}px`, bottom: `${0.08 * H}px` });
   const view = st.agents?.view() ?? null;
@@ -309,7 +312,8 @@ export function renderChapters(root, st, on) {
   if (column) column.style.visibility = list ? 'hidden' : '';
   fixed.replaceChildren(...[filmName, title, tag, list, bar].filter(Boolean));
   if (title.scrollWidth > title.clientWidth + 1) title.style.setProperty('--cap', `${0.049 * H * (title.clientWidth / title.scrollWidth) * 0.98}px`);
-  for (const el of [...top.children]) if (el !== world && el !== fixed && el !== cmpLayer) el.remove();
+  const ask = renderAsk(top, st, on, askTarget(st, ch), { left: EDGE.left * W, bottom: 0.08 * H - 3, right: bar.getBoundingClientRect().left });
+  for (const el of [...top.children]) if (el !== world && el !== fixed && el !== cmpLayer && el !== ask) el.remove();
   world.getAnimations().forEach((a) => a.cancel());
   world.style.visibility = compare && !turn ? 'hidden' : '';
   if (turn) {

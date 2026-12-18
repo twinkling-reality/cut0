@@ -6,6 +6,7 @@ import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, Can
 import { only } from './view.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, chaptersRow, shapeKnown, onShape, chosenOf, openOffered } from './chapters.js';
+import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
 import { compareList } from './chapters-compare.js';
 
@@ -23,6 +24,9 @@ const st = {
   // The chapters (chapters.js): the chosen part, the version chosen in it on level 2 (0: the first of
   // its versions), whether a question's whole background is open, what plays, what preview was asked
   // for, whether the part is opened (level 2), whether the agents' list is open, the commands shown.
+  // The owner's asks to the agents (/api/board/asks, newest first), and the ask line: whether it has
+  // the keys, the last one sent until the read has it, and the last refusal, each by part.
+  asks: [], ask: { on: false, text: '', sent: null, refused: null },
   chap: { chosen: 0, pick: 0, why: false, play: null, want: null, compare: false, agents: false, shown: new Set() },
 };
 
@@ -67,10 +71,12 @@ function say(line) { st.said = line; draw(); }
 async function reread() {
   lastRead = Date.now();
   try {
-    const [story, explain] = await Promise.all([
+    const [story, explain, asks] = await Promise.all([
       api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`),
       api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}`).catch(() => null),
+      api.read(`/api/board/asks?project=${encodeURIComponent(st.project)}`).catch(() => null),
     ]);
+    if (Array.isArray(asks?.asks)) st.asks = asks.asks;
     // What the daemon explains of the film: each part's methods, hidden reasons and open notes.
     st.explain = explain;
     setRead(story);
@@ -253,6 +259,8 @@ addEventListener('keydown', (ev) => {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
+  // "/" gives the keys to the ask line.
+  if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   const id = { ArrowLeft: 'left', ArrowRight: 'right', ' ': 'play', Enter: 'open', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
@@ -304,6 +312,8 @@ function chapterDo(id) {
     draw();
     return;
   }
+  if (id === 'send') { if (shown.has('send')) on.askSend(); return; }
+  if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
   if (id === 'back') { if (st.chap.compare) { back(); draw(); } return; }
   if (id === 'agents') { if (shown.has('agents')) { st.chap.agents = !st.chap.agents; draw(); } return; }
   if (id === 'left' || id === 'right') {
@@ -337,6 +347,40 @@ function back() {
   st.said = '';
 }
 on.chapter = chapterDo;
+on.askOpen = () => {
+  if (st.gone || !st.read || !askTarget(st, chosenOf(st))) return;
+  st.ask.on = true;
+  st.ask.text = '';
+  draw();
+  root.querySelector('.chapter-ask-field')?.focus();
+};
+on.askCancel = () => {
+  if (!st.ask.on) return;
+  st.ask.on = false;
+  st.ask.text = '';
+  root.querySelector('.chapter-ask-field')?.blur();
+  draw();
+};
+on.askSend = async () => {
+  const target = askTarget(st, chosenOf(st));
+  const text = st.ask.text.trim();
+  if (!st.ask.on || !target || !text) return;
+  on.askCancel();
+  const { label, part, ...where } = target;
+  st.ask.sent = { part, text, status: 'open' };
+  st.ask.refused = null;
+  draw();
+  try {
+    await api.act([{ op: 'ask_agent', project: st.project, text, ...where }]);
+  } catch (e) {
+    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    st.ask.sent = null;
+    st.ask.refused = { part, text, line: e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.' };
+    draw();
+    return;
+  }
+  reread();
+};
 // A preview asked for and now made plays at once.
 const chapterReady = () => { if (!st.chap.want) return; const ch = chosenOf(st); if (ch?.preview?.id === st.chap.want && ch.preview.status === 'ready' && ch.preview.url) playChapter(); };
 // The chapters: when a picture's shape becomes known (or the face the names are measured in has

@@ -15,7 +15,7 @@ const LANE_Q = /^[A-Za-z0-9][\w./:-]{0,119}$/;
 const later = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
 const midnight = (now) => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
-function agoOf(time, now = Date.now()) {
+export function agoOf(time, now = Date.now()) {
   const s = Math.max(0, (now - Date.parse(time)) / 1000);
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
@@ -23,7 +23,7 @@ function agoOf(time, now = Date.now()) {
 }
 
 export function createAgents(api, changed) {
-  const a = { list: [], running: new Map(), loaded: false, lines: new Map(), busy: null, timer: 0 };
+  const a = { list: [], titles: new Map(), running: new Map(), loaded: false, lines: new Map(), busy: null, timer: 0 };
   // Every lane with a title seen today, from the roles' works and the lanes' last calls.
   async function load() {
     if (a.busy) return a.busy;
@@ -42,6 +42,7 @@ export function createAgents(api, changed) {
             byLane.set(w.lane, { lane: w.lane, title: String(w.title), joined: w.time ?? null, role: roles[i] });
           }
         });
+        a.titles = new Map([...byLane.values()].map((x) => [x.lane, x.title]));
         const now = Date.now();
         a.list = [...byLane.values()].map((x) => ({ ...x, seen: later(x.joined, last.get(x.lane) ?? null), last: last.get(x.lane) ?? null, part: work.get(x.lane) ?? null }))
           .filter((x) => x.seen && Date.parse(x.seen) >= midnight(now));
@@ -87,6 +88,8 @@ export function createAgents(api, changed) {
       return { loaded: a.loaded, working: on, earlier: off, today: all.length };
     },
     lines,
+    // An agent's task name by its lane, any day, else null.
+    titleOf: (lane) => a.titles.get(lane) ?? null,
   };
 }
 
