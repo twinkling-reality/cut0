@@ -121,7 +121,8 @@ export function renderAskPanel(top, st, on, target, { about, who, place, calm, p
     else {
       if (x.answer_text) kids.push(h('p', { class: 'ask-a' }, ...wordLines(x.answer_text, room, aLines).map((t) => h('span', { text: t }))));
       const by = titleOf(x.answered_by) ?? 'An agent';
-      kids.push(h('p', { class: 'ask-by', text: x.answered_time ? `${by}, ${agoOf(x.answered_time)}` : by }));
+      const model = typeof x.model === 'string' && x.model.trim() ? x.model.trim() : null;
+      kids.push(h('p', { class: 'ask-by', text: [by, model, x.answered_time ? agoOf(x.answered_time) : null].filter(Boolean).join(', ') }));
     }
     return h('div', { class: `ask-item${x.refused ? ' refused' : ''}` }, ...kids);
   };
