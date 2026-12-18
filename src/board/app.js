@@ -323,7 +323,7 @@ addEventListener('keydown', (ev) => {
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', Enter: 'download' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -380,6 +380,7 @@ function chapterDo(id) {
     return;
   }
   if (id === 'send') { if (shown.has('send')) on.askSend(); return; }
+  if (id === 'download') { if (ch.down && !st.ask.on) root.querySelector('.chapter-chosen .reading-download')?.click(); return; }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
   // One panel at a time: the agents' card closes the ask, and the ask the card.
   if (id === 'agents') { if (shown.has('agents')) { if (st.ask.on) on.askCancel(); st.chap.agents = !st.chap.agents; draw(); } return; }

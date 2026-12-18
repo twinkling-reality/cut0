@@ -84,7 +84,23 @@ function versionOf(o, made) {
     // else note), and who wrote that by name when the read names them.
     reason: plain(obj(o.reasons)?.why) ?? plain(obj(o.reasons)?.rationale) ?? plain(obj(o.reasons)?.note) ?? null,
     writer: obj(o.by)?.owner === true ? null : plain(obj(o.by)?.name) ?? null,
+    // When it was made, the verdict on it (status, words, who, when; withheld ones left out) and the
+    date: str(o.date),
+    verdict: verdictOf(o.verdict),
+    export: exportOf(o.export),
   };
+}
+function verdictOf(v) {
+  const o = obj(v);
+  if (!o || o.withheld != null || !str(o.status)) return null;
+  return { status: o.status, text: plain(o.text), by: obj(o.by)?.owner === true ? 'you' : plain(obj(o.by)?.name) ?? null, at: str(o.at) };
+}
+function exportOf(v) {
+  const o = obj(v);
+  if (!o || o.withheld != null) return null;
+  const name = plain(o.export_name) ?? plain(o.name);
+  const url = local(o.url);
+  return name || url ? { name: name ?? 'Exported file', url } : null;
 }
 
 // Seconds as the daemon writes them in a range: a number, a decimal string or an exact fraction ("7007/2000").

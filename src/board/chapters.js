@@ -541,6 +541,20 @@ function askPlace(st, ch, spot, view, calm) {
   return { place: spot, about, who, calm, partId: node.id, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf };
 }
 
+// A day as "16 Dec" (a bare date is read as that day wherever he is), or null.
+export function dayOf(s) {
+  if (typeof s !== 'string' || !s) return null;
+  const bare = /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const d = new Date(bare ? `${s}T00:00:00Z` : s);
+  return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(bare ? { timeZone: 'UTC' } : {}) }) : null;
+}
+const VERDICT_WORDS = { keep: 'Keep', revise: 'Revise', maybe: 'Maybe', cut: 'Cut', pick: 'Picked', accept: 'Accepted', reject: 'Rejected', hold: 'On hold' };
+export function verdictWords(v) {
+  if (!v) return 'None yet';
+  const head = VERDICT_WORDS[v.status] ?? v.status;
+  return [head, v.text, v.by ? `From ${v.by}${v.at && dayOf(v.at) ? `, ${dayOf(v.at)}` : ''}` : null].filter(Boolean).join('. ');
+}
+
 export function stateOf(v, node) {
   if (!v) return '';
   return v.state === 'superseded' ? 'Replaced' : v.state === 'not built' ? 'Not built yet' : v.state === 'building' ? 'Being built' : v === currentOf(node) && inFilm(node) ? 'In the film' : 'Not in the film';
@@ -564,16 +578,21 @@ export function readingOf(st, ch) {
     const whyText = v.reason || (exPart?.reason_status === 'hidden' ? 'Hidden until picked' : 'No reason given');
     const methods = Array.isArray(exPart?.methods) ? exPart.methods.map((m) => m?.label || m?.concept).filter(Boolean) : [];
     const openNotes = Array.isArray(exPart?.open_notes) ? exPart.open_notes.length : 0;
+    const premise = st.explain?.film?.premise;
+    const premiseText = typeof premise === 'string' ? premise : typeof premise?.text === 'string' ? premise.text : null;
     const rows = [
+      ...(!ch.down ? [['Film', premiseText ?? 'No premise yet', premiseText ? 'premise' : 'none']] : []),
       ['Version', v.label, 'version'],
       ['State', state, 'state'],
+      ...(ch.down ? [['Made', dayOf(v.date) ?? 'Not given', v.date ? 'made' : 'none'], ['Verdict', verdictWords(v.verdict), v.verdict ? 'verdict' : 'none'], ['Export', v.export?.name ?? 'None yet', v.export ? 'export' : 'none']] : []),
       ...(v.direction ? [['What it does', v.direction, 'direction']] : []),
       ...(methods.length ? [['Method', methods.join(', '), 'method']] : []),
       ['Why', whyText, v.reason ? 'reason' : 'none'],
       ...(openNotes ? [['Open notes', String(openNotes), 'notes']] : []),
       ...(v.writer ? [['Agent', v.writer, 'who']] : []),
     ];
-    lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), h('dd', { class: `reading-${c}`, text: t })])));
+    const cell = (t, c) => (c === 'export' && v.export?.url ? h('dd', { class: 'reading-export' }, h('a', { class: 'reading-download', href: v.export.url, download: '', text: t })) : h('dd', { class: `reading-${c}`, text: t }));
+    lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), cell(t, c)])));
   }
   return lines.length ? h('div', { class: 'chapter-reading' }, ...lines) : null;
 }

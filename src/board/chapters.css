@@ -72,6 +72,10 @@
 .chapters .reading-list { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--block); row-gap: var(--row); margin: 0; }
 .chapters .reading-list dt { color: var(--ink-3); }
 .chapters .reading-list dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+
+.chapters .reading-list dd.reading-premise { -webkit-line-clamp: 2; }
+.chapters .reading-download { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.chapters .reading-download:hover { text-decoration-color: var(--ink); }
 /* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
 /* The chosen mark (pick 4): four thin ink corner marks around the picture in hand. */
