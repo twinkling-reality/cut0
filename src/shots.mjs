@@ -16,6 +16,7 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, resolveRef, expandSegments } from './compare.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { underHold } from './holds.mjs';
+import { rateFor } from './frame-rate.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const shotsCache = new WeakMap();
@@ -37,6 +38,7 @@ function resolvePartOrVersionRef(store, project, rawRef) {
   if (ref === FILM || /^sc\d+(?:-\d+)?$/.test(ref) || /^b\d+$/.test(ref) || /^x\d+$/.test(ref) || /^a[0-9a-f]{16}$/.test(ref)) {
     return ref;
   }
+  // Match live scene by key or case-insensitive name (e.g. "Opening", "Part Two", "part-two").
   const rows = store.db.prepare("SELECT id, key, name, status FROM scenes WHERE project = ? ORDER BY CASE WHEN status = 'live' THEN 0 ELSE 1 END, event DESC").all(project);
   const low = ref.toLowerCase();
   const hit = rows.find((r) => (r.key && r.key.toLowerCase() === low) || (r.name && r.name.toLowerCase() === low));
@@ -291,8 +293,11 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       resolvedVersion = resolved.kind === 'branch' ? resolved.ref : null;
     }
 
-    const fps = rate ? round3(rate.toNumber()) : 23.976;
-    const exactRate = rate ? rate.toNumber() : (24000 / 1001);
+    // The version's rate, else the project's; none in a project with no video (frames are null).
+    const rated = rateFor(store, project, rate);
+    const exactRate = rated.fps;
+    const fps = exactRate ? round3(exactRate) : null;
+    const frameAt = (sec) => (exactRate ? Math.round(sec * exactRate) : null);
 
     const active = items
       .filter((it) => it.enabled !== false && it.kind !== 'transition' && it.kind !== 'gap')
@@ -311,8 +316,8 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       const it = active[i];
       const filmInS = round6(it.at.toNumber());
       const filmOutS = round6(it.end.toNumber());
-      const filmInFrame = Math.round(filmInS * exactRate);
-      const filmOutFrame = Math.round(filmOutS * exactRate);
+      const filmInFrame = frameAt(filmInS);
+      const filmOutFrame = frameAt(filmOutS);
       const shotScene = it.scene ?? resolvedScene ?? null;
       const shotVersion = it._version ?? resolvedVersion ?? null;
 
@@ -326,7 +331,7 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
           version: shotVersion,
           film_in_frame: filmInFrame,
           film_out_frame: filmOutFrame,
-          film_frames: Math.max(0, filmOutFrame - filmInFrame),
+          film_frames: exactRate ? Math.max(0, filmOutFrame - filmInFrame) : null,
           film_in_s: filmInS,
           film_out_s: filmOutS,
           fps,
@@ -343,7 +348,7 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       const sigs = clip ? sigMap.get(clip) : null;
       const actionFrameS = computeActionFrame(srcIn, srcOut, sigs, hold);
       const actionOffsetS = Math.max(0, actionFrameS - srcIn);
-      const actionFilmFrame = Math.min(filmOutFrame, Math.max(filmInFrame, Math.round((filmInS + actionOffsetS) * exactRate)));
+      const actionFilmFrame = exactRate ? Math.min(filmOutFrame, Math.max(filmInFrame, frameAt(filmInS + actionOffsetS))) : null;
       const crop = computeShotCrop(assetObj, srcIn, srcOut, sigs, hold, it.effects ?? null);
 
       shots.push({
@@ -360,7 +365,7 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
         duration_s: round6(Math.max(0, srcOut - srcIn)),
         film_in_frame: filmInFrame,
         film_out_frame: filmOutFrame,
-        film_frames: Math.max(0, filmOutFrame - filmInFrame),
+        film_frames: exactRate ? Math.max(0, filmOutFrame - filmInFrame) : null,
         film_in_s: filmInS,
         film_out_s: filmOutS,
         fps,
@@ -383,12 +388,14 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       version: ref,
       scene: resolvedScene,
       fps,
+      rate: rated.rate,
+      fps_from: rated.source,
       duration_s: round6(totalDur.toNumber()),
-      total_frames: Math.round(totalDur.toNumber() * exactRate),
+      total_frames: frameAt(totalDur.toNumber()),
       total_shots: shots.length,
       portrait_shots: shots.filter((s) => s.crop?.portrait).length,
       shots,
-      line: `${shots.length} shot${shots.length === 1 ? '' : 's'} in film order for ${ref} (${round6(totalDur.toNumber())} s at ${fps} fps).`,
+      line: `${shots.length} shot${shots.length === 1 ? '' : 's'} in film order for ${ref} (${round6(totalDur.toNumber())} s${fps ? ` at ${fps} fps` : ', no frame rate'}).`,
     };
 
     if (head) shotsCache.get(store)?.byKey.set(visKey, fullResult);

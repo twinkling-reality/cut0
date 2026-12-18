@@ -10,6 +10,7 @@
 // quoted by text and file; the line is found when the source is shown. The door's filters apply:
 // class P only when the owner turns on share.private for the project, nothing about held media.
 import fs from 'node:fs';
+import { limitsRead } from './limits.mjs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr, unknownFields } from './refusal.mjs';
@@ -842,6 +843,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         }),
       };
     }
+    if (uri === 'cut0://limits') return limitsRead();
     if (uri === 'cut0://vocabulary') return { uri, ...vocabulary(bound), use: 'Words for writing find phrasings in the owner\'s terms. No records.' };
     if ((m = /^cut0:\/\/film\/([^/]+)$/.exec(uri))) return { uri, ...filmChoices(store, m[1], { seen, shown }) };
     if (uri.startsWith('cut0://compare/')) {
@@ -1317,7 +1319,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     }
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
-      try { scene = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://precedents/<project>/<scene> is a scene id or key, e.g. "sc12" or "intro-tv".' }); }
+      try { scene = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://precedents/<project>/<scene> is a scene id or key, e.g. "sc12" or "opening-scene".' }); }
       return { uri, ...precedentsOf(m[1], scene) };
     }
     if (uri === 'cut0://md/glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };

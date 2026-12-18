@@ -11,14 +11,19 @@ import { createProjectContext, filmForReader, resolveRef } from '../compare.mjs'
 import { shotsOfVersion } from '../shots.mjs';
 import { Store as FcpLibraryCopyStore } from './reader.mjs';
 import { FILM } from '../scenes.mjs';
+import { frameRate } from '../scene-tree.mjs';
+import { fpsOfRate } from '../frame-rate.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const readbackCache = new WeakMap();
-const FPS_DEFAULT = 24000 / 1001;
 
 // Compare two ordered lists of shot descriptors: intended vs actual (stored in FCP copy).
 // Catches even 1-frame anchor drift, speed/conform mismatches, and audio level mismatches!
-export function compareIntendedVsStored(intended, stored, { fps = FPS_DEFAULT, levelToleranceDb = 0.5 } = {}) {
+// `fps`: the rate to count frames at when a shot gives seconds only (the version's, else the
+// project's); with none, a pair without frames on both sides is not checked for drift.
+export function compareIntendedVsStored(intended, stored, { fps = null, levelToleranceDb = 0.5 } = {}) {
+  const rate = Number(fps) > 0 ? Number(fps) : null;
+  const framesOf = (given, sec) => (given !== undefined && given !== null ? Number(given) : (rate ? Math.round(sec * rate) : null));
   const frameDrifts = [];
   const speedMismatches = [];
   const levelMismatches = [];
@@ -31,12 +36,13 @@ export function compareIntendedVsStored(intended, stored, { fps = FPS_DEFAULT, l
     const act = stored[i];
 
     // 1. Frame placement & anchor drift check (catches 1-frame early/late anchor fix bugs!)
-    const expInF = Number(exp.film_in_frame ?? Math.round((exp.film_in_s ?? 0) * fps));
-    const actInF = Number(act.film_in_frame ?? Math.round((act.film_in_s ?? 0) * fps));
-    const expDurF = Number(exp.film_frames ?? Math.round(((exp.film_out_s ?? 0) - (exp.film_in_s ?? 0)) * fps));
-    const actDurF = Number(act.film_frames ?? Math.round(((act.film_out_s ?? 0) - (act.film_in_s ?? 0)) * fps));
+    const expInF = framesOf(exp.film_in_frame, exp.film_in_s ?? 0);
+    const actInF = framesOf(act.film_in_frame, act.film_in_s ?? 0);
+    const expDurF = framesOf(exp.film_frames, (exp.film_out_s ?? 0) - (exp.film_in_s ?? 0));
+    const actDurF = framesOf(act.film_frames, (act.film_out_s ?? 0) - (act.film_in_s ?? 0));
+    const framed = [expInF, actInF, expDurF, actDurF].every((x) => x !== null && Number.isFinite(x));
 
-    if (expInF !== actInF || expDurF !== actDurF) {
+    if (framed && (expInF !== actInF || expDurF !== actDurF)) {
       frameDrifts.push({
         index: i + 1,
         row: exp.row ?? String(i + 1),
@@ -149,8 +155,8 @@ function loadStoredFcpData(store, project, seqId, fps) {
     clip: p.val.asset ?? p.val.clip ?? null,
     film_in_s: round6(p.in_s),
     film_out_s: round6(p.out_s),
-    film_in_frame: Math.round(p.in_s * fps),
-    film_frames: Math.round(Math.max(0, p.out_s - p.in_s) * fps),
+    film_in_frame: fps ? Math.round(p.in_s * fps) : null,
+    film_frames: fps ? Math.round(Math.max(0, p.out_s - p.in_s) * fps) : null,
     speed: typeof p.val.speed === 'number' ? p.val.speed : 100,
     level_db: volByItem.get(p.val.item) ?? null,
   }));
@@ -180,7 +186,6 @@ export function readbackProjectVersion(store, project, opts = {}, reader = OWNER
   }
 
   const intendedShots = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
-  const fps = intendedShots.fps || FPS_DEFAULT;
   let storedSeq = seqRef;
   if (!storedSeq && /^b\d+$/.test(versionRef)) {
     const b = store.getBranch(versionRef);
@@ -189,6 +194,11 @@ export function readbackProjectVersion(store, project, opts = {}, reader = OWNER
   if (!storedSeq && /^a[0-9a-f]{16}$/.test(versionRef)) {
     storedSeq = versionRef;
   }
+  // The version's rate, else the project's (as shotsOfVersion takes it), else the stored Final Cut
+  // project's own; never a fixed rate.
+  const seqRate = storedSeq ? frameRate(store.getAsset(storedSeq)) : null;
+  const fps = fpsOfRate(intendedShots.rate) ?? (seqRate ? seqRate.toNumber() : null);
+  const frameAt = (sec) => (fps ? Math.round(sec * fps) : null);
 
   let storedList = [];
   if (storedSeq) {
@@ -206,8 +216,8 @@ export function readbackProjectVersion(store, project, opts = {}, reader = OWNER
             clip: it.asset ?? it.libAsset ?? null,
             film_in_s: round6(it.at.toNumber()),
             film_out_s: round6(it.end.toNumber()),
-            film_in_frame: Math.round(it.at.toNumber() * fps),
-            film_frames: Math.round(it.duration.toNumber() * fps),
+            film_in_frame: frameAt(it.at.toNumber()),
+            film_frames: frameAt(it.duration.toNumber()),
             speed: typeof it.speed === 'number' ? it.speed : 100,
             level_db: typeof it.volumeDb === 'number' ? it.volumeDb : null,
           }));

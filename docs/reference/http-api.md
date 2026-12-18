@@ -172,7 +172,7 @@ followed, what the board needs to show it in one read. 422 (`session`) for an id
       "line": "Listed files matching \"src/**\"", "in_flight": [] }
   ],
   "plan": {
-    "time": "2026-12-16T13:58:40.000Z", "intro": "Cutting the film",
+    "time": "2026-12-16T13:58:40.000Z", "intro": "Cutting the reel",
     "items": [
       { "text": "Lay out the scenes", "status": "completed" },
       { "text": null, "status": "completed" },

@@ -10,14 +10,15 @@ import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { rateFor, continuesAcross } from './frame-rate.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const songMapsCache = new WeakMap();
-const FPS_23976 = 24000 / 1001;
 const VOICE_RE = /\b(?:singing|voice|vocal|speech|choir|chant|rap|humming)\b/i;
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
-const frame23976 = (s) => Math.floor(Math.max(0, Number(s) || 0) * FPS_23976);
+// The frame a time falls in at `fps` (the film's rate, else the project's), or null with no rate.
+const frameAtFps = (fps) => (s) => (fps ? Math.floor(Math.max(0, Number(s) || 0) * fps) : null);
 
 function playableLeaves(top) {
   const out = [];
@@ -40,7 +41,8 @@ export function parseSongMapsQuery(q) {
   return { song };
 }
 
-function buildSongMapForAsset(asset, obsByName, rfOverrides = []) {
+function buildSongMapForAsset(asset, obsByName, rfOverrides = [], fps = null) {
+  const frameOf = frameAtFps(fps);
   const tempo = obsByName.get('music.tempo')?.[0]?.value ?? null;
   const beatsObj = obsByName.get('music.beats')?.[0]?.value ?? null;
   const sectionsRaw = obsByName.get('music.section') ?? [];
@@ -59,7 +61,7 @@ function buildSongMapForAsset(asset, obsByName, rfOverrides = []) {
   const bars = rawDownbeats.map((t, i) => ({
     bar: i + 1,
     start_s: round3(t),
-    frame_23976: frame23976(t),
+    frame: frameOf(t),
     next_s: i + 1 < rawDownbeats.length ? round3(rawDownbeats[i + 1]) : round3(dur || t + (bpm ? (60 / bpm) * meter : 2)),
   }));
 
@@ -81,7 +83,7 @@ function buildSongMapForAsset(asset, obsByName, rfOverrides = []) {
         kind,
         from_s: round3(s.in_s),
         to_s: round3(s.out_s),
-        frame_in_23976: frame23976(s.in_s),
+        frame_in: frameOf(s.in_s),
         start_bar: startBar,
         level_db: lvl,
         confidence: s.value?.confidence ?? null,
@@ -95,7 +97,7 @@ function buildSongMapForAsset(asset, obsByName, rfOverrides = []) {
     .map((m) => ({
       at_s: round3(m.in_s),
       out_s: m.out_s !== null ? round3(m.out_s) : round3(m.in_s),
-      frame_23976: frame23976(m.in_s),
+      frame: frameOf(m.in_s),
       kind: m.value?.kind ?? 'hit',
       rise_db: m.value?.rise_db ?? null,
       bass_rise_db: m.value?.bass_rise_db ?? null,
@@ -120,17 +122,17 @@ function buildSongMapForAsset(asset, obsByName, rfOverrides = []) {
       vEnd = wt + wd;
       if (vc > vConf) vConf = vc;
     } else if (vStart !== null) {
-      vocalEntries.push({ from_s: round3(vStart), to_s: round3(vEnd), frame_23976: frame23976(vStart), confidence: round3(vConf), source: 'sound.windows' });
+      vocalEntries.push({ from_s: round3(vStart), to_s: round3(vEnd), frame: frameOf(vStart), confidence: round3(vConf), source: 'sound.windows' });
       vStart = null; vEnd = null; vConf = 0;
     }
   }
   if (vStart !== null) {
-    vocalEntries.push({ from_s: round3(vStart), to_s: round3(vEnd), frame_23976: frame23976(vStart), confidence: round3(vConf), source: 'sound.windows' });
+    vocalEntries.push({ from_s: round3(vStart), to_s: round3(vEnd), frame: frameOf(vStart), confidence: round3(vConf), source: 'sound.windows' });
   }
 
   // Real starts: file 0.000, first audible sound (> -45 dB), section starts with quiet lead-in, and drops/lifts
   const realStarts = [
-    { at_s: 0, frame_23976: 0, bar: null, reason: 'file start', source: 'file' },
+    { at_s: 0, frame: 0, bar: null, reason: 'file start', source: 'file' },
   ];
   if (loud?.values?.length) {
     const t0 = loud.t0 ?? 0;
@@ -138,25 +140,25 @@ function buildSongMapForAsset(asset, obsByName, rfOverrides = []) {
     const firstIdx = loud.values.findIndex((v) => Number.isFinite(v) && v > -45);
     if (firstIdx > 0) {
       const t = round3(t0 + firstIdx * step);
-      if (t >= 0.25) realStarts.push({ at_s: t, frame_23976: frame23976(t), bar: 1, reason: 'first audible sound', source: 'loudness' });
+      if (t >= 0.25) realStarts.push({ at_s: t, frame: frameOf(t), bar: 1, reason: 'first audible sound', source: 'loudness' });
     }
   }
   for (const s of sections) {
     if (s.from_s >= 1.5 && (s.confidence === null || s.confidence >= 0.45)) {
-      realStarts.push({ at_s: s.from_s, frame_23976: s.frame_23976, bar: s.start_bar, reason: `section ${s.n} (${s.kind})`, source: 'music.section' });
+      realStarts.push({ at_s: s.from_s, frame: s.frame_in, bar: s.start_bar, reason: `section ${s.n} (${s.kind})`, source: 'music.section' });
     }
   }
   for (const h of hits) {
     if (h.at_s >= 1.0 && !realStarts.some((r) => Math.abs(r.at_s - h.at_s) <= 0.5)) {
-      realStarts.push({ at_s: h.at_s, frame_23976: h.frame_23976, bar: null, reason: `music ${h.kind}`, source: 'music.mark' });
+      realStarts.push({ at_s: h.at_s, frame: h.frame, bar: null, reason: `music ${h.kind}`, source: 'music.mark' });
     }
   }
   // Merge explicit verified range_fact overrides (`song_real_start` / `vocal_entry`)
   for (const rf of rfOverrides) {
     if (rf.kind === 'song_real_start') {
-      realStarts.push({ at_s: round3(rf.from_s), frame_23976: frame23976(rf.from_s), bar: rf.value?.bar ?? null, reason: rf.label ?? 'verified real start', source: 'range_fact' });
+      realStarts.push({ at_s: round3(rf.from_s), frame: frameOf(rf.from_s), bar: rf.value?.bar ?? null, reason: rf.label ?? 'verified real start', source: 'range_fact' });
     } else if (rf.kind === 'vocal_entry') {
-      vocalEntries.push({ from_s: round3(rf.from_s), to_s: round3(rf.to_s), frame_23976: frame23976(rf.from_s), confidence: 1, source: 'range_fact' });
+      vocalEntries.push({ from_s: round3(rf.from_s), to_s: round3(rf.to_s), frame: frameOf(rf.from_s), confidence: 1, source: 'range_fact' });
     }
   }
   realStarts.sort((a, b) => a.at_s - b.at_s);
@@ -186,11 +188,13 @@ function buildPartSongJoins(store, project, songIdsSet, reader) {
   const opsCounter = { count: 0 };
   const partMusic = [];
   let cursor = ZERO;
+  let rate = null;
 
   for (const n of leaves) {
     const startAt = n.film_in ?? cursor;
     const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
     const partEnd = startAt.add(exp.duration);
+    if (!rate && exp.rate) rate = exp.rate;
     const tracks = (exp.audioTracks ?? [])
       .filter((tr) => {
         const aid = tr.asset ?? tr.libAsset;
@@ -214,6 +218,8 @@ function buildPartSongJoins(store, project, songIdsSet, reader) {
     cursor = partEnd;
   }
 
+  // The film's rate, else the project's: what "continues" is measured in (frame-rate.mjs).
+  const rated = rateFor(store, project, rate);
   const joins = [];
   for (let i = 0; i + 1 < partMusic.length; i++) {
     const a = partMusic[i];
@@ -226,7 +232,7 @@ function buildPartSongJoins(store, project, songIdsSet, reader) {
     let carryDeltaS = null;
     if (outSong && inSong && outSong.asset === inSong.asset) {
       carryDeltaS = round6(inSong.source_in_s - outSong.source_out_s);
-      kind = Math.abs(carryDeltaS) <= 0.05 ? 'continuation' : 're_entry';
+      kind = continuesAcross(outSong.source_out_s, inSong.source_in_s, rated.fps) ? 'continuation' : 're_entry';
     } else if (outSong && inSong) {
       const gapS = round6(inSong.film_in_s - outSong.film_out_s);
       if (gapS < -0.05) kind = 'crossfade';
@@ -255,7 +261,7 @@ function buildPartSongJoins(store, project, songIdsSet, reader) {
       ...(carryDeltaS !== null ? { carry_delta_s: carryDeltaS } : {}),
     });
   }
-  return joins;
+  return { joins, rated };
 }
 
 export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER) {
@@ -330,20 +336,22 @@ export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER
       arr.push({ from_s: Number(r.from_s), to_s: Number(r.to_s), kind: r.kind, label: r.label, value: val });
     }
 
+    const { joins, rated } = buildPartSongJoins(store, project, new Set(allSongs.keys()), reader);
     const songs = [];
     for (const a of allSongs.values()) {
-      songs.push(buildSongMapForAsset(a, obsByAsset.get(a.id) ?? new Map(), rfByAsset.get(a.id) ?? []));
+      songs.push(buildSongMapForAsset(a, obsByAsset.get(a.id) ?? new Map(), rfByAsset.get(a.id) ?? [], rated.fps));
     }
     songs.sort((a, b) => a.asset.localeCompare(b.asset));
-
-    const joins = buildPartSongJoins(store, project, new Set(allSongs.keys()), reader);
-    snap = { songs, joins };
+    snap = { songs, joins, rated };
     if (head) songMapsCache.get(store)?.byKey.set(visKey, snap);
   }
 
   const songs = opts.song ? snap.songs.filter((s) => s.asset === opts.song) : snap.songs;
   return {
     project,
+    fps: snap.rated.fps,
+    rate: snap.rated.rate,
+    fps_from: snap.rated.source,
     song_count: songs.length,
     join_count: snap.joins.length,
     songs,

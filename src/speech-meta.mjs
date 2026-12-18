@@ -13,20 +13,35 @@ import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const speechMetaCache = new WeakMap();
 
+// Capitalised words that are not names in any film: pronouns, interjections, the days and the
+// months. Nothing about one place is here: the words that name places come at run time from the
+// project's own places (the owner's place names, place range facts, the scene setting read from the
+// frames), and known people from the project's own person names.
 const NOT_PERSON_NAMES = new Set([
   'I', 'Im', 'Ive', 'Id', 'Ill', 'We', 'You', 'He', 'She', 'They', 'It', 'This', 'That', 'There', 'Here',
   'What', 'Where', 'When', 'Why', 'How', 'Who', 'Yes', 'Yeah', 'No', 'Oh', 'Ok', 'Okay', 'Alright', 'Wait',
   'Look', 'Come', 'Lets', 'Let', 'Hold', 'Stop', 'Go', 'Good', 'Great', 'Nice', 'Wow', 'Whoa', 'Hey', 'Hi',
   'Hello', 'Thanks', 'Thank', 'Sorry', 'Please', 'Really', 'Actually', 'Literally', 'Honestly', 'Maybe',
   'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
-
-  'Google', 'Apple',
-  'Bro', 'Dude', 'Guys', 'Everyone', 'Guys', 'Man', 'Mate', 'God', 'Jesus', 'Christ', 'Lord', 'Sir', 'Miss',
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+  'Bro', 'Dude', 'Guys', 'Everyone', 'Man', 'Mate', 'God', 'Jesus', 'Christ', 'Lord', 'Sir', 'Miss',
 ]);
+
+// The words of a project's own place labels, lowercased, for the stop list of one read.
+export function placeWordsOf(labels) {
+  const out = new Set();
+  for (const l of labels ?? []) {
+    for (const w of String(l ?? '').split(/[^\p{L}\p{N}']+/u)) {
+      if (w.length >= 2) out.add(w.toLowerCase());
+    }
+  }
+  return out;
+}
 
 // Local-only check whether a transcript line appears to say a person's name aloud.
 // Returns boolean ONLY; never returns or exposes the matched word!
-export function detectNameMentionLocal(text, knownNamesSet) {
+// `placeWords`: lowercased words of the project's own places (placeWordsOf), never a name.
+export function detectNameMentionLocal(text, knownNamesSet, placeWords = null) {
   const s = String(text ?? '').trim();
   if (!s) return false;
   // 1. Check owner-defined person_names (local SQLite only, case-insensitive whole word)
@@ -39,14 +54,15 @@ export function detectNameMentionLocal(text, knownNamesSet) {
     }
   }
   // 2. Vocative / direct-address patterns: "hey <Name>", "come on <Name>", "<Name>, look", "yo <Name>"
+  const notName = (w) => NOT_PERSON_NAMES.has(w) || !!placeWords?.has(w.toLowerCase());
   const vocRe = /\b(?:hey|yo|hi|wait|look|come on|okay|ok|sorry|thanks|thank you|go|bye)\s+([A-Z][a-z]{2,14})\b/g;
   for (const m of s.matchAll(vocRe)) {
-    if (!NOT_PERSON_NAMES.has(m[1])) return true;
+    if (!notName(m[1])) return true;
   }
   // 3. Mid-sentence capitalized proper name preceded by lowercase word (e.g. "where is Sam going")
   const midRe = /[a-z][,;]?\s+([A-Z][a-z]{2,14})\b/g;
   for (const m of s.matchAll(midRe)) {
-    if (!NOT_PERSON_NAMES.has(m[1])) return true;
+    if (!notName(m[1])) return true;
   }
   return false;
 }
@@ -101,6 +117,16 @@ function buildSpeechMetaSnapshot(store, project, reader) {
       if (first.length >= 2) knownNames.add(first.toLowerCase());
     }
   }
+
+  // The project's own places: the owner's place names, place range facts and the setting read
+  // from the frames. Their words are never taken for a person's name.
+  const placeLabels = [];
+  for (const v of (store.placeNameMap?.(project) ?? new Map()).values()) placeLabels.push(v?.name);
+  for (const r of db.prepare("SELECT label FROM range_facts WHERE project = ? AND superseded_by IS NULL AND checked != 'rejected' AND kind IN ('place', 'location', 'setting', 'landmark')").all(project)) placeLabels.push(r.label);
+  for (const r of db.prepare("SELECT value FROM observations WHERE project = ? AND name = 'vlm.shot'").all(project)) {
+    try { placeLabels.push(JSON.parse(r.value)?.place_setting); } catch { /* ignore */ }
+  }
+  const placeWords = placeWordsOf(placeLabels);
 
   // Load latest speech.text rows per asset
   const spRows = db.prepare(`
@@ -205,7 +231,7 @@ function buildSpeechMetaSnapshot(store, project, reader) {
 
       const delivery = score >= 0.55 ? 'to_camera' : 'background';
       const speaker = typeof ln.val?.speaker === 'string' && /^speaker-\d+$/i.test(ln.val.speaker) ? ln.val.speaker : null;
-      const mentionsName = detectNameMentionLocal(ln.val?.text, knownNames);
+      const mentionsName = detectNameMentionLocal(ln.val?.text, knownNames, placeWords);
 
       // Strictly NO words, NO transcript text, NO names emitted!
       lines.push({

@@ -29,6 +29,8 @@ export const BOUND = Object.freeze({
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
     fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
     concept: 'shared', concepts: 'shared', skills: 'shared', skill: 'shared', glossary: 'shared',
+    // How many ranges a proposal and an export carry: the same for every work.
+    limits: 'shared',
     // The owner's words, topics and scenes of this work alone, plus shared glossary concepts.
     vocabulary: 'own',
     // The roster: names and counts, each role's recent titles of this work alone.

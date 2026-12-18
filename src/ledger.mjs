@@ -3,6 +3,7 @@
 //   1. unused_moments: unused moments scored 4 or 5 (respecting linked copies & claims)
 //   2. duplicate_uses: source ranges used more than once across parts (including via linked copies)
 //   3. version_uses: everything one version uses (and per-part/version breakdown)
+//   4. claims & claim_conflicts: cross-part reservations (e.g. the closing part claiming the moments it ends on)
 //
 //   GET /api/board/ledger?project=<id>[&view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=100]
 //   read("cut0://ledger/<project>[?...]")

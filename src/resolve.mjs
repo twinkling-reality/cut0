@@ -14,12 +14,15 @@ import { scopeOf } from './scene-work.mjs';
 import { Q, seconds } from './time.mjs';
 import { createProjectContext, filmForReader, resolveRef, expandSegments } from './compare.mjs';
 import { MAX_RANGE_S } from './preview-plan.mjs';
+import { projectFrameRate } from './frame-rate.mjs';
 
 const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const resolveTimelineCache = new WeakMap();
 
 // Parse t as seconds: number, decimal/integer string, exact rational ("25/2"), MM:SS(.fff),
+// HH:MM:SS(.fff), or HH:MM:SS:FF / HH:MM:SS;FF (frames converted at `rate`: the version's, else
+// the project's; with no rate a timecode in frames is refused, never read at an assumed rate).
 export function parseTimecode(raw, { rate = null, field = 't' } = {}) {
   const fix = `${field} is a non-negative time in seconds (e.g. 12.5, "25/2") or timecode (e.g. "01:12.5", "00:01:12:15").`;
   if (raw === null || raw === undefined || raw === '') throw new Refusal({ field, fix });
@@ -44,12 +47,10 @@ export function parseTimecode(raw, { rate = null, field = 't' } = {}) {
   // HH:MM:SS:FF or HH:MM:SS;FF
   let m = /^(\d{1,3}):([0-5]\d):([0-5]\d)[:;](\d{1,3})$/.exec(s);
   if (m) {
-    const fps = rate ? rate.toNumber() : 30;
+    if (!rate) throw new Refusal({ field, fix: `${field} ${JSON.stringify(s)} counts frames, and neither the version nor the project has a frame rate: give the time in seconds or as HH:MM:SS.fff.` });
     const baseSec = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
     const frames = Number(m[4]);
-    const q = rate
-      ? seconds(baseSec).add(new Q(BigInt(frames)).div(rate))
-      : seconds(baseSec + frames / fps);
+    const q = seconds(baseSec).add(new Q(BigInt(frames)).div(rate));
     return { q, s: round6(q.toNumber()) };
   }
   // HH:MM:SS(.fff)
@@ -125,7 +126,7 @@ export function resolveTimecode(store, project, { sequence, part, version: versi
     || (typeof versionArg === 'string' && versionArg.trim())
     || (typeof part === 'string' && part.trim())
     || (sequence === undefined && part === undefined && versionArg === undefined ? FILM : '');
-  if (!rawRef) throw new Refusal({ field: 'sequence', fix: 'sequence (or part/version) is a Final Cut sequence id (a<hex>), branch id (b<n>), export id (x<n>), scene id/name (sc<n> or "Part B"), or "film".' });
+  if (!rawRef) throw new Refusal({ field: 'sequence', fix: 'sequence (or part/version) is a Final Cut sequence id (a<hex>), branch id (b<n>), export id (x<n>), scene id/name (sc<n> or "Part Two"), or "film".' });
   const seqRef = resolvePartOrSeq(store, project, rawRef);
   const head = store.head?.()?.hash ?? null;
   const tlKey = `${project}\0${seqRef}\0${isOwner ? 'O' : `A:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}`;
@@ -211,6 +212,8 @@ export function resolveTimecode(store, project, { sequence, part, version: versi
     }
   }
 
+  // The version's rate, else the project's.
+  if (!rate) rate = projectFrameRate(store, project)?.rate ?? null;
   const parsed = parseTimecode(t, { rate, field: 't' });
   const tQ = parsed.q;
 
@@ -299,8 +302,8 @@ export function resolveTimecode(store, project, { sequence, part, version: versi
     }));
 
   const totalS = round6(totalDur.toNumber());
-  const exactRate = rate ? rate.toNumber() : (24000 / 1001);
-  const fps = Math.round(exactRate * 1000) / 1000;
+  const exactRate = rate ? rate.toNumber() : null;
+  const fps = exactRate ? Math.round(exactRate * 1000) / 1000 : null;
   const shotObj = hit ? {
     index: rowIndex,
     row,
@@ -310,8 +313,8 @@ export function resolveTimecode(store, project, { sequence, part, version: versi
     source_at_s: sourceAtS,
     film_in_s: clipInS,
     film_out_s: clipOutS,
-    film_in_frame: clipInS !== null ? Math.round(clipInS * exactRate) : null,
-    film_out_frame: clipOutS !== null ? Math.round(clipOutS * exactRate) : null,
+    film_in_frame: clipInS !== null && exactRate ? Math.round(clipInS * exactRate) : null,
+    film_out_frame: clipOutS !== null && exactRate ? Math.round(clipOutS * exactRate) : null,
     fps,
     ...(asset && sourceAtS !== null ? {
       sample_still: { project, recipe: 'stills', of: { asset, in: sourceAtS, out: sourceAtS }, count: 1 },

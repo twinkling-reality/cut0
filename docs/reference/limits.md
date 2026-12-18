@@ -101,3 +101,17 @@ time and `O(n)` memory).
 
 Both caps count bytes incrementally as chunks arrive and abort the HTTP request through
 `AbortController` as soon as the limit is exceeded, without buffering the remainder of the response.
+
+## Proposals and exports through the door (`limits`)
+
+The server checks these numbers and the door's tool schemas are built from the same constants
+(`src/limits.mjs`, `src/fcp/export.mjs`), so a client that honours the schema never stops short of
+what the server takes. An agent reads them with `read("cut0://limits")`.
+
+| Limit | Value | When exceeded | Remedy |
+| --- | --- | --- | --- |
+| Ranges in one version (`branches[].ranges`, `MOST_MEDIA_ITEMS`) | 2,000 ranges | Proposal refused | Split the version into scenes, or propose it in parts. |
+| Media in one decision option (`decisions[].options[].media`, `MOST_MEDIA_ITEMS`) | 2,000 items | Proposal refused | Name fewer media in the option. |
+| Overlapping ranges in one clip | Allowed | Never refused | None needed. |
+| Ranges in one export (`export_fcpxml`, `MOST_RANGES`) | 2,000 ranges | Refusal (413) | Export in parts. |
+| Edits over a base in one export (`MOST_EDITS`) | 2,000 edits | Refusal (413) | Give a version (ranges) instead, or export in steps. |

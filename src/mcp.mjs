@@ -9,6 +9,7 @@ import { VERSION } from './store.mjs';
 import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
+import { MOST_MEDIA_ITEMS } from './limits.mjs';
 import { LISTEN_TOOL } from './listen.mjs';
 import { MEASURES } from './learning.mjs';
 
@@ -36,7 +37,7 @@ export const INSTRUCTIONS = [
 ].join(' ');
 const STORY_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 const declareProps = {
-  scene: { type: 'string', description: 'the scene of the film this is about: its id ("sc12") or key ("intro") from cut0://story/<project>; the owner\'s standing precedents for it, the scenes around it and the threads through it come back in standing' },
+  scene: { type: 'string', description: 'the scene of the film this is about: its id ("sc12") or key ("opening-scene") from cut0://story/<project>; the owner\'s standing precedents for it, the scenes around it and the threads through it come back in standing' },
   topics: { type: 'array', items: { type: 'string' }, description: 'topic names from cut0://vocabulary, e.g. ["song", "pace"]: standing precedents that share one come back too' },
 };
 
@@ -195,7 +196,7 @@ export const TOOLS = [
       + 'cut0://footage/<project> (single-query compound multi-layer footage search across seen labels, sounds, people, camera motion, framing, speech/silence, takes, beat cuts, and concepts), '
       + 'cut0://analyzers/<project> (inventory of analyzers/versions and non-destructive run-to-run diff), '
       + 'cut0://batches/<project> or cut0://batches/<project>/<batch> (durable batch status, shard fan-out progress shards_done/clips_done, active_runs, eta_s, reported_cost_usd), '
-      + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
+      + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), cut0://limits (how many ranges a version, an option and an export carry), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
       + 'cut0://arc/<id>, cut0://series/<id>, cut0://setup/<id>, cut0://payoff/<id>, cut0://fact/<id>, cut0://override/<id>, cut0://reference/<id>, cut0://lift/<id>, cut0://conflict/<id>, '
@@ -307,7 +308,7 @@ export const TOOLS = [
                   type: 'object',
                   properties: {
                     id: { type: 'string' }, label: { type: 'string' }, recommended: { type: 'boolean' },
-                    media: { type: 'array', maxItems: 200, items: subjectSchema },
+                    media: { type: 'array', maxItems: MOST_MEDIA_ITEMS, items: subjectSchema },
                     song: songSchema, branch: { type: 'string' }, version: { type: 'string' }, note: { type: 'string' },
                   },
                   required: ['id', 'label'],
@@ -331,7 +332,7 @@ export const TOOLS = [
               date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,
               planned_s: { type: 'number', minimum: 0 }, duration_s: { type: 'number', minimum: 0 }, parent: { type: ['string', 'null'] },
               ranges: {
-                type: 'array', maxItems: 200,
+                type: 'array', maxItems: MOST_MEDIA_ITEMS,
                 items: {
                   anyOf: [
                     { type: 'string' },
@@ -1106,7 +1107,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://continuity/{project}', name: 'continuity', description: 'Local craft and continuity checks across a project or version (?version=<ref>&loudness_lu=<n>): duplicate footage, adjacent same-moment clips, weak drop picks, quick song fade cuts, camera clashes, placeholders in done/exported parts, flash frames, gaps, loudness jumps and beat sync', mimeType: 'application/json' },
   { uriTemplate: 'cut0://continuity/{project}/{scene}', name: 'continuity of a scene', description: 'Local craft and continuity checks for one scene and the scenes inside it', mimeType: 'application/json' },
   { uriTemplate: 'cut0://moments/{project}', name: 'ranked moments', description: 'Action-peak moments with setup_s, peak_s, payoff_s, and 1-5 score_5 ranked by climax (?from=&to=&max_s=&in_film=false&sort=climax&min_score=&limit=)', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://coverage/{project}', name: 'footage coverage', description: 'Per-layer footage analysis coverage with the camera (?prefix=&layer=&missing_only=true)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://coverage/{project}', name: 'footage coverage', description: 'Per-layer footage analysis coverage, broken down by source as the files say (camera make and model, codec, container, interlaced) (?prefix=<file name start>&source=<key>&layer=&missing_only=true)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://copies/{project}', name: 'linked copies', description: 'Duplicate and lower-resolution copy groups preferring the highest-quality canonical copy (?asset=<aid>)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://ledger/{project}', name: 'used-moments ledger', description: 'Used source ranges per version of every part, cross-part moment claims, duplicate ranges across parts, and unused moments scored 4-5 (?view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://shots/{project}/{version}', name: 'version shots storyboard', description: 'Ordered shots in film order with source in/out, film frames, action frame still, and exact 16:9 crop band for portrait clips', mimeType: 'application/json' },
@@ -1148,6 +1149,7 @@ export const TEMPLATES = [
 ];
 export const FIXED = [
   { uri: 'cut0://vocabulary', name: 'vocabulary', description: 'Feeling words, topic names, scene names, and concept names and aliases, for writing find phrasings. No records.', mimeType: 'application/json' },
+  { uri: 'cut0://limits', name: 'limits', description: 'How many ranges a version and a decision option carry in propose, and how many ranges or edits one export carries', mimeType: 'application/json' },
   { uri: 'cut0://concepts', name: 'concepts', description: 'Every editing concept, by id', mimeType: 'application/json' },
   { uri: 'cut0://md/glossary', name: 'glossary', description: 'The concepts as a read-only Markdown glossary', mimeType: 'text/markdown' },
   { uri: 'cut0://skill', name: 'skill', description: 'How to work with cut0, for agents', mimeType: 'text/markdown' },

@@ -131,6 +131,7 @@ the minute or hour is spent.
 | `cut0://branch/<id>` | A version of a scene: its ranges in order, parent and rationale. |
 | `cut0://concept/<id>`, `cut0://concepts` | Editing concepts: definition, aliases, broader and related ones, Final Cut Pro steps, examples. |
 | `cut0://step/<id>`, `cut0://guide/<id>` | A step of the build log, a guide. |
+| `cut0://limits` | How many ranges a version and a decision option carry in `propose`, and how many ranges or edits one `export_fcpxml` carries (the numbers in [limits](limits.md)). |
 | `cut0://vocabulary` | The owner's feeling words, topic names, scene names, and concept names and aliases, for `find` phrasings. |
 | `cut0://levels/<project>` | Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts. |
 | `cut0://identities`, `cut0://identity/<id>`, `cut0://outlet/<id>` | Identities (brands) and their outlets. |

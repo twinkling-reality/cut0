@@ -6,7 +6,7 @@ start into the data folder's `lead.token`, mints and revokes lane tokens.
 ## Connect a Claude Code chat in one step
 
 ```sh
-node bin/cut0.mjs connect --lane editor --title "The film" --project film --data ../cut0-data
+node bin/cut0.mjs connect --lane editor --title "The reel film" --project reel --data ../cut0-data
 ```
 
 `connect` mints the lane's token and prints one line, with the token in place of `<token>`:

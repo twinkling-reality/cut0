@@ -2,6 +2,7 @@
 import { Refusal, isStr, isNum, unknownFields } from '../refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, round6 } from '../records.mjs';
 import { FILM } from '../scenes.mjs';
+import { MOST_MEDIA_ITEMS } from '../limits.mjs';
 import {
   LINK_RELATIONS, PRACTICE_STATES, FADES,
   sha, json, SLUG, REF, ISO, check, timeOn,
@@ -56,7 +57,7 @@ export function graphStore(ctx) {
     }
   }
   function mediaList(project, list, field, c, { extraFields = [] } = {}) {
-    return c.list(list, field, { max: 2000 }).map((m, i) => {
+    return c.list(list, field, { max: MOST_MEDIA_ITEMS }).map((m, i) => {
       try {
         const s = parseSubject(m, { project, getAsset: assetOf(project), extraFields }, `${field}[${i}]`);
         return s.about ? s : c.fail(`${field}[${i}]`, 'give an asset or a range, not the whole project.');

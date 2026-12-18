@@ -1,10 +1,16 @@
+// First-class Edit Table object (one row per picture, sound, gap, or title piece, in the TSV
+// shape an editing agent writes) plus a pre-Final Cut checker:
 //   - overlaps on storyline (lane 0) or same sound lane
 //   - holes/gaps in primary storyline not written as explicit gap rows
 //   - source range outside file length (including dissolve handles) and missing files
 //   - frame-rate / speed conform (source duration vs record frames)
 //   - clips used twice across parts (copy-aware)
+//   - songs starting only on verified real starts (or a continuation across a part boundary)
+//   - continuity across part boundaries (within half a frame at the version's rate, the one
+//     tolerance in frame-rate.mjs that song joins use too)
 //   - speech fades of 6 to 12 frames
 //   - sound beds played twice and two songs playing at once
+// Frames are counted at the version's rate, else the project's (frame-rate.mjs), never a fixed one.
 //
 //   GET /api/board/edit-table?project=<id>[&version=<ref>&part=<part>]   owner board read
 //   read("cut0://edit-table/<project>[/<version>]")                      agent door read
@@ -17,9 +23,9 @@ import { shotsOfVersion } from './shots.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { FILM } from './scenes.mjs';
+import { continuesAcross, fpsOfRate } from './frame-rate.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const FPS_DEFAULT = 24000 / 1001;
 const editTableCache = new WeakMap();
 
 export const EDIT_TABLE_COLUMNS = Object.freeze([
@@ -101,7 +107,9 @@ function isMusicRow(row) {
 }
 
 // Run full pre-Final Cut checks over one or more ordered part edit tables!
-export function checkEditTables(tables, { fps = FPS_DEFAULT, checkFiles = false, durationsByKey = null, songRealStartsByKey = null, canonicalMap = null } = {}) {
+// `fps`: the version's frame rate (record frames are counted at it); required, never assumed.
+export function checkEditTables(tables, { fps, checkFiles = false, durationsByKey = null, songRealStartsByKey = null, canonicalMap = null } = {}) {
+  if (!(Number(fps) > 0)) throw new Refusal({ field: 'fps', fix: 'fps is the frame rate the table\'s record frames count at: the version\'s rate, e.g. 25 or 24000/1001 as a number.' });
   const frameS = 1 / fps;
   const faults = [];
   const warnings = [];
@@ -238,7 +246,7 @@ export function checkEditTables(tables, { fps = FPS_DEFAULT, checkFiles = false,
       const carried = prevEndingSounds.find((p) => clipKeyOf(p, canonicalMap) === ckey);
       if (carried) {
         const deltaS = Math.abs(r.src_in - carried.src_out);
-        if (deltaS > 0.002) {
+        if (!continuesAcross(carried.src_out, r.src_in, fps)) {
           add(faults, cur.part, r, 'boundary_continuity', `part join continuity mismatch on row ${r.row}: starts at ${r.src_in} s vs previous part out ${carried.src_out} s (delta ${Math.round(deltaS * 1000)} ms).`);
         } else {
           add(notes, cur.part, r, 'boundary_continuity', `row ${r.row} continues cleanly across part boundary at ${carried.src_out} s.`);
@@ -250,7 +258,7 @@ export function checkEditTables(tables, { fps = FPS_DEFAULT, checkFiles = false,
     if (songRealStartsByKey) {
       for (const m of cur.musicRows) {
         const ckey = clipKeyOf(m, canonicalMap);
-        const isContinuation = m.rec_in === 0 && prevEndingSounds.some((p) => clipKeyOf(p, canonicalMap) === ckey && Math.abs((m.src_in ?? 0) - (p.src_out ?? 0)) <= 0.05);
+        const isContinuation = m.rec_in === 0 && prevEndingSounds.some((p) => clipKeyOf(p, canonicalMap) === ckey && continuesAcross(p.src_out ?? 0, m.src_in ?? 0, fps));
         if (isContinuation) continue;
         const starts = songRealStartsByKey.get(ckey);
         if (starts?.length && m.src_in !== null) {
@@ -340,18 +348,22 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
     note: null,
   }));
 
-  const checks = checkEditTables([{ part: versionRef, rows }], {
-    fps: shotData.fps || FPS_DEFAULT,
+  // The version's rate, else the project's (shotsOfVersion takes it so); with none there are no
+  // frames, and only the checks in seconds can run.
+  const fps = fpsOfRate(shotData.rate) ?? shotData.fps ?? null;
+  const checks = fps ? checkEditTables([{ part: versionRef, rows }], {
+    fps,
     checkFiles: false,
     durationsByKey,
     songRealStartsByKey,
     canonicalMap: copyIdx.canonicalOf,
-  });
+  }) : { ok: true, fault_count: 0, warning_count: 0, note_count: 1, faults: [], warnings: [], notes: [{ part: versionRef, row: null, check: 'no_frame_rate', message: 'neither the version nor the project has a frame rate (no video): frame checks did not run.' }] };
 
   const out = {
     project,
     version: shotData.version,
     fps: shotData.fps,
+    rate: shotData.rate ?? null,
     columns: EDIT_TABLE_COLUMNS,
     row_count: rows.length,
     rows,
