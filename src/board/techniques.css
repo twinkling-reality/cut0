@@ -70,6 +70,8 @@
 .techniques .tq-measuring .tq-line-name { font-weight: 600; }
 /* Under folded names: one line with the count of the rest, in the tone of what is absent. */
 .techniques .tq-more { display: block; height: 24px; margin: 0 8px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; white-space: nowrap; cursor: pointer; }
+/* Under a kind, the line with the count of the rest stands on the names' left edge. */
+.techniques .tq-col .tq-more { margin: 0; }
 .techniques .tq-lines { display: flex; flex-direction: column; margin: 8px 8px 0; }
 /* What a group with nothing in it says, in the grey of a value that is absent. */
 .techniques .tq-plain { margin: 8px 22px 0 8px; font-size: var(--text-size); line-height: 24px; color: var(--ink-3); }

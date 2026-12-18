@@ -23,6 +23,9 @@ const KIND_TOP = 10;
 // folded, eight a column, then one line with the count of the rest.
 const WHOLE = 20;
 const FOLDED = 16;
+// Under a kind's heading more than eight names rest folded: the first eight, then one line with
+// the count of the rest, which unfolds that kind.
+const KIND_SHOWN = 8;
 // The Library's strip of moments: 40 high (56 beside an upright picture), 6 between.
 const STRIP_H = 40;
 const STRIP_H_UPRIGHT = 56;
@@ -52,7 +55,7 @@ export async function openTechniques({ api, project, title, closed = () => {} })
     api, project, title, closed,
     concepts: null, skills: [], arc: [], checks: null, suggestions: null, clips: new Map(), said: '',
     lists: [], list: null, open: 'found', chosen: 0, cell: 0, focus: 'tiles', play: null,
-    unfolded: false, drawn: '', cells: new Map(), rows: [],
+    unfolded: false, open_kinds: new Set(), drawn: '', cells: new Map(), rows: [],
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(),
   };
   const me = T;
@@ -184,6 +187,9 @@ function listsOf() {
 const chosenConcept = () => (T.list && !T.list.rule ? T.list.items[T.chosen] ?? null : null);
 // Whether the open group's names rest folded: many, under no heading, and not yet unfolded.
 const folded = (list) => !T.unfolded && !list.pictures && list.items.length > WHOLE && list.blocks.length === 1 && !list.blocks[0].title;
+// Whether a kind's names rest folded, and the names of a block as they stand.
+const kindFolded = (b) => !!b.title && b.items.length > KIND_SHOWN && !T.open_kinds.has(b.kind);
+const shownOf = (b) => (kindFolded(b) ? b.items.slice(0, KIND_SHOWN) : b.items);
 function shownExample() {
   const ex = examplesOf(chosenConcept())[T.cell];
   return ex && pictured(ex) ? ex : null;
@@ -478,7 +484,7 @@ function drawWords(box, list) {
     const half = Math.ceil(items.length / 2);
     split = [[{ title: '', items: items.slice(0, half) }], [{ title: '', items: items.slice(half) }]];
   } else {
-    const tall = (bs) => bs.reduce((s, b, i) => s + (b.title ? KIND_H + (i ? KIND_TOP : 0) : 0) + b.items.length * LINE_H, 0);
+    const tall = (bs) => bs.reduce((s, b, i) => s + (b.title ? KIND_H + (i ? KIND_TOP : 0) : 0) + (shownOf(b).length + (kindFolded(b) ? 1 : 0)) * LINE_H, 0);
     let best = 1;
     for (let k = 2; k <= blocks.length; k++) if (Math.abs(tall(blocks.slice(0, k)) - tall(blocks.slice(k))) < Math.abs(tall(blocks.slice(0, best)) - tall(blocks.slice(best)))) best = k;
     split = [blocks.slice(0, best), blocks.slice(best)];
@@ -487,7 +493,8 @@ function drawWords(box, list) {
   const at = box.scrollTop;
   const cols = split.map((bs) => h('div', { class: 'tq-col' }, ...bs.flatMap((b) => [
     b.title ? h('p', { class: 'tq-kind', 'data-kind': b.kind, text: b.title }) : null,
-    ...b.items.map((c) => button({ class: `tq-line${c.id === chosen ? ' chosen' : ''}`, 'data-id': c.id, onclick: () => choose(T.list.items.findIndex((x) => x.id === c.id)) }, h('span', { class: 'tq-line-name', text: labelFor(c) }))),
+    ...shownOf(b).map((c) => button({ class: `tq-line${c.id === chosen ? ' chosen' : ''}`, 'data-id': c.id, onclick: () => choose(T.list.items.findIndex((x) => x.id === c.id)) }, h('span', { class: 'tq-line-name', text: labelFor(c) }))),
+    kindFolded(b) ? button({ class: 'tq-more', 'data-kind': b.kind, onclick: () => { T.open_kinds.add(b.kind); draw(); } }, `and ${num(b.items.length - KIND_SHOWN)} more`) : null,
   ])));
   // Measured as the page draws them, every name in the strong weight, so a column keeps its width
   // whichever name is chosen.
@@ -599,6 +606,8 @@ function drawRight(lay, H) {
       const from = T.cell - (T.cell % STRIP_SHOWN);
       kids.push(stripOf(exs.slice(from, from + STRIP_SHOWN), from, ww, upright));
     }
+    const kind = kindOf(c);
+    if (kind) put('Kind', kindTitle(kind), 'kind');
     const also = (Array.isArray(c.altLabel) ? c.altLabel : []).filter(Boolean);
     if (also.length) put('Also called', also.join(', '), 'also');
     const n = countOf(c);
@@ -680,6 +689,10 @@ function choose(i) {
   if (i < 0) return;
   if (i !== T.chosen) { T.chosen = i; T.cell = 0; stopPlay(); }
   if (i >= FOLDED && folded(T.list)) T.unfolded = true;
+  // One past a kind's fold unfolds that kind.
+  const c = T.list?.items?.[i];
+  const b = c && !T.list.pictures ? T.list.blocks.find((x) => x.items.includes(c)) : null;
+  if (b && kindFolded(b) && b.items.indexOf(c) >= KIND_SHOWN) T.open_kinds.add(b.kind);
   T.focus = 'tiles';
   draw();
   reveal();
@@ -702,6 +715,7 @@ function openGroup(key) {
   T.cell = 0;
   T.focus = 'tiles';
   T.unfolded = false;
+  T.open_kinds = new Set();
   stopPlay();
   draw();
 }
