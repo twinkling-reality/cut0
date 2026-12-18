@@ -4,6 +4,7 @@
 // step. The same places for an ask (the owner's op ask_agent, or a run of cut0's own agent,
 // (owner-views.mjs), runs from /api/board/runs (runner.mjs).
 import { h } from './view.js';
+import { commandButton } from './frame.js';
 
 // The ask op's own limit on its text (agent-asks.mjs TEXT_MAX).
 const ASK_MOST = 4000;
@@ -54,13 +55,21 @@ export function asksOf(st, partId) {
   if (!w) return [];
   return (st.asks ?? []).filter((a) => (a.scene && w.inside(a.scene)) || (a.branch && w.versions.has(a.branch)));
 }
+// cut0's own runs about a part, newest first: those asked about it (mode ask), and those building a
+// version of it after GO (mode agent) while they work, or once he stopped them here.
+const building = (st, r) => r.mode === 'agent' && r.phase !== 'plan' && (r.status === 'running' || !!st.ask.stopped?.has(r.run));
 export function runsOf(st, partId) {
   const w = within(st, partId);
   if (!w) return [];
-  return (st.runs ?? []).filter((r) => r.mode === 'ask' && ((r.scene && w.inside(r.scene)) || [r.branch, r.version].some((x) => x && w.versions.has(x))));
+  return (st.runs ?? []).filter((r) => (r.mode === 'ask' || building(st, r)) && ((r.scene && w.inside(r.scene)) || [r.branch, r.version].some((x) => x && w.versions.has(x))));
+}
+// How long a run has worked, in the board's words: "2 min", "1 h 5 min".
+export function workedFor(since, now = Date.now()) {
+  const min = Math.max(1, Math.round((now - Date.parse(since)) / 60000));
+  return Number.isFinite(min) ? (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`) : null;
 }
 export const OWN = "cut0's own agent";
-const ENDED = new Set(['failed', 'stopped', 'timeout', 'interrupted', 'incomplete', 'declined']);
+const ENDED = new Set(['failed', 'timeout', 'interrupted', 'incomplete', 'declined']);
 // The exchanges about a part, newest first: the one refused or just sent, then the asks and cut0's
 // own runs together by time. Each: his line, its state (answered, waiting, ended, refused), the
 export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
@@ -68,10 +77,14 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
     key: a.id, time: a.time, text: a.text, state: a.status === 'answered' ? 'answered' : 'waiting', answer: a.answer_text ?? null,
     who: titleOf(a.answered_by) ?? 'An agent', model: typeof a.model === 'string' && a.model.trim() ? a.model.trim() : null, when: a.answered_time ? agoOf(a.answered_time) : null, waits: waitsFor,
   }));
-  const runs = runsOf(st, partId).map((r) => ({
-    key: r.run, run: r.run, time: r.time, text: r.request ?? '', state: r.reply_line ? 'answered' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting', answer: r.reply_line ?? null,
-    who: OWN, model: r.served ?? r.model ?? null, when: agoOf(r.ended ?? r.time), waits: OWN,
-  }));
+  const runs = runsOf(st, partId).map((r) => {
+    const stopped = st.ask.stopped?.get(r.run) ?? (r.status === 'stopped' ? r.ended ?? r.time : null);
+    const state = r.reply_line ? 'answered' : stopped ? 'stopped' : r.status === 'running' && r.phase !== 'plan' ? 'working' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting';
+    return {
+      key: r.run, run: r.run, time: r.time, text: r.request ?? r.title ?? '', state, answer: state === 'stopped' ? null : r.reply_line ?? null,
+      who: OWN, model: r.served ?? r.model ?? null, when: agoOf(stopped ?? r.ended ?? r.time), waits: OWN, since: r.time,
+    };
+  });
   const list = [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
   const sent = st.ask.sent?.part === partId && !list.some((x) => (st.ask.sent.run ? x.run === st.ask.sent.run : x.text === st.ask.sent.text)) ? st.ask.sent : null;
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
@@ -84,6 +97,8 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
 // The line under his: who answered, the model, when; who it waits for; who refused.
 function byLine(x) {
   if (x.state === 'waiting') return `Waiting for ${x.waits ?? 'an agent'}`;
+  if (x.state === 'working') return [x.who, x.model, `working ${workedFor(x.since) ?? ''}`.trim()].filter(Boolean).join(', ');
+  if (x.state === 'stopped') return ['Stopped', x.who, x.when].filter(Boolean).join(', ');
   if (x.state === 'refused') return 'Refused by cut0';
   if (x.state === 'ended') return [x.who, x.model, 'ended without an answer', x.when].filter(Boolean).join(', ');
   return [x.who, x.model, x.when].filter(Boolean).join(', ');
@@ -116,6 +131,8 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
       else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); on.askStep(ev.key === 'ArrowUp' ? 1 : -1); }
       else if (ev.key === 'Tab') { ev.preventDefault(); on.askTo(); }
       else if (st.ask.mode === 'verdict' && /^[1-4]$/.test(ev.key) && !field.value) { ev.preventDefault(); on.verdictPick(Number(ev.key)); }
+      // While cut0's own run works, 1 before any words stops it.
+      else if (ev.key === '1' && !field.value && panel.dataset.stop) { ev.preventDefault(); on.runStop(panel.dataset.stop); }
     });
     field.addEventListener('blur', () => { if (st.ask.on) on.askCancel(); });
     panel = h('section', { class: 'chapter-ask', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
@@ -150,11 +167,19 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   // 2 to 4. His line, who answered (or a line said about what was missing or refused), the answer.
   set(mine, x?.text);
   set(by, st.ask.line ?? (x ? byLine(x) : null));
-  set(answer, x?.answer);
+  // While cut0's own run works: in the answer's place its newest step, one pale line, replaced in
+  // place as steps come (read while the panel is open, app.js); the answer takes it when it comes.
+  const working = x?.state === 'working' && !!x.run;
+  st.ask.watch = working ? x.run : null;
+  set(answer, working ? (st.ask.step?.run === x.run ? st.ask.step.line : null) : x?.answer);
   answer.classList.toggle('refused', x?.state === 'refused');
+  answer.classList.toggle('step', working);
+  const stop = working && x.who === OWN && mode === 'ask';
+  if (stop) panel.dataset.stop = x.run; else delete panel.dataset.stop;
   choices.replaceChildren(...(mode === 'verdict' ? VERDICTS.map(([, label], i) => h('button', { class: `ask-choice${st.ask.pick === i + 1 ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => on.verdictPick(i + 1) },
-    h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label }))) : []));
-  choices.style.display = mode === 'verdict' ? '' : 'none';
+    h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label })))
+    : stop ? [commandButton({ id: 'stop', keys: ['1'], label: 'Stop' }, () => on.runStop(x.run))] : []));
+  choices.style.display = mode === 'verdict' || stop ? '' : 'none';
   field.placeholder = mode === 'verdict' ? 'Why (optional)' : mode === 'version' ? 'What should it do differently?' : to?.name ? `Ask ${to.name}` : 'Ask the agents';
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : '';

@@ -15,7 +15,8 @@ const LANE_Q = /^[A-Za-z0-9][\w./:-]{0,119}$/;
 
 const later = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
 const midnight = (now) => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const words = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+export const words = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+export const doingNow = (a) => a.running?.line ?? a.line ?? null;
 
 export function leadOf(w) {
   if (w?.source === 'mint') return words(w.by);

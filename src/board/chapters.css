@@ -106,6 +106,8 @@
 /* 4. The answer, the only ink block; past the panel's height it scrolls inside its own box. */
 .chapters .ask-answer { flex: 0 1 auto; min-height: var(--text-line); overflow-y: auto; scrollbar-width: none; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chapters .ask-answer.refused { color: var(--ink-3); }
+/* While a run works: its newest step, one pale line, cut with an ellipsis. */
+.chapters .ask-answer.step { color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The who line belongs to the answer: 12 after his line, 4 before the answer. */
 .chapters .ask-by + .ask-answer { margin-top: -8px; }
 /* 5. A verdict's four choices: key cap and word, as the command row draws them; the chosen in ink. */

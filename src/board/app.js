@@ -8,7 +8,7 @@ import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, countWords, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
-import { createAgents } from './chapters-agents.js';
+import { createAgents, doingNow, words } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
@@ -34,7 +34,7 @@ const st = {
   // for, whether the part is opened (level 2), whether the agents' list is open, the commands shown.
   // The owner's asks to the agents (/api/board/asks, newest first), and the ask line: whether it has
   // the keys, the last one sent until the read has it, and the last refusal, each by part.
-  asks: [], ask: { on: false, mode: 'ask', pick: null, line: null, text: '', at: 0, to: 0, sent: null, refused: null },
+  asks: [], ask: { on: false, mode: 'ask', pick: null, line: null, text: '', at: 0, to: 0, sent: null, refused: null, watch: null, step: null, stopping: null, stopped: new Map() },
   // cut0's own runs in this project (/api/board/runs), and the route its runs take (the project's
   // run.route setting in the state read).
   runs: [], route: null, plans: new Map(),
@@ -550,6 +550,54 @@ async function panelSend() {
   draw();
   reread();
 }
+// Stopping cut0's own run that works (runner.mjs run/stop): sent once; then the exchange says
+// Stopped; a refusal is said in the panel's line, as any.
+on.runStop = async (run) => {
+  if (!st.ask.on || st.ask.stopping || st.ask.stopped.has(run) || st.ask.watch !== run) return;
+  st.ask.stopping = run;
+  st.ask.line = null;
+  try {
+    await api.post('/api/owner/run/stop', { run });
+  } catch (e) {
+    st.ask.stopping = null;
+    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    // cut0's words name the run by its id ("run-8 has ended already."); he reads "This run".
+    st.ask.line = e instanceof Refused ? String(e.line).replace(/\brun-\d+\b/g, 'this run').replace(/^this run/, 'This run') : 'cut0 could not be reached. Nothing was sent.';
+    draw();
+    return;
+  }
+  st.ask.stopping = null;
+  st.ask.stopped.set(run, new Date().toISOString());
+  st.ask.step = null;
+  draw();
+  reread();
+};
+// The newest step of the run the panel shows working: read only while the panel is open on it,
+// page by page from the last read (GET /api/board/runs/<run>), its call in flight first, as the
+const watched = { run: null, next: 0, line: null, busy: false, min: 0 };
+setInterval(async () => {
+  const run = st.ask.on && !st.ask.stopped.has(st.ask.watch) ? st.ask.watch : null;
+  if (!run || !/^run-[1-9]\d{0,8}$/.test(run)) { watched.run = null; return; }
+  if (watched.busy) return;
+  if (watched.run !== run) Object.assign(watched, { run, next: 0, line: null });
+  watched.busy = true;
+  try {
+    let p = null;
+    for (let page = 0; page < 20; page++) {
+      p = await api.read(`/api/board/runs/${run}?after=${watched.next}`);
+      const newest = [...(p?.steps ?? [])].reverse().find((x) => words(x?.line));
+      if (newest) watched.line = words(newest.line);
+      if (Number.isInteger(p?.next)) watched.next = p.next;
+      if (!p?.more) break;
+    }
+    if (watched.run !== run) return;
+    const flight = (p?.running ?? []).filter((r) => words(r?.line)).at(-1) ?? null;
+    const line = doingNow({ running: flight && { line: words(flight.line) }, line: watched.line });
+    const min = Math.floor(Date.now() / 60000);
+    if (st.ask.step?.run !== run || st.ask.step.line !== line || watched.min !== min) { watched.min = min; st.ask.step = { run, line }; draw(); }
+    if (p?.status && p.status !== 'running') { st.ask.watch = null; reread(); }
+  } catch { /* read again on the next beat */ } finally { watched.busy = false; }
+}, 1500);
 on.askCancel = () => {
   if (!st.ask.on) return;
   st.ask.on = false;

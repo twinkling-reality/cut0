@@ -2,7 +2,7 @@
 //
 import { h, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
-import { createAgents } from './chapters-agents.js';
+import { createAgents, doingNow } from './chapters-agents.js';
 
 const ROW = 24;
 const UNDER_LEAD = 12;
@@ -18,7 +18,6 @@ const MIN = 60000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WAITS = { plan: 'Waiting for you to agree to the plan', pick: 'Waiting for you to pick a version' };
 const waits = (a) => WAITS[a.run?.needs] ?? null;
-const doingNow = (a) => a.running?.line ?? a.line ?? null;
 
 let V = null;
 export const agentsViewOpen = () => !!V;
