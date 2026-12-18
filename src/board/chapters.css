@@ -61,6 +61,8 @@
 .chapters .chapter-reading p { margin: 0 0 var(--row); }
 .chapters .reading-context, .chapters .reading-who, .chapters .reading-status { color: var(--ink-3); }
 .chapters .reading-said { color: var(--ink-2); }
+.chapters .reading-reason { margin: 0 0 var(--row); }
+.chapters .version-held { display: inline-block; margin: 0 6px 1px 0; vertical-align: middle; }
 .chapters .reading-answers { list-style: none; margin: 0 0 var(--row); padding: 0; }
 .chapters .reading-answers li { display: flex; gap: var(--row); }
 .chapters .reading-answer { min-width: 0; }

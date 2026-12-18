@@ -236,6 +236,22 @@ async function askStills() {
 
 // An act: shown at once on a copy of the read, sent, and put back with cut0's own words if refused;
 // the story is then read again, so nothing newer is lost and nothing of the act is left behind.
+async function ownerOp(op, done) {
+  if (st.opBusy) return;
+  st.opBusy = true;
+  try {
+    await api.act([op]);
+  } catch (e) {
+    st.opBusy = false;
+    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (e instanceof Refused) { say(op.op === 'scene_answer' ? refusalWords(op, e, st.film) : e.line); return; }
+    say('cut0 could not be reached. Nothing was sent.');
+    return;
+  }
+  st.opBusy = false;
+  say(done);
+  reread();
+}
 async function act(make) {
   let made;
   try { made = make(st.read); } catch (e) {
@@ -324,7 +340,7 @@ addEventListener('keydown', (ev) => {
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', Enter: 'download' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', Enter: 'download' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -401,6 +417,21 @@ function chapterDo(id) {
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
   if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); st.chap.pick = 0; on.choose(ch.part.node.id, ch.version); } return; }
   if (id === 'why') { if (shown.has('why') && ch.question?.context) { st.chap.why = !st.chap.why; draw(); } return; }
+  if (ch.hold) {
+    const branch = verdictTarget(ch);
+    const k = id === 'answer' ? 0 : id.startsWith('answer:') ? Number(id.slice(7)) - 1 : -1;
+    if (k >= 0 && shown.has('answer') && ch.hold.waitsOptions[k]) ownerOp({ op: 'hold_answer', project: st.project, branch, option: ch.hold.waitsOptions[k].id }, 'Answer sent.');
+    else if (id === 'lift' && shown.has('lift')) ownerOp({ op: 'hold_lift', project: st.project, branch }, 'It goes ahead.');
+    else if (id === 'decline' && shown.has('decline')) ownerOp({ op: 'hold_decline', project: st.project, branch }, 'Turned down.');
+    return;
+  }
+  if (ch.proposal) {
+    const p = ch.proposal;
+    if (id === 'reasons' && shown.has('reasons')) ownerOp({ op: 'reveal', project: st.project, choice: p.id }, '');
+    else if (id === 'answer:1' && shown.has('accept')) ownerOp({ op: 'scene_answer', project: st.project, proposal: p.id, answer: 'accept' }, 'Change taken.');
+    else if (id === 'answer:2' && shown.has('refuse')) ownerOp({ op: 'scene_answer', project: st.project, proposal: p.id, answer: 'decline' }, 'Change declined.');
+    if (id === 'reasons' || id.startsWith('answer:')) return;
+  }
   if ((id === 'answer' || id.startsWith('answer:')) && shown.has('answer')) {
     const q = ch.question;
     if (!q) return;

@@ -80,6 +80,10 @@ function versionOf(o, made) {
     state: str(o.state),
     // What it waits on from the owner, in the agent's words, when the read says.
     waits: plain(o.held) ?? null,
+    // Who held it and when, and the answers the hold offers (story.mjs held_by, held_time, held_options).
+    waitsBy: o.held_by == null ? null : obj(o.held_by)?.owner === true ? 'You' : plain(obj(o.held_by)?.name) ?? 'An agent',
+    waitsTime: str(o.held_time),
+    waitsOptions: Array.isArray(o.held_options) ? o.held_options.map(obj).filter((x) => x && str(x.id) && plain(x.label)).map((x) => ({ id: x.id, label: plain(x.label), recommended: x.recommended === true })) : [],
     // Why it was made, in its maker's words, when the read says (its reasons' why, else rationale,
     // else note), and who wrote that by name when the read names them.
     reason: plain(obj(o.reasons)?.why) ?? plain(obj(o.reasons)?.rationale) ?? plain(obj(o.reasons)?.note) ?? null,
@@ -207,7 +211,22 @@ export function normalize(read, made = null) {
   const ctx = { byId: new Map(), made };
   const rawFilm = obj(r.film) ?? {};
   const root = sceneOf({ ...rawFilm, id: str(rawFilm.id) ?? 'film' }, null, 0, ctx);
-  return { project: str(r.project), root, byId: ctx.byId };
+  return { project: str(r.project), root, byId: ctx.byId, proposals: list(r.proposals).map(obj).filter((p) => p && str(p.id) && (str(p.status) ?? 'open') === 'open').map(proposalOf) };
+}
+// A change to the film's parts an agent proposes, waiting for the owner (story.mjs proposalOut):
+// what it does, the part it names, who and when, and its reason once revealed.
+function proposalOf(p) {
+  const by = obj(p.by);
+  const reasons = obj(p.reasons);
+  return {
+    id: p.id, action: str(p.action) ?? 'change',
+    at: str(p.scene) ?? str(p.parent) ?? list(p.scenes).map(str).find(Boolean) ?? null,
+    by: by?.owner === true ? 'You' : plain(by?.name) ?? 'An agent', time: str(p.time),
+    name: plain(p.name), names: list(p.names).map(plain).filter(Boolean), scenes: list(p.scenes).map(str).filter(Boolean),
+    children: list(p.children).map(str).filter(Boolean), at_s: p.at_s, role: plain(p.role), line: plain(p.line),
+    after: str(p.planned_after) ?? str(p.after), parts: list(p.parts).length || list(p.sequences).length,
+    hidden: !reasons || reasons.withheld != null, reason: plain(reasons?.reason) ?? null,
+  };
 }
 
 export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;

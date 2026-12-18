@@ -180,15 +180,17 @@ export function chosenOf(st) {
   const version = down ? list[pick] : row ?? list[0] ?? null;
   const inRow = !!row && version === row;
   const question = down ? null : questionOf(node);
+  const hold = down && version?.waits && verdictTarget({ down, version }) ? version : null;
+  const proposal = down || question ? null : proposalsAt(st, p.id)[0] ?? null;
   // What plays: the part as it plays in the film, else a version's own preview once built.
   const preview = inRow ? (inFilm(node) ? node.preview ?? row.preview ?? null : null) : version && version.state !== 'not built' ? version.preview ?? null : null;
   const playable = !!preview?.id && preview.status !== 'failed' && preview.status !== 'none' && (!!preview.ask || preview.status === 'ready');
   const versionsChoice = node.choices.find((c2) => c2.kind === 'versions');
   const canUse = down && !inRow && versionsChoice?.status === 'open' && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing;
-  return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, question, preview, playable, canUse, key: down ? `vrow:${version.id}` : `part:${p.id}` };
+  return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, question, hold, proposal, preview, playable, canUse, key: down ? `vrow:${version.id}` : `part:${p.id}` };
 }
 
-const ORDER = ['parts', 'versions', 'answer', 'why', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
+const ORDER = ['parts', 'versions', 'reasons', 'answer', 'accept', 'refuse', 'why', 'lift', 'decline', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
 const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it' };
 function commandsOf(st, ch, long) {
   if (!ch) return [];
@@ -197,7 +199,14 @@ function commandsOf(st, ch, long) {
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const ask = askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
   let want;
-  if (ch.down) {
+  if (ch.hold) {
+    const n = ch.hold.waitsOptions.length;
+    want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, n && { id: 'answer', keys: ch.hold.waitsOptions.slice(0, 3).map((_, i) => String(i + 1)), label: 'Answer' },
+      { id: 'lift', keys: ['G'], label: 'Let it go ahead' }, { id: 'decline', keys: ['X'], label: 'Turn it down' }];
+  } else if (ch.proposal) {
+    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, ch.proposal.hidden && { id: 'reasons', keys: ['R'], label: 'Reasons' },
+      { id: 'accept', keys: ['1'], label: 'Accept' }, { id: 'refuse', keys: ['2'], label: 'Decline' }, ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' }];
+  } else if (ch.down) {
     const verdict = verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' };
     want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, verdict, ask];
   } else {
@@ -305,7 +314,7 @@ function drawMap(map, st, ch) {
     if (!seen(b)) return;
     const node = row.parts[i].node;
     const chosen = !!ch && ch.index === i;
-    const dot = questionOf(node);
+    const dot = questionOf(node) || proposalsAt(st, node.id).length > 0;
     const n = versionsOf(node).list.length;
     const tick = inFilm(node) && r.others > 0;
     const trunk = chosen && r.others > 0;
@@ -451,7 +460,7 @@ export function renderChapters(root, st, on) {
     const chosen = !!ch && ch.key === r.key;
     const ticked = r.v === ch.row && inFilm(ch.part.node);
     const label = h('div', { class: `version-label${r.v.state === 'superseded' ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': r.key },
-      h('span', { class: 'version-label-text' }, h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
+      h('span', { class: 'version-label-text' }, ...(r.v.waits ? [h('span', { class: 'chapter-dot version-held', 'aria-label': '' })] : []), h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0) - (r.v.waits ? NAME.dot : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
       h('span', { class: 'version-state', text: stateOf(r.v, ch.part.node) }));
     Object.assign(label.style, { left: `${r.x}px`, top: `${r.y + r.h + LOWER.under}px`, width: `${r.slot}px` });
     kids.push(label);
@@ -565,12 +574,55 @@ export function stateOf(v, node) {
   return v.state === 'superseded' ? 'Replaced' : v.state === 'not built' ? 'Not built yet' : v.state === 'building' ? 'Being built' : v === currentOf(node) && inFilm(node) ? 'In the film' : 'Not in the film';
 }
 
+export function proposalsAt(st, partId) {
+  const all = st.film?.proposals ?? [];
+  if (!all.length) return [];
+  const parts = st.row.parts ?? [];
+  const ids = new Set(parts.map((p) => p.id));
+  const topOf = (id) => { for (let i = 0; id && i < 50; i++) { if (ids.has(id)) return id; id = st.film.byId.get(id)?.parent ?? null; } return null; };
+  return all.filter((p) => (topOf(p.at) ?? parts[0]?.id) === partId);
+}
+const clock = (s) => (typeof s === 'number' && Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : null);
+export function changeWords(p, film) {
+  const n = (id) => film?.byId?.get(id)?.name ?? 'a part';
+  const and = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+  const at = Array.isArray(p.at_s) ? p.at_s.map(clock).filter(Boolean) : [clock(p.at_s)].filter(Boolean);
+  switch (p.action) {
+    case 'add': return `Add a part${p.name ? ` named ${p.name}` : ''}${p.at ? ` inside ${n(p.at)}` : ''}`;
+    case 'rename': return `Rename ${n(p.at)}${p.name ? ` to ${p.name}` : ''}`;
+    case 'split': return `Split ${n(p.at)}${at.length ? ` at ${at[0]}` : ''}${p.names.length ? ` into ${and(p.names)}` : ''}`;
+    case 'divide': return `Divide ${n(p.at)} into ${at.length + 1} parts${at.length ? ` at ${and(at)}` : ''}`;
+    case 'merge': return `Merge ${and(p.scenes.map(n))}${p.name ? ` into ${p.name}` : ''}`;
+    case 'boundary': return `Move the cut between ${and(p.scenes.map(n))}${at.length ? ` to ${at[0]}` : ''}`;
+    case 'order': return `Put the parts of ${n(p.at)} in a new order: ${p.children.map(n).join(', ')}`;
+    case 'nest': return `Put ${and(p.scenes.map(n))} inside one part${p.name ? ` named ${p.name}` : ''}`;
+    case 'unnest': return `Take the parts out of ${n(p.at)}`;
+    case 'remove': return `Remove ${n(p.at)}`;
+    case 'role': return `Make ${n(p.at)} the ${p.role ?? 'part it plays'}`;
+    case 'line': return `Give ${n(p.at)} the line ${p.line ?? ''}`.trim();
+    case 'planned_after': return `Plan ${n(p.at)} after ${p.after ? n(p.after) : 'the start'}`;
+    case 'film': return `Lay out the film${p.parts ? ` in ${p.parts} parts` : ''}`;
+    default: return `Change ${n(p.at)}`;
+  }
+}
+
 export function readingOf(st, ch) {
   const lines = [];
   if (st.said) lines.push(h('p', { class: 'reading-said', text: st.said }));
   const want = st.chap.want;
   if (want && ch.preview?.id === want && ch.preview.status !== 'ready') lines.push(h('p', { class: 'reading-status', text: `Preview ${ch.preview.status}` }));
-  if (ch.question) {
+  if (ch.hold) {
+    const v = ch.hold;
+    lines.push(h('p', { class: 'reading-question', text: v.waits }));
+    if (v.waitsOptions.length) lines.push(h('ol', { class: 'reading-answers' }, ...v.waitsOptions.map((o, i) => h('li', {}, h('span', { class: 'reading-n', text: String(i + 1) }), h('span', { class: 'reading-answer', text: o.label })))));
+    lines.push(h('p', { class: 'reading-who', text: [`${v.label}, held by ${v.waitsBy ?? 'an agent'}`, v.waitsTime ? agoOf(v.waitsTime) : null].filter(Boolean).join(', ') }));
+  } else if (ch.proposal) {
+    const p = ch.proposal;
+    const all = st.film.proposals ?? [];
+    lines.push(h('p', { class: 'reading-question', text: changeWords(p, st.film) }));
+    if (p.reason) lines.push(h('p', { class: 'reading-reason', text: p.reason }));
+    lines.push(h('p', { class: 'reading-who', text: [p.by, p.time ? agoOf(p.time) : null, all.length > 1 ? `${all.indexOf(p) + 1} of ${all.length}` : null].filter(Boolean).join(', ') }));
+  } else if (ch.question) {
     const q = ch.question;
     lines.push(h('p', { class: 'reading-question', text: q.question }));
     lines.push(h('ol', { class: 'reading-answers' }, ...q.versions.map((v, i) => h('li', {}, h('span', { class: 'reading-n', text: String(i + 1) }), h('span', { class: 'reading-answer', text: v.label })))));
