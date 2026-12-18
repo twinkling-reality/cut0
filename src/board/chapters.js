@@ -140,7 +140,7 @@ export function versionsRow(st, ch, W) {
   }
   V = Math.max(LOWER.smallest / 2, Math.min(tall, V));
   const slots = list.map((o) => Math.max(o.a * V, LOWER.slot));
-  const wide = slots.reduce((n, w) => n + w, 0) + LOWER.pad * (list.length - 1);
+  const wide = slots.reduce((n, w) => n + w, 0) + LOWER.pad * (list.length - 1) - slots.at(-1) + list.at(-1).a * V;
   const p = row.items[ch.index];
   const drop = stubX(p, p.slot, row.gap);
   let x = clamp(drop - wide / 2, band.left, Math.max(band.left, band.right - wide));
