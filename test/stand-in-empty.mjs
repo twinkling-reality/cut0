@@ -3,6 +3,10 @@
 // that a test counting answers of 400 or more counts only what it means to.
 //   faces, places, song-maps   the Breakdown's people's keys, places and songs
 //   ledger, copies, speech-meta the Library's best unused, copies, to camera and background
+//   shots                       the film screen's Shots fact (and Review's exact pictures)
+//   export-checks, taste, flags Review's Export, Taste and Flags
+//   readback, edit-table        Review's Final Cut (no readback: no heading)
+//   coverage                    Settings' share of each analysed layer
 export const EMPTY_READS = Object.freeze({
   '/api/board/faces': { clusters: [] },
   '/api/board/places': { places: [] },
@@ -11,6 +15,12 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/copies': { group_count: 0, groups: [] },
   '/api/board/speech-meta': { words_withheld: true, total_lines: 0, to_camera_count: 0, background_count: 0, lines: [] },
   '/api/board/shots': { total_shots: 0, total_frames: 0, portrait_shots: 0, shots: [] },
+  '/api/board/export-checks': { findings: [], black_frames: [], silent_stretches: [], loudness: [] },
+  '/api/board/taste': { advisory_only: true, counts: {}, warnings: [] },
+  '/api/board/flags': { total: 0, counts: {}, proposals: [] },
+  '/api/board/readback': { missing_in_fcp: [], extra_in_fcp: [], frame_drifts: [], level_mismatches: [], speed_mismatches: [] },
+  '/api/board/edit-table': { rows: [], checks: { faults: [], warnings: [], notes: [] } },
+  '/api/board/coverage': { layers: {} },
 });
 
 // The empty answer for a path, leaving out those named in `but`; null for any other path.
