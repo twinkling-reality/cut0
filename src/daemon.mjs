@@ -56,6 +56,7 @@ import { createPlacesViews } from './places-infer.mjs';
 import { createSongMapsViews } from './song-maps.mjs';
 import { createEditTableViews } from './edit-table.mjs';
 import { createTasteViews } from './taste-rules.mjs';
+import { createMovieCompareViews } from './movie-compare.mjs';
 import { createReadbackViews } from './fcp/readback.mjs';
 import { createResolve } from './resolve.mjs';
 import { createReferenceViews } from './reference-metrics.mjs';
@@ -370,6 +371,7 @@ export async function startDaemon(opts = {}) {
   const songMapsViews = createSongMapsViews({ store });
   const editTableViews = createEditTableViews({ store });
   const tasteViews = createTasteViews({ store });
+  const movieCompareViews = createMovieCompareViews({ store });
   const readbackViews = createReadbackViews({ store });
   const resolve = createResolve({ store });
   const references = createReferenceViews({ store });
@@ -775,7 +777,7 @@ export async function startDaemon(opts = {}) {
         if (!hasSession(req)) return noSession(res);
         const followedView = workFolders.route(p, url.searchParams);
         if (followedView !== undefined) return sendJson(res, 200, followedView);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());

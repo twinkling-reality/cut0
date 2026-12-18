@@ -40,6 +40,7 @@ import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
 import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { readbackProjectVersion, parseReadbackQuery } from './fcp/readback.mjs';
+import { readMovieCompare } from './movie-compare.mjs';
 import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
@@ -1043,6 +1044,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       } catch { throw new Refusal({ field: 'uri', fix: 'taste address is cut0://taste/<project>[/<version>].' }); }
       const pq = parseTasteQuery(query);
       return { uri, ...evaluateTasteRules(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if (uri.startsWith('cut0://movie-compare/')) {
+      const mm = /^cut0:\/\/movie-compare\/([^/?]+)\/([^/?]+)$/.exec(uri);
+      if (!mm) throw new Refusal({ field: 'uri', fix: 'movie-compare address is cut0://movie-compare/<project>/<version>.' });
+      let proj; let ver;
+      try { proj = decodeURIComponent(mm[1]); ver = decodeURIComponent(mm[2]); } catch { throw new Refusal({ field: 'uri', fix: 'movie-compare address is cut0://movie-compare/<project>/<version>.' }); }
+      return { uri, ...readMovieCompare(store, proj, ver, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://readback/')) {
       const qIdx = uri.indexOf('?');

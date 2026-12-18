@@ -367,7 +367,8 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}
 }
 
 // ffmpeg, niced (the Mac is in use). With onProgress and a duration, reports 0 to 1 from -progress.
-// With onLine, every stdout line is handed over (for filters that print to stdout).
+// With onLine, every stdout line is handed over (for filters that print to stdout). With onData,
+// every raw stdout chunk is handed over as it comes (raw frames or samples, streamed, never held).
 export async function ffmpeg(args, opts = {}) {
   const sig = opts.signal ?? jobSignalNow();
   if (sig?.aborted) throw Object.assign(new Error('ffmpeg aborted'), { name: 'AbortError' });
@@ -378,7 +379,7 @@ export async function ffmpeg(args, opts = {}) {
     await io.close();
   }
 }
-function ffmpegRun(io, { onProgress, duration, onLine, signal }) {
+function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
     const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds] });
@@ -387,6 +388,7 @@ function ffmpegRun(io, { onProgress, duration, onLine, signal }) {
     let err = '';
     let buf = '';
     child.stdout.on('data', (d) => {
+      if (onData) { onData(d); return; }
       if (!onLine) return;
       buf += d;
       let i;
