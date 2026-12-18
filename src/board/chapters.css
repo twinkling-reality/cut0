@@ -2,7 +2,10 @@
 
 .chapters .world { width: 100%; height: 100%; }
 .chapters .plane { touch-action: none; }
-.chapters .item { cursor: default; overflow: hidden; border-radius: var(--r, 0px); background: none; }
+.chapters .item { cursor: pointer; overflow: hidden; border-radius: var(--r, 0px); background: none; transition: transform 120ms ease-out; }
+
+.chapters .item:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .chapters .item { transition: none; } .chapters .item:active { transform: none; } }
 .chapters .item.empty, .chapters .item:not(:has(img)) { background: var(--chapter-empty); }
 .chapters .item .picture { border-radius: var(--r, 0px); box-shadow: none; background: none; }
 
@@ -46,10 +49,12 @@
 .chapters .version-label.chosen .version-label-text { font-weight: 600; }
 .chapters .version-state { font-size: var(--label-size); color: var(--ink-3); }
 
-.chapters .chapter-large { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; }
+.chapters .chapter-large, .chapters .chapter-leaving { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; transform-origin: 0 0; }
+
+.chapters .chapter-leaving { pointer-events: none; }
 .chapters .chapter-large.empty { background: var(--chapter-empty); }
-.chapters .chapter-large > img, .chapters .chapter-large > video { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; border-radius: var(--r, 0px); }
-@supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video { corner-shape: squircle; } }
+.chapters .chapter-large > img, .chapters .chapter-large > video, .chapters .chapter-leaving > img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; border-radius: var(--r, 0px); }
+@supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video, .chapters .chapter-leaving, .chapters .chapter-leaving > img { corner-shape: squircle; } }
 .chapters .chapter-chosen, .chapters .chapter-asked-place { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
 .chapters .chapter-asked-place > .chapter-asked { margin-top: 0; }
 .chapters .chapter-reading { width: 100%; max-width: 60ch; margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
@@ -70,12 +75,14 @@
 /* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
 /* The chosen mark (pick 4): four thin ink corner marks around the picture in hand. */
-.chapters .chapter-mark { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
-.chapters .chapter-mark > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
-.chapters .chapter-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
-.chapters .chapter-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
-.chapters .chapter-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
-.chapters .chapter-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+
+.chapters .chapter-mark, .chapters .chapter-hover { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
+.chapters .chapter-hover { z-index: 1; opacity: 0.3; }
+.chapters :is(.chapter-mark, .chapter-hover) > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
+.chapters :is(.chapter-mark, .chapter-hover) > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+.chapters :is(.chapter-mark, .chapter-hover) > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+.chapters :is(.chapter-mark, .chapter-hover) > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+.chapters :is(.chapter-mark, .chapter-hover) > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
 
 .chapters .reading-answers:has(+ .reading-context.open) { margin-bottom: 10px; }
 

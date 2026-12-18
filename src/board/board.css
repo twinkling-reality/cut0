@@ -60,4 +60,15 @@ p { margin: 0; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
 .frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
 .frame-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+/* Pointer over a command: its key cap's fill and its word's colour change in 200 ms; pressed, it
+   gives a little (scale 0.97). None of it with Reduce motion. */
+.frame-key { transition: background-color 200ms ease-out; }
+.frame-label { transition: color 200ms ease-out; }
+.frame-command { transition: transform 120ms ease-out; }
 .frame-command:hover .frame-key { background: var(--hair); }
+.frame-command:hover .frame-label { color: var(--ink); }
+.frame-command:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .frame-key, .frame-label, .frame-command { transition: none; }
+  .frame-command:active { transform: none; }
+}

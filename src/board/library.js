@@ -10,6 +10,7 @@
 //
 import { h } from './view.js';
 import { frameOf, frameBar, frameLine } from './frame.js';
+import { MOVE, calmNow } from './motion.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
 const COLS = 5;
@@ -107,7 +108,13 @@ export function closeLibrary() {
   stopPlay();
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
-  L.el?.remove();
+  // The film and the Library cross-fade, the frame still: the Library fades off the film under it.
+  const el = L.el;
+  if (el && !calmNow()) {
+    el.classList.add('leaving');
+    for (const a of el.getAnimations()) a.cancel();
+    el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE.view, easing: 'ease-out', fill: 'forwards' }).finished.then(() => el.remove(), () => el.remove());
+  } else el?.remove();
   document.getElementById('board')?.removeAttribute('aria-hidden');
   const was = L;
   L = null;
@@ -309,7 +316,7 @@ function posterOf(c, place) {
     const img = h('img', { class: 'lib-img', alt: '', decoding: 'async', draggable: 'false' });
     p = { img, state: 'loading' };
     const me = L;
-    img.addEventListener('load', () => { p.state = 'ready'; if (L === me) drawSoon(); });
+    img.addEventListener('load', () => { p.state = 'ready'; fadeIn(img); if (L === me) drawSoon(); });
     img.addEventListener('error', () => { p.state = 'failed'; if (L === me) drawSoon(); });
     img.src = c.poster;
     L.posters.set(k, p);
@@ -330,10 +337,16 @@ function picture(place, key) {
   const k = `${place}\u0000${key}`;
   let img = L.imgs.get(k);
   if (!img) {
-    img = h('img', { class: 'lib-img', alt: '', decoding: 'async', draggable: 'false', src: url });
+    img = h('img', { class: 'lib-img', alt: '', decoding: 'async', draggable: 'false' });
+    img.addEventListener('load', () => fadeIn(img), { once: true });
+    img.src = url;
     L.imgs.set(k, img);
   }
   return img;
+}
+// A picture fades in when it arrives rather than popping; at once with Reduce motion.
+function fadeIn(img) {
+  if (!calmNow()) img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
 }
 function squircle(el, w, hh, img, key = null) {
   Object.assign(el.style, { width: `${w}px`, height: `${hh}px` });
@@ -359,6 +372,8 @@ function build() {
   el.append(h('header', { class: 'lib-top' }), search, h('nav', { class: 'lib-groups' }), grid, results,
     h('div', { class: 'lib-large' }), h('div', { class: 'lib-words' }), h('div', { class: 'lib-commands' }));
   document.body.append(el);
+  // The film and the Library cross-fade, the frame still: the Library fades in over the film.
+  if (!calmNow()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.view, easing: 'ease-out' });
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   L.el = el;
   L.parts = { top: el.querySelector('.lib-top'), search, groups: el.querySelector('.lib-groups'), grid, results, large: el.querySelector('.lib-large'), words: el.querySelector('.lib-words'), commands: el.querySelector('.lib-commands') };

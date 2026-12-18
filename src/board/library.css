@@ -2,6 +2,8 @@
    and key caps as the chapters. Everything is placed by library.js in window pixels. */
 .library { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .library > * { position: absolute; }
+/* Closed, it fades off the film (library.js) and takes no pointer meanwhile. */
+.library.leaving { pointer-events: none; }
 
 /* The top line is the frame's (frame.js): the film's name pale, LIBRARY, how many clips pale. */
 .library .lib-film { color: var(--ink-3); min-width: 0; }
@@ -52,6 +54,20 @@
 .library .lib-measure > span { max-width: none; white-space: pre; overflow: visible; }
 .library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
 @supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
+
+.library .lib-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
+  --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
+    var(--c) left bottom / 8px 2px no-repeat, var(--c) left bottom / 2px 8px no-repeat, var(--c) right bottom / 8px 2px no-repeat, var(--c) right bottom / 2px 8px no-repeat; }
+.library .lib-cell:not(.chosen):hover .lib-pic::after, .library .lib-result:not(.chosen):hover .lib-pic::after { opacity: 0.3; }
+.library .lib-moment:not(.on)::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); opacity: 0; }
+.library .lib-moment:not(.on):hover::after { opacity: 0.3; }
+.library .lib-pic, .library .lib-moment { transition: transform 120ms ease-out; }
+.library .lib-cell:active .lib-pic, .library .lib-result:active .lib-pic, .library .lib-moment:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .library .lib-pic, .library .lib-moment { transition: none; }
+  .library .lib-cell:active .lib-pic, .library .lib-result:active .lib-pic, .library .lib-moment:active { transform: none; }
+}
 /* The chosen mark: four thin ink corner marks, as on the main screen. */
 .library .lib-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
 .library .lib-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }

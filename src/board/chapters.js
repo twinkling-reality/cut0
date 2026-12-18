@@ -6,6 +6,7 @@ import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
 import { renderAskPanel, askedBlock, askTarget, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
+import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
@@ -212,7 +213,6 @@ const stubX = (b, slot, gap) => b.x + Math.min(slot + gap - 10, Math.max(slot + 
 const onScreen = (cam, r) => ({ x: (r.x - cam.x) * cam.k, y: (r.y - cam.y) * cam.k, w: r.w * cam.k, h: r.h * cam.k });
 const f2 = (v) => Math.round(v * 100) / 100;
 const NS = 'http://www.w3.org/2000/svg';
-const calmNow = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function svgIn(parent, cls, before = null) {
   let svg = parent.querySelector(`:scope > svg.${cls}`);
   if (!svg) {
@@ -279,6 +279,18 @@ function drawMap(map, st, ch) {
     pathOf(paths, drop(a.x + a.w, y, s, stubEnd, c), `stub${built ? ' building' : ''}`, { part: i, x0: f2(a.x + a.w), y0: f2(y), x1: f2(s), y1: f2(stubEnd) });
   });
   svg.replaceChildren(...paths);
+  st.motion ??= {};
+  if (st.motion.lineAt == null && row.items.length) st.motion.lineAt = performance.now();
+  const joins = paths.filter((p) => p.classList.contains('join'));
+  if (joins.length && performance.now() - st.motion.lineAt < MOVE.line) {
+    const x0 = Math.min(...joins.map((p) => +p.dataset.x0));
+    const span = Math.max(1, Math.max(...joins.map((p) => +p.dataset.x1)) - x0);
+    for (const p of joins) {
+      const a = +p.dataset.x0;
+      const b = +p.dataset.x1;
+      drawOn(p, { duration: Math.max(1, ((b - a) / span) * MOVE.line), delay: ((a - x0) / span) * MOVE.line, easing: 'linear' }, st.motion.lineAt);
+    }
+  }
   let mark = map.querySelector(':scope > .chapter-mark');
   if (!mark) { mark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x }))); map.append(mark); }
   const held = ch && !ch.down ? boxes.get(ch.key) : null;
@@ -347,6 +359,7 @@ function drawFork(top, st, ch, boxes, vrow) {
     }
   }
   svg.replaceChildren(...paths);
+  for (const p of paths) if (!p.classList.contains('building')) drawOn(p, { duration: MOVE.fork, easing: OUT }, st.motion?.forkAt);
 }
 
 export function moveMap(root, st) {
@@ -354,7 +367,21 @@ export function moveMap(root, st) {
   if (!map) return;
   const ch = chosenOf(st);
   const boxes = drawMap(map, st, ch);
-  drawFork(root.querySelector(':scope > .plane'), st, ch, boxes, versionsRow(st, ch, innerWidth));
+  const top = root.querySelector(':scope > .plane');
+  drawFork(top, st, ch, boxes, versionsRow(st, ch, innerWidth));
+  hoverOn(top, st, null);
+}
+
+export function hoverOn(top, st, ev) {
+  if (!top) return;
+  let hv = top.querySelector(':scope > .chapter-hover');
+  const it = ev && !ev.buttons ? ev.target?.closest?.('.item[data-key]') : null;
+  const key = it?.dataset.key;
+  if (!key || key === chosenOf(st)?.key || st.chap.play || it.closest('.chapter-versions')?.style.visibility === 'hidden') { if (hv) hv.style.display = 'none'; return; }
+  if (!hv) hv = top.appendChild(h('div', { class: 'chapter-hover' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x }))));
+  const b = it.getBoundingClientRect();
+  const t = top.getBoundingClientRect();
+  placeMark(hv, { x: b.left - t.left, y: b.top - t.top, w: b.width, h: b.height }, key);
 }
 
 export function renderChapters(root, st, on) {
@@ -366,7 +393,8 @@ export function renderChapters(root, st, on) {
   root.dataset.chosen = String(st.chap.chosen);
   let top = root.querySelector(':scope > .plane');
   if (!top) {
-    top = h('div', { class: 'plane', onpointerdown: (ev) => on.panStart?.(ev), onwheel: (ev) => on.wheel?.(ev) });
+    top = h('div', { class: 'plane', onpointerdown: (ev) => { hoverOn(top, st, null); on.panStart?.(ev); }, onwheel: (ev) => on.wheel?.(ev),
+      onpointermove: (ev) => hoverOn(top, st, ev), onpointerleave: () => hoverOn(top, st, null) });
     root.replaceChildren(top);
   }
   const world = top.querySelector(':scope > .world') ?? top.appendChild(h('div', { class: 'world' }));
@@ -428,29 +456,48 @@ export function renderChapters(root, st, on) {
   if (!vmark) vmark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x })));
   placeMark(vmark, ch?.down ? vrow.find((r) => r.key === ch.key) ?? null : null, ch?.key);
   lower.replaceChildren(...kids, vmark);
+  carried(lower, [{ opacity: 0, transform: `translateY(${MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
   drawFork(top, st, ch, boxes, vrow);
   let large = top.querySelector(':scope > .chapter-large');
   const playing = ch && st.chap.play?.key === ch.key ? st.chap.play.el : null;
+  const sourceOf = (key) => { const el = st.media.get(`pic:${key}`); return el?.isConnected && el.style.display !== 'none' ? el.getBoundingClientRect() : null; };
   if (playing) {
     const r = ch.down ? vrow.find((x) => x.key === ch.key) : st.row.byKey.get(ch.key);
     const a = r && !r.empty ? shapeKnown(st, r.it) ?? 16 / 9 : 16 / 9;
     const hh = Math.max(0, Math.min(band.lowEnd - st.row.vt, (band.right - band.left) / a));
+    const grows = !large;
     if (!large) large = top.appendChild(h('div', { class: 'chapter-large' }));
     large.dataset.key = ch.key;
     Object.assign(large.style, { left: `${band.left}px`, top: `${st.row.vt}px`, width: `${hh * a}px`, height: `${hh}px` });
     large.style.setProperty('--r', `${Math.min(0.35 * hh, 28)}px`);
     const img = r && !r.empty ? st.media.get(`still:${r.key}`) : null;
     if (img?.dataset.trim) playing.style.setProperty('object-view-box', img.dataset.trim);
-    if (large.firstChild !== playing) large.replaceChildren(playing);
-  } else if (large) { large.remove(); large = null; }
+    if (large.lastChild !== playing) large.replaceChildren(...(img ? [img.cloneNode()] : []), playing);
+    const from = grows && !calm ? sourceOf(ch.key) : null;
+    if (from) large.animate([{ transform: over(large.getBoundingClientRect(), from) }, { transform: 'none' }], { duration: MOVE.grow, easing: SPRING });
+  } else if (large) {
+    const to = calm ? null : sourceOf(large.dataset.key);
+    if (!to) large.remove();
+    else {
+      const now = large.getBoundingClientRect();
+      for (const x of large.getAnimations()) x.cancel();
+      const base = large.getBoundingClientRect();
+      large.className = 'chapter-leaving';
+      large.querySelector('video')?.pause();
+      const back = large.animate([{ transform: over(base, now), opacity: 1 }, { transform: over(base, to), opacity: 1, offset: 0.8 }, { transform: over(base, to), opacity: 0 }], { duration: MOVE.grow, easing: SPRING, fill: 'forwards' });
+      const gone = large;
+      back.finished.then(() => gone.remove(), () => gone.remove());
+    }
+    large = null;
+  }
   lower.style.visibility = playing ? 'hidden' : '';
   const vBottom = vrow.length ? Math.max(...vrow.map((r) => r.y + r.h)) + LOWER.under + LOWER.labels : 0;
   const wordsTop = vrow.length ? Math.min(band.lowEnd - need, vBottom + LOWER.clear) : st.row.vt;
   const wordsH = Math.max(0, band.wordsBottom - wordsTop);
   for (const x of [column, asked]) if (x) Object.assign(x.style, { top: `${wordsTop}px`, maxHeight: `${wordsH}px` });
-  const swapped = !!ch && st.chap.shownKey !== ch.key && st.chap.shownKey != null && !calm;
+  const swapped = !!ch && st.chap.shownKey !== ch.key && st.chap.shownKey != null && !calm && !!st.motion?.pointer;
   st.chap.shownKey = ch ? ch.key : null;
-  if (swapped) for (const x of [column, asked]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
+  if (swapped) for (const x of [column, asked]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.words, easing: 'ease-out' });
   const fixed = top.querySelector(':scope > .chapter-fixed') ?? top.appendChild(h('div', { class: 'chapter-fixed' }));
   const context = column?.querySelector('.reading-context') ?? null;
   if (context && st.chap.why) {
@@ -482,7 +529,7 @@ export function renderChapters(root, st, on) {
   if (asked && st.ask.on && !list) asked.style.visibility = 'hidden';
   const fork = top.querySelector(':scope > svg.chapter-fork');
   if (fork) fork.style.visibility = playing || list ? 'hidden' : '';
-  for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el)) el.remove();
+  for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el) && !el.classList.contains('chapter-leaving')) el.remove();
 }
 
 function askPlace(st, ch, spot, view, calm) {

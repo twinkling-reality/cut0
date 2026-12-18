@@ -10,6 +10,7 @@ import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
 import { openLibrary, libraryOpen } from './library.js';
+import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
 const api = createApi();
@@ -285,15 +286,27 @@ const camera = createCamera(st, {
       stopChapterPlay();
       Object.assign(st.chap, { focus: 'versions', pick: k, why: false, want: null });
       st.said = '';
-      draw();
+      pointerDraw();
       return;
     }
     const r = st.row.byKey.get(key);
     if (!r) return;
-    if (r.part !== st.chap.chosen || st.chap.focus !== 'film') { stopChapterPlay(); Object.assign(st.chap, { chosen: r.part, pick: 0, focus: 'film', why: false, want: null }); st.said = ''; }
-    draw();
+    if (r.part !== st.chap.chosen || st.chap.focus !== 'film') {
+      if (r.part !== st.chap.chosen) (st.motion ??= {}).forkAt = performance.now();
+      stopChapterPlay();
+      Object.assign(st.chap, { chosen: r.part, pick: 0, focus: 'film', why: false, want: null });
+      st.said = '';
+      pointerDraw();
+    } else draw();
   },
 });
+// A choice made with the pointer: drawn as the arrows draw it, then the brackets travel.
+function pointerDraw() {
+  const from = cornersOf(root);
+  (st.motion ??= {}).pointer = true;
+  try { draw(); } finally { st.motion.pointer = false; }
+  travel(root, from);
+}
 on.panStart = (ev) => camera.panStart(ev);
 on.wheel = (ev) => camera.wheel(ev);
 
