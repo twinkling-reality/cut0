@@ -1,6 +1,6 @@
 import { h } from './view.js';
 
-const ASK = { most: 4000, answer: 3, wide: 400, least: 300, third: 1 / 3, line: 20, lines: 4, shown: 3, gap: 16, pad: 16 };
+const ASK = { most: 4000, answer: 3, line: 20, lines: 4, shown: 3, pad: 14 };
 
 let ctx = null;
 function textWidth(text) {
@@ -72,9 +72,10 @@ export function askedBlock(st, partId, room, { titleOf, agoOf }) {
   return h('div', { class: 'chapter-asked' }, ...kids);
 }
 
-export function askWidth(W) { return Math.round(Math.max(Math.min(ASK.least, W - 2 * ASK.gap), Math.min(ASK.wide, ASK.third * W))); }
+export const ASK_WIDE = 400;
+export const ASK_LEAST = 220;
 
-export function renderAskPanel(top, st, on, target, { about, who, place, origin, calm, partId, titleOf, agoOf }) {
+export function renderAskPanel(top, st, on, target, { about, who, place, calm, partId, titleOf, agoOf }) {
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
     const field = h('textarea', { class: 'chapter-ask-field', rows: '1', maxlength: String(ASK.most), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your question' });
@@ -87,20 +88,22 @@ export function renderAskPanel(top, st, on, target, { about, who, place, origin,
       h('div', { class: 'ask-about' }), h('p', { class: 'ask-who' }), field, h('div', { class: 'ask-history' }));
     top.append(panel);
   }
-  const [head, whoLine, field, history] = panel.children;
+  const [head, field, history] = ['.ask-about', '.chapter-ask-field', '.ask-history'].map((x) => panel.querySelector(x));
+  const whoLine = panel.querySelector('.ask-who');
   const open = !!(st.ask.on && target && place);
   if (!open) {
     if (panel.dataset.open === '1' && !calm && panel.style.display !== 'none') {
       panel.dataset.open = '0';
-      panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.9)' }], { duration: 140, easing: 'cubic-bezier(0.4, 0, 1, 1)' }).finished.then(() => { if (panel.dataset.open !== '1') panel.style.display = 'none'; }, () => {});
+      panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 140, easing: 'cubic-bezier(0.4, 0, 1, 1)' }).finished.then(() => { if (panel.dataset.open !== '1') panel.style.display = 'none'; }, () => {});
     } else if (panel.dataset.open !== '1' || calm) { panel.dataset.open = '0'; panel.style.display = 'none'; }
     if (field.value) field.value = '';
     return panel;
   }
-  const wide = askWidth(innerWidth);
+  const wide = place.w;
   head.replaceChildren(
     h('div', { class: `ask-about-pic${about.src ? '' : ' empty'}` }, ...(about.src ? [thumb(about)] : [])),
     h('div', { class: 'ask-about-words' }, h('p', { class: 'ask-about-name', text: about.name }), ...(about.sub ? [h('p', { class: 'ask-about-sub', text: about.sub })] : [])));
+  if (about.sub) head.after(whoLine); else head.lastChild.append(whoLine);
   whoLine.replaceChildren(...(who.length
     ? [h('span', { class: 'ask-who-to', text: 'To ' }), h('span', { class: 'ask-who-name', text: who[0] }), ...(who.length > 1 ? [h('span', { class: 'ask-who-to', text: ` and ${who.length - 1} more` })] : []), h('span', { class: 'ask-who-to', text: ', working on this part' })]
     : [h('span', { class: 'ask-who-to', text: 'No agent is working on this part. Your question waits for one.' })]));
@@ -111,7 +114,7 @@ export function renderAskPanel(top, st, on, target, { about, who, place, origin,
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
   const sent = st.ask.sent?.part === partId && !asks.some((x) => x.text === st.ask.sent.text) ? st.ask.sent : null;
   const list = [...(refused ? [{ ...refused, refused: true }] : []), ...(sent ? [{ ...sent, waiting: true }] : []), ...asks];
-  const items = list.slice(0, ASK.shown).map((x) => {
+  const items = list.map((x) => {
     const kids = [h('p', { class: 'ask-q' }, ...wordLines(x.text, room, 2).map((t) => h('span', { text: t })))];
     if (x.refused) kids.push(h('p', { class: 'ask-refused', text: x.line }));
     else if (x.waiting || x.status !== 'answered') kids.push(h('p', { class: 'ask-waiting', text: 'Waiting for an answer' }));
@@ -122,21 +125,24 @@ export function renderAskPanel(top, st, on, target, { about, who, place, origin,
     }
     return h('div', { class: `ask-item${x.refused ? ' refused' : ''}` }, ...kids);
   });
-  if (list.length > ASK.shown) items.push(h('p', { class: 'ask-earlier', text: `and ${list.length - ASK.shown} earlier` }));
-  history.replaceChildren(...items);
-  history.style.display = items.length ? '' : 'none';
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';
   panel.style.display = '';
   panel.dataset.open = '1';
-  Object.assign(panel.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${wide}px`, maxHeight: `${place.most}px` });
+  Object.assign(panel.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${wide}px`, maxHeight: 'none' });
   grow(field);
-  const ph = panel.getBoundingClientRect().height;
-  const y = place.fit ? Math.max(place.top, Math.min(place.y, place.bottom - ph)) : place.y;
-  panel.style.top = `${y}px`;
-  panel.dataset.side = place.side;
-  if (!was && !calm && origin) {
-    panel.style.transformOrigin = `${origin.x + origin.w / 2 - place.x}px ${origin.y + origin.h / 2 - y}px`;
-    panel.animate([{ opacity: 0, transform: 'scale(0.9)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+  let shown = Math.min(items.length, ASK.shown);
+  const fill = () => {
+    const more = list.length - shown;
+    history.replaceChildren(...items.slice(0, shown), ...(more > 0 ? [h('p', { class: 'ask-earlier', text: `and ${more} earlier` })] : []));
+    history.style.display = history.children.length ? '' : 'none';
+  };
+  fill();
+  while (shown > 0 && panel.getBoundingClientRect().height > place.most) { shown--; fill(); }
+  if (panel.getBoundingClientRect().height > place.most) { history.replaceChildren(); history.style.display = 'none'; }
+  panel.dataset.shown = String(shown);
+  if (!was && !calm) {
+    panel.style.transformOrigin = '0 0';
+    panel.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
   }
   return panel;
 }

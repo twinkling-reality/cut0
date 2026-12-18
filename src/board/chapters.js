@@ -5,7 +5,7 @@ import { frameOf, frameBar, frameLine, commandButton } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
-import { renderAskPanel, askedBlock, askTarget, askWidth } from './chapters-ask.js';
+import { renderAskPanel, askedBlock, askTarget, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
@@ -395,7 +395,7 @@ export function renderChapters(root, st, on) {
     column?.remove(); column = null;
     asked?.remove(); asked = null;
   }
-  const need = Math.max(LOWER.least, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
+  const need = Math.max(LOWER.least, ASK_LEAST, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
   st.wordsNeed = need;
   const vrow = versionsRow(st, ch, W);
   const lower = top.querySelector(':scope > .chapter-versions') ?? top.appendChild(h('div', { class: 'chapter-versions' }));
@@ -477,37 +477,22 @@ export function renderChapters(root, st, on) {
   const door = commandButton({ id: 'library', keys: ['L'], label: 'Library' }, () => on.library?.());
   const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], door);
   fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
-  const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, boxes, vrow, view, calm));
+  const spot = ch ? { x: band.left + colW + WORDS.beside, y: wordsTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: band.keysTop - LOWER.keysGap - wordsTop } : null;
+  const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, spot, view, calm));
+  if (asked && st.ask.on && !list) asked.style.visibility = 'hidden';
   const fork = top.querySelector(':scope > svg.chapter-fork');
   if (fork) fork.style.visibility = playing || list ? 'hidden' : '';
   for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el)) el.remove();
 }
 
-function askPlace(st, ch, boxes, vrow, view, calm) {
-  if (!ch || !st.ask.on) return { calm };
-  const fr = st.row.band.fr;
-  const W = innerWidth;
-  const wide = askWidth(W);
-  const gap = 16;
-  const from = ch.down ? vrow.find((r) => r.key === ch.key) : boxes.get(ch.key);
-  if (!from) return { calm };
-  const origin = { x: from.x, y: from.y, w: from.w, h: from.h };
-  const lowest = fr.barTop - gap;
-  const under = ch.down ? from.y + from.h + LOWER.under + LOWER.labels + 12 : from.y + from.h + NAME.under + NAME.lines * NAME.line + NAME.count + 8;
-  const clampX = (x) => Math.max(fr.left, Math.min(fr.right - wide, x));
-  let place = { x: clampX(from.x), y: under, most: lowest - under, side: 'under', fit: false };
-  if (ch.down && lowest - under < 0.45 * (lowest - fr.top)) {
-    const right = from.x + from.w + gap;
-    const left = from.x - gap - wide;
-    const x = right + wide <= fr.right ? right : left >= fr.left ? left : null;
-    if (x != null) place = { x, y: from.y, most: lowest - fr.top, side: x === right ? 'right' : 'left', fit: true, top: fr.top, bottom: lowest };
-  }
+function askPlace(st, ch, spot, view, calm) {
+  if (!ch || !st.ask.on || !spot) return { calm };
   const node = ch.part.node;
   const v = ch.down ? ch.version : null;
   const img = st.media.get(`still:${ch.key}`);
   const about = { name: v ? v.label : node.name, sub: v ? node.name : ch.question ? 'A question waits here' : null, src: img?.src ?? null, trim: img?.dataset.trim ?? null };
   const who = (view?.working ?? []).filter((x) => x.part && x.part === node.name).map((x) => x.title);
-  return { place, origin, about, who, calm, partId: node.id, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf };
+  return { place: spot, about, who, calm, partId: node.id, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf };
 }
 
 export function stateOf(v, node) {
