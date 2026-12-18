@@ -17,12 +17,31 @@ It is an owner action, like every switch, sent from the board (`/api/owner/begin
 {"op": "work_folder", "project": "film", "folder": "/Volumes/Work/film", "on": true}
 ```
 
+A folder Claude Code works in can be named by the name Claude Code gives it instead, so that
+nobody types its path:
+
+```json
+{"op": "work_folder", "project": "film", "claude_code_folder": "-Volumes-Work-film", "on": true}
+```
+
 - `folder` is the absolute path of the folder the versions are saved in. It is kept as its real
   path, class N: it never reaches an agent.
+- `claude_code_folder` is the name of one folder exactly as `GET /api/board/claude-code` lists
+  it. It is sent in place of `folder`, never with it. cut0 finds the path itself: the newest
+  working folder Claude Code wrote on that folder's own session lines, which cut0 reads only while
+  the folder's chats are turned on (see
+  [where a folder is](claude-code-sessions.md#where-a-folder-is)). A folder cut0 knows the place
+  of has `has_path: true` in that read. The path found is checked and kept exactly as a typed one
+  is, and `on: false` takes the name too.
 - `project` is the cut0 project its versions belong to. One folder feeds one project.
 - `on: false` stops it. The versions already found stay as they are.
 - Refused: a path that is not a folder, the whole disk or your home folder, and any folder that is,
-  holds or sits in cut0's data or key folder.
+  holds or sits in cut0's data or key folder, whether the path was typed or found by name;
+  `folder` and `claude_code_folder` together; and a name cut0 knows no place for, or whose
+  place does not give that name. That last one answers 404 with this fix, and no refusal names a
+  path:
+
+  > cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.
 
 There is no terminal command for it: the Claude Code connector has none either, and both are
 switched from the board.
@@ -386,7 +405,8 @@ becomes the one before.
   `start_s` and `end_s` (the version inside its part), `duration_s` and `preview_from_s`. `version` is the version's id in the story (`b12`) or its
   followed id (`wf...`, for one that is unplaced). `summary` is the count in words.
 - `GET /api/board/work-folders?project=` is the one read for the folders themselves: `folders`
-  (each with `on`), `versions` (every version found, with its file, part, maker, preview,
+  (each with `on`, and `claude_code_folder`: the Claude Code name its path gives, when
+  `GET /api/board/claude-code` lists a folder of that name, else null), `versions` (every version found, with its file, part, maker, preview,
   `whys`, the number of its shots that say why in its file, what changed since the version
   before, its `titles`, `pieces`, `meant`, `titles_changed`, `pieces_changed`, and the two
   checks, `edit_table` and `movie_checks`, and `movie_compare`), `no_why` (how many versions have no why on any shot, written or carried, a plain

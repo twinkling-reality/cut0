@@ -36,6 +36,10 @@
 // What the connector has read (offsets, calls still waiting for a result, the subagents it knows)
 // is kept in the data folder, so a restart goes on where it stopped; each call is kept once, by its
 // tool call id.
+//
+// Where a folder is on this Mac (places.mjs) is learned the same way and kept in the same state: the
+// newest cwd on the lines of a folder that is on, when its dashed form is the folder's name. It is
+// class N and in no read: the folders read says only whether one is known (has_path).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +52,9 @@ import { readNew, READ_MAX } from './tail.mjs';
 import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from './settings.mjs';
 import { keepHeard, lineKey, heardDraft, heardBoard } from './heard.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
+import { folderNameOf, placeFor } from './places.mjs';
+
+export { folderNameOf };
 
 export const defaultRoot = () => path.join(os.homedir(), '.claude', 'projects');
 export const EVERY_MS = 2000;
@@ -63,6 +70,7 @@ const BUSY_BYTES = 512 * 1024;
 const PENDING_MAX = 2000;
 const TASKS_MAX = 200;
 const KNOWN_MAX = 5000;
+const PLACES_MAX = 500;
 const META_MAX = 64 * 1024;
 const VIA = 'claude-code';
 const SESSION_FILE = /^([A-Za-z0-9][A-Za-z0-9_-]{7,127})\.jsonl$/;
@@ -74,9 +82,6 @@ const iso = (ms) => new Date(ms).toISOString();
 // The lane of a session, or of one of its subagents.
 export const laneOf = (session, agent = null) => `claude-code:${short(session) || 'session'}${agent ? `.${short(agent) || 'agent'}` : ''}`;
 export const keyOf = (toolUseId) => `${VIA}:${toolUseId}`;
-// The name Claude Code gives the folder of a working folder: each character that is not a letter
-// or a digit becomes a dash.
-export const folderNameOf = (dir) => String(dir).replace(/[^a-zA-Z0-9]/g, '-');
 
 // A session's task list as it stands after its task-list calls (rows as planRows gives them,
 // oldest first): a full list (TodoWrite's todos, update_plan's items) replaces it; then update_plan's
@@ -125,7 +130,7 @@ function writeFile(file, text) {
   fs.renameSync(tmp, file);
 }
 const fresh = () => ({
-  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {}, titles: {}, usage: {}, heard: {},
+  v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {}, titles: {}, usage: {}, heard: {}, places: {},
   stats: { lines: 0, not_json: 0, calls: 0, orphans: 0, skipped_lines: 0, restarts: 0, no_result: 0, while_off: 0, linked: 0, errors: 0, heard: 0, heard_while_off: 0 },
 });
 
@@ -149,7 +154,10 @@ export function createClaudeCode({
   function load() {
     try {
       const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      if (s?.v === 1 && s.files && s.pending) return { ...fresh(), ...s, stats: { ...fresh().stats, ...s.stats } };
+      if (s?.v === 1 && s.files && s.pending) {
+        const places = s.places && typeof s.places === 'object' && !Array.isArray(s.places) ? s.places : {};
+        return { ...fresh(), ...s, places, stats: { ...fresh().stats, ...s.stats } };
+      }
     } catch { /* none yet, or unreadable: start over; calls kept before are not kept twice */ }
     return fresh();
   }
@@ -163,6 +171,7 @@ export function createClaudeCode({
     state.titles = newest(state.titles, KNOWN_MAX);
     state.usage = newest(state.usage, KNOWN_MAX);
     state.tasks = newest(state.tasks, KNOWN_MAX / 10);
+    state.places = newest(state.places, PLACES_MAX);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFile(stateFile, JSON.stringify(state));
     dirty = false;
@@ -236,6 +245,31 @@ export function createClaudeCode({
     const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
     return [...sessions.sort(byRel), ...subagents.sort(byRel)];
   }
+
+  // ---------- where a folder is ----------
+
+  // A folder's working folder, from the cwd Claude Code writes on a line of one of its sessions:
+  // the newest one seen is kept, and only one whose dashed form is the folder's name (a session
+  // that moved into another folder does not move the folder). A line with no time cannot be placed
+  // against the switches or called the newest, and a line written while the folder was off is
+  // never read: neither teaches anything. Called only for the lines of a folder that is on.
+  function learnPlace(name, folder, o) {
+    const cwd = placeFor(name, o?.cwd);
+    if (!cwd) return;
+    const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
+    if (!Number.isFinite(t)) return;
+    const time = iso(t);
+    if (whileOff(folder, time)) return;
+    const had = Object.hasOwn(state.places, name) ? state.places[name] : null;
+    if (had && typeof had.time === 'string' && had.time > time) return;
+    if (had?.cwd === cwd && had.time === time) return;
+    // Put last, so that the newest ones are the ones kept.
+    delete state.places[name];
+    state.places[name] = { cwd, time };
+    dirty = true;
+  }
+  // The place kept for a folder, or null: for cut0's own use, never part of a read.
+  const placeOf = (name) => (typeof name === 'string' && Object.hasOwn(state.places, name) ? placeFor(name, state.places[name]?.cwd) : null);
 
   // ---------- who made a call ----------
 
@@ -423,6 +457,7 @@ export function createClaudeCode({
     state.stats.lines++;
     const o = parseLine(text);
     if (!o) { state.stats.not_json++; return; }
+    learnPlace(file.folder, folder, o);
     if (!file.agent) {
       const th = titleOfRecord(o, { isSubagent: false });
       if (th) recordTitle(file.session, th);
@@ -554,6 +589,7 @@ export function createClaudeCode({
       read += r.bytes;
       for (const line of r.lines) {
         const o = parseLine(line);
+        learnPlace(name, folder, o);
         const text = typedOf(o);
         if (!text) continue;
         const time = typeof o.timestamp === 'string' && Number.isFinite(Date.parse(o.timestamp)) ? new Date(Date.parse(o.timestamp)).toISOString() : null;
@@ -634,9 +670,9 @@ export function createClaudeCode({
   const showRunning = () => store.activity.addRunning?.(running);
   showRunning();
 
-  function status() {
-    readSwitches(store.db, switches);
-    const real = realRoot();
+  // The names the folders read lists: each folder right inside the projects folder, and each folder
+  // that is on.
+  function listed(real) {
     const names = new Set();
     if (real) {
       try {
@@ -644,6 +680,22 @@ export function createClaudeCode({
       } catch { /* unreadable: none listed */ }
     }
     for (const [name, f] of switches.folders) if (f.on) names.add(name);
+    return names;
+  }
+  // What the work folder follower asks when the owner names a folder by its Claude Code name: where
+  // that folder is, and which folders the read lists. For cut0's own use, never part of a read.
+  const places = {
+    placeOf,
+    names() {
+      readSwitches(store.db, switches);
+      return listed(realRoot());
+    },
+  };
+
+  function status() {
+    readSwitches(store.db, switches);
+    const real = realRoot();
+    const names = listed(real);
     const files = Object.values(state.files);
     const folders = [...names].sort().map((name) => {
       const sw = switches.folders.get(name);
@@ -654,6 +706,8 @@ export function createClaudeCode({
       return {
         name, on: !!sw?.on, project: sw?.on ? sw.project : null, since: sw?.on ? sw.since : null, found: !!fp, sessions,
         heard: !!sw?.heard, heard_since: sw?.heard ? sw.heard_since : null,
+        // Whether cut0 knows where this folder is on this Mac. The path itself is in no read.
+        has_path: placeOf(name) !== null,
         followed: mine.length, calls: mine.reduce((s, f) => s + (f.calls ?? 0), 0), off_times: sw?.gaps?.length ?? 0,
         ...(skipped(name) ? { skipped: 'cut0 runs agents here itself; their own stream is the record of those runs' } : {}),
       };
@@ -773,6 +827,7 @@ export function createClaudeCode({
     status,
     running,
     followed,
+    places,
     skipWorkingFolder,
     // The answer for one board path, or undefined when the path is not one of these.
     route(p, q) {

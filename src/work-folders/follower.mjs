@@ -40,6 +40,7 @@ import { shownIn, HIDDEN } from '../reasons.mjs';
 import { readTime } from '../records.mjs';
 import { createProjectContext } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
+import { folderNameOf } from '../claude-code/places.mjs';
 import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
 import { MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
@@ -81,7 +82,7 @@ export const previewId = (id) => `v${sha(`${SOURCE}\0${id}`).slice(0, 16)}`;
 
 export function createWorkFolders({
   store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
-  maxDepth, maxEntries, now = () => Date.now(), onChange = null,
+  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null,
 }) {
   const dir = path.join(dataDir, 'work-folders');
   const stateFile = path.join(dir, 'state.json');
@@ -130,8 +131,12 @@ export function createWorkFolders({
 
   // ---------- the owner's switch ----------
 
+  // A folder may be named by its Claude Code name: places (the Claude Code connector's, handed in
+  // by the daemon) says where that folder is. With none handed in, a name is refused as one cut0
+  // knows no place for. The path goes into the switch only, as a typed one does: never into a
+  // read or a refusal.
   store.ownerOp('work_folder', (input, request) => {
-    const c = validateWorkFolder(input, { keep: [dataDir, keyDir] });
+    const c = validateWorkFolder(input, { keep: [dataDir, keyDir], placeOf: (name) => places?.placeOf(name) ?? null });
     store.needProject(c.project);
     return { kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { ...c, request: requestMeta(request) } };
   });
@@ -1063,10 +1068,23 @@ export function createWorkFolders({
     };
   }
 
+  // The Claude Code name a followed folder's path dashes to, when the Claude Code folders read
+  // lists a folder of that name, else null: first the path as it was given (the one a folder
+  // followed by its name was found under), then its real path.
+  function claudeNames() {
+    let listed;
+    return (folder, given) => {
+      listed ??= places?.names() ?? new Set();
+      return [given, folder].filter((p) => typeof p === 'string').map(folderNameOf).find((n) => listed.has(n)) ?? null;
+    };
+  }
+
   function view(project) {
     const mine = (p) => !project || p === project;
+    const claudeName = claudeNames();
     const folders = [...switches.folders].filter(([, sw]) => mine(sw.project)).map(([folder, sw]) => ({
       folder, project: sw.project, on: sw.on, since: sw.since, maker: `${SOURCE}-${sw.first}`,
+      claude_code_folder: claudeName(folder, sw.given),
       versions: [...versions.values()].filter((v) => v.folder === folder && v.project === sw.project).length,
     }));
     const list = [...versions.values()].filter((v) => mine(v.project)).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)).map(versionOut);

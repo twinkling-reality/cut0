@@ -72,3 +72,34 @@ The board reads `GET /api/board/claude-code` for the folders, and
 waiting for a result. For one session, `GET /api/board/claude-code/session?session=<id>` gives its lanes
 (with each subagent's title and whether it finished) and its task list as it stands now; the owner's
 stream sends the same for the sessions followed now as its `followed` state.
+
+Each folder in `GET /api/board/claude-code` has its `name`, whether it is `on`, its `project`,
+`since`, `found`, `sessions`, `heard` and `heard_since`, `followed`, `calls`, `off_times`,
+`skipped` on a folder cut0 never reads, and `has_path`: true when cut0 knows where that folder
+is on this Mac, false when it does not. The path itself is not in the read.
+
+## Where a folder is
+
+Claude Code names a folder by its working folder's path with every character that is not a letter
+or a digit made a dash, and the name cannot be turned back into the path. So that a folder can be
+followed for versions without anyone typing its path (see
+[Follow a work folder](work-folders.md#turn-a-folder-on-or-off)), cut0 learns the path from the
+folder's own session lines: the working folder (`cwd`) Claude Code writes on each of them.
+
+- Only from the lines of a folder that is on. Nothing under a folder is listed or read while it
+  is off, so a folder never turned on has `has_path: false`. A line written while the folder was
+  off, or a line with no time, teaches nothing.
+- The newest one is kept, and only a path whose dashed form is the folder's name: a session that
+  moved into another folder does not move the folder, and a path that does not give the name is
+  never used for it.
+- It is kept where the connector keeps what it has read (`claude-code/state.json` in the data
+  folder, readable by you alone), so a restart keeps it. Turning the folder off does not forget
+  what was learned while it was on.
+- With the folder on, cut0 reads the sessions written to in the day before it was first turned
+  on, or at any time after, so a folder whose chats are all older has no place until one of them
+  is written to again. With heard on as well, its main sessions are read from their start and
+  teach it too.
+- The path is class N. It is in none of the Claude Code reads, no read of an agent, no row of the
+  activity log and no refusal: the board is told `has_path` and nothing more. Once you follow
+  the folder for versions it is a work folder like one whose path you typed, and the work folders
+  read, which is yours alone, lists it as it lists any other.

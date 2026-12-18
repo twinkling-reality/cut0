@@ -313,8 +313,10 @@ export async function startDaemon(opts = {}) {
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
   // Work folders the owner turned on, followed read only (none by default): a version file an agent
+  // saves there becomes a version of its part, with no call from the agent. The Claude Code
+  // connector tells it where a folder named by its Claude Code name is.
   const workFolders = createWorkFolders({
-    store, dataDir: realData, keyDir: realKeys, previews, log, onChange: () => stream?.wake(['work_folders']),
+    store, dataDir: realData, keyDir: realKeys, previews, log, onChange: () => stream?.wake(['work_folders']), places: claudeCode.places,
     ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
   });
   // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).

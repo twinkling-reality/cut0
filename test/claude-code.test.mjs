@@ -18,6 +18,7 @@ import { readNew, LINE_MAX } from '../src/claude-code/tail.mjs';
 import { laneOf, folderNameOf, foldPlan } from '../src/claude-code/connector.mjs';
 import { validateConnector, readSwitches, whileOff } from '../src/claude-code/settings.mjs';
 import { agrees } from '../src/claude-code/link.mjs';
+import { placeFor, isPlace, PLACE_MAX } from '../src/claude-code/places.mjs';
 import { redactValue, redactInput } from '../src/redact.mjs';
 
 // ---------- synthetic transcripts ----------
@@ -261,7 +262,7 @@ test('turned on, each tool call is one row in an external lane, redacted, with i
   // The call still waiting for its result is shown as running.
   const st = await boardGet(d, '/api/board/claude-code');
   assert.deepEqual(st.json.running.map((x) => [x.lane, x.tool, x.line]), [[lane, 'Grep', 'Searched file contents for "held frame"']]);
-  assert.deepEqual(st.json.folders.find((x) => x.name === FOLDER), { name: FOLDER, on: true, project: 'film', since: st.json.folders.find((x) => x.name === FOLDER).since, found: true, sessions: 1, heard: false, heard_since: null, followed: 1, calls: 6, off_times: 0 });
+  assert.deepEqual(st.json.folders.find((x) => x.name === FOLDER), { name: FOLDER, on: true, project: 'film', since: st.json.folders.find((x) => x.name === FOLDER).since, found: true, sessions: 1, heard: false, heard_since: null, has_path: false, followed: 1, calls: 6, off_times: 0 });
   // The lane is in the owner's activity views like any lane.
   const now = await boardGet(d, '/api/board/activity/now');
   const me = now.json.lanes.find((l) => l.lane === lane);
@@ -810,4 +811,138 @@ test('the daemon reads on its own every few seconds once started', async () => {
   } finally {
     d.claudeCode.stop();
   }
+});
+
+// ---------- where a folder is ----------
+
+test('a path is kept as a folder\'s place only when it is plain, absolute and dashes to the folder\'s name', () => {
+  const name = '-srv-synthetic-place-one';
+  assert.equal(folderNameOf('/srv/synthetic/place-one'), name);
+  assert.equal(placeFor(name, '/srv/synthetic/place-one'), '/srv/synthetic/place-one');
+  assert.equal(placeFor(name, '/srv/synthetic/place.one'), '/srv/synthetic/place.one', 'two paths may dash to one name');
+  for (const p of ['/srv/synthetic/place-one/inner', '/srv/synthetic/place-one/', '/srv/synthetic/elsewhere', '', null, undefined, 7, ['/srv/synthetic/place-one']]) {
+    assert.equal(placeFor(name, p), null, JSON.stringify(p));
+  }
+  // A path that dashes to a name and is not a plain absolute path is not a place.
+  assert.equal(folderNameOf('/srv/a/./b'), '-srv-a---b');
+  assert.equal(placeFor('-srv-a---b', '/srv/a/./b'), null);
+  assert.equal(placeFor('srv-a', 'srv/a'), null);
+  assert.equal(placeFor(7, '/srv/a'), null);
+  const long = `/${'x'.repeat(PLACE_MAX)}`;
+  assert.deepEqual([isPlace(long), isPlace(long.slice(0, PLACE_MAX)), isPlace('/srv/a\0b')], [false, true, false]);
+});
+
+test('where a folder is: learned from the cwd on the lines of a folder that is on, the newest kept, kept across a restart, and in no read', async () => {
+  const PLACE = '/srv/synthetic/place-one';
+  const ALT = '/srv/synthetic/place.one';
+  const NEVER = '/srv/synthetic/place-never';
+  const name = folderNameOf(PLACE);
+  const neverName = folderNameOf(NEVER);
+  const s = 'a1a1a1a1-0000-4000-8000-0000000000a1';
+  const s2 = 'a2a2a2a2-0000-4000-8000-0000000000a2';
+  const s3 = 'a3a3a3a3-0000-4000-8000-0000000000a3';
+  const stateFile = path.join(dataDir, 'claude-code', 'state.json');
+  const folderOf = async (n) => (await boardGet(d, '/api/board/claude-code')).json.folders.find((x) => x.name === n);
+  const kept = (n = name) => d.claudeCode.places.placeOf(n);
+  const here = (cwd) => ({ cwd });
+  const f = path.join(root, name, `${s}.jsonl`);
+  fs.mkdirSync(path.join(root, name));
+  fs.mkdirSync(path.join(root, neverName));
+  fs.writeFileSync(f, jsonl(prompt(s, 'where is this', here(PLACE)), use(s, 'toolu_place_1', 'Bash', { command: 'echo here' }, here(PLACE)), result(s, 'toolu_place_1', 'x', { extra: here(PLACE) })));
+  fs.writeFileSync(path.join(root, neverName, `${s2}.jsonl`), jsonl(prompt(s2, 'never read', here(NEVER))));
+
+  // Off: nothing under the folder is read, so no place is known.
+  d.claudeCode.tick();
+  assert.deepEqual([(await folderOf(name)).on, (await folderOf(name)).has_path, kept()], [false, false, null]);
+
+  // On: the place is learned from its own lines. A folder never turned on has none.
+  assert.equal((await turnOn({ folder: name, on: true, project: 'film' })).status, 201);
+  d.claudeCode.tick();
+  assert.deepEqual([(await folderOf(name)).has_path, kept()], [true, PLACE]);
+  assert.deepEqual([(await folderOf(neverName)).has_path, kept(neverName)], [false, null]);
+  // A folder that is on whose lines name no path that dashes to it has none either.
+  const alpha = await folderOf(FOLDER);
+  assert.deepEqual([alpha.on, alpha.has_path, kept(FOLDER)], [true, false, null]);
+
+  // Where it is kept: the connector's own state, private. In no read of the board, of an agent, or of the log.
+  const state = () => fs.readFileSync(stateFile, 'utf8');
+  assert.equal(JSON.parse(state()).places[name].cwd, PLACE);
+  assert.equal(fs.statSync(stateFile).mode & 0o077, 0);
+  assert.ok(!state().includes(NEVER) && !state().includes('/srv/synthetic/work'), 'only a place that is used is kept');
+  const lane = await mint(d, 'lane-place', ['read', 'propose']);
+  const asLane = (uri) => request(`${d.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: bearer(lane) });
+  const board0 = [
+    await boardGet(d, '/api/board/claude-code'), await boardGet(d, `/api/board/claude-code/sessions?folder=${encodeURIComponent(name)}`),
+    await boardGet(d, `/api/board/claude-code/session?session=${s}`), await boardGet(d, '/api/board/activity/now'),
+    await boardGet(d, `/api/board/activity?lane=${encodeURIComponent(laneOf(s))}`), await boardGet(d, '/api/board/work-folders'), await boardGet(d, '/api/board/state?project=film'),
+  ];
+  for (const r of board0) {
+    assert.equal(r.status, 200, r.text);
+    for (const p of [PLACE, NEVER, 'synthetic/place']) assert.ok(!r.text.includes(p), `a board read carries ${p}: ${r.text.slice(0, 200)}`);
+  }
+  const agent = [await asLane('cut0://projects'), await asLane('cut0://project/film'), await asLane('cut0://story/film'), await tool(d, lane, 'find', { project: 'film', text: 'place' })];
+  for (const r of agent) {
+    assert.ok(r.status < 500, `${r.status} ${r.text}`);
+    for (const p of [PLACE, 'synthetic/place', name]) assert.ok(!r.text.includes(p), `an agent read carries ${p}: ${r.text.slice(0, 200)}`);
+  }
+  assert.ok(!allLogText().includes(PLACE));
+
+  // A session that moved into another folder does not move the folder.
+  append(f, use(s, 'toolu_place_2', 'Bash', { command: 'echo inner' }, here(`${PLACE}/inner`)), result(s, 'toolu_place_2', 'x', { extra: here(`${PLACE}/inner`) }));
+  d.claudeCode.tick();
+  assert.equal(kept(), PLACE);
+  // Two paths can dash to one name: the newest line's is kept.
+  append(f, use(s, 'toolu_place_3', 'Bash', { command: 'echo alt' }, here(ALT)), result(s, 'toolu_place_3', 'x', { extra: here(ALT) }));
+  d.claudeCode.tick();
+  assert.equal(kept(), ALT);
+  // An older line read later does not take its place, and a line with no time teaches nothing.
+  const { timestamp, ...untimed } = prompt(s3, 'no time on this line', here(PLACE));
+  fs.writeFileSync(path.join(root, name, `${s3}.jsonl`), jsonl({ ...prompt(s3, 'written earlier', here(PLACE)), timestamp: new Date(Date.now() - 2 * 3600 * 1000).toISOString() }, untimed));
+  d.claudeCode.tick();
+  assert.equal(kept(), ALT);
+  assert.ok(timestamp);
+
+  // Turned off: what was learned while it was on stays known, and a line written while it is off teaches nothing.
+  assert.equal((await turnOn({ folder: name, on: false })).status, 201);
+  append(f, { ...use(s, 'toolu_place_4', 'Bash', { command: 'echo while off' }, here(PLACE)), timestamp: new Date().toISOString() });
+  const offAt = Date.now();
+  d.claudeCode.tick();
+  assert.deepEqual([(await folderOf(name)).on, (await folderOf(name)).has_path, kept()], [false, true, ALT]);
+  while (Date.now() <= offAt + 5) await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await turnOn({ folder: name, on: true, project: 'film' })).status, 201);
+  d.claudeCode.tick();
+  assert.equal(kept(), ALT);
+
+  // A restart keeps it, before anything is read again.
+  await d.stop();
+  d = await startTestDaemon('cc', { dataDir, claudeProjects: root, claudeCode: false });
+  assert.deepEqual([(await folderOf(name)).has_path, kept()], [true, ALT]);
+  // A state that names a path that does not dash to the folder's name: never used for it.
+  await d.stop();
+  const tampered = JSON.parse(state());
+  tampered.places[name] = { cwd: '/srv/synthetic/elsewhere', time: tampered.places[name].time };
+  tampered.places[neverName] = 'not a place';
+  fs.writeFileSync(stateFile, JSON.stringify(tampered));
+  d = await startTestDaemon('cc', { dataDir, claudeProjects: root, claudeCode: false });
+  assert.deepEqual([(await folderOf(name)).has_path, kept(), (await folderOf(neverName)).has_path], [false, null, false]);
+  assert.ok(!(await boardGet(d, '/api/board/claude-code')).text.includes('elsewhere'));
+});
+
+test('with heard on, the main sessions read from their start teach the place too, also the older ones', async () => {
+  const PLACE = '/srv/synthetic/place-heard';
+  const name = folderNameOf(PLACE);
+  const s = 'a4a4a4a4-0000-4000-8000-0000000000a4';
+  fs.mkdirSync(path.join(root, name));
+  const f = path.join(root, name, `${s}.jsonl`);
+  fs.writeFileSync(f, jsonl(prompt(s, 'MADE-UP words typed long ago', { cwd: PLACE })));
+  const threeDays = (Date.now() - 3 * 24 * 3600 * 1000) / 1000;
+  fs.utimesSync(f, threeDays, threeDays);
+  // On alone: a session last written three days before is left unread, so nothing is known yet.
+  assert.equal((await turnOn({ folder: name, on: true, project: 'film' })).status, 201);
+  d.claudeCode.tick();
+  assert.equal(d.claudeCode.places.placeOf(name), null);
+  assert.equal((await turnOn({ folder: name, heard: true })).status, 201);
+  d.claudeCode.tick();
+  assert.equal(d.claudeCode.places.placeOf(name), PLACE);
+  assert.equal(d.claudeCode.status().folders.find((x) => x.name === name).has_path, true);
 });

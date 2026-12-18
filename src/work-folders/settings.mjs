@@ -2,6 +2,11 @@
 // /api/owner/begin and finish, like every owner action, and read back from the log):
 //
 //   { op: 'work_folder', project: 'film', folder: '/absolute/path', on: true }
+//   { op: 'work_folder', project: 'film', claude_code_folder: '<name>', on: true }
+//
+// The folder is named by its absolute path, or by the name Claude Code gives it (as the Claude Code
+// folders read lists it), never both. With the name, cut0 finds the path itself (claude-code/
+// places.mjs) and then checks it as it checks a typed one.
 //
 // While a folder is on, cut0 follows it read only: a version file an agent saves there becomes a
 // version of its part (follower.mjs). Every folder is off until the owner turns it on, and nothing
@@ -11,9 +16,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';
+import { placeFor } from '../claude-code/places.mjs';
 
 export const SOURCE = 'work-folder';
 const MAX_PATH = 1024;
+// What the owner is told when a folder named by its Claude Code name has no place cut0 knows.
+export const NO_PLACE = "cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.";
 
 const within = (a, b) => a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
 
@@ -23,13 +31,26 @@ export function realFolder(folder) {
 }
 
 // keep: the folders cut0 keeps its own files in (the data folder, the key folder): never followed.
-export function validateWorkFolder(input, { keep = [] } = {}) {
+// placeOf: where a Claude Code folder of a name is, as the connector learned it, or null. The path
+// it gives is checked like a typed one, and no refusal carries it.
+export function validateWorkFolder(input, { keep = [], placeOf = null } = {}) {
   const bad = (field, fix, status) => { throw new Refusal({ field, fix }, status); };
-  const extra = unknownFields(input ?? {}, ['project', 'folder', 'on'], { what: 'a work folder switch' });
+  const extra = unknownFields(input ?? {}, ['project', 'folder', 'claude_code_folder', 'on'], { what: 'a work folder switch' });
   if (extra.length) throw new Refusal(extra);
-  const { project, folder, on } = input ?? {};
+  const { project, on, claude_code_folder: name } = input ?? {};
+  let { folder } = input ?? {};
   checkProjectId(project, 'project');
   if (typeof on !== 'boolean') bad('on', 'on is true (follow this folder) or false (stop).');
+  const byName = name !== undefined;
+  // What a refusal names: the field the owner sent.
+  const field = byName ? 'claude_code_folder' : 'folder';
+  if (byName) {
+    if (folder !== undefined) bad(field, 'give folder (its full path) or claude_code_folder (its name as the Claude Code folders read gives it), never both.');
+    if (typeof name !== 'string' || !name) bad(field, 'claude_code_folder is the name of one Claude Code folder, exactly as the Claude Code folders read gives it.');
+    // A path whose dashed form is not that name is never used for it.
+    folder = placeFor(name, typeof placeOf === 'function' ? placeOf(name) : null);
+    if (!folder) bad(field, NO_PLACE, 404);
+  }
   if (typeof folder !== 'string' || !folder || folder.length > MAX_PATH || folder.includes('\0') || !path.isAbsolute(folder)) {
     bad('folder', 'folder is the absolute path of one folder on this Mac, e.g. "/Volumes/Work/film".');
   }
@@ -37,13 +58,13 @@ export function validateWorkFolder(input, { keep = [] } = {}) {
   if (on) {
     let st = null;
     try { st = fs.statSync(real); } catch { /* gone */ }
-    if (!st?.isDirectory()) bad('folder', 'folder is not a folder on this Mac: give the absolute path of the folder the versions are saved in.', 404);
+    if (!st?.isDirectory()) bad(field, 'folder is not a folder on this Mac: give the absolute path of the folder the versions are saved in.', 404);
     const home = realFolder(os.homedir());
     if (real === path.parse(real).root || real === home || within(home, real)) {
-      bad('folder', 'folder is the folder the versions are saved in, not the whole disk or your home folder.');
+      bad(field, 'folder is the folder the versions are saved in, not the whole disk or your home folder.');
     }
     for (const k of keep.filter(Boolean).map(realFolder)) {
-      if (within(real, k) || within(k, real)) bad('folder', 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the versions are saved in.');
+      if (within(real, k) || within(k, real)) bad(field, 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the versions are saved in.');
     }
   }
   return { source: SOURCE, folder: real, ...(real !== path.resolve(folder) ? { given: path.resolve(folder) } : {}), on, project };
