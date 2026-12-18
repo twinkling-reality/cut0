@@ -494,7 +494,9 @@ on.panelOpen = (mode) => {
   if (st.gone || !st.read || !ok) return;
   stopChapterPlay();
   st.chap.agents = false;
-  Object.assign(st.ask, { on: true, mode, pick: null, line: null, text: '', at: 0, to: 0 });
+  // A verdict opens with the current one chosen, its key cap in ink.
+  const now = mode === 'verdict' ? VERDICTS.findIndex(([k]) => k === ch.version?.verdict?.status) + 1 : 0;
+  Object.assign(st.ask, { on: true, mode, pick: now || null, line: null, text: '', at: 0, to: 0 });
   draw();
   root.querySelector('.chapter-ask-field')?.focus();
 };

@@ -198,7 +198,7 @@ function commandsOf(st, ch, long) {
   if (st.ask?.on) {
     const asking = (st.ask.mode ?? 'ask') === 'ask';
     return [{ id: 'send', keys: ['Return'], label: SEND[st.ask.mode] ?? 'Send' }, panelOf(st, ch).exchanges.length > 1 && { id: 'earlier', keys: ['↑', '↓'], label: 'Earlier' },
-      asking && { id: 'to', keys: ['Tab'], label: 'To' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }].filter(Boolean);
+      asking && { id: 'to', keys: ['Tab'], label: otherOf(st, ch) }, { id: 'cancel', keys: ['Esc'], label: 'Close' }].filter(Boolean);
   }
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
@@ -434,7 +434,7 @@ export function renderChapters(root, st, on) {
     column.replaceChildren(...(block ? [block] : []));
     column.dataset.part = String(ch.index);
     Object.assign(column.style, { left: `${band.left}px`, width: `${colW}px`, maxHeight: 'none' });
-    const block2 = askedBlock(st, ch.part.node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name ?? 'an agent' });
+    const block2 = askedBlock(st, ch.part.node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name });
     if (block2) {
       if (!asked) asked = top.appendChild(h('div', { class: 'chapter-asked-place' }));
       asked.replaceChildren(block2);
@@ -544,7 +544,9 @@ export function renderChapters(root, st, on) {
   if (list) lower.style.visibility = 'hidden';
   const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], viewsRow('film'));
   fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
-  const spot = ch ? { x: band.left + colW + WORDS.beside, y: wordsTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: band.keysTop - LOWER.keysGap - wordsTop } : null;
+  const askBottom = band.keysTop - LOWER.keysGap;
+  const askTop = Math.min(wordsTop, namesBottom(top) ?? wordsTop);
+  const spot = ch ? { x: band.left + colW + WORDS.beside, y: askTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: askBottom - askTop } : null;
   const ask = renderAskPanel(top, st, on, askTarget(st, ch), askPlace(st, ch, spot, calm));
   if (asked && st.ask.on && !list) asked.style.visibility = 'hidden';
   const fork = top.querySelector(':scope > svg.chapter-fork');
@@ -554,8 +556,17 @@ export function renderChapters(root, st, on) {
 
 export function receiversOf(st, ch) {
   const node = ch?.part.node;
-  const working = (st.agents?.view()?.working ?? []).filter((x) => node && x.part && x.part === node.name);
-  return [{ kind: 'agent', name: working[0]?.title ?? null, model: working[0]?.model ?? null }, { kind: 'cut0', name: OWN, model: routeWords(st) }];
+  const all = st.agents?.view()?.working ?? [];
+  const here = all.filter((x) => node && x.part && x.part === node.name)[0] ?? null;
+  const models = [...new Set(all.map((x) => x.model))];
+  const film = !all.length ? 'none connected' : models.length === 1 && models[0] ? models[0] : `${all.length} working`;
+  const agent = here ? { kind: 'agent', name: here.title, model: here.model ?? 'no model named' } : { kind: 'agent', name: FILMS, model: film };
+  return [agent, { kind: 'cut0', name: OWN, model: routeWords(st) }];
+}
+const FILMS = "the film's agents";
+function otherOf(st, ch) {
+  const other = receiversOf(st, ch)[st.ask.to ? 0 : 1].name;
+  return other.length > 28 ? `${other.slice(0, 27).trimEnd()}…` : other;
 }
 function routeWords(st) {
   const fireworks = st.route === 'fireworks';
@@ -571,16 +582,18 @@ function panelOf(st, ch) {
   const mode = st.ask.mode ?? 'ask';
   const to = receiversOf(st, ch)[mode === 'ask' ? st.ask.to ?? 0 : 0];
   let exchanges = [];
-  if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name ?? 'an agent' });
-  else if (mode === 'verdict' && v?.verdict) {
-    const d = v.verdict;
-    exchanges = [{ key: 'verdict', text: [VERDICT_WORDS[d.status] ?? d.status, d.text].filter(Boolean).join('. '), state: 'answered', who: d.by ? `From ${d.by}` : null, when: dayOf(d.at) }];
-  }
+  // A verdict shows no exchange: the facts row Verdict beside it says the current one.
+  if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name });
   return { about: v && mode !== 'version' ? v.label : node.name, to, exchanges };
 }
 function askPlace(st, ch, spot, calm) {
   if (!ch || !st.ask.on || !spot) return { calm };
   return { place: spot, calm, ...panelOf(st, ch) };
+}
+function namesBottom(top) {
+  const base = top.getBoundingClientRect().top;
+  const bottoms = [...top.querySelectorAll('.chapter-name, .chapter-count')].map((e) => e.getBoundingClientRect().bottom - base);
+  return bottoms.length ? Math.max(...bottoms) + 12 : null;
 }
 
 // A day as "16 Dec" (a bare date is read as that day wherever he is), or null.

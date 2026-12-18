@@ -164,6 +164,17 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   const bottom = place.y + place.most;
   Object.assign(panel.style, { left: `${place.x}px`, width: `${place.w}px`, maxHeight: `${place.most}px`, top: '0px' });
   fitModel(panel);
+  // A long answer: the panel as tall as its room, the answer's box ending on a half line so the
+  // cut line shows there is more, the rest reached with the wheel.
+  answer.style.maxHeight = '';
+  panel.style.maxHeight = 'none';
+  const full = panel.getBoundingClientRect().height;
+  if (full > place.most && x?.answer) {
+    const line = parseFloat(getComputedStyle(answer).lineHeight) || 18;
+    const room = place.most - (full - answer.getBoundingClientRect().height);
+    answer.style.maxHeight = `${Math.max(1.5, Math.floor(room / line - 0.5) + 0.5) * line}px`;
+  }
+  panel.style.maxHeight = `${place.most}px`;
   panel.style.top = `${bottom - panel.getBoundingClientRect().height}px`;
   panel.dataset.at = String(at);
   if (!was && !calm) {
