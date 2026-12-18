@@ -5,7 +5,7 @@ import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, CanvasRefusal } from './model.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, countWords, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
+import { renderChapters, filmMap, countWords, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
@@ -38,6 +38,9 @@ const st = {
   // cut0's own runs in this project (/api/board/runs), and the route its runs take (the project's
   // run.route setting in the state read).
   runs: [], route: null, plans: new Map(),
+  // Each version's count of shots (/api/board/shots), by its ask, as each is first chosen; null
+  // while asked or when the read refuses. Emptied with each new story read.
+  shots: new Map(),
   chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set() },
 };
 
@@ -67,6 +70,21 @@ function draw() {
   if (!st.film.root.children.length) return only(root, st.said || 'No film yet. Once cut0 reads your Final Cut library, its projects appear here.');
   renderChapters(root, st, on);
   askStillsSoon();
+  askShots();
+}
+
+// The chosen version's shots, asked once until the story changes; the reading shows the count.
+function askShots() {
+  const q = shotsAsk(st, chosenOf(st));
+  if (!q || st.shots.has(q)) return;
+  const was = st.shots;
+  was.set(q, null);
+  api.read(`/api/board/shots?${q}`).then((r) => {
+    const n = Number(r?.total_shots);
+    if (st.shots !== was || !Number.isInteger(n) || n <= 0) return;
+    was.set(q, n);
+    draw();
+  }, () => {});
 }
 
 function setRead(read) {
@@ -74,6 +92,7 @@ function setRead(read) {
   st.read = read;
   if (firstRead) { st.agents ??= createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
+  st.shots = new Map();
   rowOut();
 }
 

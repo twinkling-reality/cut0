@@ -206,6 +206,15 @@ export function chosenOf(st) {
   return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, question, hold, plan, proposal, preview, playable, canUse, key: down ? `vrow:${version.id}` : `part:${p.id}` };
 }
 
+// The shots read's ask for the chosen version (shots.mjs): a version cut0 keeps by its branch, the
+// part as it plays now by the part; null for a version the read cannot name.
+export function shotsAsk(st, ch) {
+  const v = ch?.version;
+  if (!v || !st.project) return null;
+  const q = v.now ? { part: ch.part.id } : typeof v.branch === 'string' && v.branch ? { version: v.branch } : null;
+  return q && new URLSearchParams({ project: st.project, ...q }).toString();
+}
+
 const ORDER = ['parts', 'versions', 'reasons', 'answer', 'go', 'no', 'accept', 'refuse', 'why', 'lift', 'decline', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
 const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it' };
 function commandsOf(st, ch, long) {
@@ -715,17 +724,20 @@ export function readingOf(st, ch) {
     const openNotes = Array.isArray(exPart?.open_notes) ? exPart.open_notes.length : 0;
     const premise = st.explain?.film?.premise;
     const premiseText = typeof premise === 'string' ? premise : typeof premise?.text === 'string' ? premise.text : null;
+    const shots = st.shots?.get(shotsAsk(st, ch)) ?? 0;
     const rows = [
       ...(!ch.down ? [['Film', premiseText ?? 'No premise yet', premiseText ? 'premise' : 'none']] : []),
       ['Version', v.label, 'version'],
       ['State', state, 'state'],
       ...(ch.down ? [['Made', dayOf(v.date) ?? 'Not given', v.date ? 'made' : 'none'], ['Verdict', verdictWords(v.verdict), v.verdict ? 'verdict' : 'none'], ['Export', v.export?.name ?? 'None yet', v.export ? 'export' : 'none']] : []),
+      ...(shots > 0 ? [['Shots', String(shots), 'shots']] : []),
       ...(v.direction ? [['What it does', v.direction, 'direction']] : []),
       ...(methods.length ? [['Method', methods.join(', '), 'method']] : []),
       ['Why', whyText, v.reason ? 'reason' : 'none'],
       ...(openNotes ? [['Open notes', String(openNotes), 'notes']] : []),
       ...(v.writer ? [['Agent', v.writer, 'who']] : []),
     ];
+    if (!ch.down && rows.length > 8) rows.splice(rows.findIndex(([k]) => k === 'Shots'), 1);
     const cell = (t, c) => (c === 'export' && v.export?.url ? h('dd', { class: 'reading-export' }, h('a', { class: 'reading-download', href: v.export.url, download: '', text: t })) : h('dd', { class: `reading-${c}`, text: t }));
     lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), cell(t, c)])));
   }
