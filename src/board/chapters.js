@@ -1,14 +1,14 @@
 //
 //
 import { h } from './view.js';
+import { frameOf, frameBar, frameLine, commandButton } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
 import { renderAsk, askedBlock, askTarget } from './chapters-ask.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
-const EDGE = { side: 0.05, right: 0.07 };
-const PAGE = { top: 0.05, topLeast: 44, under: 16, tall: 0.16, most: 12, bottom: 0.08, keys: 22 };
+const PAGE = { tall: 0.16, most: 12 };
 const NAME = { under: 12, line: 14, lines: 2, dot: 12, count: 18, slot: 72, stub: 62 };
 const STUB = { at: 0.3, most: 40, corner: 12 };
 const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, ask: 28, askGap: 8, keysGap: 16 };
@@ -78,11 +78,10 @@ function nameLines(text, room, weight = 400) {
 }
 
 export function bandOf(W, H) {
-  const line = Math.max(PAGE.topLeast, PAGE.top * H);
-  const keysTop = H - PAGE.bottom * H - PAGE.keys;
-  const askTop = keysTop - LOWER.keysGap - LOWER.ask;
+  const fr = frameOf(W, H);
+  const askTop = fr.barTop - LOWER.keysGap - LOWER.ask;
   const wordsBottom = askTop - LOWER.askGap;
-  return { line, left: EDGE.side * W, right: W - EDGE.side * W, top: line + PAGE.under, keysTop, askTop, wordsBottom };
+  return { fr, line: fr.line, left: fr.left, right: fr.right, top: fr.top, keysTop: fr.barTop, askTop, wordsBottom };
 }
 
 export function filmMap(parts, W, H, shape = () => null) {
@@ -454,9 +453,6 @@ export function renderChapters(root, st, on) {
   st.chap.shownKey = ch ? ch.key : null;
   if (swapped) for (const x of [column, asked]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
   const fixed = top.querySelector(':scope > .chapter-fixed') ?? top.appendChild(h('div', { class: 'chapter-fixed' }));
-  const line = band.line;
-  const filmName = h('p', { class: 'chapter-title', text: st.title ?? '' });
-  Object.assign(filmName.style, { left: `${band.left}px`, top: `${(line - 18) / 2}px`, maxWidth: `${room}px` });
   const context = column?.querySelector('.reading-context') ?? null;
   if (context && st.chap.why) {
     context.style.maxHeight = `${Math.max(3 * 20, band.wordsBottom - context.getBoundingClientRect().top)}px`;
@@ -468,12 +464,10 @@ export function renderChapters(root, st, on) {
   st.agentsToday = view?.today ?? 0;
   const cmds = commandsOf(st, ch, long);
   st.chap.shown = new Set(cmds.map((c) => c.id));
-  const bar = h('div', { class: 'chapter-commands' }, ...cmds.map((c) => h('button', { class: 'chapter-command', type: 'button', 'data-command': c.id, onmousedown: (ev) => ev.preventDefault(), onclick: () => on.chapter?.(c.id) },
-    ...c.keys.map((x) => h('span', { class: 'chapter-key', text: x })), h('span', { class: 'chapter-command-label', text: c.label }))));
-  Object.assign(bar.style, { right: `${EDGE.right * W}px`, bottom: `${PAGE.bottom * H}px` });
+  const bar = frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter?.(id));
   let list = null;
   if (view?.loaded && st.chap.agents) {
-    const made = agentsList(view, { right: EDGE.right * W, top: st.row.vt, bottom: band.keysTop - 24 });
+    const made = agentsList(view, { right: W - band.right, top: st.row.vt, bottom: band.keysTop - 24 });
     list = made.card;
     const fresh = made.lanes.filter((l) => !st.agentsAsked?.has(l));
     if (fresh.length) st.agents.lines(fresh);
@@ -481,11 +475,9 @@ export function renderChapters(root, st, on) {
   }
   for (const x of [column, asked]) if (x) x.style.visibility = list || playing ? 'hidden' : '';
   if (list) lower.style.visibility = 'hidden';
-  const door = h('button', { class: 'chapter-door', type: 'button', 'data-command': 'library', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.library?.() },
-    h('span', { class: 'chapter-key', text: 'L' }), h('span', { class: 'chapter-command-label', text: 'Library' }));
-  Object.assign(door.style, { right: `${EDGE.right * W}px`, top: `${(line - PAGE.keys) / 2}px` });
-  filmName.style.maxWidth = `${Math.max(0, room - 160)}px`;
-  fixed.replaceChildren(...[filmName, door, list, bar].filter(Boolean));
+  const door = commandButton({ id: 'library', keys: ['L'], label: 'Library' }, () => on.library?.());
+  const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' })], door);
+  fixed.replaceChildren(...[topLine, list, bar].filter(Boolean));
   const wordsEnd = Math.max(wordsTop, ...[column, asked].filter((x) => x && !list).map((x) => x.getBoundingClientRect().bottom));
   const askY = playing ? band.askTop : Math.min(band.askTop, wordsEnd + LOWER.clear);
   const ask = renderAsk(top, st, on, askTarget(st, ch), { left: band.left, bottom: H - askY - LOWER.ask, right: askY + LOWER.ask > band.keysTop - 4 ? bar.getBoundingClientRect().left : band.right });

@@ -9,10 +9,11 @@
 //                then what was found in it as label and value rows
 //
 import { h } from './view.js';
+import { frameOf, frameBar, frameLine } from './frame.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
 const COLS = 5;
-const CELL_LEAST = 70;
+const CELL_LEAST = 64;
 const GAP = 12;
 const ROWS_IN_GROUP = 6;
 const STILLS_ASKED = 24;
@@ -49,10 +50,10 @@ const usedOf = (c) => !!c?.film?.uses?.length;
 
 // Opens the Library over the board. `film` gives the main screen's film (for the parts' names),
 // `goPart` chooses a part there.
-export async function openLibrary({ api, project, title, film = () => null, goPart = () => {} }) {
+export async function openLibrary({ api, project, title, film = () => null, goPart = () => {}, closed = () => {} }) {
   if (L || !project) return;
   L = {
-    api, project, title, film, goPart,
+    api, project, title, film, goPart, closed,
     clips: [], byId: new Map(), total: 0, facets: {}, presence: null, said: '',
     open: 'seen', narrow: {}, seen: [], sound: null,
     list: [], chosen: 0, focus: 'grid', gcur: 0, lines: [],
@@ -108,7 +109,9 @@ export function closeLibrary() {
   removeEventListener('resize', draw);
   L.el?.remove();
   document.getElementById('board')?.removeAttribute('aria-hidden');
+  const was = L;
   L = null;
+  was.closed();
 }
 
 // The Library's own sheet, once, before it first draws.
@@ -358,12 +361,14 @@ function build() {
 
 // Where everything sits at a window W by H, in window pixels.
 function layoutOf(W, H) {
-  const m = Math.round(clamp(0.03 * W, 24, 48));
-  const top = m + 14 + 28;
+  // The frame is the main screen's (frame.js): its margins, top line and command row.
+  const fr = frameOf(W, H);
+  const top = fr.top;
   const mid = Math.round(W / 2);
-  const left = { x: m, r: mid - 20 };
-  const right = { x: mid + 20, r: W - m };
-  const bar = H - m - 22;
+  const left = { x: fr.left, r: mid - 20 };
+  const right = { x: mid + 20, r: fr.right };
+  const bar = fr.barTop;
+  const end = fr.barTop + fr.keys;
   const groupsW = Math.round(clamp(0.12 * W, 176, 200));
   const below = top + 32 + 20;
   const gx = left.x + groupsW + 28;
@@ -371,7 +376,7 @@ function layoutOf(W, H) {
   const gw = left.r - gx - 14;
   const cols = clamp(Math.floor((gw + GAP) / (CELL_LEAST + GAP)), 3, COLS);
   const cw = Math.floor((gw - (cols - 1) * GAP) / cols);
-  return { m, top, mid, left, right, bar, bottom: bar - 20, groupsW, below, grid: { x: gx, y: below, w: gw, h: H - m - below }, cols, cw, rowH: cw + GAP + (L?.labeled ? 34 : 0) };
+  return { fr, top, mid, left, right, bar, end, bottom: bar - 20, groupsW, below, grid: { x: gx, y: below, w: gw, h: end - below }, cols, cw, rowH: cw + GAP + (L?.labeled ? 34 : 0) };
 }
 
 function draw() {
@@ -385,8 +390,7 @@ function draw() {
   // Top line: the film's name small, LIBRARY, and pale how many clips.
   const n = L.list.length;
   const count = !L.clips.length ? '' : n === L.clips.length ? plural(L.total || n, 'clip') : `${n} of ${plural(L.total || L.clips.length, 'clip')}`;
-  P.top.replaceChildren(h('span', { class: 'lib-film', text: L.title ?? '' }), h('span', { class: 'lib-name', text: 'Library' }), h('span', { class: 'lib-count', text: count }));
-  Object.assign(P.top.style, { left: `${lay.left.x}px`, top: `${lay.m}px`, width: `${lay.right.r - lay.left.x}px` });
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title lib-film', text: L.title ?? '' }), h('span', { class: 'frame-title lib-name', text: 'Library' }), h('span', { class: 'lib-count', text: count })]);
   Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
   drawGroups(lay, H);
   const showResults = !!L.results;
@@ -432,7 +436,7 @@ function drawGroups(lay, H) {
   L.gcur = clamp(L.gcur, 0, lines.length - 1);
   if (L.said) kids.unshift(h('p', { class: 'lib-said', text: L.said }));
   P.groups.replaceChildren(...kids);
-  Object.assign(P.groups.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${H - lay.m - lay.below}px` });
+  Object.assign(P.groups.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.below}px` });
   const focusInput = P.groups.querySelector('.lib-rename');
   if (focusInput && document.activeElement !== focusInput) focusInput.focus();
 }
@@ -886,11 +890,9 @@ function drawCommands(lay) {
         { id: 'search', keys: ['/'], label: 'Search' },
         chosenClip()?.url && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' },
         (chosenClip() || person) && { id: 'rename', keys: ['R'], label: person ? 'Name' : 'Rename' },
-        { id: 'back', keys: ['Esc'], label: 'Back' },
+        { id: 'back', keys: ['Esc'], label: L.play || L.results ? 'Back' : 'Film' },
       ].filter(Boolean);
-  L.parts.commands.replaceChildren(...cmds.map((c) => h('button', { class: 'lib-command', type: 'button', 'data-command': c.id, onclick: () => command(c.id) },
-    ...c.keys.map((k) => h('span', { class: 'lib-key', text: k })), h('span', { class: 'lib-command-label', text: c.label }))));
-  Object.assign(L.parts.commands.style, { right: `${lay.m}px`, bottom: `${lay.m}px` });
+  frameBar(L.parts.commands, lay.fr, cmds, command);
 }
 function command(id) {
   if (id === 'search') { if (L.focus === 'search') runSearch(L.parts.search.value); else L.parts.search.focus(); return; }

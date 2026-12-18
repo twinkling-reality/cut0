@@ -50,7 +50,14 @@ p { margin: 0; }
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .items { position: absolute; inset: 0; }
 .item { position: absolute; }
-
-.only p + .only-action { margin-top: var(--gap); }
-.only-action { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: 400 var(--label-size)/1 var(--face); letter-spacing: 0; cursor: pointer; }
-.only-action:hover { background: var(--hair); }
+/* The frame (frame.js), the same in every view: the top line (the film's name, one door on the
+   right) and the command row bottom right, each a key cap in the house light grey and a capitals
+   word; each is a button. */
+.frame-line { position: absolute; display: flex; align-items: center; justify-content: space-between; gap: var(--block); pointer-events: none; }
+.frame-line-left { display: flex; align-items: center; gap: var(--gap); min-width: 0; }
+.frame-title { margin: 0; font-size: var(--text-size); line-height: 18px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.frame-commands { position: absolute; display: flex; align-items: center; gap: var(--block); pointer-events: auto; }
+.frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
+.frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
+.frame-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.frame-command:hover .frame-key { background: var(--hair); }

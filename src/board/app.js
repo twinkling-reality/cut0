@@ -3,13 +3,13 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, CanvasRefusal } from './model.js';
-import { only, h } from './view.js';
+import { only } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
-import { openLibrary, closeLibrary, libraryOpen } from './library.js';
+import { openLibrary, libraryOpen } from './library.js';
 
 const root = document.getElementById('board');
 const api = createApi();
@@ -146,6 +146,18 @@ let stillTimer = null;
 let stillsBusy = false;
 const deeper = new Map();
 const retried = new Set();
+// A still is asked only for a range with an in before its out: the daemon refuses any other, and a
+// part with nothing in it, or a version not built, has nothing to show.
+const secondsOf = (x) => { const m = /^(-?\d+(?:\.\d+)?)(?:\/(\d+))?s?$/.exec(String(x ?? '').trim()); return m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : NaN; };
+function ranged(q) {
+  const of = q?.of;
+  const m = typeof of === 'string' ? /\/([^/]+)-([^/]+)$/.exec(of) : null;
+  const [tIn, tOut] = m ? [m[1], m[2]] : of && typeof of === 'object' ? [of.in, of.out] : [null, null];
+  if (tIn == null && tOut == null) return true;
+  const x = secondsOf(tIn);
+  const y = secondsOf(tOut);
+  return Number.isFinite(x) && Number.isFinite(y) && y > x;
+}
 function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
 function inView() {
   const vrow = versionsRow(st, chosenOf(st), innerWidth).filter((x) => !x.empty).map((x) => previewOf(x.it));
@@ -157,7 +169,7 @@ async function askStills() {
   // When each still in sight is next due: now for one not asked for, later for one waiting or
   // with none, and two minutes before a URL expires.
   const when = (p) => {
-    if (!p?.id || !p.ask) return Infinity;
+    if (!p?.id || !p.ask || !ranged(p.ask)) return Infinity;
     const s = st.stills.get(p.id);
     const again = stillLater.get(p.id) ?? 0;
     return s?.status === 'ready' ? Math.max(again, s.exp ? s.exp * 1000 - 120000 : Infinity) : again;
@@ -379,27 +391,12 @@ function chapterDo(id) {
   }
 }
 on.chapter = chapterDo;
-let libDoor = null;
+// chosen here. The film is drawn again when it closes.
 on.library = () => {
   if (st.gone || !st.read || !st.project || libraryOpen()) return;
   stopChapterPlay();
   if (st.ask.on) on.askCancel();
-  openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart: (id) => { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); } });
-  libDoor?.remove();
-  libDoor = h('div', { class: 'chapters lib-door' }, h('button', { class: 'chapter-door', type: 'button', 'data-command': 'film', onmousedown: (ev) => ev.preventDefault(), onclick: () => closeLibrary() },
-    h('span', { class: 'chapter-key', text: 'Esc' }), h('span', { class: 'chapter-command-label', text: 'Film' })));
-  document.body.append(libDoor);
-  const door = libDoor;
-  const place = () => {
-    const r = document.querySelector('body > .library .lib-top')?.getBoundingClientRect();
-    if (r?.width) Object.assign(door.style, { right: `${innerWidth - r.right}px`, top: `${r.top + r.height / 2 - 11}px` });
-  };
-  const watch = new MutationObserver(() => {
-    if (!libraryOpen() && !document.querySelector('body > .library')) { door.remove(); watch.disconnect(); removeEventListener('resize', place); draw(); return; }
-    place();
-  });
-  watch.observe(document.body, { childList: true });
-  addEventListener('resize', place);
+  openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart: (id) => { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }, closed: draw });
 };
 on.askOpen = () => {
   if (st.gone || !st.read || !askTarget(st, chosenOf(st))) return;

@@ -1,3 +1,4 @@
+// children (text from the daemon is set as text, never parsed as HTML).
 export function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -10,12 +11,4 @@ export function h(tag, props = {}, ...kids) {
   }
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
   return e;
-}
-
-export function only(root, line, action = null) {
-  if (!action) {
-    root.replaceChildren(h('p', { class: 'only', text: line }));
-    return;
-  }
-  root.replaceChildren(h('div', { class: 'only' }, h('p', { text: line }), h('button', { type: 'button', class: 'only-action', text: action.label, onclick: action.onClick })));
 }

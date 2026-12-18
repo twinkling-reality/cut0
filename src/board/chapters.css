@@ -52,12 +52,9 @@
 @supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video { corner-shape: squircle; } }
 .chapters .chapter-chosen, .chapters .chapter-asked-place { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
 .chapters .chapter-asked-place > .chapter-asked { margin-top: 0; }
-.chapters .chapter-part-name { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); }
-.chapters .chapter-sub { display: flex; gap: var(--gap); width: max-content; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .chapters .chapter-reading { width: 100%; max-width: 60ch; margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
 .chapters .chapter-reading p { margin: 0 0 var(--row); }
-.chapters .reading-version { font-weight: var(--name-weight); }
-.chapters .reading-none, .chapters .reading-context, .chapters .reading-who, .chapters .reading-status { color: var(--ink-3); }
+.chapters .reading-context, .chapters .reading-who, .chapters .reading-status { color: var(--ink-3); }
 .chapters .reading-said { color: var(--ink-2); }
 .chapters .reading-answers { list-style: none; margin: 0 0 var(--row); padding: 0; }
 .chapters .reading-answers li { display: flex; gap: var(--row); }
@@ -70,15 +67,8 @@
 .chapters .reading-list { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--block); row-gap: var(--row); margin: 0; }
 .chapters .reading-list dt { color: var(--ink-3); }
 .chapters .reading-list dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-
+/* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
-.chapters .chapter-title { position: absolute; margin: 0; font-size: calc(var(--cap) / 0.727); line-height: 1; font-weight: var(--title-weight); letter-spacing: 0.02em; text-transform: uppercase; color: var(--ink); white-space: nowrap; max-width: 76vw; overflow: hidden; text-overflow: ellipsis; }
-
-.chapters .chapter-commands { position: absolute; display: flex; gap: var(--block); pointer-events: auto; }
-.chapters .chapter-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; }
-.chapters .chapter-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
-.chapters .chapter-command-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; }
-.chapters .chapter-command:hover .chapter-key { background: var(--hair); }
 /* The chosen mark (pick 4): four thin ink corner marks around the picture in hand. */
 .chapters .chapter-mark { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
 .chapters .chapter-mark > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
@@ -113,10 +103,3 @@
 .chapters .asked-answer-line { white-space: nowrap; }
 .chapters .asked-waiting, .chapters .asked-who, .chapters .asked-earlier, .chapters .asked-refused { margin-top: 4px !important; color: var(--ink-3); }
 .chapters .asked-who, .chapters .asked-earlier { font-size: var(--label-size); line-height: var(--label-line); }
-
-.chapters p.chapter-title { margin: 0; font-size: var(--text-size); line-height: 18px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.chapters .chapter-door { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; }
-.chapters .chapter-fixed > .chapter-door { position: absolute; pointer-events: auto; }
-.chapters .chapter-door:hover .chapter-key { background: var(--hair); }
-.chapters.lib-door { position: fixed; z-index: 11; right: 7vw; top: calc((max(44px, 5vh) - 22px) / 2); display: flex; }

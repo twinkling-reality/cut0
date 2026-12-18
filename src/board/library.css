@@ -3,11 +3,9 @@
 .library { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .library > * { position: absolute; }
 
-
-.library .lib-top { display: flex; gap: var(--gap); font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
-.library .lib-film { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
-.library .lib-name { color: var(--ink); font-weight: 600; }
-.library .lib-count { color: var(--ink-3); text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* The top line is the frame's (frame.js): the film's name pale, LIBRARY, how many clips pale. */
+.library .lib-film { color: var(--ink-3); min-width: 0; }
+.library .lib-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The search field: the key cap grey, 13 px. */
 .library .lib-search { height: 32px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
@@ -91,9 +89,3 @@
 .library .lib-part:hover { text-decoration-color: var(--ink); }
 .library .lib-rename { width: 100%; height: 24px; margin: -3px 0; padding: 0 8px; border: 0; border-radius: 6px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); outline: none; user-select: text; -webkit-user-select: text; }
 
-
-.library .lib-commands { display: flex; gap: var(--block); }
-.library .lib-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; }
-.library .lib-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
-.library .lib-command-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; }
-.library .lib-command:hover .lib-key { background: var(--hair); }

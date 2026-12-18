@@ -1,0 +1,54 @@
+// One frame for every view: the film, its versions, playing, the agents, the ask, the Library and the
+// page without a session. The side margins, the top line and the command row come from here only, so
+// changing view changes what is inside the frame and never the frame itself.
+import { h } from './view.js';
+
+export const FRAME = { side: 0.05, line: 0.05, lineLeast: 44, under: 16, bar: 0.08, keys: 22 };
+
+// The frame at a window W by H, in window pixels: `left` and `right` are the side margins' inner
+// edges, the top line is `keys` tall at `lineTop` inside the `line` band, and the command row is
+// `keys` tall at `barTop`, ending at `right`. Content starts at `top`.
+export function frameOf(W = innerWidth, H = innerHeight) {
+  const side = Math.round(FRAME.side * W);
+  const line = Math.round(Math.max(FRAME.lineLeast, FRAME.line * H));
+  const barTop = H - Math.round(FRAME.bar * H) - FRAME.keys;
+  return { W, H, left: side, right: W - side, line, lineTop: Math.round((line - FRAME.keys) / 2), top: line + FRAME.under, barTop, keys: FRAME.keys };
+}
+
+// One command: its key caps, then its word.
+export function commandButton(c, run) {
+  return h('button', { class: 'frame-command', type: 'button', 'data-command': c.id, onmousedown: (ev) => ev.preventDefault(), onclick: () => run(c.id) },
+    ...c.keys.map((k) => h('span', { class: 'frame-key', text: k })), h('span', { class: 'frame-label', text: c.label }));
+}
+
+// The command row on `el`, its right end on the frame's right edge. The way out (Esc), when there
+export function frameBar(el, fr, cmds, run) {
+  const out = (c) => c.keys.includes('Esc');
+  el.classList.add('frame-commands');
+  el.replaceChildren(...[...cmds.filter((c) => !out(c)), ...cmds.filter(out)].map((c) => commandButton(c, run)));
+  Object.assign(el.style, { left: '', bottom: '', right: `${fr.W - fr.right}px`, top: `${fr.barTop}px`, height: `${fr.keys}px` });
+  return el;
+}
+
+export function frameLine(el, fr, left, door = null) {
+  el.classList.add('frame-line');
+  el.replaceChildren(h('div', { class: 'frame-line-left' }, ...left), ...(door ? [door] : []));
+  Object.assign(el.style, { left: `${fr.left}px`, top: `${fr.lineTop}px`, width: `${fr.right - fr.left}px`, height: `${fr.keys}px` });
+  return el;
+}
+
+export function only(root, line, action = null) {
+  const fr = frameOf();
+  const kids = [frameLine(h('div', {}), fr, []), h('p', { class: 'only', text: line })];
+  if (action) {
+    const bar = frameBar(h('div', {}), fr, [{ id: 'only', keys: ['Return'], label: action.label }], () => action.onClick());
+    bar.firstChild.classList.add('only-action');
+    kids.push(bar);
+  }
+  root.replaceChildren(...kids);
+}
+addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
+  const b = document.querySelector('#board .only-action');
+  if (b) { ev.preventDefault(); b.click(); }
+});
