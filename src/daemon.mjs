@@ -50,6 +50,7 @@ import { createFaceViews } from './faces.mjs';
 import { createAssemble } from './assemble.mjs';
 import { createExplain } from './explain.mjs';
 import { createRangeFactViews } from './range-facts.mjs';
+import { createFootageViews } from './footage-analysis.mjs';
 import { createSpeechViews } from './speech-search.mjs';
 import { alignLyricsLocal } from './lyrics-align.mjs';
 import { createNotesViews } from './notes.mjs';
@@ -339,6 +340,7 @@ export async function startDaemon(opts = {}) {
   const assemble = createAssemble({ store });
   const explain = createExplain({ store });
   const rangeFacts = createRangeFactViews({ store });
+  const footageViews = createFootageViews({ store });
   const speechSearch = createSpeechViews({ store });
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
@@ -632,6 +634,19 @@ export async function startDaemon(opts = {}) {
         const what = p.slice('/api/owner/'.length);
         const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req));
         if (ran) return sendJson(res, ran.status, ran.body);
+        if (what === 'reanalyse') {
+          checkProjectId(body?.project, 'project');
+          store.needProject(body.project);
+          const assets = body.assets === undefined || body.assets === null ? null : (Array.isArray(body.assets) ? body.assets : [body.assets]);
+          if (assets && (!assets.length || assets.length > 500 || !assets.every((id) => typeof id === 'string' && /^a[0-9a-f]{16}$/.test(id)))) {
+            throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 500 asset ids.' });
+          }
+          const r = ingest.reanalyseLayer(body.project, body.layer, { assets, downstream: body.downstream === true });
+          return sendJson(res, 201, {
+            ...r,
+            line: `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${body.project}; previous runs stay intact for comparison.`,
+          });
+        }
         // Begin builds the owner's events and a challenge over them; finish writes them.
         if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
         if (what === 'finish') {
@@ -709,7 +724,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());

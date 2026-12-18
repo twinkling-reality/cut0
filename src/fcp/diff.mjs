@@ -405,7 +405,10 @@ export function diffCopies(oldFolder, newFolder, opts = {}) {
   const names = new Names(!!opts.keepNames);
   const textDigestKey = crypto.randomBytes(32);
   const read = (folder) => new Library(folder, { keepNames: opts.keepNames, names, textDigestKey }).read();
-  const A = read(oldFolder); const B = read(newFolder);
+  return diffLibraryDocs(read(oldFolder), read(newFolder), opts);
+}
+
+export function diffLibraryDocs(A, B, opts = {}) {
   const media = new Map((B.assets ?? []).map((a) => [a.uid, a.fps]));
   const pick = (doc, id) => doc.projects.filter((p) => !id || String(p.id).startsWith(id));
   const diffOf = (pa, pb) => {
@@ -419,18 +422,50 @@ export function diffCopies(oldFolder, newFolder, opts = {}) {
     out.projects.push(diffOf(pa, pb));
   } else {
     const bIds = new Map(B.projects.map((p) => [p.id, p]));
+    const matchedA = new Set();
+    const matchedB = new Set();
+    const relinked = [];
     for (const pa of pick(A, opts.project)) {
       const pb = bIds.get(pa.id);
-      if (pb) out.projects.push(diffOf(pa, pb));
+      if (pb) {
+        matchedA.add(pa.id);
+        matchedB.add(pb.id);
+        out.projects.push(diffOf(pa, pb));
+      }
     }
-    out.onlyOld = A.projects.filter((p) => !bIds.has(p.id)).map((p) => p.id);
-    const aIds = new Set(A.projects.map((p) => p.id));
-    out.onlyNew = B.projects.filter((p) => !aIds.has(p.id)).map((p) => p.id);
+    if (!opts.project) {
+      // Pair moved projects whose FFLibraryItem.identifier changed while storeUUID or sequenceUID
+      // remained unique and stable across the two library copies.
+      const pairBy = (field) => {
+        const remA = A.projects.filter((p) => !matchedA.has(p.id) && typeof p[field] === 'string' && p[field]);
+        const remB = B.projects.filter((p) => !matchedB.has(p.id) && typeof p[field] === 'string' && p[field]);
+        const countA = new Map();
+        const countB = new Map();
+        for (const p of remA) countA.set(p[field], (countA.get(p[field]) ?? 0) + 1);
+        for (const p of remB) countB.set(p[field], (countB.get(p[field]) ?? 0) + 1);
+        const mapB = new Map(remB.filter((p) => countB.get(p[field]) === 1).map((p) => [p[field], p]));
+        for (const pa of remA) {
+          if (countA.get(pa[field]) !== 1) continue;
+          const pb = mapB.get(pa[field]);
+          if (!pb || matchedB.has(pb.id)) continue;
+          matchedA.add(pa.id);
+          matchedB.add(pb.id);
+          relinked.push({ from: pa.id, to: pb.id, by: field });
+          out.projects.push(diffOf(pa, pb));
+        }
+      };
+      pairBy('storeUUID');
+      pairBy('sequenceUID');
+    }
+    out.onlyOld = A.projects.filter((p) => !matchedA.has(p.id)).map((p) => p.id);
+    out.onlyNew = B.projects.filter((p) => !matchedB.has(p.id)).map((p) => p.id);
+    if (relinked.length) out.relinked = relinked;
   }
-  // library-level steps: projects that appear or disappear, and a catalog upgrade (Final Cut
+  // library-level steps: projects that appear, disappear or relink, and a catalog upgrade (Final Cut
   // rewrites the library when a newer version opens it; that is not an edit by the owner)
   out.library = [];
   if (A.library.catalogVersion !== B.library.catalogVersion) out.library.push({ step: 'library.upgraded', action: 'c2pa.converted', from: A.library.catalogVersion, to: B.library.catalogVersion });
+  for (const r of out.relinked || []) out.library.push({ step: 'project.relinked', action: 'c2pa.edited.metadata', id: r.to, from: r.from, to: r.to, by: r.by });
   for (const id of out.onlyNew || []) out.library.push({ step: 'project.added', action: 'c2pa.created', id });
   for (const id of out.onlyOld || []) out.library.push({ step: 'project.removed', action: n('projectRemoved'), id });
   return out;

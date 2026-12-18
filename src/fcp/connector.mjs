@@ -159,9 +159,118 @@ function prune(root, keep, ownerKey) {
 
 const typeOf = (a) => (IMAGE_TYPE.test(String(a.uttype ?? '')) ? 'image' : a.video ? 'video' : a.audio ? 'audio' : 'video');
 
+// Existing Final Cut project sequence identities in a project, used to keep cut0's sequence asset id
+// stable if Final Cut assigns a new FFLibraryItem.identifier when a project is moved between events
+// or libraries while its storeUUID or sequenceUID (FFAnchoredSequence.mediaIdentifier) stays the same.
+export function priorFcpSequences(store, project) {
+  const existingIds = new Set();
+  const byId = new Map();
+  const byFcpProject = new Map();
+  const byStoreUuid = new Map();
+  const bySequenceUid = new Map();
+  const addTo = (map, key, entry) => {
+    if (typeof key !== 'string' || !key) return;
+    if (!map.has(key)) map.set(key, new Map());
+    map.get(key).set(entry.id, entry);
+  };
+  const ensure = (id) => {
+    existingIds.add(id);
+    if (!byId.has(id)) byId.set(id, { id, fcpProjects: new Set(), lastFcpProject: null });
+    return byId.get(id);
+  };
+  const assetRows = store.db.prepare(
+    "SELECT a.id, a.data FROM assets a JOIN asset_paths p ON p.asset = a.id WHERE p.project = ? AND a.type = 'sequence'",
+  ).all(project);
+  for (const r of assetRows) {
+    let fcp = null;
+    try { fcp = JSON.parse(r.data || '{}')?.fcp ?? null; } catch { fcp = null; }
+    if (!fcp || fcp.reference) continue;
+    const entry = ensure(r.id);
+    if (typeof fcp.project === 'string' && fcp.project) {
+      entry.fcpProjects.add(fcp.project);
+      entry.lastFcpProject = fcp.project;
+      byFcpProject.set(fcp.project, r.id);
+      // In Final Cut Pro, FFLibraryItem.identifier equals storeUUID; index it so projects ingested
+      // before store_uuid was saved still match by storeUUID on a move.
+      addTo(byStoreUuid, fcp.project, entry);
+    }
+    if (typeof fcp.store_uuid === 'string' && fcp.store_uuid) addTo(byStoreUuid, fcp.store_uuid, entry);
+    if (typeof fcp.sequence === 'string' && fcp.sequence) addTo(bySequenceUid, fcp.sequence, entry);
+  }
+  const obsRows = store.db.prepare(
+    "SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.sequence' ORDER BY event ASC",
+  ).all(project);
+  for (const r of obsRows) {
+    let v = null;
+    try { v = JSON.parse(r.value || '{}'); } catch { v = null; }
+    if (!v || v.is_reference || typeof r.asset !== 'string') continue;
+    const entry = ensure(r.asset);
+    if (typeof v.project === 'string' && v.project) {
+      entry.fcpProjects.add(v.project);
+      entry.lastFcpProject = v.project;
+      byFcpProject.set(v.project, r.asset);
+      addTo(byStoreUuid, v.project, entry);
+    }
+    if (typeof v.store_uuid === 'string' && v.store_uuid) addTo(byStoreUuid, v.store_uuid, entry);
+    if (typeof v.sequence_uid === 'string' && v.sequence_uid) addTo(bySequenceUid, v.sequence_uid, entry);
+  }
+  return { existingIds, byId, byFcpProject, byStoreUuid, bySequenceUid };
+}
+
+export function resolveProjectIds(projects, prior) {
+  const list = Array.isArray(projects) ? projects : [];
+  const resolved = new Map();
+  if (!prior || !prior.existingIds?.size) {
+    for (const p of list) resolved.set(p, { id: sequenceAssetId(p.id), relinkedFrom: null });
+    return resolved;
+  }
+  const currentFcpIds = new Set(list.map((p) => p.id).filter((x) => typeof x === 'string' && x));
+  const usedIds = new Set();
+  // Pass 1: exact matches by prior FCP project id or canonical sequenceAssetId(p.id).
+  for (const p of list) {
+    const direct = sequenceAssetId(p.id);
+    if (typeof p.id === 'string' && prior.byFcpProject.has(p.id)) {
+      const id = prior.byFcpProject.get(p.id);
+      if (!usedIds.has(id)) {
+        usedIds.add(id);
+        resolved.set(p, { id, relinkedFrom: null });
+        continue;
+      }
+    }
+    if (prior.existingIds.has(direct) && !usedIds.has(direct)) {
+      usedIds.add(direct);
+      resolved.set(p, { id: direct, relinkedFrom: null });
+    }
+  }
+  // Pass 2: re-link moved projects whose FFLibraryItem.identifier changed while storeUUID or
+  // sequenceUID stayed the same, provided the old project id is no longer in the library (so a
+  // duplicated project always gets its own new id).
+  const uniqueMatch = (map, key) => {
+    if (typeof key !== 'string' || !key) return null;
+    const bucket = map?.get(key);
+    if (!bucket) return null;
+    const eligible = [...bucket.values()].filter((e) => !usedIds.has(e.id) && ![...e.fcpProjects].some((pid) => currentFcpIds.has(pid)));
+    return eligible.length === 1 ? eligible[0] : null;
+  };
+  for (const p of list) {
+    if (resolved.has(p)) continue;
+    const match = uniqueMatch(prior.byStoreUuid, p.storeUUID)
+      ?? uniqueMatch(prior.bySequenceUid, p.sequenceUID);
+    if (match) {
+      usedIds.add(match.id);
+      resolved.set(p, { id: match.id, relinkedFrom: match.lastFcpProject });
+    } else {
+      const id = sequenceAssetId(p.id);
+      usedIds.add(id);
+      resolved.set(p, { id, relinkedFrom: null });
+    }
+  }
+  return resolved;
+}
+
 // The records for one read: assets first, then the observations, all from plain values. files:
 // library asset id -> { content_id, size } for the media files found.
-export function recordsOf(doc, { keepNames = false, keepProjectNames = keepNames, files = {}, maxObservations = MAX_OBSERVATIONS } = {}) {
+export function recordsOf(doc, { keepNames = false, keepProjectNames = keepNames, files = {}, maxObservations = MAX_OBSERVATIONS, priorSequences = null } = {}) {
   const lib = doc.library;
   const libKey = hex('fcp-library', lib.libraryID ?? lib.storeUUID ?? '').slice(0, 16);
   const assets = [];
@@ -356,21 +465,26 @@ export function recordsOf(doc, { keepNames = false, keepProjectNames = keepNames
     return refSeqId;
   };
 
+  const resolvedProjects = resolveProjectIds(doc.projects || [], priorSequences);
+  const idByFcpProject = new Map();
   for (const p of doc.projects || []) {
-    const id = sequenceAssetId(p.id);
+    const { id, relinkedFrom } = resolvedProjects.get(p) ?? { id: sequenceAssetId(p.id), relinkedFrom: null };
+    if (typeof p.id === 'string' && p.id) idByFcpProject.set(p.id, id);
     const dur = ratQ(p.durationR);
     const rate = rateOfFrame(p.frameDuration);
     const probe = {
-      source: EXTRACTOR, fcp: { project: p.id, sequence: p.sequenceUID ?? null }, type: 'sequence',
+      source: EXTRACTOR, fcp: { project: p.id, store_uuid: p.storeUUID ?? null, sequence: p.sequenceUID ?? null }, type: 'sequence',
       duration: p.duration ?? null, ...(dur ? { duration_exact: dur.toString() } : {}), fps: p.fps ?? null, rate,
       width: p.frameSize?.[0] ?? null, height: p.frameSize?.[1] ?? null, format: p.format ?? null, sound: p.audioRate ? { rate: p.audioRate } : null,
     };
     assets.push({ id, type: 'sequence', path: `fcp://library/${libKey}/project/${p.id}`, probe });
-    sequences.push({ id, project: p.id, duration: dur ? dur.toString() : null });
+    sequences.push({ id, project: p.id, ...(relinkedFrom ? { relinked_from: relinkedFrom } : {}), duration: dur ? dur.toString() : null });
     const whole = { asset: id, in: null, out: null };
     pushItem({
       name: 'fcp.sequence', about: whole,
-      value: { project: p.id, format: p.format ?? null, frame_size: p.frameSize ?? null, fps: p.fps ?? null, frame_duration: ratStr(p.frameDuration), audio_rate: p.audioRate ?? null,
+      value: { project: p.id, store_uuid: p.storeUUID ?? null, sequence_uid: p.sequenceUID ?? null,
+        ...(relinkedFrom ? { relinked_from: relinkedFrom } : {}),
+        format: p.format ?? null, frame_size: p.frameSize ?? null, fps: p.fps ?? null, frame_duration: ratStr(p.frameDuration), audio_rate: p.audioRate ?? null,
         duration: p.duration ?? null, duration_tc: p.durationTC ?? null, saved: p.modDate ?? null, items: p.stats ?? {}, lanes: p.lanes ?? {}, media_used: p.assetsUsed ?? 0, timing: p.timingCheck ?? null },
     });
     if ((keepNames || keepProjectNames) && typeof p.name === 'string') {
@@ -388,7 +502,7 @@ export function recordsOf(doc, { keepNames = false, keepProjectNames = keepNames
     }
   }
   for (const ref of refList) emitReference(ref);
-  return { assets, sequences, items, libKey };
+  return { assets, sequences, items, libKey, idByFcpProject };
 }
 
 // One step from the diff, as an observed step: what changed, where, and its C2PA action.
@@ -766,15 +880,17 @@ export async function importFcp({
     };
   }
   let built;
+  const priorSequences = store.getProject(project) ? priorFcpSequences(store, project) : null;
   try {
-    built = recordsOf(r.doc, { keepNames, keepProjectNames, files: r.ids, maxObservations });
+    built = recordsOf(r.doc, { keepNames, keepProjectNames, files: r.ids, maxObservations, priorSequences });
   } catch (e) {
     if (r.copy && r.copy !== prev?.copy) {
       try { removeCopy(path.join(root, r.copy), [root]); } catch { /* best effort */ }
     }
     throw e;
   }
-  const { assets, sequences, items } = built;
+  const { assets, sequences, items, idByFcpProject } = built;
+  const seqIdOf = (fcpId) => (typeof fcpId === 'string' ? (idByFcpProject?.get(fcpId) ?? priorSequences?.byFcpProject.get(fcpId) ?? sequenceAssetId(fcpId)) : null);
   store.createProject(DAEMON, { id: project });
   const version = `${TOOL} ${PORT_VERSION}; catalog ${catalog ?? 'unknown'}`;
   const env = extractorActor(EXTRACTOR, TOOL, version);
@@ -799,8 +915,8 @@ export async function importFcp({
     const observed = { run, from: r.diff.from, to: r.diff.to };
     const app = { name: 'Final Cut Pro', ...(catalog ? { version: String(catalog) } : {}) };
     const steps = [
-      ...r.diff.library.map((s) => stepOf(s, { sequence: s.id ? sequenceAssetId(s.id) : null, observed, app })),
-      ...r.diff.projects.flatMap((p) => p.steps.map((s) => stepOf(s, { sequence: sequenceAssetId(p.id), observed, app }))),
+      ...r.diff.library.map((s) => stepOf(s, { sequence: s.id ? seqIdOf(s.id) : null, observed, app })),
+      ...r.diff.projects.flatMap((p) => p.steps.map((s) => stepOf(s, { sequence: seqIdOf(p.id), observed, app }))),
     ];
     if (steps.length) out.steps = store.addObservedSteps(env, project, steps).length;
     // A guide is made after the read is stored, and a guide that cannot be made (no steps could be
@@ -808,7 +924,7 @@ export async function importFcp({
     // counted: the log says how many, never which.
     for (const p of r.diff.projects) {
       let made = null;
-      try { made = p.how ? guideForRead(store, { project, sequence: sequenceAssetId(p.id), run, from: r.diff.from, to: r.diff.to, how: p.how }) : null; } catch { made = null; }
+      try { made = p.how ? guideForRead(store, { project, sequence: seqIdOf(p.id), run, from: r.diff.from, to: r.diff.to, how: p.how }) : null; } catch { made = null; }
       if (made) out.guides++;
       else if (!p.how ? p.steps.length : p.how.subgoals.length || p.how.unsupported.length) out.guides_not_made++;
     }

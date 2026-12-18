@@ -94,6 +94,39 @@ const referenceSchema = {
   },
   additionalProperties: false,
 };
+const versionDateSchema = { type: ['string', 'null'], maxLength: 40, description: 'ISO date ("2026-12-16") or ISO-8601 timestamp when this version was cut' };
+const versionVerdictSchema = {
+  anyOf: [
+    { type: 'string', minLength: 1, maxLength: 2000 },
+    {
+      type: 'object',
+      properties: {
+        status: { type: ['string', 'null'], enum: ['keep', 'pick', 'accept', 'reject', 'cut', 'revise', 'hold', 'maybe', null] },
+        text: { type: ['string', 'null'], maxLength: 2000 },
+        note: { type: ['string', 'null'], maxLength: 2000 },
+      },
+      additionalProperties: false,
+    },
+    { type: 'null' },
+  ],
+  description: 'verdict on this version (status and/or note); owner verdicts are verified and cannot be overwritten by lanes',
+};
+const versionExportSchema = {
+  anyOf: [
+    { type: 'string', minLength: 1, maxLength: 200 },
+    {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'cut0 export id ("x12")' },
+        asset: { type: 'string', description: 'ingested render asset id ("a...")' },
+        name: { type: 'string', maxLength: 200, description: 'plain label for the export (never a file path or extension)' },
+      },
+      additionalProperties: false,
+    },
+    { type: 'null' },
+  ],
+  description: 'linked export record id ("x12"), ingested render asset id, or plain export label',
+};
 const priorRoutePieceSchema = {
   type: 'object',
   properties: {
@@ -157,6 +190,9 @@ export const TOOLS = [
       + 'cut0://film/<project> (the Final Cut projects of the newest library read and the likely sections of the film), '
       + 'cut0://compare/<project>/<a>/<b> (exact A/B diff between two branches, exports, scenes or sequences: clip adds, removals, reorders, exact trims, pacing, beat alignment and loudness deltas; held ranges withheld and blind-audition why gated), '
       + 'cut0://continuity/<project> or cut0://continuity/<project>/<scene> (local craft and continuity checks: duplicate footage reuse, flash frames under 4 frames, gaps, audio loudness jumps and beat sync), '
+      + 'cut0://facts/<project> (unified time-ranged facts with raw measurements and analyzer provenance), '
+      + 'cut0://footage/<project> (single-query compound multi-layer footage search across seen labels, sounds, people, camera motion, framing, speech/silence, takes, beat cuts, and concepts), '
+      + 'cut0://analyzers/<project> (inventory of analyzers/versions and non-destructive run-to-run diff), '
       + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), '
       + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
       + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
@@ -227,6 +263,7 @@ export const TOOLS = [
               scene: { type: 'string' }, planned_after: { type: ['string', 'null'] }, label: { type: 'string' }, direction: { type: 'string' }, why: { type: 'string' },
               rationale: { type: 'string' }, state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
               built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] }, held_options: heldOptionsSchema,
+              date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,
               planned_s: { type: 'number', minimum: 0 }, duration_s: { type: 'number', minimum: 0 }, parent: { type: ['string', 'null'] },
               ranges: {
                 type: 'array', maxItems: 200,
@@ -266,7 +303,9 @@ export const TOOLS = [
             properties: {
               branch: { type: 'string' }, state: { type: ['string', 'null'], enum: ['done', 'building', 'not built', 'superseded', null] },
               built_s: { type: ['number', 'null'], minimum: 0 }, row: { type: ['string', 'integer', 'null'] },
-              held: { type: ['string', 'null'] }, held_options: heldOptionsSchema, class: { type: 'string', enum: ['D', 'P'] },
+              held: { type: ['string', 'null'] }, held_options: heldOptionsSchema,
+              date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,
+              class: { type: 'string', enum: ['D', 'P'] },
             },
             required: ['branch'],
             additionalProperties: false,
@@ -463,7 +502,8 @@ export const TOOLS = [
               from_s: { type: ['number', 'string'] }, to_s: { type: ['number', 'string'] },
               in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
               kind: { type: 'string', maxLength: 80 }, label: { type: 'string', maxLength: 200 },
-              value: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              value: {}, raw: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              analyzer: { type: 'string', maxLength: 120 }, analyzer_version: { type: 'string', maxLength: 120 }, run: { type: 'string', maxLength: 40 },
               note: { type: 'string', maxLength: 1000 }, class: { type: 'string', enum: ['D', 'P', 'N'] },
             },
             additionalProperties: false,
@@ -478,7 +518,8 @@ export const TOOLS = [
               from_s: { type: ['number', 'string'] }, to_s: { type: ['number', 'string'] },
               in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
               kind: { type: 'string', maxLength: 80 }, label: { type: 'string', maxLength: 200 },
-              value: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              value: {}, raw: {}, confidence: { type: 'number', minimum: 0, maximum: 1 },
+              analyzer: { type: 'string', maxLength: 120 }, analyzer_version: { type: 'string', maxLength: 120 }, run: { type: 'string', maxLength: 40 },
               source: { type: 'string', enum: ['agent'] }, checked: { type: 'string', enum: ['unverified'] },
               note: { type: 'string', maxLength: 1000 }, supersedes: { type: 'string' },
               class: { type: 'string', enum: ['D', 'P', 'N'] },
@@ -630,8 +671,8 @@ export const TOOLS = [
   },
   {
     name: 'ingest', title: 'Ingest a folder',
-    description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress: read cut0://project/<id>. With retry_failed instead of a folder, queue the project\'s failed jobs again.',
-    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'folder names or paths inside the folder to leave out' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to queue again the failed jobs whose cause is now handled, or "all" for every failed job', type: ['boolean', 'string'], enum: [true, 'all'] } }, required: ['project'], additionalProperties: false },
+    description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress: read cut0://project/<id>. With retry_failed instead of a folder, queue the project\'s failed jobs again. With layer instead of a folder, queue a non-destructive single-layer re-run (vision, sound, speech, motion, loudness, faces, segment, meta, music, prints) preserving all prior runs for comparison.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'folder names or paths inside the folder to leave out' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to queue again the failed jobs whose cause is now handled, or "all" for every failed job', type: ['boolean', 'string'], enum: [true, 'all'] }, layer: { type: 'string', enum: ['vision', 'sound', 'speech', 'motion', 'loudness', 'faces', 'segment', 'meta', 'music', 'prints'], description: 're-run one analysis layer non-destructively while keeping all previous runs' }, assets: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'string' }, description: 'optional subset of asset ids to re-analyse for layer' }, downstream: { type: 'boolean', description: 'when true with layer, also re-run downstream segment jobs' } }, required: ['project'], additionalProperties: false },
   },
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
@@ -742,6 +783,9 @@ export const TOOLS = [
                         row: { type: ['string', 'integer'] },
                         held: { type: ['string', 'null'], maxLength: 500 },
                         held_options: heldOptionsSchema,
+                        date: versionDateSchema,
+                        verdict: versionVerdictSchema,
+                        export: versionExportSchema,
                         duration_s: { type: 'number', minimum: 0 },
                         planned_s: { type: 'number', minimum: 0 },
                         methods: { type: 'array', maxItems: 30, items: methodRefSchema },
@@ -794,6 +838,9 @@ export const TOOLS = [
                             row: { type: ['string', 'integer'] },
                             held: { type: ['string', 'null'], maxLength: 500 },
                             held_options: heldOptionsSchema,
+                            date: versionDateSchema,
+                            verdict: versionVerdictSchema,
+                            export: versionExportSchema,
                             duration_s: { type: 'number', minimum: 0 },
                             planned_s: { type: 'number', minimum: 0 },
                             methods: { type: 'array', maxItems: 30, items: methodRefSchema },
@@ -826,6 +873,9 @@ export const TOOLS = [
                   row: { type: ['string', 'integer'] },
                   held: { type: ['string', 'null'], maxLength: 500 },
                   held_options: heldOptionsSchema,
+                  date: versionDateSchema,
+                  verdict: versionVerdictSchema,
+                  export: versionExportSchema,
                   duration_s: { type: 'number', minimum: 0 },
                   planned_s: { type: 'number', minimum: 0 },
                   methods: { type: 'array', maxItems: 30, items: methodRefSchema },
@@ -988,7 +1038,9 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://assemble/{project}/{song}', name: 'beat-locked assembly', description: 'Deterministic beat-locked rough-cut assembly (?from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=) pairing ranked climax moments to song beats and marks with speech-pause cutting, J/L-cut split edits, and dialogue music ducking, emitting a cut_list ready for export_fcpxml', mimeType: 'application/json' },
   { uriTemplate: 'cut0://explain/{project}', name: 'explain film', description: 'Glass-box explanation of the film (?version=&compare_to=&clip=): premise, ordered arc of parts, craft methods with plain-English definitions, blind-audition-safe reasons (stated/hidden/missing), answered and open owner notes, owner verdicts, structured changed_since_last diff, and on-demand clip detail', mimeType: 'application/json' },
   { uriTemplate: 'cut0://explain/{project}/{version}', name: 'explain version', description: 'Glass-box explanation of one version of the film (?compare_to=&clip=)', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://facts/{project}', name: 'range facts', description: 'Unified range fact search (?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&limit=) combining stored open-vocabulary range facts and measured observations', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://facts/{project}', name: 'range facts', description: 'Unified range fact search (?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&analyzer=&version=&run=&include_history=&limit=) combining stored open-vocabulary range facts and measured time-ranged layers with raw measurements and analyzer provenance', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'Single-query multi-layer footage search (?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&camera=&day=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&clipping=&stutter=&shot_change=&concept=&window_s=&sort=relevance|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts with raw measurements and analyzer provenance', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://analyzers/{project}', name: 'analyzer inventory and run diff', description: 'List every analyzer and version that produced observations or range facts in a project (?layer=&asset=&run_a=&run_b=&compare=true), and compare two runs non-destructively', mimeType: 'application/json' },
   { uriTemplate: 'cut0://speech/{project}', name: 'speech search', description: 'Catalogue-wide structured speech search (?q=&asset=&speaker=&limit=) returning exact word-level [in_s, out_s], unnamed speaker turn, and context snippet (share.speech and hold gated)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}', name: 'owner notes', description: 'Open and answered time-anchored owner notes (?scene=&status=open|answered|all) grouped per part with whole-film pin and answering version linkage', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}/{scene}', name: 'scene owner notes', description: 'Open and answered time-anchored owner notes for one scene (?status=open|answered|all)', mimeType: 'application/json' },

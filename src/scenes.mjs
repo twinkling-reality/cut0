@@ -321,10 +321,17 @@ export function sceneGiven(p) {
 // `extraIds`) that film_parts would end or replace.
 export function ownerSceneLock(db, project, extraIds = []) {
   if (typeof project !== 'string' || !project) return null;
+  // Owner-signed setting `agent.film_parts = true` explicitly delegates film_parts access for this project.
+  const delegated = db.prepare("SELECT value FROM settings WHERE project = ? AND name = 'agent.film_parts'").get(project);
+  if (delegated) {
+    try { if (JSON.parse(delegated.value) === true) return null; } catch { /* ignore malformed */ }
+  }
+  // An auto-imported film arrangement marked `imported: true` is not an owner ruling and does not
+  // lock connected film lanes out of film_parts unless the owner later arranges or rules on scenes.
   if (
-    db.prepare("SELECT 1 FROM events WHERE project = ? AND actor_type = 'owner' AND kind = 'scene' LIMIT 1").get(project)
-    || db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' LIMIT 1").get(project)
-    || db.prepare("SELECT 1 FROM scenes WHERE project = ? AND id <> 'film' AND author = 'owner' LIMIT 1").get(project)
+    db.prepare("SELECT 1 FROM events WHERE project = ? AND actor_type = 'owner' AND kind = 'scene' AND COALESCE(json_extract(payload, '$.imported'), 0) <> 1 LIMIT 1").get(project)
+    || db.prepare("SELECT 1 FROM scene_changes WHERE project = ? AND author = 'owner' AND COALESCE(json_extract(data, '$.imported'), 0) <> 1 LIMIT 1").get(project)
+    || db.prepare("SELECT 1 FROM scenes s WHERE s.project = ? AND s.id <> 'film' AND s.author = 'owner' AND NOT EXISTS (SELECT 1 FROM scene_changes sc WHERE sc.event = s.event AND COALESCE(json_extract(sc.data, '$.imported'), 0) = 1) LIMIT 1").get(project)
   ) {
     return `the scenes of work ${project}`;
   }
@@ -354,7 +361,7 @@ export function ownerSceneLock(db, project, extraIds = []) {
     db.prepare(`SELECT 1 FROM precedents WHERE project = ? AND author = 'owner' AND (scene IN (${ph}) OR decision IN (SELECT id FROM decisions WHERE project = ? AND scene IN (${ph}))) LIMIT 1`).get(project, ...ids, project, ...ids)
     || db.prepare(`SELECT 1 FROM claims WHERE project = ? AND verdict_event IS NOT NULL AND subject IN (${ph}) LIMIT 1`).get(project, ...subjects)
     || db.prepare(`SELECT 1 FROM owner_words WHERE project = ? AND author = 'owner' AND subject IN (${ph}) LIMIT 1`).get(project, ...subjects)
-    || db.prepare(`SELECT 1 FROM branch_states bs JOIN branches b ON b.id = bs.branch WHERE b.project = ? AND bs.owner_event IS NOT NULL AND b.scene IN (${ph}) LIMIT 1`).get(project, ...ids)
+    || db.prepare(`SELECT 1 FROM branch_states bs JOIN branches b ON b.id = bs.branch WHERE b.project = ? AND (bs.owner_event IS NOT NULL OR bs.verdict_owner_event IS NOT NULL) AND b.scene IN (${ph}) LIMIT 1`).get(project, ...ids)
   ) {
     return `the scenes of work ${project}`;
   }

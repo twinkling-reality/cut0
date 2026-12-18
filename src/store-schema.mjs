@@ -290,7 +290,30 @@ export function ensureSchema(db) {
   const hadAssetLabels = hasTable('asset_labels');
   try {
     db.exec(VIEWS);
-    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels))) {
+    // Purely additive nullable columns on existing tables upgrade in place without a full log rebuild.
+    if (hadBranchStates) {
+      for (const [col, def] of [
+        ['version_date', 'TEXT'],
+        ['verdict', 'TEXT'],
+        ['verdict_class', 'TEXT'],
+        ['verdict_owner_event', 'INTEGER'],
+        ['export_ref', 'TEXT'],
+        ['export_class', 'TEXT'],
+      ]) {
+        if (!hasCol('branch_states', col)) db.exec(`ALTER TABLE branch_states ADD COLUMN ${col} ${def}`);
+      }
+    }
+    if (hadRangeFacts) {
+      for (const [col, def] of [
+        ['raw', 'TEXT'],
+        ['analyzer', 'TEXT'],
+        ['analyzer_version', 'TEXT'],
+        ['run_id', 'TEXT'],
+      ]) {
+        if (!hasCol('range_facts', col)) db.exec(`ALTER TABLE range_facts ADD COLUMN ${col} ${def}`);
+      }
+    }
+    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;

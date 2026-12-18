@@ -122,7 +122,7 @@ export function createIngest({
 
   const actor = async (name, tool) => {
     const v = await extractor.info();
-    const isApple = ['sound', 'speech', 'vision', 'prints', 'music'].includes(name);
+    const isApple = ['sound', 'speech', 'vision', 'faces', 'prints', 'music'].includes(name);
     return extractorActor(name, tool, isApple ? `${v.extract}; macOS ${v.os}` : name === 'segment' ? VERSION : `ffmpeg ${v.ffmpeg}`);
   };
   const progress = (job) => {
@@ -502,7 +502,21 @@ export function createIngest({
     const labels = topLabels(frames.map((f) => ({ top: f.labels ?? [], d: 1 })));
     const people = frames.map((f) => f.people ?? 0);
     const items = [
-      { name: 'vision.frames', value: { frames: frames.map(({ t, labels: l, people: p, faces, aesthetics, utility, change, moves, grow }) => ({ t, labels: l, people: p, faces, aesthetics, utility, change, moves, grow })) } },
+      {
+        name: 'vision.frames',
+        value: {
+          frames: frames.map(({
+            t, labels: l, people: p, faces, aesthetics, utility, change, moves, grow,
+            face_boxes, human_boxes, saliency, quality,
+          }) => ({
+            t, labels: l, people: p, faces, aesthetics, utility, change, moves, grow,
+            ...(Array.isArray(face_boxes) && face_boxes.length ? { face_boxes } : {}),
+            ...(Array.isArray(human_boxes) && human_boxes.length ? { human_boxes } : {}),
+            ...(Array.isArray(saliency) ? { saliency } : {}),
+            ...(quality && typeof quality === 'object' ? { quality } : {}),
+          })),
+        },
+      },
       { name: 'vision.labels', value: { labels }, text: labels.map((l) => l[0].replace(/_/g, ' ')).join(' ') },
       { name: 'vision.people', value: { max: Math.max(0, ...people), frames_with_people: people.filter((p) => p > 0).length, frames: people.length }, text: Math.max(0, ...people) > 0 ? 'people' : '' },
     ];
@@ -1024,6 +1038,58 @@ export function createIngest({
         if (store.jobFor(kind, id, project)?.status === 'running') changedWhileMeasured.add(`${kind}\u0000${project}\u0000${id}`);
       }
       wakeAll();
+    },
+    // Measure one specific analysis layer again across a project or chosen assets.
+    reanalyseLayer(project, layer, { assets = null, downstream = false } = {}) {
+      const LAYER_TYPES = {
+        vision: ['video', 'image'],
+        faces: ['video', 'image'],
+        motion: ['video'],
+        loudness: ['video', 'audio'],
+        sound: ['video', 'audio'],
+        speech: ['video', 'audio'],
+        music: ['audio', 'video'],
+        meta: ['video', 'image', 'audio'],
+        segment: ['video', 'audio'],
+        prints: ['video', 'image'],
+      };
+      const allowedTypes = LAYER_TYPES[layer];
+      if (!allowedTypes) {
+        throw new Error(`unknown analysis layer ${JSON.stringify(layer)}; use one of ${Object.keys(LAYER_TYPES).join(', ')}`);
+      }
+      store.needProject(project);
+      if (layer === 'faces' && store.settingOf(project, 'vision.faces') !== true) {
+        return { project, layer, queued: 0, skipped: 0, jobs: [], note: 'vision.faces is off for this project' };
+      }
+      const filterSet = Array.isArray(assets) && assets.length ? new Set(assets) : null;
+      const seen = new Map();
+      const all = store.listAssets(project).filter((a) => allowedTypes.includes(a.type) && (!filterSet || filterSet.has(a.id)));
+      const jobs = [];
+      let skipped = 0;
+      store.atomic(() => {
+        for (const a of all) {
+          const file = localFile(project, a.id, seen);
+          if (!file || store.holdOf(a.id, file) === true) { skipped++; continue; }
+          if (layer === 'music' && a.type === 'video' && !store.assetPaths(a.id, project).some((p) => p.reference)) { skipped++; continue; }
+          const proxy = store.jobFor('proxy', a.id, project);
+          const after = ['vision', 'faces', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
+          const job = store.enqueueJob({ project, ref: a.id, kind: layer, after });
+          jobs.push(job.id);
+          if (downstream && DOWNSTREAM[layer]?.includes('segment') && a.type !== 'image') {
+            store.enqueueJob({ project, ref: a.id, kind: 'segment', after: [job.id] });
+          }
+        }
+      });
+      if (jobs.length) wakeAll();
+      return {
+        project,
+        layer,
+        queued: jobs.length,
+        skipped,
+        jobs,
+        preserves_history: true,
+        line: `Queued ${jobs.length} ${layer} re-analysis job${jobs.length === 1 ? '' : 's'} in ${project} (${skipped} skipped; previous runs kept).`,
+      };
     },
     backfillFaces(project) {
       if (store.settingOf(project, 'vision.faces') !== true) return 0;

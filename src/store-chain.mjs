@@ -554,6 +554,34 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
     }
     case 'verdict': {
       vq.verdict.run(ev.id, ev.time, ev.project, p.target, p.verdict, p.value === undefined ? null : JSON.stringify(p.value), p.note ?? null);
+      if (typeof p.target === 'string' && /^b\d+$/.test(p.target)) {
+        const cur = db.prepare('SELECT * FROM branch_states WHERE branch = ?').get(p.target);
+        const brow = cur ? null : db.prepare('SELECT data, class, author, time FROM branches WHERE id = ?').get(p.target);
+        const bdata = brow ? (() => { try { return JSON.parse(brow.data); } catch { return {}; } })() : {};
+        const verdictObj = { status: p.verdict, text: p.note ?? null, by: 'owner', verified: true, at: ev.time, event: ev.id };
+        const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? brow?.class ?? 'D');
+        db.prepare(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          p.target, ev.project,
+          cur ? cur.state : (bdata.state ?? null),
+          cur ? cur.built_s : (bdata.built_s ?? null),
+          cur ? cur.row : (bdata.row ?? null),
+          cur ? cur.held : (bdata.held ?? null),
+          cur ? cur.held_options : (bdata.held !== undefined && Array.isArray(bdata.held_options) ? JSON.stringify(bdata.held_options) : null),
+          cur ? cur.held_by : (bdata.held ? (brow?.author ?? null) : null),
+          cur ? cur.held_time : (bdata.held ? (brow?.time ?? null) : null),
+          cur ? cur.hold_response : null,
+          cur ? cur.declined_event : null,
+          cur ? cur.row_class : (bdata.row !== undefined ? (brow?.class ?? 'D') : null),
+          cur ? cur.held_class : (bdata.held !== undefined ? (brow?.class ?? 'D') : null),
+          stateClass, ev.actor, cur?.owner_event ?? ev.id, ev.id, ev.time,
+          cur ? cur.version_date : (bdata.date ?? null),
+          JSON.stringify(verdictObj), ev.class, ev.id,
+          cur ? cur.export_ref : (bdata.export ? JSON.stringify(bdata.export) : null),
+          cur ? cur.export_class : (bdata.export?.file ? 'N' : (bdata.export ? (brow?.class ?? 'D') : null)),
+        );
+        break;
+      }
       const status = { accept: 'accepted', reject: 'rejected', edit: 'edited', pick: 'picked' }[p.verdict];
       vq.claimVerdict.run(status, ev.id, p.verdict === 'edit' ? JSON.stringify(p.value) : null, p.note ?? null, p.target);
       if (p.verdict === 'pick') {

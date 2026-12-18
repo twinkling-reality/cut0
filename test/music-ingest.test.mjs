@@ -60,7 +60,7 @@ test('a song becomes one registered music run: tempo, sections and marks each wi
   const [tempo] = obs(ids.song, 'music.tempo');
   const run = d.store.getRun(tempo.run);
   assert.equal(run.extractor, 'cut0.music');
-  assert.match(run.version, /^cut0-extract 5; macOS /);
+  assert.match(run.version, /^cut0-extract 6; macOS /);
   assert.equal(run.params.rate, 22050);
   assert.ok(near(tempo.value.bpm, 120, 1) && tempo.value.confidence > 0.5, JSON.stringify(tempo.value));
   assert.equal(tempo.value.meter, 4);

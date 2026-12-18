@@ -74,7 +74,7 @@ function libraryTimelines(store, project) {
     for (const o of store.listObservations({ project, name: 'fcp.sequence', run: r.id, latest: false, full: true })) {
       const v = o.value ?? {};
       if (v.is_reference) continue;
-      out.push({ sequence: o.about?.asset ?? o.asset ?? null, project: v.project ?? null, saved: v.saved ?? null, duration: v.duration ?? null, frame: v.frame_duration ?? null });
+      out.push({ sequence: o.about?.asset ?? o.asset ?? null, project: v.project ?? null, store_uuid: v.store_uuid ?? null, sequence_uid: v.sequence_uid ?? null, saved: v.saved ?? null, duration: v.duration ?? null, frame: v.frame_duration ?? null });
     }
   }
   return out;
@@ -86,7 +86,7 @@ const seconds = (r) => (r ? readTv(r).toNumber() : null);
 // The library timeline a file is, by id, else by its times; null when none, or when two are alike.
 function matchOf(store, project, tl) {
   const lib = libraryTimelines(store, project);
-  const byId = tl.uid ? lib.find((x) => x.project === tl.uid) : null;
+  const byId = tl.uid ? (lib.find((x) => x.project === tl.uid) ?? lib.find((x) => x.store_uuid === tl.uid) ?? lib.find((x) => x.sequence_uid === tl.uid)) : null;
   if (byId) return { ...byId, by: 'id' };
   const saved = when(tl.saved);
   const byTimes = lib.filter((x) => saved !== null && when(x.saved) === saved && sameLength(x.duration, seconds(tl.duration)) && x.frame !== null && tl.frame !== null && `${x.frame}s` === tl.frame);

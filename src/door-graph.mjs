@@ -34,6 +34,7 @@ import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
+import { queryFootage, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
@@ -175,8 +176,22 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const holdRes = b.hold_response
       ? (seen(b.project, b.hold_response.class ?? b.class) ? b.hold_response : PRIVATE)
       : undefined;
+    const verdictCls = st?.verdict_class ?? b.class;
+    const verdictOut = b.verdict
+      ? (seen(b.project, verdictCls) ? b.verdict : PRIVATE)
+      : null;
+    const exportOut = (() => {
+      if (!b.export) return null;
+      const exp = { ...b.export };
+      delete exp.file; // Class N file path/name never leaves through the agent door.
+      if (exp.asset && !shown({ asset: exp.asset, in_s: null, out_s: null })) delete exp.asset;
+      return Object.keys(exp).length ? exp : null;
+    })();
     return {
       ...b,
+      date: b.date ?? null,
+      verdict: verdictOut,
+      export: exportOut,
       row: b.row === null || b.row === undefined ? null : (seen(b.project, rowCls) ? b.row : PRIVATE),
       held: b.held === null || b.held === undefined ? null : (seen(b.project, heldCls) ? b.held : PRIVATE),
       ...(heldOptsOut !== undefined ? { held_options: heldOptsOut } : {}),
@@ -617,7 +632,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       levels,
       verified_facts: verifiedFacts,
       continuity,
-      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
+      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, `cut0://footage/${project}`, `cut0://analyzers/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
     };
     const res = guard(rawRes);
@@ -1020,13 +1035,41 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const fm = /^cut0:\/\/facts\/([^/]+)$/.exec(baseUri);
-      if (!fm) throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>[?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&limit=].' });
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>[?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&analyzer=&version=&run=&include_history=&limit=].' });
       let proj;
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
       return {
         uri,
         ...queryRangeFacts(store, proj, parseFactsQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }, { bound }),
+      };
+    }
+    if (uri.startsWith('cut0://footage/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const fm = /^cut0:\/\/footage\/([^/]+)$/.exec(baseUri);
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>[?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=true&...].' });
+      let proj;
+      try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>.' }); }
+      if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://footage/<project>, not in the query string.' });
+      return {
+        uri,
+        ...queryFootage(store, proj, parseFootageQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }, { bound }),
+      };
+    }
+    if (uri.startsWith('cut0://analyzers/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const am = /^cut0:\/\/analyzers\/([^/]+)$/.exec(baseUri);
+      if (!am) throw new Refusal({ field: 'uri', fix: 'analyzers address is cut0://analyzers/<project>[?layer=&asset=&run_a=&run_b=&compare=true].' });
+      let proj;
+      try { proj = decodeURIComponent(am[1]); } catch { throw new Refusal({ field: 'uri', fix: 'analyzers address is cut0://analyzers/<project>.' }); }
+      if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://analyzers/<project>, not in the query string.' });
+      return {
+        uri,
+        ...analyzersOfProject(store, proj, parseAnalyzersQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
       };
     }
     if (uri.startsWith('cut0://explain/')) {

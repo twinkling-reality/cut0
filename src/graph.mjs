@@ -12,7 +12,7 @@
 // - The daemon seeds concepts from a glossary.
 import crypto from 'node:crypto';
 import { Refusal, isStr, isNum, isBool, unknownFields } from './refusal.mjs';
-import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection, checkVersionState, checkDurationSeconds, checkMethodRefs, checkAnswersNotes, checkReferenceLink, checkClipRole } from './records.mjs';
+import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, snap, gridOf, round6, checkDirection, checkVersionState, checkVersionDate, checkVersionVerdict, checkVersionExport, checkDurationSeconds, checkMethodRefs, checkAnswersNotes, checkReferenceLink, checkClipRole } from './records.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from './levels.mjs';
 import { subjectOf } from './rulings.mjs';
 import { FILM, THREAD_ID, placeScene, sceneGiven } from './scenes.mjs';
@@ -70,7 +70,8 @@ CREATE INDEX IF NOT EXISTS branches_scene ON branches (project, scene, event);
 CREATE INDEX IF NOT EXISTS branches_parent ON branches (parent);
 CREATE TABLE IF NOT EXISTS branch_states (branch TEXT PRIMARY KEY, project TEXT NOT NULL, state TEXT, built_s REAL, row TEXT, held TEXT,
   held_options TEXT, held_by TEXT, held_time TEXT, hold_response TEXT, declined_event INTEGER,
-  row_class TEXT, held_class TEXT, state_class TEXT NOT NULL DEFAULT 'D', author TEXT NOT NULL, owner_event INTEGER, event INTEGER NOT NULL, time TEXT NOT NULL);
+  row_class TEXT, held_class TEXT, state_class TEXT NOT NULL DEFAULT 'D', author TEXT NOT NULL, owner_event INTEGER, event INTEGER NOT NULL, time TEXT NOT NULL,
+  version_date TEXT, verdict TEXT, verdict_class TEXT, verdict_owner_event INTEGER, export_ref TEXT, export_class TEXT);
 CREATE INDEX IF NOT EXISTS branch_states_project ON branch_states (project, branch);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
   digest TEXT NOT NULL, data TEXT NOT NULL);
@@ -260,29 +261,39 @@ export function applyGraph(ctx, ev, p) {
     case 'branch':
       run('INSERT INTO branches (id, event, time, project, author, scene, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, scene ?? FILM, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
-      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined || p.held_options !== undefined) {
+      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined || p.held_options !== undefined || p.date !== undefined || p.verdict !== undefined || p.export !== undefined) {
         const rowVal = p.row ?? null;
         const heldVal = p.held ?? null;
         const heldOpts = heldVal !== null && Array.isArray(p.held_options) ? JSON.stringify(p.held_options) : null;
-        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?)`,
+        const verdictObj = p.verdict ? {
+          status: p.verdict.status ?? null, text: p.verdict.text ?? null,
+          by: ev.actor, verified: ev.actor_type === 'owner', at: ev.time, event: ev.id,
+        } : null;
+        const exportClass = p.export ? (p.export.file ? 'N' : ev.class) : null;
+        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ev.ref, ev.project, p.state ?? null, p.built_s ?? null, rowVal, heldVal, heldOpts,
         heldVal !== null ? ev.actor : null, heldVal !== null ? ev.time : null,
-        rowVal === null ? null : ev.class, heldVal === null ? null : ev.class, ev.class, ev.actor, ev.id, ev.time);
+        rowVal === null ? null : ev.class, heldVal === null ? null : ev.class, ev.class, ev.actor, ev.id, ev.time,
+        p.date ?? null, verdictObj ? JSON.stringify(verdictObj) : null, verdictObj ? ev.class : null,
+        verdictObj && ev.actor_type === 'owner' ? ev.id : null,
+        p.export ? JSON.stringify(p.export) : null, exportClass);
       }
       index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
       indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
       break;
     case 'version_state': {
       const cur = get('SELECT * FROM branch_states WHERE branch = ?', p.branch);
-      const state = Object.hasOwn(p, 'state') ? p.state : (cur?.state ?? null);
-      const built_s = Object.hasOwn(p, 'built_s') ? p.built_s : (cur?.built_s ?? null);
-      const rowVal = Object.hasOwn(p, 'row') ? p.row : (cur?.row ?? null);
+      const brow = cur ? null : get('SELECT data, class, author, time, event FROM branches WHERE id = ?', p.branch);
+      const bdata = brow ? json(brow.data) ?? {} : {};
+      const state = Object.hasOwn(p, 'state') ? p.state : (cur ? cur.state : (bdata.state ?? null));
+      const built_s = Object.hasOwn(p, 'built_s') ? p.built_s : (cur ? cur.built_s : (bdata.built_s ?? null));
+      const rowVal = Object.hasOwn(p, 'row') ? p.row : (cur ? cur.row : (bdata.row ?? null));
       const heldTouched = Object.hasOwn(p, 'held');
-      const heldVal = heldTouched ? p.held : (cur?.held ?? null);
-      let heldOpts = cur?.held_options ?? null;
-      let heldBy = cur?.held_by ?? null;
-      let heldTime = cur?.held_time ?? null;
+      const heldVal = heldTouched ? p.held : (cur ? cur.held : (bdata.held ?? null));
+      let heldOpts = cur ? cur.held_options : (bdata.held !== undefined && Array.isArray(bdata.held_options) ? JSON.stringify(bdata.held_options) : null);
+      let heldBy = cur ? cur.held_by : (bdata.held ? (brow?.author ?? null) : null);
+      let heldTime = cur ? cur.held_time : (bdata.held ? (brow?.time ?? null) : null);
       let holdResponse = cur?.hold_response ?? null;
       if (heldTouched) {
         if (p.held === null) {
@@ -302,12 +313,29 @@ export function applyGraph(ctx, ev, p) {
       }
       const rowClass = Object.hasOwn(p, 'row') ? (p.row === null ? null : ev.class) : (cur?.row_class ?? null);
       const heldClass = heldTouched ? (p.held === null ? null : ev.class) : (cur?.held_class ?? null);
-      const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? 'D');
+      const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? brow?.class ?? 'D');
       const ownerEvent = ev.actor === 'owner' ? ev.id : (cur?.owner_event ?? null);
-      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      const versionDate = Object.hasOwn(p, 'date') ? p.date : (cur ? cur.version_date : (bdata.date ?? null));
+      const verdictTouched = Object.hasOwn(p, 'verdict');
+      const verdictVal = verdictTouched
+        ? (p.verdict === null ? null : JSON.stringify({ status: p.verdict.status ?? null, text: p.verdict.text ?? null, by: ev.actor, verified: ev.actor_type === 'owner', at: ev.time, event: ev.id }))
+        : (cur ? cur.verdict : (bdata.verdict ? JSON.stringify({ status: bdata.verdict.status ?? null, text: bdata.verdict.text ?? null, by: brow?.author ?? 'owner', verified: brow?.author === 'owner', at: brow?.time ?? ev.time, event: brow?.event ?? ev.id }) : null));
+      const verdictClass = verdictTouched ? (p.verdict === null ? null : ev.class) : (cur?.verdict_class ?? (verdictVal ? (brow?.class ?? 'D') : null));
+      const verdictOwnerEvent = verdictTouched
+        ? (ev.actor_type === 'owner' ? (p.verdict === null ? null : ev.id) : (cur?.verdict_owner_event ?? null))
+        : (cur?.verdict_owner_event ?? null);
+      const exportTouched = Object.hasOwn(p, 'export');
+      const exportRef = exportTouched
+        ? (p.export === null ? null : JSON.stringify(p.export))
+        : (cur ? cur.export_ref : (bdata.export ? JSON.stringify(bdata.export) : null));
+      const exportClass = exportTouched
+        ? (p.export === null ? null : (p.export.file ? 'N' : ev.class))
+        : (cur?.export_class ?? (bdata.export ? (bdata.export.file ? 'N' : (brow?.class ?? 'D')) : null));
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       p.branch, ev.project, state, built_s, rowVal, heldVal, heldOpts, heldBy, heldTime, holdResponse, cur?.declined_event ?? null,
-      rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time);
+      rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time,
+      versionDate, verdictVal, verdictClass, verdictOwnerEvent, exportRef, exportClass);
       break;
     }
     case 'version_hold': {
@@ -322,10 +350,12 @@ export function applyGraph(ctx, ev, p) {
       const ownerEvent = p.action === 'decline' ? ev.id : (cur?.owner_event ?? null);
       const declinedEvent = p.action === 'decline' ? ev.id : (cur?.declined_event ?? null);
       const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? 'D');
-      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time)
-        VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       p.branch, ev.project, cur?.state ?? null, cur?.built_s ?? null, cur?.row ?? null,
-      JSON.stringify(response), declinedEvent, cur?.row_class ?? null, stateClass, ev.actor, ownerEvent, ev.id, ev.time);
+      JSON.stringify(response), declinedEvent, cur?.row_class ?? null, stateClass, ev.actor, ownerEvent, ev.id, ev.time,
+      cur?.version_date ?? null, cur?.verdict ?? null, cur?.verdict_class ?? null, cur?.verdict_owner_event ?? null,
+      cur?.export_ref ?? null, cur?.export_class ?? null);
       if (p.text || p.option_label) {
         index([p.text, p.option_label, p.held_was].filter(Boolean).join('\n'), p.branch, 'version_hold', ev.project, ev.class, null);
       }
@@ -691,7 +721,7 @@ export function graphStore(ctx) {
     c.problems.push(...unknownFields(input, [
       'scene', 'planned_after', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'planned_s',
       'duration_s', 'parent', 'ranges', 'song', 'option', 'post', 'source', 'class',
-      'methods', 'concepts', 'answers_notes', 'reference',
+      'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export',
     ], { what: 'a branch', skip: ['part'] }));
     if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
     const scene = sceneField(project, input, c);
@@ -834,6 +864,34 @@ export function graphStore(ctx) {
       if (!p || p.project !== project) c.fail('post', `post ${JSON.stringify(input.post)} is not on the board for project ${project}.`);
       else post = p.id;
     }
+    let versionDate;
+    if (input.date !== undefined && input.date !== null) {
+      try { versionDate = checkVersionDate(input.date, 'date'); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    let versionVerdict;
+    if (input.verdict !== undefined && input.verdict !== null) {
+      try { versionVerdict = checkVersionVerdict(input.verdict, 'verdict'); } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
+    let versionExport;
+    if (input.export !== undefined && input.export !== null) {
+      const exportExists = (id) => !!get('SELECT 1 FROM exports WHERE id = ? AND project = ?', id, project);
+      try {
+        versionExport = checkVersionExport(input.export, 'export', {
+          owner: env.type === 'owner',
+          exportExists,
+          assetExists: refAssetExists,
+        });
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        c.problems.push(...e.problems);
+      }
+    }
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
     c.done();
@@ -848,6 +906,9 @@ export function graphStore(ctx) {
         ...(methods?.length ? { methods } : {}),
         ...(answersNotes?.length ? { answers_notes: answersNotes } : {}),
         ...(branchReference ? { reference: branchReference } : {}),
+        ...(versionDate ? { date: versionDate } : {}),
+        ...(versionVerdict ? { verdict: versionVerdict } : {}),
+        ...(versionExport ? { export: versionExport } : {}),
         ...(sg ? { song: sg } : {}), ...(option ? { option } : {}), ...(post ? { post } : {}), ...(source ? { source, src } : {}),
       },
     };
@@ -855,10 +916,10 @@ export function graphStore(ctx) {
 
   function checkVersionStateInput(env, project, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
-      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "held_options"?}.' });
+      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "held_options"?, "date"?, "verdict"?, "export"?}.' });
     }
     if (env.type !== 'owner') {
-      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'held_options', 'class'], { what: 'version_state' });
+      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'held_options', 'date', 'verdict', 'export', 'class'], { what: 'version_state' });
       if (bad.length) throw new Refusal(bad);
     }
     if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
@@ -881,12 +942,26 @@ export function graphStore(ctx) {
       if (bs && bs.owner_event !== null) {
         throw new Refusal({ field: 'branch', fix: `the owner has set the state of version ${b.id}: a lane cannot overwrite or clear the owner's version state.` }, 409);
       }
+      if (Object.hasOwn(input, 'verdict') && bs && bs.verdict_owner_event !== null) {
+        throw new Refusal({ field: 'verdict', fix: `the owner has already given a verdict on version ${b.id}: a lane cannot overwrite or clear it.` }, 409);
+      }
     }
     const c = check();
     const cls = c.cls(input.class);
     c.done();
     const branchExists = (id) => !!get('SELECT 1 FROM branches WHERE id = ? AND project = ?', id, project);
-    const fields = checkVersionState(input, '', { allowNull: true, requireOne: true, branchExists, currentlyHeld: bs?.held != null });
+    const exportExists = (id) => !!get('SELECT 1 FROM exports WHERE id = ? AND project = ?', id, project);
+    const assetExists = (id) => !!assetOf(project)(id);
+    const hasMeta = Object.hasOwn(input, 'date') || Object.hasOwn(input, 'verdict') || Object.hasOwn(input, 'export');
+    const fields = checkVersionState(input, '', { allowNull: true, requireOne: !hasMeta, branchExists, currentlyHeld: bs?.held != null });
+    if (Object.hasOwn(input, 'date')) fields.date = checkVersionDate(input.date, 'date', { allowNull: true });
+    if (Object.hasOwn(input, 'verdict')) fields.verdict = checkVersionVerdict(input.verdict, 'verdict', { allowNull: true });
+    if (Object.hasOwn(input, 'export')) {
+      fields.export = checkVersionExport(input.export, 'export', { allowNull: true, owner: env.type === 'owner', exportExists, assetExists });
+    }
+    if (!Object.keys(fields).length) {
+      throw new Refusal({ field: 'version_state', fix: 'give at least one of state, built_s, row, held, held_options, date, verdict or export.' });
+    }
     return { branch: b.id, class: cls, payload: { branch: b.id, ...fields } };
   }
 
@@ -1318,9 +1393,17 @@ export function graphStore(ctx) {
     const held_time = held !== null ? (stateRow?.held_time ?? stateRow?.time ?? row.time) : null;
     const hold_response = stateRow ? json(stateRow.hold_response) : null;
     const declined = stateRow ? stateRow.declined_event !== null : false;
+    const date = stateRow ? (stateRow.version_date ?? null) : (b.date ?? null);
+    const verdict = stateRow
+      ? json(stateRow.verdict)
+      : (b.verdict ? { status: b.verdict.status ?? null, text: b.verdict.text ?? null, by: row.author, verified: row.author === 'owner', at: row.time, event: row.event } : null);
+    const exportRef = stateRow ? json(stateRow.export_ref) : (b.export ?? null);
     return {
       id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene,
       ...b, state, built_s, row: rowText, held,
+      date,
+      verdict,
+      export: exportRef,
       ...(held_options ? { held_options } : {}),
       ...(held_by ? { held_by, held_time } : {}),
       ...(hold_response ? { hold_response } : {}),

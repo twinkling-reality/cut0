@@ -242,12 +242,51 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const holdRes = o.branch?.hold_response
       ? (reader.seen(project, o.branch.hold_response.class ?? 'D') ? o.branch.hold_response : PRIVATE)
       : null;
+    const verdictCls = st?.verdict_class ?? o.branch?.class ?? 'D';
+    const rawVerdict = o.branch?.verdict ?? null;
+    const verdictOut = !rawVerdict ? null
+      : !reader.seen(project, verdictCls) ? PRIVATE
+        : {
+          status: rawVerdict.status ?? null,
+          text: rawVerdict.text ?? null,
+          by: rawVerdict.by === OWNER.actor ? { owner: true } : byOf(rawVerdict.by),
+          verified: rawVerdict.verified === true,
+          at: rawVerdict.at ?? null,
+        };
+    const exportOut = (() => {
+      const rawExp = o.branch?.export ?? null;
+      if (!rawExp) return null;
+      const exp = {};
+      if (rawExp.id) {
+        exp.id = rawExp.id;
+        const rec = readStore.getExport?.(rawExp.id) ?? null;
+        if (rec) {
+          exp.export_name = rec.name ?? null;
+          exp.export_time = rec.time ?? null;
+          if (reader.owner) {
+            exp.url = `/api/board/export/${rec.id}`;
+            if (!rawExp.file && rec.file) exp.file = rec.file;
+          }
+        }
+      }
+      if (rawExp.asset) {
+        if (reader.owner || reader.shown({ asset: rawExp.asset, in_s: null, out_s: null })) {
+          exp.asset = rawExp.asset;
+        }
+      }
+      if (rawExp.name) exp.name = rawExp.name;
+      if (reader.owner && rawExp.file) exp.file = rawExp.file;
+      return Object.keys(exp).length ? exp : null;
+    })();
     return {
       id: o.id, label: o.label, direction: refBranch?.direction ?? null, why, by, time,
       ...(refBranch ? { branch: refBranch.id, parent: refBranch.parent ?? null } : {}),
       ...(refBranch?.sequence ? { sequence: refBranch.sequence, current: refBranch.current === true } : {}),
       state: o.branch?.state ?? null,
       built_s: o.branch?.built_s ?? null,
+      date: o.branch?.date ?? null,
+      verdict: verdictOut,
+      export: exportOut,
       row: rowVal === null ? null : (reader.seen(project, rowCls) ? rowVal : PRIVATE),
       held: heldVal === null ? null : (reader.seen(project, heldCls) ? heldVal : PRIVATE),
       ...(heldBy ? { held_by: heldBy, held_time: heldTime } : {}),

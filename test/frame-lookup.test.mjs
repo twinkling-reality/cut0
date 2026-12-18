@@ -79,7 +79,7 @@ test('ingest prints key frames about once a second, two a second for intra foota
   assert.equal(sea.value.revision, 2);
   const run = d.store.getRun(sea.run);
   assert.equal(run.extractor, 'cut0.prints');
-  assert.match(run.version, /cut0-extract 5; macOS/);
+  assert.match(run.version, /cut0-extract 6; macOS/);
   const pro = prints('elephant.mov');
   assert.equal(pro.value.rate, 'two a second');
   assert.equal(pro.value.entries, 12);

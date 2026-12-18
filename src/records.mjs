@@ -14,6 +14,7 @@ export const SCHEMA_KEYED = 2;
 // D (derived: measurements, labels, structure, decisions) may go to any agent.
 export const CLASSES = ['N', 'P', 'D'];
 export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
+export const VERSION_VERDICT_STATUSES = ['keep', 'pick', 'accept', 'reject', 'cut', 'revise', 'hold', 'maybe'];
 export const BASES = ['measured', 'judged'];
 // share.speech lets class P transcript lines reach agents; share.private lets the other class P
 // records (decisions, precedents and the rest of the story records marked P) reach them.
@@ -21,7 +22,8 @@ export const BASES = ['measured', 'judged'];
 // run may use a model provider other than Anthropic (any), or must not start when it would
 // (anthropic). run.route: where a run's model calls go, Anthropic (anthropic) or Fireworks
 // (fireworks); see runner.mjs. run.versions_max: the most versions one run may make, whatever its
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean' };
+// agent.film_parts: owner-signed delegation letting connected lanes call film_parts even when
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'agent.film_parts': 'boolean' };
 const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
@@ -512,16 +514,186 @@ export function validateClaim(input, i = 0) {
   };
 }
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+export function checkVersionDate(value, field = 'date', { allowNull = false } = {}) {
+  if (value === null) {
+    if (allowNull) return null;
+    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-12-16" or timestamp like "2026-12-16T14:30:00Z".` });
+  }
+  if (typeof value !== 'string' || value.length > 40) {
+    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-12-16" or timestamp like "2026-12-16T14:30:00Z".` });
+  }
+  const clean = value.trim();
+  const m = ISO_DATE_RE.exec(clean);
+  if (!m) {
+    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-12-16" or timestamp like "2026-12-16T14:30:00Z".` });
+  }
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== mo || check.getUTCDate() !== d || Number.isNaN(Date.parse(clean))) {
+    throw new Refusal({ field, fix: `${field} is not a valid calendar date or timestamp.` });
+  }
+  return clean;
+}
+
+// Version verdict: string ("keep", "cut", or owner's note) or { status?, text?, note? }.
+// Provenance (by, verified, at) is always set by cut0 from the authenticated actor, never from input.
+export function checkVersionVerdict(value, field = 'verdict', { allowNull = false } = {}) {
+  if (value === null) {
+    if (allowNull) return null;
+    throw new Refusal({ field, fix: `${field} is text or {"status"?, "text"?} with status one of ${VERSION_VERDICT_STATUSES.join(', ')}.` });
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 2000) {
+      throw new Refusal({ field, fix: `${field} is non-empty text of up to 2000 characters.` });
+    }
+    const lower = trimmed.toLowerCase();
+    if (VERSION_VERDICT_STATUSES.includes(lower)) {
+      return { status: lower, text: null };
+    }
+    return { status: null, text: trimmed };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Refusal({ field, fix: `${field} is text or {"status"?, "text"?} with status one of ${VERSION_VERDICT_STATUSES.join(', ')}.` });
+  }
+  const bad = unknownFields(value, ['status', 'text', 'note'], { prefix: field, what: 'version verdict' });
+  if (bad.length) throw new Refusal(bad);
+  const problems = [];
+  let status = null;
+  if (value.status !== undefined && value.status !== null && value.status !== '') {
+    const s = typeof value.status === 'string' ? value.status.trim().toLowerCase() : null;
+    if (!s || !VERSION_VERDICT_STATUSES.includes(s)) {
+      problems.push({ field: `${field}.status`, fix: `status is one of ${VERSION_VERDICT_STATUSES.join(', ')}.` });
+    } else status = s;
+  }
+  const rawText = value.text !== undefined ? value.text : value.note;
+  let text = null;
+  if (rawText !== undefined && rawText !== null && rawText !== '') {
+    if (typeof rawText !== 'string' || !rawText.trim() || rawText.length > 2000) {
+      problems.push({ field: `${field}.${value.text !== undefined ? 'text' : 'note'}`, fix: 'verdict text is 1 to 2000 characters.' });
+    } else text = rawText.trim();
+  }
+  if (!problems.length && status === null && text === null) {
+    problems.push({ field, fix: `${field} needs status (${VERSION_VERDICT_STATUSES.join(', ')}) or text.` });
+  }
+  if (problems.length) throw new Refusal(problems);
+  return { status, text };
+}
+
+// Version export reference: cut0 export id ("x12"), ingested asset id ("a..."), plain label,
+// or object { id?, asset?, name?, file? }. `file` (raw path or filename) is owner-only (class N)
+// and never leaves through the agent door.
+export function checkVersionExport(value, field = 'export', { allowNull = false, owner = false, exportExists = null, assetExists = null } = {}) {
+  if (value === null) {
+    if (allowNull) return null;
+    throw new Refusal({ field, fix: `${field} is an export id ("x12"), an asset id, a short label, or {"id"?, "asset"?, "name"?${owner ? ', "file"?' : ''}}.` });
+  }
+  const problems = [];
+  const checkId = (id, f) => {
+    if (typeof id !== 'string' || !/^x\d+$/.test(id)) {
+      problems.push({ field: f, fix: 'export id is an export record id like "x12".' });
+      return null;
+    }
+    if (exportExists && !exportExists(id)) {
+      problems.push({ field: f, fix: `export ${JSON.stringify(id)} does not exist in this project.` });
+      return null;
+    }
+    return id;
+  };
+  const checkAsset = (id, f) => {
+    if (typeof id !== 'string' || !ASSET_ID.test(id)) {
+      problems.push({ field: f, fix: 'asset is an ingested asset id like "a0123456789abcdef".' });
+      return null;
+    }
+    if (assetExists && !assetExists(id)) {
+      problems.push({ field: f, fix: `asset ${JSON.stringify(id)} does not exist in this project.` });
+      return null;
+    }
+    return id;
+  };
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 1000) {
+      throw new Refusal({ field, fix: `${field} is an export id ("x12"), an asset id, or a short name.` });
+    }
+    if (/^x\d+$/.test(trimmed)) {
+      const id = checkId(trimmed, field);
+      if (problems.length) throw new Refusal(problems);
+      return { id };
+    }
+    if (ASSET_ID.test(trimmed)) {
+      const asset = checkAsset(trimmed, field);
+      if (problems.length) throw new Refusal(problems);
+      return { asset };
+    }
+    if (trimmed.includes('/') || trimmed.includes('\\') || /\.[a-z0-9]{2,6}$/i.test(trimmed)) {
+      if (owner) return { file: trimmed };
+      throw new Refusal({ field, fix: 'raw export file paths are owner-only (class N): pass an export id ("x12"), an asset id, or a plain label without paths or file extensions.' });
+    }
+    const cleaned = singleLine(trimmed, 200);
+    if (!cleaned || trimmed.length > 200) {
+      throw new Refusal({ field, fix: `${field} name is single-line text of 1 to 200 characters.` });
+    }
+    return { name: cleaned };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Refusal({ field, fix: `${field} is an export id ("x12"), an asset id, a short label, or {"id"?, "asset"?, "name"?${owner ? ', "file"?' : ''}}.` });
+  }
+  const allowed = owner ? ['id', 'asset', 'name', 'file'] : ['id', 'asset', 'name'];
+  const bad = unknownFields(value, allowed, { prefix: field, what: 'version export' });
+  if (bad.length) throw new Refusal(bad);
+  const out = {};
+  if (value.id !== undefined && value.id !== null) {
+    const id = checkId(value.id, `${field}.id`);
+    if (id) out.id = id;
+  }
+  if (value.asset !== undefined && value.asset !== null) {
+    const asset = checkAsset(value.asset, `${field}.asset`);
+    if (asset) out.asset = asset;
+  }
+  if (value.name !== undefined && value.name !== null && value.name !== '') {
+    if (typeof value.name !== 'string' || value.name.length > 200 || !singleLine(value.name)) {
+      problems.push({ field: `${field}.name`, fix: 'export name is single-line text of 1 to 200 characters.' });
+    } else if (!owner && (value.name.includes('/') || value.name.includes('\\') || /\.[a-z0-9]{2,6}$/i.test(value.name.trim()))) {
+      problems.push({ field: `${field}.name`, fix: 'raw export file paths are owner-only (class N): use a plain label without paths or file extensions.' });
+    } else out.name = singleLine(value.name, 200);
+  }
+  if (owner && value.file !== undefined && value.file !== null && value.file !== '') {
+    if (typeof value.file !== 'string' || !value.file.trim() || value.file.length > 1000) {
+      problems.push({ field: `${field}.file`, fix: 'export file is non-empty text of up to 1000 characters.' });
+    } else out.file = value.file.trim();
+  }
+  if (!problems.length && !Object.keys(out).length) {
+    problems.push({ field, fix: `${field} needs at least one of ${allowed.join(', ')}.` });
+  }
+  if (problems.length) throw new Refusal(problems);
+  return out;
+}
+
 export function validateVerdict(input) {
   const problems = [];
-  if (!(typeof input?.target === 'string' && /^c\d+$/.test(input.target))) problems.push({ field: 'target', fix: 'target is the id of a claim, e.g. "c12".' });
-  if (!VERDICTS.includes(input?.verdict)) problems.push({ field: 'verdict', fix: `verdict is one of ${VERDICTS.join(', ')}.` });
-  if (input?.verdict === 'edit') checkValue(input.value, problems);
-  else if (input?.value !== undefined) problems.push({ field: 'value', fix: 'value goes only with an "edit" verdict.' });
+  const isClaim = typeof input?.target === 'string' && /^c\d+$/.test(input.target);
+  const isBranch = typeof input?.target === 'string' && /^b\d+$/.test(input.target);
+  if (!isClaim && !isBranch) problems.push({ field: 'target', fix: 'target is the id of a claim ("c12") or version branch ("b12").' });
+  if (isBranch) {
+    const v = typeof input?.verdict === 'string' ? input.verdict.trim().toLowerCase() : null;
+    if (!v || !VERSION_VERDICT_STATUSES.includes(v)) {
+      problems.push({ field: 'verdict', fix: `verdict on a version is one of ${VERSION_VERDICT_STATUSES.join(', ')}.` });
+    }
+    if (input?.value !== undefined) problems.push({ field: 'value', fix: 'value goes only with an "edit" verdict on a claim.' });
+  } else {
+    if (!VERDICTS.includes(input?.verdict)) problems.push({ field: 'verdict', fix: `verdict is one of ${VERDICTS.join(', ')}.` });
+    if (input?.verdict === 'edit') checkValue(input.value, problems);
+    else if (input?.value !== undefined) problems.push({ field: 'value', fix: 'value goes only with an "edit" verdict.' });
+  }
   if (input?.note !== undefined && typeof input.note !== 'string') problems.push({ field: 'note', fix: 'note is text.' });
   if (problems.length) throw new Refusal(problems);
-  const out = { target: input.target, verdict: input.verdict };
-  if (input.verdict === 'edit') out.value = input.value;
+  const out = { target: input.target, verdict: isBranch ? input.verdict.trim().toLowerCase() : input.verdict };
+  if (input.verdict === 'edit' && !isBranch) out.value = input.value;
   if (input.note) out.note = input.note;
   return out;
 }

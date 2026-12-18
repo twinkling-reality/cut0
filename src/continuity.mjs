@@ -856,6 +856,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       total: 0,
       share: null,
       tolerance_frames: 2,
+      aligned_cuts: [],
       off_beat_cuts: [],
     };
   } else {
@@ -871,22 +872,44 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       const k = edge.toString();
       if (seenCut.has(k)) continue;
       seenCut.add(k);
-      cuts.push({ edge, scene: next.scene, rate: next.rate ?? prev.rate ?? timelineRate });
+      cuts.push({
+        edge,
+        scene: next.scene,
+        rate: next.rate ?? prev.rate ?? timelineRate,
+        from_asset: prev.asset ?? prev.libAsset ?? null,
+        to_asset: next.asset ?? next.libAsset ?? null,
+        to_source_in_s: next.sourceIn !== null && next.sourceIn !== undefined ? round6(next.sourceIn.toNumber()) : null,
+      });
     }
     let aligned = 0;
     let downbeatAligned = 0;
+    const aligned_cuts = [];
     const off_beat_cuts = [];
     for (const c of cuts) {
       const t = c.edge.toNumber();
       const tol = beatTolerance(c.rate).toNumber() + 1e-6;
       const nb = nearestTime(trackBeats.beats, t);
+      const offsetS = nb !== null ? round6(t - nb) : null;
+      const offsetFrames = nb !== null && c.rate ? round2((t - nb) * c.rate.toNumber()) : null;
       if (nb !== null && Math.abs(t - nb) <= tol) {
         aligned++;
         const nd = nearestTime(trackBeats.downbeats, t);
-        if (nd !== null && Math.abs(t - nd) <= tol) downbeatAligned++;
+        const isDownbeat = nd !== null && Math.abs(t - nd) <= tol;
+        if (isDownbeat) downbeatAligned++;
+        aligned_cuts.push({
+          scene: c.scene,
+          scene_name: sceneNameOf(c.scene),
+          film_at: c.edge.toString(),
+          film_at_s: round6(t),
+          nearest_beat_s: round6(nb),
+          offset_s: offsetS,
+          offset_frames: offsetFrames,
+          is_downbeat: isDownbeat,
+          ...(c.from_asset ? { from_asset: c.from_asset } : {}),
+          ...(c.to_asset ? { to_asset: c.to_asset } : {}),
+          ...(c.to_source_in_s !== null ? { to_source_in_s: c.to_source_in_s } : {}),
+        });
       } else {
-        const offsetS = nb !== null ? round6(t - nb) : null;
-        const offsetFrames = nb !== null && c.rate ? round2((t - nb) * c.rate.toNumber()) : null;
         off_beat_cuts.push({
           scene: c.scene,
           scene_name: sceneNameOf(c.scene),
@@ -895,6 +918,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
           nearest_beat_s: nb !== null ? round6(nb) : null,
           offset_s: offsetS,
           offset_frames: offsetFrames,
+          ...(c.from_asset ? { from_asset: c.from_asset } : {}),
+          ...(c.to_asset ? { to_asset: c.to_asset } : {}),
         });
       }
     }
@@ -907,6 +932,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       total,
       share: total > 0 ? round6(aligned / total) : null,
       tolerance_frames: 2,
+      aligned_cuts,
       off_beat_cuts,
     };
   }

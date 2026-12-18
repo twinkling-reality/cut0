@@ -392,6 +392,12 @@ export function openStore(file, {
   const own = {
     verdict(input, request) {
       const v = validateVerdict(input || {});
+      if (/^b\d+$/.test(v.target)) {
+        const brow = db.prepare('SELECT id, project, class FROM branches WHERE id = ?').get(v.target);
+        if (!brow) throw new Refusal({ field: 'target', fix: `version ${v.target} does not exist.` }, 404);
+        const cls = input?.class === 'P' ? 'P' : (brow.class === 'P' ? 'P' : 'D');
+        return { kind: 'verdict', project: brow.project, ref: v.target, about: null, class: cls, payload: { ...v, request: requestMeta(request) } };
+      }
       const row = q.claim.get(v.target);
       if (!row) throw new Refusal({ field: 'target', fix: `claim ${v.target} does not exist.` }, 404);
       if (v.verdict === 'edit' && row.predicate === 'scene.role') v.value = checkSceneRole(v.value, 'value');

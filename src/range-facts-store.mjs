@@ -27,8 +27,12 @@ CREATE TABLE IF NOT EXISTS range_facts (
   kind TEXT NOT NULL,
   label TEXT,
   value TEXT,
+  raw TEXT,
   confidence REAL,
   source TEXT NOT NULL,
+  analyzer TEXT,
+  analyzer_version TEXT,
+  run_id TEXT,
   checked TEXT NOT NULL,
   checked_by TEXT,
   checked_by_type TEXT,
@@ -42,6 +46,7 @@ CREATE TABLE IF NOT EXISTS range_facts (
 CREATE INDEX IF NOT EXISTS range_facts_proj_asset ON range_facts (project, asset, from_s, to_s);
 CREATE INDEX IF NOT EXISTS range_facts_proj_kind ON range_facts (project, kind, checked, event);
 CREATE INDEX IF NOT EXISTS range_facts_asset_global ON range_facts (asset, kind, checked);
+CREATE INDEX IF NOT EXISTS range_facts_analyzer ON range_facts (project, analyzer, analyzer_version, asset);
 `;
 
 export const RANGE_FACT_TABLES = ['range_facts'];
@@ -109,6 +114,12 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
     if (r.value !== null && r.value !== undefined) {
       try { val = JSON.parse(r.value); } catch { val = r.value; }
     }
+    let raw = null;
+    if (r.raw !== null && r.raw !== undefined) {
+      try { raw = JSON.parse(r.raw); } catch { raw = r.raw; }
+    }
+    const analyzerName = r.analyzer ?? r.author ?? null;
+    const analyzerVer = r.analyzer_version ?? null;
     return {
       id: r.id,
       uri: `cut0://fact/${r.id}`,
@@ -122,8 +133,14 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       kind: r.kind,
       label: r.label ?? null,
       value: val,
+      raw,
       confidence: r.confidence ?? null,
       source: r.source,
+      analyzer: {
+        name: analyzerName,
+        version: analyzerVer,
+        ...(r.run_id ? { run: r.run_id } : {}),
+      },
       checked: r.checked,
       checked_by: r.checked_by ?? null,
       checked_by_type: r.checked_by_type ?? null,
@@ -146,8 +163,8 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       throw new Refusal({ field: 'fact', fix: 'a range fact is {"asset", "from_s", "to_s", "kind", "label"?, "value"?, "confidence"?, "note"?, "class"?}.' });
     }
     const allowed = [
-      'asset', 'range', 'from_s', 'to_s', 'in', 'out', 'kind', 'label', 'value',
-      'confidence', 'source', 'checked', 'note', 'class', 'supersedes', 'project',
+      'asset', 'range', 'from_s', 'to_s', 'in', 'out', 'kind', 'label', 'value', 'raw',
+      'confidence', 'source', 'analyzer', 'analyzer_version', 'run', 'checked', 'note', 'class', 'supersedes', 'project',
     ];
     const bad = unknownFields(input, allowed, { what: 'range fact' });
     if (bad.length) throw new Refusal(bad);
@@ -243,6 +260,35 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       value = input.value;
     }
 
+    let raw = null;
+    if (input.raw !== undefined && input.raw !== null) {
+      const sz = Buffer.byteLength(JSON.stringify(input.raw) ?? '');
+      if (sz > MAX_VALUE_BYTES) throw new Refusal({ field: 'raw', fix: `raw is ${sz} bytes; maximum is ${MAX_VALUE_BYTES}.` });
+      raw = input.raw;
+    }
+
+    let analyzer = null;
+    let analyzerVersion = null;
+    let runId = null;
+    if (input.analyzer && typeof input.analyzer === 'object' && !Array.isArray(input.analyzer)) {
+      const badAn = unknownFields(input.analyzer, ['name', 'version', 'run'], { what: 'analyzer' });
+      if (badAn.length) throw new Refusal(badAn);
+      analyzer = cleanOpenText(input.analyzer.name, 'analyzer.name', 120);
+      analyzerVersion = cleanOpenText(input.analyzer.version, 'analyzer.version', 120);
+      runId = cleanOpenText(input.analyzer.run, 'analyzer.run', 80);
+    } else if (input.analyzer !== undefined) {
+      analyzer = cleanOpenText(input.analyzer, 'analyzer', 120);
+    }
+    if (input.analyzer_version !== undefined) {
+      analyzerVersion = cleanOpenText(input.analyzer_version, 'analyzer_version', 120);
+    }
+    if (input.run !== undefined) {
+      runId = cleanOpenText(input.run, 'run', 80);
+    }
+    if (!analyzer) analyzer = env.tool ?? env.actor ?? null;
+    if (!analyzerVersion) analyzerVersion = env.version ?? env.model ?? null;
+    if (!runId && env.run) runId = String(env.run);
+
     let confidence = null;
     if (input.confidence !== undefined && input.confidence !== null) {
       if (!isNum(input.confidence) || input.confidence < 0 || input.confidence > 1) {
@@ -315,8 +361,12 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
         kind,
         ...(label !== null ? { label } : {}),
         ...(value !== null ? { value } : {}),
+        ...(raw !== null ? { raw } : {}),
         ...(confidence !== null ? { confidence } : {}),
         source,
+        ...(analyzer !== null ? { analyzer } : {}),
+        ...(analyzerVersion !== null ? { analyzer_version: analyzerVersion } : {}),
+        ...(runId !== null ? { run_id: runId } : {}),
         checked,
         ...(note !== null ? { note } : {}),
         ...(supersedes ? { supersedes } : {}),
@@ -415,15 +465,22 @@ export function applyRangeFacts({ db, index }, ev, p) {
     const checkedBy = ev.actor_type === 'owner' ? ev.actor : null;
     const checkedByType = ev.actor_type === 'owner' ? 'owner' : null;
     const checkedAt = ev.actor_type === 'owner' ? ev.time : null;
+    const analyzer = p.analyzer ?? ev.actor_tool ?? ev.actor ?? null;
+    const analyzerVersion = p.analyzer_version ?? ev.actor_version ?? null;
+    const runId = p.run_id ?? ev.run ?? null;
     db.prepare(`INSERT INTO range_facts (
       id, event, time, project, author, actor_type, asset, subject, t_in, t_out, from_s, to_s,
-      kind, label, value, confidence, source, checked, checked_by, checked_by_type, checked_at, checked_note,
+      kind, label, value, raw, confidence, source, analyzer, analyzer_version, run_id,
+      checked, checked_by, checked_by_type, checked_at, checked_note,
       note, supersedes, superseded_by, class
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)`).run(
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)`).run(
       ev.ref, ev.id, ev.time, ev.project, ev.actor, ev.actor_type, p.asset, p.subject,
       p.t_in ?? null, p.t_out ?? null, p.from_s, p.to_s,
-      p.kind, p.label ?? null, p.value !== undefined ? JSON.stringify(p.value) : null, p.confidence ?? null,
-      p.source, p.checked, checkedBy, checkedByType, checkedAt,
+      p.kind, p.label ?? null, p.value !== undefined ? JSON.stringify(p.value) : null,
+      p.raw !== undefined ? JSON.stringify(p.raw) : null,
+      p.confidence ?? null,
+      p.source, analyzer, analyzerVersion, runId,
+      p.checked, checkedBy, checkedByType, checkedAt,
       p.note ?? null, p.supersedes ?? null, ev.class,
     );
     if (p.supersedes) {

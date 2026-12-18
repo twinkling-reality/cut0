@@ -854,6 +854,19 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         label: activeVisible.label,
         direction: activeVisible.direction ?? null,
         state: activeVisible.state ?? null,
+        date: activeVisible.date ?? null,
+        verdict: activeVisible.verdict ? {
+          status: activeVisible.verdict.status ?? null,
+          text: activeVisible.verdict.text ?? null,
+          by: byOf(activeVisible.verdict.by),
+          verified: activeVisible.verdict.verified === true,
+          at: activeVisible.verdict.at ?? null,
+        } : null,
+        export: activeVisible.export ? (() => {
+          const ex = { ...activeVisible.export };
+          if (!isOwner) delete ex.file;
+          return Object.keys(ex).length ? ex : null;
+        })() : null,
         parent: activeVisible.parent ?? null,
         sequence: activeVisible.sequence ?? null,
         by: byOf(activeVisible.author),
@@ -863,6 +876,9 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         label: focusExport.name,
         direction: null,
         state: 'done',
+        date: null,
+        verdict: null,
+        export: { id: focusExport.id, name: focusExport.name },
         parent: focusExport.parent ?? null,
         sequence: null,
         by: byOf(focusExport.author),
@@ -945,10 +961,25 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       line: null,
       version: focusBranch ? {
         id: focusBranch.id, label: focusBranch.label, direction: focusBranch.direction ?? null,
-        state: focusBranch.state ?? null, parent: focusBranch.parent ?? null, sequence: focusBranch.sequence ?? null,
+        state: focusBranch.state ?? null,
+        date: focusBranch.date ?? null,
+        verdict: focusBranch.verdict ? {
+          status: focusBranch.verdict.status ?? null,
+          text: focusBranch.verdict.text ?? null,
+          by: byOf(focusBranch.verdict.by),
+          verified: focusBranch.verdict.verified === true,
+          at: focusBranch.verdict.at ?? null,
+        } : null,
+        export: focusBranch.export ? (() => {
+          const ex = { ...focusBranch.export };
+          if (!isOwner) delete ex.file;
+          return Object.keys(ex).length ? ex : null;
+        })() : null,
+        parent: focusBranch.parent ?? null, sequence: focusBranch.sequence ?? null,
         by: byOf(focusBranch.author), at: focusBranch.time,
       } : (focusExport ? {
         id: focusExport.id, label: focusExport.name, direction: null, state: 'done',
+        date: null, verdict: null, export: { id: focusExport.id, name: focusExport.name },
         parent: focusExport.parent ?? null, sequence: null, by: byOf(focusExport.author), at: focusExport.time,
       } : null),
       methods,

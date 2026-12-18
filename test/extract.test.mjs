@@ -21,7 +21,7 @@ before(async () => {
 test('the Swift tool builds from source and names its version and the OS', { timeout: 300000 }, async () => {
   const v = await ex.info();
   assert.match(v.ffmpeg, /^\d+\.\d+/);
-  assert.equal(v.extract, 'cut0-extract 5');
+  assert.equal(v.extract, 'cut0-extract 6');
   assert.match(v.os, /\d+\.\d+/);
   assert.equal(typeof v.speech_available, 'boolean');
 });
@@ -57,12 +57,14 @@ test('sound events on a tone: windows with labels and no speech; so speech is ne
   assert.ok(topLabels(out.windows).length > 0);
 });
 
-test('Vision on a test pattern: one frame a second with labels and no people', async () => {
+test('Vision on a test pattern: one frame a second with labels, quality metrics, and no people', async () => {
   const out = await ex.vision(media['clip30.mp4'], { every: 1, size: 256 });
   assert.ok(out.frames.length >= 3 && out.frames.length <= 5, String(out.frames.length));
   assert.ok(out.frames.every((f) => Array.isArray(f.labels) && (f.people ?? 0) === 0));
+  assert.ok(out.frames.every((f) => f.quality && typeof f.quality.luma_mean === 'number' && typeof f.quality.sharpness === 'number' && typeof f.quality.clip_high === 'number'));
   const still = await ex.vision(media['still.jpg'], { size: 256 });
   assert.equal(still.frames.length, 1);
+  assert.ok(still.frames[0].quality && typeof still.frames[0].quality.luma_mean === 'number' && typeof still.frames[0].quality.saturation === 'number');
 });
 
 test('moments: pieces of at least a second that cover the asset, cut where content changes', () => {
@@ -117,7 +119,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
   const base = tmpDir('extract-cache');
   // Ensure BIN_DIR has the real compiled binary (built by the first test).
   const refInfo = await ex.info();
-  assert.equal(refInfo.extract, 'cut0-extract 5');
+  assert.equal(refInfo.extract, 'cut0-extract 6');
   const tag = crypto.createHash('sha256').update(fs.readFileSync(SWIFT_SOURCE)).digest('hex').slice(0, 12);
   const builtName = `cut0-extract-${tag}`;
   const realBin = path.join(BIN_DIR, builtName);
@@ -146,7 +148,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const logs1 = [];
     const ex1 = createExtractor({ binDir: bin1, cacheDir: sharedCache, workDir: path.join(base, 'work1'), log: (m) => logs1.push(m) });
     const v1 = await ex1.info();
-    assert.equal(v1.extract, 'cut0-extract 5');
+    assert.equal(v1.extract, 'cut0-extract 6');
     assert.equal(fs.existsSync(path.join(bin1, builtName)), true);
     assert.equal(fs.existsSync(path.join(sharedCache, builtName)), true, 'cold build populates shared cache');
     assert.equal(fs.statSync(path.join(sharedCache, builtName)).mode & 0o777, 0o700);
@@ -157,7 +159,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const logs2 = [];
     const ex2 = createExtractor({ binDir: bin2, cacheDir: sharedCache, workDir: path.join(base, 'work2'), log: (m) => logs2.push(m) });
     const v2 = await ex2.info();
-    assert.equal(v2.extract, 'cut0-extract 5', `logs: ${logs2.join('; ')}`);
+    assert.equal(v2.extract, 'cut0-extract 6', `logs: ${logs2.join('; ')}`);
     assert.equal(fs.existsSync(path.join(bin2, builtName)), true);
     assert.ok(logs2.some((l) => /reused cached cut0-extract/.test(l)), logs2.join('; '));
     assert.ok(!logs2.some((l) => /building cut0-extract/.test(l)), logs2.join('; '));
@@ -168,7 +170,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const logs3 = [];
     const ex3 = createExtractor({ binDir: bin3, workDir: path.join(base, 'work3'), log: (m) => logs3.push(m) });
     const v3 = await ex3.info();
-    assert.equal(v3.extract, 'cut0-extract 5', `logs: ${logs3.join('; ')}`);
+    assert.equal(v3.extract, 'cut0-extract 6', `logs: ${logs3.join('; ')}`);
     assert.equal(fs.existsSync(path.join(bin3, builtName)), true);
     assert.ok(logs3.some((l) => /reused cached cut0-extract/.test(l)), logs3.join('; '));
 
@@ -219,7 +221,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     process.env.PATH = `${copySwiftDir}:${origPath}`;
     const bin7w = path.join(base, 'bin7w');
     const ex7w = createExtractor({ binDir: bin7w, cacheDir: symWriteCache, workDir: path.join(base, 'work7w') });
-    assert.equal((await ex7w.info()).extract, 'cut0-extract 5');
+    assert.equal((await ex7w.info()).extract, 'cut0-extract 6');
     assert.equal(fs.existsSync(path.join(writeTargetDir, builtName)), false, 'symlinked cacheDir must not be written through');
 
     // 8. World-writable (0o777) and group-writable (0o770) cacheDir must be refused on read and write.
@@ -240,7 +242,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     process.env.PATH = `${copySwiftDir}:${origPath}`;
     const bin8w = path.join(base, 'bin8w');
     const ex8w = createExtractor({ binDir: bin8w, cacheDir: wideWriteDir, workDir: path.join(base, 'work8w') });
-    assert.equal((await ex8w.info()).extract, 'cut0-extract 5');
+    assert.equal((await ex8w.info()).extract, 'cut0-extract 6');
     assert.equal(fs.existsSync(path.join(wideWriteDir, builtName)), false, '0o770 cacheDir must not be written to');
 
     // 9. FIFO (named pipe) at cache binary path must never block or hang; falls back cleanly to swiftc.
@@ -253,7 +255,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const ex9 = createExtractor({ binDir: bin9, cacheDir: fifoCache, workDir: path.join(base, 'work9') });
     const v9 = await ex9.info();
     assert.ok(performance.now() - tFifo < 5000, 'FIFO in cache must not block');
-    assert.equal(v9.extract, 'cut0-extract 5', 'FIFO skipped cleanly and fell back to swiftc');
+    assert.equal(v9.extract, 'cut0-extract 6', 'FIFO skipped cleanly and fell back to swiftc');
 
     // 10. Corrupted cache binaries (garbage script AND truncated Mach-O) fall back cleanly without poisoning binDir.
     const badTextCache = path.join(base, 'bad-text-cache');
@@ -273,7 +275,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
 
     process.env.PATH = `${copySwiftDir}:${origPath}`;
     const bin10c = path.join(base, 'bin10c');
-    assert.equal((await createExtractor({ binDir: bin10c, cacheDir: truncMachoCache, workDir: path.join(base, 'work10c') }).info()).extract, 'cut0-extract 5', 'corrupted cache falls back cleanly to swiftc');
+    assert.equal((await createExtractor({ binDir: bin10c, cacheDir: truncMachoCache, workDir: path.join(base, 'work10c') }).info()).extract, 'cut0-extract 6', 'corrupted cache falls back cleanly to swiftc');
     assert.equal(fs.existsSync(path.join(bin10c, builtName)), true);
   } finally {
     process.env.PATH = origPath;

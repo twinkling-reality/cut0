@@ -121,7 +121,7 @@ export function filmChoices(store, project, reader) {
       sequences: likely.map((x) => x.sequence),
       op: { op: 'film', project, sequences: likely.map((x) => x.sequence) },
       parts: suggestedParts,
-      parts_op: { op: 'film', project, parts: suggestedParts },
+      parts_op: { op: 'film', project, parts: suggestedParts, imported: true },
     },
     line: `${projects.length} Final Cut project${projects.length === 1 ? '' : 's'} in the newest read${chosen.length ? `; the film is chosen (${chosen.length} section${chosen.length === 1 ? '' : 's'})`
       : likely.length ? `; ${likely.length} likely section${likely.length === 1 ? '' : 's'}, chosen with the film op` : ''}.`,

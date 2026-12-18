@@ -3,7 +3,7 @@
 // optional scene roles, lines, version states, held options, and planned_after positions.
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { OWNER } from './store.mjs';
-import { round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkDurationSeconds, rangeUri, checkPremise, checkMethodRefs, checkAnswersNotes, checkReferenceLink } from './records.mjs';
+import { round6, checkSceneRole, checkSceneLine, checkDirection, checkVersionState, checkVersionDate, checkVersionVerdict, checkVersionExport, checkDurationSeconds, rangeUri, checkPremise, checkMethodRefs, checkAnswersNotes, checkReferenceLink } from './records.mjs';
 import { FILM, NAME_MAX, SCENE_ID, sceneKey, cleanName, ownerSceneLock } from './scenes.mjs';
 import { ZERO, filmOf } from './scene-tree.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
@@ -20,6 +20,8 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('parts', 'parts is a list of 1 to 50 part objects.');
   if (input.parts !== undefined && input.sequences !== undefined) fail('parts', 'give parts or sequences, not both.');
   if (input.replace !== undefined && typeof input.replace !== 'boolean') fail('replace', 'replace is true or false.');
+  if (input.imported !== undefined && typeof input.imported !== 'boolean') fail('imported', 'imported is true or false.');
+  const imported = owner && input.imported === true;
   if (!Array.isArray(input.parts) || !input.parts.length || input.parts.length > MAX_SECTIONS) {
     fail('parts', `parts lists 1 to ${MAX_SECTIONS} parts in film order, each with current (a sequence asset id) and optional name, role and versions.`);
   }
@@ -29,6 +31,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   }
   const noteExists = (id) => !!store.db.prepare("SELECT 1 FROM precedents WHERE id = ? AND project = ? AND kind = 'note'").get(id, project);
   const assetExists = (id) => store.inProject(project, id);
+  const exportExists = (id) => !!store.db.prepare('SELECT 1 FROM exports WHERE id = ? AND project = ?').get(id, project);
   const refExists = (id) => !!store.db.prepare("SELECT 1 FROM level_records WHERE id = ? AND kind = 'reference'").get(id);
   const film = filmOf(store, project);
   const { root, nodes } = film;
@@ -154,7 +157,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       const v = isStr(entry) ? { sequence: entry } : entry;
       if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence?, label?, direction?, why?, state?, built_s?, row?, held?}.`);
       if (!owner && !isStr(entry)) {
-        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'class'], { prefix: vf, what: 'a part version' });
+        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export', 'class'], { prefix: vf, what: 'a part version' });
         if (bad.length) throw new Refusal(bad);
       }
       const hasSeq = v.sequence !== undefined && v.sequence !== null;
@@ -226,11 +229,20 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       if (v.reference !== undefined && v.reference !== null) {
         reference = checkReferenceLink(v.reference, `${vf}.reference`, { assetExists, refExists });
       }
+      let versionDate;
+      if (v.date !== undefined && v.date !== null) versionDate = checkVersionDate(v.date, `${vf}.date`);
+      let versionVerdict;
+      if (v.verdict !== undefined && v.verdict !== null) versionVerdict = checkVersionVerdict(v.verdict, `${vf}.verdict`);
+      let versionExport;
+      if (v.export !== undefined && v.export !== null) versionExport = checkVersionExport(v.export, `${vf}.export`, { owner, exportExists, assetExists });
       const effectiveRationale = rationale ?? why;
       const extraMeta = {
         ...(methods?.length ? { methods } : {}),
         ...(answersNotes?.length ? { answers_notes: answersNotes } : {}),
         ...(reference ? { reference } : {}),
+        ...(versionDate ? { date: versionDate } : {}),
+        ...(versionVerdict ? { verdict: versionVerdict } : {}),
+        ...(versionExport ? { export: versionExport } : {}),
       };
       if (hasSeq) {
         const len = known.get(v.sequence).length;
@@ -345,7 +357,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
   return {
     action: 'film',
-    fields: { parts: partsSummary },
+    fields: { parts: partsSummary, ...(imported ? { imported: true } : {}) },
     patch,
     class: privatePlan || named.some((x) => x.cls === 'P') ? 'P' : 'D',
     branches,
@@ -357,7 +369,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
 }
 
 const PATCH_OPS = ['upsert_part', 'add_version', 'set_current', 'reorder_parts'];
-const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'class'];
+const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export', 'class'];
 
 // Incrementally patch film parts (scenes) and their version branches without wiping untouched
 // parts. Supports upsert_part, add_version, set_current and reorder_parts. Used by both owner
@@ -379,6 +391,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
   }
   const noteExists = (id) => !!store.db.prepare("SELECT 1 FROM precedents WHERE id = ? AND project = ? AND kind = 'note'").get(id, project);
   const assetExists = (id) => store.inProject(project, id);
+  const exportExists = (id) => !!store.db.prepare('SELECT 1 FROM exports WHERE id = ? AND project = ?').get(id, project);
   const refExists = (id) => !!store.db.prepare("SELECT 1 FROM level_records WHERE id = ? AND kind = 'reference'").get(id);
   if (!Array.isArray(input.patch) || !input.patch.length || input.patch.length > MAX_SECTIONS) {
     fail('patch', `patch lists 1 to ${MAX_SECTIONS} operations (${PATCH_OPS.join(', ')}).`);
@@ -580,11 +593,20 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
     if (v.reference !== undefined && v.reference !== null) {
       reference = checkReferenceLink(v.reference, `${vf}.reference`, { assetExists, refExists });
     }
+    let versionDate;
+    if (v.date !== undefined && v.date !== null) versionDate = checkVersionDate(v.date, `${vf}.date`);
+    let versionVerdict;
+    if (v.verdict !== undefined && v.verdict !== null) versionVerdict = checkVersionVerdict(v.verdict, `${vf}.verdict`);
+    let versionExport;
+    if (v.export !== undefined && v.export !== null) versionExport = checkVersionExport(v.export, `${vf}.export`, { owner, exportExists, assetExists });
     const effectiveRationale = rationale ?? why;
     const extraMeta = {
       ...(methods?.length ? { methods } : {}),
       ...(answersNotes?.length ? { answers_notes: answersNotes } : {}),
       ...(reference ? { reference } : {}),
+      ...(versionDate ? { date: versionDate } : {}),
+      ...(versionVerdict ? { verdict: versionVerdict } : {}),
+      ...(versionExport ? { export: versionExport } : {}),
     };
     const loc = target.isNew ? { newN: target.newN } : { scene: target.id };
     let branchEntry;

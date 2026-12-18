@@ -58,7 +58,7 @@ import UniformTypeIdentifiers
 import Vision
 import simd
 
-let TOOL_VERSION = "5"
+let TOOL_VERSION = "6"
 let SOUND_FLOOR = 0.3       // a sound class is reported from this confidence up
 let LABEL_FLOOR: Float = 0.3
 
@@ -521,7 +521,80 @@ func shift(from a: CGImage, to b: CGImage) -> (x: Double, y: Double, grow: Doubl
     return (dx, dy, grow)
 }
 
-/// Labels, aesthetics, people and faces (counts only) and a feature print for one frame.
+/// Pixel-level objective visual quality on a decoded CGImage (luma, contrast, highlight/shadow clipping,
+/// saturation, warmth, and Laplacian variance sharpness). Fast pure CoreGraphics/CPU (< 1 ms at 512px).
+func imageQualityMetrics(_ img: CGImage) -> [String: Any]? {
+    let maxSide = 160
+    let scale = min(1.0, Double(maxSide) / Double(max(img.width, img.height)))
+    let w = max(8, Int((Double(img.width) * scale).rounded()))
+    let h = max(8, Int((Double(img.height) * scale).rounded()))
+    var rgba = [UInt8](repeating: 0, count: w * h * 4)
+    guard let ctx = CGContext(
+        data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: SRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return nil }
+    ctx.interpolationQuality = .low
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let n = w * h
+    var luma = [Double](repeating: 0, count: n)
+    var lumaSum = 0.0
+    var satSum = 0.0
+    var warmthSum = 0.0
+    var clipHigh = 0
+    var clipLow = 0
+    for i in 0..<n {
+        let base = i * 4
+        let r = Double(rgba[base])
+        let g = Double(rgba[base + 1])
+        let b = Double(rgba[base + 2])
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        luma[i] = y
+        lumaSum += y
+        if y >= 248.0 { clipHigh += 1 }
+        if y <= 8.0 { clipLow += 1 }
+        let mx = max(r, max(g, b))
+        let mn = min(r, min(g, b))
+        satSum += mx > 1.0 ? (mx - mn) / mx : 0.0
+        warmthSum += (r - b) / 255.0
+    }
+    let lumaMean = lumaSum / Double(n)
+    var varSum = 0.0
+    for i in 0..<n {
+        let d = luma[i] - lumaMean
+        varSum += d * d
+    }
+    let lumaStd = sqrt(varSum / Double(n))
+    // 4-neighbor discrete Laplacian variance on interior pixels (objective focus/sharpness measure).
+    var lapSum = 0.0
+    var lapSqSum = 0.0
+    var lapCount = 0
+    if w >= 3 && h >= 3 {
+        for yy in 1..<(h - 1) {
+            let row = yy * w
+            for xx in 1..<(w - 1) {
+                let idx = row + xx
+                let lap = luma[idx - 1] + luma[idx + 1] + luma[idx - w] + luma[idx + w] - 4.0 * luma[idx]
+                lapSum += lap
+                lapSqSum += lap * lap
+                lapCount += 1
+            }
+        }
+    }
+    let lapMean = lapCount > 0 ? lapSum / Double(lapCount) : 0.0
+    let sharpness = lapCount > 0 ? max(0.0, (lapSqSum / Double(lapCount)) - lapMean * lapMean) : 0.0
+    return [
+        "luma_mean": round3(lumaMean),
+        "luma_std": round3(lumaStd),
+        "clip_high": round3(Double(clipHigh) / Double(n)),
+        "clip_low": round3(Double(clipLow) / Double(n)),
+        "saturation": round3(satSum / Double(n)),
+        "warmth": round3(warmthSum / Double(n)),
+        "sharpness": round3(sharpness),
+    ]
+}
+
+/// Labels, aesthetics, people and faces (counts + normalized boxes + pose angles, never who),
+/// attention saliency, objective pixel quality, and a feature print for one frame.
 func look(_ img: CGImage) -> ([String: Any], VNFeaturePrintObservation?) {
     var out: [String: Any] = [:]
     let classify = VNClassifyImageRequest()
@@ -529,19 +602,47 @@ func look(_ img: CGImage) -> ([String: Any], VNFeaturePrintObservation?) {
     let faces = VNDetectFaceRectanglesRequest()
     let people = VNDetectHumanRectanglesRequest()
     let aesthetics = VNCalculateImageAestheticsScoresRequest()
+    let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
     do {
-        try VNImageRequestHandler(cgImage: img, options: [:]).perform([classify, print, faces, people, aesthetics])
+        try VNImageRequestHandler(cgImage: img, options: [:]).perform([classify, print, faces, people, aesthetics, saliency])
     } catch {
         out["error"] = error.localizedDescription
         return (out, nil)
     }
     let labels = (classify.results ?? []).filter { $0.confidence >= LABEL_FLOOR }.prefix(5)
     out["labels"] = labels.map { [$0.identifier, round3(Double($0.confidence))] as [Any] }
-    out["faces"] = faces.results?.count ?? 0
-    out["people"] = people.results?.count ?? 0
+    let faceObs = faces.results ?? []
+    let humanObs = people.results ?? []
+    out["faces"] = faceObs.count
+    out["people"] = humanObs.count
+    if !faceObs.isEmpty {
+        out["face_boxes"] = faceObs.prefix(12).map { f -> [String: Any] in
+            let bb = f.boundingBox
+            var item: [String: Any] = [
+                "box": [round3(bb.origin.x), round3(1.0 - bb.origin.y - bb.height), round3(bb.width), round3(bb.height)]
+            ]
+            if let yaw = f.yaw?.doubleValue { item["yaw"] = round3(yaw) }
+            if let pitch = f.pitch?.doubleValue { item["pitch"] = round3(pitch) }
+            if let roll = f.roll?.doubleValue { item["roll"] = round3(roll) }
+            return item
+        }
+    }
+    if !humanObs.isEmpty {
+        out["human_boxes"] = humanObs.prefix(12).map { h -> [Double] in
+            let bb = h.boundingBox
+            return [round3(bb.origin.x), round3(1.0 - bb.origin.y - bb.height), round3(bb.width), round3(bb.height)]
+        }
+    }
+    if let sal = saliency.results?.first?.salientObjects?.first {
+        let bb = sal.boundingBox
+        out["saliency"] = [round3(bb.origin.x), round3(1.0 - bb.origin.y - bb.height), round3(bb.width), round3(bb.height)]
+    }
     if let a = aesthetics.results?.first {
         out["aesthetics"] = round3(Double(a.overallScore))
         out["utility"] = a.isUtility
+    }
+    if let q = imageQualityMetrics(img) {
+        out["quality"] = q
     }
     return (out, print.results?.first)
 }
@@ -619,14 +720,21 @@ func vision(_ args: [String]) async {
           "ms_per_frame": round3(frames > 0 ? wall * 1000 / Double(frames) : 0)])
 }
 
+/// Detect faces in one frame, measure Apple Vision capture quality and head pose, and compute a
+/// compact 128-dim L2-normalized local feature print per face. Strictly unnamed (local Apple Vision only).
 func facePrintsInFrame(_ img: CGImage) -> [[String: Any]] {
     let req = VNDetectFaceRectanglesRequest()
-    guard (try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])) != nil,
+    let handler = VNImageRequestHandler(cgImage: img, options: [:])
+    guard (try? handler.perform([req])) != nil,
           let obs = req.results, !obs.isEmpty else { return [] }
+    let qualReq = VNDetectFaceCaptureQualityRequest()
+    qualReq.inputFaceObservations = obs
+    try? handler.perform([qualReq])
+    let scored = qualReq.results ?? obs
     let iw = Double(img.width)
     let ih = Double(img.height)
     var out: [[String: Any]] = []
-    for f in obs {
+    for f in scored {
         let bb = f.boundingBox
         if bb.width < 0.04 || bb.height < 0.04 { continue }
         let padX = bb.width * 0.15
@@ -655,10 +763,15 @@ func facePrintsInFrame(_ img: CGImage) -> [[String: Any]] {
         let inv = normSq > 1e-12 ? 1.0 / sqrt(normSq) : 0
         for d in 0..<dims { compact[d] *= inv }
         let b64 = compact.withUnsafeBytes { Data($0).base64EncodedString() }
-        out.append([
+        var item: [String: Any] = [
             "box": [round3(bb.origin.x), round3(1.0 - bb.origin.y - bb.height), round3(bb.width), round3(bb.height)],
             "print_b64": b64,
-        ])
+        ]
+        if let q = f.faceCaptureQuality { item["capture_quality"] = round3(Double(q)) }
+        if let yaw = f.yaw?.doubleValue { item["yaw"] = round3(yaw) }
+        if let pitch = f.pitch?.doubleValue { item["pitch"] = round3(pitch) }
+        if let roll = f.roll?.doubleValue { item["roll"] = round3(roll) }
+        out.append(item)
     }
     return out
 }

@@ -11,8 +11,8 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { underHold, recordUnderHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
-import { facesOfProject } from './faces.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage-analysis.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SOUND_EVENT_FLOOR = 0.35;
@@ -97,7 +97,7 @@ export function mergeSoundEvents(windows, { minConfidence = SOUND_EVENT_FLOOR, m
 export function parseFactsQuery(q) {
   const allowed = new Set([
     'project', 'asset', 'kind', 'label', 'q', 'source', 'checked',
-    'from_s', 'to_s', 'include_measured', 'limit',
+    'from_s', 'to_s', 'include_measured', 'analyzer', 'version', 'run', 'include_history', 'limit',
   ]);
   for (const k of q.keys()) {
     if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on facts.` });
@@ -107,6 +107,10 @@ export function parseFactsQuery(q) {
   const kind = q.get('kind') ? String(q.get('kind')).trim() : null;
   const label = q.get('label') ? String(q.get('label')).trim() : null;
   const text = q.get('q') ? String(q.get('q')).trim() : null;
+  const analyzer = q.get('analyzer') ? String(q.get('analyzer')).trim() : null;
+  const version = q.get('version') ? String(q.get('version')).trim() : null;
+  const run = q.get('run') ? String(q.get('run')).trim() : null;
+  if (run && !/^r\d+$/.test(run)) throw new Refusal({ field: 'run', fix: 'run is a run id like r12.' });
   const source = q.get('source') ? String(q.get('source')).trim().toLowerCase() : null;
   if (source && !ALLOWED_SOURCES.has(source)) {
     throw new Refusal({ field: 'source', fix: `source is one of ${[...ALLOWED_SOURCES].join(', ')}.` });
@@ -138,6 +142,14 @@ export function parseFactsQuery(q) {
     else if (s === 'true' || s === '1') includeMeasured = true;
     else throw new Refusal({ field: 'include_measured', fix: 'include_measured is true or false.' });
   }
+  let includeHistory = false;
+  const rawHist = q.get('include_history');
+  if (rawHist !== null && rawHist !== '') {
+    const s = String(rawHist).trim().toLowerCase();
+    if (s === 'false' || s === '0') includeHistory = false;
+    else if (s === 'true' || s === '1') includeHistory = true;
+    else throw new Refusal({ field: 'include_history', fix: 'include_history is true or false.' });
+  }
   let limit = DEFAULT_LIMIT;
   const rawLim = q.get('limit');
   if (rawLim !== null && rawLim !== '') {
@@ -146,7 +158,7 @@ export function parseFactsQuery(q) {
     }
     limit = Math.min(MAX_LIMIT, Number(rawLim));
   }
-  return { asset, kind, label, q: text, source, checked, from_s: fromS, to_s: toS, include_measured: includeMeasured, limit };
+  return { asset, kind, label, q: text, source, checked, from_s: fromS, to_s: toS, include_measured: includeMeasured, analyzer, version, run, include_history: includeHistory, limit };
 }
 
 const factsCache = new WeakMap();
@@ -159,7 +171,7 @@ const shownKey = (fn) => {
   return String(id);
 };
 
-function buildCorpus(store, project, reader, { bound = null } = {}) {
+function buildCorpus(store, project, reader, { bound = null, includeHistory = false } = {}) {
   const isOwner = !!reader.owner;
   const roleCache = new Map();
   const byOf = (actor, actorType = null) => {
@@ -180,7 +192,7 @@ function buildCorpus(store, project, reader, { bound = null } = {}) {
   const facts = [];
 
   // 1) Stored canonical hash-chained range_facts (own project + cross-project verified Class D on shared assets).
-  const stored = store.listRangeFacts({ project, includeCrossProject: true, limit: 10000 });
+  const stored = store.listRangeFacts({ project, includeCrossProject: true, includeSuperseded: includeHistory, limit: 10000 });
   for (const rf of stored) {
     if (!canSeeFactClass(reader, project, rf.class, rf.kind)) continue;
     const hold = heldOf(rf.asset);
@@ -198,6 +210,8 @@ function buildCorpus(store, project, reader, { bound = null } = {}) {
       kind: rf.kind,
       label: rf.label ?? null,
       value: rf.value,
+      raw: rf.raw ?? null,
+      analyzer: rf.analyzer ?? null,
       confidence: rf.confidence ?? null,
       source: rf.source,
       checked: rf.checked,
@@ -208,285 +222,100 @@ function buildCorpus(store, project, reader, { bound = null } = {}) {
       at: rf.time,
       note: rf.note ?? null,
       class: rf.class,
+      ...(rf.superseded_by ? { superseded_by: rf.superseded_by, historical: true } : {}),
       ...(inherited ? { inherited: true, ...(bound ? {} : { origin_project: rf.project }) } : {}),
     });
   }
 
-  const MEASURED_NAMES = [
-    'segment.moment', 'music.mark', 'music.phrase', 'music.entry', 'music.ending',
-    'speech.text', 'sound.windows',
-  ];
-  const obsRows = store.db.prepare(`SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
-    FROM observations
-    WHERE project = ? AND asset IS NOT NULL AND name IN (${MEASURED_NAMES.map(() => '?').join(',')})
-    ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC`).all(project, ...MEASURED_NAMES);
+  // 2) Full measured & derived time-ranged facts from projectClipProfiles (memoized per head hash),
+  // every fact tied to [from_s, to_s], carrying raw measurements and analyzer/version/run provenance.
+  const profiles = projectClipProfiles(store, project, reader);
+  for (const mf of profiles.measuredFacts) facts.push(mf);
 
-  const topRun = new Map();
-  const keptObs = [];
-  for (const r of obsRows) {
-    const k = `${r.asset}\0${r.name}`;
-    const rn = Number(String(r.run).slice(1));
-    const cur = topRun.get(k);
-    if (cur === undefined) topRun.set(k, rn);
-    else if (rn !== cur) continue;
-    keptObs.push(r);
-  }
-  keptObs.reverse();
-
-  for (const r of keptObs) {
-    if (!isOwner && r.class === 'N') continue;
-    if (r.name === 'speech.text' && !canSeeSpeech(reader, project, r.class)) continue;
-    if (r.name !== 'speech.text' && !isOwner && !reader.seen(project, r.class)) continue;
-    const hold = heldOf(r.asset);
-    if (!isOwner && hold === true) continue;
-
-    let val;
-    try { val = JSON.parse(r.value); } catch { continue; }
-
-    const obsObj = {
-      id: r.id, name: r.name, run: r.run, class: r.class,
-      about: r.in_s !== null && r.out_s !== null ? { asset: r.asset, in_s: r.in_s, out_s: r.out_s } : null,
-      value: val,
-    };
-    const safeObs = isOwner ? obsObj : underHold(obsObj, hold, muted);
-    if (!safeObs) continue;
-
-    const extractorBy = byOf(r.extractor, 'extractor');
-
-    if (r.name === 'sound.windows') {
-      const merged = mergeSoundEvents(safeObs.value?.windows ?? []);
-      merged.forEach((ev, idx) => {
-        if (!isOwner && Array.isArray(hold) && overlaps(ev.from_s, ev.to_s, hold)) return;
-        facts.push({
-          id: `${r.id}:sound:${idx}`,
-          subject: rangeUri(r.asset, String(ev.from_s), String(ev.to_s)),
-          asset: r.asset,
-          from_s: ev.from_s,
-          to_s: ev.to_s,
-          kind: 'sound_event',
-          label: ev.label,
-          value: { max_confidence: ev.max_confidence, windows: ev.windows },
-          confidence: ev.confidence,
-          source: 'measured',
-          checked: 'measured',
-          checked_by: null,
-          by: extractorBy,
-          at: r.time,
-          note: null,
-          class: 'D',
-          observation: r.id,
-        });
-      });
-      continue;
-    }
-
-    if (r.in_s === null || r.out_s === null) continue;
-    const fromS = round6(r.in_s);
-    const toS = round6(r.out_s);
-    if (!isOwner && Array.isArray(hold)) {
-      if ((r.name.startsWith('music.') || r.name.startsWith('speech.')) && heardHeld(hold, muted(r.run))) continue;
-      if (overlaps(...heardRange(r.name, fromS, toS), hold)) continue;
-    }
-    const subj = rangeUri(r.asset, r.t_in ?? String(fromS), r.t_out ?? String(toS));
-
-    if (r.name === 'segment.moment') {
-      const whyList = Array.isArray(safeObs.value?.why) ? safeObs.value.why : [];
-      facts.push({
-        id: r.id,
-        subject: subj,
-        asset: r.asset,
-        from_s: fromS,
-        to_s: toS,
-        kind: 'moment',
-        label: whyList.length ? whyList.join(', ') : 'moment',
-        value: safeObs.value,
-        confidence: null,
-        source: 'measured',
-        checked: 'measured',
-        checked_by: null,
-        by: extractorBy,
-        at: r.time,
-        note: null,
-        class: r.class,
-        observation: r.id,
-      });
-    } else if (r.name === 'music.mark') {
-      facts.push({
-        id: r.id,
-        subject: subj,
-        asset: r.asset,
-        from_s: fromS,
-        to_s: toS,
-        kind: 'music_mark',
-        label: safeObs.value?.kind ?? 'mark',
-        value: safeObs.value,
-        confidence: typeof safeObs.value?.confidence === 'number' ? safeObs.value.confidence : null,
-        source: 'measured',
-        checked: 'measured',
-        checked_by: null,
-        by: extractorBy,
-        at: r.time,
-        note: null,
-        class: r.class,
-        observation: r.id,
-      });
-    } else if (r.name === 'music.phrase') {
-      facts.push({
-        id: r.id,
-        subject: subj,
-        asset: r.asset,
-        from_s: fromS,
-        to_s: toS,
-        kind: 'music_phrase',
-        label: safeObs.value?.bars ? `${safeObs.value.bars}-bar phrase` : 'phrase',
-        value: safeObs.value,
-        confidence: typeof safeObs.value?.confidence === 'number' ? safeObs.value.confidence : null,
-        source: 'measured',
-        checked: 'measured',
-        checked_by: null,
-        by: extractorBy,
-        at: r.time,
-        note: null,
-        class: r.class,
-        observation: r.id,
-      });
-    } else if (r.name === 'music.entry') {
-      facts.push({
-        id: r.id,
-        subject: subj,
-        asset: r.asset,
-        from_s: fromS,
-        to_s: toS,
-        kind: 'music_entry',
-        label: safeObs.value?.kind ?? 'entry',
-        value: safeObs.value,
-        confidence: typeof safeObs.value?.confidence === 'number' ? safeObs.value.confidence : null,
-        source: 'measured',
-        checked: 'measured',
-        checked_by: null,
-        by: extractorBy,
-        at: r.time,
-        note: null,
-        class: r.class,
-        observation: r.id,
-      });
-    } else if (r.name === 'music.ending') {
-      facts.push({
-        id: r.id,
-        subject: subj,
-        asset: r.asset,
-        from_s: fromS,
-        to_s: toS,
-        kind: 'music_ending',
-        label: safeObs.value?.kind ?? 'ending',
-        value: safeObs.value,
-        confidence: typeof safeObs.value?.confidence === 'number' ? safeObs.value.confidence : null,
-        source: 'measured',
-        checked: 'measured',
-        checked_by: null,
-        by: extractorBy,
-        at: r.time,
-        note: null,
-        class: r.class,
-        observation: r.id,
-      });
-    } else if (r.name === 'speech.text') {
-      facts.push({
-        id: r.id,
-        subject: subj,
-        asset: r.asset,
-        from_s: fromS,
-        to_s: toS,
-        kind: 'speech',
-        label: safeObs.value?.speaker ?? 'speech',
-        value: {
-          text: safeObs.value?.text ?? '',
-          ...(safeObs.value?.speaker ? { speaker: safeObs.value.speaker } : {}),
-          words: Array.isArray(safeObs.value?.words) ? safeObs.value.words.length : 0,
-          locale: safeObs.value?.locale ?? null,
-        },
-        confidence: null,
-        source: 'measured',
-        checked: 'measured',
-        checked_by: null,
-        by: extractorBy,
-        at: r.time,
-        note: null,
-        class: 'P',
-        observation: r.id,
-      });
-    }
-  }
-
-  if (store.settingOf(project, 'vision.faces') === true) {
-    try {
-      const faceOut = facesOfProject(store, project, { reader });
-      for (const cl of faceOut.clusters ?? []) {
-        const byAsset = new Map();
-        for (const ap of cl.appearances ?? []) {
-          let arr = byAsset.get(ap.asset);
-          if (!arr) { arr = []; byAsset.set(ap.asset, arr); }
-          arr.push(ap.t);
-        }
-        for (const [assetId, times] of byAsset) {
-          const hold = heldOf(assetId);
-          if (!isOwner && hold === true) continue;
-          times.sort((a, b) => a - b);
-          const spans = [];
-          for (const t of times) {
-            const prev = spans[spans.length - 1];
-            if (prev && t <= prev.to_s + FACE_MERGE_GAP_S) {
-              prev.to_s = round6(Math.max(prev.to_s, t + 0.5));
-              prev.count += 1;
-            } else {
-              spans.push({ from_s: round6(t), to_s: round6(t + 0.5), count: 1 });
-            }
-          }
-          spans.forEach((sp, idx) => {
-            if (!isOwner && Array.isArray(hold) && overlaps(sp.from_s, sp.to_s, hold)) return;
-            facts.push({
-              id: `face:${cl.id}:${assetId}:${idx}`,
-              subject: rangeUri(assetId, String(sp.from_s), String(sp.to_s)),
-              asset: assetId,
-              from_s: sp.from_s,
-              to_s: sp.to_s,
-              kind: 'face_appearance',
-              label: cl.id,
-              value: { person: cl.id, appearances: sp.count },
-              confidence: null,
-              source: 'measured',
-              checked: 'measured',
-              checked_by: null,
-              by: { kind: 'extractor', name: 'cut0.faces' },
-              at: null,
-              note: null,
-              class: 'D',
-            });
+  // 3) When includeHistory=true, also surface observations from older (non-latest) runs so older
+  // analyzer runs remain queryable and comparable alongside newer runs.
+  if (includeHistory) {
+    const runsIdx = loadRunsIndex(store, project);
+    const HIST_NAMES = ['segment.moment', 'speech.text', 'music.mark', 'music.phrase', 'music.entry', 'music.ending', 'music.section', 'sound.windows'];
+    const obsRows = store.db.prepare(`SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
+      FROM observations
+      WHERE project = ? AND asset IS NOT NULL AND name IN (${HIST_NAMES.map(() => '?').join(',')})
+      ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC`).all(project, ...HIST_NAMES);
+    const topRun = new Map();
+    for (const r of obsRows) {
+      const k = `${r.asset}\0${r.name}`;
+      const rn = Number(String(r.run).slice(1));
+      if (!topRun.has(k)) { topRun.set(k, rn); continue; }
+      if (rn === topRun.get(k)) continue;
+      if (!isOwner && r.class === 'N') continue;
+      if (r.name === 'speech.text' && !canSeeSpeech(reader, project, r.class)) continue;
+      if (r.name !== 'speech.text' && !isOwner && !reader.seen(project, r.class)) continue;
+      const hold = heldOf(r.asset);
+      if (!isOwner && hold === true) continue;
+      let val;
+      try { val = JSON.parse(r.value); } catch { continue; }
+      const obsObj = { id: r.id, name: r.name, run: r.run, class: r.class, about: r.in_s !== null && r.out_s !== null ? { asset: r.asset, in_s: r.in_s, out_s: r.out_s } : null, value: val };
+      const safeObs = isOwner ? obsObj : underHold(obsObj, hold, muted);
+      if (!safeObs) continue;
+      const an = analyzerMetaOfRun(runsIdx.byId.get(r.run), r.extractor);
+      if (r.name === 'sound.windows') {
+        mergeSoundEvents(safeObs.value?.windows ?? []).forEach((ev, idx) => {
+          if (!isOwner && Array.isArray(hold) && overlaps(ev.from_s, ev.to_s, hold)) return;
+          facts.push({
+            id: `${r.id}:sound:${idx}`,
+            subject: rangeUri(r.asset, String(ev.from_s), String(ev.to_s)),
+            asset: r.asset, from_s: ev.from_s, to_s: ev.to_s, kind: 'sound_event', label: ev.label,
+            value: { max_confidence: ev.max_confidence, windows: ev.windows },
+            raw: { mean_confidence: ev.confidence, max_confidence: ev.max_confidence, windows: ev.windows },
+            confidence: ev.confidence, source: 'measured', checked: 'measured', checked_by: null,
+            by: byOf(r.extractor, 'extractor'), analyzer: an, at: r.time, note: null, class: 'D',
+            observation: r.id, historical: true,
           });
-        }
+        });
+        continue;
       }
-    } catch { /* ignore if face observations absent */ }
+      if (r.in_s === null || r.out_s === null) continue;
+      const fromS = round6(r.in_s);
+      const toS = round6(r.out_s);
+      if (!isOwner && Array.isArray(hold)) {
+        if ((r.name.startsWith('music.') || r.name.startsWith('speech.')) && heardHeld(hold, muted(r.run))) continue;
+        if (overlaps(...heardRange(r.name, fromS, toS), hold)) continue;
+      }
+      const kindMap = { 'segment.moment': 'moment', 'speech.text': 'speech', 'music.mark': 'music_mark', 'music.phrase': 'music_phrase', 'music.entry': 'music_entry', 'music.ending': 'music_ending', 'music.section': 'music_section' };
+      facts.push({
+        id: r.id,
+        subject: rangeUri(r.asset, r.t_in ?? String(fromS), r.t_out ?? String(toS)),
+        asset: r.asset, from_s: fromS, to_s: toS,
+        kind: kindMap[r.name] ?? r.name,
+        label: r.name === 'segment.moment' ? (Array.isArray(val?.why) && val.why.length ? val.why.join(', ') : 'moment') : (val?.kind ?? val?.speaker ?? r.name),
+        value: safeObs.value, raw: safeObs.value,
+        confidence: typeof val?.confidence === 'number' ? val.confidence : null,
+        source: 'measured', checked: 'measured', checked_by: null,
+        by: byOf(r.extractor, 'extractor'), analyzer: an, at: r.time, note: null, class: r.class,
+        observation: r.id, historical: true,
+      });
+    }
   }
 
   facts.sort((a, b) => String(a.asset).localeCompare(String(b.asset)) || a.from_s - b.from_s || a.to_s - b.to_s || String(a.id).localeCompare(String(b.id)));
   return facts;
 }
 
-function cachedCorpus(store, project, reader, { bound = null } = {}) {
+function cachedCorpus(store, project, reader, { bound = null, includeHistory = false } = {}) {
   const head = store.head?.()?.hash ?? null;
-  if (!head) return buildCorpus(store, project, reader, { bound });
+  if (!head) return buildCorpus(store, project, reader, { bound, includeHistory });
   let slot = factsCache.get(store);
   if (!slot || slot.head !== head) {
     slot = { head, entries: new Map() };
     factsCache.set(store, slot);
   }
   const visKey = reader.owner
-    ? 'O'
-    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${bound ?? ''}|${shownKey(reader.shown)}`;
+    ? `O|h${includeHistory ? 1 : 0}`
+    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${bound ?? ''}|${shownKey(reader.shown)}|h${includeHistory ? 1 : 0}`;
   const key = `${project}\0${visKey}`;
   let list = slot.entries.get(key);
   if (!list) {
-    list = buildCorpus(store, project, reader, { bound });
+    list = buildCorpus(store, project, reader, { bound, includeHistory });
     if (slot.entries.size >= MAX_CACHE) slot.entries.clear();
     slot.entries.set(key, list);
   }
@@ -505,16 +334,20 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
   const {
     asset = null, kind = null, label = null, q = null,
     source = null, checked = null, from_s = null, to_s = null,
-    include_measured = true, limit = DEFAULT_LIMIT,
+    include_measured = true, analyzer = null, version = null, run = null, include_history = false,
+    limit = DEFAULT_LIMIT,
   } = opts;
 
-  const corpus = cachedCorpus(store, project, reader, { bound });
+  const corpus = cachedCorpus(store, project, reader, { bound, includeHistory: Boolean(include_history || run) });
   const kindLower = kind ? kind.toLowerCase() : null;
   const labelLower = label ? label.toLowerCase() : null;
+  const analyzerLower = analyzer ? analyzer.toLowerCase() : null;
+  const versionLower = version ? version.toLowerCase() : null;
   const qTokens = q ? q.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
   const matched = [];
   const kindCounts = new Map();
+  const analyzerCounts = new Map();
   const sourceCounts = { measured: 0, agent: 0, owner: 0 };
 
   for (const f of corpus) {
@@ -526,6 +359,15 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
     if (checked && f.checked !== checked) continue;
     if (from_s !== null && f.to_s < from_s) continue;
     if (to_s !== null && f.from_s > to_s) continue;
+    if (analyzerLower) {
+      const anStr = `${f.analyzer?.name ?? ''} ${f.analyzer?.tool ?? ''} ${f.by?.name ?? ''}`.toLowerCase();
+      if (!anStr.includes(analyzerLower)) continue;
+    }
+    if (versionLower) {
+      const verStr = `${f.analyzer?.version ?? ''} ${f.analyzer?.derived_version ?? ''}`.toLowerCase();
+      if (!verStr.includes(versionLower)) continue;
+    }
+    if (run && f.analyzer?.run !== run) continue;
     if (qTokens.length) {
       const valText = f.kind === 'speech'
         ? String(f.value?.text ?? '')
@@ -534,6 +376,12 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
       if (!qTokens.every((t) => hay.includes(t))) continue;
     }
     kindCounts.set(f.kind, (kindCounts.get(f.kind) ?? 0) + 1);
+    if (f.analyzer?.name) {
+      const ak = `${f.analyzer.name}\0${f.analyzer.version ?? ''}`;
+      const prev = analyzerCounts.get(ak) ?? { name: f.analyzer.name, version: f.analyzer.version ?? null, count: 0 };
+      prev.count += 1;
+      analyzerCounts.set(ak, prev);
+    }
     if (sourceCounts[f.source] !== undefined) sourceCounts[f.source] += 1;
     matched.push(f);
   }
@@ -545,6 +393,7 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
     count: out.length,
     counts_by_source: sourceCounts,
     kinds: [...kindCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, count]) => ({ kind: k, count })),
+    analyzers: [...analyzerCounts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     facts: out,
     line: `${matched.length} range fact${matched.length === 1 ? '' : 's'} in ${project}${kind ? ` (kind ${kind})` : ''}${asset ? ` on ${asset}` : ''}.`,
   };

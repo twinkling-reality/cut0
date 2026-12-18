@@ -23,6 +23,7 @@ import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { checkShape } from './door-filter.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
+import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
 
 const ONE = {
   concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version state',
@@ -223,16 +224,32 @@ export function createDoorTools({
       const overlap = (o) => o.about?.in_s < hi && o.about?.out_s > lo;
       const beats = obs.find((o) => o.name === 'music.beats')?.value;
       const spans = (name) => obs.filter((o) => o.name === name && overlap(o)).map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, ...o.value }));
+      const vObs = obs.find((o) => o.name === 'vision.frames');
+      const fObs = store.settingOf(project, 'vision.faces') === true ? obs.find((o) => o.name === 'vision.faces') : null;
+      const mObs = obs.find((o) => o.name === 'motion.ydif');
+      const runsIdx = loadRunsIndex(store, project);
+      const camMotion = vObs ? deriveCameraMotionFacts(frames, mObs?.value ?? null, a.id, hi, runsIdx.byId.get(vObs.run), mObs ? runsIdx.byId.get(mObs.run) : null, vObs.id, vObs.time).filter((x) => x.from_s < hi && x.to_s > lo) : [];
+      const framing = (vObs || fObs) ? deriveShotFramingFacts(frames, (fObs?.value?.frames ?? []).filter((f) => within(f.t)), a.id, hi, vObs ? runsIdx.byId.get(vObs.run) : null, fObs ? runsIdx.byId.get(fObs.run) : null, vObs?.id ?? fObs?.id, vObs?.time ?? fObs?.time).filter((x) => x.from_s < hi && x.to_s > lo) : [];
+      const visQuality = vObs ? deriveVisualQualityFacts(frames, a.id, hi, runsIdx.byId.get(vObs.run), vObs.id, vObs.time).filter((x) => x.from_s < hi && x.to_s > lo) : [];
+      const rangeAnalyzers = {};
+      for (const o of obs) {
+        const rm = runsIdx.byId.get(o.run);
+        if (rm && !rangeAnalyzers[rm.extractor]) rangeAnalyzers[rm.extractor] = { tool: rm.tool, version: rm.version, run: rm.id, at: rm.time };
+      }
       return {
         uri: s.subject, asset: a.id, in: s.about.in, out: s.about.out, in_s: round6(lo), out_s: round6(hi),
         loudness: lv.length ? { max: Math.max(...lv), mean: round6(10 * Math.log10(lv.reduce((x, v) => x + 10 ** (v / 10), 0) / lv.length)), unit: 'LUFS momentary' } : null,
         motion: mv.length ? { mean: round6(mv.reduce((x, v) => x + v, 0) / mv.length), max: Math.max(...mv), held_frames: held } : null,
+        camera_motion: camMotion.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
+        framing: framing.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
+        visual_quality: visQuality.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
         sound: sound.length ? { speech: round6(sound.filter((w) => w.speech >= 0.5).length / sound.length), labels: [...new Set(sound.flatMap((w) => w.top.map((t) => t[0])))].slice(0, 8) } : null,
         vision: frames.length ? { people_max: Math.max(...frames.map((f) => f.people ?? 0)), labels: [...new Set(frames.flatMap((f) => (f.labels ?? []).map((l) => l[0])))].slice(0, 8) } : null,
         moments: obs.filter((o) => o.name === 'segment.moment' && overlap(o)).map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why })),
         music: beats ? { beats: beats.beats.filter(within), downbeats: beats.downbeats.filter(within), sections: spans('music.section'), marks: spans('music.mark') } : null,
         speech: obs.filter((o) => o.name === 'speech.text' && overlap(o)).map((o) => observationView(o, { full: true })).filter(Boolean)
           .map((v) => (v.withheld ? { id: v.id, about: v.about, withheld: v.withheld } : { id: v.id, about: v.about, text: v.value.text })),
+        analyzers: rangeAnalyzers,
         claims: store.listClaims({ project, asset: a.id, overlap: [lo, hi] }).map(claimView).filter(Boolean),
         owner_words: store.listOwnerWords({ project, asset: a.id, overlap: [lo, hi] }).map(wordsView).filter(Boolean),
       };
@@ -580,9 +597,24 @@ export function createDoorTools({
 
     async ingest(ctx, a = {}) {
       need(ctx, 'ingest');
-      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed'], { what: 'ingest' });
+      const bad = unknownFields(a, ['project', 'folder', 'title', 'reference', 'skip', 'derived', 'retry_failed', 'layer', 'assets', 'downstream'], { what: 'ingest' });
       if (bad.length) throw new Refusal(bad);
       checkProjectId(a.project);
+      if (a.layer !== undefined) {
+        if (a.folder !== undefined || a.retry_failed !== undefined) {
+          throw new Refusal({ field: 'layer', fix: 'give layer to re-run one analysis layer, or folder/retry_failed, not both.' });
+        }
+        store.needProject(a.project);
+        const assets = a.assets === undefined ? null : (Array.isArray(a.assets) ? a.assets : [a.assets]);
+        if (assets && (!assets.length || assets.length > 500 || !assets.every((id) => typeof id === 'string' && ASSET_ID.test(id)))) {
+          throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 500 asset ids.' });
+        }
+        const r = ingest.reanalyseLayer(a.project, a.layer, { assets, downstream: a.downstream === true });
+        return {
+          ...r,
+          line: `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${a.project}${r.skipped ? ` (${r.skipped} skipped)` : ''}; previous runs remain kept for comparison at cut0://analyzers/${a.project}.`,
+        };
+      }
       if (a.retry_failed !== undefined) {
         if (a.retry_failed !== true && a.retry_failed !== 'all') throw new Refusal({ field: 'retry_failed', fix: 'retry_failed is true for the failed jobs whose cause cut0 now handles, or "all" for every failed job.' });
         if (a.folder !== undefined) throw new Refusal({ field: 'folder', fix: 'give a folder or retry_failed, not both.' });

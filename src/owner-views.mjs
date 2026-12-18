@@ -39,6 +39,10 @@ import { REVOKED } from './activity.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { boardFind } from './board-find.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
+import { attachJsonBuf } from './media.mjs';
+import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs';
+
+const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 
 // A lane's name, or an external lane's (claude-code:<session>, from the Claude Code connector).
 const LANE = /^(?:claude-code:)?[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -73,7 +77,7 @@ function activityQuery(q) {
   return out;
 }
 
-const FACETS = ['day', 'device', 'place', 'kind', 'held', 'used', 'film', 'sequence', 'has', 'folder', 'tag'];
+const FACETS = ['day', 'device', 'place', 'kind', 'held', 'used', 'film', 'sequence', 'has', 'folder', 'tag', 'seen', 'person', 'camera_motion', 'framing'];
 const SOURCES = new Set(['files', 'library', 'all']);
 const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
 // A place to a cell of a tenth of a degree (about 11 km), the facet's value.
@@ -95,6 +99,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
   const search = createMomentSearch({ store, card });
   let mediaCacheHash = null;
   const mediaCache = new Map();
+  const mediaRespCache = new Map();
 
   // Map each library asset id to its ingested file asset id in this project (or absent if not ingested).
   function fileMapFor(project) {
@@ -202,8 +207,11 @@ export function createOwnerViews({ store, card = (a) => a }) {
       }
     }
     const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
+    const profiles = projectClipProfiles(store, project, OWNER_READER);
     return {
       folderList,
+      people: profiles.people,
+      faceClustering: profiles.faceClustering,
       rows: store.listAssets(project).filter((a) => a.type !== 'sequence').flatMap((a) => {
         const p = firstPath.get(a.id) ?? '';
         const library = p.startsWith('fcp://');
@@ -235,6 +243,7 @@ export function createOwnerViews({ store, card = (a) => a }) {
         const directDir = !library && p.startsWith('/') ? normDir(path.dirname(path.resolve(p))) : null;
         const directFolder = directDir ? folderIdOf(directDir) : null;
         const tags = tagsByAsset.get(a.id) ?? [];
+        const prof = profiles.clips.get(a.id) ?? (fileId ? profiles.clips.get(fileId) ?? null : null);
         return [{
           asset: a, library, file: fileId, name,
           label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
@@ -243,6 +252,14 @@ export function createOwnerViews({ store, card = (a) => a }) {
           used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: names.get(a.id) ?? [],
           film: filmUse, filmState: filmUse ? 'in' : 'out',
           folder: directFolder, folders: matchingFolders, tags,
+          seen: prof?.seen ?? [],
+          people: prof?.people ?? { max: 0, frames_with_people: 0, clusters: [] },
+          motion: prof?.motion ?? null,
+          loudness: prof?.loudness ?? null,
+          sound: prof?.sound ?? null,
+          quality: prof?.quality ?? null,
+          moments: prof?.moments ?? [],
+          analyzers: prof?.analyzers ?? {},
         }];
       }),
     };
@@ -255,7 +272,11 @@ export function createOwnerViews({ store, card = (a) => a }) {
           : f === 'film' ? [row.filmState]
             : f === 'folder' ? row.folders
               : f === 'tag' ? row.tags
-                : [row[f] ?? 'unknown']
+                : f === 'seen' ? (row.seen ?? []).map((s) => s.label)
+                  : f === 'person' ? (row.people?.clusters ?? []).map((p) => p.id)
+                    : f === 'camera_motion' ? (row.motion?.camera_dominant ? [row.motion.camera_dominant] : [])
+                      : f === 'framing' ? (row.quality?.framing_dominant ? [row.quality.framing_dominant] : [])
+                        : [row[f] ?? 'unknown']
   );
 
   function mediaData(project, sources) {
@@ -263,15 +284,17 @@ export function createOwnerViews({ store, card = (a) => a }) {
     if (hash !== mediaCacheHash) {
       mediaCacheHash = hash;
       mediaCache.clear();
+      mediaRespCache.clear();
     }
     const key = `${project}\0${sources}`;
     const hit = mediaCache.get(key);
     if (hit) return hit;
-    const { folderList, rows } = mediaRows(project, sources);
+    const { folderList, rows, people, faceClustering } = mediaRows(project, sources);
     const folderById = new Map(folderList.map((f) => [f.id, f]));
     const folderByPath = new Map(folderList.map((f) => [f.path, f]));
+    const peopleById = new Map((people ?? []).map((p) => [p.id, p]));
     const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
-    const entry = { folderList, folderById, folderByPath, rows, labels };
+    const entry = { folderList, folderById, folderByPath, rows, labels, people: people ?? [], peopleById, faceClustering: faceClustering ?? null };
     if (mediaCache.size >= 16) mediaCache.delete(mediaCache.keys().next().value);
     mediaCache.set(key, entry);
     return entry;
@@ -283,20 +306,26 @@ export function createOwnerViews({ store, card = (a) => a }) {
     store.needProject(project);
     const sources = q.get('sources') ?? 'files';
     if (!SOURCES.has(sources)) throw new Refusal({ field: 'sources', fix: 'sources is files (the default), library or all.' });
-    const { folderById, folderByPath, rows, labels } = mediaData(project, sources);
+    const { folderById, folderByPath, rows, labels, people, peopleById, faceClustering } = mediaData(project, sources);
+    const respKey = `${project}\0${q.toString()}`;
+    const cachedResp = mediaRespCache.get(respKey);
+    if (cachedResp) return cachedResp;
     const filters = {};
+    const personByName = new Map((people ?? []).filter((p) => p.name).map((p) => [p.name.toLowerCase(), p.id]));
     for (const f of FACETS) {
       const raw = q.getAll(f).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
       const v = f === 'folder'
         ? raw.map((x) => folderByPath.get(normDir(x) ?? x)?.id ?? x)
-        : f === 'tag'
-          ? raw.map((x) => x.toLowerCase())
-          : raw;
+        : f === 'person'
+          ? raw.map((x) => personByName.get(x.toLowerCase()) ?? x)
+          : (f === 'tag' || f === 'seen' || f === 'camera_motion' || f === 'framing')
+            ? raw.map((x) => x.toLowerCase())
+            : raw;
       if (v.length) filters[f] = new Set(v);
     }
     const limit = Math.min(1000, Math.max(1, Number(q.get('limit') ?? 200) || 200));
     const offset = Math.max(0, Number(q.get('offset') ?? 0) || 0);
-    const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(v)));
+    const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(f === 'seen' || f === 'camera_motion' || f === 'framing' ? String(v).toLowerCase() : v)));
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.
     const facets = {};
     const placeNames = store.placeNameMap?.(project) ?? new Map();
@@ -312,6 +341,10 @@ export function createOwnerViews({ store, card = (a) => a }) {
           if (pn?.name) out.label = pn.name;
         }
         if (f === 'sequence' && labels.has(value)) out.label = labels.get(value);
+        if (f === 'person' && peopleById.has(value)) {
+          const pInfo = peopleById.get(value);
+          if (pInfo.name) out.label = pInfo.name;
+        }
         if (f === 'folder' && folderById.has(value)) {
           const fd = folderById.get(value);
           out.label = fd.name;
@@ -321,8 +354,10 @@ export function createOwnerViews({ store, card = (a) => a }) {
       });
     }
     const hits = rows.filter((row) => keep(row, null)).sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
-    return {
+    const body = {
       project, sources, total: rows.length, matching: hits.length, offset, limit, filters: Object.fromEntries(Object.entries(filters).map(([k, v]) => [k, [...v]])), facets,
+      people,
+      ...(faceClustering ? { face_clustering: faceClustering } : {}),
       assets: hits.slice(offset, offset + limit).map((row) => {
         const soundStatus = row.asset.media?.sound_status ?? row.asset.sound_status ?? null;
         const note = row.asset.media?.note ?? null;
@@ -334,9 +369,21 @@ export function createOwnerViews({ store, card = (a) => a }) {
           day: row.day, device: row.device, place: row.place, held: row.held,
           uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
           film: row.film, folder: row.folder, tags: row.tags,
+          seen: row.seen,
+          people: row.people,
+          motion: row.motion,
+          loudness: row.loudness,
+          sound: row.sound,
+          quality: row.quality,
+          moments: row.moments,
+          analyzers: row.analyzers,
         };
       }),
     };
+    attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
+    if (mediaRespCache.size >= 32) mediaRespCache.delete(mediaRespCache.keys().next().value);
+    mediaRespCache.set(respKey, body);
+    return body;
   }
 
   // One asset with everything found in it and every note on it.
@@ -377,11 +424,27 @@ export function createOwnerViews({ store, card = (a) => a }) {
       labelInfo.label_source = 'owner';
       labelInfo.owner_label = directOwnerLabel;
     }
+    const profiles = projectClipProfiles(store, project, OWNER_READER);
+    const prof = profiles.clips.get(id) ?? (file ? profiles.clips.get(file) ?? null : null);
+    const targetAsset = file ?? id;
+    const runHistory = db.prepare('SELECT id, time, extractor, tool, version, params FROM runs WHERE project = ? AND (asset = ? OR id IN (SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ?)) ORDER BY event DESC').all(project, targetAsset, project, targetAsset)
+      .map((r) => ({ id: r.id, time: r.time, extractor: r.extractor, tool: r.tool ?? null, version: r.version ?? null, params: (() => { try { return JSON.parse(r.params || '{}'); } catch { return {}; } })() }));
     return {
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold: store.holdOf(id, paths[0]?.path ?? null),
       camera: detail('camera'), taken: detail('taken'), place: detail('place'),
+      analysis: prof ? {
+        seen: prof.seen,
+        people: prof.people,
+        motion: prof.motion,
+        loudness: prof.loudness,
+        sound: prof.sound,
+        quality: prof.quality,
+        moments: prof.moments,
+        analyzers: prof.analyzers,
+      } : null,
+      analyzer_history: runHistory,
       observations,
       claims: store.listClaims({ project, asset: id }),
       owner_words: store.listOwnerWords({ project, asset: id }),
@@ -463,7 +526,23 @@ export function createOwnerViews({ store, card = (a) => a }) {
       if (p === '/api/board/find') return boardFind(store, q);
       if (p === '/api/board/identities') return { identities: store.listIdentities().map((i) => store.identityView(i.id)) };
       if (p === '/api/board/skills') return { skills: store.skills() };
-      if (p === '/api/board/concepts') return { concepts: store.listConcepts() };
+      if (p === '/api/board/concepts') {
+        const concepts = store.listConcepts();
+        const proj = q.get('project');
+        if (!proj) return { concepts };
+        checkProjectId(proj, 'project');
+        store.needProject(proj);
+        const measured = measureConceptLinks(store, proj, {}, OWNER_READER);
+        const byConcept = new Map((measured.concepts ?? []).map((c) => [c.id, c]));
+        return {
+          project: proj,
+          measured_summary: { linked_concepts: measured.linked_concepts, total_measured_examples: measured.total_measured_examples },
+          concepts: concepts.map((c) => {
+            const m = byConcept.get(c.id);
+            return m ? { ...c, measured_count: m.measured_count, measured_examples: m.measured_examples } : { ...c, measured_count: 0, measured_examples: [] };
+          }),
+        };
+      }
       if (p === '/api/board/agents') return store.roleRoster();
       m = /^\/api\/board\/agents\/([^/]{1,400})$/.exec(p);
       if (m) {
