@@ -1,0 +1,99 @@
+/* The Library (library.js) on the tokens of board.css: the same ground, greys, type sizes, squircles
+   and key caps as the chapters. Everything is placed by library.js in window pixels. */
+.library { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.library > * { position: absolute; }
+
+
+.library .lib-top { display: flex; gap: var(--gap); font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.library .lib-film { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.library .lib-name { color: var(--ink); font-weight: 600; }
+.library .lib-count { color: var(--ink-3); text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+
+/* The search field: the key cap grey, 13 px. */
+.library .lib-search { height: 32px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
+.library .lib-search::placeholder { color: var(--ink-3); }
+.library .lib-search:focus { background: var(--hair); }
+@supports (corner-shape: squircle) { .library .lib-search { corner-shape: squircle; border-radius: 16px; } }
+
+
+.library .lib-groups { display: flex; flex-direction: column; overflow: hidden; }
+.library .lib-group, .library .lib-row { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.library .lib-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
+.library .lib-group:first-child { margin-top: 0; }
+.library .lib-group.open { color: var(--ink); }
+.library .lib-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: var(--text-size); color: var(--ink); }
+.library .lib-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.library .lib-row.pale .lib-row-text { color: var(--ink-3); }
+.library .lib-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library .lib-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.library .lib-row.on .lib-row-text { color: var(--ink); font-weight: 600; }
+.library .lib-row.on .lib-row-count { color: var(--ink); }
+
+.library .lib-group.cur, .library .lib-row.cur .lib-row-text { color: var(--ink); font-weight: 600; }
+.library .lib-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.library .lib-more { margin: 2px 0 0; }
+.library .lib-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.library .lib-face { position: relative; flex: none; overflow: hidden; border-radius: var(--r, 0); background: var(--chapter-empty); }
+
+/* The clips: each picture a squircle at its own shape; its plain label under it, else its file name
+   pale; a clip used in the film carries the film's colour, 2 px, at its left. */
+.library .lib-grid, .library .lib-results { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+.library .lib-space { position: relative; }
+.library .lib-cell { position: absolute; left: 0; top: 0; cursor: pointer; }
+.library .lib-cell .lib-pic { position: absolute; }
+.library .lib-pic, .library .lib-large, .library .lib-moment { overflow: visible; border-radius: var(--r, 0); background: none; }
+
+.library .lib-pic.empty, .library .lib-large.empty, .library .lib-moment.empty, .library .lib-face.empty { background: var(--chapter-empty); }
+.library .empty[data-still=none] { background: none; border: 1px solid var(--hair); }
+.library .lib-img, .library .lib-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
+.library .lib-cell-name { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow: hidden; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; word-break: break-word; }
+.library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
+@supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
+/* The chosen mark: four thin ink corner marks, as on the main screen. */
+.library .lib-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
+.library .lib-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }
+.library .lib-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+.library .lib-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+.library .lib-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+.library .lib-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+
+/* Search results: picture, the clip's name, one line of why with the matched words in the strong
+   weight, the time in the clip at the right. */
+.library .lib-results-head { position: absolute; left: 8px; top: 8px; margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.library .lib-result { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; cursor: pointer; }
+.library .lib-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 86px; height: 48px; }
+.library .lib-result .lib-pic { position: relative; flex: none; }
+.library .lib-result-words { flex: 1; min-width: 0; }
+.library .lib-result-name, .library .lib-why { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library .lib-result-name { font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.library .lib-result.chosen .lib-result-name { font-weight: 600; }
+.library .lib-why { font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.library .lib-why-kind { color: var(--ink-3); margin-right: 6px; }
+.library .lib-why b { font-weight: 600; color: var(--ink); }
+.library .lib-result-at { flex: none; font-size: var(--label-size); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* The chosen clip: large at its own shape; its words under or beside it. */
+.library .lib-large { position: absolute; }
+.library .lib-words { display: flex; flex-direction: column; overflow: hidden; }
+.library .lib-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+.library .lib-clip-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.library .lib-moments { display: flex; gap: 6px; margin-top: var(--gap); flex-wrap: nowrap; overflow: hidden; padding-bottom: 6px; }
+.library .lib-moment { position: relative; flex: none; padding: 0; border: 0; cursor: pointer; }
+.library .lib-moment.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); }
+.library .lib-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.library .lib-rows dt { color: var(--ink-3); }
+.library .lib-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-rows dd.lib-pale { margin: 0; }
+.library .lib-said-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.library .lib-said-line + .lib-said-line { margin-top: 4px; }
+.library .lib-said-line ~ .lib-pale { display: block; margin-top: 4px; }
+.library .lib-part { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.library .lib-part:hover { text-decoration-color: var(--ink); }
+.library .lib-rename { width: 100%; height: 24px; margin: -3px 0; padding: 0 8px; border: 0; border-radius: 6px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); outline: none; user-select: text; -webkit-user-select: text; }
+
+
+.library .lib-commands { display: flex; gap: var(--block); }
+.library .lib-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; }
+.library .lib-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
+.library .lib-command-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; }
+.library .lib-command:hover .lib-key { background: var(--hair); }

@@ -1,0 +1,972 @@
+// The Library: every clip cut0 holds and what its analysis found in each, opened over the film with
+// L and closed with Escape. The same composition as the main screen: the film's name small on top,
+// the collection in the left half, the chosen clip large in the right half with its words under it,
+// the commands as key caps bottom right. Same tokens (board.css), same squircles, same key caps.
+//
+//   left half    one search field (what is seen or said); under it the ways to narrow as plain
+//                them the clips, six across, drawn only where they are in view
+//   right half   the chosen clip large at its own shape, its moments as one row of small pictures,
+//                then what was found in it as label and value rows
+//
+import { h } from './view.js';
+
+// Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
+const COLS = 5;
+const CELL_LEAST = 70;
+const GAP = 12;
+const ROWS_IN_GROUP = 6;
+const STILLS_ASKED = 24;
+const PAGE = 100;
+// The screen's own words for two measures the daemon gives as numbers: the median frame change
+// (motion.summary) under HELD_BELOW reads as held, else moving; integrated loudness (LUFS) under
+// QUIET_BELOW reads as quiet, over LOUD_ABOVE as loud. The daemon gives no such cut of its own.
+const HELD_BELOW = 2;
+const QUIET_BELOW = -32;
+const LOUD_ABOVE = -18;
+
+let L = null;
+export const libraryOpen = () => !!L;
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// How long on screen, said as a length: 40 s, 18 min, 2 h 37 min.
+const span = (t) => {
+  const s = Math.max(0, Math.round(Number(t) || 0));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+};
+const time = (t) => { const s = Math.max(0, Math.round(Number(t) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const words = (s) => String(s ?? '').replace(/_/g, ' ').trim();
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayName = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? '')); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : null; };
+
+// A clip's shape, width over height, from the media read; 16 by 9 when it is not given.
+const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 / 9);
+const labelOf = (c) => (c && c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);
+const nameOf = (c) => labelOf(c) ?? c?.file_name ?? c?.name ?? c?.id ?? '';
+const usedOf = (c) => !!c?.film?.uses?.length;
+
+// Opens the Library over the board. `film` gives the main screen's film (for the parts' names),
+// `goPart` chooses a part there.
+export async function openLibrary({ api, project, title, film = () => null, goPart = () => {} }) {
+  if (L || !project) return;
+  L = {
+    api, project, title, film, goPart,
+    clips: [], byId: new Map(), total: 0, facets: {}, presence: null, said: '',
+    open: 'seen', narrow: {}, seen: [], sound: null,
+    list: [], chosen: 0, focus: 'grid', gcur: 0, lines: [],
+    q: '', results: null, rchosen: 0, searching: false,
+    records: new Map(), moment: 0, renaming: null, posters: new Map(),
+    stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(),
+    play: null, cells: new Map(), rows: new Map(),
+  };
+  const me = L;
+  await styled();
+  if (L !== me) return;
+  build();
+  addEventListener('keydown', onKey, true);
+  addEventListener('resize', draw);
+  draw();
+  try {
+    const first = await api.read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '1000', offset: '0' })}`);
+    let assets = first?.assets ?? [];
+    while (L === me && assets.length < (first?.matching ?? 0)) {
+      const next = await api.read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '1000', offset: String(assets.length) })}`);
+      if (!next?.assets?.length) break;
+      assets = assets.concat(next.assets);
+    }
+    if (L !== me) return;
+    me.clips = assets;
+    me.byId = new Map(assets.map((c) => [c.id, c]));
+    me.total = first?.total ?? assets.length;
+    me.facets = first?.facets ?? {};
+  } catch (e) {
+    if (L !== me) return;
+    me.said = `The library could not be read. ${e?.line ?? ''}`.trim();
+  }
+  refilter();
+  draw();
+  me.presence = await api.read(`/api/board/presence?${new URLSearchParams({ project })}`).catch(() => null);
+  if (L !== me) return;
+  me.seen = seenOf(me.presence);
+  draw();
+  // Music heard: one search, once the first pictures have had their turn.
+  await new Promise((r) => setTimeout(r, 2000));
+  if (L !== me) return;
+  const music = await searchIds('music', 'sound').catch(() => null);
+  if (L !== me) return;
+  me.sound = music;
+  draw();
+}
+
+export function closeLibrary() {
+  if (!L) return;
+  clearTimeout(again);
+  stopPlay();
+  removeEventListener('keydown', onKey, true);
+  removeEventListener('resize', draw);
+  L.el?.remove();
+  document.getElementById('board')?.removeAttribute('aria-hidden');
+  L = null;
+}
+
+// The Library's own sheet, once, before it first draws.
+function styled() {
+  if (document.querySelector('link[data-library]')) return Promise.resolve();
+  const link = h('link', { rel: 'stylesheet', href: '/library.css', 'data-library': '' });
+  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
+  document.head.append(link);
+  return done;
+}
+
+function seenOf(p) {
+  const by = new Map();
+  for (const side of [p?.film, p?.unused]) for (const kind of ['objects', 'places']) for (const o of side?.[kind] ?? []) {
+    const k = words(o.label).toLowerCase();
+    if (!k) continue;
+    const e = by.get(k) ?? { label: words(o.label), seconds: 0 };
+    e.seconds += Number(o.seconds) || 0;
+    by.set(k, e);
+  }
+  return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label));
+}
+function peopleOf(p) {
+  const by = new Map();
+  for (const side of [p?.film, p?.unused]) for (const o of side?.people ?? []) {
+    const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: o.sample_still ?? null };
+    e.seconds += Number(o.seconds) || 0;
+    e.still ??= o.sample_still ?? null;
+    by.set(o.id, e);
+  }
+  return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.id.localeCompare(b.id));
+}
+
+// Every clip a search finds, by id, page by page.
+async function searchIds(q, kind) {
+  const ids = new Set();
+  for (let offset = 0; offset < 5000; offset += PAGE) {
+    const r = await L.api.read(`/api/board/search?${new URLSearchParams({ project: L.project, q, kind, limit: String(PAGE), offset: String(offset), per: '1' })}`);
+    for (const g of r?.groups ?? []) if (g.asset?.id) ids.add(g.asset.id);
+    if (!r?.groups?.length || offset + PAGE >= (r.assets ?? 0)) break;
+  }
+  return ids;
+}
+
+// ---------- the groups: ways to narrow ----------
+
+function groupsOf() {
+  const n = L.narrow;
+  const others = (key) => L.clips.filter((c) => keep(c, key));
+  const count = (key, test) => others(key).filter(test).length;
+  const has = (c, name) => Array.isArray(c.has) && c.has.includes(name);
+  const analysed = (name) => L.clips.some((c) => has(c, name));
+  const groups = [];
+  // SEEN: the things seen most, each with its time on screen; narrowing by one asks which clips.
+  groups.push({
+    key: 'seen', title: 'Seen',
+    empty: !L.seen.length && (L.presence ? 'Not analysed yet' : null),
+    rows: L.seen.map((s) => ({ key: s.label, text: s.label, count: span(s.seconds), on: n.seen?.key === s.label,
+      pick: async () => { s.ids ??= await searchIds(s.label, 'vision').catch(() => null); return s.ids && { key: s.label, ids: s.ids }; } })),
+  });
+  const people = peopleOf(L.presence);
+  const named = people.filter((p) => p.name).length;
+  groups.push({
+    key: 'people', title: 'People',
+    empty: L.presence && (!L.presence.vision_faces_enabled || !people.length) ? 'Not analysed yet' : null,
+    head: people.length ? `${plural(people.length, 'face')}, ${named ? `${named} named` : 'none named yet'}` : null,
+    rows: people.map((p) => ({ key: p.id, person: p, text: p.name ?? '', count: span(p.seconds) })),
+  });
+  groups.push({
+    key: 'said', title: 'Said',
+    empty: L.clips.length && !analysed('speech.text') ? 'Not analysed yet' : null,
+    rows: [
+      { key: 'with', text: 'With speech', count: count('said', (c) => has(c, 'speech.text')), on: n.said?.key === 'with', pick: () => ({ key: 'with', test: (c) => has(c, 'speech.text') }) },
+      { key: 'without', text: 'Without speech', count: count('said', (c) => !has(c, 'speech.text')), on: n.said?.key === 'without', pick: () => ({ key: 'without', test: (c) => !has(c, 'speech.text') }) },
+    ],
+  });
+  // SOUND: music heard, from the sound search. Listed only once it can narrow (or to say it is not
+  // analysed); motion and loudness are not in the media read, so they are not ways to narrow.
+  const soundEmpty = L.clips.length && !analysed('sound.labels') ? 'Not analysed yet' : null;
+  if (soundEmpty || L.sound?.size) {
+    groups.push({
+      key: 'sound', title: 'Sound', empty: soundEmpty,
+      rows: L.sound?.size ? [{ key: 'music', text: 'Music', count: L.sound.size, on: n.sound?.key === 'music', pick: () => ({ key: 'music', ids: L.sound }) }] : [],
+    });
+  }
+  // TAKEN: by day, in date order, for the clips whose date taken cut0 read (a clip's day in the
+  // media read is otherwise the day it was copied).
+  const days = new Map();
+  for (const c of others('taken')) if (c.day && has(c, 'meta.taken')) days.set(c.day, (days.get(c.day) ?? 0) + 1);
+  groups.push({
+    key: 'taken', title: 'Taken',
+    empty: L.clips.length && !days.size && !n.taken ? 'Not analysed yet' : null,
+    rows: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => ({ key: d, text: dayName(d) ?? d, count: k, on: n.taken?.key === d, pick: () => ({ key: d, test: (c) => c.day === d && has(c, 'meta.taken') }) })),
+  });
+  groups.push({
+    key: 'film', title: 'In the film',
+    rows: [
+      { key: 'used', text: 'Used', count: count('film', usedOf), on: n.film?.key === 'used', pick: () => ({ key: 'used', test: usedOf }) },
+      { key: 'unused', text: 'Not used', count: count('film', (c) => !usedOf(c)), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
+    ],
+  });
+  return groups;
+}
+function keep(c, except = null) {
+  return Object.entries(L.narrow).every(([k, v]) => k === except || !v || (v.ids ? v.ids.has(c.id) : v.test(c)));
+}
+function refilter() {
+  const was = L.list[L.chosen]?.id;
+  L.list = L.clips.filter((c) => keep(c));
+  L.labeled = L.list.some((c) => labelOf(c));
+  const at = L.list.findIndex((c) => c.id === was);
+  L.chosen = at >= 0 ? at : 0;
+  L.moment = 0;
+}
+
+// ---------- pictures ----------
+
+// A clip's still at a time: asked of the daemon as the chapters screen asks, 24 at a time.
+// In and out as numbers of seconds: the daemon refuses times written as decimal strings.
+const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
+// Half a second from t, kept inside the clip: a moment at its very end, or with no length, still
+// asks for a range the daemon reads (out after in, out at most the clip's length).
+const STILL_S = 0.5;
+function clipAsk(c, t) {
+  const dur = Number(c?.duration);
+  let a = sec3(t);
+  let b = sec3(a + STILL_S);
+  if (Number.isFinite(dur) && dur > 0) {
+    const end = Math.floor(dur * 1000) / 1000;
+    b = Math.min(b, end);
+    a = Math.min(a, sec3(Math.max(0, b - STILL_S)));
+  }
+  return { project: L.project, recipe: 'range', of: { asset: c.id, in: a, out: b } };
+}
+const startOf = (c) => Math.min(1, (Number(c?.duration) || 0) / 2);
+// A still the daemon is making (pending) or has queued (waiting) is asked again AGAIN_MS later, one
+const AGAIN_MS = 1500;
+const FAILED_MS = 15000;
+function stillFor(key, ask) {
+  L.touched.add(key);
+  const s = L.stills.get(key);
+  if (s?.url || s?.status === 'none' || s?.status === 'asked' || (s && Date.now() < s.next)) return s?.url ?? null;
+  L.stills.set(key, { url: null, status: 'asked', next: Infinity });
+  L.queue.push({ key, ask });
+  askStills();
+  return null;
+}
+// What a place without its picture shows: waiting (a picture is coming) or none (there never will be).
+const stillState = (key) => (L.stills.get(key)?.status === 'none' ? 'none' : 'waiting');
+let again = 0;
+async function askStills() {
+  if (L.asking || !L.queue.length) return;
+  const me = L;
+  me.asking = true;
+  while (L === me && me.queue.length) {
+    const batch = me.queue.splice(0, STILLS_ASKED);
+    try {
+      const r = await me.api.post('/api/board/stills', { stills: batch.map((b) => b.ask) });
+      batch.forEach((b, i) => {
+        const x = r?.stills?.[i];
+        const now = Date.now();
+        if (x?.status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) me.stills.set(b.key, { url: x.url, status: 'ready' });
+        // None, or refused: final, never asked again; the place shows it cannot have a picture.
+        else if (x?.status === 'none' || x?.status === 'refused') me.stills.set(b.key, { url: null, status: 'none' });
+        else me.stills.set(b.key, { url: null, status: x?.status ?? 'failed', next: now + (x?.status === 'pending' || x?.status === 'waiting' || x?.status === 'not made' ? AGAIN_MS : FAILED_MS) });
+      });
+    } catch {
+      // A refused call: those pictures are asked again later, as failed.
+      for (const b of batch) me.stills.set(b.key, { url: null, status: 'failed', next: Date.now() + FAILED_MS });
+    }
+    if (L === me) drawSoon();
+  }
+  me.asking = false;
+  if (L === me) askLater();
+}
+// Drawn again when the soonest not-ready picture last drawn is due, so those in view ask again.
+function askLater() {
+  const me = L;
+  const due = Math.min(...[...me.touched].map((k) => me.stills.get(k)).filter((x) => x && !x.url && x.status !== 'none' && Number.isFinite(x.next)).map((x) => x.next));
+  clearTimeout(again);
+  if (Number.isFinite(due)) again = setTimeout(() => { if (L === me) draw(); }, Math.max(200, due - Date.now() + 20));
+}
+// A clip's poster, the picture the media read names for it: shown once loaded. A poster that does
+// not load (not made yet, or none) gives way to a still asked of the daemon, which says which.
+function posterOf(c, place) {
+  if (typeof c?.poster !== 'string' || !c.poster.startsWith('/media/')) return undefined;
+  const k = `${place}\u0000${c.id}`;
+  let p = L.posters.get(k);
+  if (!p) {
+    const img = h('img', { class: 'lib-img', alt: '', decoding: 'async', draggable: 'false' });
+    p = { img, state: 'loading' };
+    const me = L;
+    img.addEventListener('load', () => { p.state = 'ready'; if (L === me) drawSoon(); });
+    img.addEventListener('error', () => { p.state = 'failed'; if (L === me) drawSoon(); });
+    img.src = c.poster;
+    L.posters.set(k, p);
+  }
+  return p.state === 'failed' ? undefined : p.state === 'ready' ? p.img : null;
+}
+function clipPicture(place, c, t) {
+  const poster = posterOf(c, place);
+  if (poster !== undefined) return { img: poster, key: null };
+  const key = `clip:${c.id}@${sec3(t)}`;
+  stillFor(key, clipAsk(c, t));
+  return { img: picture(place, key), key };
+}
+// One img per place and still, kept across drawings so a picture does not flash.
+function picture(place, key) {
+  const url = L.stills.get(key)?.url;
+  if (!url) return null;
+  const k = `${place}\u0000${key}`;
+  let img = L.imgs.get(k);
+  if (!img) {
+    img = h('img', { class: 'lib-img', alt: '', decoding: 'async', draggable: 'false', src: url });
+    L.imgs.set(k, img);
+  }
+  return img;
+}
+function squircle(el, w, hh, img, key = null) {
+  Object.assign(el.style, { width: `${w}px`, height: `${hh}px` });
+  el.style.setProperty('--r', `${Math.min(0.3 * Math.min(w, hh), 22)}px`);
+  el.classList.toggle('empty', !img);
+  el.dataset.still = img ? 'ready' : key ? stillState(key) : 'waiting';
+  if (img ? el.firstChild !== img || el.childElementCount !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
+}
+
+let soon = 0;
+function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
+
+// ---------- the page ----------
+
+function build() {
+  const el = h('section', { class: 'library', 'aria-label': 'Library' });
+  const search = h('input', { class: 'lib-search', type: 'text', placeholder: 'Search what is seen or said', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search what is seen or said' });
+  search.addEventListener('focus', () => { L.focus = 'search'; drawSoon(); });
+  const grid = h('div', { class: 'lib-grid' }, h('div', { class: 'lib-space' }));
+  grid.addEventListener('scroll', () => drawGrid(), { passive: true });
+  const results = h('div', { class: 'lib-results' }, h('div', { class: 'lib-space' }));
+  results.addEventListener('scroll', () => drawResults(), { passive: true });
+  el.append(h('header', { class: 'lib-top' }), search, h('nav', { class: 'lib-groups' }), grid, results,
+    h('div', { class: 'lib-large' }), h('div', { class: 'lib-words' }), h('div', { class: 'lib-commands' }));
+  document.body.append(el);
+  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
+  L.el = el;
+  L.parts = { top: el.querySelector('.lib-top'), search, groups: el.querySelector('.lib-groups'), grid, results, large: el.querySelector('.lib-large'), words: el.querySelector('.lib-words'), commands: el.querySelector('.lib-commands') };
+}
+
+// Where everything sits at a window W by H, in window pixels.
+function layoutOf(W, H) {
+  const m = Math.round(clamp(0.03 * W, 24, 48));
+  const top = m + 14 + 28;
+  const mid = Math.round(W / 2);
+  const left = { x: m, r: mid - 20 };
+  const right = { x: mid + 20, r: W - m };
+  const bar = H - m - 22;
+  const groupsW = Math.round(clamp(0.12 * W, 176, 200));
+  const below = top + 32 + 20;
+  const gx = left.x + groupsW + 28;
+  // Room on the right for the scroll bar, so the brackets round the last column are never cut.
+  const gw = left.r - gx - 14;
+  const cols = clamp(Math.floor((gw + GAP) / (CELL_LEAST + GAP)), 3, COLS);
+  const cw = Math.floor((gw - (cols - 1) * GAP) / cols);
+  return { m, top, mid, left, right, bar, bottom: bar - 20, groupsW, below, grid: { x: gx, y: below, w: gw, h: H - m - below }, cols, cw, rowH: cw + GAP + (L?.labeled ? 34 : 0) };
+}
+
+function draw() {
+  if (!L?.el) return;
+  const W = innerWidth;
+  const H = innerHeight;
+  const lay = layoutOf(W, H);
+  L.lay = lay;
+  L.touched = new Set();
+  const P = L.parts;
+  // Top line: the film's name small, LIBRARY, and pale how many clips.
+  const n = L.list.length;
+  const count = !L.clips.length ? '' : n === L.clips.length ? plural(L.total || n, 'clip') : `${n} of ${plural(L.total || L.clips.length, 'clip')}`;
+  P.top.replaceChildren(h('span', { class: 'lib-film', text: L.title ?? '' }), h('span', { class: 'lib-name', text: 'Library' }), h('span', { class: 'lib-count', text: count }));
+  Object.assign(P.top.style, { left: `${lay.left.x}px`, top: `${lay.m}px`, width: `${lay.right.r - lay.left.x}px` });
+  Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
+  drawGroups(lay, H);
+  const showResults = !!L.results;
+  for (const [box, on] of [[P.grid, !showResults], [P.results, showResults]]) {
+    Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px`, visibility: on ? '' : 'hidden' });
+  }
+  if (showResults) drawResults(); else drawGrid();
+  drawChosen(lay, W, H);
+  drawCommands(lay);
+  askLater();
+}
+
+function drawGroups(lay, H) {
+  const P = L.parts;
+  const groups = groupsOf();
+  L.groups = groups;
+  const lines = [];
+  const kids = [];
+  for (const g of groups) {
+    const open = L.open === g.key;
+    const at = lines.length;
+    lines.push({ group: g });
+    const active = g.rows.find((r) => r.on);
+    const head = h('button', { class: `lib-group${open ? ' open' : ''}${L.focus === 'groups' && L.gcur === at ? ' cur' : ''}`, type: 'button', 'data-group': g.key, onclick: () => { L.focus = 'groups'; L.gcur = at; toggle(g); } },
+      h('span', { class: 'lib-group-title', text: g.title }),
+      active && !open ? h('span', { class: 'lib-group-on', text: active.text }) : null);
+    kids.push(head);
+    if (g.empty) { kids.push(h('p', { class: 'lib-pale', 'data-empty': g.key, text: g.empty })); continue; }
+    if (!open) continue;
+    if (g.head) kids.push(h('p', { class: 'lib-pale', 'data-head': g.key, text: g.head }));
+    const shown = g.rows.slice(0, ROWS_IN_GROUP);
+    for (const r of shown) {
+      const i = lines.length;
+      lines.push({ group: g, row: r });
+      const face = r.person ? faceOf(r.person) : null;
+      kids.push(h('button', { class: `lib-row${r.on ? ' on' : ''}${r.pale ? ' pale' : ''}${L.focus === 'groups' && L.gcur === i ? ' cur' : ''}`, type: 'button', 'data-group': g.key, 'data-row': r.key, onclick: () => { L.focus = 'groups'; L.gcur = i; pickRow(g, r); } },
+        face, L.renaming?.kind === 'person' && L.renaming.id === r.key ? renameBox(r.person.name ?? '') : r.text || !r.person ? h('span', { class: 'lib-row-text', text: r.text }) : h('span', { class: 'lib-row-text' }),
+        h('span', { class: 'lib-row-count', text: r.count == null ? '' : String(r.count) })));
+    }
+    if (g.rows.length > ROWS_IN_GROUP) kids.push(h('p', { class: 'lib-pale lib-more', text: `and ${g.rows.length - ROWS_IN_GROUP} more` }));
+  }
+  L.lines = lines;
+  L.gcur = clamp(L.gcur, 0, lines.length - 1);
+  if (L.said) kids.unshift(h('p', { class: 'lib-said', text: L.said }));
+  P.groups.replaceChildren(...kids);
+  Object.assign(P.groups.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${H - lay.m - lay.below}px` });
+  const focusInput = P.groups.querySelector('.lib-rename');
+  if (focusInput && document.activeElement !== focusInput) focusInput.focus();
+}
+function faceOf(p) {
+  const key = p.still ? `face:${p.id}` : null;
+  if (key) stillFor(key, p.still);
+  const el = h('span', { class: 'lib-face' });
+  squircle(el, 22, 22, key ? picture('face', key) : null, key);
+  return el;
+}
+function toggle(g) {
+  if (g.empty || !g.rows.length) return;
+  L.open = L.open === g.key ? null : g.key;
+  draw();
+}
+async function pickRow(g, r) {
+  if (!r.pick) return;
+  const me = L;
+  const v = r.on ? null : await r.pick();
+  if (L !== me || (!r.on && !v)) return;
+  L.narrow[g.key] = v;
+  if (!v) delete L.narrow[g.key];
+  dropResults();
+  L.focus = 'grid';
+  refilter();
+  L.parts.grid.scrollTop = 0;
+  draw();
+}
+
+// The clips, five across, only the rows in view (and one each side) in the page.
+function drawGrid() {
+  if (!L?.lay || L.results) return;
+  const { cw, rowH } = L.lay;
+  const box = L.parts.grid;
+  const space = box.firstChild;
+  const COLS = L.lay.cols;
+  const rows = Math.ceil(L.list.length / COLS);
+  space.style.height = `${rows * rowH + 8}px`;
+  const from = Math.max(0, Math.floor(box.scrollTop / rowH) - 1);
+  const to = Math.min(rows, Math.ceil((box.scrollTop + box.clientHeight) / rowH) + 1);
+  const want = new Set();
+  for (let r = from; r < to; r++) for (let k = 0; k < COLS; k++) {
+    const i = r * COLS + k;
+    const c = L.list[i];
+    if (!c) break;
+    want.add(c.id);
+    let el = L.cells.get(c.id);
+    if (!el) {
+      el = h('div', { class: 'lib-cell', 'data-clip': c.id }, h('div', { class: 'lib-pic' }), h('span', { class: 'lib-cell-name' }));
+      el.addEventListener('click', () => { L.focus = 'grid'; L.chosen = L.list.findIndex((x) => x.id === c.id); L.moment = 0; stopPlay(); draw(); });
+      L.cells.set(c.id, el);
+    }
+    const x = 8 + k * (cw + GAP);
+    const y = 8 + r * rowH;
+    el.style.transform = `translate(${x}px, ${y}px)`;
+    el.style.width = `${cw}px`;
+    const a = shapeOf(c);
+    const [pw, ph] = a >= 1 ? [cw, cw / a] : [cw * a, cw];
+    const pic = el.firstChild;
+    const got = clipPicture('grid', c, startOf(c));
+    squircle(pic, pw, ph, got.img, got.key);
+    // At its own shape, its foot on the row's line, in the middle of its place.
+    Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
+    el.style.height = `${rowH - GAP}px`;
+    const name = el.lastChild;
+    name.textContent = labelOf(c) ?? '';
+    name.style.top = `${cw + 6}px`;
+    el.classList.toggle('chosen', i === L.chosen);
+    if (el.parentNode !== space) space.append(el);
+  }
+  for (const [id, el] of L.cells) if (!want.has(id)) { el.remove(); L.cells.delete(id); }
+  // The chosen mark: four corner marks round the chosen picture, as on the main screen.
+  let mark = space.querySelector(':scope > .lib-mark');
+  const i = L.chosen;
+  const c = L.list[i];
+  if (c && L.focus !== 'results') {
+    if (!mark) { mark = h('div', { class: 'lib-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k }))); space.append(mark); }
+    const a = shapeOf(c);
+    const [pw, ph] = a >= 1 ? [cw, cw / a] : [cw * a, cw];
+    const x = 8 + (i % COLS) * (cw + GAP) + (cw - pw) / 2;
+    const y = 8 + Math.floor(i / COLS) * rowH + cw - ph;
+    Object.assign(mark.style, { transform: `translate(${x - 4}px, ${y - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
+  } else mark?.remove();
+}
+function reveal() {
+  const box = L.results ? L.parts.results : L.parts.grid;
+  const rowH = L.results ? RESULT_H : L.lay.rowH;
+  const r = L.results ? L.rchosen : Math.floor(L.chosen / L.lay.cols);
+  const y = 8 + r * rowH;
+  if (y < box.scrollTop) box.scrollTop = y - 8;
+  else if (y + rowH > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH - box.clientHeight + 8;
+}
+
+// ---------- search ----------
+
+const RESULT_H = 64;
+const SLOT = 86;
+// Results gone: their rows leave the page with them.
+function dropResults() {
+  L.results = null;
+  for (const el of L.rows.values()) el.remove();
+  L.rows.clear();
+  L.parts.results.querySelector('.lib-results-head')?.remove();
+  L.parts.results.scrollTop = 0;
+}
+async function runSearch(q) {
+  q = q.trim();
+  L.q = q;
+  dropResults();
+  if (!q) { draw(); return; }
+  const me = L;
+  me.searching = true;
+  me.results = { q, rows: [], total: null };
+  me.rchosen = 0;
+  me.focus = 'results';
+  draw();
+  try {
+    for (let offset = 0; offset < 2000; offset += PAGE) {
+      const r = await me.api.read(`/api/board/search?${new URLSearchParams({ project: me.project, q, limit: String(PAGE), offset: String(offset), per: '1' })}`);
+      if (L !== me || me.results?.q !== q) return;
+      for (const g of r?.groups ?? []) {
+        const id = g.asset?.id;
+        if (!id) continue;
+        me.results.rows.push({ clip: me.byId.get(id) ?? g.asset, m: g.moments?.[0] ?? null });
+      }
+      me.results.total = r?.assets ?? me.results.rows.length;
+      draw();
+      if (!r?.groups?.length || offset + PAGE >= (r.assets ?? 0)) break;
+    }
+  } catch (e) {
+    if (L !== me) return;
+    me.results.said = `The search did not answer. ${e?.line ?? ''}`.trim();
+  }
+  me.searching = false;
+  if (L === me) draw();
+}
+// One line saying why a result matched: what was said, seen or heard, its matched words marked.
+const KIND = { speech: 'Said', vision: 'Seen', sound: 'Heard', moment: 'Moment', music: 'Music', owner_words: 'Your words', claim: 'Noted', note: 'Note' };
+function whyOf(m) {
+  if (!m) return [];
+  const text = String(m.text ?? '');
+  const out = [h('span', { class: 'lib-why-kind', text: KIND[m.kind] ?? '' })];
+  let at = 0;
+  const marks = (Array.isArray(m.marks) ? m.marks : []).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  const body = h('span', { class: 'lib-why-text' });
+  for (const [a, b] of marks) {
+    if (a < at) continue;
+    body.append(text.slice(at, a), h('b', { text: text.slice(a, b) }));
+    at = b;
+  }
+  body.append(text.slice(at));
+  out.push(body);
+  return out;
+}
+function drawResults() {
+  if (!L?.results) return;
+  const box = L.parts.results;
+  const space = box.firstChild;
+  const rows = L.results.rows;
+  const head = space.querySelector(':scope > .lib-results-head') ?? space.appendChild(h('p', { class: 'lib-results-head' }));
+  head.textContent = L.results.said ?? (L.results.total == null ? 'Searching' : L.results.total ? `${plural(L.results.total, 'clip')} for "${L.results.q}"` : `Nothing seen or said matches "${L.results.q}"`);
+  space.style.height = `${rows.length * RESULT_H + 40}px`;
+  const top = 30;
+  const from = Math.max(0, Math.floor((box.scrollTop - top) / RESULT_H) - 1);
+  const to = Math.min(rows.length, Math.ceil((box.scrollTop + box.clientHeight) / RESULT_H) + 1);
+  const want = new Set();
+  const w = L.lay.grid.w;
+  for (let i = from; i < to; i++) {
+    const { clip: c, m } = rows[i];
+    want.add(i);
+    let el = L.rows.get(i);
+    if (!el || el.dataset.clip !== c.id) {
+      el?.remove();
+      el = h('div', { class: 'lib-result', 'data-clip': c.id }, h('div', { class: 'lib-slot' }, h('div', { class: 'lib-pic' })),
+        h('div', { class: 'lib-result-words' }, h('p', { class: 'lib-result-name' }), h('p', { class: 'lib-why' })), h('span', { class: 'lib-result-at' }));
+      el.addEventListener('click', () => { L.focus = 'results'; L.rchosen = i; L.moment = 0; stopPlay(); draw(); });
+      L.rows.set(i, el);
+    }
+    el.dataset.clip = c.id;
+    el.style.transform = `translate(8px, ${top + i * RESULT_H}px)`;
+    // Clear of the scroll bar; every picture in one slot so the words line up.
+    el.style.width = `${w}px`;
+    const a = shapeOf(c);
+    const ph = 48;
+    const pw = Math.min(SLOT, ph * a);
+    const t = m?.at?.in_s ?? startOf(c);
+    const got = clipPicture('result', c, t);
+    const pic = el.firstChild.firstChild;
+    squircle(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key);
+    const name = el.querySelector('.lib-result-name');
+    name.textContent = nameOf(c);
+    el.querySelector('.lib-why').replaceChildren(...whyOf(m));
+    el.querySelector('.lib-result-at').textContent = m?.at ? time(m.at.in_s) : '';
+    el.classList.toggle('chosen', i === L.rchosen && L.focus === 'results');
+    if (el.parentNode !== space) space.append(el);
+  }
+  for (const [i, el] of L.rows) if (!want.has(i)) { el.remove(); L.rows.delete(i); }
+}
+
+// ---------- the chosen clip ----------
+
+function chosenClip() {
+  if (L.results) return L.results.rows[L.rchosen]?.clip ?? null;
+  return L.list[L.chosen] ?? null;
+}
+function recordOf(c) {
+  if (!c) return null;
+  const r = L.records.get(c.id);
+  if (r !== undefined) return r;
+  L.records.set(c.id, null);
+  const me = L;
+  me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project })}`)
+    .then((rec) => { if (L === me) { me.records.set(c.id, rec ?? false); drawSoon(); } }, () => { if (L === me) { me.records.set(c.id, false); drawSoon(); } });
+  return null;
+}
+// What the record holds, by observation name (the newest of each), and each name's list.
+function obsOf(rec) {
+  const one = new Map();
+  const all = new Map();
+  for (const o of rec?.observations ?? []) {
+    if (!all.has(o.name)) all.set(o.name, []);
+    all.get(o.name).push(o);
+    one.set(o.name, o);
+  }
+  return { one: (n) => one.get(n)?.value ?? null, all: (n) => all.get(n) ?? [] };
+}
+function momentsOf(rec) {
+  return obsOf(rec).all('segment.moment').map((o) => ({ in: o.about?.in_s ?? 0, out: o.about?.out_s ?? 0, why: o.value?.why ?? [] })).sort((a, b) => a.in - b.in);
+}
+function rowsOf(c, rec) {
+  const o = obsOf(rec);
+  const rows = [];
+  const label = labelOf(rec ?? c) ?? labelOf(c);
+  rows.push(['Label', label, label ? null : 'No label yet', 'label']);
+  const seen = (o.one('vision.labels')?.labels ?? []).slice(0, 6).map((l) => words(Array.isArray(l) ? l[0] : l)).filter(Boolean);
+  if (seen.length) rows.push(['Seen', seen.join(', '), null, 'seen']);
+  const people = o.one('vision.people');
+  const faces = o.one('vision.faces');
+  if (people || faces) {
+    const most = Number(people?.max) || 0;
+    const fc = Number(faces?.count) || 0;
+    const parts = [most ? `Up to ${plural(most, 'person', 'people')} at once` : 'No one seen'];
+    if (fc) parts.push(`${plural(fc, 'face')}, unnamed`);
+    rows.push(['People', parts.join(', '), null, 'people']);
+  }
+  const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);
+  if (lines.length) rows.push(['Said', lines.slice(0, 2), lines.length > 2 ? `and ${lines.length - 2} more ${lines.length - 2 === 1 ? 'line' : 'lines'}` : null, 'said']);
+  const sound = (o.one('sound.labels')?.labels ?? []).slice(0, 4).map((l) => words(Array.isArray(l) ? l[0] : l)).filter(Boolean);
+  const lufs = Number(o.one('loudness.summary')?.integrated);
+  const loud = Number.isFinite(lufs) ? (lufs < QUIET_BELOW ? 'quiet' : lufs > LOUD_ABOVE ? 'loud' : 'even') : null;
+  if (sound.length || loud) rows.push(['Sound', [sound.join(', '), loud].filter(Boolean).join('; '), null, 'sound']);
+  const motion = o.one('motion.summary');
+  if (motion && Number.isFinite(Number(motion.median))) rows.push(['Motion', Number(motion.median) < HELD_BELOW ? 'Held' : 'Moving', null, 'motion']);
+  const taken = rec?.taken ?? o.one('meta.taken');
+  const tDay = dayName(taken?.day ?? taken?.time);
+  if (tDay) rows.push(['Taken', `${tDay}${/T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1] ? `, ${/T(\d{2}:\d{2})/.exec(taken.time)[1]}` : ''}`, null, 'taken']);
+  const cam = rec?.camera ?? o.one('meta.camera');
+  const camera = [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device || null;
+  if (camera) rows.push(['Camera', camera, null, 'camera']);
+  const uses = (rec?.film ?? c.film)?.uses ?? [];
+  if (uses.length) rows.push(['Used in', usesOf(uses), null, 'used']);
+  return rows;
+}
+// The parts a clip is used in, by the main screen's names, each once, in film order.
+function usesOf(uses) {
+  const f = L.film?.();
+  const seen = new Map();
+  for (const u of uses) {
+    if (seen.has(u.scene)) continue;
+    const node = f?.byId?.get(u.scene);
+    const v = node?.versions?.find((x) => x.branch === u.version || x.id === u.version);
+    seen.set(u.scene, { scene: u.scene, name: node?.name ?? 'A part', version: v && !v.now ? v.label : null });
+  }
+  return [...seen.values()];
+}
+
+function drawChosen(lay, W, H) {
+  const P = L.parts;
+  const c = chosenClip();
+  if (!c) {
+    P.large.style.display = 'none';
+    P.words.replaceChildren(...(L.clips.length && !L.results ? [h('p', { class: 'lib-pale', text: 'No clip matches.' })] : []));
+    Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px` });
+    return;
+  }
+  const rec = recordOf(c);
+  const a = shapeOf(c);
+  const moments = rec ? momentsOf(rec) : [];
+  L.moment = clamp(L.moment, 0, Math.max(0, moments.length - 1));
+  const m = moments[L.moment] ?? null;
+  const fromSearch = L.results?.rows[L.rchosen]?.m?.at?.in_s;
+  const t = m ? m.in : fromSearch ?? startOf(c);
+  // The words: name, a small line, the moments, then the rows.
+  const kids = [h('p', { class: 'lib-clip-name', text: nameOf(c) })];
+  const sub = [time(c.duration)];
+  if (m) sub.push(`moment ${L.moment + 1} of ${moments.length}`);
+  kids.push(h('p', { class: 'lib-clip-sub', text: sub.join(', ') }));
+  const upright = a < 1;
+  const rw = lay.right.r - lay.right.x;
+  // An upright clip stands at most half the right half wide, its words beside it.
+  const uph = upright ? Math.max(120, Math.min(0.68 * H, lay.bottom - lay.top, (0.5 * rw - 32) / a)) : 0;
+  const ww0 = upright ? rw - uph * a - 32 : rw;
+  const n = Math.max(1, moments.length);
+  const mh = Math.min(upright ? 56 : 40, (ww0 - (n - 1) * 6) / n / a);
+  const mw = mh * a;
+  if (moments.length) {
+    const strip = h('div', { class: 'lib-moments', 'data-count': String(moments.length) });
+    moments.forEach((x, i) => {
+      const key = `clip:${c.id}@${x.in}`;
+      stillFor(key, clipAsk(c, x.in));
+      const pic = h('button', { class: `lib-moment${i === L.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), onclick: () => { L.moment = i; stopPlay(); draw(); } });
+      squircle(pic, mw, mh, picture(`moment${i}`, key), key);
+      strip.append(pic);
+    });
+    kids.push(strip);
+  }
+  const dl = h('dl', { class: 'lib-rows' });
+  if (rec === null && !L.records.has(c.id)) recordOf(c);
+  for (const [k, v, pale, id] of rec || rec === false ? rowsOf(c, rec || null) : []) {
+    let dd;
+    if (id === 'label' && L.renaming?.kind === 'clip' && L.renaming.id === c.id) dd = h('dd', {}, renameBox(v ?? ''));
+    else if (id === 'said') dd = h('dd', {}, ...v.map((line) => h('span', { class: 'lib-said-line', text: line })), pale ? h('span', { class: 'lib-pale', text: pale }) : null);
+    else if (id === 'used') dd = h('dd', {}, ...v.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
+    else dd = h('dd', { class: v ? '' : 'lib-pale', text: v ?? pale });
+    dd.dataset.row = id;
+    dl.append(h('dt', { text: k }), dd);
+  }
+  if (rec === false) dl.append(h('dt', { text: '' }), h('dd', { class: 'lib-pale', text: 'Its analysis could not be read.' }));
+  kids.push(dl);
+  P.words.replaceChildren(...kids);
+  P.words.dataset.clip = c.id;
+  const focusInput = P.words.querySelector('.lib-rename');
+  if (focusInput && document.activeElement !== focusInput) focusInput.focus();
+  // The picture: as large as it can be at its own shape, the words under it (wide) or beside it
+  // (upright), never down onto the commands.
+  let pw;
+  let ph;
+  let wx;
+  let wy;
+  let ww;
+  if (!upright) {
+    ww = rw;
+    Object.assign(P.words.style, { width: `${ww}px`, maxHeight: '' });
+    const need = P.words.scrollHeight;
+    ph = Math.max(80, Math.min(0.5 * H, lay.bottom - lay.top - need - 24, rw / a));
+    pw = ph * a;
+    wx = lay.right.x;
+    wy = lay.top + ph + 24;
+  } else {
+    ph = uph;
+    pw = ph * a;
+    wx = lay.right.x + pw + 32;
+    wy = lay.top;
+    ww = lay.right.r - wx;
+  }
+  Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
+  P.large.style.display = '';
+  Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
+  const key = `clip:${c.id}@${t}`;
+  stillFor(key, clipAsk(c, t));
+  const img = picture('large', key);
+  const video = L.play?.clip === c.id ? L.play.el : null;
+  squircle(P.large, pw, ph, img, key);
+  if (video && video.parentNode !== P.large) P.large.append(video);
+  P.large.dataset.clip = c.id;
+}
+
+// Back on the main screen, with the part chosen there.
+function goTo(scene) {
+  const go = L.goPart;
+  closeLibrary();
+  queueMicrotask(() => go(scene));
+}
+
+// ---------- rename ----------
+
+function renameBox(value) {
+  const input = h('input', { class: 'lib-rename', type: 'text', value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name' });
+  return input;
+}
+async function saveRename(text) {
+  const r = L.renaming;
+  if (!r) return;
+  L.renaming = null;
+  const next = text.trim() || null;
+  const op = r.kind === 'clip'
+    ? { op: 'asset_label', project: L.project, asset: r.id, label: next }
+    : { op: 'name_person', project: L.project, person: r.id, name: next };
+  const me = L;
+  draw();
+  try { await me.api.act([op]); } catch (e) {
+    if (L !== me) return;
+    me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
+    draw();
+    return;
+  }
+  if (L !== me) return;
+  if (r.kind === 'clip') {
+    me.records.delete(r.id);
+    const c = me.byId.get(r.id);
+    if (c) Object.assign(c, { label: next ?? c.file_name, label_source: next ? 'owner' : 'filename' });
+  } else me.presence = await me.api.read(`/api/board/presence?${new URLSearchParams({ project: me.project })}`).catch(() => me.presence);
+  if (L === me) draw();
+}
+
+// ---------- play ----------
+
+function stopPlay() {
+  if (!L?.play) return;
+  L.play.el.pause();
+  L.play.el.remove();
+  L.play = null;
+}
+function play() {
+  const c = chosenClip();
+  if (!c?.url) return;
+  if (L.play?.clip === c.id) {
+    const v = L.play.el;
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+    draw();
+    return;
+  }
+  stopPlay();
+  const rec = L.records.get(c.id);
+  const m = rec ? momentsOf(rec)[L.moment] : null;
+  const el = h('video', { class: 'lib-video', playsinline: true, preload: 'auto' });
+  el.src = c.url;
+  const from = m?.in ?? L.results?.rows[L.rchosen]?.m?.at?.in_s ?? 0;
+  el.addEventListener('loadedmetadata', () => { el.currentTime = Math.min(from, Math.max(0, (el.duration || from) - 0.1)); }, { once: true });
+  el.addEventListener('play', drawSoon);
+  el.addEventListener('pause', drawSoon);
+  el.addEventListener('ended', () => { stopPlay(); drawSoon(); });
+  L.play = { clip: c.id, el };
+  el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+  draw();
+}
+
+// ---------- commands and keys ----------
+
+function drawCommands(lay) {
+  const playing = !!L.play && !L.play.el.paused;
+  const renaming = !!L.renaming;
+  const inSearch = L.focus === 'search';
+  const person = L.focus === 'groups' && L.lines[L.gcur]?.row?.person;
+  const cmds = renaming
+    ? [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
+    : inSearch
+      ? [{ id: 'search', keys: ['Return'], label: 'Search' }, { id: 'back', keys: ['Esc'], label: 'Back' }]
+      : [
+        { id: 'clips', keys: ['←', '→'], label: 'Clips' },
+        { id: 'search', keys: ['/'], label: 'Search' },
+        chosenClip()?.url && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' },
+        (chosenClip() || person) && { id: 'rename', keys: ['R'], label: person ? 'Name' : 'Rename' },
+        { id: 'back', keys: ['Esc'], label: 'Back' },
+      ].filter(Boolean);
+  L.parts.commands.replaceChildren(...cmds.map((c) => h('button', { class: 'lib-command', type: 'button', 'data-command': c.id, onclick: () => command(c.id) },
+    ...c.keys.map((k) => h('span', { class: 'lib-key', text: k })), h('span', { class: 'lib-command-label', text: c.label }))));
+  Object.assign(L.parts.commands.style, { right: `${lay.m}px`, bottom: `${lay.m}px` });
+}
+function command(id) {
+  if (id === 'search') { if (L.focus === 'search') runSearch(L.parts.search.value); else L.parts.search.focus(); return; }
+  if (id === 'play') return play();
+  if (id === 'rename') return startRename();
+  if (id === 'save') return saveRename(L.el.querySelector('.lib-rename')?.value ?? '');
+  if (id === 'back') return escape();
+  if (id === 'clips') { L.focus = 'grid'; L.parts.search.blur(); draw(); }
+}
+function startRename() {
+  const row = L.focus === 'groups' ? L.lines[L.gcur]?.row : null;
+  if (row?.person) L.renaming = { kind: 'person', id: row.person.id };
+  else { const c = chosenClip(); if (!c) return; L.renaming = { kind: 'clip', id: c.id }; }
+  draw();
+}
+function escape() {
+  if (L.renaming) { L.renaming = null; draw(); return; }
+  if (document.activeElement === L.parts.search) { L.parts.search.blur(); L.focus = L.results ? 'results' : 'grid'; draw(); return; }
+  if (L.play) { stopPlay(); draw(); return; }
+  if (L.results) { dropResults(); L.focus = 'grid'; L.parts.search.value = ''; draw(); return; }
+  closeLibrary();
+}
+function onKey(ev) {
+  if (!L) return;
+  // While the Library is open every key is its own; nothing reaches the main screen.
+  ev.stopPropagation();
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key;
+  const inRename = ev.target instanceof HTMLInputElement && ev.target.classList.contains('lib-rename');
+  if (inRename) {
+    if (k === 'Enter') { ev.preventDefault(); saveRename(ev.target.value); } else if (k === 'Escape') { ev.preventDefault(); escape(); }
+    return;
+  }
+  if (ev.target === L.parts.search) {
+    if (k === 'Enter') { ev.preventDefault(); runSearch(L.parts.search.value); L.parts.search.blur(); } else if (k === 'Escape') { ev.preventDefault(); escape(); } else if (k === 'ArrowDown') { ev.preventDefault(); L.parts.search.blur(); L.focus = L.results ? 'results' : 'grid'; draw(); }
+    return;
+  }
+  const done = () => { ev.preventDefault(); };
+  if (k === '/') { done(); L.parts.search.focus(); L.parts.search.select(); return; }
+  if (k === 'Escape') { done(); escape(); return; }
+  if (k === ' ') { done(); play(); return; }
+  if (k === 'r' || k === 'R') { done(); startRename(); return; }
+  if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); L.moment += k === 'ArrowLeft' ? -1 : 1; stopPlay(); draw(); return; }
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
+  done();
+  if (L.focus === 'groups') return groupKey(k);
+  if (L.results) {
+    if (k === 'ArrowUp' || k === 'ArrowDown') { L.rchosen = clamp(L.rchosen + (k === 'ArrowUp' ? -1 : 1), 0, L.results.rows.length - 1); L.focus = 'results'; }
+    else if (k === 'ArrowLeft') L.focus = 'groups';
+    else if (k === 'Enter') return enter();
+    L.moment = 0; stopPlay(); draw(); reveal();
+    return;
+  }
+  const i = L.chosen;
+  if (k === 'Enter') return enter();
+  const COLS = L.lay.cols;
+  if (k === 'ArrowLeft' && i % COLS === 0) { L.focus = 'groups'; draw(); return; }
+  const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLS, ArrowDown: COLS }[k];
+  const to = clamp(i + d, 0, L.list.length - 1);
+  L.focus = 'grid';
+  if (to !== i) { L.chosen = to; L.moment = 0; stopPlay(); }
+  draw();
+  reveal();
+}
+// Return on a clip used in the film goes to its first part on the main screen.
+function enter() {
+  const c = chosenClip();
+  const uses = c?.film?.uses ?? [];
+  if (uses.length) goTo(uses[0].scene);
+}
+function groupKey(k) {
+  const line = L.lines[L.gcur];
+  if (k === 'ArrowUp') L.gcur = Math.max(0, L.gcur - 1);
+  else if (k === 'ArrowDown') L.gcur = Math.min(L.lines.length - 1, L.gcur + 1);
+  else if (k === 'ArrowRight') L.focus = L.results ? 'results' : 'grid';
+  else if (k === 'ArrowLeft' && line?.row) L.gcur = L.lines.findIndex((x) => x.group === line.group && !x.row);
+  else if (k === 'Enter') { if (line?.row) return pickRow(line.group, line.row); if (line) { toggle(line.group); L.gcur = L.lines.findIndex((x) => x.group === line.group && !x.row); return draw(); } }
+  draw();
+}

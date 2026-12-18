@@ -115,3 +115,8 @@
 .chapters .asked-who, .chapters .asked-earlier { font-size: var(--label-size); line-height: var(--label-line); }
 
 .chapters p.chapter-title { margin: 0; font-size: var(--text-size); line-height: 18px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.chapters .chapter-door { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; }
+.chapters .chapter-fixed > .chapter-door { position: absolute; pointer-events: auto; }
+.chapters .chapter-door:hover .chapter-key { background: var(--hair); }
+.chapters.lib-door { position: fixed; z-index: 11; right: 7vw; top: calc((max(44px, 5vh) - 22px) / 2); display: flex; }

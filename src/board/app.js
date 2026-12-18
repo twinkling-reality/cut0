@@ -3,12 +3,13 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, CanvasRefusal } from './model.js';
-import { only } from './view.js';
+import { only, h } from './view.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
+import { openLibrary, closeLibrary, libraryOpen } from './library.js';
 
 const root = document.getElementById('board');
 const api = createApi();
@@ -288,6 +289,8 @@ addEventListener('keydown', (ev) => {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
+  // L opens the Library (library.js) over the film; while it is open its own keys take every key.
+  if (ev.key === 'l' || ev.key === 'L') { ev.preventDefault(); on.library(); return; }
   // "/" gives the keys to the ask line.
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
@@ -376,6 +379,28 @@ function chapterDo(id) {
   }
 }
 on.chapter = chapterDo;
+let libDoor = null;
+on.library = () => {
+  if (st.gone || !st.read || !st.project || libraryOpen()) return;
+  stopChapterPlay();
+  if (st.ask.on) on.askCancel();
+  openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart: (id) => { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); } });
+  libDoor?.remove();
+  libDoor = h('div', { class: 'chapters lib-door' }, h('button', { class: 'chapter-door', type: 'button', 'data-command': 'film', onmousedown: (ev) => ev.preventDefault(), onclick: () => closeLibrary() },
+    h('span', { class: 'chapter-key', text: 'Esc' }), h('span', { class: 'chapter-command-label', text: 'Film' })));
+  document.body.append(libDoor);
+  const door = libDoor;
+  const place = () => {
+    const r = document.querySelector('body > .library .lib-top')?.getBoundingClientRect();
+    if (r?.width) Object.assign(door.style, { right: `${innerWidth - r.right}px`, top: `${r.top + r.height / 2 - 11}px` });
+  };
+  const watch = new MutationObserver(() => {
+    if (!libraryOpen() && !document.querySelector('body > .library')) { door.remove(); watch.disconnect(); removeEventListener('resize', place); draw(); return; }
+    place();
+  });
+  watch.observe(document.body, { childList: true });
+  addEventListener('resize', place);
+};
 on.askOpen = () => {
   if (st.gone || !st.read || !askTarget(st, chosenOf(st))) return;
   st.ask.on = true;

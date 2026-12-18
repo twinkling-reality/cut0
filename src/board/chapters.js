@@ -481,7 +481,11 @@ export function renderChapters(root, st, on) {
   }
   for (const x of [column, asked]) if (x) x.style.visibility = list || playing ? 'hidden' : '';
   if (list) lower.style.visibility = 'hidden';
-  fixed.replaceChildren(...[filmName, list, bar].filter(Boolean));
+  const door = h('button', { class: 'chapter-door', type: 'button', 'data-command': 'library', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.library?.() },
+    h('span', { class: 'chapter-key', text: 'L' }), h('span', { class: 'chapter-command-label', text: 'Library' }));
+  Object.assign(door.style, { right: `${EDGE.right * W}px`, top: `${(line - PAGE.keys) / 2}px` });
+  filmName.style.maxWidth = `${Math.max(0, room - 160)}px`;
+  fixed.replaceChildren(...[filmName, door, list, bar].filter(Boolean));
   const wordsEnd = Math.max(wordsTop, ...[column, asked].filter((x) => x && !list).map((x) => x.getBoundingClientRect().bottom));
   const askY = playing ? band.askTop : Math.min(band.askTop, wordsEnd + LOWER.clear);
   const ask = renderAsk(top, st, on, askTarget(st, ch), { left: band.left, bottom: H - askY - LOWER.ask, right: askY + LOWER.ask > band.keysTop - 4 ? bar.getBoundingClientRect().left : band.right });
