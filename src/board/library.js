@@ -114,7 +114,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     for (const g of copies.groups) for (const x of g.copies ?? []) if (typeof x?.asset === 'string') me.copies.set(x.asset, (g.copies ?? []).length - 1);
   }
   const idsOf = (r) => (Array.isArray(r?.lines) ? new Set(r.lines.map((x) => x?.asset).filter((x) => typeof x === 'string')) : null);
-  if (idsOf(cam) && idsOf(back)) me.delivery = { camera: idsOf(cam), background: idsOf(back) };
+  if (idsOf(cam) && idsOf(back) && idsOf(cam).size + idsOf(back).size) me.delivery = { camera: idsOf(cam), background: idsOf(back) };
   draw();
   // Music heard: one search, once the first pictures have had their turn.
   await new Promise((r) => setTimeout(r, 2000));
