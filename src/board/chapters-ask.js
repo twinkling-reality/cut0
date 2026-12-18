@@ -11,29 +11,35 @@ function textWidth(text) {
   return ctx.measureText(text).width;
 }
 function wordLines(text, room, most) {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean);
   const lines = [];
   let line = '';
-  for (const w of String(text ?? '').split(/\s+/).filter(Boolean)) {
-    const next = line ? `${line} ${w}` : w;
+  let k = 0;
+  for (; k < words.length; k++) {
+    const next = line ? `${line} ${words[k]}` : words[k];
     if (textWidth(next) <= room) { line = next; continue; }
     if (!line || lines.length === most - 1) break;
     lines.push(line);
-    line = textWidth(w) <= room ? w : '';
-    if (!line) break;
+    line = '';
+    k--;
   }
-  if (line && lines.length < most) lines.push(line);
+  if (k >= words.length) { if (line) lines.push(line); return lines; }
+  let last = line || words[k];
+  while (last && textWidth(`${last}…`) > room) last = last.includes(' ') ? last.slice(0, last.lastIndexOf(' ')) : last.slice(0, -1);
+  if (last || !lines.length) lines.push(`${last}…`);
+  else lines[lines.length - 1] = `${lines.at(-1)}…`;
   return lines;
 }
 
 export function askTarget(st, ch) {
   if (!ch) return null;
   const part = ch.part.node;
-  if (st.chap.compare && ch.version) {
+  if (ch.down && ch.version) {
     const v = ch.version;
     const branch = [v.branch, v.id].find((x) => typeof x === 'string' && /^b\d+$/.test(x)) ?? null;
     return { label: `Ask about ${v.label}`, part: part.id, ...(branch ? { branch } : { scene: part.id }) };
   }
-  if (ch.question && !ch.version) return { label: 'Ask about this question', part: part.id, scene: part.id };
+  if (ch.question) return { label: 'Ask about this question', part: part.id, scene: part.id };
   return { label: `Ask the agents about ${part.name}`, part: part.id, scene: part.id };
 }
 
@@ -53,7 +59,7 @@ export function askedBlock(st, partId, room, { titleOf, agoOf }) {
   const sent = st.ask.sent?.part === partId && !asks.some((a) => a.text === st.ask.sent.text) ? st.ask.sent : null;
   const latest = refused ?? sent ?? asks[0] ?? null;
   if (!latest) return null;
-  const kids = [h('p', { class: 'asked-label', text: 'Asked' }), h('p', { class: 'asked-question', text: wordLines(latest.text, room, 1).join(' ') })];
+  const kids = [h('p', { class: 'asked-label', text: 'Asked' }), h('p', { class: 'asked-question' }, ...wordLines(latest.text, room, ASK.answer).map((t) => h('span', { class: 'asked-question-line', text: t })))];
   if (refused) kids.push(h('p', { class: 'asked-refused', text: refused.line }));
   else if (sent || latest.status !== 'answered') kids.push(h('p', { class: 'asked-waiting', text: 'Waiting for an answer' }));
   else {

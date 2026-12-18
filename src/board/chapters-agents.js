@@ -93,13 +93,6 @@ export function createAgents(api, changed) {
   };
 }
 
-export function agentsTag(view, { right, top }) {
-  const n = view.working.length;
-  const tag = h('div', { class: 'agents-tag' }, h('span', { class: 'agents-tag-label', text: 'Agents working' }), h('span', { class: `agents-tag-value${n ? '' : ' none'}`, text: String(n) }));
-  Object.assign(tag.style, { right: `${right}px`, top: `${top}px` });
-  return tag;
-}
-
 export function agentsList(view, { right, top, bottom }) {
   const rowH = 44;
   const fits = Math.max(1, Math.floor((bottom - top - 24 - 22 - 22) / rowH));

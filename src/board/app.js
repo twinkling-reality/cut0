@@ -5,11 +5,10 @@ import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, refusalWords, CanvasRefusal } from './model.js';
 import { only } from './view.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, openOffered } from './chapters.js';
+import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget } from './chapters-ask.js';
 import { createAgents } from './chapters-agents.js';
-import { compareList } from './chapters-compare.js';
 
 const root = document.getElementById('board');
 const api = createApi();
@@ -29,7 +28,7 @@ const st = {
   // The owner's asks to the agents (/api/board/asks, newest first), and the ask line: whether it has
   // the keys, the last one sent until the read has it, and the last refusal, each by part.
   asks: [], ask: { on: false, text: '', sent: null, refused: null },
-  chap: { chosen: 0, pick: 0, why: false, play: null, want: null, compare: false, agents: false, shown: new Set() },
+  chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set() },
 };
 
 // A part has a picture to come when its preview names one that did not fail.
@@ -136,6 +135,9 @@ async function askPreviews() {
   if (Number.isFinite(next)) asking = setTimeout(askPreviews, Math.max(1000, next));
 }
 
+// First frames: every part's picture (all are in the window), and the chosen part's versions.
+// One call at a time, at most STILLS_ASKED in it; a still waiting a turn or not made is asked about
+// again soon, one with none in a while, and a URL near its expiry again.
 const STILLS_ASKED = 24;
 const REST_MS = 120;
 const stillLater = new Map(); // preview id: when to ask again, in ms
@@ -145,8 +147,8 @@ const deeper = new Map();
 const retried = new Set();
 function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
 function inView() {
-  const cmp = st.chap.compare ? compareList(st, chosenOf(st)).filter((x) => !x.empty).map((x) => previewOf(x.it)) : [];
-  return [...cmp, ...st.row.items.map((r) => previewOf(r.it)), ...(st.row.versions ?? []).map((r) => previewOf(r.it))];
+  const vrow = versionsRow(st, chosenOf(st), innerWidth).filter((x) => !x.empty).map((x) => previewOf(x.it));
+  return [...st.row.items.map((r) => previewOf(r.it)), ...vrow];
 }
 async function askStills() {
   if (stillsBusy || st.gone || !st.project || document.hidden) return;
@@ -262,12 +264,20 @@ const camera = createCamera(st, {
   moved: () => moveMap(root, st),
   rested: () => draw(),
   choose(key) {
+    if (key.startsWith('vrow:')) {
+      const ch = chosenOf(st);
+      const k = ch ? ch.list.findIndex((v) => `vrow:${v.id}` === key) : -1;
+      if (k < 0) return;
+      if (ch.down && k === ch.pick) return;
+      stopChapterPlay();
+      Object.assign(st.chap, { focus: 'versions', pick: k, why: false, want: null });
+      st.said = '';
+      draw();
+      return;
+    }
     const r = st.row.byKey.get(key);
-    if (!r || st.chap.compare) return;
-    if (r.part !== st.chap.chosen) { stopChapterPlay(); Object.assign(st.chap, { chosen: r.part, pick: 0, why: false, want: null }); st.said = ''; }
-    const ch = chosenOf(st);
-    const k = r.v && ch ? ch.list.indexOf(r.v) : 0;
-    st.chap.pick = Math.max(0, k);
+    if (!r) return;
+    if (r.part !== st.chap.chosen || st.chap.focus !== 'film') { stopChapterPlay(); Object.assign(st.chap, { chosen: r.part, pick: 0, focus: 'film', why: false, want: null }); st.said = ''; }
     draw();
   },
 });
@@ -280,20 +290,25 @@ addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
   // "/" gives the keys to the ask line.
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
-  if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); if (!st.chap.compare) camera.fit(); return; }
-  if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); if (!st.chap.compare) camera.toPart(st.chap.chosen); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Enter: 'open', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
+  if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
 });
 // The chapters are laid out at the window's size, the same part chosen.
 addEventListener('resize', () => { if (!st.read) return; camera.hold(); st.cam = { x: 0, y: 0, k: 1 }; rowOut(); draw(); });
+// The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
+// its versions; a number answers its open question; W opens the question's whole background. In the
+// versions: Left and Right choose among them; Up goes back to the film; U picks the one chosen.
+// Space plays the chosen picture large (asking for its preview first when it is not made). A key does
+// nothing when its command is not shown.
 function chooseChapter(i) {
   const n = st.row.items.length;
   if (!n) return;
   const to = Math.min(n - 1, Math.max(0, i));
-  if (to !== st.chap.chosen) { stopChapterPlay(); Object.assign(st.chap, { chosen: to, pick: 0, why: false, want: null }); st.said = ''; }
+  if (to !== st.chap.chosen) { stopChapterPlay(); Object.assign(st.chap, { chosen: to, pick: 0, focus: 'film', why: false, want: null }); st.said = ''; }
   draw();
   camera.show(chosenOf(st)?.key);
 }
@@ -330,32 +345,23 @@ function chapterDo(id) {
     if (st.chap.agents) st.chap.agents = false;
     else if (st.chap.play) stopChapterPlay();
     else if (st.chap.why) st.chap.why = false;
-    else if (st.chap.compare) back();
     draw();
     return;
   }
   if (id === 'send') { if (shown.has('send')) on.askSend(); return; }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
-  if (id === 'back') { if (st.chap.compare) { back(); draw(); } return; }
   if (id === 'agents') { if (shown.has('agents')) { st.chap.agents = !st.chap.agents; draw(); } return; }
   if (id === 'left' || id === 'right') {
     const d = id === 'left' ? -1 : 1;
-    if (st.chap.compare) {
+    if (ch.down) {
       const pick = Math.min(ch.list.length - 1, Math.max(0, ch.pick + d));
       if (pick !== ch.pick) { Object.assign(st.chap, { pick, want: null }); st.said = ''; draw(); }
     } else chooseChapter(st.chap.chosen + d);
     return;
   }
-  if (id === 'up' || id === 'down') {
-    if (st.chap.compare || !shown.has('versions')) return;
-    const pick = Math.min(ch.list.length - 1, Math.max(0, ch.pick + (id === 'up' ? 1 : -1)));
-    if (pick !== ch.pick) { Object.assign(st.chap, { pick, why: false, want: null }); st.said = ''; draw(); camera.show(chosenOf(st)?.key); }
-    return;
-  }
-  if (id === 'open') {
-    if (!st.chap.compare && shown.has('open') && openOffered(ch)) { stopChapterPlay(); Object.assign(st.chap, { compare: true, why: false, want: null }); st.said = ''; draw(); }
-    return;
-  }
+  // Down goes into the chosen part's versions, at the one in the film; Up goes back to the film.
+  if (id === 'down') { if (shown.has('down')) { Object.assign(st.chap, { focus: 'versions', pick: 0, why: false, want: null }); st.said = ''; draw(); } return; }
+  if (id === 'up') { if (shown.has('up')) { Object.assign(st.chap, { focus: 'film', pick: 0, want: null }); st.said = ''; draw(); } return; }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
   if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); st.chap.pick = 0; on.choose(ch.part.node.id, ch.version); } return; }
   if (id === 'why') { if (shown.has('why') && ch.question?.context) { st.chap.why = !st.chap.why; draw(); } return; }
@@ -368,11 +374,6 @@ function chapterDo(id) {
     st.chap.why = false;
     act((r) => pickRead(r, q.id, o.id));
   }
-}
-function back() {
-  stopChapterPlay();
-  Object.assign(st.chap, { compare: false, want: null });
-  st.said = '';
 }
 on.chapter = chapterDo;
 on.askOpen = () => {

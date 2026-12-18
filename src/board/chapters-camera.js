@@ -104,11 +104,9 @@ export function createCamera(st, { moved, rested, choose, root }) {
     toPart(i) {
       const r = st.row.items[i];
       if (!r) return;
-      const vs = st.row.versions.filter((v) => v.part === i);
-      const rt = st.row.routes.find((x) => x.part === i);
-      const x0 = Math.min(r.x, rt?.up ?? r.x);
-      const x1 = Math.max(r.x + r.w, ...vs.map((v) => v.x + v.w));
-      const y0 = Math.min(r.y, ...vs.map((v) => v.y));
+      const x0 = r.x;
+      const x1 = r.x + r.w;
+      const y0 = r.y;
       const y1 = r.y + r.h + 40;
       const n = st.row.band;
       const k = kOf(Math.min(((n.right - n.left) * 0.85) / Math.max(1, x1 - x0), ((n.bottom - n.top) * 0.85) / Math.max(1, y1 - y0)));
@@ -132,7 +130,7 @@ export function createCamera(st, { moved, rested, choose, root }) {
       return true;
     },
     wheel(ev) {
-      if (st.chap.compare || st.chap.play) return;
+      if (st.chap.play || ev.clientY > st.row.box.y1 + 8) return;
       ev.preventDefault();
       hold();
       const dx = ev.deltaX;
@@ -142,7 +140,10 @@ export function createCamera(st, { moved, rested, choose, root }) {
       input();
     },
     panStart(ev) {
-      if (ev.button !== 0 || st.chap.compare || ev.target.closest('button, input, .chapter-chosen, .chapter-asked-place, .chapter-fixed > *')) return;
+      if (ev.button !== 0) return;
+      const ver = ev.target.closest?.('.chapter-versions .item[data-key]');
+      if (ver) { choose(ver.dataset.key); return; }
+      if (ev.clientY > st.row.box.y1 + 8 || ev.target.closest('button, input, .chapter-chosen, .chapter-asked-place, .chapter-fixed > *')) return;
       hold();
       pan = { x: ev.clientX, y: ev.clientY, cam: { ...st.cam }, moved: false, trail: [], target: ev.target };
       const move = (e) => {
