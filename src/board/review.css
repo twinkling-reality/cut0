@@ -7,39 +7,50 @@
 
 
 .review .rv-groups { display: flex; flex-direction: column; overflow: hidden; }
-.review .rv-group, .review .rv-row, .review .rv-nothing { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.review .rv-group, .review .rv-row, .review .rv-more, .review .rv-nothing { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
 .review .rv-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
 .review .rv-group:first-child { margin-top: 0; }
 .review .rv-group.open { color: var(--ink); }
-.review .rv-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: var(--text-size); color: var(--ink); }
+.review .rv-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: var(--text-track); font-size: var(--text-size); color: var(--ink); }
 .review .rv-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .review .rv-row.pale .rv-row-text, .review .rv-row.pale .rv-row-count { color: var(--ink-3); }
 .review .rv-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review .rv-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .review .rv-row.on .rv-row-text { color: var(--ink); font-weight: 600; }
 .review .rv-row.on .rv-row-count { color: var(--ink); }
-.review .rv-nothing { height: 24px; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.review .rv-nothing.open { color: var(--ink-2); }
-.review .rv-none { margin: 0; height: 22px; font-size: var(--text-size); line-height: 22px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-more, .review .rv-nothing { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.review .rv-none { margin: 0; height: 24px; font-size: var(--text-size); line-height: 24px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
 .review .rv-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
 
 .review .rv-list { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; padding-left: 8px; box-sizing: border-box; }
+.review .rv-space { position: relative; }
 .review .rv-list-empty { margin: 2px 0 0; }
-.review .rv-line { display: flex; align-items: center; gap: var(--gap); width: 100%; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; color: var(--ink-2); cursor: pointer; }
-.review .rv-at { flex: none; width: 40px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.review .rv-part { flex: none; min-width: 0; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.review .rv-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.review .rv-line.chosen .rv-text { color: var(--ink); font-weight: 600; }
-.review .rv-line.chosen .rv-at, .review .rv-line.chosen .rv-part { color: var(--ink-2); }
+.review .rv-part { position: absolute; left: 0; top: 0; margin: 0; height: 22px; font-size: var(--label-size); line-height: 22px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-line { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); text-align: left; color: var(--ink); cursor: pointer; }
+.review .rv-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 64px; height: 48px; }
+.review .rv-pic { position: relative; flex: none; display: block; }
+.review .rv-line-words { flex: 1; min-width: 0; display: block; }
+.review .rv-at { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.review .rv-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.review .rv-line.chosen .rv-text { font-weight: 600; }
+
+/* The film's picture at a finding or note, small in its row and large for the chosen one: a
+   squircle at its own shape; the tone just off the ground while it is on its way. A still with
+   bars cut off it fills its squircle like any other. */
+.review .rv-large, .review .rv-pic { overflow: visible; border-radius: var(--r, 0); background: none; }
+.review .rv-large.empty, .review .rv-pic.empty { background: var(--chapter-empty); }
+.review .rv-large .picture, .review .rv-pic .picture { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: cover; border-radius: var(--r, 0); }
+@supports (corner-shape: squircle) { .review .rv-large, .review .rv-large .picture, .review .rv-pic, .review .rv-pic .picture { corner-shape: squircle; } }
 
 
 .review .rv-words { display: flex; flex-direction: column; overflow: hidden; }
-.review .rv-title { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.review .rv-message { margin: var(--gap) 0 0; max-width: 34em; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); user-select: text; -webkit-user-select: text; }
-.review .rv-rows { display: grid; grid-template-columns: 84px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.review .rv-by { margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); user-select: text; -webkit-user-select: text; }
+.review .rv-by + .rv-sentence { margin-top: 2px; }
+.review .rv-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .review .rv-rows dt { color: var(--ink-3); }
-.review .rv-rows dd { margin: 0; min-width: 0; max-width: 34em; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }
-.review .rv-rows dd.rv-looks { color: var(--ink-2); }
+.review .rv-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }
