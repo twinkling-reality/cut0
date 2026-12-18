@@ -602,13 +602,13 @@ function drawRight(lay, H) {
     const also = (Array.isArray(c.altLabel) ? c.altLabel : []).filter(Boolean);
     if (also.length) put('Also called', also.join(', '), 'also');
     const n = countOf(c);
-    put('In your footage', n ? `${num(n)} ${n === 1 ? 'moment' : 'moments'}` : 'Not found yet', 'footage', !n);
+    if (n) put('In your footage', `${num(n)} ${n === 1 ? 'moment' : 'moments'}`, 'footage');
     const parts = partsUsing(c.id);
-    put('In the film', parts.length ? parts.join(', ') : 'Not used yet', 'film', !parts.length);
+    if (parts.length) put('In the film', parts.join(', '), 'film');
     const s = skillOf(c.id);
     const first = metOf(s) ? dayName(s.met[0].time) : null;
-    put('Met', first ?? (metOf(s) ? 'Yes' : 'Not yet'), 'met', !metOf(s));
-    put('Learned', s?.learned ? 'Yes' : 'No', 'learned', !s?.learned);
+    if (metOf(s)) put('Met', first ?? 'Yes', 'met');
+    if (s?.learned) put('Learned', 'Yes', 'learned');
     if (exs.length) {
       const clip = nameOf(T.clips.get(exs[T.cell].asset));
       if (clip) put('Clip', clip, 'clip');
