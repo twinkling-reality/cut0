@@ -11,6 +11,7 @@
 import { h } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { MOVE, calmNow } from './motion.js';
+import { setPicture, boxOf, faceCrop } from './picture.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
 const COLS = 5;
@@ -144,9 +145,10 @@ function seenOf(p) {
 function peopleOf(p) {
   const by = new Map();
   for (const side of [p?.film, p?.unused]) for (const o of side?.people ?? []) {
-    const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: secondsAsk(o.sample_still) };
+    const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: secondsAsk(o.sample_still), box: boxOf(o.sample_box) };
     e.seconds += Number(o.seconds) || 0;
     e.still ??= secondsAsk(o.sample_still);
+    e.box ??= boxOf(o.sample_box);
     by.set(o.id, e);
   }
   return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.id.localeCompare(b.id));
@@ -348,13 +350,6 @@ function picture(place, key) {
 function fadeIn(img) {
   if (!calmNow()) img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
 }
-function squircle(el, w, hh, img, key = null) {
-  Object.assign(el.style, { width: `${w}px`, height: `${hh}px` });
-  el.style.setProperty('--r', `${Math.min(0.3 * Math.min(w, hh), 22)}px`);
-  el.classList.toggle('empty', !img);
-  el.dataset.still = img ? 'ready' : key ? stillState(key) : 'waiting';
-  if (img ? el.firstChild !== img || el.childElementCount !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
-}
 
 let soon = 0;
 function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
@@ -466,7 +461,11 @@ function faceOf(p) {
   const key = p.still ? `face:${p.id}` : null;
   if (key) stillFor(key, p.still);
   const el = h('span', { class: 'lib-face' });
-  squircle(el, 22, 22, key ? picture('face', key) : null, key);
+  // The whole frame, placed so the face is in the middle, when the read says where the face is in
+  // a clip of a known shape.
+  const clip = L.byId.get(p.still?.of?.asset);
+  const crop = p.box && clip?.width > 0 && clip?.height > 0 ? faceCrop(p.box, clip.width / clip.height, 22) : null;
+  setPicture(el, 22, 22, key ? picture('face', key) : null, key ? stillState(key) : 'waiting', crop);
   return el;
 }
 function toggle(g) {
@@ -519,7 +518,7 @@ function drawGrid() {
     const [pw, ph] = a >= 1 ? [cw, cw / a] : [cw * a, cw];
     const pic = el.firstChild;
     const got = clipPicture('grid', c, startOf(c));
-    squircle(pic, pw, ph, got.img, got.key);
+    setPicture(pic, pw, ph, got.img, got.key ? stillState(got.key) : 'waiting');
     // At its own shape, its foot on the row's line, in the middle of its place.
     Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
     el.style.height = `${rowH - GAP}px`;
@@ -649,7 +648,7 @@ function drawResults() {
     const t = m?.at?.in_s ?? startOf(c);
     const got = clipPicture('result', c, t);
     const pic = el.firstChild.firstChild;
-    squircle(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key);
+    setPicture(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key ? stillState(got.key) : 'waiting');
     const name = el.querySelector('.lib-result-name');
     name.textContent = nameOf(c);
     el.querySelector('.lib-why').replaceChildren(...whyOf(m));
@@ -772,7 +771,7 @@ function drawChosen(lay, W, H) {
       const key = `clip:${c.id}@${x.in}`;
       stillFor(key, clipAsk(c, x.in));
       const pic = h('button', { class: `lib-moment${i === L.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), onclick: () => { L.moment = i; stopPlay(); draw(); } });
-      squircle(pic, mw, mh, picture(`moment${i}`, key), key);
+      setPicture(pic, mw, mh, picture(`moment${i}`, key), key ? stillState(key) : 'waiting');
       strip.append(pic);
     });
     kids.push(strip);
@@ -823,7 +822,7 @@ function drawChosen(lay, W, H) {
   stillFor(key, clipAsk(c, t));
   const img = picture('large', key);
   const video = L.play?.clip === c.id ? L.play.el : null;
-  squircle(P.large, pw, ph, img, key);
+  setPicture(P.large, pw, ph, img, key ? stillState(key) : 'waiting');
   if (video && video.parentNode !== P.large) P.large.append(video);
   P.large.dataset.clip = c.id;
 }

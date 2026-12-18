@@ -17,7 +17,7 @@
 
 .library .lib-groups { display: flex; flex-direction: column; overflow: hidden; }
 .library .lib-group, .library .lib-row { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.library .lib-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
+.library .lib-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .library .lib-group:first-child { margin-top: 0; }
 .library .lib-group.open { color: var(--ink); }
 .library .lib-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: var(--text-size); color: var(--ink); }

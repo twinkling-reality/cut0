@@ -35,9 +35,7 @@
 .breakdown .empty[data-still=none] { background: none; border: 1px solid var(--hair); }
 .breakdown .bd-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r, 0); }
 /* A face: the whole frame placed by breakdown.js inside the picture and cut to its squircle. */
-.breakdown .bd-crop { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r, 0); }
-.breakdown .bd-crop > .bd-img { border-radius: 0; }
-@supports (corner-shape: squircle) { .breakdown .bd-pic, .breakdown .bd-large, .breakdown .bd-img, .breakdown .bd-crop { corner-shape: squircle; } }
+@supports (corner-shape: squircle) { .breakdown .bd-pic, .breakdown .bd-large, .breakdown .bd-img { corner-shape: squircle; } }
 .breakdown .bd-cell-words { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; font-size: var(--label-size); line-height: var(--label-line); }
 .breakdown .bd-cell-name { max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-align: center; color: var(--ink-2); }
 .breakdown .bd-cell.chosen .bd-cell-name { color: var(--ink); }

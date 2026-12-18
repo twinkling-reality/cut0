@@ -7,6 +7,7 @@ import { currentOf, inFilm } from './model.js';
 import { agentsList, agoOf } from './chapters-agents.js';
 import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
+import { pictureCorner } from './picture.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
@@ -274,7 +275,7 @@ function drawMap(map, st, ch) {
     if (!seen(b)) { el.style.display = 'none'; continue; }
     el.classList.toggle('empty', r.empty);
     Object.assign(el.style, { display: '', left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
-    el.style.setProperty('--r', `${0.35 * Math.min(b.w, b.h)}px`);
+    el.style.setProperty('--r', `${pictureCorner(b.w, b.h)}px`);
     const img = r.empty ? null : still(st, r);
     if (!r.empty) shapeOf(st.media.get(`still:${r.key}`));
     if (img ? el.firstChild !== img || el.children.length !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
@@ -459,7 +460,7 @@ export function renderChapters(root, st, on) {
     el.classList.toggle('replaced', r.v.state === 'superseded');
     el.classList.toggle('chosen', !!ch && ch.key === r.key);
     Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-    el.style.setProperty('--r', `${Math.min(0.35 * Math.min(r.w, r.h), 28)}px`);
+    el.style.setProperty('--r', `${pictureCorner(r.w, r.h)}px`);
     const img = r.empty ? null : still(st, r);
     if (!r.empty) shapeOf(st.media.get(`still:${r.key}`));
     if (img ? el.firstChild !== img || el.children.length !== 1 : el.firstChild) el.replaceChildren(...(img ? [img] : []));
@@ -490,7 +491,7 @@ export function renderChapters(root, st, on) {
     if (!large) large = top.appendChild(h('div', { class: 'chapter-large' }));
     large.dataset.key = ch.key;
     Object.assign(large.style, { left: `${band.left}px`, top: `${st.row.vt}px`, width: `${hh * a}px`, height: `${hh}px` });
-    large.style.setProperty('--r', `${Math.min(0.35 * hh, 28)}px`);
+    large.style.setProperty('--r', `${pictureCorner(hh, hh)}px`);
     const img = r && !r.empty ? st.media.get(`still:${r.key}`) : null;
     if (img?.dataset.trim) playing.style.setProperty('object-view-box', img.dataset.trim);
     if (large.lastChild !== playing) large.replaceChildren(...(img ? [img.cloneNode()] : []), playing);

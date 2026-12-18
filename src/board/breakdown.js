@@ -10,6 +10,7 @@
 import { h } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { MOVE, calmNow } from './motion.js';
+import { setPicture, boxOf, faceCrop } from './picture.js';
 
 // The Library's own measures (library.js: layoutOf, the cells, the still asks), so the list, the
 // pictures and the large picture sit in its boxes. Four pictures across where it has five: a name
@@ -21,7 +22,6 @@ const LINE_H = 24;
 const WORD_LINE = 14;
 // The pictures' box fades out over its last 32 px (breakdown.css).
 const FADE = 32;
-const FACE_ROOM = 2.4;
 const STILLS_ASKED = 24;
 const STILL_S = 0.5;
 const AGAIN_MS = 1500;
@@ -50,21 +50,6 @@ const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
 // A clip's shape, width over height, from the media read; 16 by 9 when it is not given.
 const shaped = (c) => c?.width > 0 && c?.height > 0;
 const shapeOf = (c) => (shaped(c) ? c.width / c.height : 16 / 9);
-// A face's box as the presence read gives it, [x, y from the top, width, height] in shares of the
-function boxOf(b) {
-  if (!Array.isArray(b) || b.length !== 4 || !b.every((v) => Number.isFinite(v))) return null;
-  const [x0, y0, x1, y1] = [b[0], b[1], b[0] + b[2], b[1] + b[3]].map((v) => clamp(v, 0, 1));
-  return x1 > x0 && y1 > y0 ? [x0, y0, x1 - x0, y1 - y0] : null;
-}
-// Where the whole frame sits in a square picture of `side` px so the face is in its middle: the
-// square is FACE_ROOM face heights across, at most the frame's shorter side, and never leaves the
-// frame. `a` is the frame's width over its height.
-function faceCrop([x, y, w, hh], a, side) {
-  const s = Math.min(FACE_ROOM * hh, a, 1);
-  const k = side / s;
-  return { x: -clamp((x + w / 2) * a - s / 2, 0, a - s) * k, y: -clamp(y + hh / 2 - s / 2, 0, 1 - s) * k, w: a * k, h: k };
-}
-
 // The two sides and the three kinds as the presence read names them, and as the screen says them.
 const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not in the film' }];
 const KINDS = [
@@ -298,19 +283,8 @@ function picture(place, key) {
   }
   return img;
 }
-function squircle(el, w, hh, img, key, crop = null) {
-  Object.assign(el.style, { width: `${w}px`, height: `${hh}px` });
-  el.style.setProperty('--r', `${Math.min(0.35 * Math.min(w, hh), 28)}px`);
-  el.classList.toggle('empty', !img);
-  el.dataset.still = img ? 'ready' : !key || B.stills.get(key)?.status === 'none' ? 'none' : 'waiting';
-  let kid = img;
-  if (img && crop) {
-    kid = el.firstChild?.classList.contains('bd-crop') ? el.firstChild : h('div', { class: 'bd-crop' });
-    if (kid.firstChild !== img) kid.replaceChildren(img);
-    Object.assign(img.style, { left: `${crop.x}px`, top: `${crop.y}px`, width: `${crop.w}px`, height: `${crop.h}px` });
-  } else img?.removeAttribute('style');
-  if (kid ? el.firstChild !== kid || el.childElementCount !== 1 : el.firstChild) el.replaceChildren(...(kid ? [kid] : []));
-}
+// Whether a picture's still is coming (waiting) or never will (none).
+const stillState = (key) => (!key || B.stills.get(key)?.status === 'none' ? 'none' : 'waiting');
 // The chosen mark: four thin ink corner marks, as in the Library.
 const markEl = () => h('div', { class: 'bd-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k })));
 
@@ -466,7 +440,7 @@ function drawGrid() {
       const [pw, ph] = sizeIn(cw, src);
       if (src) stillFor(src.key, src.ask);
       const pic = el.firstChild;
-      squircle(pic, pw, ph, src ? picture('grid', src.key) : null, src?.key, src?.box ? faceCrop(src.box, src.shape, cw) : null);
+      setPicture(pic, pw, ph, src ? picture('grid', src.key) : null, stillState(src?.key), src?.box ? faceCrop(src.box, src.shape, cw) : null);
       Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
       el.lastChild.style.top = `${cw + 6}px`;
     }
@@ -570,7 +544,7 @@ function drawChosen(lay, H) {
     P.large.style.display = '';
     Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
     const img = picture('large', src.key);
-    squircle(P.large, ph * a, ph, img, src.key);
+    setPicture(P.large, ph * a, ph, img, stillState(src.key));
     P.large.dataset.id = item.id;
     if (img && src.box) face = { x: lay.right.x + src.box[0] * ph * a, y: lay.top + src.box[1] * ph, w: src.box[2] * ph * a, h: src.box[3] * ph };
   } else P.large.style.display = 'none';

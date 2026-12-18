@@ -81,3 +81,8 @@ p { margin: 0; }
   .frame-key, .frame-label, .frame-command { transition: none; }
   .frame-command:active { transform: none; }
 }
+
+/* A picture's cut (picture.js): the whole frame placed inside, cut to the picture's squircle. */
+.pic-crop { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r, 0); }
+.pic-crop > img { border-radius: 0; }
+@supports (corner-shape: squircle) { .pic-crop { corner-shape: squircle; } }
