@@ -5,6 +5,8 @@
 //
 //   { "part": "opening", "version": "v2", "after": "v1", "line": "...", "preview": "renders/x.mp4",
 //     "fcp": "Opening v2", "fps": "24000/1001", "preview_from_s": 0,
+//     "titles": [...], "pieces": [...], "meant": [...], "edit_table": "tables/x.tsv",
+//     "shots": [{ "media", "in", "out", "rec", "peak", "what", "why", "method", "join",
 //
 //   { "title": "...", "sub": "...", "shots": [{ "num", "media", "in", "peak", "out", "what", "why", "join" }] }
 //       named <part>-<version>.json: its part and version come from the file name.
@@ -20,7 +22,10 @@
 // A why, method, join or liked of false says "none, and take none over from the version before":
 // the shot then carries that field's name in "stops".
 //
+// A shot's trans_out, scale, speed and reframe, and the version's titles, pieces and meant, are
+//
 // Fields this reader does not know the meaning of (cols, among others) are left out and named in
+// left_out, never given a meaning; so is any value named above that cannot be read.
 //
 // A shot the file does not say enough about (no piece named, no in and out, or an in and out that
 // give no length) stays in its place with "unusable", a plain line that says what is wrong with
@@ -30,6 +35,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { VIDEO_EXT } from '../media.mjs';
 import { looksLikeFile, WITHHELD } from '../door-filter.mjs';
+import { transitionOf, percentOf, scaleOf, reframeOf, stretchesOf } from './extras.mjs';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_SHOTS = 2000;
@@ -38,8 +44,14 @@ export const MAX_ENTRIES = 20000;
 const MAX_NAME = 120;
 const MAX_TEXT = 2000;
 const PREVIEW_TAIL = '-preview';
-const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s']);
-const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked']);
+const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s', 'titles', 'pieces', 'meant', 'edit_table']);
+const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked', 'trans_out', 'scale', 'speed', 'reframe']);
+// How a shot is shown beyond its range: the name the file gives, the name it is kept under, and
+// its reader.
+const SHOWN = [['trans_out', 'transition_out', transitionOf], ['scale', 'scale', scaleOf], ['speed', 'speed', percentOf], ['reframe', 'reframe', reframeOf]];
+// The version's own lists, in its own clock.
+const LISTS = [['titles', {}], ['pieces', { file: true }], ['meant', {}]];
+const MAX_PATH = 1000;
 const MAX_SAID = 500;
 // What a shot says in words, each of which the version before may hand on.
 const SAID = ['why', 'method', 'join'];
@@ -158,6 +170,13 @@ export function readVersion(raw, file) {
     const liked = likedOf(s.liked);
     if (s.liked !== undefined && s.liked !== null && s.liked !== false && !liked) leftOut.add('shots.liked');
     const stops = [...SAID, 'liked'].filter((k) => s[k] === false);
+    const shown = {};
+    for (const [name, as, read] of SHOWN) {
+      if (s[name] === undefined || s[name] === null) continue;
+      const got = read(s[name]);
+      if (got === null) leftOut.add(`shots.${name}`);
+      else shown[as] = got;
+    }
     shots.push({
       ...(media ? { media } : {}),
       ...(times ? {} : { in: tin, out: tout }),
@@ -167,6 +186,7 @@ export function readVersion(raw, file) {
       ...Object.fromEntries(['what', ...SAID].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
       ...(s.keep ? { keep: true } : {}),
       ...(liked ? { liked } : {}),
+      ...shown,
       ...(stops.length ? { stops } : {}),
       ...(unusable ? { unusable } : {}),
     });
@@ -174,12 +194,26 @@ export function readVersion(raw, file) {
     else usable++;
   }
   if (!usable) return { problem: `none of its ${doc.shots.length === 1 ? 'shots' : `${doc.shots.length} shots`} can be used (${first})` };
+  // A list the file does not give is not there at all: an empty one says "none".
+  const lists = {};
+  for (const [name, opts] of LISTS) {
+    if (doc[name] === undefined || doc[name] === null) continue;
+    const got = stretchesOf(doc[name], opts);
+    if (got === null) leftOut.add(name);
+    else lists[name] = got;
+  }
+  const table = text(doc.edit_table, MAX_PATH);
+  if (doc.edit_table !== undefined && doc.edit_table !== null && !table) leftOut.add('edit_table');
+  // An edit table counts in frames. It is checked with the frame rate its own version file gives
+  // and no other: a file that names a table and gives no fps has fps named as left out.
+  if (table && fps === null) leftOut.add('fps');
   return {
     version: {
       part, version,
       title: text(doc.title, 300), line: text(doc.line) ?? text(doc.sub),
       after: text(doc.after, MAX_NAME), fcp: text(doc.fcp, 300), preview: text(doc.preview, 1000),
       fps, preview_from_s: from !== null && from >= 0 ? from : null,
+      ...lists, ...(table ? { edit_table: table } : {}),
       shots, left_out: [...leftOut].sort(),
     },
   };
@@ -226,12 +260,16 @@ export function plainFile(file) {
   } catch { return null; }
 }
 
-export function namedPreview(root, jsonFile, named) {
+// A file a version file names itself (its preview, a rendered piece, its edit table), when it is
+// a plain file inside the root reached through no link and of one of the kinds asked for: its
+// path, or null.
+export const TABLE_EXT = new Set(['.tsv']);
+export function namedPreview(root, jsonFile, named, kinds = VIDEO_EXT) {
   if (typeof named !== 'string' || !named || named.includes('\0')) return null;
   for (const base of [root, path.dirname(jsonFile)]) {
     const file = path.resolve(base, named);
     if (file === root || !file.startsWith(root + path.sep)) continue;
-    if (!VIDEO_EXT.has(path.extname(file).toLowerCase())) continue;
+    if (!kinds.has(path.extname(file).toLowerCase())) continue;
     let real;
     try { real = fs.realpathSync(file); } catch { continue; }
     if (real === file && plainFile(file)) return file;

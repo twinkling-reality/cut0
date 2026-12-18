@@ -92,9 +92,33 @@ it means you have not said, never that you dislike the shot. cut0 keeps it as
 record. It is shown and counted, and nothing in cut0 reads it as your verdict or makes a rule of
 it.
 
+A shot may say how it is shown, beyond its range. Each is optional, and a file that leaves one
+out says nothing about it:
+
+| On a shot | What the file gives | Kept as |
+| --- | --- | --- |
+| `trans_out` | How the shot goes over into the next: text `"kind:frames"` (`"dissolve:12"`) or `{"kind": "dissolve", "frames": 12}`. A kind alone (`"cut"`) is fine. | `transition_out`: `{kind, frames}`, `frames` null when the file gives none. |
+| `scale` | Its size in percent, 100 for full size. | `scale`, a number. |
+| `speed` | Its speed in percent, as a number or as text (`"50"`, `"50%"`). | `speed`, a number. |
+| `reframe` | Where the picture is centred over the shot: text `"seconds:centre;seconds:centre"` (`"0:0.5;1.5:0.3"`) or a list of `{"at_s", "y", "x"}` with `x` optional. `y` runs from 0 at the top to 1 at the bottom, `x` from 0 at the left to 1 at the right. | `reframe`: a list of `{at_s, y, x}`. |
+
+The version may give three lists, each in the version's own clock (seconds in its movie), and
+may name its edit table:
+
+| On the version | What it is |
+| --- | --- |
+| `titles` | `[{"from_s", "to_s", "what"}]`: the titles and when each shows. |
+| `pieces` | `[{"from_s", "to_s", "file", "what"}]`: a finished rendered piece that covers those seconds. `file` is looked for as the movie is: inside the folder, through no link. Each piece comes back with `found`, and a plain `line` when it is not there. |
+| `meant` | `[{"from_s", "to_s", "what"}]`: the stretches this version means to change. |
+| `edit_table` | The version's edit table, a tab-separated `.tsv` file, as a path inside the folder ([The two checks](#the-two-checks)). Give `fps` with it: the table counts in frames. |
+
+A list is read whole or not at all: with one entry that cannot be read (no `from_s`, a `to_s`
+that is not after it, a piece with no `file`) the whole list is left out and named, so an entry
+cut0 could not read is never taken for one that went. An empty list says "none".
+
 Fields cut0 does not know the meaning of (`cols`, among others) are left out and named in
-`left_out` on the board read, as is an `fps`, a `preview_from_s`, a `rec` or a `liked` that
-cannot be read. They are never given a meaning.
+`left_out` on the board read, as is any value named above that cannot be read (`fps`,
+`shots.rec`, `shots.scale`, `titles` and so on). They are never given a meaning.
 
 ## What a file becomes
 
@@ -142,11 +166,18 @@ piece and its `what`. Each shot matches one shot at most, the best overlap first
 | --- | --- |
 | `new` | No shot of the version before is this shot. |
 | `same` | It was there, with the same source range (within one frame) and in the same order. |
+| `adjusted` | It was there, with the same source range and in the same order, and it is shown another way: its transition, scale, speed or reframe differs. |
 | `trimmed` | It was there, and its source range changed. |
 | `moved` | It was there, and it stands elsewhere in the order now (`trimmed: true` as well when its range changed too). |
 | null | There is no version before. |
 
-A shot that was there carries `was`: its number, label and source range in the version before.
+Any shot that was there and is shown another way carries `adjusted`, the list of what differs
+(`transition_out`, `scale`, `speed`, `reframe`), whatever its `change` is. Only what both files
+give is compared: a scale only one of the two versions writes is not said to have changed. Write
+it in both for cut0 to tell.
+
+A shot that was there carries `was`: its number, label and source range in the version before,
+and what it had there of what is adjusted now.
 One frame is the file's `fps`, else the project's own Final Cut rate, else the movie's; with none
 known a range is the same only when it is equal.
 
@@ -159,14 +190,15 @@ and no `why_from`.
 A `method` and a `join` say how a shot is cut against its neighbours, so they are taken over (with
 `method_from` and `join_from`) only while the shot is `same` and the shot before it and the shot
 after it are `same` too and are the ones that stood there. `false` stops them as it stops a why.
+A shot that is `adjusted` is not `same`: how it joins is not taken over from it.
 
 **A liked carries exactly as a why does:** a shot whose file gives no `liked` and that was in the
 version before takes that shot's, with `liked_from` naming where it was first written. A `liked`
 in the file wins, and `"liked": false` stops it.
 
 **On the version:** `whys` (written in this file), `whys_carried`, `liked` (shots with a liked,
-written or carried), and against the version before `new`, `same`, `trimmed`, `moved`, `removed`
-and `lost_liked` (counts; null, not 0, where there is no version before); `before`
+written or carried), and against the version before `new`, `same`, `adjusted`, `trimmed`,
+`moved`, `removed` and `lost_liked` (counts; null, not 0, where there is no version before); `before`
 (`{id, version, branch, by}`, where `by` is `after` or `order`); and `removed_shots`: the shots
 of the version before that are gone, each as that version had it (`shot`, `row`, `media`,
 `clip`, `what`, `why`, `source_in_s`, `source_out_s`, `keep`, `liked`). You often say you
@@ -181,27 +213,171 @@ it with `warning: true`: "2 shots the owner liked in opening v1 were removed or 
 v2". The version is taken in all the same. A shot that only moved is not lost. No warning is
 built on `keep`.
 
+**Titles and rendered pieces.** When this file and the one before both give `titles`, the
+version carries `titles_changed`: `{appeared, gone, moved}`, each a list of titles, a moved one
+with `was` (its times before). A title is the same title when its words are the same. Likewise
+`pieces_changed` for `pieces`, a piece being the same piece when it names the same file. When
+either file leaves the list out, that one is null: nothing is said to have gone.
+
 None of this is written down: it is worked out from the files as they are now, so a file that
 arrives late or is saved again changes another version only through the chain the files name.
 
 **What an agent gets.** In its own story read (`cut0://story/<project>`) a followed version's
 option carries `followed` with the counts above, `changes` (the `change` of each shot by its
 number, with `liked` as the `said` text where one is reported) and `lost_liked_shots` (`shot`,
-`how`, `said`). No reason, never your quoted words, no other word of the file, no name and no
-path.
+`how`, `said`). Of the rest it gets counts only, and only of what there is: `shown` (how many
+shots give a transition, a scale, a speed, a reframe), `titles`, `pieces`, `pieces_missing` and
+`meant` (how many), `titles_changed` and `pieces_changed` (how many appeared, went, moved),
+`edit_table` (`status`, `rows`, `faults`, `warnings`), `movie_checks` (`status`, `findings`,
+and how many of each kind) and, for a version with a movie and a version before,
+`movie_compare` (`status`, the `counts`, and `stretches`: each flagged stretch with its
+`kind`, the number it goes by and its seconds). No reason, never your quoted words, no title,
+no finding in words, no other word of the file, no name and no path.
+
+## The two checks
+
+Both run with no call from anyone, and what they find is a warning: the version is taken in all
+the same.
+
+**The edit table.** When the file names one in `edit_table`, cut0 reads it and runs its edit
+table checker on it (overlaps and gaps on the storyline, a source range past the end of its clip,
+a length that does not fit its frames at its speed, a clip used twice, a song that does not start
+on one of its real starts, a spoken line with no fade). It goes by what cut0 knows of the
+project: each clip's length, each song's real starts, and which clips are copies of one another.
+A row's clip is matched as a shot's is. Files the table names are never looked for: cut0 opens
+nothing outside the followed folder. The version carries `edit_table`:
+
+- `status`: `checked`; `missing` (no such `.tsv` file in the folder); `unread` (it could not be
+  opened, or is too large); `not checked` (the version file gives no `fps`: the table is
+  checked at the frame rate its own file gives and no other, so none is taken from Final Cut or
+  from the movie, and `fps` is named in the version's `left_out`).
+- when checked: `rows`, `rows_matched` (rows whose clip cut0 has), `songs_with_starts`, `fps`,
+  `faults`, `warnings` and `notes` (counts), `fault_kinds` and `warning_kinds`,
+  `findings` (each with `level`, `check`, `row` and the checker's own `message`), and
+  `unread_lines` with `parse_errors` when a line of the table could not be read.
+- `line`, the same in one sentence: "the edit table of opening v2 has 2 faults (overlap 1,
+  source length 1)".
+
+The table is read again whenever it is saved, and checked again whenever the project changes (a
+new clip, a new song map). That writes nothing: the version's history does not grow.
+
+**The movie.** When a version's movie appears, or is saved again, cut0 runs its export checks on
+it in the background, one movie at a time: silent stretches, black frames and loudness measured
+from the file, and what those checks read from the version's own cut in cut0 (cuts that miss a
+beat, a fade inside a spoken line, music that stops early, a jump in level across a cut). The
+movie plays as soon as it is ready; the checks follow, and the live stream says the movie is
+ready only when they have ended. The version carries `movie_checks`:
+
+- `status`: `pending`, `done` or `failed` (with `error`).
+- when done: `total` and `kinds` (how many of each kind), `findings` (each with `kind`, `at_s`,
+  `time` and one plain `sentence`), `loudness`, `duration_s`, `took_ms`, `at`, `measured`
+  (false when the file itself could not be measured) and `with_cut` (false for a version in no
+  part: it has no cut in cut0, so only its movie is measured).
+- `unsure`: plain lines for what could not be measured (no sound measured before some point of a
+  long movie, for one), so that an empty list is never taken for a clean movie.
+- `left_out`: how many findings were set aside because they rest on the parts of the whole film
+  laid over the movie, which a movie of one part does not have.
+- `line`, the same in one sentence.
+
+Times of silent and black stretches are in the movie's own clock; what is read from the cut is in
+the version's clock, from its first shot.
+
+Each check adds lines to `problems` in `/api/board/work-folders`, all with `warning: true`: one
+for an edit table that is missing, unread, not checked or has findings (`check: "edit table"`),
+and one for each kind of thing found in a movie (`check: "movie"`, with `kind` and `count`),
+which gives the first finding of that kind in words and how many more there are.
+
+## The movie against the movie before
+
+When a version's movie and the movie of [the version before](#what-changed-since-the-version-before)
+are both there, cut0 compares the two, in the background and with no call from anyone. A list of
+shots cannot show a render that left a finished title out or a preview that drew no dissolve:
+the lists agree and only the pictures differ. What it finds is a warning, never a refusal.
+
+What is compared comes from the two files, shot by shot, each shot at its own seconds in its own
+movie (its `rec` frames at the version's frame rate, less `preview_from_s`):
+
+- a shot that is the same, or only moved, is laid over itself where it now lies, and is expected
+  to look the same;
+- a shot whose range changed is laid over itself for the part of its source both versions play,
+  which is expected to look the same; what it plays beyond that is new;
+- a shot shown another way (`trans_out`, `scale`, `speed`, `reframe`) is expected to change,
+  as is every shot under a stretch the file lists in `meant`;
+- a rendered piece in `pieces` is compared with the same piece (the same `file`) in the movie
+  before, at the seconds each file gives;
+- a shot the version before did not have is new: nothing is compared there.
+
+A shot that does not play its source range as it is (a `speed` other than 100, or a place whose
+length is not its range's) cannot be laid over itself by source time. It is compared whole, and
+expected to change when its range, its length or how it is shown differs.
+
+Sound is compared only where a shot lies at the same seconds in both movies. Music and a voice
+laid over do not move with a shot, and cut0 cannot tell which sound is the shot's own: a shot
+that lies elsewhere is compared by its picture alone, and `picture_only` counts those.
+
+The version's own list is measured against its movie too: a `dissolve` on a shot's `trans_out`
+that is a hard cut, a `reframe` that moves and is a still hold (its `at_s` are read from the
+shot's start), a title in `titles` that is not in the picture.
+
+The version carries `movie_compare`, null when there is no version before:
+
+- `status`: `pending` (a movie is still being looked at, or the comparison is running),
+  `done`, `failed`, or `not compared`, with `line` saying why in one plain sentence: one of
+  the two has no movie, a movie cannot be played, a movie is no longer in its folder, or the
+  shots of one of them are not placed in its movie (that takes `rec` on every shot and a frame
+  rate: the file's `fps`, else the project's own from Final Cut). It is said once and not tried
+  again until a file or a movie changes.
+- `before`: the version it was compared with.
+- when done, `counts`: `changed_not_said` (stretches that changed and that the file does not
+  say), `said_not_changed` (changes the file says that look and sound as before),
+  `piece_missing` (rendered pieces of the version before that are not in the movie as they
+  were), `promised_not_seen` (dissolves, moving reframes and titles the list says and the movie
+  does not show), `promised_seen` and `not_measured` (a fixed scale and a speed cannot be
+  told from one movie), `pairs` (how many stretches were laid over each other),
+  `new_stretches`, `uncovered` (stretches of the movie no shot of the file covers: a movie may
+  run before the first shot and after the last, so this is no warning), `gone` (stretches of
+  the movie before that nothing took over: removed shots, for one) and `picture_only`.
+- `measured_at`, `at`, `took_ms`, and `ran`: false when the answer was already kept for the
+  same two movies and the same two files, so no movie was read a second time.
+
+The whole answer is in the shots read of the one version (`/api/board/shots`): there
+`movie_compare` also has `pairs` (each with `id`, `expect`, `verdict`, its seconds in both
+movies as `old` and `new`, the `stretches` that differ and `by` what: picture, detail or
+sound), `new_stretches`, `uncovered`, `gone`, `piece_missing` (with the piece's `file` and
+`what`), `promised_not_seen`, `promised_seen` and `not_measured` (a title with its `what`),
+both movies' length and frame rate under `old` and `new`, and `measured_line`. A pair is named
+by its shot's number in this version (`shot 3`, `shot 3 head`, `shot 3 tail`), a piece by
+`piece:#1`.
+
+The comparison keeps its answer where an agent of the project can read it
+(`cut0://movie-compare/<project>/<version>`), so it is handed no word of either file: shots,
+titles and meant stretches by their number, a piece by a number that stands for its file. Only
+your own reads put the words back.
+
+It adds one line to `problems` for each kind it warns of (`check: "movie compare"`, with
+`kind` and `count`, `warning: true`): `changed_not_said`, `said_not_changed`,
+`piece_missing` and `promised_not_seen`, each with the first one by shot number and time, and
+how many more there are.
+
+It is done again whenever either movie is saved again, either file changes, or another version
+becomes the one before.
 
 ## Reading it on the board
 
 - `GET /api/board/story?project=` shows the version under its part. For a followed version an
   option carries `followed` (`part`, `version`, `title`, `line`, `shots`, `missing`, `whys`,
-  `changed`, `revisions`, `fcp`, and what changed since the version before: the counts, `before`,
-  `removed_shots`, `lost_liked_shots`) and its `preview` is the movie beside the file.
+  `changed`, `revisions`, `fcp`, what changed since the version before: the counts, `before`,
+  `removed_shots`, `lost_liked_shots`; and `titles`, `pieces`, `meant`, `titles_changed`,
+  `pieces_changed`, `edit_table`, `movie_checks` and `movie_compare`, each null when there is
+  none) and its `preview` is the movie beside the file.
 - `GET /api/board/shots?project=&version=<version>` lists a followed version's shots in the order
   the file gives them, each with `what`, `why`, `method`, `join` and `peak_s` (null where the
-  file gives none and none is carried), `keep`, `liked`, its `change` and `was`, and `why_from`
+  file gives none and none is carried), `keep`, `liked`, `transition_out`, `scale`, `speed` and
+  `reframe` (null where the file gives none), its `change`, `adjusted` and `was`, and `why_from`
   or `liked_from` when its why or its liked is carried; `whys` (how many shots say why in this
-  file) with the other counts, `before`, `removed_shots` and `lost_liked_shots`; and `line`, the
-  version's own line. Each
+  file) with the other counts, `before`, `removed_shots` and `lost_liked_shots`; the version's
+  `titles`, `pieces`, `meant`, `titles_changed`, `pieces_changed`, `edit_table`,
+  `movie_checks` and `movie_compare` in full; and `line`, the version's own line. Each
   shot has its times three ways: `part_in_s` and `part_out_s` from the start of its part,
   `film_in_s` and `film_out_s` from the version's first shot, and `movie_in_s` and `movie_out_s` in
   the version's movie (the part time less `preview_from_s`); the part and movie times are null
@@ -211,16 +387,20 @@ path.
   followed id (`wf...`, for one that is unplaced). `summary` is the count in words.
 - `GET /api/board/work-folders?project=` is the one read for the folders themselves: `folders`
   (each with `on`), `versions` (every version found, with its file, part, maker, preview,
-  `whys`, the number of its shots that say why in its file, and what changed since the version
-  before), `no_why` (how many versions have no why on any shot, written or carried, a plain
+  `whys`, the number of its shots that say why in its file, what changed since the version
+  before, its `titles`, `pieces`, `meant`, `titles_changed`, `pieces_changed`, and the two
+  checks, `edit_table` and `movie_checks`, and `movie_compare`), `no_why` (how many versions have no why on any shot, written or carried, a plain
   number), and `problems`.
 - The live stream (`GET /api/owner/stream`) sends the state `work_folders` when you connect and
   whenever a version appears or changes, its movie becomes ready, or a file that cannot be used
-  appears or goes, or a version loses a shot with a liked: `on`, `versions`, `problems` and `no_why` (counts), `newest` (the 20 versions
+  appears or goes, a version loses a shot with a liked, or a check ends or finds something else: `on`, `versions`, `problems` and `no_why` (counts), `newest` (the 20 versions
   changed last, each with `id`, `project`, `branch`, `part`, `version`, `revisions`, `changed`,
-  `preview`), `problem_list` (20 at most, each with `id`, `project`, `reason`), `line`, and
+  `preview`, `checks`: `pending`, `done` or `failed` for a movie that plays, else null, and `compare`: where its comparison with the movie before stands, null with no movie or no version before), `problem_list` (20 at most, each with `id`, `project`, `reason`), `line`, and
   `mark`, which changes with anything in them. It carries no path and no file name. When it
-  arrives, read the story and `/api/board/work-folders` again: no timer is needed.
+  arrives, read the story and `/api/board/work-folders` again: no timer is needed. A movie is
+  announced as ready here only when its checks and its comparison have ended: until then its
+  `preview` is `pending`, as it is while the movie is looked at. The board reads say what is
+  there at any moment, with `pending` on whatever has not ended.
 
 ## The movie
 
@@ -251,6 +431,10 @@ A file that looks like a version and cannot be used is listed under `problems` i
 shots, none of its shots can be used (with the first fault), its part matches no part of the
 film, or cut0 could not keep it as a version at all (with what it refused). A followed folder that
 is gone is listed too. Nothing is skipped in silence.
+
+Lines with `warning: true` are about versions that were taken in: a liked shot that was lost,
+what [the two checks](#the-two-checks) found, and what
+[the movie shows against the movie before](#the-movie-against-the-movie-before).
 
 One shot that cannot be used does not cost you the version:
 

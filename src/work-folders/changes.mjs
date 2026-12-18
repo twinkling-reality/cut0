@@ -65,6 +65,17 @@ function inOrder(to) {
   return kept;
 }
 
+// How a shot is shown beyond its range, as the follower holds it.
+export const SHOWN = ['transition_out', 'scale', 'speed', 'reframe'];
+// Which of those differ between a shot and the shot it was. One that only one of the two files
+// gives is not compared: a file that leaves it out says nothing about it.
+export const adjustedOf = (a, b) => SHOWN.filter((k) => a[k] !== undefined && b[k] !== undefined && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+
+// What happened to each shot of now: { change: 'new' } or { change: 'same' | 'adjusted' | 'trimmed'
+// | 'moved', was: index in before, trimmed?: true (a moved shot whose range changed too),
+// adjusted?: [which of SHOWN differ] }. adjusted as the change says the range is the same and how
+// the shot is shown is not. frame is one frame in seconds (0 when no frame rate is known): a
+// range that differs by no more than that is the same.
 export function changesOf(now, before, to, frame = 0) {
   const within = (frame > 0 ? frame : 0) + 1e-6;
   const kept = inOrder(to);
@@ -73,8 +84,10 @@ export function changesOf(now, before, to, frame = 0) {
     if (j === null) return { change: 'new' };
     const b = before[j];
     const trimmed = ranged(a) !== ranged(b) || (ranged(a) && (Math.abs(a.in - b.in) > within || Math.abs(a.out - b.out) > within));
-    if (!kept.has(i)) return { change: 'moved', was: j, ...(trimmed ? { trimmed: true } : {}) };
-    return { change: trimmed ? 'trimmed' : 'same', was: j };
+    const adjusted = adjustedOf(a, b);
+    const more = adjusted.length ? { adjusted } : {};
+    if (!kept.has(i)) return { change: 'moved', was: j, ...(trimmed ? { trimmed: true } : {}), ...more };
+    return { change: trimmed ? 'trimmed' : adjusted.length ? 'adjusted' : 'same', was: j, ...more };
   });
 }
 

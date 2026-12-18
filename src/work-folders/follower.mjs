@@ -13,8 +13,19 @@
 // folder (it is opened for reading only, links are never followed).
 //
 // What is worked out at each read and never written: the version before a version, which of its
+// shots are new, the same, adjusted, trimmed or moved (changes.mjs), the shots that are gone, the
+// reasons a shot takes over from the version before when its own file gives none, which titles
+// and rendered pieces appeared, went or moved (extras.mjs), and what the checker finds in the
+// edit table the file names (checks.mjs).
+//
+// What is done for each movie, in the background and one movie at a time: the export checks
+// (checks.mjs), once, and the comparison with the movie of the version before (compare.mjs),
+// again whenever either movie or what the two files say has changed. Their results are kept with
+// the movie in the state. A version's movie is announced as ready on the owner's stream only
+// when both have ended.
 //
 // State (data/work-folders/state.json): the size, time and hash of each file read, so a restart
+// the log with no second version.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,8 +41,11 @@ import { readTime } from '../records.mjs';
 import { createProjectContext } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
 import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
-import { MAX_FILE_BYTES, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
-import { matchShots, changesOf, removedOf, steady } from './changes.mjs';
+import { MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
+import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
+import { listChanges, titleKey, pieceKey } from './extras.mjs';
+import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
+import { askOf, runCompare, countsOf, flaggedOf, withWords, compareLine, compareProblems } from './compare.mjs';
 
 export const OBSERVATION = 'work_folder.version';
 const ACTOR = extractorActor('work-folder', 'cut0-work-folder', '1');
@@ -54,7 +68,9 @@ const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit'];
 // What a shot says about how it is cut against its neighbours.
 const BY_NEIGHBOURS = new Set(['method', 'join']);
 // The reader's own number: a file read by an older reader is read once more, so that what a newer
-export const READER = 3;
+export const READER = 5;
+// What a version file may give as lists in the version's own clock, kept as the file gives them.
+const LISTS = ['titles', 'pieces', 'meant'];
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -83,6 +99,14 @@ export function createWorkFolders({
   let versionsLast = 0;
   const folderProblems = new Map();
   const jobs = new Map();
+  const checks = createChecks({ store });
+  // The edit table each version names, as last read: id -> { file, size, mtime, parsed }, or
+  // { gone: true }, or { unread: why }. Held in memory only: read again after a restart.
+  const tables = new Map();
+  // Which of a version's rendered pieces are in its folder: id -> { key, found: [path or null] }.
+  const pieceFiles = new Map();
+  // Stops a movie check that is running when cut0 stops.
+  let stopper = new AbortController();
 
   try {
     const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
@@ -331,10 +355,11 @@ export function createWorkFolders({
       branch, scene: branch ? scene.id : null, scene_name: branch ? scene.name : null, ...(branch ? {} : { unplaced: problem ?? scene.why }),
       by, fcp: tie ? { sequence: tie.sequence, name: tie.name } : prev?.fcp ?? null, fcp_named: v.fcp, preview_named: v.preview,
       ...(v.fps ? { fps: v.fps } : {}), ...(typeof v.preview_from_s === 'number' ? { preview_from_s: v.preview_from_s } : {}),
+      ...Object.fromEntries(LISTS.filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table ? { edit_table_named: v.edit_table } : {}),
       shots, left_out: v.left_out, ...(refused ? { refused } : {}),
     };
     // The same file placed, tied, matched and read as before says nothing new: no event.
-    const read = (x) => JSON.stringify([x.shots, x.left_out ?? [], x.fps ?? null, x.preview_from_s ?? null]);
+    const read = (x) => JSON.stringify([x.shots, x.left_out ?? [], x.fps ?? null, x.preview_from_s ?? null, ...LISTS.map((k) => x[k] ?? null), x.edit_table_named ?? null]);
     const same = prev && ['hash', 'branch', 'unplaced', 'by'].every((k) => (prev[k] ?? null) === (value[k] ?? null))
       && (prev.fcp?.sequence ?? null) === (value.fcp?.sequence ?? null) && read(prev) === read(value);
     if (!same) revise(project, value);
@@ -391,7 +416,35 @@ export function createWorkFolders({
     for (const file of Object.keys(state.files)) {
       if (!here.has(file) && file.startsWith(root + path.sep)) { delete state.files[file]; changed(); }
     }
-    for (const v of versions.values()) if (v.folder === root && v.project === sw.project) watchPreview(root, v, found.movies);
+    for (const v of versions.values()) if (v.folder === root && v.project === sw.project) { watchPreview(root, v, found.movies); watchNamed(root, v); }
+  }
+
+  // The other files a version names: its edit table and its rendered pieces. Looked for on each
+  // look, like its movie: inside the followed folder, through no link. The table is read when it
+  // changed; a piece is only found or not.
+  function watchNamed(root, v) {
+    const json = path.join(root, v.file);
+    if (v.edit_table_named) {
+      const file = namedPreview(root, json, v.edit_table_named, TABLE_EXT);
+      const st = file ? plainFile(file) : null;
+      const t = tables.get(v.id);
+      if (!st) {
+        if (!t?.gone) { tables.set(v.id, { gone: true }); ver++; }
+      } else if (!(t && t.file === file && t.size === st.size && t.mtime === st.mtime) && now() - st.mtime >= settleMs) {
+        let entry = { file, ...st };
+        if (st.size > MAX_TABLE_BYTES) entry.unread = `it is larger than the ${MAX_TABLE_BYTES} bytes one edit table may hold`;
+        else {
+          try { entry.parsed = checks.readTable(openRegularNoFollow(file, { maxBytes: MAX_TABLE_BYTES, encoding: 'utf8' })); } catch { entry = { ...entry, unread: 'it could not be opened' }; }
+        }
+        tables.set(v.id, entry);
+        ver++;
+      }
+    } else if (tables.delete(v.id)) ver++;
+    if (v.pieces?.length) {
+      const found = v.pieces.map((p) => namedPreview(root, json, p.file));
+      const key = found.map((x) => x ?? '').join('\0');
+      if (pieceFiles.get(v.id)?.key !== key) { pieceFiles.set(v.id, { key, found }); ver++; }
+    } else if (pieceFiles.delete(v.id)) ver++;
   }
 
   let pendingHead = null;
@@ -403,7 +456,7 @@ export function createWorkFolders({
       if (!sw?.on || sw.project !== v.project || (v.branch && v.fcp)) continue;
       const file = path.join(v.folder, v.file);
       if (state.files[file]?.hash !== v.hash) continue;
-      const shape = { part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null, shots: v.shots.map(({ asset: _a, ...s }) => s), left_out: v.left_out };
+      const shape = { part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null, ...Object.fromEntries(LISTS.filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table_named ? { edit_table: v.edit_table_named } : {}), shots: v.shots.map(({ asset: _a, ...s }) => s), left_out: v.left_out };
       const placed = !v.branch && partOf(v.project, v.part).id;
       const tied = !v.fcp && tieOf(v.project, shape);
       if (!placed && !tied) continue;
@@ -431,14 +484,62 @@ export function createWorkFolders({
     const p = state.previews[v.id];
     if (!file) return;
     const st = plainFile(file);
-    if (!st || (p && p.file === file && p.size === st.size && p.mtime === st.mtime) || now() - st.mtime < settleMs) return;
+    if (!st) return;
+    // A movie left as being looked at with no job behind it (cut0 stopped first) is looked at again.
+    const left = p?.status === 'pending' && !jobs.has(v.id);
+    if (p && !left && p.file === file && p.size === st.size && p.mtime === st.mtime) {
+      // A movie that plays and was not checked yet (cut0 stopped first, or it was made ready by
+      // an older cut0) is checked now.
+      if (p.status === 'ready' && MOVIE_STEPS.some(([, due]) => due(v, p))) queueChecks(v.id);
+      return;
+    }
+    if (now() - st.mtime < settleMs) return;
     if (jobs.has(v.id)) return;
     state.previews[v.id] = { file, root, ...st, status: 'pending' };
     changed();
-    jobs.set(v.id, prepare(v, file, root, st, p?.made ?? null).catch((e) => {
+    jobs.set(v.id, prepare(v, file, root, st, p?.made ?? null).then(() => queueChecks(v.id), (e) => {
       state.previews[v.id] = { file, root, ...st, status: 'failed', error: String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
       changed();
     }).finally(() => { jobs.delete(v.id); markBuilt(v.id); if (!stopping) { try { save(); } catch { /* next look */ } tell(); } }));
+  }
+
+  // What is done with a version's movie once it plays: each step by the name its result is kept
+  // under on the movie's entry in the state, what says whether it is due (null when it is not;
+  // else a mark, kept with the result unless it is 'once'), and the step. One movie at a time,
+  // the steps in this order, in the background. A step returns its result, or null when it was
+  // stopped before it ended. A result is never done again while its mark stands: a step that
+  // failed, or found a movie gone, says so once and is not tried in a loop.
+  const MOVIE_STEPS = [
+    ['checks', (v, p) => (p.checks ? null : 'once'), (v, p, signal) => checks.movie(v.project, { file: p.file, branch: v.branch ?? null, sound: p.sound ?? null }, signal)],
+    ['compare', (v, p) => { const c = compareFor(v); return c?.ask && p.compare?.mark !== c.mark ? c.mark : null; }, (v, p, signal) => runCompare(store, v.project, compareFor(v), signal)],
+  ];
+  let checking = Promise.resolve();
+  const movieMark = (p) => `${p.file}\0${p.size}\0${p.mtime}`;
+  function queueChecks(id) {
+    const key = `checks:${id}`;
+    if (jobs.has(key) || stopping) return;
+    const job = checking.then(() => runChecks(id)).catch((e) => log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`));
+    checking = job;
+    jobs.set(key, job.finally(() => { jobs.delete(key); if (!stopping) { try { save(); } catch { /* next look */ } tell(); } }));
+  }
+  async function runChecks(id) {
+    for (const [name, due, step] of MOVIE_STEPS) {
+      const v = versions.get(id);
+      const p = state.previews[id];
+      const want = !stopping && v && p?.status === 'ready' ? due(v, p) : null;
+      if (!want) continue;
+      const mark = movieMark(p);
+      const began = now();
+      let result;
+      try { result = await step(v, p, stopper.signal); } catch (e) {
+        result = { status: 'failed', error: String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
+      }
+      // Stopped, or the movie was saved again meanwhile: nothing is kept, and it is done again.
+      const cur = state.previews[id];
+      if (!result || stopping || stopper.signal.aborted || !cur || movieMark(cur) !== mark) continue;
+      state.previews[id] = { ...cur, [name]: { ...result, ...(want === 'once' ? {} : { mark: want }), at: new Date(began).toISOString() } };
+      changed();
+    }
   }
   // What plays: the movie as it is when a browser plays it, else a copy made on this Mac.
   async function prepare(v, file, root, st, old) {
@@ -453,7 +554,7 @@ export function createWorkFolders({
     if (old && old !== made) { try { fs.rmSync(old, { force: true }); } catch { /* kept */ } }
     state.previews[v.id] = {
       file, root, ...st, status: 'ready', as_is: !made, ...(made ? { made, why_made: info.reasons } : {}),
-      duration_s: info.duration ?? null, fps: info.fps ?? null, width: info.width ?? null, height: info.height ?? null,
+      duration_s: info.duration ?? null, fps: info.fps ?? null, width: info.width ?? null, height: info.height ?? null, sound: Boolean(info.audio),
     };
     changed();
   }
@@ -538,10 +639,10 @@ export function createWorkFolders({
   // All of this is worked out when it is read, from the newest state of every version, and never
   // written: a file that arrives late, or is read again, changes what another version carries
   // only through the chain of versions the files themselves name.
-  let derived = { key: null, parts: null, links: new Map(), outs: new Map() };
+  let derived = { key: null, parts: null, links: new Map(), outs: new Map(), tables: new Map(), lists: new Map(), compares: new Map() };
   function derivedNow() {
     const key = `${store.head().hash}\0${ver}`;
-    if (derived.key !== key) derived = { key, parts: null, links: new Map(), outs: new Map() };
+    if (derived.key !== key) derived = { key, parts: null, links: new Map(), outs: new Map(), tables: new Map(), lists: new Map(), compares: new Map() };
     return derived;
   }
   const nameOf = (v) => `${v.part} ${v.version}`;
@@ -591,10 +692,13 @@ export function createWorkFolders({
   }
   // One frame of a version, in seconds: from the file's fps, else the project's own Final Cut
   // rate, else its movie's. 0 when none is known: ranges are then the same only when equal.
-  const frameOf = (v) => {
-    const fps = rateFor(v.project, v.fps ?? null, v.fcp?.sequence ?? null)?.fps ?? state.previews[v.id]?.fps ?? null;
-    return typeof fps === 'number' && fps > 0 ? 1 / fps : 0;
+  const rateOfVersion = (v) => {
+    const r = rateFor(v.project, v.fps ?? null, v.fcp?.sequence ?? null);
+    if (r) return r;
+    const fps = state.previews[v.id]?.fps ?? null;
+    return typeof fps === 'number' && fps > 0 ? { fps, from: 'movie' } : null;
   };
+  const frameOf = (v) => { const r = rateOfVersion(v); return r ? 1 / r.fps : 0; };
   // A version beside the one before: { before, by, line, now, was, to, changes }.
   function linkOf(v) {
     const d = derivedNow();
@@ -612,6 +716,107 @@ export function createWorkFolders({
     }
     return link;
   }
+  // The edit table a version names, checked: { out, problem }, or null when it names none. Worked
+  // out from the table as last read and the project as it is now, at the frame rate the version
+  // file itself gives: never the project's, never the movie's.
+  function tableFor(v) {
+    if (!v.edit_table_named) return null;
+    const d = derivedNow();
+    if (!d.tables.has(v.id)) {
+      d.tables.set(v.id, checks.table(v.project, tables.get(v.id) ?? null, { named: v.edit_table_named, name: nameOf(v), part: v.part, rate: v.fps ?? null, clipOf }));
+    }
+    return d.tables.get(v.id);
+  }
+  // Which titles and rendered pieces appeared, went or moved since the version before: each null
+  // unless both files give that list (a file that leaves a list out says nothing about it).
+  function listsFor(v) {
+    const d = derivedNow();
+    if (!d.lists.has(v.id)) {
+      const b = linkOf(v).before;
+      const frame = frameOf(v);
+      d.lists.set(v.id, {
+        titles: v.titles && b?.titles ? listChanges(v.titles, b.titles, titleKey, frame) : null,
+        pieces: v.pieces && b?.pieces ? listChanges(v.pieces, b.pieces, pieceKey, frame) : null,
+      });
+    }
+    return d.lists.get(v.id);
+  }
+  // ---------- the movie beside the movie of the version before ----------
+
+  // Each shot's seconds in the version's own movie, [from, to]: its rec frames at the version's
+  // frame rate, less where the movie begins. Null when rec does not place the shots.
+  function clockOf(v) {
+    const place = placeFor(v);
+    if (!place.placed) return null;
+    const from = v.preview_from_s ?? 0;
+    return { fps: place.fps, at: v.shots.map((s) => [s.rec[0] / place.fps - from, s.rec[1] / place.fps - from]) };
+  }
+  // What there is to compare for a version, worked out from both versions and both movies as
+  // they are now: null with no version before; { status, line } when the two movies cannot be
+  // compared or are not both looked at yet; else what the comparison is asked, with a mark that
+  // changes with either movie and with anything asked.
+  function compareOf(v) {
+    const link = linkOf(v);
+    const b = link.before;
+    if (!b) return null;
+    const names = { now: nameOf(v), before: nameOf(b) };
+    const p = state.previews[v.id];
+    const q = state.previews[b.id];
+    const not = (line) => ({ status: 'not compared', line, before: b, names });
+    if (!p) return not(`${names.now} has no movie, so nothing is compared with ${names.before}`);
+    if (p.status === 'failed') return not(`the movie of ${names.now} cannot be played, so it is not compared with ${names.before}`);
+    if (!q) return not(`${names.before}, the version before, has no movie, so the movie of ${names.now} is compared with nothing`);
+    if (q.status === 'failed') return not(`the movie of ${names.before}, the version before, cannot be played, so the movie of ${names.now} is compared with nothing`);
+    if (p.status !== 'ready' || q.status !== 'ready') return { status: 'pending', line: 'Both movies are being looked at first.', before: b, names };
+    const nowAt = clockOf(v);
+    const wasAt = clockOf(b);
+    if (!nowAt || !wasAt) {
+      const which = [...(nowAt ? [] : [names.now]), ...(wasAt ? [] : [names.before])];
+      return not(`the shots of ${which.join(' and ')} are not placed in ${which.length === 1 ? 'its' : 'their'} movie (that takes rec on every shot and a frame rate), so the two movies are not compared`);
+    }
+    const ask = askOf({
+      version: v.branch ?? v.id, before: b.branch ?? b.id, now: link.now, was: link.was, changes: link.changes,
+      nowAt: nowAt.at, wasAt: wasAt.at, frame: 1 / Math.min(nowAt.fps, wasAt.fps),
+      oldLength: q.duration_s ?? Infinity, newLength: p.duration_s ?? Infinity, lists: v, listsBefore: b,
+    });
+    // With nothing to lay over anything the comparison would fall back to the two movies on one
+    // clock, which says nothing about what the files say: it is not asked.
+    if (!ask.pairs.length && !ask.pieces.old.length && !ask.pieces.new.length) return not(`no shot of ${names.now} lies inside its movie, so the two movies are not compared`);
+    return { ask, oldMovie: q.file, newMovie: p.file, names, before: b, mark: sha(JSON.stringify([movieMark(q), movieMark(p), ask])).slice(0, 16) };
+  }
+  function compareFor(v) {
+    const d = derivedNow();
+    if (!d.compares.has(v.id)) d.compares.set(v.id, compareOf(v));
+    return d.compares.get(v.id);
+  }
+  // Where a version's comparison stands: { c, r }, r the answer kept for what is asked now, or
+  // what says why there is none. Null with no version before. An answer kept for another state
+  // of the movies or the files is not shown: it is being made again.
+  function compareNow(v) {
+    const c = compareFor(v);
+    if (!c) return null;
+    if (!c.ask) return { c, r: { status: c.status, line: c.line } };
+    const r = state.previews[v.id]?.compare;
+    return { c, r: r && r.mark === c.mark ? r : { status: 'pending', line: `The movie is being compared with the movie of ${c.names.before}.` } };
+  }
+  // The comparison as a read gives it. 'counts': where it stands, one line and the counts.
+  // 'full' (the owner, one version): the whole answer too, with the words of the two files.
+  // 'agent': the counts and the flagged stretches by number and seconds, no line and no word,
+  // and nothing at all for a version with no movie of its own.
+  function compareOut(v, how = 'counts') {
+    const x = compareNow(v);
+    if (!x) return null;
+    const { c, r } = x;
+    if (how === 'agent') return state.previews[v.id] ? { status: r.status, ...(r.status === 'done' ? { counts: countsOf(r), stretches: flaggedOf(r) } : {}) } : null;
+    const head = { status: r.status, before: { id: c.before.id, version: c.before.version, branch: c.before.branch ?? null }, line: compareLine(c.names, r) };
+    if (r.status !== 'done') return { ...head, ...(r.at ? { at: r.at } : {}) };
+    const { status: _s, mark: _m, version: _v, before: _b, line, at, ran, took_ms: took, measured_at: measured, picture_only: _o, changed_not_said: _c, said_not_changed: _n, ...rest } = r;
+    return {
+      ...head, counts: countsOf(r), measured_at: measured, at, ran, took_ms: took,
+      ...(how === 'full' ? { measured_line: line, ...withWords(rest, { lists: v, listsBefore: c.before }) } : {}),
+    };
+  }
+
   // What a shot says under why, method, join or liked: what its own file gives; else what the
   // matched shot of the version before says, and so on back to the file that first wrote it;
   // nothing when a file on the way says false there. { text, from: null or { v, shot } }, or null
@@ -664,7 +869,7 @@ export function createWorkFolders({
         // With no version before there is nothing to count: those are null, not 0.
         counts: {
           whys: v.shots.filter((s) => s.why).length, whys_carried: said.filter((x) => x.why?.from).length,
-          new: count('new'), same: count('same'), trimmed: count('trimmed'), moved: count('moved'),
+          new: count('new'), same: count('same'), adjusted: count('adjusted'), trimmed: count('trimmed'), moved: count('moved'),
           removed: link.before ? removed.length : null,
           liked: said.filter((x) => x.liked).length, lost_liked: link.before ? lost.length : null,
         },
@@ -719,16 +924,60 @@ export function createWorkFolders({
       ...(c.lost.length ? { liked_line: likedLine(v, c) } : {}),
     };
   }
+  // What the checks on a version's movie say, for the owner: null with no movie that plays.
+  function movieChecksOut(v) {
+    const p = state.previews[v.id];
+    if (!p || p.status !== 'ready') return null;
+    if (!p.checks) return { status: 'pending', line: 'The movie is being checked.' };
+    return { ...p.checks, line: checks.movieLine(nameOf(v), p.checks) };
+  }
+  // A version's rendered pieces, each with whether its file is in the followed folder.
+  function piecesOut(v) {
+    if (!v.pieces) return null;
+    const seen = pieceFiles.get(v.id)?.found ?? null;
+    return v.pieces.map((p, i) => ({
+      ...p, found: seen ? Boolean(seen[i]) : null,
+      ...(seen?.[i] ? {} : { line: seen ? `the file names "${p.file}" for this piece, and no such movie is in the followed folder` : 'cut0 has not looked for this piece: its folder is not followed now' }),
+    }));
+  }
+  // For the owner, beside what changed in the shots: the version's titles, rendered pieces and
+  // meant changes in full, which titles and pieces appeared, went or moved, the two checks, and
+  // its movie against the movie of the version before (the whole answer when one version is read).
+  function moreOut(v, compare = 'counts') {
+    const l = listsFor(v);
+    return {
+      titles: v.titles ?? null, pieces: piecesOut(v), meant: v.meant ?? null,
+      titles_changed: l.titles, pieces_changed: l.pieces,
+      edit_table: tableFor(v)?.out ?? null, movie_checks: movieChecksOut(v), movie_compare: compareOut(v, compare),
+    };
+  }
   // For an agent: the counts, what happened to each shot by its number in the file, and where
   // a liked is reported, when or where it was said (never the owner's quoted words). No reason,
   // no other word of the file, no name and no path.
   function countsOut(v) {
     const c = changesFor(v);
     const said = (g) => safeText(g.text.said);
+    const l = listsFor(v);
+    const sizes = (x) => ({ appeared: x.appeared.length, gone: x.gone.length, moved: x.moved.length });
+    const shown = SHOWN.map((k) => [k, v.shots.filter((s) => s[k] !== undefined).length]);
+    const t = tableFor(v)?.out ?? null;
+    const m = movieChecksOut(v);
+    const cmp = compareOut(v, 'agent');
+    const seen = pieceFiles.get(v.id)?.found ?? null;
     return {
       shots: v.shots.length, ...c.counts,
       changes: v.shots.map((_, i) => ({ shot: i + 1, change: c.link.before ? c.link.changes[i].change : null, ...(c.said[i].liked ? { liked: said(c.said[i].liked) } : {}) })),
       lost_liked_shots: c.lost.map((x) => ({ shot: x.j + 1, how: x.how, said: said(x.g) })),
+      // Counts only, and only of what there is: how many shots give each of these, how long
+      // each list the file gives is, how many titles and pieces appeared, went or moved, and how
+      // much each check found.
+      ...(shown.some(([, n]) => n) ? { shown: Object.fromEntries(shown) } : {}),
+      ...(v.titles ? { titles: v.titles.length } : {}), ...(v.pieces ? { pieces: v.pieces.length } : {}), ...(v.meant ? { meant: v.meant.length } : {}),
+      ...(v.pieces && seen ? { pieces_missing: seen.filter((x) => !x).length } : {}),
+      ...(l.titles ? { titles_changed: sizes(l.titles) } : {}), ...(l.pieces ? { pieces_changed: sizes(l.pieces) } : {}),
+      ...(t ? { edit_table: { status: t.status, rows: t.rows ?? null, faults: t.faults ?? null, warnings: t.warnings ?? null } } : {}),
+      ...(m ? { movie_checks: { status: m.status, findings: m.total ?? null, kinds: m.kinds ?? null } } : {}),
+      ...(cmp ? { movie_compare: cmp } : {}),
     };
   }
   // Whether no shot of a version has a reason, written in its file or carried.
@@ -744,7 +993,7 @@ export function createWorkFolders({
       id: v.id, project: v.project, folder: v.folder, file: v.file, part: v.part, version: v.version, title: v.title ?? null,
       branch: v.branch ?? null, scene: v.scene ?? null, scene_name: v.scene_name ?? null,
       ...(v.branch ? {} : { unplaced: v.unplaced ?? 'it is not placed yet' }),
-      by: v.by ?? null, shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), line: shownTo(v) ? v.line ?? null : HIDDEN,
+      by: v.by ?? null, shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), ...moreOut(v), line: shownTo(v) ? v.line ?? null : HIDDEN,
       ...(v.refused ? { refused: `cut0 plays this version from its movie only, not from its own clips: ${v.refused}` } : {}),
       ...recOut(v),
       fcp: v.fcp ?? null, first: v.first, changed: v.time, revisions: v.revisions, followed: on?.on === true && on.project === v.project,
@@ -775,6 +1024,17 @@ export function createWorkFolders({
       if (!mine(v.project)) continue;
       const c = changesFor(v);
       if (c.lost.length) problems.push({ id: v.id, folder: v.folder, project: v.project, file: v.file, version: v.id, warning: true, reason: likedLine(v, c) });
+      // Warnings too: what the checker finds in the edit table the file names, and one line for
+      // each kind of thing the checks on its movie found.
+      const at = { id: v.id, folder: v.folder, project: v.project, file: v.file, version: v.id, warning: true };
+      const t = tableFor(v);
+      if (t?.problem) problems.push({ ...at, check: 'edit table', reason: t.problem });
+      const m = state.previews[v.id]?.status === 'ready' ? state.previews[v.id].checks : null;
+      if (m) for (const x of checks.movieProblems(nameOf(v), m)) problems.push({ ...at, check: 'movie', ...(x.kind ? { kind: x.kind, count: x.count } : {}), reason: x.reason });
+      // And one line for each kind of thing its movie shows against the movie of the version
+      // before that its file does not say, or that its file says and the movie does not show.
+      const cmp = compareNow(v);
+      if (cmp) for (const x of compareProblems(cmp.c.names, cmp.r)) problems.push({ ...at, check: 'movie compare', ...(x.kind ? { kind: x.kind, count: x.count } : {}), reason: x.reason });
     }
     return problems;
   }
@@ -783,13 +1043,21 @@ export function createWorkFolders({
   function streamState() {
     const on = [...switches.folders.values()].filter((sw) => sw.on).length;
     const all = [...versions.values()].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
-    const play = (v) => state.previews[v.id]?.status ?? null;
+    const plays = (v) => state.previews[v.id]?.status === 'ready';
+    // Whether a movie that plays has been checked: pending, done or failed; null with no such movie.
+    const checked = (v) => (plays(v) ? state.previews[v.id].checks?.status ?? 'pending' : null);
+    // Where its comparison with the movie of the version before stands; null with no movie of
+    // its own or no version before.
+    const compared = (v) => (state.previews[v.id] ? compareNow(v)?.r.status ?? null : null);
+    // A movie is announced as ready only when its checks and its comparison have ended: until
+    // then it is pending here, as it is while it is looked at.
+    const play = (v) => (plays(v) && (checked(v) === 'pending' || compared(v) === 'pending') ? 'pending' : state.previews[v.id]?.status ?? null);
     const problems = problemsOf().map((p) => ({ id: p.id, project: p.project, reason: p.reason }));
     const none = all.filter(noWhy).length;
     return {
       on, versions: all.length, no_why: none, problems: problems.length,
-      mark: sha(JSON.stringify([on, all.map((v) => [v.id, v.branch ?? null, v.revisions, v.time, play(v), state.previews[v.id]?.mtime ?? null]), problems])).slice(0, 12),
-      newest: all.slice(0, STREAM_LIST).map((v) => ({ id: v.id, project: v.project, branch: v.branch ?? null, part: v.part, version: v.version, revisions: v.revisions, changed: v.time, preview: play(v) })),
+      mark: sha(JSON.stringify([on, all.map((v) => [v.id, v.branch ?? null, v.revisions, v.time, play(v), state.previews[v.id]?.mtime ?? null, checked(v), compared(v)]), problems])).slice(0, 12),
+      newest: all.slice(0, STREAM_LIST).map((v) => ({ id: v.id, project: v.project, branch: v.branch ?? null, part: v.part, version: v.version, revisions: v.revisions, changed: v.time, preview: play(v), checks: checked(v), compare: compared(v) })),
       problem_list: problems.slice(0, STREAM_LIST),
       line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(all.length, 'version')} found${none ? ` (${none} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
     };
@@ -828,8 +1096,12 @@ export function createWorkFolders({
     if (c.change === 'new') return { change: 'new' };
     const b = link.was[c.was];
     return {
-      change: c.change, ...(c.trimmed ? { trimmed: true } : {}),
-      was: { shot: c.was + 1, row: b.row ?? String(c.was + 1), source_in_s: timed(b) ? round6(b.in) : null, source_out_s: timed(b) ? round6(b.out) : null },
+      change: c.change, ...(c.trimmed ? { trimmed: true } : {}), ...(c.adjusted ? { adjusted: c.adjusted } : {}),
+      // The shot it was: its place and range there, and what it had of what is adjusted here.
+      was: {
+        shot: c.was + 1, row: b.row ?? String(c.was + 1), source_in_s: timed(b) ? round6(b.in) : null, source_out_s: timed(b) ? round6(b.out) : null,
+        ...Object.fromEntries((c.adjusted ?? []).map((k) => [k, b[k]])),
+      },
     };
   }
 
@@ -898,6 +1170,9 @@ export function createWorkFolders({
           // before, with where it was first written.
           what: s.what ?? null, ...saidOut(since.said[i], v),
           keep: s.keep === true,
+          // How the shot is shown beyond its range, as the file gives it: null where it gives none.
+          ...Object.fromEntries(SHOWN.map((k) => [k, s[k] ?? null])),
+          // Against the version before: new, same, adjusted, trimmed or moved, and the shot it was there.
           ...changeOut(since.link, i),
         };
         if (!s.asset || !has) return base;
@@ -925,14 +1200,14 @@ export function createWorkFolders({
         // from its first shot to the end of its last, and how far into the part its movie begins.
         start_s: start, end_s: place.placed ? round6(place.last / fps) : null, duration_s: length, preview_from_s: from,
         total_shots: out.length, missing_shots: missing, unusable_shots: unusable, shots: out,
-        ...sinceOut(v),
+        ...sinceOut(v), ...moreOut(v, 'full'),
         summary: `${plural(out.length, 'shot')} in the order the file gives them${length === null ? '' : ` (${length} s)`}`
           + (place.placed ? `, placed by their rec frames at ${round6(fps)} frames a second (${place.from === 'file' ? 'the file gives the rate' : "the project's own rate from Final Cut"})${start ? `, starting ${start} s into the part` : ''}` : '')
           + (place.line ? `; ${place.line}` : '')
           + (stop ? `; film times stop at shot ${stop}, which has no length in the file, so the length of the version is not known from its shots` : '')
           + (absent ? `; ${absent} of them ${absent === 1 ? 'is a piece' : 'are pieces'} cut0 does not have` : '')
           + (unusable ? `; the file does not say enough about ${unusable} of them to use ${unusable === 1 ? 'it' : 'them'}` : '')
-          + (since.link.before ? `; against ${nameOf(since.link.before)}: ${since.counts.new} new, ${since.counts.trimmed} trimmed, ${since.counts.moved} moved, ${since.counts.removed} removed` : '')
+          + (since.link.before ? `; against ${nameOf(since.link.before)}: ${since.counts.new} new, ${since.counts.trimmed} trimmed, ${since.counts.moved} moved, ${since.counts.removed} removed${since.counts.adjusted ? `, ${since.counts.adjusted} adjusted` : ''}` : '')
           + (since.counts.whys_carried ? `; ${plural(since.counts.whys_carried, 'reason')} carried from ${since.counts.whys_carried === 1 ? 'an earlier version' : 'earlier versions'}` : '')
           + (since.lost.length ? `; ${likedLine(v, since)}` : '')
           + (since.link.line ? `; ${since.link.line}` : '') + '.',
@@ -955,7 +1230,7 @@ export function createWorkFolders({
         preview: play,
         followed: {
           id: v.id, part: v.part, version: v.version, title: v.title ?? null, line: shownTo(v) ? v.line ?? null : HIDDEN,
-          shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null,
+          shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), ...moreOut(v), changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null,
         },
       };
     },
@@ -988,12 +1263,14 @@ export function createWorkFolders({
     start() {
       if (timer) return;
       stopping = false;
+      if (stopper.signal.aborted) stopper = new AbortController();
       try { tick(); } catch (e) { log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`); }
       timer = setInterval(() => { try { tick(); } catch (e) { log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`); } }, everyMs);
       timer.unref?.();
     },
     async stop() {
       stopping = true;
+      stopper.abort();
       if (timer) clearInterval(timer);
       timer = null;
       while (jobs.size) await Promise.all([...jobs.values()]);

@@ -19,7 +19,7 @@ On the owner's board reasons show before the pick unless the project's setting
 `reasons.before_pick` is off. A version followed from a work folder
 ([Follow a work folder](../how-to/work-folders.md)) carries `followed` on its option and plays the
 movie saved beside its file (an agent's read of the same option carries `followed` with counts,
-the `change` of each shot and when a liked was said, and no movie); one whose part matches no part of the film is listed in `unplaced`
+the `change` of each shot, when a liked was said, how much its checks found and which stretches of its movie are flagged against the movie before, and no movie); one whose part matches no part of the film is listed in `unplaced`
 with `kind: "followed"` and its name.
 
 ## The answer
