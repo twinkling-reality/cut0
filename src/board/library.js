@@ -239,20 +239,17 @@ function groupsOf() {
     empty: L.clips.length && !days.size && !n.taken ? 'Not analysed yet' : null,
     rows: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => ({ key: d, text: dayName(d) ?? d, count: k, on: n.taken?.key === d, pick: () => ({ key: d, test: (c) => c.day === d && has(c, 'meta.taken') }) })),
   });
+  // IN THE FILM: used, not used, and last the best unused: the clips whose strongest moments no
+  // version uses (when the ledger read answers); chosen, each clip stands at its peak.
+  const best = L.best?.size ? new Set(L.best.keys()) : null;
   groups.push({
     key: 'film', title: 'In the film',
     rows: [
       { key: 'used', text: 'Used', count: count('film', usedOf), on: n.film?.key === 'used', pick: () => ({ key: 'used', test: usedOf }) },
       { key: 'unused', text: 'Not used', count: count('film', (c) => !usedOf(c)), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
+      ...(best ? [{ key: 'best', text: 'Best unused', count: count('film', (c) => best.has(c.id)), on: n.film?.key === 'best', pick: () => ({ key: 'best', ids: best }) }] : []),
     ],
   });
-  if (L.best?.size) {
-    const ids = new Set(L.best.keys());
-    groups.push({
-      key: 'best', title: 'Best unused',
-      rows: [{ key: 'all', text: 'Scored 4 or 5', count: count('best', (c) => ids.has(c.id)), on: n.best?.key === 'all', pick: () => ({ key: 'all', ids }) }],
-    });
-  }
   return groups;
 }
 function keep(c, except = null) {
@@ -292,7 +289,10 @@ function clipAsk(c, t) {
   return { project: L.project, recipe: 'range', of: { asset: c.id, in: a, out: b } };
 }
 const startOf = (c) => Math.min(1, (Number(c?.duration) || 0) / 2);
-const atOf = (c) => (L.narrow.best && L.best?.has(c.id) ? L.best.get(c.id) : startOf(c));
+// Whether the Library narrows to the best unused clips (the last row of IN THE FILM).
+const atBest = (c) => L.narrow.film?.key === 'best' && !!L.best?.has(c.id);
+// Where a clip's picture is taken: at its best unused moment while that row narrows, else near its start.
+const atOf = (c) => (atBest(c) ? L.best.get(c.id) : startOf(c));
 // A still the daemon is making (pending) or has queued (waiting) is asked again AGAIN_MS later, one
 const AGAIN_MS = 1500;
 const FAILED_MS = 15000;
@@ -550,7 +550,7 @@ function drawGrid() {
     const a = shapeOf(c);
     const [pw, ph] = a >= 1 ? [cw, cw / a] : [cw * a, cw];
     const pic = el.firstChild;
-    const best = !!L.narrow.best && !!L.best?.has(c.id);
+    const best = atBest(c);
     const got = clipPicture('grid', c, atOf(c), best);
     setPicture(pic, pw, ph, got.img, got.key ? stillState(got.key) : 'waiting');
     // At its own shape, its foot on the row's line, in the middle of its place.
@@ -787,7 +787,7 @@ function drawChosen(lay, W, H) {
   L.moment = clamp(L.moment, 0, Math.max(0, moments.length - 1));
   const m = moments[L.moment] ?? null;
   const fromSearch = L.results?.rows[L.rchosen]?.m?.at?.in_s;
-  const t = L.narrow.best && L.best?.has(c.id) && fromSearch == null ? atOf(c) : m ? m.in : fromSearch ?? startOf(c);
+  const t = atBest(c) && fromSearch == null ? atOf(c) : m ? m.in : fromSearch ?? startOf(c);
   // The words: name, a small line, the moments, then the rows.
   const kids = [h('p', { class: 'lib-clip-name', text: nameOf(c) })];
   const sub = [time(c.duration)];
