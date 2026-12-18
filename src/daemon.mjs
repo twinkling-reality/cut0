@@ -316,7 +316,7 @@ export async function startDaemon(opts = {}) {
   });
   // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).
   const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.

@@ -129,7 +129,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 const SPEECH_PRIVATE = Object.freeze({ withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' });
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // May a record go out: class D always, class P when the owner shares it, class N never.
@@ -1315,7 +1315,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
       try { scene = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://story/<project>/<scene> is a scene id or key, e.g. "sc12" or "opening".' }); }
-      return { uri, ...storyOf(store, m[1], { previews, scene, reader: { seen, speechSeen, shown, lane: calling.getStore() ?? null } }) };
+      return { uri, ...storyOf(store, m[1], { previews, scene, followed: workFolders, reader: { seen, speechSeen, shown, lane: calling.getStore() ?? null } }) };
     }
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;

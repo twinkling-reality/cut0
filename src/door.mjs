@@ -69,6 +69,7 @@ export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filte
 export function createDoor({
   store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {},
   previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }), listener = null,
+  workFolders = null,
 }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
@@ -93,7 +94,7 @@ export function createDoor({
   sweepExports();
   const calls = new Map();
   const { nValues, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
-  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir });
+  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.

@@ -12,6 +12,8 @@
 // What is never written: what plays in the film (only the owner picks), and anything in the
 // folder (it is opened for reading only, links are never followed).
 //
+// What is worked out at each read and never written: the version before a version, which of its
+//
 // State (data/work-folders/state.json): the size, time and hash of each file read, so a restart
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +31,7 @@ import { createProjectContext } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
 import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
 import { MAX_FILE_BYTES, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
+import { matchShots, changesOf, removedOf, steady } from './changes.mjs';
 
 export const OBSERVATION = 'work_folder.version';
 const ACTOR = extractorActor('work-folder', 'cut0-work-folder', '1');
@@ -48,6 +51,10 @@ const MORE_LINE = 'more than one clip in cut0 answers to this name, so none was 
 // A movie whose only fault is where its index sits still plays as it is: the board asks for it in ranges.
 const PLAYS_AS_IT_IS = new Set(['MP4 index at the end']);
 const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit'];
+// What a shot says about how it is cut against its neighbours.
+const BY_NEIGHBOURS = new Set(['method', 'join']);
+// The reader's own number: a file read by an older reader is read once more, so that what a newer
+export const READER = 3;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -115,7 +122,7 @@ export function createWorkFolders({
       try { v = JSON.parse(r.value); } catch { continue; }
       if (!v || typeof v.id !== 'string') continue;
       const prev = versions.get(v.id);
-      versions.set(v.id, { ...v, project: r.project, time: r.time, first: prev?.first ?? r.time, revisions: (prev?.revisions ?? 0) + 1 });
+      versions.set(v.id, { ...v, project: r.project, time: r.time, first: prev?.first ?? r.time, born: prev?.born ?? r.event, revisions: (prev?.revisions ?? 0) + 1 });
     }
     if (rows.length) ver++;
   }
@@ -326,9 +333,10 @@ export function createWorkFolders({
       ...(v.fps ? { fps: v.fps } : {}), ...(typeof v.preview_from_s === 'number' ? { preview_from_s: v.preview_from_s } : {}),
       shots, left_out: v.left_out, ...(refused ? { refused } : {}),
     };
+    // The same file placed, tied, matched and read as before says nothing new: no event.
+    const read = (x) => JSON.stringify([x.shots, x.left_out ?? [], x.fps ?? null, x.preview_from_s ?? null]);
     const same = prev && ['hash', 'branch', 'unplaced', 'by'].every((k) => (prev[k] ?? null) === (value[k] ?? null))
-      && (prev.fcp?.sequence ?? null) === (value.fcp?.sequence ?? null)
-      && prev.shots.length === shots.length && prev.shots.every((s, i) => (s.asset ?? null) === (shots[i].asset ?? null));
+      && (prev.fcp?.sequence ?? null) === (value.fcp?.sequence ?? null) && read(prev) === read(value);
     if (!same) revise(project, value);
     if (branch) markBuilt(id);
     return problem;
@@ -339,14 +347,14 @@ export function createWorkFolders({
     try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
     const hash = sha(raw);
     const known = state.files[f.file];
-    if (known?.hash === hash) { state.files[f.file] = { ...known, ...st }; dirty = true; return; }
+    if (known?.hash === hash && known.r === READER) { state.files[f.file] = { ...known, ...st }; dirty = true; return; }
     const r = readVersion(raw, f.file);
     const id = versionId(root, f.rel);
-    if (!r) state.files[f.file] = { ...st, hash };
-    else if (r.problem) state.files[f.file] = { ...st, hash, id, problem: r.problem };
+    if (!r) state.files[f.file] = { ...st, hash, r: READER };
+    else if (r.problem) state.files[f.file] = { ...st, hash, r: READER, id, problem: r.problem };
     else {
       const problem = record(sw, root, f.file, f.rel, id, r.version, hash);
-      state.files[f.file] = { ...st, hash, id, ...(problem ? { problem } : {}) };
+      state.files[f.file] = { ...st, hash, r: READER, id, ...(problem ? { problem } : {}) };
     }
     changed();
   }
@@ -364,16 +372,21 @@ export function createWorkFolders({
     const problem = found.truncated ? 'truncated' : null;
     if ((folderProblems.get(root) ?? null) !== problem) { if (problem) folderProblems.set(root, problem); else folderProblems.delete(root); ver++; }
     const here = new Set();
+    const unread = [];
     for (const f of found.json) {
       const st = plainFile(f.file);
       if (!st || st.size > MAX_FILE_BYTES) continue;
       here.add(f.file);
       const known = state.files[f.file];
-      if (known && known.size === st.size && known.mtime === st.mtime) continue;
+      if (known && known.r === READER && known.size === st.size && known.mtime === st.mtime) continue;
       // A file saved this instant may still be half written: it is read on the next look.
       if (now() - st.mtime < settleMs) continue;
-      readFile(sw, root, f, st);
+      unread.push({ f, st });
     }
+    // Files found in one look are read oldest first: the version read just before another is then
+    // the one saved before it.
+    unread.sort((a, b) => a.st.mtime - b.st.mtime || (a.f.file < b.f.file ? -1 : a.f.file > b.f.file ? 1 : 0));
+    for (const { f, st } of unread) readFile(sw, root, f, st);
     // A file that is gone leaves its version as it last was; only what was said about the file goes.
     for (const file of Object.keys(state.files)) {
       if (!here.has(file) && file.startsWith(root + path.sep)) { delete state.files[file]; changed(); }
@@ -520,7 +533,206 @@ export function createWorkFolders({
       ...(place.line ? { rec_line: place.line } : {}),
     };
   }
-  const whysOf = (v) => v.shots.filter((s) => s.why).length;
+  // ---------- the version before, what changed since it, and the reasons that carry ----------
+
+  // All of this is worked out when it is read, from the newest state of every version, and never
+  // written: a file that arrives late, or is read again, changes what another version carries
+  // only through the chain of versions the files themselves name.
+  let derived = { key: null, parts: null, links: new Map(), outs: new Map() };
+  function derivedNow() {
+    const key = `${store.head().hash}\0${ver}`;
+    if (derived.key !== key) derived = { key, parts: null, links: new Map(), outs: new Map() };
+    return derived;
+  }
+  const nameOf = (v) => `${v.part} ${v.version}`;
+  // The other versions of a version's part: of the same project, with the part named alike
+  // (case, spaces and dashes aside) or placed in the same part of the film.
+  function peersOf(v) {
+    const d = derivedNow();
+    if (!d.parts) {
+      d.parts = new Map();
+      const add = (k, x) => { const list = d.parts.get(k); if (list) list.push(x); else d.parts.set(k, [x]); };
+      for (const x of versions.values()) {
+        add(`${x.project}\0name:${nameKey(x.part)}`, x);
+        if (x.scene) add(`${x.project}\0part:${x.scene}`, x);
+      }
+    }
+    const named = d.parts.get(`${v.project}\0name:${nameKey(v.part)}`) ?? [];
+    const placed = v.scene ? d.parts.get(`${v.project}\0part:${v.scene}`) ?? [] : [];
+    return [...new Set([...named, ...placed])].filter((x) => x.id !== v.id);
+  }
+  // The version a file names in "after": of its own part, by name. With more than one of that
+  // name, the one in the same folder, else the one read first.
+  function namedBy(v) {
+    if (!v.after) return null;
+    const k = nameKey(v.after);
+    return peersOf(v).filter((x) => nameKey(x.version) === k)
+      .sort((a, b) => (a.folder === v.folder ? 0 : 1) - (b.folder === v.folder ? 0 : 1) || a.born - b.born)[0] ?? null;
+  }
+  // The version before: the one the file names in "after"; else the version of the same part
+  // read just before it, unless that one says it follows this one. A file that names a version
+  // cut0 has not found is compared with nothing: it is never compared with another one instead.
+  function beforeOf(v) {
+    if (v.after) {
+      const b = namedBy(v);
+      return b ? { before: b, by: 'after', line: null }
+        : { before: null, by: null, line: `the file says it follows "${v.after}", and no followed version of this part has that name, so it is compared with nothing and no reason is carried` };
+    }
+    const follows = (c) => {
+      const seen = new Set([c.id]);
+      for (let cur = namedBy(c); cur && !seen.has(cur.id); cur = namedBy(cur)) {
+        if (cur.id === v.id) return true;
+        seen.add(cur.id);
+      }
+      return false;
+    };
+    const b = peersOf(v).filter((x) => x.born < v.born).sort((x, y) => y.born - x.born).find((x) => !follows(x)) ?? null;
+    return { before: b, by: b ? 'order' : null, line: null };
+  }
+  // One frame of a version, in seconds: from the file's fps, else the project's own Final Cut
+  // rate, else its movie's. 0 when none is known: ranges are then the same only when equal.
+  const frameOf = (v) => {
+    const fps = rateFor(v.project, v.fps ?? null, v.fcp?.sequence ?? null)?.fps ?? state.previews[v.id]?.fps ?? null;
+    return typeof fps === 'number' && fps > 0 ? 1 / fps : 0;
+  };
+  // A version beside the one before: { before, by, line, now, was, to, changes }.
+  function linkOf(v) {
+    const d = derivedNow();
+    let link = d.links.get(v.id);
+    if (!link) {
+      const { before, by, line } = beforeOf(v);
+      const now = matched(v);
+      if (!before) link = { before: null, by, line, now };
+      else {
+        const was = matched(before);
+        const to = matchShots(now, was);
+        link = { before, by, line, now, was, to, changes: changesOf(now, was, to, frameOf(v)) };
+      }
+      d.links.set(v.id, link);
+    }
+    return link;
+  }
+  // What a shot says under why, method, join or liked: what its own file gives; else what the
+  // matched shot of the version before says, and so on back to the file that first wrote it;
+  // nothing when a file on the way says false there. { text, from: null or { v, shot } }, or null
+  // (for liked, text is what the file reports: { said, quote?, reported_by }).
+  function saidBy(v, i, field) {
+    let cur = v;
+    let at = i;
+    const seen = new Set([v.id]);
+    for (;;) {
+      const s = cur.shots[at];
+      if (s[field]) return { text: s[field], from: cur === v ? null : { v: cur, shot: at + 1 } };
+      if (s.stops?.includes(field)) return null;
+      const link = linkOf(cur);
+      if (!link.before || seen.has(link.before.id)) return null;
+      const j = link.to[at];
+      // A why and a liked belong to the shot. A method and a join say how it is cut against its
+      // neighbours, so they are taken over only while the shot and both its neighbours are as
+      // they were.
+      if (j === null || (BY_NEIGHBOURS.has(field) && !steady(link.now, link.was, link.to, link.changes, at))) return null;
+      seen.add(link.before.id);
+      cur = link.before;
+      at = j;
+    }
+  }
+  // Everything a version's reads say about the version before, worked out once for each state.
+  function changesFor(v) {
+    const d = derivedNow();
+    let out = d.outs.get(v.id);
+    if (!out) {
+      const link = linkOf(v);
+      const said = v.shots.map((_, i) => ({ why: saidBy(v, i, 'why'), method: saidBy(v, i, 'method'), join: saidBy(v, i, 'join'), liked: saidBy(v, i, 'liked') }));
+      const removed = link.before ? removedOf(link.was, link.to) : [];
+      // Shots the version before had with a liked that are gone here, or whose range changed.
+      const lost = [];
+      if (link.before) {
+        for (const j of removed) {
+          const g = saidBy(link.before, j, 'liked');
+          if (g) lost.push({ j, i: null, how: 'removed', g });
+        }
+        link.changes.forEach((x, i) => {
+          if (x.change !== 'trimmed' && !x.trimmed) return;
+          const g = saidBy(link.before, x.was, 'liked');
+          if (g) lost.push({ j: x.was, i, how: 'trimmed', g });
+        });
+        lost.sort((a, b) => a.j - b.j);
+      }
+      const count = (c) => (link.before ? link.changes.filter((x) => x.change === c).length : null);
+      out = {
+        link, said, removed, lost,
+        // With no version before there is nothing to count: those are null, not 0.
+        counts: {
+          whys: v.shots.filter((s) => s.why).length, whys_carried: said.filter((x) => x.why?.from).length,
+          new: count('new'), same: count('same'), trimmed: count('trimmed'), moved: count('moved'),
+          removed: link.before ? removed.length : null,
+          liked: said.filter((x) => x.liked).length, lost_liked: link.before ? lost.length : null,
+        },
+      };
+      d.outs.set(v.id, out);
+    }
+    return out;
+  }
+  // A reason as the owner reads it: hidden until the pick, when that rule is on, for the version
+  // read and for the version it was first written in.
+  const reasonOut = (g, ...vs) => (!g ? null : [...vs, ...(g.from ? [g.from.v] : [])].every(shownTo) ? g.text : HIDDEN);
+  const fromOut = (g) => ({ version: g.from.v.version, shot: g.from.shot, id: g.from.v.id });
+  // What an agent reported the owner said he liked about a shot: { said, quote?, reported_by }.
+  // It is the agent's report and not the owner's own record: it is shown and counted, and
+  // nothing here reads it as his verdict.
+  const likedOut = (g) => (g ? { ...g.text } : null);
+  const likedLine = (v, c) => `${plural(c.lost.length, 'shot')} the owner liked in ${nameOf(c.link.before)} ${c.lost.length === 1 ? 'was' : 'were'} removed or trimmed in ${nameOf(v)}`;
+  const rangeOut = (s) => ({ source_in_s: timed(s) ? round6(s.in) : null, source_out_s: timed(s) ? round6(s.out) : null });
+  // A shot with a liked in the version before that is gone or trimmed here: what it was, its range
+  // then and now, what was said, and where that was first written.
+  function lostOut(c, x) {
+    const b = c.link.was[x.j];
+    const n = x.i === null ? null : c.link.now[x.i];
+    return {
+      shot: x.j + 1, row: b.row ?? String(x.j + 1), how: x.how, what: b.what ?? null, media: b.media ?? null, clip: b.asset ?? null,
+      was: rangeOut(b), now: n ? { shot: x.i + 1, row: n.row ?? String(x.i + 1), ...rangeOut(n) } : null,
+      ...likedOut(x.g), liked_from: x.g.from ? fromOut(x.g) : { version: c.link.before.version, shot: x.j + 1, id: c.link.before.id },
+    };
+  }
+  // A shot of the version before that this version no longer has, as that version had it.
+  function removedOut(v, c, j) {
+    const b = c.link.before;
+    const s = c.link.was[j];
+    const why = saidBy(b, j, 'why');
+    return {
+      shot: j + 1, row: s.row ?? String(j + 1), media: s.media ?? null, clip: s.asset ?? null, what: s.what ?? null,
+      why: reasonOut(why, v, b), ...(why?.from ? { why_from: fromOut(why) } : {}),
+      ...rangeOut(s), keep: s.keep === true, liked: likedOut(saidBy(b, j, 'liked')),
+    };
+  }
+  // For the owner: the counts, the version before, the shots that are gone, and the shots with a
+  // liked that are gone or trimmed.
+  function sinceOut(v) {
+    const c = changesFor(v);
+    const b = c.link.before;
+    return {
+      ...c.counts,
+      before: b ? { id: b.id, version: b.version, branch: b.branch ?? null, by: c.link.by } : null,
+      ...(c.link.line ? { before_line: c.link.line } : {}),
+      removed_shots: c.removed.map((j) => removedOut(v, c, j)),
+      lost_liked_shots: c.lost.map((x) => lostOut(c, x)),
+      ...(c.lost.length ? { liked_line: likedLine(v, c) } : {}),
+    };
+  }
+  // For an agent: the counts, what happened to each shot by its number in the file, and where
+  // a liked is reported, when or where it was said (never the owner's quoted words). No reason,
+  // no other word of the file, no name and no path.
+  function countsOut(v) {
+    const c = changesFor(v);
+    const said = (g) => safeText(g.text.said);
+    return {
+      shots: v.shots.length, ...c.counts,
+      changes: v.shots.map((_, i) => ({ shot: i + 1, change: c.link.before ? c.link.changes[i].change : null, ...(c.said[i].liked ? { liked: said(c.said[i].liked) } : {}) })),
+      lost_liked_shots: c.lost.map((x) => ({ shot: x.j + 1, how: x.how, said: said(x.g) })),
+    };
+  }
+  // Whether no shot of a version has a reason, written in its file or carried.
+  const noWhy = (v) => { const n = changesFor(v).counts; return n.whys + n.whys_carried === 0; };
   let index = { ver: -1, map: new Map() };
   const ofBranch = (branch) => {
     if (index.ver !== ver) index = { ver, map: new Map([...versions.values()].filter((v) => v.branch).map((v) => [v.branch, v])) };
@@ -532,7 +744,7 @@ export function createWorkFolders({
       id: v.id, project: v.project, folder: v.folder, file: v.file, part: v.part, version: v.version, title: v.title ?? null,
       branch: v.branch ?? null, scene: v.scene ?? null, scene_name: v.scene_name ?? null,
       ...(v.branch ? {} : { unplaced: v.unplaced ?? 'it is not placed yet' }),
-      by: v.by ?? null, shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), whys: whysOf(v), line: shownTo(v) ? v.line ?? null : HIDDEN,
+      by: v.by ?? null, shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), line: shownTo(v) ? v.line ?? null : HIDDEN,
       ...(v.refused ? { refused: `cut0 plays this version from its movie only, not from its own clips: ${v.refused}` } : {}),
       ...recOut(v),
       fcp: v.fcp ?? null, first: v.first, changed: v.time, revisions: v.revisions, followed: on?.on === true && on.project === v.project,
@@ -558,6 +770,12 @@ export function createWorkFolders({
     for (const v of versions.values()) {
       if (mine(v.project) && !v.branch && !problems.some((p) => p.version === v.id)) problems.push({ id: v.id, folder: v.folder, project: v.project, file: v.file, version: v.id, reason: v.unplaced ?? 'it is not placed yet' });
     }
+    // A warning, never a refusal: shots with a liked in the version before, removed or trimmed here.
+    for (const v of versions.values()) {
+      if (!mine(v.project)) continue;
+      const c = changesFor(v);
+      if (c.lost.length) problems.push({ id: v.id, folder: v.folder, project: v.project, file: v.file, version: v.id, warning: true, reason: likedLine(v, c) });
+    }
     return problems;
   }
   // For the owner's live stream, as its work_folders state: counts, the newest versions and
@@ -567,13 +785,13 @@ export function createWorkFolders({
     const all = [...versions.values()].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     const play = (v) => state.previews[v.id]?.status ?? null;
     const problems = problemsOf().map((p) => ({ id: p.id, project: p.project, reason: p.reason }));
-    const noWhy = all.filter((v) => whysOf(v) === 0).length;
+    const none = all.filter(noWhy).length;
     return {
-      on, versions: all.length, no_why: noWhy, problems: problems.length,
+      on, versions: all.length, no_why: none, problems: problems.length,
       mark: sha(JSON.stringify([on, all.map((v) => [v.id, v.branch ?? null, v.revisions, v.time, play(v), state.previews[v.id]?.mtime ?? null]), problems])).slice(0, 12),
       newest: all.slice(0, STREAM_LIST).map((v) => ({ id: v.id, project: v.project, branch: v.branch ?? null, part: v.part, version: v.version, revisions: v.revisions, changed: v.time, preview: play(v) })),
       problem_list: problems.slice(0, STREAM_LIST),
-      line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(all.length, 'version')} found${noWhy ? ` (${noWhy} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
+      line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(all.length, 'version')} found${none ? ` (${none} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
     };
   }
 
@@ -586,10 +804,32 @@ export function createWorkFolders({
     const list = [...versions.values()].filter((v) => mine(v.project)).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)).map(versionOut);
     const problems = problemsOf(mine);
     const on = folders.filter((f) => f.on).length;
-    const noWhy = list.filter((v) => v.whys === 0).length;
+    // Versions with no why on any shot, written or carried: allowed, and counted so the board can say it.
+    const none = list.filter((v) => v.whys + v.whys_carried === 0).length;
     return {
-      ...(project ? { project } : {}), folders, versions: list, no_why: noWhy, problems,
-      line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(list.length, 'version')} found${noWhy ? ` (${noWhy} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
+      ...(project ? { project } : {}), folders, versions: list, no_why: none, problems,
+      line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(list.length, 'version')} found${none ? ` (${none} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
+    };
+  }
+
+  // What a shot says, for the owner: its why, method and join, each with where it was first
+  // written when its own file does not give it.
+  function saidOut(said, v) {
+    return {
+      why: reasonOut(said.why, v), ...(said.why?.from ? { why_from: fromOut(said.why) } : {}),
+      method: said.method?.text ?? null, ...(said.method?.from ? { method_from: fromOut(said.method) } : {}),
+      join: said.join?.text ?? null, ...(said.join?.from ? { join_from: fromOut(said.join) } : {}),
+      liked: likedOut(said.liked), ...(said.liked?.from ? { liked_from: fromOut(said.liked) } : {}),
+    };
+  }
+  function changeOut(link, i) {
+    if (!link.before) return { change: null };
+    const c = link.changes[i];
+    if (c.change === 'new') return { change: 'new' };
+    const b = link.was[c.was];
+    return {
+      change: c.change, ...(c.trimmed ? { trimmed: true } : {}),
+      was: { shot: c.was + 1, row: b.row ?? String(c.was + 1), source_in_s: timed(b) ? round6(b.in) : null, source_out_s: timed(b) ? round6(b.out) : null },
     };
   }
 
@@ -610,6 +850,7 @@ export function createWorkFolders({
       const clips = new Set(list.map((s) => s.asset).filter(Boolean));
       const sigMap = loadShotSignals(db, project, clips);
       const told = shownTo(v);
+      const since = changesFor(v);
       const p = state.previews[v.id];
       // Shots are placed by their rec frames when the file gives them and a frame rate is known:
       // rec then says each shot's length and place, whatever its in and out. Else by in and out.
@@ -653,8 +894,11 @@ export function createWorkFolders({
           ...frames,
           // What the file does not give is null: a shot is kept with what it has.
           peak_s: s.peak !== undefined ? round6(s.peak) : null,
-          what: s.what ?? null, why: s.why ? (told ? s.why : HIDDEN) : null,
-          method: s.method ?? null, join: s.join ?? null,
+          // A why, method or join the file does not give is the matched shot's of the version
+          // before, with where it was first written.
+          what: s.what ?? null, ...saidOut(since.said[i], v),
+          keep: s.keep === true,
+          ...changeOut(since.link, i),
         };
         if (!s.asset || !has) return base;
         const sigs = sigMap.get(s.asset) ?? null;
@@ -681,13 +925,17 @@ export function createWorkFolders({
         // from its first shot to the end of its last, and how far into the part its movie begins.
         start_s: start, end_s: place.placed ? round6(place.last / fps) : null, duration_s: length, preview_from_s: from,
         total_shots: out.length, missing_shots: missing, unusable_shots: unusable, shots: out,
-        whys: whysOf(v),
+        ...sinceOut(v),
         summary: `${plural(out.length, 'shot')} in the order the file gives them${length === null ? '' : ` (${length} s)`}`
           + (place.placed ? `, placed by their rec frames at ${round6(fps)} frames a second (${place.from === 'file' ? 'the file gives the rate' : "the project's own rate from Final Cut"})${start ? `, starting ${start} s into the part` : ''}` : '')
           + (place.line ? `; ${place.line}` : '')
           + (stop ? `; film times stop at shot ${stop}, which has no length in the file, so the length of the version is not known from its shots` : '')
           + (absent ? `; ${absent} of them ${absent === 1 ? 'is a piece' : 'are pieces'} cut0 does not have` : '')
-          + (unusable ? `; the file does not say enough about ${unusable} of them to use ${unusable === 1 ? 'it' : 'them'}` : '') + '.',
+          + (unusable ? `; the file does not say enough about ${unusable} of them to use ${unusable === 1 ? 'it' : 'them'}` : '')
+          + (since.link.before ? `; against ${nameOf(since.link.before)}: ${since.counts.new} new, ${since.counts.trimmed} trimmed, ${since.counts.moved} moved, ${since.counts.removed} removed` : '')
+          + (since.counts.whys_carried ? `; ${plural(since.counts.whys_carried, 'reason')} carried from ${since.counts.whys_carried === 1 ? 'an earlier version' : 'earlier versions'}` : '')
+          + (since.lost.length ? `; ${likedLine(v, since)}` : '')
+          + (since.link.line ? `; ${since.link.line}` : '') + '.',
       };
       shotsCache.map.set(v.id, full);
     }
@@ -707,9 +955,14 @@ export function createWorkFolders({
         preview: play,
         followed: {
           id: v.id, part: v.part, version: v.version, title: v.title ?? null, line: shownTo(v) ? v.line ?? null : HIDDEN,
-          shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), whys: whysOf(v), changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null,
+          shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null,
         },
       };
+    },
+    // What an agent may know of a followed version: counts, and what happened to each shot.
+    counts(project, branch) {
+      const v = ofBranch(branch);
+      return v && v.project === project ? { followed: countsOut(v) } : null;
     },
     unplaced(project) {
       return [...versions.values()].filter((v) => v.project === project && !v.branch).map((v) => ({

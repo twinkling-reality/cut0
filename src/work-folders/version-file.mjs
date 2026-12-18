@@ -13,6 +13,14 @@
 // of its part, end not included. fps is the frame rate those frames count in (a number, or text
 // like "24000/1001"); preview_from_s is how far into the part the version's movie begins.
 //
+// A shot's keep is the file's own mark: it is kept as true when the file gives anything truthy,
+// and given no meaning beyond that. A shot's liked is the writing agent's report that the owner
+// said he liked the shot: a text saying when or where he said it, or { "said", "quote" } with his
+// own words; it is kept as { said, quote?, reported_by: "agent" }, and its absence says nothing.
+// A why, method, join or liked of false says "none, and take none over from the version before":
+// the shot then carries that field's name in "stops".
+//
+// Fields this reader does not know the meaning of (cols, among others) are left out and named in
 //
 // A shot the file does not say enough about (no piece named, no in and out, or an in and out that
 // give no length) stays in its place with "unusable", a plain line that says what is wrong with
@@ -31,7 +39,10 @@ const MAX_NAME = 120;
 const MAX_TEXT = 2000;
 const PREVIEW_TAIL = '-preview';
 const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s']);
-const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec']);
+const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked']);
+const MAX_SAID = 500;
+// What a shot says in words, each of which the version before may hand on.
+const SAID = ['why', 'method', 'join'];
 const MAX_FPS = 1000;
 
 // A frame rate as a file gives it: a number, or text like "24000/1001" or "25". Null when it is
@@ -89,6 +100,15 @@ function timesFault(tin, tout) {
   if (tout === tin) return `the same in and out (${tin}), so it has no length`;
   return null;
 }
+// What a file reports the owner said he liked about a shot, or null when it gives no such text.
+// It is the agent's report of what the owner said, never the owner's own record.
+function likedOf(v) {
+  const given = v && typeof v === 'object' && !Array.isArray(v);
+  const said = text(given ? v.said : v, MAX_SAID);
+  if (!said) return null;
+  const quote = given ? text(v.quote) : null;
+  return { said, ...(quote ? { quote } : {}), reported_by: 'agent' };
+}
 const NO_SHOT = 'the file holds no readable shot here';
 const NO_PIECE = 'the file names no piece for this shot';
 
@@ -135,13 +155,19 @@ export function readVersion(raw, file) {
     if (s.rec !== undefined && s.rec !== null && !rec) leftOut.add('shots.rec');
     for (const k of Object.keys(s)) if (!KNOWN_SHOT.has(k)) leftOut.add(`shots.${k}`);
     const row = typeof s.num === 'number' ? String(s.num) : text(s.num, 40);
+    const liked = likedOf(s.liked);
+    if (s.liked !== undefined && s.liked !== null && s.liked !== false && !liked) leftOut.add('shots.liked');
+    const stops = [...SAID, 'liked'].filter((k) => s[k] === false);
     shots.push({
       ...(media ? { media } : {}),
       ...(times ? {} : { in: tin, out: tout }),
       ...(!times && peak !== null && peak >= tin && peak <= tout ? { peak } : {}),
       ...(rec ? { rec } : {}),
       ...(row ? { row } : {}),
-      ...Object.fromEntries(['what', 'why', 'method', 'join'].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
+      ...Object.fromEntries(['what', ...SAID].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
+      ...(s.keep ? { keep: true } : {}),
+      ...(liked ? { liked } : {}),
+      ...(stops.length ? { stops } : {}),
       ...(unusable ? { unusable } : {}),
     });
     if (unusable) first ??= `shot ${i + 1}: ${unusable}`;

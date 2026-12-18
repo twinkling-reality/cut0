@@ -75,6 +75,8 @@ const storyShownKey = (fn) => {
 
 // reader: { owner, seen(project, class), shown(about), lane }, the owner's or an agent's (door-graph.mjs).
 // scene: the scene the tree starts at (an id or a key); by default the film.
+// followed: what the work folders add (work-folders/follower.mjs), or null: for the owner the
+// version's movie and all the file says, for an agent counts only.
 export function storyOf(store, project, { previews = null, runner = null, scene = null, reader, followed = null } = {}) {
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
@@ -97,7 +99,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const visKey = reader.owner
       ? 'O'
       : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
-    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed && reader.owner ? followed.version() : ''}`;
+    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed ? followed.version() : ''}`;
     const hit = cacheSlot.entries.get(cacheKey);
     if (hit && Date.now() < hit.minTokenExpiry) {
       const needsPreviewKick = scene !== null && reader.owner && hit.res.film?.preview && !['ready', 'none'].includes(hit.res.film.preview.status);
@@ -279,7 +281,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       return Object.keys(exp).length ? exp : null;
     })();
     // A version followed from a work folder plays the movie saved beside its file.
-    const fol = reader.owner && followed && refBranch ? followed.option(project, refBranch.id) : null;
+    const fol = followed && refBranch ? (reader.owner ? followed.option(project, refBranch.id) : followed.counts(project, refBranch.id)) : null;
     return {
       id: o.id, label: o.label, direction: refBranch?.direction ?? null, why, by, time,
       ...(refBranch ? { branch: refBranch.id, parent: refBranch.parent ?? null } : {}),
