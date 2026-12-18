@@ -8,7 +8,6 @@ const ROW = 24;
 const UNDER_LEAD = 12;
 const TEAM_GAP = 24;
 const TOGETHER = 8;
-const AIR = 12;
 const TEXT_LINE = 18;
 const FORK = { x: 6, under: 13, elbow: 6, end: 20, indent: 28 };
 const NAME_SHARE = 0.5;
@@ -209,7 +208,7 @@ function drawList(lay, list, now) {
   let y = TEXT_LINE / 2;
   rows.forEach((r, i) => {
     const prev = rows[i - 1];
-    if (prev) y += ROW + (r.group !== prev.group ? TEAM_GAP : prev.kind === 'lead' || prev.kind === 'team' ? UNDER_LEAD : r.kind === 'agent' && r.nth && r.nth % TOGETHER === 0 ? AIR : 0);
+    if (prev) y += ROW + (r.group !== prev.group ? TEAM_GAP : prev.kind === 'lead' || prev.kind === 'team' ? UNDER_LEAD : 0);
     r.y = y;
   });
   const height = y + TEXT_LINE / 2;
