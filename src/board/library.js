@@ -10,6 +10,8 @@
 //
 import { h } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
 
@@ -60,7 +62,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     api, project, title, film, goPart, closed,
     clips: [], byId: new Map(), total: 0, facets: {}, presence: null, said: '',
     open: 'seen', narrow: {}, seen: [], sound: null, best: null, copies: null, delivery: null,
-    list: [], chosen: 0, focus: 'grid', gcur: 0, lines: [],
+    list: [], chosen: 0, focus: 'grid', gcur: null, rowAt: new Map(), unfolded: null,
     q: '', results: null, rchosen: 0, searching: false,
     records: new Map(), moment: 0, renaming: null, posters: new Map(),
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(),
@@ -392,11 +394,11 @@ function build() {
   const el = h('section', { class: 'library', 'aria-label': 'Library' });
   const search = h('input', { class: 'field lib-search', type: 'text', placeholder: 'Search what is seen or said', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search what is seen or said' });
   search.addEventListener('focus', () => { L.focus = 'search'; drawSoon(); });
-  const grid = h('div', { class: 'lib-grid' }, h('div', { class: 'lib-space' }));
+  const grid = h('div', { class: 'lib-grid scroll-fade' }, h('div', { class: 'lib-space' }));
   grid.addEventListener('scroll', () => drawGrid(), { passive: true });
-  const results = h('div', { class: 'lib-results' }, h('div', { class: 'lib-space' }));
+  const results = h('div', { class: 'lib-results scroll-fade' }, h('div', { class: 'lib-space' }));
   results.addEventListener('scroll', () => drawResults(), { passive: true });
-  el.append(h('header', { class: 'lib-top' }), search, h('nav', { class: 'lib-groups' }), grid, results,
+  el.append(h('header', { class: 'lib-top' }), search, h('div', { class: 'lib-groups scroll-fade' }), grid, results,
     h('div', { class: 'lib-large' }), h('div', { class: 'lib-words' }), h('div', { class: 'lib-commands' }));
   document.body.append(el);
   // The film and the Library cross-fade, the frame still: the Library fades in over the film.
@@ -441,7 +443,7 @@ function draw() {
   // The film's name as on the film, then the Library's count; the row of views says where he is.
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: L.title ?? '' }), h('span', { class: 'lib-count', text: count })], viewsRow('library'));
   Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
-  drawGroups(lay, H);
+  drawGroups(lay);
   const showResults = !!L.results;
   for (const [box, on] of [[P.grid, !showResults], [P.results, showResults]]) {
     Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px`, visibility: on ? '' : 'hidden' });
@@ -452,42 +454,49 @@ function draw() {
   askLater();
 }
 
-function drawGroups(lay, H) {
-  const P = L.parts;
+// The left list (groups.js): a section a group, its rows the ways to narrow, one chosen in each
+// group that narrows; the keys' row (L.gcur) kept apart from those, its band the hover band. A row's
+// key is its group's and its own, so the same word in two groups is two rows.
+function groupsData() {
   const groups = groupsOf();
-  L.groups = groups;
-  const lines = [];
-  const kids = [];
-  for (const g of groups) {
-    const open = L.open === g.key;
-    const at = lines.length;
-    lines.push({ group: g });
-    const active = g.rows.find((r) => r.on);
-    const head = h('button', { class: `lib-group${open ? ' open' : ''}${L.focus === 'groups' && L.gcur === at ? ' cur' : ''}`, type: 'button', 'data-group': g.key, onclick: () => { L.focus = 'groups'; L.gcur = at; toggle(g); } },
-      h('span', { class: 'lib-group-title', text: g.title }),
-      active && !open ? h('span', { class: 'lib-group-on', text: active.text }) : null,
-      g.empty || !g.rows.length ? null : h('span', { class: 'lib-group-count', text: String(g.rows.length) }));
-    kids.push(head);
-    if (g.empty) { kids.push(h('p', { class: 'lib-pale', 'data-empty': g.key, text: g.empty })); continue; }
-    if (!open) continue;
-    if (g.head) kids.push(h('p', { class: 'lib-pale', 'data-head': g.key, text: g.head }));
-    const shown = g.rows.slice(0, ROWS_IN_GROUP);
-    for (const r of shown) {
-      const i = lines.length;
-      lines.push({ group: g, row: r });
-      const face = r.person ? faceOf(r.person) : null;
-      kids.push(h('button', { class: `lib-row${r.on ? ' on' : ''}${r.pale ? ' pale' : ''}${L.focus === 'groups' && L.gcur === i ? ' cur' : ''}`, type: 'button', 'data-group': g.key, 'data-row': r.key, onclick: () => { L.focus = 'groups'; L.gcur = i; pickRow(g, r); } },
-        face, L.renaming?.kind === 'person' && L.renaming.id === r.key ? renameBox(r.person.name ?? '') : r.text || !r.person ? h('span', { class: 'lib-row-text', text: r.text }) : h('span', { class: 'lib-row-text' }),
-        h('span', { class: 'lib-row-count', text: r.count == null ? '' : String(r.count) })));
-    }
-    if (g.rows.length > ROWS_IN_GROUP) kids.push(h('p', { class: 'lib-pale lib-more', text: `and ${g.rows.length - ROWS_IN_GROUP} more` }));
-  }
-  L.lines = lines;
-  L.gcur = clamp(L.gcur, 0, lines.length - 1);
-  if (L.said) kids.unshift(h('p', { class: 'lib-said', text: L.said }));
-  P.groups.replaceChildren(...kids);
-  Object.assign(P.groups.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.below}px` });
-  const focusInput = P.groups.querySelector('.lib-rename');
+  L.rowAt = new Map();
+  const chosen = [];
+  if (L.open !== L.unfolded) L.unfolded = null;
+  const sections = groups.map((g) => ({
+    key: g.key, heading: g.title, empty: g.empty, head: g.head, fold: ROWS_IN_GROUP, unfolded: L.unfolded === g.key,
+    count: g.empty || !g.rows.length ? null : g.rows.length,
+    rows: g.rows.map((r, i) => {
+      const key = `${g.key}:${r.key}`;
+      L.rowAt.set(key, { g, r });
+      if (r.on) chosen.push(key);
+      // A face is asked for only where it can be seen: the open group, above its fold.
+      const seen = g.key === L.open && (i < ROWS_IN_GROUP || L.unfolded === g.key);
+      return { key, text: r.text, count: r.count, pale: r.pale, lead: r.person && seen ? faceOf(r.person) : null,
+        node: L.renaming?.kind === 'person' && L.renaming.id === r.key ? renameBox(r.person.name ?? '') : null };
+    }),
+  }));
+  if (L.gcur != null && !L.rowAt.has(L.gcur)) L.gcur = null;
+  return { sections, open: L.open, chosen, cur: L.focus === 'groups' ? L.gcur : null };
+}
+const curRow = () => (L.focus === 'groups' ? L.rowAt.get(L.gcur)?.r ?? null : null);
+function pressGroups(next) {
+  L.focus = 'groups';
+  if (next.unfold) { L.unfolded = next.unfold; return draw(); }
+  L.open = next.open;
+  if (!next.row) return draw();
+  L.gcur = next.row;
+  const at = L.rowAt.get(next.row);
+  if (at) pickRow(at.g, at.r);
+}
+function drawGroups(lay) {
+  const box = L.parts.groups;
+  const list = groupsList(groupsData(), pressGroups, { label: 'Groups' });
+  if (L.said) list.prepend(h('p', { class: 'lib-said', text: L.said }));
+  box.replaceChildren(list);
+  Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.below}px` });
+  groupsReveal(box);
+  fadeHead(box);
+  const focusInput = box.querySelector('.lib-rename');
   if (focusInput && document.activeElement !== focusInput) focusInput.focus();
 }
 function faceOf(p) {
@@ -500,11 +509,6 @@ function faceOf(p) {
   const crop = p.box && clip?.width > 0 && clip?.height > 0 ? faceCrop(p.box, clip.width / clip.height, 22) : null;
   setPicture(el, 22, 22, key ? picture('face', key) : null, key ? stillState(key) : 'waiting', crop);
   return el;
-}
-function toggle(g) {
-  if (g.empty || !g.rows.length) return;
-  L.open = L.open === g.key ? null : g.key;
-  draw();
 }
 async function pickRow(g, r) {
   if (!r.pick) return;
@@ -577,14 +581,18 @@ function drawGrid() {
     const y = 8 + Math.floor(i / COLS) * rowH + cw - ph;
     Object.assign(mark.style, { transform: `translate(${x - 4}px, ${y - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
   } else mark?.remove();
+  fadeHead(box);
 }
+// Keeps the chosen clip in view, scrolling the grid only as far as it must and clear of the fades
+// at the box's head and foot (32 each, board.css .scroll-fade); the first row at the top unscrolled.
+const FADE = 32;
 function reveal() {
   const box = L.results ? L.parts.results : L.parts.grid;
   const rowH = L.results ? RESULT_H : L.lay.rowH;
   const r = L.results ? L.rchosen : Math.floor(L.chosen / L.lay.cols);
-  const y = 8 + r * rowH;
-  if (y < box.scrollTop) box.scrollTop = y - 8;
-  else if (y + rowH > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH - box.clientHeight + 8;
+  const y = (L.results ? 30 : 8) + r * rowH;
+  if (y < box.scrollTop + FADE) box.scrollTop = r === 0 ? 0 : y - FADE;
+  else if (y + rowH + FADE > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH + FADE - box.clientHeight;
 }
 
 // ---------- search ----------
@@ -667,15 +675,16 @@ function drawResults() {
     let el = L.rows.get(i);
     if (!el || el.dataset.clip !== c.id) {
       el?.remove();
-      el = h('div', { class: 'lib-result', 'data-clip': c.id }, h('div', { class: 'lib-slot' }, h('div', { class: 'lib-pic' })),
+      el = h('div', { class: 'lib-result hover-band', 'data-clip': c.id }, h('div', { class: 'lib-slot' }, h('div', { class: 'lib-pic' })),
         h('div', { class: 'lib-result-words' }, h('p', { class: 'lib-result-name' }), h('p', { class: 'lib-why' })), h('span', { class: 'lib-result-at' }));
       el.addEventListener('click', () => { L.focus = 'results'; L.rchosen = i; L.moment = 0; stopPlay(); draw(); });
       L.rows.set(i, el);
     }
     el.dataset.clip = c.id;
-    el.style.transform = `translate(8px, ${top + i * RESULT_H}px)`;
+    // The row reaches 8 before and after its picture and words for the chosen row's band.
+    el.style.transform = `translate(0, ${top + i * RESULT_H}px)`;
     // Clear of the scroll bar; every picture in one slot so the words line up.
-    el.style.width = `${w}px`;
+    el.style.width = `${w + 16}px`;
     const a = shapeOf(c);
     const ph = 48;
     const pw = Math.min(SLOT, ph * a);
@@ -688,9 +697,11 @@ function drawResults() {
     el.querySelector('.lib-why').replaceChildren(...whyOf(m));
     el.querySelector('.lib-result-at').textContent = m?.at ? time(m.at.in_s) : '';
     el.classList.toggle('chosen', i === L.rchosen && L.focus === 'results');
+    el.classList.toggle('chosen-band', i === L.rchosen && L.focus === 'results');
     if (el.parentNode !== space) space.append(el);
   }
   for (const [i, el] of L.rows) if (!want.has(i)) { el.remove(); L.rows.delete(i); }
+  fadeHead(box);
 }
 
 // ---------- the chosen clip ----------
@@ -983,7 +994,7 @@ function drawCommands(lay) {
   const playing = !!L.play && !L.play.el.paused;
   const renaming = !!L.renaming;
   const inSearch = L.focus === 'search';
-  const person = L.focus === 'groups' && L.lines[L.gcur]?.row?.person;
+  const person = curRow()?.person;
   const cmds = renaming
     ? [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
     : inSearch
@@ -994,7 +1005,7 @@ function drawCommands(lay) {
         ...(L.focus === 'groups'
           ? [{ id: 'search', keys: ['/'], label: 'Search' }, person && { id: 'rename', keys: ['R'], label: 'Name' }]
           : [chosenClip()?.url && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' }, chosenClip() && { id: 'rename', keys: ['R'], label: 'Rename' }]),
-        { id: 'back', keys: ['Esc'], label: L.play || L.results ? 'Back' : 'Film' },
+        (L.play || L.results) && { id: 'back', keys: ['Esc'], label: 'Back' },
       ].filter(Boolean);
   frameBar(L.parts.commands, lay.fr, cmds, command);
 }
@@ -1005,10 +1016,10 @@ function command(id) {
   if (id === 'save') return saveRename(L.el.querySelector('.lib-rename')?.value ?? '');
   if (id === 'back') return escape();
   if (id === 'clips') { L.focus = L.results ? 'results' : 'grid'; L.parts.search.blur(); draw(); }
-  if (id === 'groups') { L.focus = 'groups'; L.parts.search.blur(); draw(); }
+  if (id === 'groups') { L.parts.search.blur(); toGroups(); }
 }
 function startRename() {
-  const row = L.focus === 'groups' ? L.lines[L.gcur]?.row : null;
+  const row = curRow();
   if (row?.person) L.renaming = { kind: 'person', id: row.person.id };
   else { const c = chosenClip(); if (!c) return; L.renaming = { kind: 'clip', id: c.id }; }
   draw();
@@ -1044,7 +1055,7 @@ function onKey(ev) {
   if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); L.moment += k === 'ArrowLeft' ? -1 : 1; stopPlay(); draw(); return; }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
   done();
-  if (k === 'ArrowUp' || k === 'ArrowDown') { if (L.focus !== 'groups') { L.focus = 'groups'; draw(); return; } return groupKey(k); }
+  if (k === 'ArrowUp' || k === 'ArrowDown') { if (L.focus !== 'groups') return toGroups(); return groupKey(k); }
   if (L.focus === 'groups' && k === 'Enter') return groupKey(k);
   if (L.results) {
     if (k === 'ArrowLeft' || k === 'ArrowRight') { L.rchosen = clamp(L.rchosen + (k === 'ArrowLeft' ? -1 : 1), 0, L.results.rows.length - 1); L.focus = 'results'; }
@@ -1067,12 +1078,18 @@ function enter() {
   const uses = c?.film?.uses ?? [];
   if (uses.length) goTo(uses[0].scene);
 }
+// The keys come to the list on the row chosen first, else the open group's first row.
+function toGroups() {
+  const d = groupsData();
+  L.focus = 'groups';
+  L.gcur = d.chosen[0] ?? d.sections.find((x) => x.key === L.open)?.rows[0]?.key ?? d.sections.find((x) => x.rows.length)?.rows[0]?.key ?? null;
+  draw();
+}
 function groupKey(k) {
-  const line = L.lines[L.gcur];
-  if (k === 'ArrowUp') L.gcur = Math.max(0, L.gcur - 1);
-  else if (k === 'ArrowDown') L.gcur = Math.min(L.lines.length - 1, L.gcur + 1);
-  else if (k === 'ArrowRight') L.focus = L.results ? 'results' : 'grid';
-  else if (k === 'ArrowLeft' && line?.row) L.gcur = L.lines.findIndex((x) => x.group === line.group && !x.row);
-  else if (k === 'Enter') { if (line?.row) return pickRow(line.group, line.row); if (line) { toggle(line.group); L.gcur = L.lines.findIndex((x) => x.group === line.group && !x.row); return draw(); } }
+  if (k === 'ArrowUp' || k === 'ArrowDown') {
+    const to = groupsStep(groupsData(), k === 'ArrowUp' ? -1 : 1);
+    if (to) { L.open = to.open; L.gcur = to.row; }
+  } else if (k === 'ArrowRight') L.focus = L.results ? 'results' : 'grid';
+  else if (k === 'Enter') { const at = L.rowAt.get(L.gcur); if (at) return pickRow(at.g, at.r); }
   draw();
 }

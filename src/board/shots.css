@@ -1,0 +1,64 @@
+
+.shots-view { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.shots-view > * { position: absolute; }
+
+/* The top line is the frame's (frame.js): the film's name, then the version in hand, pale. */
+.shots-view .sv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The parts are the shared left list (groups.js, board.css). The version in the film carries a
+   short line in the film's colour at its row's left, under the headings' bars, where the film
+   screen draws the route to it in that colour. */
+.shots-view .sv-groups .grp-row { position: relative; }
+.shots-view .sv-film { position: absolute; left: 3px; top: 5px; height: 14px; border-left: 2px solid var(--film-line); }
+.shots-view .sv-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+
+/* The shots as pictures in Review's grid (review.css .tiles): each a squircle at its own shape, ONE
+   line under it in the label size, the chosen one's line in ink; under the pointer one not in hand
+   shows its corner marks at low strength, and pressed it gives a little, neither with Reduce
+   motion. The list fades at its foot, and at its head once scrolled; its position bar is the thin
+   scroll bar. */
+.shots-view .sv-list { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; box-sizing: border-box; }
+.shots-view .sv-list.scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 32px), transparent); }
+.shots-view .sv-space { position: relative; }
+.shots-view .sv-empty { margin: 10px 0 0 8px; }
+.shots-view .sv-tile { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); color: inherit; cursor: pointer; }
+.shots-view .sv-tile .sv-pic { position: absolute; }
+.shots-view .sv-tile-at { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shots-view .sv-tile.chosen .sv-tile-at { color: var(--ink); }
+.shots-view .sv-tile .sv-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
+  --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
+    var(--c) left bottom / 8px 2px no-repeat, var(--c) left bottom / 2px 8px no-repeat, var(--c) right bottom / 8px 2px no-repeat, var(--c) right bottom / 2px 8px no-repeat; }
+.shots-view .sv-tile:not(.chosen):hover .sv-pic::after { opacity: 0.3; }
+.shots-view .sv-tile .sv-pic { transition: transform 120ms ease-out; }
+.shots-view .sv-tile:active .sv-pic { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .shots-view .sv-tile .sv-pic { transition: none; }
+  .shots-view .sv-tile:active .sv-pic { transform: none; }
+}
+.shots-view .sv-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
+.shots-view .sv-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }
+.shots-view .sv-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+.shots-view .sv-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+.shots-view .sv-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+.shots-view .sv-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+
+/* A picture, small in the grid and large on the right, and the movie in the large place: a
+   squircle at its own shape; the empty fill while a still is on its way or where there is none. */
+.shots-view .sv-large, .shots-view .sv-pic { overflow: visible; border-radius: var(--r, 0); background: none; }
+.shots-view .sv-large.empty, .shots-view .sv-pic.empty { background: var(--chapter-empty); }
+.shots-view .sv-large .picture, .shots-view .sv-pic .picture { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: cover; border-radius: var(--r, 0); }
+@supports (corner-shape: squircle) { .shots-view .sv-large, .shots-view .sv-large .picture, .shots-view .sv-pic, .shots-view .sv-pic .picture { corner-shape: squircle; } }
+
+/* The words: the name, which of how many (or how many and how long), one sentence, the facts. A
+   reason not recorded is said pale. */
+.shots-view .sv-words { display: flex; flex-direction: column; overflow: hidden; }
+.shots-view .sv-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What a shot is may be a sentence or two (the reason often sits in it): three lines at most, then dots. */
+.shots-view .sv-what { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.shots-view .sv-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.shots-view .sv-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); user-select: text; -webkit-user-select: text; }
+.shots-view .sv-sentence.pale { color: var(--ink-3); }
+.shots-view .sv-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.shots-view .sv-rows dt { color: var(--ink-3); }
+.shots-view .sv-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }

@@ -5,6 +5,8 @@
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
 import { h, modelName as modelOf } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { fadeHead } from './fade.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
@@ -338,7 +340,7 @@ const rowsOf = (g) => g.parts.flatMap((x) => x.rows);
 
 function build() {
   const el = h('section', { class: 'settings', 'aria-label': 'Settings' },
-    h('header', { class: 'st-top' }), h('nav', { class: 'st-groups' }), h('div', { class: 'st-rows' }), h('div', { class: 'st-detail' }), h('div', { class: 'st-commands' }));
+    h('header', { class: 'st-top' }), h('div', { class: 'st-groups scroll-fade' }), h('div', { class: 'st-rows scroll-fade' }), h('div', { class: 'st-detail' }), h('div', { class: 'st-commands' }));
   S.host.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   S.el = el;
@@ -383,17 +385,19 @@ function draw() {
   frameBar(P.commands, lay.fr, commandsOf(cur), command);
 }
 
+const groupsData = (groups, open) => ({ loose: groups.map((g) => ({ key: g.key, text: g.title, count: rowsOf(g).length })), chosen: open?.key ?? null });
 function drawGroups(lay, groups, open) {
-  const kids = groups.map((g) => h('button', { class: `st-group${g === open ? ' on' : ''}`, type: 'button', 'data-group': g.key, onclick: () => openGroup(g.key) },
-    h('span', { class: 'st-group-name', text: g.title }), h('span', { class: 'st-group-count', text: String(rowsOf(g).length) })));
-  S.parts.groups.replaceChildren(...kids);
-  Object.assign(S.parts.groups.style, { left: `${lay.groups.x}px`, top: `${lay.top}px`, width: `${lay.groups.w}px`, maxHeight: `${lay.end - lay.top}px` });
+  const box = S.parts.groups;
+  box.replaceChildren(groupsList(groupsData(groups, open), (next) => { if (next.row) openGroup(next.row); }, { label: 'Groups' }));
+  Object.assign(box.style, { left: `${lay.groups.x}px`, top: `${lay.top}px`, width: `${lay.groups.w}px`, maxHeight: `${lay.end - lay.top}px` });
+  groupsReveal(box);
+  fadeHead(box);
 }
 
 function drawRows(lay, g, cur) {
   const box = S.parts.rows;
   const kids = [];
-  const rowEl = (r) => h('button', { class: `st-row${r === cur ? ' chosen' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}`, type: 'button', 'data-row': r.key, onclick: () => choose(r.key) },
+  const rowEl = (r) => h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}`, type: 'button', 'data-row': r.key, onclick: () => choose(r.key) },
     h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}`, text: r.value }));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   g.parts.forEach((part, k) => {
@@ -415,28 +419,33 @@ function drawRows(lay, g, cur) {
   });
   const top = box.scrollTop;
   box.replaceChildren(...kids);
-  box.style.paddingBottom = '';
-  box.style.setProperty('--w', `${lay.rows.w}px`);
-  Object.assign(box.style, { left: `${lay.rows.x}px`, top: `${lay.top}px`, width: `${lay.rows.w + 22}px`, height: `${lay.end - lay.top}px` });
+  // A row reaches 8 past its words on each side for its band; the words keep their place.
+  box.style.setProperty('--w', `${lay.rows.w + 16}px`);
+  Object.assign(box.style, { left: `${lay.rows.x - 8}px`, top: `${lay.top}px`, width: `${lay.rows.w + 30}px`, height: `${lay.end - lay.top}px` });
   box.scrollTop = top;
   const el = cur && box.querySelector(`[data-row="${CSS.escape(cur.key)}"]`);
+  let a = 0;
   if (el) {
     let first = el;
     while (first.previousElementSibling && !first.previousElementSibling.matches('.st-row')) first = first.previousElementSibling;
     const last = el.nextElementSibling?.matches('.st-rest') ? el.nextElementSibling : el;
-    const a = first.previousElementSibling ? first.offsetTop : 0;
+    a = first.previousElementSibling ? first.offsetTop : 0;
     const b = last.offsetTop + last.offsetHeight;
-    if (a < box.scrollTop) box.scrollTop = a;
+    if (a < box.scrollTop + FADE) box.scrollTop = Math.max(0, a - FADE);
     else if (b > box.scrollTop + box.clientHeight - FADE) box.scrollTop = b - box.clientHeight + FADE;
   }
+  box.style.paddingBottom = '';
   const y = box.scrollTop;
   const tops = [...box.children].map((x) => x.offsetTop);
-  const to = tops.find((t) => t >= y - 0.5);
+  const on = tops.find((t) => t >= y - 0.5);
+  const back = tops.filter((t) => t <= y + 0.5).at(-1);
+  const to = on != null && (a === 0 || a - on >= FADE) ? on : back;
   if (y > 0 && to != null && Math.abs(to - y) >= 0.5) {
     const max = box.scrollHeight - box.clientHeight;
     if (to > max) box.style.paddingBottom = `${FADE + to - max}px`;
     box.scrollTop = to;
   }
+  fadeHead(box);
 }
 
 // The chosen setting: its name, its value (or, while it is changed, its choices or the field), what
@@ -480,11 +489,9 @@ function commandsOf(r) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
     else if (r.change) cmds.push({ id: 'change', keys: ['Return'], label: 'Change' });
   }
-  cmds.push({ id: 'back', keys: ['Esc'], label: 'Film' });
   return cmds;
 }
 function command(id) {
-  if (id === 'back') return closeSettings();
   if (id === 'cancel') { stopEditing(); draw(); return; }
   if (id === 'save') return save();
   if (id === 'change') return change();
@@ -527,8 +534,8 @@ function openGroup(key) {
   draw();
 }
 function stepGroup(d) {
-  const to = S.groups[S.groups.findIndex((g) => g.key === S.open) + d];
-  if (to) openGroup(to.key);
+  const to = groupsStep(groupsData(S.groups, S.groups.find((g) => g.key === S.open)), d);
+  if (to) openGroup(to.row);
 }
 function choose(key) {
   const i = S.rows.findIndex((r) => r.key === key);

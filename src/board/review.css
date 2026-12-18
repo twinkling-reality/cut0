@@ -5,35 +5,26 @@
 /* The top line is the frame's (frame.js): the film's name pale, REVIEW, how many pale. */
 .review .rv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-
-.review .rv-groups { display: flex; flex-direction: column; overflow: hidden; }
-.review .rv-group, .review .rv-row, .review .rv-more, .review .rv-nothing { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
-.review .rv-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
-.review .rv-group:first-child { margin-top: 0; }
-.review .rv-group.open { color: var(--ink); }
-.review .rv-group-count { margin-left: auto; flex: none; font-weight: 400; letter-spacing: var(--text-track); text-transform: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.review .rv-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: var(--text-track); font-size: var(--text-size); color: var(--ink); }
-.review .rv-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.review .rv-row.pale .rv-row-text, .review .rv-row.pale .rv-row-count { color: var(--ink-3); }
-.review .rv-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review .rv-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.review .rv-row.on .rv-row-text { color: var(--ink); font-weight: 600; }
-.review .rv-row.on .rv-row-count { color: var(--ink); }
-.review .rv-more, .review .rv-nothing { height: 24px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.review .rv-none { margin: 0; height: 24px; font-size: var(--text-size); line-height: 24px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The groups are the left list (groups.js, board.css). What is said when an act fails stands over it. */
 .review .rv-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
 .review .rv-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
-
-.review .rv-list { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; padding-left: 8px; box-sizing: border-box; }
+/* The list: under each part's name as a heading, a row for each finding or note, placed by
+   review.js as the Library places its search results and in their measures (56 high, the picture's
+   slot 48 high, 12 to the words): a small picture of the film there, then its time in the label
+   size (one line) over what was found, two lines at most, broken by review.js where the strong
+   weight breaks them, so a row keeps its lines when it is chosen and said in that weight. The box
+   fades at its foot and, once scrolled, at its head (board.css .scroll-fade); a row reaches 8 past
+   its words on each side for the chosen row's band (board.css .chosen-band). */
+.review .rv-list { padding-left: 8px; box-sizing: border-box; }
 .review .rv-space { position: relative; }
 .review .rv-list-empty { margin: 2px 0 0; }
 .review .rv-part { position: absolute; left: 0; top: 0; margin: 0; height: 22px; font-size: var(--label-size); line-height: 22px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.review .rv-line { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); text-align: left; color: var(--ink); cursor: pointer; }
+.review .rv-line { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; margin-left: -8px; padding: 0 8px; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); text-align: left; color: var(--ink); cursor: pointer; }
 .review .rv-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 64px; height: 48px; }
 .review .rv-pic { position: relative; flex: none; display: block; }
 .review .rv-line-words { flex: 1; min-width: 0; display: block; }
-.review .rv-at { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-at { display: block; font-weight: 400; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-text { display: block; overflow: hidden; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
 .review .rv-text > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-line.chosen .rv-text { font-weight: 600; }

@@ -10,31 +10,16 @@
 
 /* The search field: the key cap grey, 13 px. */
 
-
-.library .lib-groups { display: flex; flex-direction: column; overflow: hidden; }
-.library .lib-group, .library .lib-row { display: flex; align-items: center; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.library .lib-group { height: 22px; margin-top: 10px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
-.library .lib-group:first-child { margin-top: 0; }
-.library .lib-group.open { color: var(--ink); }
-.library .lib-group-count { margin-left: auto; flex: none; font-weight: 400; letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.library .lib-group-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: var(--text-track); font-size: var(--text-size); color: var(--ink); }
-.library .lib-row { height: 24px; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-2); }
-.library .lib-row.pale .lib-row-text { color: var(--ink-3); }
-.library .lib-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.library .lib-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.library .lib-row.on .lib-row-text { color: var(--ink); font-weight: 600; }
-.library .lib-row.on .lib-row-count { color: var(--ink); }
-
-.library .lib-group.cur, .library .lib-row.cur .lib-row-text { color: var(--ink); font-weight: 600; }
+/* The ways to narrow are the left list (groups.js, board.css); a face 22 high sits in its 24 high
+   row, 8 before the name. What is said when an act fails stands over the list. */
+.library .grp-row .lib-face { margin: -2px 8px -2px 0; }
 .library .lib-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.library .lib-more { margin: 2px 0 0; }
 .library .lib-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .library .lib-face { position: relative; flex: none; overflow: hidden; border-radius: var(--r, 0); background: var(--chapter-empty); }
 
 /* The clips: each picture a squircle at its own shape; its plain label under it, else its file name
    pale; a clip used in the film carries the film's colour, 2 px, at its left. */
-
-.library .lib-grid, .library .lib-results { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+/* The boxes fade at their foot and, once scrolled, at their head (board.css .scroll-fade). */
 .library .lib-space { position: relative; }
 .library .lib-cell { position: absolute; left: 0; top: 0; cursor: pointer; }
 .library .lib-cell .lib-pic { position: absolute; }
@@ -48,12 +33,15 @@
 .library .lib-measure > span { max-width: none; white-space: pre; overflow: visible; }
 .library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
 @supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
-
+/* The pointer over a clip not in hand: its picture's corner marks at low strength (over a found
+   row, the hover band of board.css); over a moment, its
+   underline at low strength. Pressed, either gives a little (scale 0.97). None of it moves with
+   Reduce motion. */
 .library .lib-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
   --c: linear-gradient(var(--ink), var(--ink));
   background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
     var(--c) left bottom / 8px 2px no-repeat, var(--c) left bottom / 2px 8px no-repeat, var(--c) right bottom / 8px 2px no-repeat, var(--c) right bottom / 2px 8px no-repeat; }
-.library .lib-cell:not(.chosen):hover .lib-pic::after, .library .lib-result:not(.chosen):hover .lib-pic::after { opacity: 0.3; }
+.library .lib-cell:not(.chosen):hover .lib-pic::after { opacity: 0.3; }
 .library .lib-moment:not(.on)::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); opacity: 0; }
 .library .lib-moment:not(.on):hover::after { opacity: 0.3; }
 .library .lib-pic, .library .lib-moment { transition: transform 120ms ease-out; }
@@ -73,7 +61,7 @@
 /* Search results: picture, the clip's name, one line of why with the matched words in the strong
    weight, the time in the clip at the right. */
 .library .lib-results-head { position: absolute; left: 8px; top: 8px; margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
-.library .lib-result { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; cursor: pointer; }
+.library .lib-result { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; padding: 0 8px; box-sizing: border-box; cursor: pointer; }
 .library .lib-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 86px; height: 48px; }
 .library .lib-result .lib-pic { position: relative; flex: none; }
 .library .lib-result-words { flex: 1; min-width: 0; }

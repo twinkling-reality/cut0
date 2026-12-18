@@ -15,6 +15,7 @@ import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { openTechniques, techniquesOpen, closeTechniques } from './techniques.js';
 import { openAgentsView, agentsViewOpen, closeAgentsView, agentsViewChanged } from './agents-view.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
+import { openShots, shotsOpen, closeShots } from './shots.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -330,7 +331,7 @@ const camera = createCamera(st, {
       const ch = chosenOf(st);
       const k = ch ? ch.list.findIndex((v) => `vrow:${v.id}` === key) : -1;
       if (k < 0) return;
-      if (ch.down && k === ch.pick) return;
+      if (ch.down && k === ch.pick) { chapterDo('shots'); return; }
       stopChapterPlay();
       Object.assign(st.chap, { focus: 'versions', pick: k, why: false, want: null });
       st.said = '';
@@ -368,7 +369,7 @@ addEventListener('keydown', (ev) => {
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', Enter: 'download' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -427,7 +428,14 @@ function chapterDo(id) {
   if (id === 'send') { if (shown.has('send')) on.askSend(); return; }
   if (id === 'verdict') { if (shown.has('verdict')) on.panelOpen('verdict'); return; }
   if (id === 'new') { if (shown.has('new')) on.panelOpen('version'); return; }
-  if (id === 'download') { if (ch.down && !st.ask.on) root.querySelector('.chapter-chosen .reading-download')?.click(); return; }
+  // Return opens the storyboard of the version in hand, or of what the part plays (shots.js); Esc
+  // there comes back with the same part and version in hand. Where it does not, Return on a version
+  // whose export has an address downloads it, as a click on its name does.
+  if (id === 'shots') {
+    if (shown.has('shots')) goView('shots', ch.down && !ch.version.now ? { version: ch.version.branch } : { part: ch.part.id });
+    else if (ch.down && !st.ask.on) root.querySelector('.chapter-chosen .reading-download')?.click();
+    return;
+  }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
   if (id === 'earlier') { if (shown.has('earlier')) on.askStep(1); return; }
   if (id === 'to') { if (shown.has('to')) on.askTo(); return; }
@@ -488,6 +496,9 @@ const VIEWS = {
   techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: () => openTechniques({ api, project: st.project, title: st.title, closed: draw }) },
   agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({ api, title: st.title, agents: st.agents, closed: draw }) },
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: () => openSettings({ api, project: st.project, title: st.title, closed: draw }) },
+  // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
+  // (Return on the film); a place inside the film, not in the row of views.
+  shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, closed: draw }) },
 };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
 // screen places parts, not times inside them, so a time lands on its part.
@@ -499,14 +510,14 @@ function reviewGoto({ part, film_s }) {
   if (id) goPart(id);
 }
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
-function goView(id) {
+function goView(id, ref = null) {
   if (st.gone || !st.read || !st.project) return;
   for (const [k, v] of Object.entries(VIEWS)) if (k !== id && v.isOpen()) v.close();
   const v = VIEWS[id];
   if (!v || v.isOpen()) return;
   stopChapterPlay();
   if (st.ask.on) on.askCancel();
-  v.open();
+  v.open(ref);
 }
 setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'agents', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
 // The Library over the film, from L or its name in the row of views; a part chosen in it is
@@ -684,6 +695,9 @@ async function bootBoard() {
   root.dataset.open = String(list.findIndex((p) => p.id === st.project) + 1);
   if (!st.project) { st.read = {}; return draw(); }
   await reread();
+  // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
+  const link = new URLSearchParams(location.search);
+  if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
   api.stream((msg) => {
     if (msg.event === 'gone') {
       st.gone = true;

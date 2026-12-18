@@ -47,3 +47,15 @@ header.row .quiet { margin-top: var(--row); }
 .space.sp-gap { width: var(--gap); }
 .space.sp-block { width: var(--block); }
 .space.sp-edge { width: var(--edge); }
+/* Where he is: the page bar on a top line as wide as the window's frame, the left list in boxes as
+   wide as the views' left box (69 to 245 at 1380). */
+.bar-demo { position: relative; height: 44px; }
+.bar-demo .frame-line { position: relative; left: 0; top: 11px; }
+.lists { display: flex; flex-wrap: wrap; gap: var(--block); align-items: flex-start; }
+.lists figure { display: flex; flex-direction: column; gap: var(--gap); margin: 0; }
+.grp-box { width: 176px; }
+.grp-box.short { height: 216px; }
+.band-demo { width: 397px; display: flex; flex-direction: column; }
+.band-demo > p { display: flex; align-items: center; height: 24px; padding: 0 8px; cursor: pointer; }
+.band-demo > p:not(.chosen-band) { color: var(--ink-2); }
+.band-demo > p > span:last-child { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; }

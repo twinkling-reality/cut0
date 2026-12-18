@@ -215,7 +215,7 @@ export function shotsAsk(st, ch) {
   return q && new URLSearchParams({ project: st.project, ...q }).toString();
 }
 
-const ORDER = ['parts', 'versions', 'reasons', 'answer', 'go', 'no', 'accept', 'refuse', 'why', 'lift', 'decline', 'down', 'up', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
+const ORDER = ['parts', 'versions', 'reasons', 'answer', 'go', 'no', 'accept', 'refuse', 'why', 'lift', 'decline', 'down', 'up', 'shots', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
 const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it' };
 function commandsOf(st, ch, long) {
   if (!ch) return [];
@@ -227,6 +227,7 @@ function commandsOf(st, ch, long) {
   const playing = !!st.chap.play && !st.chap.play.paused;
   const play = ch.playable && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' };
   const ask = askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
+  const shots = (ch.down ? shotsAsk(st, ch) : st.project && inFilm(ch.part.node)) && { id: 'shots', keys: ['Return'], label: 'Shots' };
   let want;
   if (ch.hold) {
     const n = ch.hold.waitsOptions.length;
@@ -239,16 +240,22 @@ function commandsOf(st, ch, long) {
       { id: 'accept', keys: ['1'], label: 'Accept' }, { id: 'refuse', keys: ['2'], label: 'Decline' }, ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' }];
   } else if (ch.down) {
     const verdict = verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' };
-    want = [{ id: 'versions', keys: ['←', '→'], label: 'Versions' }, play, ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' }, verdict, ask];
+    const nv = newVersionTarget(ch) && { id: 'new', keys: ['N'], label: 'New version' };
+    const use = ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' };
+    const out = [shots, play, use || nv, verdict].filter(Boolean);
+    const shown = new Set(out.map((c) => c.id));
+    out.hidden = ['up', 'versions', ...[nv, ask].filter((c) => c && !shown.has(c.id)).map((c) => c.id)];
+    return out;
   } else {
     const down = ch.list.length > 0 && { id: 'down', keys: ['↓'], label: 'Versions' };
     const answer = ch.question && { id: 'answer', keys: ch.question.versions.slice(0, 3).map((_, i) => String(i + 1)), label: 'Answer' };
     const why = ch.question && long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : 'Why' };
     const nv = !ch.question && newVersionTarget(ch) && { id: 'new', keys: ['N'], label: 'New version' };
-    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, why, down, play, ask, nv];
+    want = [{ id: 'parts', keys: ['←', '→'], label: 'Parts' }, answer, why, down, shots, play, nv, ask];
   }
-  const out = want.filter(Boolean).slice(0, 5).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  out.hidden = ch.down ? ['up'] : [];
+  const all = want.filter(Boolean);
+  const out = all.slice(0, 4).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  out.hidden = [...(ch.down ? ['up'] : []), ...all.slice(4).map((c) => c.id)];
   return out;
 }
 

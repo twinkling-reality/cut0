@@ -8,24 +8,22 @@
 /* The top line is the frame's (frame.js): the film's name, how many techniques pale. */
 .techniques .tq-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-
-.techniques .tq-groups { display: flex; flex-direction: column; overflow: hidden; }
-.techniques .tq-group, .techniques .tq-kind { display: flex; align-items: center; flex: none; height: 22px; margin: 10px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; color: var(--ink-3); }
+/* The left list is groups.js's (board.css). A technique with no picture is a line in the middle,
+   under the heading of its kind: the label style; a line one row, its band reaching 8 past its words
+   on each side (board.css .chosen-band). */
+.techniques .tq-kind { display: flex; align-items: center; flex: none; height: 22px; margin: 10px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; color: var(--ink-3); }
 .techniques .tq-col > .tq-kind:first-child { margin-top: 0; }
-.techniques .tq-group.open { color: var(--ink); }
-.techniques .tq-row, .techniques .tq-line { display: flex; align-items: center; flex: none; gap: var(--row); width: 100%; height: 24px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
-.techniques .tq-row-text, .techniques .tq-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.techniques .tq-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-.techniques .tq-row.on .tq-row-text, .techniques .tq-line.chosen .tq-line-name { color: var(--ink); font-weight: 600; }
-.techniques .tq-row.on .tq-row-count { color: var(--ink); }
+.techniques .tq-line { display: flex; align-items: center; flex: none; gap: var(--row); width: calc(100% + 16px); height: 24px; margin-left: -8px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
+.techniques .tq-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .techniques .tq-said { flex: none; margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
-
-.techniques .tq-centre { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
-.techniques .tq-centre.long { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+/* The middle: the open group's techniques, each picture a squircle at its clip's shape with its
+   name under it; or their names in two columns; or the rules, one line each. Longer
+   than its box, it fades at its foot and, once scrolled, at its head (board.css .scroll-fade), and
+   has room under its last line; what fits is shown whole. Names scrolled up leave at the
+   frame's top line, where the first of them stands at rest (the box starts 8 above it for the
+   corner marks), and have room under them to rest on a whole line (techniques.js reveal). */
 .techniques .tq-centre.long::after { content: ''; display: block; height: 32px; }
-.techniques .tq-centre.long[data-show=words] { -webkit-mask-image: linear-gradient(to bottom, transparent 8px, #000 8px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, transparent 8px, #000 8px, #000 calc(100% - 32px), transparent); }
 .techniques .tq-centre.long[data-show=words]::after { height: 64px; }
 .techniques .tq-space { position: relative; }
 .techniques .tq-cell { position: absolute; left: 0; top: 0; cursor: pointer; }

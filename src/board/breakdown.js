@@ -19,6 +19,8 @@
 // Reads a newer daemon also answers; one that is refused or missing leaves the view without what
 import { h } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
 
@@ -84,7 +86,7 @@ export async function openBreakdown(a, b) {
   B = {
     api, project, title, closed, host,
     presence: null, reading: true, said: '', byId: new Map(), seen: new Map(), picks: new Map(),
-    open: 'film:people', chosen: 0, renaming: null, keys: null, moments: new Map(), moment: -1, placed: null, placedBy: new Map(), songs: null,
+    open: 'film:people', side: undefined, chosen: 0, renaming: null, keys: null, moments: new Map(), moment: -1, placed: null, placedBy: new Map(), songs: null,
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(), cells: new Map(),
   };
   const me = B;
@@ -433,10 +435,10 @@ function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; 
 
 function build() {
   const el = h('section', { class: 'breakdown', 'aria-label': 'Breakdown' });
-  const grid = h('div', { class: 'bd-grid' }, h('div', { class: 'bd-space' }));
+  const grid = h('div', { class: 'bd-grid scroll-fade' }, h('div', { class: 'bd-space' }));
   grid.addEventListener('scroll', () => drawGrid(), { passive: true });
   const face = markEl();
-  el.append(h('header', { class: 'bd-top' }), h('nav', { class: 'bd-groups' }), grid,
+  el.append(h('header', { class: 'bd-top' }), h('div', { class: 'bd-groups scroll-fade' }), grid,
     h('div', { class: 'bd-large' }), face, h('div', { class: 'bd-words' }), h('div', { class: 'bd-commands' }));
   B.host.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
@@ -494,20 +496,27 @@ function draw() {
   askLater();
 }
 
+// The lists: the left list (groups.js), each side a section, its lists the rows with their counts;
+// the open list chosen. A side is open while the view has not closed it: the chosen list's, else the
+// one he opened.
+function groupsData() {
+  const sections = SIDES.map(({ side, title }) => ({ key: side, heading: title, lists: B.lists.filter((x) => x.side === side) })).filter((x) => x.lists.length)
+    .map(({ key, heading, lists }) => ({ key, heading, count: lists.length, rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.items.length })) }));
+  return { sections, open: B.side === undefined ? B.list?.side ?? null : B.side, chosen: B.list?.key ?? null };
+}
+function pressGroups(next) {
+  if (next.open !== undefined) B.side = next.open;
+  if (next.row) openList(next.row);
+  else draw();
+}
 function drawLists(lay) {
-  const kids = [];
-  if (B.said) kids.push(h('p', { class: 'bd-said', text: B.said }));
-  for (const { side, title } of SIDES) {
-    const lists = B.lists.filter((x) => x.side === side);
-    if (!lists.length) continue;
-    kids.push(h('p', { class: `bd-group${B.list?.side === side ? ' open' : ''}`, 'data-side': side, text: title }));
-    for (const l of lists) {
-      kids.push(h('button', { class: `bd-row${l === B.list ? ' on' : ''}`, type: 'button', 'data-list': l.key, onclick: () => openList(l.key) },
-        h('span', { class: 'bd-row-text', text: l.title }), h('span', { class: 'bd-row-count', text: String(l.items.length) })));
-    }
-  }
-  B.parts.groups.replaceChildren(...kids);
-  Object.assign(B.parts.groups.style, { left: `${lay.fr.left}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
+  const box = B.parts.groups;
+  const list = groupsList(groupsData(), pressGroups, { label: 'Lists' });
+  if (B.said) list.prepend(h('p', { class: 'bd-said', text: B.said }));
+  box.replaceChildren(list);
+  Object.assign(box.style, { left: `${lay.fr.left}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
+  groupsReveal(box);
+  fadeHead(box);
 }
 
 const NO_NAME = 'No name yet';
@@ -552,12 +561,12 @@ function drawGrid() {
       foot += LINE_H;
     });
   }
-  const placeOf = (i) => (tiles ? { x: 8 + (i % across) * (cw + GAP), y: 8 + Math.floor(i / across) * rowH } : { x: 8, y: 8 + ys[i] });
+  const placeOf = (i) => (tiles ? { x: 8 + (i % across) * (cw + GAP), y: 8 + Math.floor(i / across) * rowH } : { x: 0, y: 8 + ys[i] });
   B.lay.placeOf = placeOf;
   space.style.height = `${8 + foot + under}px`;
-  for (const old of space.querySelectorAll(':scope > .bd-group')) old.remove();
+  for (const old of space.querySelectorAll(':scope > .bd-head')) old.remove();
   heads.forEach((hd, k) => {
-    const el = h('p', { class: `bd-group${B.chosen >= hd.from && B.chosen < (heads[k + 1]?.from ?? items.length) ? ' open' : ''}`, text: hd.text });
+    const el = h('p', { class: `bd-head${B.chosen >= hd.from && B.chosen < (heads[k + 1]?.from ?? items.length) ? ' open' : ''}`, text: hd.text });
     el.style.transform = `translate(8px, ${8 + hd.y}px)`;
     space.append(el);
   });
@@ -577,7 +586,7 @@ function drawGrid() {
     if (!el) {
       el = tiles
         ? h('div', { class: 'bd-cell', 'data-id': item.id }, h('div', { class: 'bd-pic' }), h('span', { class: 'bd-cell-words' }, h('span', { class: 'bd-cell-name' }), h('span', { class: 'bd-cell-time' })))
-        : h('button', { class: 'bd-line', type: 'button', 'data-id': item.id }, h('span', { class: 'bd-row-text' }), h('span', { class: 'bd-row-count' }));
+        : h('button', { class: 'bd-line hover-band', type: 'button', 'data-id': item.id }, h('span', { class: 'bd-row-text' }), h('span', { class: 'bd-row-count' }));
       el.addEventListener('click', () => choose(B.list.items.findIndex((x) => x.id === item.id)));
       B.cells.set(item.id, el);
     }
@@ -587,8 +596,11 @@ function drawGrid() {
     nameEl.classList.toggle('bd-pale', !name && !tiles);
     timeEl.textContent = timeOf(item);
     el.classList.toggle('chosen', i === B.chosen);
+    if (!tiles) el.classList.toggle('chosen-band', i === B.chosen);
     el.style.transform = `translate(${at.x}px, ${at.y}px)`;
-    el.style.width = `${tiles ? cw : list.kind === 'songs' ? B.lay.grid.w : B.lay.groupsW}px`;
+    // A row of words is as wide as the left list's rows; a song's, whose name is long, as the box;
+    // either reaches 8 past its words on each side for its band.
+    el.style.width = `${tiles ? cw : (list.kind === 'songs' ? B.lay.grid.w : B.lay.groupsW) + 16}px`;
     if (tiles) {
       el.style.height = `${rowH - GAP}px`;
       // At its own shape (a placed face: the square round it), its foot on the row's line, in the
@@ -614,6 +626,7 @@ function drawGrid() {
     const y = placeOf(B.chosen).y + cw - ph;
     Object.assign(mark.style, { transform: `translate(${x - 4}px, ${y - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
   } else mark?.remove();
+  fadeHead(box);
 }
 // A picture's size in a square place of side cw: the whole place for a placed face, else its own
 // shape (16 by 9 when it has none).
@@ -626,7 +639,9 @@ function reveal() {
   const box = B.parts.grid;
   const { rowH, under, placeOf } = B.lay;
   const y = placeOf(B.chosen).y;
-  if (y < box.scrollTop + 8) box.scrollTop = y - 8;
+  // Clear of the fade at the head once scrolled: the first row stands at the top unscrolled.
+  const top = y <= 8 ? 0 : y - FADE;
+  if (top < box.scrollTop) box.scrollTop = top;
   else if (y + rowH + under > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH + under - box.clientHeight;
 }
 
@@ -783,9 +798,10 @@ function stepMoment(d) {
   draw();
 }
 function stepList(d) {
-  const at = B.lists.findIndex((x) => x.key === B.open);
-  const to = B.lists[at + d];
-  if (at >= 0 && to) openList(to.key);
+  const to = groupsStep(groupsData(), d);
+  if (!to) return;
+  B.side = to.open;
+  openList(to.row);
 }
 
 // ---------- naming ----------
@@ -825,7 +841,6 @@ function drawCommands(lay) {
       B.lists.length && { id: 'lists', keys: ['↑', '↓'], label: 'Groups' },
       B.list?.items.length && { id: 'step', keys: ['←', '→'], label: B.list.title },
       chosenPerson() && { id: 'name', keys: ['R'], label: 'Name' },
-      { id: 'back', keys: ['Esc'], label: 'Film' },
     ].filter(Boolean);
   frameBar(B.parts.commands, lay.fr, cmds, command);
 }

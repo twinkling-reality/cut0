@@ -22,11 +22,13 @@
 // /api/board/readback, /api/board/edit-table and /api/board/shots (the film's shots: the clip and
 // the time inside it at a time in the film, for the exact picture of what names no clip itself).
 import { h } from './view.js';
-import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { frameBar, frameLine, viewsRow } from './frame.js';
+import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { fadeHead } from './fade.js';
 import { normalize } from './model.js';
-import { previewOf, still } from './canvas.js';
+import { previewOf } from './canvas.js';
 import { setPicture } from './picture.js';
-import { MOVE, calmNow } from './motion.js';
+import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
 export const reviewOpen = () => !!R;
@@ -420,7 +422,9 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
     // The film's shots in film order and by row: null until read, false when they cannot be.
     shots: null,
     open: null, row: null, list: [], lines: [], linesH: 0, tiles: false, tl: null, els: new Map(), chosen: 0, unfolded: null, nothingOpen: false, sending: false, rows: [],
-    film: null, stills: new Map(), wants: new Map(), asking: false, pics: { stills: new Map(), media: new Map(), row: { byKey: new Map() } }, coming: new Set(),
+    // The pictures: the film's parts (null until read, false when they cannot be), and the stills
+    // asked and kept for this view (grid.js).
+    film: null, k: stillsKeeper(api, () => draw()),
   };
   const me = R;
   await styled();
@@ -478,10 +482,9 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
 
 export function closeReview() {
   if (!R) return;
-  clearTimeout(rest);
-  clearTimeout(later);
+  R.k.stop();
   cancelAnimationFrame(soon);
-  rest = later = soon = 0;
+  soon = 0;
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   R.el?.remove();
@@ -505,9 +508,9 @@ function styled() {
 
 function build() {
   const el = h('section', { class: 'review', 'aria-label': 'Review' });
-  const list = h('div', { class: 'rv-list' }, h('div', { class: 'rv-space' }));
+  const list = h('div', { class: 'rv-list scroll-fade' }, h('div', { class: 'rv-space' }));
   list.addEventListener('scroll', drawSoon, { passive: true });
-  el.append(h('header', { class: 'rv-top' }), h('nav', { class: 'rv-groups' }), list, h('div', { class: 'rv-large' }), h('div', { class: 'rv-words' }), h('div', { class: 'rv-commands' }));
+  el.append(h('header', { class: 'rv-top' }), h('div', { class: 'rv-groups scroll-fade' }), list, h('div', { class: 'rv-large' }), h('div', { class: 'rv-words' }), h('div', { class: 'rv-commands' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   R.el = el;
@@ -611,10 +614,6 @@ function pickRow(key) {
   R.parts.list.scrollTop = 0;
   draw();
 }
-function toggle(g) {
-  R.open = R.open === g ? null : g;
-  draw();
-}
 // The rows under CHECKS, and under each heading after it, rest folded as a long group of the
 // Library's does: the first ROWS_SHOWN (those that found the most), then one row with the count of
 // the rest, which unfolds them; so does moving onto one of them. They fold again when their group
@@ -665,16 +664,6 @@ const labelOf = (x) => R.labels?.get(x.clip.asset) ?? null;
 
 // ---------- the pictures ----------
 
-// Half a second of a clip from t, as the Library asks a clip's still, kept inside what the film
-// uses of the clip when the read says where that ends. In and out as numbers of seconds.
-const STILL_S = 0.5;
-const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
-function clipAsk(asset, t, end) {
-  let a = sec3(t);
-  let b = sec3(a + STILL_S);
-  if (end > 0 && b > end) { b = sec3(end); a = Math.min(a, sec3(Math.max(0, b - STILL_S))); }
-  return { project: R.project, recipe: 'range', of: { asset, in: a, out: b } };
-}
 // A part's own picture, as the film shows it: the ask of what plays there (canvas.js previewOf),
 // else of the first scene inside it that has one.
 function partAsk(node) {
@@ -689,8 +678,8 @@ function partAsk(node) {
 // none.
 function ownAsk(x) {
   const pin = x.raw.pin;
-  if (x.clip) return clipAsk(x.clip.asset, x.clip.at, x.clip.end);
-  return pin?.clip?.asset && num(pin.source_s) != null ? clipAsk(pin.clip.asset, pin.source_s, pin.clip.out_s) : null;
+  if (x.clip) return clipAsk(R.project, x.clip.asset, x.clip.at, x.clip.end);
+  return pin?.clip?.asset && num(pin.source_s) != null ? clipAsk(R.project, pin.clip.asset, pin.source_s, pin.clip.out_s) : null;
 }
 function asksOf(x) {
   const out = [];
@@ -700,9 +689,9 @@ function asksOf(x) {
     const s = shotOf(x);
     if (s) {
       const speed = s.film_out_s > s.film_in_s && s.source_out_s > s.source_in_s ? (s.source_out_s - s.source_in_s) / (s.film_out_s - s.film_in_s) : 1;
-      out.push(clipAsk(s.clip, s.source_in_s + Math.max(0, x.film_s - s.film_in_s) * speed, s.source_out_s));
+      out.push(clipAsk(R.project, s.clip, s.source_in_s + Math.max(0, x.film_s - s.film_in_s) * speed, s.source_out_s));
     }
-    if (typeof x.raw.to_asset === 'string') out.push(clipAsk(x.raw.to_asset, 0, null));
+    if (typeof x.raw.to_asset === 'string') out.push(clipAsk(R.project, x.raw.to_asset, 0, null));
   }
   const at = partIn(x);
   const part = R.film && at?.id ? partAsk(R.film.byId.get(at.id)) : null;
@@ -712,115 +701,11 @@ function asksOf(x) {
 // A finding's or note's picture at a place on the screen (its row, or large): its still once
 function pictureOf(x, place, wanted = true) {
   if (x && R.shots === null && !ownAsk(x) && (x.film_s != null || x.shot != null)) return { img: null };
-  let pic = x && R.film === null && (x.part ? x.part.id : x.film_s != null) ? { img: null } : null;
-  for (const ask of x ? asksOf(x) : []) {
-    const key = JSON.stringify(ask.of);
-    const s = R.stills.get(key);
-    if (s?.status === 'none') continue;
-    if (s?.url) pic = { img: decoded(place, key, s.url) };
-    else {
-      pic = { img: null };
-      if (wanted && s?.status !== 'asked') R.wants.set(key, { ask, next: s?.next ?? 0 });
-    }
-    break;
-  }
-  return pic;
+  const pic = x && R.film === null && (x.part ? x.part.id : x.film_s != null) ? { img: null } : null;
+  return R.k.pick(x ? asksOf(x) : [], place, wanted, pic);
 }
-// A still decoded, kept as the film keeps its own (canvas.js still), once for each place it shows
-// at: black bars inside it are cut off, so an upright clip in a wide frame shows at its own shape.
-// It fades in when it arrives, as the Library's pictures do. One that does not decode is no picture.
-function decoded(place, key, url) {
-  R.pics.stills.set(key, { url });
-  const at = `${place}\u0000${key}`;
-  const img = still(R.pics, { key: at, it: { preview: { id: key } } });
-  const coming = R.pics.media.get(`still:${at}`);
-  if (!img && !R.coming.has(coming)) {
-    R.coming.add(coming);
-    const me = R;
-    coming.decode().then(() => {
-      if (R !== me) return;
-      me.coming.delete(coming);
-      draw();
-      if (coming.isConnected && !calmNow()) coming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
-    }, () => { if (R === me) { me.coming.delete(coming); me.stills.set(key, { url: null, status: 'none' }); draw(); } });
-  }
-  return img;
-}
-function shapeOf(img) {
-  const fw = parseFloat(img.style.getPropertyValue('--fw'));
-  const fh = parseFloat(img.style.getPropertyValue('--fh'));
-  return fw && fh ? (fw / fh) * (16 / 9) : img.naturalWidth / Math.max(1, img.naturalHeight);
-}
-const STILLS_ASKED = 24;
-const REST_MS = 120;
-const AGAIN_MS = 1500;
-const FAILED_MS = 15000;
-let rest = 0;
-let later = 0;
-function askSoon() {
-  clearTimeout(later);
-  later = 0;
-  if (R.asking || rest || !R.wants.size) return;
-  const me = R;
-  const now = Date.now();
-  const first = Math.min(...[...me.wants.values()].map((w) => w.next));
-  // What is wanted may have changed by then: the call takes what is due, and what is not waits.
-  if (first <= now) rest = setTimeout(() => { rest = 0; if (R === me) { askStills(); askSoon(); } }, REST_MS);
-  // Drawn again when the soonest still not ready is due, so it asks again if it is still in view.
-  else later = setTimeout(() => { later = 0; if (R === me) draw(); }, first - now + 20);
-}
-async function askStills() {
-  const me = R;
-  const due = [...me.wants].filter(([, w]) => w.next <= Date.now()).slice(0, STILLS_ASKED);
-  if (me.asking || !due.length) return;
-  me.asking = true;
-  for (const [key] of due) me.stills.set(key, { url: null, status: 'asked' });
-  const answers = await stillsOf(me.api, due.map(([, w]) => w.ask));
-  if (R !== me) return;
-  due.forEach(([key], i) => {
-    const x = answers[i];
-    if (x?.status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) me.stills.set(key, { url: x.url, status: 'ready' });
-    else if (x?.status === 'none' || x?.status === 'refused') me.stills.set(key, { url: null, status: 'none' });
-    else me.stills.set(key, { url: null, status: x?.status ?? 'failed', next: Date.now() + (x?.status === 'pending' || x?.status === 'waiting' || x?.status === 'not made' ? AGAIN_MS : FAILED_MS) });
-  });
-  // Drawn again, each place says what it waits for now: its still again later, another, or none.
-  me.asking = false;
-  draw();
-}
-// One call's answers, one for each ask. When the daemon refuses a call (4xx) that holds several,
-// each is asked alone, as the film screen does, so a clip that cannot be shown does not take the
-// others' pictures with it; refused alone, it is a still refused. Any other failure leaves its
-// asks without an answer, to be asked again later.
-async function stillsOf(api, asks) {
-  const call = async (list) => (await api.post('/api/board/stills', { stills: list }))?.stills ?? [];
-  const refusal = (e) => e?.status >= 400 && e.status < 500 && !e.gone;
-  try { return await call(asks); } catch (e) {
-    if (!refusal(e)) return [];
-    if (asks.length === 1) return [{ status: 'refused' }];
-  }
-  const out = [];
-  for (const ask of asks) {
-    try { out.push((await call([ask]))[0] ?? null); } catch (e) { out.push(refusal(e) ? { status: 'refused' } : null); }
-  }
-  return out;
-}
-
 // ---------- drawing ----------
 
-// Where everything sits at a window W by H: the Library's own boxes (library.js layoutOf, the same
-// numbers), with no search field over the two lists.
-function layoutOf(W, H) {
-  const fr = frameOf(W, H);
-  const mid = Math.round(W / 2);
-  const left = { x: fr.left, r: mid - 20 };
-  const right = { x: mid + 20, r: fr.right };
-  // The lists end one clear gap above the command row: the bottom band is the commands' alone.
-  const end = fr.barTop - 24;
-  const groupsW = Math.round(clamp(0.12 * W, 176, 200));
-  const lx = left.x + groupsW + 28;
-  // Room on the right for the scroll bar.
-  return { fr, top: fr.top, left, right, end, bottom: fr.barTop - 20, groupsW, list: { x: lx, y: fr.top, w: left.r - lx - 14, h: end - fr.top } };
-}
 
 function draw() {
   if (!R?.el) return;
@@ -831,73 +716,58 @@ function draw() {
   // notes are counted in their rows on the left). REVIEW is said once, in the row of views.
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: R.title ?? '' }), h('span', { class: 'rv-count', text: n == null ? '' : plural(n, 'finding') })], viewsRow('review'));
   // The stills this drawing wants: the chosen one's large picture first, then the rows in view.
-  R.wants.clear();
+  R.k.wants.clear();
   drawGroups(lay);
   drawChosen(lay, innerHeight);
   drawList(lay);
   drawCommands(lay);
-  askSoon();
+  R.k.askSoon();
 }
 let soon = 0;
 function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
 
-function drawGroups(lay) {
-  const P = R.parts;
-  const kids = [];
+// The left list (groups.js): NOTES, CHECKS and the headings after it, each a section with its
+// count and its rows; a long one folded after ROWS_SHOWN; a row with nothing in it pale, passed over
+// by the keys. R.rows: every row the keys walk, in order.
+function groupsData() {
   const { noteRows, checkRows, more } = rowsOf();
-  R.rows = [];
   if (R.open !== R.unfolded) R.unfolded = null;
   const loaded = R.cont !== null;
+  const row = (r) => ({ key: r.key, text: r.text, count: r.count, pale: !r.count, skip: !r.count });
+  const sections = [];
   // A heading carries its count at its right, open or folded, when the read gives rows to list.
-  const head = (g, title, rows, n) => {
-    const open = R.open === g;
-    const on = rows.find((r) => r.key === R.row);
-    kids.push(h('button', { class: `rv-group${open ? ' open' : ''}`, type: 'button', 'data-group': g, onclick: () => toggle(g) },
-      h('span', { class: 'rv-group-title', text: title }), on && !open ? h('span', { class: 'rv-group-on', text: on.text }) : null,
-      n == null ? null : h('span', { class: 'rv-group-count', text: String(n) })));
-    return open;
-  };
-  const row = (r) => {
-    R.rows.push(r);
-    kids.push(h('button', { class: `rv-row${r.key === R.row ? ' on' : ''}${r.count ? '' : ' pale'}`, type: 'button', 'data-group': r.group, 'data-row': r.key, onclick: () => pickRow(r.key) },
-      h('span', { class: 'rv-row-text', text: r.text }), h('span', { class: 'rv-row-count', text: String(r.count) })));
-  };
-  const fold = (g, rows) => {
-    const shown = R.unfolded === g || rows.findIndex((r) => r.key === R.row) >= ROWS_SHOWN ? rows.length : ROWS_SHOWN;
-    rows.slice(0, shown).forEach(row);
-    for (const r of rows.slice(shown)) R.rows.push(r);
-    if (rows.length > shown) kids.push(h('button', { class: 'rv-more', type: 'button', 'data-more': '', onclick: () => { R.unfolded = g; draw(); } }, h('span', { class: 'rv-row-text', text: `and ${rows.length - shown} more` })));
-  };
   const notesN = loaded && R.notes?.failed === undefined && (R.notes?.notes ?? []).length ? noteRows.length : null;
   const checksN = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? checkRows.length : null;
-  if (head('notes', 'Notes', noteRows, notesN)) {
-    if (!loaded) { /* the reads are on their way */ } else if (R.notes?.failed !== undefined) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'notes', text: 'The notes could not be read.' }));
-    else if (!(R.notes?.notes ?? []).length) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'notes', text: 'No notes.' }));
-    else noteRows.forEach(row);
-  } else if (loaded) noteRows.filter((r) => r.count).forEach((r) => R.rows.push(r));
-  if (head('checks', 'Checks', checkRows, checksN)) {
-    if (!loaded) { /* waiting */ } else if (R.cont?.failed !== undefined) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'checks', text: 'The checks could not be read.' }));
-    else if (nothingRan(R.cont)) kids.push(h('p', { class: 'rv-pale', 'data-empty': 'checks', text: 'No checks have run on this film yet.' }));
-    else {
-      fold('checks', checkRows);
-      const none = R.checks.nothing;
-      if (none.length) {
-        kids.push(h('button', { class: 'rv-nothing', type: 'button', 'data-nothing': '', onclick: () => { R.nothingOpen = !R.nothingOpen; draw(); } },
-          h('span', { class: 'rv-row-text', text: !checkRows.length ?`All ${plural(none.length, 'check')} found nothing` : `${plural(none.length, 'check')} found nothing` })));
-        if (R.nothingOpen) for (const k of none) kids.push(h('p', { class: 'rv-none', 'data-kind': k, text: KINDS[k]?.name ?? words(k) }));
-      }
-    }
-  } else if (loaded) checkRows.forEach((r) => R.rows.push(r));
+  sections.push({ key: 'notes', heading: 'Notes', count: notesN, rows: loaded ? noteRows.map(row) : [],
+    empty: !loaded ? null : R.notes?.failed !== undefined ? 'The notes could not be read.' : !(R.notes?.notes ?? []).length ? 'No notes.' : null });
+  const none = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? R.checks.nothing : [];
+  sections.push({ key: 'checks', heading: 'Checks', count: checksN, rows: loaded ? checkRows.map(row) : [], fold: ROWS_SHOWN, unfolded: R.unfolded === 'checks',
+    empty: !loaded ? null : R.cont?.failed !== undefined ? 'The checks could not be read.' : nothingRan(R.cont) ? 'No checks have run on this film yet.' : null,
+    extra: none.length ? [h('button', { class: 'grp-row grp-more hover-band rv-nothing', type: 'button', 'data-nothing': '', onmousedown: (ev) => ev.preventDefault(), onclick: () => { R.nothingOpen = !R.nothingOpen; draw(); } },
+      h('span', { class: 'grp-text', text: !checkRows.length ? `All ${plural(none.length, 'check')} found nothing` : `${plural(none.length, 'check')} found nothing` })),
+    ...(R.nothingOpen ? none.map((k) => h('p', { class: 'grp-pale rv-none', 'data-kind': k, text: KINDS[k]?.name ?? words(k) })) : [])] : [] });
   // The headings under CHECKS, each as CHECKS: its count, and its rows when it is open.
   for (const s of MORE) {
     const rows = more.get(s.key);
-    if (!rows) continue;
-    if (head(s.key, s.title, rows, R.more.get(s.key).says ?? rows.length)) fold(s.key, rows);
-    else for (const r of rows) R.rows.push(r);
+    if (rows) sections.push({ key: s.key, heading: s.title, count: R.more.get(s.key).says ?? rows.length, rows: rows.map(row), fold: ROWS_SHOWN, unfolded: R.unfolded === s.key });
   }
-  if (R.said) kids.unshift(h('p', { class: 'rv-said', text: R.said }));
-  P.groups.replaceChildren(...kids);
-  Object.assign(P.groups.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
+  R.rows = sections.flatMap((x) => x.rows).filter((r) => !r.skip);
+  return { sections, open: R.open, chosen: R.row ?? null };
+}
+function pressGroups(next) {
+  if (next.unfold) { R.unfolded = next.unfold; return draw(); }
+  if (next.row) return pickRow(next.row);
+  R.open = next.open;
+  draw();
+}
+function drawGroups(lay) {
+  const box = R.parts.groups;
+  const list = groupsList(groupsData(), pressGroups, { label: 'Groups' });
+  if (R.said) list.prepend(h('p', { class: 'rv-said', text: R.said }));
+  box.replaceChildren(list);
+  Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
+  groupsReveal(box);
+  fadeHead(box);
 }
 
 // The middle list: under each part's name as a heading, a row for each finding or note, drawn as
@@ -932,10 +802,12 @@ function drawList(lay) {
       R.els.set(k, el);
       space.append(el);
     }
-    Object.assign(el.style, { transform: `translateY(${l.y}px)`, width: `${lay.list.w}px` });
+    // A row reaches 8 past its words on each side for its band (review.css); a part's name does not.
+    Object.assign(el.style, { transform: `translateY(${l.y}px)`, width: `${lay.list.w + (l.part != null ? 0 : 16)}px` });
     if (l.part == null) drawLine(el, l.i, l.y + l.h > top && l.y < end);
   });
   for (const [k, el] of R.els) if (!seen.has(k)) { el.remove(); R.els.delete(k); }
+  fadeHead(box);
 }
 
 // The middle box as pictures, in the Breakdown's measures (breakdown.js layoutOf and drawGrid, the
@@ -944,22 +816,8 @@ function drawList(lay) {
 // under it in the label size; the box 8 px above and left of the pictures so the chosen mark is
 // never cut; room under the last row to scroll it clear of the fade. Only the rows in view are on
 // the page, so only they ask for their stills.
-const COLS = 4;
-const CELL_LEAST = 64;
-const GAP = 12;
-const UNDER = 6;
-const LABEL_LINE = 14;
-const FADE = 32;
-function tileLay(lay) {
-  const cols = clamp(Math.floor((lay.list.w + GAP) / (CELL_LEAST + GAP)), 3, COLS);
-  const cw = Math.floor((lay.list.w - (cols - 1) * GAP) / cols);
-  return { cols, cw, rowH: cw + GAP + UNDER + LABEL_LINE };
-}
 // The one line under a picture: the time in the film, or the stretch of the clip.
 const tileLine = (x) => (x.footage ? x.range : x.film_s == null ? '' : time(x.film_s));
-// A picture's size in its square place of side cw: its own shape; one on its way, or with none,
-// the room of a wide one.
-const sizeIn = (cw, img) => { const a = img ? shapeOf(img) : 16 / 9; return a >= 1 ? [cw, cw / a] : [cw * a, cw]; };
 const markEl = () => h('div', { class: 'rv-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k })));
 function drawTiles(lay) {
   const box = R.parts.list;
@@ -1011,12 +869,13 @@ function drawTiles(lay) {
     readLabels();
     if (8 + rows * rowH < box.scrollTop + box.clientHeight + rowH) readFlags(kind);
   }
+  fadeHead(box);
 }
 // A row: a small picture of the film there, then its time over what was found.
 function lineEl(i) {
   const x = R.list[i];
   const at = x.film_s == null ? null : time(x.film_s);
-  return h('button', { class: 'rv-line', type: 'button', 'data-i': String(i), onclick: () => { R.chosen = i; draw(); } },
+  return h('button', { class: 'rv-line hover-band', type: 'button', 'data-i': String(i), onclick: () => { R.chosen = i; draw(); } },
     h('span', { class: 'rv-line-words' }, at == null ? null : h('span', { class: 'rv-at', text: at }), h('span', { class: 'rv-text', 'data-text': x.line })));
 }
 // What was found, on two lines at most, broken where the strong weight breaks it: a row is drawn
@@ -1061,6 +920,7 @@ const SLOT_W = 64;
 const SLOT_H = 48;
 function drawLine(el, i, inView) {
   el.classList.toggle('chosen', i === R.chosen);
+  el.classList.toggle('chosen-band', i === R.chosen);
   const pic = pictureOf(R.list[i], `${R.row} ${i}`, inView);
   let slot = el.firstChild.classList.contains('rv-slot') ? el.firstChild : null;
   if (!pic) slot?.remove();
@@ -1070,8 +930,9 @@ function drawLine(el, i, inView) {
     const pw = Math.min(SLOT_W, SLOT_H * a);
     setPicture(slot.firstChild, pw, a >= 1 ? pw / a : SLOT_H, pic.img);
   }
+  // The words' lines, for the room left beside the picture (inside the 8 the band reaches each side).
   const text = el.querySelector('.rv-text');
-  const w = parseFloat(el.style.width) - (pic ? SLOT_W + 12 : 0);
+  const w = parseFloat(el.style.width) - 16 - (pic ? SLOT_W + 12 : 0);
   if (text.dataset.w !== String(w)) {
     const { lines, cut } = lines2(text, text.dataset.text, w);
     text.replaceChildren(...lines.map((l, k) => h('span', { text: k < lines.length - 1 ? `${l} ` : l })));
@@ -1088,7 +949,8 @@ function reveal() {
     if (!R.tl) return;
     const { rowH, cols } = R.tl;
     const y = 8 + Math.floor(R.chosen / cols) * rowH;
-    if (y < box.scrollTop + 8) box.scrollTop = y - 8;
+    // Clear of the fade at the head once scrolled; the first row at the top unscrolled.
+    if (y < box.scrollTop + FADE) box.scrollTop = y <= 8 ? 0 : y - FADE;
     else if (y + rowH + FADE - GAP > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH + FADE - GAP - box.clientHeight;
     return;
   }
@@ -1097,7 +959,9 @@ function reveal() {
   const line = R.lines[k];
   const head = R.lines[k - 1]?.part != null ? R.lines[k - 1] : line;
   const least = line.y + line.h - box.clientHeight + 32;
-  if (head.y < box.scrollTop) box.scrollTop = head.y;
+  // Once scrolled, the line above stands in the fade at the head.
+  const above = R.lines[R.lines.indexOf(head) - 1];
+  if (head.y < box.scrollTop + (box.scrollTop ? FADE : 0)) box.scrollTop = above ? above.y : 0;
   else if (least > box.scrollTop) box.scrollTop = R.lines.find((l) => l.y >= least)?.y ?? least;
 }
 
@@ -1196,7 +1060,6 @@ function drawCommands(lay) {
     x?.kind !== 'note' && R.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Findings' },
     x && R.onGoto && x.film_s != null && { id: 'goto', keys: ['Return'], label: 'Go to' },
     ...noteActions(x),
-    { id: 'back', keys: ['Esc'], label: 'Film' },
   ].filter(Boolean);
   frameBar(R.parts.commands, lay.fr, cmds, command);
 }
@@ -1205,7 +1068,6 @@ function command(id) {
   if (id === 'rows') return step(1);
   if (id === 'goto') return goto();
   if (id === 'answered' || id === 'verify' || id === 'reopen') return act(id);
-  if (id === 'back') return closeReview();
 }
 function move(d) {
   if (!R.list.length) return;
@@ -1215,11 +1077,8 @@ function move(d) {
 }
 // To the row before or after among those with something in them, opening its group.
 function step(d) {
-  const rows = R.rows.filter((r) => r.count);
-  if (!rows.length) return;
-  const at = rows.findIndex((r) => r.key === R.row);
-  const to = rows[clamp(at < 0 ? 0 : at + d, 0, rows.length - 1)];
-  pickRow(to.key);
+  const to = groupsStep(groupsData(), d);
+  if (to) pickRow(to.row);
 }
 function goto() {
   const x = chosen();

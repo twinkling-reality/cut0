@@ -30,12 +30,13 @@ export function askTarget(st, ch) {
   return { part: part.id, ...(branch ? { branch } : { scene: part.id }) };
 }
 // A verdict goes on a version the daemon keeps as a branch ("b12"); a new version is planned on a
+// part with no parts inside it, from the part or from its versions row.
 export function verdictTarget(ch) {
   if (!ch?.down || !ch.version) return null;
   return [ch.version.branch, ch.version.id].find((x) => typeof x === 'string' && /^b\d+$/.test(x)) ?? null;
 }
 export function newVersionTarget(ch) {
-  if (!ch || ch.down) return null;
+  if (!ch) return null;
   return (ch.part.node.children ?? []).length ? null : ch.part.node.id;
 }
 export const VERDICTS = [['keep', 'Keep'], ['revise', 'Revise'], ['maybe', 'Maybe'], ['cut', 'Cut']];

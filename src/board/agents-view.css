@@ -5,14 +5,13 @@
 .agents-view .agv-measure { left: 0; top: 0; visibility: hidden; pointer-events: none; white-space: nowrap; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; }
 
 
-.agents-view .agv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agents-view .agv-empty { margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
 
 
 .agents-view .agv-list { overflow: hidden; }
 
 .agents-view .agv-space { position: relative; overflow: hidden; }
-.agents-view .agv-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; font-size: var(--text-size); line-height: var(--text-line); white-space: nowrap; color: var(--ink-2); cursor: pointer; }
+.agents-view .agv-row { position: absolute; left: 0; right: 0; box-sizing: border-box; padding-right: 8px; display: flex; align-items: center; font-size: var(--text-size); line-height: var(--text-line); white-space: nowrap; color: var(--ink-2); cursor: pointer; }
 .agents-view .agv-row.team { cursor: default; }
 .agents-view .agv-row-title { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .agents-view .agv-row.lead > .agv-row-title, .agents-view .agv-row.team > .agv-row-title { color: var(--ink); font-weight: var(--name-weight); }
@@ -23,8 +22,8 @@
 .agents-view .agv-row.hover > .agv-row-title { color: var(--ink); }
 .agents-view .agv-row.hover > .agv-row-time { color: var(--ink-2); }
 .agents-view .agv-row.chosen > .agv-row-title { color: var(--ink); font-weight: 600; }
-.agents-view .agv-row.chosen > .agv-row-doing { color: var(--ink-2); }
-.agents-view .agv-row.chosen > .agv-row-time { color: var(--ink); }
+.agents-view .agv-row.chosen > .agv-row-doing { color: var(--ink-2); font-weight: 400; }
+.agents-view .agv-row.chosen > .agv-row-time { color: var(--ink); font-weight: 400; }
 
 
 .agents-view .agv-fork { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -69,5 +68,4 @@
 .agents-view .agv-done-at, .agents-view .agv-done-steps { flex: none; text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 
-.agents-view .agv-long { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 .agents-view ol.agv-long { position: relative; box-sizing: border-box; padding-bottom: 32px; }

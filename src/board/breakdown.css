@@ -7,27 +7,23 @@
 /* The top line is the frame's (frame.js): the film's name, then its length pale. */
 .breakdown .bd-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-
-.breakdown .bd-groups { display: flex; flex-direction: column; overflow: hidden; }
-.breakdown .bd-group { display: flex; align-items: center; flex: none; height: 22px; margin: 10px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); }
-.breakdown .bd-groups > .bd-group:first-child { margin-top: 0; }
-.breakdown .bd-group.open { color: var(--ink); }
-.breakdown .bd-row, .breakdown .bd-line { display: flex; align-items: center; flex: none; gap: var(--row); height: 24px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
-.breakdown .bd-row { width: 100%; }
+/* The left list is groups.js's (board.css). A row of words in the middle box: one line, its words
+   8 in, the chosen one's band (board.css). */
+.breakdown .bd-line { display: flex; align-items: center; flex: none; gap: var(--row); height: 24px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
 .breakdown .bd-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breakdown .bd-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-.breakdown .bd-row.on .bd-row-text, .breakdown .bd-line.chosen .bd-row-text { color: var(--ink); font-weight: 600; }
-.breakdown .bd-row.on .bd-row-count, .breakdown .bd-line.chosen .bd-row-count { color: var(--ink); }
+.breakdown .bd-line.chosen .bd-row-count { color: var(--ink); font-weight: 400; }
 .breakdown .bd-pale { margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
 .breakdown .bd-said { flex: none; margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
-
-.breakdown .bd-grid { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+/* The open list's members: each picture a squircle at its own shape, its name and its time under
+   it. The box fades at its foot and, once scrolled, at its head (board.css .scroll-fade). */
 .breakdown .bd-space { position: relative; }
 .breakdown .bd-cell, .breakdown .bd-line { position: absolute; left: 0; top: 0; }
-
-.breakdown .bd-space > .bd-group { position: absolute; left: 0; top: 0; height: 24px; margin: 0; }
+/* A heading over a stretch of lines (the part a song plays in): the label style on a line of its
+   own, the one over the chosen line in ink. */
+.breakdown .bd-head { position: absolute; left: 0; top: 0; display: flex; align-items: center; height: 24px; margin: 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); }
+.breakdown .bd-head.open { color: var(--ink); }
 .breakdown .bd-cell { cursor: pointer; }
 .breakdown .bd-cell .bd-pic { position: absolute; }
 .breakdown .bd-empty { position: absolute; left: 8px; top: 8px; white-space: nowrap; }

@@ -16,8 +16,10 @@
   --page: #fcfdfd;
   --ink: #111212;
   --ink-2: #454747;
-  --ink-3: #757676;
+  --ink-3: #6a6b6b;
   --rule: #c6c6c7;
+  
+  --sign: #8f9090;
   --hair: #e2e2e2;
   --button: #ededed;
   /* A part with no still: a tone just off the ground. */
@@ -25,7 +27,10 @@
   
   --chapter-line: #d3d5d6;
   
-  --film-line: #2375b1;
+  --film-line: #1e69fe;
+  
+  --here: var(--film-line);
+  --here-tint: #ecf0f8;
 
   /* Space, on a 4 px base */
   --row: 8px;
@@ -69,13 +74,23 @@ p { margin: 0; }
 .frame-command { transition: transform 120ms ease-out; }
 .frame-command:hover .frame-key { background: var(--hair); }
 
-.frame-views { display: flex; align-items: center; gap: 28px; height: 22px; pointer-events: auto; }
-.frame-view { position: relative; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
+.frame-views { position: relative; isolation: isolate; anchor-scope: --frame-here; display: flex; align-items: center; gap: 28px; height: 22px; pointer-events: auto; }
+.frame-view { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
+.frame-view::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .frame-view:hover { color: var(--ink-2); }
-.frame-view.here { color: var(--ink); cursor: default; }
-.frame-view.here::after { content: ''; position: absolute; left: 0; right: 0.06em; bottom: 0; height: 1px; background: var(--ink); }
+.frame-view:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
+.frame-view.here { anchor-name: --frame-here; color: var(--page); font-weight: 600; cursor: default; }
+.frame-view.here:focus-visible { outline: none; }
+.frame-view-bar { position: absolute; z-index: -1; position-anchor: --frame-here; left: calc(anchor(left) - 12px); right: calc(anchor(right) - 12px); top: anchor(top); bottom: anchor(bottom); background: var(--here); pointer-events: none; }
+.frame-view-mark { position: absolute; position-anchor: --frame-here; left: calc(anchor(left) - 18px); right: calc(anchor(right) - 18px); top: calc(anchor(top) - 6px); bottom: calc(anchor(bottom) - 6px); pointer-events: none; }
+.frame-view-mark > i { position: absolute; width: 6px; height: 6px; border: 0 solid var(--ink); }
+.frame-view-mark > .tl { left: 0; top: 0; border-left-width: 1px; border-top-width: 1px; }
+.frame-view-mark > .tr { right: 0; top: 0; border-right-width: 1px; border-top-width: 1px; }
+.frame-view-mark > .bl { left: 0; bottom: 0; border-left-width: 1px; border-bottom-width: 1px; }
+.frame-view-mark > .br { right: 0; bottom: 0; border-right-width: 1px; border-bottom-width: 1px; }
 .frame-view-key { border: 0; cursor: pointer; font-family: inherit; transition: background-color 200ms ease-out; }
 .frame-view-key:hover { background: var(--hair); }
+.frame-view-key:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .frame-view, .frame-view-key { transition: none; } }
 .frame-command:hover .frame-label { color: var(--ink); }
 .frame-command:active { transform: scale(0.97); }
@@ -100,3 +115,48 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 
 /* A picture place without its picture, in every view: the empty fill in its squircle, no outline. */
 .pic-empty { background: var(--chapter-empty); border: 0; }
+
+/* A list longer than its box (fade.js): a thin position bar at its right, as the Library's; it fades
+   out over its last 32 px while more is below, and over its first 32 px once scrolled. */
+.scroll-fade { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+.scroll-fade[data-more] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+.scroll-fade[data-scrolled] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32px); mask-image: linear-gradient(to bottom, transparent, #000 32px); }
+.scroll-fade[data-scrolled][data-more] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+
+
+.grp-list { display: flex; flex-direction: column; }
+.grp-strip, .grp-row { display: flex; align-items: center; width: 100%; margin: 0; padding: 0 8px 0 0; border: 0; background: none; font: inherit; text-align: left; flex: none; }
+.grp-strip { align-items: flex-start; min-height: 25px; padding-top: 3px; padding-bottom: 3px; border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; transition: background-color 120ms ease-out; }
+.grp-list > :not(:first-child).grp-strip { margin-top: 8px; }
+.grp-strip.open { color: var(--ink); }
+.grp-strip.still { cursor: default; }
+.grp-strip:not(.still):hover { background: var(--chapter-empty); }
+.grp-bar { flex: none; align-self: stretch; width: 8px; margin: -3px 8px -3px 0; background: var(--sign); }
+.grp-strip.open .grp-bar.here { background: var(--here); }
+
+.grp-heading { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.grp-count { flex: none; margin-left: var(--gap); font-variant-numeric: tabular-nums; letter-spacing: var(--text-track); text-transform: none; color: var(--ink-3); }
+/* A heading's count keeps the label's size and weight, on the heading's line. */
+.grp-strip .grp-count { font-size: var(--label-size); font-weight: 400; }
+.grp-strip.open .grp-count { color: var(--ink); }
+.grp-row { align-items: flex-start; min-height: 24px; padding-top: 3px; padding-bottom: 3px; padding-left: 16px; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-2); cursor: pointer; }
+
+.grp-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.grp-row.pale .grp-text { color: var(--ink-3); }
+.grp-row.cur:not(.chosen-band) { background: var(--chapter-empty); }
+.grp-row.chosen-band { cursor: default; }
+/* A pale line in a section: why it has no rows, or what is said once over them. */
+.grp-pale { margin: 0; padding-left: 16px; min-height: 24px; display: flex; align-items: center; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+.grp-more .grp-text { color: var(--ink-3); }
+.grp-row.chosen-band .grp-count { color: var(--ink); font-weight: 400; }
+.grp-strip:focus-visible, .grp-row:focus-visible { outline: 1px solid var(--ink); outline-offset: -1px; }
+
+/* The chosen row in any list of words, in every view (the left list's rows
+   take it too): a band 24 high across its box in the tint of
+   where he is, its letters ink 600; under the pointer another row takes the empty fill.
+   Written with the weight of an id (`:is(#x, .y)`), so a view's own rule for its rows, which resets
+   a button's fill and sets its ink, never outweighs the band. */
+:is(#chosen-band, .chosen-band) { background: var(--here-tint); color: var(--ink); font-weight: 600; }
+/* The pointer's band comes in over 120 ms; the chosen band moves with the keys at once. */
+:is(#hover-band, .hover-band):not(.chosen-band):hover { background: var(--chapter-empty); transition: background-color 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .grp-strip, :is(#hover-band, .hover-band):not(.chosen-band):hover { transition: none; } }

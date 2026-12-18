@@ -31,6 +31,10 @@ export function frameBar(el, fr, cmds, run) {
 }
 
 // The views, in the row's order: only those that are in and open (app.js sets them), and what opens
+// one row on the top line's right, the one he is in on a filled bar in the colour that marks where he
+// is, the chosen mark's four corners outside the bar; the others plain words; one key cap at each end
+// stepping to the neighbour (Q left, E right). Each word keeps the room it needs in the strong weight
+// whichever page is current, and the bar and its marks are drawn round it, so no word ever moves.
 let views = [];
 let goView = () => {};
 export function setViews(list, go) { views = list; goView = go; }
@@ -40,8 +44,11 @@ export function viewsRow(here) {
   const step = (d) => { const v = views[at + d]; if (v) goView(v.id); };
   const cap = (k, d) => h('button', { class: 'frame-view-key frame-key', type: 'button', 'data-step': String(d), text: k, onmousedown: (ev) => ev.preventDefault(), onclick: () => step(d) });
   return h('nav', { class: 'frame-views', 'data-here': here, 'aria-label': 'Views' }, cap('Q', -1),
-    ...views.map((v) => h('button', { class: `frame-view${v.id === here ? ' here' : ''}`, type: 'button', 'data-view': v.id, text: v.label, onmousedown: (ev) => ev.preventDefault(), onclick: () => { if (v.id !== here) goView(v.id); } })),
-    cap('E', 1));
+    ...views.map((v) => h('button', { class: `frame-view${v.id === here ? ' here' : ''}`, type: 'button', 'data-view': v.id, 'data-label': v.label, 'aria-current': v.id === here ? 'page' : null, text: v.label, onmousedown: (ev) => ev.preventDefault(), onclick: () => { if (v.id !== here) goView(v.id); } })),
+    cap('E', 1),
+    // The bar and its mark, out of the row's flow, placed on the word he is on (board.css).
+    at < 0 ? null : h('i', { class: 'frame-view-bar', 'aria-hidden': 'true' }),
+    at < 0 ? null : h('i', { class: 'frame-view-mark', 'aria-hidden': 'true' }, h('i', { class: 'tl' }), h('i', { class: 'tr' }), h('i', { class: 'bl' }), h('i', { class: 'br' })));
 }
 // Q and E step along the row from the view in front (the last row in the page that is not going),
 // whatever view takes the other keys; not while typing.

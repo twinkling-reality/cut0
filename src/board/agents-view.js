@@ -3,6 +3,7 @@
 import { h, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { createAgents, doingNow } from './chapters-agents.js';
+import { fadeHead } from './fade.js';
 
 const ROW = 24;
 const UNDER_LEAD = 12;
@@ -14,6 +15,7 @@ const NAME_SHARE = 0.5;
 const NEWEST = 6;
 const STRETCH = { minutes: 5, lines: 8 };
 const FOOT = 32;
+const BAND = 8;
 const MIN = 60000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WAITS = { plan: 'Waiting for you to agree to the plan', pick: 'Waiting for you to pick a version' };
@@ -168,9 +170,7 @@ function draw() {
   V.more = false;
   V.scrolls = false;
   const today = data.agents.length;
-  const working = data.agents.filter((a) => a.working && !waits(a)).length;
-  const count = today ? `${working || 'None'} working` : '';
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: V.title ?? '' }), h('span', { class: 'agv-count', text: count })], viewsRow('agents'));
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: V.title ?? '' })], viewsRow('agents'));
   const none = data.loaded && !today;
   P.empty.textContent = !none ? '' : data.failed ? 'The agents could not be read.' : 'No agent has worked on this film today.';
   Object.assign(P.empty.style, { left: `${lay.list.x}px`, top: `${lay.top}px`, display: none ? '' : 'none' });
@@ -189,7 +189,6 @@ function draw() {
     ...(V.steps ? (V.scrolls ? [{ id: 'agent', keys: ['↑', '↓'], label: 'Steps' }] : []) : many ? [{ id: 'agent', keys: ['↑', '↓'], label: 'Agent' }] : []),
     ...(inTo ? [{ id: 'in', keys: ['→'], label: inTo }] : []),
     ...(V.steps || V.inside ? [{ id: 'out', keys: ['←'], label: 'Back' }] : []),
-    { id: 'film', keys: ['Esc'], label: 'Film' },
   ], command);
   if (agent) V.agents.steps(agent.lane);
   V.agents.latest();
@@ -213,11 +212,12 @@ function drawList(lay, list, now) {
   const height = y + TEXT_LINE / 2;
   const long = height > box.h;
   P.list.classList.toggle('agv-long', long);
-  Object.assign(P.list.style, { left: `${lay.list.x}px`, top: `${lay.top}px`, width: `${box.w}px`, height: `${box.h}px` });
+  P.list.classList.toggle('scroll-fade', long);
+  Object.assign(P.list.style, { left: `${lay.list.x - BAND}px`, top: `${lay.top}px`, width: `${box.w + 2 * BAND}px`, height: `${box.h}px` });
   P.space.style.height = `${height + (long ? FOOT : 0)}px`;
   const marked = (r) => (!r.id ? '' : `${r.id === V.chosen ? ' chosen' : ''}${r.id === V.hover ? ' hover' : ''}`);
 
-  const svg = s('svg', { class: 'agv-fork', width: box.w, height, viewBox: `0 0 ${box.w} ${height}` });
+  const svg = s('svg', { class: 'agv-fork', width: box.w, height, viewBox: `0 0 ${box.w} ${height}`, style: `left: ${BAND}px` });
   const turn = (r) => `A${FORK.elbow} ${FORK.elbow} 0 0 0 ${FORK.x + FORK.elbow} ${r.y}H${FORK.end}`;
   const reaches = [];
   for (const g of list.groups) {
@@ -246,12 +246,14 @@ function drawList(lay, list, now) {
       kids.push(h('span', { class: 'agv-row-title', text: a.title, style: { width: `${nameEnd - indent(r)}px` } }), cell('agv-row-doing', (r.kind === 'agent' || a.working ? doingNow(a) : null) ?? ''));
       if (time) kids.push(cell('agv-row-time', time));
     }
-    return h('div', { class: `agv-row ${r.kind}${marked(r)}`, 'data-row': r.id, style: { top: `${r.y - ROW / 2}px`, height: `${ROW}px`, paddingLeft: r.forked ? `${FORK.indent}px` : '' } }, ...kids);
+    const band = !r.id ? '' : ` hover-band${r.id === V.chosen ? ' chosen-band' : ''}`;
+    return h('div', { class: `agv-row ${r.kind}${marked(r)}${band}`, 'data-row': r.id, style: { top: `${r.y - ROW / 2}px`, height: `${ROW}px`, paddingLeft: `${BAND + indent(r)}px` } }, ...kids);
   });
-  P.space.replaceChildren(svg, ...els);
+  P.space.replaceChildren(...els, svg);
 
   const mine = V.reveal && long ? rows.find((r) => r.id === V.chosen) : null;
-  if (mine) P.list.scrollTop = clamp(P.list.scrollTop, mine.y + ROW / 2 + FOOT - box.h, mine.y - ROW / 2);
+  if (mine) P.list.scrollTop = clamp(P.list.scrollTop, mine.y + ROW / 2 + FOOT - box.h, Math.max(0, mine.y - ROW / 2 - FOOT));
+  fadeHead(P.list);
 }
 
 function stepsFor(a) {
@@ -307,7 +309,7 @@ function drawSteps(room, a, now) {
   const at = was ? { top: was.scrollTop, end: was.scrollTop + was.clientHeight >= was.scrollHeight - 1 } : null;
   const { steps, kept, total } = stepsFor(a);
   const els = steps.map((x, i) => h('li', { class: `agv-step${i === steps.length - 1 ? ' newest' : ''}` }, h('span', { class: 'agv-step-line', text: x.line })));
-  const list = h('ol', { class: 'agv-steps agv-long' }, ...(total > kept ? [h('li', { class: 'agv-earlier', text: `${(total - kept).toLocaleString('en-US')} earlier` })] : []), ...els);
+  const list = h('ol', { class: 'agv-steps agv-long scroll-fade' }, ...(total > kept ? [h('li', { class: 'agv-earlier', text: `${(total - kept).toLocaleString('en-US')} earlier` })] : []), ...els);
   P.chosen.replaceChildren(h('p', { class: 'agv-name', text: a.title }), list);
   list.style.height = `${room - list.offsetTop}px`;
   const stretches = () => {
@@ -333,6 +335,7 @@ function drawSteps(room, a, now) {
   const first = over > 0 ? [...list.children].find((e) => e.offsetTop >= over) : null;
   if (first) list.style.paddingBottom = `${FOOT + first.offsetTop - over}px`;
   list.scrollTop = !at || at.end ? list.scrollHeight : at.top;
+  fadeHead(list);
   V.scrolls = over > 1;
 }
 
@@ -358,7 +361,7 @@ function drawDone(room, g, now) {
     together++;
   }
   const head = h('div', { class: 'agv-done-head' }, h('p', { class: 'agv-name', text: `${g.done.length} finished today` }), at('agv-done-at', 'Finished'), at('agv-done-steps', 'Steps'));
-  const list = h('ol', { class: 'agv-done-list agv-long' }, ...kids);
+  const list = h('ol', { class: 'agv-done-list agv-long scroll-fade' }, ...kids);
   P.chosen.replaceChildren(head, list);
   for (const sel of ['.agv-done-at', '.agv-done-steps']) {
     const cells = [...P.chosen.querySelectorAll(sel)];
@@ -367,6 +370,7 @@ function drawDone(room, g, now) {
   }
   list.style.height = `${room - list.offsetTop}px`;
   list.scrollTop = top;
+  fadeHead(list);
   head.style.paddingRight = `${list.offsetWidth - list.clientWidth}px`;
 }
 
@@ -421,7 +425,6 @@ function hover(id) {
   if (id) for (const e of V.parts.space.querySelectorAll('[data-row]')) if (e.dataset.row === id) e.classList.add('hover');
 }
 function command(id) {
-  if (id === 'film') return closeAgentsView();
   if (id === 'agent') return move(1);
   if (id === 'in') return stepIn();
   if (id === 'out') stepOut();

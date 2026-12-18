@@ -2,6 +2,8 @@
 //
 import { h } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture } from './picture.js';
 
@@ -299,9 +301,9 @@ function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; 
 
 function build() {
   const el = h('section', { class: 'techniques', 'aria-label': 'Techniques' });
-  const centre = h('div', { class: 'tq-centre' });
+  const centre = h('div', { class: 'tq-centre scroll-fade' });
   centre.addEventListener('scroll', () => { drawTiles(); askStills(); }, { passive: true });
-  el.append(h('header', { class: 'tq-top' }), h('nav', { class: 'tq-groups' }), centre,
+  el.append(h('header', { class: 'tq-top' }), h('div', { class: 'tq-groups scroll-fade' }), centre,
     h('div', { class: 'tq-large' }), h('div', { class: 'tq-words' }), h('div', { class: 'tq-commands' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
@@ -351,16 +353,21 @@ function draw() {
 // A button that keeps the keys where they are when pressed with the pointer.
 const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
 
+function groupsData() {
+  const row = (l) => ({ key: l.key, text: l.title, count: l.count });
+  const at = T.lists.findIndex((l) => l.key === 'checks');
+  const loose = (at < 0 ? T.lists : T.lists.slice(0, at)).map(row);
+  const rules = at < 0 ? [] : T.lists.slice(at);
+  return { loose, sections: rules.length ? [{ key: 'rules', heading: 'Rules', rows: rules.map(row) }] : [], chosen: T.list?.key ?? null };
+}
 function drawGroups(lay) {
-  const kids = [];
-  if (T.said) kids.push(h('p', { class: 'tq-said', text: T.said }));
-  for (const l of T.lists) {
-    if (l.key === 'checks') kids.push(h('p', { class: `tq-group${T.list?.rule ? ' open' : ''}`, 'data-group': 'rules', text: 'Rules' }));
-    kids.push(button({ class: `tq-row${l === T.list ? ' on' : ''}`, 'data-list': l.key, onclick: () => openGroup(l.key) },
-      h('span', { class: 'tq-row-text', text: l.title }), h('span', { class: 'tq-row-count', text: l.count })));
-  }
-  T.parts.groups.replaceChildren(...kids);
-  Object.assign(T.parts.groups.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
+  const box = T.parts.groups;
+  const list = groupsList(groupsData(), (next) => { if (next.row) openGroup(next.row); }, { label: 'Groups' });
+  if (T.said) list.prepend(h('p', { class: 'tq-said', text: T.said }));
+  box.replaceChildren(list);
+  Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
+  groupsReveal(box);
+  fadeHead(box);
 }
 
 
@@ -386,6 +393,7 @@ function drawCentre(lay) {
   // of the fade (techniques.css). What fits is shown whole, with no fade.
   const last = box.lastElementChild;
   box.classList.toggle('long', !!last && last.offsetTop + last.offsetHeight > box.clientHeight);
+  fadeHead(box);
 }
 
 function tileSize(c, cw) {
@@ -493,7 +501,7 @@ function drawWords(box, list) {
   const at = box.scrollTop;
   const cols = split.map((bs) => h('div', { class: 'tq-col' }, ...bs.flatMap((b) => [
     b.title ? h('p', { class: 'tq-kind', 'data-kind': b.kind, text: b.title }) : null,
-    ...shownOf(b).map((c) => button({ class: `tq-line${c.id === chosen ? ' chosen' : ''}`, 'data-id': c.id, onclick: () => choose(T.list.items.findIndex((x) => x.id === c.id)) }, h('span', { class: 'tq-line-name', text: labelFor(c) }))),
+    ...shownOf(b).map((c) => button({ class: `tq-line hover-band${c.id === chosen ? ' chosen chosen-band' : ''}`, 'data-id': c.id, onclick: () => choose(T.list.items.findIndex((x) => x.id === c.id)) }, h('span', { class: 'tq-line-name', text: labelFor(c) }))),
     kindFolded(b) ? button({ class: 'tq-more', 'data-kind': b.kind, onclick: () => { T.open_kinds.add(b.kind); draw(); } }, `and ${num(b.items.length - KIND_SHOWN)} more`) : null,
   ])));
   // Measured as the page draws them, every name in the strong weight, so a column keeps its width
@@ -519,7 +527,8 @@ function reveal() {
   if (box.dataset.show === 'tiles') {
     const row = T.rows[Math.floor(T.chosen / T.lay.cols)];
     const under = row.y + row.pitch - GAP + FADE - box.clientHeight;
-    if (row.y < box.scrollTop + 8) box.scrollTop = row.y - 8;
+    // Clear of the fade at the head once scrolled; the first row at the top unscrolled.
+    if (row.y < box.scrollTop + FADE) box.scrollTop = row.y <= 8 ? 0 : row.y - FADE;
     else if (under > box.scrollTop) box.scrollTop = restAt(T.rows, under);
     return;
   }
@@ -529,7 +538,9 @@ function reveal() {
   const b = box.getBoundingClientRect();
   // Up: the chosen line at the top, under its kind's heading when it is the first of its kind.
   const head = line.previousElementSibling?.classList.contains('tq-kind') ? line.previousElementSibling : line;
-  if (r.top < b.top + 8) box.scrollTop = head.offsetTop - 8;
+  // Once scrolled, one whole line of the column stands above it, in the fade at the head.
+  const above = head.previousElementSibling;
+  if (r.top < b.top + (box.scrollTop ? FADE : 8)) box.scrollTop = Math.max(0, (above ?? head).offsetTop - 8);
   else if (r.bottom + FADE > b.bottom) {
     const least = box.scrollTop + r.bottom + FADE - b.bottom;
     box.scrollTop = [...line.parentNode.children].map((e) => e.offsetTop - 8).find((t) => t >= least) ?? least;
@@ -720,8 +731,8 @@ function openGroup(key) {
   draw();
 }
 function stepGroup(d) {
-  const to = T.lists[T.lists.findIndex((l) => l.key === T.open) + d];
-  if (to) openGroup(to.key);
+  const to = groupsStep(groupsData(), d);
+  if (to) openGroup(to.row);
 }
 // Return steps into the strip, where there is more than one example to step through.
 function enter() {
@@ -741,7 +752,7 @@ function drawCommands(lay) {
       c && { id: 'step', keys: ['←', '→'], label: 'Techniques' },
       examplesOf(c).length > 1 && { id: 'examples', keys: ['Return'], label: 'Examples' },
       playing,
-      { id: 'back', keys: ['Esc'], label: T.play ? 'Back' : 'Film' },
+      T.play && { id: 'back', keys: ['Esc'], label: 'Back' },
     ];
   frameBar(T.parts.commands, lay.fr, cmds.filter(Boolean), command);
 }
