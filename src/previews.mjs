@@ -857,9 +857,9 @@ export function createPreviews({
     stillsDir, stillOf, retryMs, ttlSeconds, pathOf, roots, log,
     assetOf, fileFor, playable, holdOf, versionOf, specOf, idOf, load, save,
     persistEnqueue, persistRemove, sigOf, validSig, touch, settle, aborts, sleep,
-    isStopping: () => stopping,
+    isStopping: () => stopping, movieOf: (id) => movieAsIs?.(id) ?? null,
   });
-  const { stillPlanOf, ensureStill, stillFor, serveStill, lookupStill, stillState } = stills;
+  const { stillPlanOf, ensureStill, stillFor, movieStillFor, serveStill, lookupStill, stillState } = stills;
 
   // Reload unfinished persisted preview and still render requests from SQLite after a restart,
   // validating every row and spec before writing to disk, re-planning every item against current
@@ -1072,7 +1072,9 @@ export function createPreviews({
     return serveId(req, res, m[1], { pathOf });
   }
   // A movie played as it is (work-folders/follower.mjs): asIsOf(id) is a function that serves it, or null.
+  // movieAsIs(id) is the movie itself, { file, roots }, { waiting } while it is being checked, or null.
   let asIsOf = null;
+  let movieAsIs = null;
   // One preview, for a caller that has checked access (the route above, or a post that carries it).
   async function serveId(req, res, id, { pathOf } = {}) {
     const own = asIsOf ? asIsOf(String(id)) : null;
@@ -1106,6 +1108,7 @@ export function createPreviews({
       // Per-item refusals answer refused for that item alone so valid items in the batch still run.
       // A request naming what is not there (404, 410) is none, not in cut0.
       const specs = list.map((a) => {
+        if (a && typeof a === 'object' && Object.keys(a).length === 1 && PREVIEW_ID.test(String(a.movie))) return { movie: a.movie };
         try { return { spec: specOf(a) }; } catch (e) {
           if (!(e instanceof Refusal)) throw e;
           if (e.status === 404 || e.status === 410) return { answer: { id: null, status: 'none', why: 'not in cut0' } };
@@ -1119,7 +1122,10 @@ export function createPreviews({
       });
       const by = Date.now() + STILLS_ANSWER_MS;
       const focus = body.focus === true;
-      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => (specs[i].answer ?? stillFor(a, { by, first: focus && i === 0, spec: specs[i].spec })))) });
+      return sendJson(res, 200, { stills: await Promise.all(list.map((a, i) => {
+        const first = focus && i === 0;
+        return specs[i].answer ?? (specs[i].movie ? movieStillFor(specs[i].movie, { by, first }) : stillFor(a, { by, first, spec: specs[i].spec }));
+      })) });
     }
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     const m = /^\/api\/board\/preview\/(v[0-9a-f]{16})$/.exec(p);
@@ -1205,7 +1211,7 @@ export function createPreviews({
     silent: (id) => (holdOf(id) === true ? 'on hold' : playable(id) ? null : 'no file'),
     prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     version: () => stateVer,
-    asIs(fn) { asIsOf = fn; },
+    asIs(fn, movie) { asIsOf = fn; movieAsIs = movie ?? null; },
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.

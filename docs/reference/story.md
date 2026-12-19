@@ -20,7 +20,8 @@ On the owner's board reasons show before the pick unless the project's setting
 ([Follow a work folder](../how-to/work-folders.md)) carries `followed` on its option and plays the
 movie saved beside its file (an agent's read of the same option carries `followed` with counts,
 the `change` of each shot, when a liked was said, how much its checks found and which stretches of its movie are flagged against the movie before, and no movie). That preview has no `request`; its `still`, for the owner,
-is the request of its first picture (`POST /api/board/stills`): the first shot cut0 holds the clip of. One that waits for a part of its name is listed in `unplaced`
+is the request of its first picture (`POST /api/board/stills`): the first one of that movie that is not black, or, when the movie cannot be
+played, of the first shot cut0 holds the clip of. One that waits for a part of its name is listed in `unplaced`
 with `kind: "followed"` and its name.
 
 An option whose version the owner's kept shots or locked parts reach carries `keeps`: what it breaks
@@ -42,6 +43,7 @@ since ([what he said of a version that changed since](http-api.md#what-the-owner
 | `prior_routes` | Earlier whole-film routes dropped before the active structure, with each piece tied to the scene that replaced it (below). |
 | `working` | Who works where (below). |
 | `connected` | On a read of the whole film: the chats connected to this work, each lane with a live token that writes only here, as `{lane, by, scene, thread, since}`. Never a token. The owner's `disconnect` action ends one. |
+| `called` | For the owner, on a read of the whole film: what those chats are called where cut0 knows their program, `{lane: name}`, such as `Claude Code`, and `Claude Code 2` for a second one; left out when there is none. |
 | `unplaced` | Choices on no scene, decisions the reader may not see, and, for the owner, the two versions of each run started on no scene (`run:<run>`). A run the owner started on a scene has its choice in that scene's `choices`, its options carrying a `preview` as a version's do; agents never read a run's choice. |
 | `line` | One plain line: how many scenes and choices, how many wait for the owner's pick, and how many scene changes wait for an answer. |
 

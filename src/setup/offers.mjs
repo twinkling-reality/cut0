@@ -59,6 +59,7 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     waits: db.prepare("SELECT * FROM setup_offers WHERE state = 'waiting' AND folder = ? ORDER BY n DESC LIMIT 1"),
     last: db.prepare('SELECT * FROM setup_offers WHERE folder = ? ORDER BY n DESC LIMIT 1'),
     answers: db.prepare("SELECT * FROM setup_offers WHERE state <> 'waiting' ORDER BY answered DESC LIMIT 500"),
+    heard: db.prepare("SELECT offer, answer FROM setup_offers WHERE state = 'yes' AND project = ?"),
     event: db.prepare('SELECT kind, project, payload FROM events WHERE id = ?'),
     out: db.prepare('SELECT o.path, e.time FROM main.folders_out o JOIN events e ON e.id = o.event WHERE o.project = ?'),
   };
@@ -77,6 +78,18 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
       if (f && chatKeys.keyOf(lane)) return { lane, hooks: f.hooks !== false };
     }
     return null;
+  }
+  // What the person calls the chats of a film: by the program they know it as, where cut0 knows it, the
+  // second of one program with a number. { lane: name }, also of one that was disconnected since.
+  const PROGRAM = 'Claude Code';
+  const numberOf = (lane) => Number(/\d+$/.exec(lane)?.[0] ?? 0);
+  function called(project) {
+    const lanes = new Set();
+    for (const row of q.heard.all(project)) if (JSON.parse(row.offer).hear?.hooks) lanes.add(JSON.parse(row.answer ?? '{}').chat);
+    for (const { lane } of keptKeys(keyDir)) if (foldersOf(keyDir, lane).some((f) => f.hooks !== false) && writeScopeOf(store, lane)?.project === project) lanes.add(lane);
+    lanes.delete(undefined);
+    lanes.delete(null);
+    return Object.fromEntries([...lanes].sort((a, b) => numberOf(a) - numberOf(b) || (a < b ? -1 : 1)).map((lane, i) => [lane, i ? `${PROGRAM} ${i + 1}` : PROGRAM]));
   }
   const followsIn = (project, folder) => [...followed()].some(([root, sw]) => sw.on && sw.project === project && inside(folder, root));
   const readIn = (project, folder) => !!store.getProject(project) && store.folders(project).some((f) => inside(folder, f.path));
@@ -116,10 +129,11 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     if (typeof v !== 'string' || !v || v.length > 1024 || v.includes('\0') || !path.isAbsolute(v)) bad(field, `${field} is the absolute path of a folder on this Mac.`);
     const at = folderPlace(v, { keep });
     if (!at.dir) bad(field, 'that folder is not there.', 404);
-    if (!at.named || at.disk || at.home) bad(field, 'that is the whole disk or your home folder: run this in the folder the work on the film is in.');
+    if (!at.named || at.disk || at.home) bad(field, field === 'footage' ? 'that is a whole disk or your home folder: name the folder in it that holds the footage.' : 'that is the whole disk or your home folder: run this in the folder the work on the film is in.');
     if (at.own) bad(field, 'that folder is cut0\'s own: run this in the folder the work on the film is in.');
     return at.real;
   }
+  const placeOr = (v, other) => { try { return folderIn(v, 'folder'); } catch (e) { if (e instanceof Refusal) return other; throw e; } };
   const whole = (v, field) => { if (v === undefined || v === null) return 0; if (!Number.isFinite(v) || v < 0) bad(field, `${field} is a number, 0 or more.`); return Math.round(v); };
   function footageIn(list) {
     if (list === undefined) return [];
@@ -134,20 +148,35 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     });
   }
 
+  // A question that waits, as the command that asked it reads it.
+  const asked = (o, on) => ({
+    state: 'waiting', id: o.id, folder: o.folder, url: linkTo(origin, [o.id]), project: o.project, title: o.title ?? store.getProject(o.project)?.title ?? o.project, made: o.title !== null,
+    on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), clips: o.offer.footage.reduce((n, f) => n + f.clips, 0),
+  });
   // What cut0 would do in a folder, asked of the person. Only the lead's key asks (cut0 use): what is on
   // already is left out, and so is what they said no to, unless they want to be asked again.
+  // adds: footage alone, for a film that may be new (cut0 ingest with nobody at a terminal): it joins what
+  // waits for an answer in this folder. stands: the question that waits here as it is, when there is one.
   function propose(ctx, a = {}) {
     if (ctx?.lane !== 'lead') throw new Refusal({ field: 'token', fix: 'a folder is proposed with cut0 use, which the agent runs in it.' }, 403);
-    const extra = unknownFields(a, ['folder', 'project', 'title', 'hear', 'follow', 'footage', 'again'], { what: 'a setup question' });
+    const extra = unknownFields(a, ['folder', 'project', 'title', 'hear', 'follow', 'footage', 'again', 'adds', 'stands'], { what: 'a setup question' });
     if (extra.length) throw new Refusal(extra);
-    const folder = folderIn(a.folder, 'folder');
+    const adds = a.adds === true;
     const footage = footageIn(a.footage);
-    if (a.project !== undefined) store.needProject(checkProjectId(a.project, 'project'));
-    const had = open(q.waits.get(folder));
-    const known = a.project ?? filmOf(folder, footage.flatMap((f) => f.folders)) ?? null;
-    const made = known ? null : filmFrom(typeof a.title === 'string' && a.title.trim() ? a.title.replace(/\//g, ' ') : folder, store.listProjects().map((p) => p.id));
+    // Footage alone may be added from anywhere: where no film is worked in, the question is kept with it.
+    const folder = adds && footage.length ? placeOr(a.folder, footage[0].folders[0]) : folderIn(a.folder, 'folder');
+    if (a.project !== undefined) checkProjectId(a.project, 'project');
+    const fresh = adds && a.project !== undefined && !store.getProject(a.project);
+    if (a.project !== undefined && !fresh) store.needProject(a.project);
+    const waits = open(q.waits.get(folder));
+    const known = fresh ? null : a.project ?? filmOf(folder, footage.flatMap((f) => f.folders)) ?? null;
+    const named = typeof a.title === 'string' && a.title.trim() ? a.title.replace(/\//g, ' ') : null;
+    const made = known ? null : fresh ? { id: a.project, title: named ? filmFrom(named).title : (waits?.project === a.project && waits.title) || a.project }
+      : filmFrom(named ?? folder, store.listProjects().map((p) => p.id));
     const project = known ?? made.id;
     const chat = chatIn(folder);
+    // Footage for another film than the question that waits here is a question of its own.
+    const had = adds && waits?.project !== project ? null : waits;
     const offer = {
       hear: a.hear && !chat ? { hooks: a.hear.hooks === true } : null,
       follow: a.follow && !followsIn(project, folder) ? { folder, versions: whole(a.follow.versions, 'versions') } : null,
@@ -165,13 +194,20 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
       });
     }
     const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, follows: followsIn(project, folder), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
+    if (a.stands === true && had) return asked(had, on);
     const title = made ? made.title : null;
     if (!offer.hear && !offer.follow && !offer.footage.length) {
       const last = open(q.last.get(folder));
       return { state: refused.length && !chat ? 'no' : 'on', ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
     }
+    if (adds && had) {
+      offer.hear = chat ? null : had.offer.hear;
+      offer.follow = followsIn(project, folder) ? null : had.offer.follow;
+      const now = new Set(offer.footage.flatMap((f) => f.folders));
+      offer.footage.unshift(...had.offer.footage.filter((f) => !f.folders.some((x) => now.has(x) || readIn(project, x))));
+    }
     const id = had ? (q.put.run(project, title, JSON.stringify(offer), iso(), had.n), had.id) : `s${q.add.run(project, title, folder, JSON.stringify(offer), iso()).lastInsertRowid}`;
-    return { state: 'waiting', id, url: linkTo(origin, [id]), project, title: title ?? store.getProject(project)?.title ?? project, made: !!made, on, signed: signedIn(), offers: thingsOf(get(id)).map((t) => t.key), clips: offer.footage.reduce((n, f) => n + f.clips, 0) };
+    return asked(get(id), on);
   }
   // How a question stands, for the command that asked it.
   function state(ctx, id) {
@@ -291,7 +327,7 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     return null;
   }
   return {
-    propose, state, view, signedIn,
+    propose, state, view, signedIn, called,
     // What an address's id names (links.mjs), or null.
     get: (id) => { const o = get(id); return o && { id: o.id, state: o.state, project: store.getProject(o.project) ? o.project : null, time: o.time }; },
     // A folder an agent saved versions in and cut0 does not follow, asked about once, by the loop as the

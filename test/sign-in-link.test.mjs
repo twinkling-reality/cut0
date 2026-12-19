@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, waitFor } from './helpers.mjs';
+import { ROOT, atTerminal, waitFor } from './helpers.mjs';
 import { freePort } from './free-port.mjs';
 import { tempDir } from './temp-folder.mjs';
 
@@ -40,7 +40,10 @@ for (const [what, args, done] of [
     assert.match(said(), /node bin\/cut0\.mjs board-link .*--keys /);
     assert.deepEqual(inFiles(p('data')), []);
     const line = /node bin\/cut0\.mjs (board-link .*)/.exec(said())[1].trim();
-    const r = await run(line.split(' ').map((w) => w.replace(/^'|'$/g, '')));
-    assert.deepEqual([r.code, holds(r.stdout)], [0, true], r.stderr);
+    const words = line.split(' ').map((w) => w.replace(/^'|'$/g, ''));
+    const r = await atTerminal([process.execPath, '--import', GUARD, CLI, ...words], { env });
+    assert.deepEqual([r.code, holds(r.out)], [0, true]);
+    const piped = await run(words);
+    assert.deepEqual([piped.code, piped.stdout === '', piped.stderr], [2, true, 'Run this yourself in Terminal: it signs you in.\n']);
   });
 }

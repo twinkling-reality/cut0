@@ -37,14 +37,11 @@ fresh() { tail -c +$((FROM + 1)) $LOG 2>/dev/null }
 
 # How to open the board: the link itself only on a terminal, and never in the log.
 open_it() {
-  local link=
-  [[ -t 1 ]] && link=$(node $REPO/bin/cut0.mjs board-link --data $DATA $KEYS 2>/dev/null)
-  if [[ -n $link ]]; then
+  if [[ -t 1 ]]; then
     print "Open the board in your browser with this link, which works once:"
-    print "  $link"
-  else
-    print "node bin/cut0.mjs board-link prints the one-time link that opens the board"
+    node $REPO/bin/cut0.mjs board-link --data $DATA $KEYS && return
   fi
+  print "node bin/cut0.mjs board-link prints the one-time link that opens the board"
 }
 
 case $1 in

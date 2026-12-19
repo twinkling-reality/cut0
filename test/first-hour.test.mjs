@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
-import { tmpDir, makeMedia, startTestDaemon, mint, tool, request, bearer, ROOT } from './helpers.mjs';
+import { execFile } from 'node:child_process';
+import { atTerminal, tmpDir, makeMedia, startTestDaemon, mint, tool, request, bearer, ROOT } from './helpers.mjs';
 import {
   Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted,
 } from '../src/cli-said.mjs';
@@ -30,6 +30,8 @@ const run = (cmd, args, more) => new Promise((resolve) => {
 });
 // With no address and no token: the data and key folders alone, as a person's own cut0 has them.
 const cut0 = (args, more) => run(process.execPath, [CLI, ...args], more);
+// The same from a person at a terminal, where what it says to both comes out in one.
+const byHand = async (args) => { const { code, out } = await atTerminal([process.execPath, CLI, ...args], { env: env(), cwd: dir }); return { code, stdout: out, stderr: code ? out : '', all: out }; };
 const mine = () => ['--data', d.dataDir, '--keys', d.keyDir];
 const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const said = (r, code, words) => {
@@ -52,16 +54,16 @@ after(async () => {
 });
 
 test('ingest finds cut0 and the key from the data folder alone, and says what it found', async () => {
-  const r = await cut0(['ingest', '--project', 'my-film', '--title', 'My film', '--folder', path.join(dir, 'footage'), ...mine()]);
+  const r = await byHand(['ingest', '--project', 'my-film', '--title', 'My film', '--folder', path.join(dir, 'footage'), ...mine()]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.stdout, /^Created project my-film; /);
   assert.match(r.stdout, /my-film now holds 1 video and 1 sound file\./);
   assert.match(r.stdout, /Next, connect the chat that will cut: node bin\/cut0\.mjs connect --lane editor --project my-film/);
   assert.doesNotMatch(r.all, /cut0:\/\/|cut0_/);
-  const again = await cut0(['ingest', '--project', 'my-film', '--folder', path.join(dir, 'footage'), ...mine()]);
+  const again = await byHand(['ingest', '--project', 'my-film', '--folder', path.join(dir, 'footage'), ...mine()]);
   assert.equal(again.code, 0, again.all);
   assert.doesNotMatch(again.stdout, /Next,/);
-  const json = await cut0(['ingest', '--project', 'my-film', '--folder', path.join(dir, 'footage'), '--json', ...mine()]);
+  const json = await byHand(['ingest', '--project', 'my-film', '--folder', path.join(dir, 'footage'), '--json', ...mine()]);
   assert.equal(JSON.parse(json.stdout).project, 'my-film');
   const st = await cut0(['status', '--project', 'my-film', ...mine()]);
   assert.equal(st.code, 0, st.all);
@@ -92,11 +94,11 @@ test('a folder with nothing in it, or one that cannot be opened, makes no projec
   fs.writeFileSync(path.join(renders, 'thumbnails', 'a.jpg'), 'x');
   fs.mkdirSync(shut, { mode: 0o000 });
   try {
-    said(await cut0(['ingest', '--project', 'none', '--folder', empty, ...mine()]), 2, /no video, still or sound file in .*\/empty.*Give the folder that holds the footage/);
-    said(await cut0(['ingest', '--project', 'none', '--folder', renders, ...mine()]), 2, /--derived takes them in too/);
-    said(await cut0(['ingest', '--project', 'none', '--folder', shut, ...mine()]), 2, /shut is not open to you\. Change its permissions/);
+    said(await byHand(['ingest', '--project', 'none', '--folder', empty, ...mine()]), 2, /no video, still or sound file in .*\/empty.*Give the folder that holds the footage/);
+    said(await byHand(['ingest', '--project', 'none', '--folder', renders, ...mine()]), 2, /--derived takes them in too/);
+    said(await byHand(['ingest', '--project', 'none', '--folder', shut, ...mine()]), 2, /shut is not open to you\. Change its permissions/);
   } finally { fs.chmodSync(shut, 0o700); }
-  said(await cut0(['ingest', '--project', 'none', '--folder', path.join(dir, 'nowhere'), ...mine()]), 2, /does not exist on this Mac/);
+  said(await byHand(['ingest', '--project', 'none', '--folder', path.join(dir, 'nowhere'), ...mine()]), 2, /does not exist on this Mac/);
   assert.equal(d.store.getProject('none') ?? null, null);
   assert.equal(await folderLine(path.join(dir, 'footage')), null);
 });
@@ -295,19 +297,13 @@ test('the start script: up, up already, and not started, with the link on a term
   const port = await freePort();
   const at = { CUT0_PORT: String(port), CUT0_DATA: path.join(dir, 'dev data') };
   const dev = (args, more = {}) => run('/bin/zsh', [DEV, ...args], { ...at, ...more });
-  const onTerminal = (args) => new Promise((resolve) => {
-    const p = spawn('/usr/bin/script', ['-q', '/dev/null', '/bin/zsh', DEV, ...args], { env: env(at), cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
-    let out = '';
-    p.stdout.on('data', (c) => { out += c; });
-    p.on('close', () => resolve(out));
-  });
   try {
     const up = await dev(['start']);
     assert.equal(up.code, 0, up.all);
     assert.ok(up.stdout.startsWith(`up on http://localhost:${port} `), up.stdout);
     assert.match(up.stdout, /board-link prints the one-time link/);
     assert.doesNotMatch(up.all, /#code=/);
-    const seen = await onTerminal(['start']);
+    const seen = (await atTerminal(['/bin/zsh', DEV, 'start'], { env: env(at), cwd: dir })).out;
     assert.match(seen, new RegExp(`already up on http://localhost:${port}[^]*http://localhost:${port}/#code=`));
     const elsewhere = await dev(['start'], { CUT0_DATA: path.join(dir, 'third') });
     assert.equal(elsewhere.code, 1);

@@ -50,11 +50,13 @@ function trimOf(img) {
   return { t: t / hh, r: r / w, b: b / hh, l: l / w, css: `inset(${pc(t, hh)} ${pc(r, w)} ${pc(b, hh)} ${pc(l, w)})` };
 }
 
+// Where a picture is, when it is made. One that is still being made may name the one that stands until then.
+export const stillUrl = (st, p) => (p?.id && st.stills.get(p.id)?.url) || (p?.until && st.stills.get(p.until)?.url) || null;
+
 // A part's still once decoded, else nothing, with any black bars inside it trimmed: the image then
 // carries the inside's share of a 16 by 9 box (--fw, --fh), which chapters.js reads as its shape.
 export function still(st, r) {
-  const p = previewOf(r.it);
-  const url = p?.id ? st.stills.get(p.id)?.url ?? null : null;
+  const url = stillUrl(st, previewOf(r.it));
   if (!url) return null;
   const path = url.split('?')[0];
   const key = `still:${r.key}`;

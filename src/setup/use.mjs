@@ -39,8 +39,12 @@ const offLines = (start) => [
   `  cut0 is not running. Open Terminal, paste this line and press Return: ${start}`,
 ];
 
-export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = process.env, out = console.log }) {
-  const folder = projectFolder(given ?? process.cwd());
+// at: { ask, keysOf, dataOf, notSent }: how the command line reaches cut0 (bin/cut0.mjs). adds: for cut0
+// ingest with nobody at a terminal, the one folder of footage it names is asked about; null comes back when
+// that is in the film already, so that it goes on, and 'off' when cut0 is not there.
+export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = process.env, out = console.log, adds = false }) {
+  const here = () => { try { return projectFolder(process.cwd()); } catch (e) { if (adds && e instanceof Said) return null; throw e; } };
+  let folder = given === undefined ? here() : projectFolder(given);
   const keyDir = await keysOf(a);
   const start = () => startLine(keyDir, { data: dataOf(a), ...(Number(a.port) ? { port: Number(a.port) } : {}) });
   const asked = async (method, route, body) => {
@@ -57,22 +61,26 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     if (!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) throw new Said(`There is no folder ${f}.`);
     also.push(fs.realpathSync.native(p));
   }
+  folder ??= also[0];
   const { lookIn } = await import('./look.mjs');
   const skip = [dataOf(a), keyDir].flatMap((p) => { try { return p ? [fs.realpathSync(p)] : []; } catch { return []; } });
   // First whether it is there: a large folder takes a moment to look at.
-  if (!(await up(a, ask))) { offLines(start()).forEach((l) => out(l)); return 1; }
-  const seen = await lookIn(folder, { also, skip });
+  if (!(await up(a, ask))) { if (adds) return 'off'; offLines(start()).forEach((l) => out(l)); return 1; }
+  const seen = await lookIn(folder, { also, skip, only: adds });
   const claude = env.CLAUDECODE === '1' || !!env.CLAUDE_CODE_ENTRYPOINT;
   const r = await asked('POST', '/api/setup', {
-    folder, hear: { hooks: claude }, follow: { versions: seen.versions }, footage: seen.footage,
+    folder, ...(adds ? { adds } : { hear: { hooks: claude }, follow: { versions: seen.versions } }), footage: seen.footage,
+    // Run again only to wait, it is for the question as it stands.
+    ...(a.wait === true && !also.length ? { stands: true } : {}),
     ...(typeof a.project === 'string' ? { project: a.project } : {}), ...(typeof a.title === 'string' ? { title: a.title } : {}), ...(a.again === true ? { again: true } : {}),
   });
-  if (r.off) { offLines(start()).forEach((l) => out(l)); return 1; }
+  if (r.off) { if (adds) return 'off'; offLines(start()).forEach((l) => out(l)); return 1; }
   const on = (s) => howLines({ project: s.project, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, call: callLine(keyDir), begin: s.on.chat && beginLine(s.on.chat, keyDir), end: s.on.chat && endLine(s.on.chat, keyDir), add: s.on.chat && s.on.hooks ? mcpAdd(s.on.chat, keyDir) : null });
+  if (adds && r.state === 'on' && !r.refused) return null;
   if (a.json === true) { out(JSON.stringify(r)); if (a.wait !== true) return 0; }
-  if (r.state === 'on') {
+  if (r.state === 'on' || (adds && r.state === 'no')) {
     if (a.json) return 0;
-    if (also.length && r.refused) out(`The person said no to that footage, or took it out of the film, ${clock(r.refused)}. Do not ask again by yourself. When they ask for it: the same command with --again`);
+    if (also.length && r.refused) out(`The person said no to that footage, or took it out of the film, ${clock(r.refused)}. Do not ask again by yourself. When they ask for it: ${adds ? useLine(keyDir, '--footage', also[0], '--project', a.project, '--again') : 'the same command with --again'}`);
     else on(r).forEach((l) => out(l));
     return 0;
   }
@@ -88,7 +96,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     out(SAY);
     out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
     if (r.signed === false) out(`  ${signInLine(keyDir)}\nNever run that last line yourself: the address it prints signs in as the person.`);
-    if (a.wait !== true) out(`Then run this beside your work, and go on when it ends: ${useLine(keyDir)} --wait`);
+    if (a.wait !== true) out(`Then run this beside your work, and go on when it ends: ${useLine(keyDir, ...(r.folder === folder ? [] : [r.folder]))} --wait`);
   }
   if (a.wait !== true) return 0;
   const until = Date.now() + MOST_WAIT_MS;

@@ -475,6 +475,16 @@ async function ingest(a) {
   const own = [dataOf(a), await keysOf(a)].flatMap((p) => { try { return p ? [fs.realpathSync(p)] : []; } catch { return []; } });
   const wrong = await folderLine(a.folder, { names, derived: a.derived === true, skip: own });
   if (wrong) throw new Said(wrong);
+  // With no key given and nobody at a terminal it is an agent that runs this: a folder the film does not
+  // have yet is the person's to add, on the page (src/setup/use.mjs).
+  const person = process.stdin.isTTY === true || process.stdout.isTTY === true;
+  if (!person && keyOf(a).from !== 'given' && fs.existsSync(a.folder)) {
+    const theirs = ['skip', 'reference', 'derived'].filter((k) => a[k] !== undefined).map((k) => `--${k}`);
+    if (theirs.length) throw new Said(`${theirs.join(' and ')} ${theirs.length > 1 ? 'are' : 'is'} for the person to give: this command is theirs to run, in Terminal.`);
+    const asked = await (await import('../src/setup/use.mjs')).use({ ...a, footage: [a.folder] }, [], { ask, keysOf, dataOf, notSent: (r, x) => notSent(r, { api: x.api, data: dataOf(x), named: typeof x.data === 'string' ? x.data : null }), adds: true });
+    if (asked === 'off') return (await send(a, 'GET', '/api/status')).code || 1;
+    if (asked !== null) return asked;
+  }
   const { code, out } = await send(a, 'POST', route, {
     project: a.project, folder: path.resolve(a.folder), title: a.title, reference: !!a.reference, ...(names.length ? { skip: names } : {}), ...(a.derived === true ? { derived: true } : {}),
   });
@@ -627,6 +637,8 @@ async function main(argv) {
         console.error(`cut0 is not running, so its last link opens nothing. Start it: ${startStep({ port, data: typeof a.data === 'string' ? dataOf(a) : null })}, then run this again.`);
         return 1;
       }
+      // It signs in whoever opens it: for the person at a terminal, as serve prints it, never into a pipe.
+      if (process.stdout.isTTY !== true) { console.error('Run this yourself in Terminal: it signs you in.'); return 2; }
       console.log(fs.readFileSync(f, 'utf8').trim());
       return 0;
     }

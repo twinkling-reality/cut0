@@ -16,6 +16,7 @@
 //   working  the lanes with a live token that were given a scene or a thread (scene-work.mjs)
 //   connected  on a read of the whole film: the lanes with a live token that write only in this
 //            work (a chat the owner connected, or one minted with its project), by name
+//   called     for the owner, what those chats are called where cut0 knows their program: { lane: name }
 //   option   who made it (a lane's role and mark, or the owner when it is one range of the owner's
 //            own Final Cut timeline), what it shows (a preview side), its length, its preview and
 //            its status. A choice of 2 to 4 options that can be shown carries one grid of them.
@@ -83,7 +84,7 @@ const storyShownKey = (fn) => {
 // version's movie and all the file says, for an agent counts only.
 // checks: whether what the checks find in each version is worked out too. It is the longest part of it by
 // far, so a reader that leaves it out of its answer does not wait for it.
-export function storyOf(store, project, { previews = null, runner = null, scene = null, reader, followed = null, checks: checked = true } = {}) {
+export function storyOf(store, project, { previews = null, runner = null, scene = null, reader, followed = null, checks: checked = true, called = null } = {}) {
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
   store.needProject(project);
@@ -105,7 +106,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const visKey = reader.owner
       ? 'O'
       : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
-    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed ? followed.version() : ''}\0${checked ? 1 : 0}`;
+    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed ? followed.version() : ''}\0${checked ? 1 : 0}\0${called ? JSON.stringify(called) : ''}`;
     const hit = cacheSlot.entries.get(cacheKey);
     if (hit && Date.now() < hit.minTokenExpiry) {
       const needsPreviewKick = scene !== null && reader.owner && hit.res.film?.preview && !['ready', 'none'].includes(hit.res.film.preview.status);
@@ -797,7 +798,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const result = {
     project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
     prior_routes,
-    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), unplaced: whole && reader.owner && followed ? [...rest, ...followed.unplaced(project)] : rest,
+    working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), ...(whole && called && Object.keys(called).length ? { called } : {}), unplaced: whole && reader.owner && followed ? [...rest, ...followed.unplaced(project)] : rest,
     line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };
@@ -812,7 +813,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
 export const walk = (s) => [...s.choices.map((choice) => ({ choice, scene: s })), ...s.children.flatMap(walk)];
 
 // The owner's story on the board, and the owner's pick of one option.
-export function createStory({ store, previews, runner = null, followed = null }) {
+export function createStory({ store, previews, runner = null, followed = null, called = null }) {
   // A choice of the story as it stands, with the scene it is on (null when unplaced).
   function choiceIn(project, choice, opts = {}) {
     const s = storyOf(store, project, { ...opts, reader: OWNER_READER });
@@ -892,7 +893,7 @@ export function createStory({ store, previews, runner = null, followed = null })
     route(p, q, { without = null } = {}) {
       if (p !== '/api/board/story') return undefined;
       if (q.has('part')) throw new Refusal({ field: 'part', fix: 'parts are scenes now: ask for &scene=<id or key> in place of &part=.' });
-      return lazyJson(storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER, followed, checks: !without?.has('checks') }));
+      return lazyJson(storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER, followed, checks: !without?.has('checks'), called: called?.(q.get('project')) }));
     },
   };
 }

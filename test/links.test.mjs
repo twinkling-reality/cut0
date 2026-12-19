@@ -169,12 +169,37 @@ test('the page opens on what the address names, the newer one a press away, gone
     }
     await open([f.branch('evening-v1'), f.branch('evening-v2')]);
     assert.equal((await until('the two', (s) => s.chosen)).rows.State, 'Not in the film');
+    const named = () => ev("return [...document.querySelectorAll('.chapter-fixed .frame-command')].map((e) => [...e.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + e.querySelector('.frame-label').textContent)");
+    assert.equal((await named())[0], '\u2190\u2192 Versions');
+    const plays = () => ev("const e = document.querySelector('video.chapter-play'); return e && !e.paused ? e.dataset.preview : null");
+    await key(' ', 'Space');
+    const first = await waitFor(plays, { timeoutMs: 15000 });
+    await key('ArrowRight');
+    await waitFor(async () => { const now = await plays(); return now && now !== first; }, { timeoutMs: 15000 });
+    assert.equal((await ev(SEEN)).chosen, 'v2');
+    await key('ArrowLeft');
+    await waitFor(async () => await plays() === first, { timeoutMs: 15000 });
+    // With nothing to go to, it ends what plays.
+    await key('ArrowLeft');
+    assert.equal(await ev("return document.querySelector('video.chapter-play')"), null);
     await key('u', 'KeyU');
     assert.equal((await until('his pick', (s) => /^Picked/.test(s.rows.State))).rows.State, 'Picked, cannot play in the film yet');
     assert.doesNotMatch(await ev('return document.querySelector(".chapter-fixed").textContent'), /Use this version/i, 'used already');
     f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id: 'a0000000000008810', path: '/made/late/tide.mov', type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: true } });
     f.d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES (?, '/made/late', 'scan', 'done', '[]', '{}', ?)").run(P, new Date().toISOString());
     await until('in the film', (s) => s.rows.State === 'In the film');
+
+    // Made after the page has read the film and before its stream is open: it is there all the same.
+    await tab.navigate('about:blank');
+    held.length = 0;
+    await tab.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/owner/stream', requestStage: 'Request' }] });
+    await open([V['Market one']]);
+    assert.equal((await until('the only one of the market', (s) => s.chosen)).versions.length, 1);
+    await waitFor(() => held.length, { timeoutMs: 15000 });
+    await version('Market two', 'Market');
+    await go();
+    await until('the one made in between', (s) => s.versions.length === 2);
+    await tab.send('Fetch.disable');
 
     // Gone: the film, with one line that says so.
     await open(['b99999']);

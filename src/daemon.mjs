@@ -523,7 +523,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
   stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
-  const story = createStory({ store, previews, runner, followed: workFolders.story });
+  const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called });
   createScenePlans({ store });
   createThreads({ store });
   createPriorRoutes({ store });
@@ -1022,6 +1022,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
             jobs: { ...jobSum, paused, line: ingest.statusLine(jobSum) },
             exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
             since_seen: project ? store.sinceSeen(project) : store.sinceSeenAll(),
+            stream: stream.cursor(),
           };
           attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
           if (stateCache.size >= 16) stateCache.clear();

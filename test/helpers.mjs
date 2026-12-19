@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { netFromEnv } from './heavy-net.mjs';
 
@@ -96,6 +96,15 @@ export function request(url, { method = 'GET', headers = {}, body, raw } = {}) {
     req.end();
   });
 }
+
+// A command run as a person at a terminal runs it: script gives it a terminal of its own and writes what
+// it said there.
+export const atTerminal = (args, { env = process.env, cwd } = {}) => new Promise((resolve) => {
+  const p = spawn('/usr/bin/script', ['-q', '/dev/null', ...args], { env, cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  p.stdout.setEncoding('utf8').on('data', (c) => { out += c; });
+  p.on('close', (code) => resolve({ code, out: out.replace(/\r/g, '').replace(/\^D\x08\x08/g, '') }));
+});
 
 // Requests as the board page in the owner's browser sends them (forged: the same headers without the
 // owner's session), and as an agent with a token.

@@ -237,7 +237,9 @@ System Audio Recording for the app that runs it. Nothing is kept. See
 cut0 board-link [--data <dir>] [--keys <dir>]
 ```
 
-Prints the current unused one-time link that opens the board. When cut0 is not running it prints no
+Prints the current unused one-time link that opens the board. The link signs in whoever opens it, so it is
+printed to a terminal only, as `serve` prints it: into a file or a pipe the command says "Run this yourself
+in Terminal: it signs you in." and prints no link (exit code 2). When cut0 is not running it prints no
 link, as the last one opens nothing, and says how to start it (exit code 1).
 
 ## restore
@@ -421,6 +423,13 @@ project holds. A folder with nothing cut0 reads in it, or one that cannot be ope
 anything is made; exit code 2 too when none of its files could be read. `--json` prints the daemon's
 reply at once, without waiting. Lead only. The owner adds a folder from the board with the
 `ingest` owner action, which starts the same ingest.
+
+It reads a folder in for the person who runs it at a terminal, and for a key given with `--token` or
+`CUT0_LANE_TOKEN`. Run without either, as an agent runs it, it reads nothing in: it asks the person on
+[the same page](board.md#turning-cut0-on-for-a-folder) as `cut0 use --footage <dir>`, prints the line to
+say to them and how to wait for the answer, and a film that is new is made by the yes. A folder the film
+has already is read again as always. `--skip`, `--reference` and `--derived` are then refused: the page
+does not ask about them.
 
 `--retry-failed` queues what failed again: alone, the jobs whose cause is put right or that this
 version handles; with `all`, every failed job; with a cause (`ffmpeg`, `closed`, `damaged`: the `why`

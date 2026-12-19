@@ -9,7 +9,7 @@ import { Refusal } from './refusal.mjs';
 import { seconds, nearestFrame } from './time.mjs';
 import { ffmpeg, run, withQos, sendJson, serveFile, withReadCheck, inputOf, even } from './media.mjs';
 import { PLAN_VERSION, CARD_KINDS, displaySizeOf, cutWindow } from './preview-plan.mjs';
-import { stillBox, stillAspect, stillArgs, stillCardArgs, previewRate } from './preview-render.mjs';
+import { stillBox, stillAspect, stillArgs, stillMovieArgs, stillCardArgs, previewRate } from './preview-render.mjs';
 
 export const STILL_EDGE = 480;
 const STILL_VERSION = 2;
@@ -32,7 +32,7 @@ export function createPreviewStills({
   stillsDir, stillOf, retryMs, ttlSeconds, pathOf, roots, log,
   assetOf, fileFor, playable, holdOf, versionOf, specOf, idOf, load, save,
   persistEnqueue, persistRemove, sigOf, validSig, touch, settle, aborts, sleep,
-  isStopping,
+  isStopping, movieOf = () => null,
 }) {
   const probedSizes = new Map();
   async function probeDisplaySize(filePath) {
@@ -130,6 +130,20 @@ export function createPreviewStills({
     return { why: why ?? 'no picture' };
   }
 
+  // The still of a movie cut0 did not make, by the id it plays under (work-folders/follower.mjs): { sp },
+  // { waiting } while it is being checked, or { why }.
+  async function moviePlanOf(id) {
+    const m = movieOf(id);
+    if (!m) return { why: 'not in cut0' };
+    if (m.waiting) return m;
+    let st;
+    try { st = fs.statSync(m.file); } catch { return { why: 'not in cut0' }; }
+    const size = await probeDisplaySize(m.file);
+    if (!size) return { why: 'cannot be shown' };
+    const box = stillBox(size, STILL_EDGE);
+    return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, 'movie'], file: m.file, size: st.size, mtime: st.mtimeMs, box })).slice(0, 32), movie: m, box } };
+  }
+
   const stillJobs = new Map();
   const stillIds = new Map();
   const stillFailures = new Map();
@@ -159,7 +173,7 @@ export function createPreviewStills({
   }
 
   function stillHeld(sp) {
-    if (sp.card) return false;
+    if (sp.card || sp.movie) return false;
     const h = holdOf(sp.file);
     if (h === true) return true;
     if (!Array.isArray(h)) return false;
@@ -181,6 +195,9 @@ export function createPreviewStills({
     let checkReads = false;
     if (sp.card) {
       args = stillCardArgs(sp, tmp);
+    } else if (sp.movie) {
+      args = stillMovieArgs(sp, tmp);
+      checkReads = true;
     } else {
       const f = fileFor(sp.file);
       if (!f) throw new Error(`no playable file for ${sp.file}`);
@@ -191,9 +208,12 @@ export function createPreviewStills({
     const abort = new AbortController();
     aborts.add(abort);
     try {
-      const go = () => ffmpeg(args, { signal: abort.signal });
+      const go = async () => {
+        await ffmpeg(args, { signal: abort.signal });
+        if (sp.movie && !fs.existsSync(tmp)) await ffmpeg(stillMovieArgs(sp, tmp, { any: true }), { signal: abort.signal });
+      };
       // One picture is too little to fill a place of this Mac: it waits only while memory is short.
-      await heavy.run({ kind: 'a picture', place: false, signal: abort.signal }, () => withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go())));
+      await heavy.run({ kind: 'a picture', place: false, signal: abort.signal }, () => withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots: sp.movie?.roots ?? roots }, go) : go())));
       if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
       if (!isStopping()) {
         fs.renameSync(tmp, out);
@@ -260,6 +280,22 @@ export function createPreviewStills({
     return `${p}?exp=${exp}&sig=${sigOf(p, exp)}`;
   };
 
+  async function answered(id, { sp, why, waiting }, { by, first, previewId = null, spec = null }) {
+    if (waiting) return { id, status: 'waiting', line: waiting };
+    if (!sp) return { id, status: 'none', why };
+    const made = ensureStill(sp, { first, previewId, spec });
+    const left = by - Date.now();
+    const status = await (Number.isFinite(left) ? Promise.race([made, sleep(Math.max(0, left)).then(() => 'pending')]) : made);
+    const dims = status !== 'failed' ? { width: sp.box.w, height: sp.box.h, aspect: stillAspect(sp.box) } : {};
+    return { id, status, ...dims, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
+  }
+  async function movieStillFor(id, { by = Infinity, first = false } = {}) {
+    try { return await answered(id, await moviePlanOf(id), { by, first }); } catch (e) {
+      log(`still: ${String(e.message).slice(0, 200)}`);
+      return { id, status: 'failed' };
+    }
+  }
+
   async function stillFor(a, { by = Infinity, first = false, spec: given = null } = {}) {
     let id = null;
     try {
@@ -270,13 +306,7 @@ export function createPreviewStills({
         rec = { id, spec, made: new Date().toISOString(), key: null };
         save(rec);
       }
-      const { sp, why } = await stillPlanOf(rec);
-      if (!sp) return { id, status: 'none', why };
-      const made = ensureStill(sp, { first, previewId: id, spec });
-      const left = by - Date.now();
-      const status = await (Number.isFinite(left) ? Promise.race([made, sleep(Math.max(0, left)).then(() => 'pending')]) : made);
-      const dims = status !== 'failed' ? { width: sp.box.w, height: sp.box.h, aspect: stillAspect(sp.box) } : {};
-      return { id, status, ...dims, ...(status === 'ready' ? { url: stillUrl(id) } : {}), ...(status === 'waiting' ? { line: STILL_WAITING_LINE } : {}) };
+      return await answered(id, await stillPlanOf(rec), { by, first, previewId: id, spec });
     } catch (e) {
       if (e instanceof Refusal) return { id, status: 'none', why: e.status === 404 || e.status === 410 ? 'not in cut0' : 'cannot be shown' };
       log(`still: ${String(e.message).slice(0, 200)}`);
@@ -291,14 +321,14 @@ export function createPreviewStills({
       return sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session, or a still URL from the board that has not expired.' });
     }
     const rec = load(m[1]);
-    if (!rec) return sendJson(res, 404, { error: 'no such still' });
+    if (!rec && !movieOf(m[1])) return sendJson(res, 404, { error: 'no such still' });
     let sp;
-    try { ({ sp } = await stillPlanOf(rec)); } catch (e) {
+    try { ({ sp } = await (rec ? stillPlanOf(rec) : moviePlanOf(m[1]))); } catch (e) {
       if (e instanceof Refusal) return sendJson(res, 410, { error: 'gone' });
       throw e;
     }
     if (!sp) return sendJson(res, 404, { error: 'no picture to show' });
-    const status = await ensureStill(sp, { previewId: rec.id, spec: rec.spec });
+    const status = await ensureStill(sp, rec ? { previewId: rec.id, spec: rec.spec } : {});
     if (status === 'waiting') return sendJson(res, 503, { status, line: STILL_WAITING_LINE }, { 'retry-after': '1' });
     if (status !== 'ready') return sendJson(res, 500, { status });
     const file = stillOf(sp.key);
@@ -332,6 +362,7 @@ export function createPreviewStills({
     stillPlanOf,
     ensureStill,
     stillFor,
+    movieStillFor,
     serveStill,
     lookupStill,
     stillState,

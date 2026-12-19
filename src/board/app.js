@@ -9,6 +9,7 @@ import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt, ofVersion, receiversOf, ownStill } from './chapters.js';
 import { canChange } from './asking.js';
+import { callChats } from './chat-words.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS, CHOOSE } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
@@ -175,6 +176,7 @@ function setRead(read) {
   const firstRead = !st.agents;
   const had = st.row?.parts ? chosenOf(st) : null;
   st.read = read;
+  callChats(read?.called);
   if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
   plansMade(st.film, st.asks);
@@ -533,6 +535,8 @@ async function askStills() {
         return;
       }
       if (status === 'ready' && step > 0) retried.add(id);
+      // Its movie was still being checked when the film was read: now it plays, so the film is read again.
+      if (status === 'ready' && ask[i].still && ask[i].status === 'pending') rereadSoon();
       root.dataset.partsRetried = String(retried.size);
       const exp = Number(new URL(x?.url ?? '/', location.href).searchParams.get('exp')) || null;
       if (status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) st.stills.set(id, { status, url: x.url, exp });
@@ -676,6 +680,7 @@ function stopChapterPlay() {
 function playChapter() {
   const ch = chosenOf(st);
   if (!ch?.playable) return;
+  // Space pauses and plays on; Escape ends it, and an arrow ends it or goes on with the next (chapterDo).
   if (st.chap.play) { const p = st.chap.play; p.paused = !p.paused; if (p.paused) p.el.pause(); else p.el.play().catch(() => {}); draw(); return; }
   const pv = ch.preview;
   if (pv.status !== 'ready' || !pv.url) { st.chap.want = pv.id; later.delete(pv.id); askPreviews(); draw(); return; }
@@ -700,10 +705,13 @@ function chapterDo(id) {
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
+  // While a version plays, Left and Right go to the next one at once and play it, and so between the
+  // answers of a question, so that he sees and hears them in turn. Any other arrow, and one with nothing
+  // to go to, ends what plays and does nothing else.
   if (st.chap.play && ['left', 'right', 'up', 'down'].includes(id)) {
     const to = Math.min(ch.list.length - 1, Math.max(0, ch.pick + (id === 'left' ? -1 : id === 'right' ? 1 : 0)));
     stopChapterPlay();
-    if (ch.down && ch.version.asked && to !== ch.pick) { goTo(inRow(ch, to), true); playChapter(); }
+    if (ch.down && to !== ch.pick) { goTo(inRow(ch, to), true); playChapter(); }
     draw();
     return;
   }
@@ -1222,6 +1230,7 @@ async function bootBoard() {
 // The film on the screen: the one named (made here a moment ago), else the one that opens by itself.
 async function openFilm(made = null) {
   const state = await api.read('/api/board/state');
+  readAt = typeof state.stream === 'string' ? state.stream : '';
   // An address an agent gave opens the film its things are in. The address a chat gives names only what
   // was shown there: cut0 says which project that is.
   const there = await linked.read();
@@ -1247,6 +1256,8 @@ async function openFilm(made = null) {
 // The live stream, from the first moment: with no film yet it tells of the first one, whoever makes
 // it, and the screen opens on it with no reload.
 let stopLive = null;
+// Where cut0 stood at the page's first read: its stream goes on from there.
+let readAt = '';
 let opening = 0;
 // Clips come in without a word of their own. While a version of the film lacks one, the film is read again
 // as footage is read in, and once more when that is over.
@@ -1286,7 +1297,7 @@ function live() {
     // A chat's first call is news while nothing is cut: it has been heard from, or it was connected since.
     const heard = msg.event === 'call' && firstMinute() && (!st.first.chats.length || st.first.chats.some((c) => !c.heard));
     if (st.live.apply(msg).reread || heard) { rereadSoon(); techniquesChanged(); }
-  });
+  }, { after: readAt });
 }
 // The address opened while the page is there: on its own film at once, on another by opening it again.
 addEventListener('hashchange', async () => {

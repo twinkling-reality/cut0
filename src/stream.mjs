@@ -442,6 +442,9 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     wake,
     tick,
     attach,
+    // Where both logs stand now, as a client would say it: what the board's first read gives, so that its
+    // stream goes on from there and nothing is lost between the two.
+    cursor: () => idOf(head()),
     // GET /api/owner/stream and GET /api/board/events, once the daemon has checked it is the owner's board.
     serve(req, res) {
       const after = parseCursor(req.headers['last-event-id']);

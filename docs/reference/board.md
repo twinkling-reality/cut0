@@ -103,12 +103,13 @@ choose which to watch.
   yet, holds a question or lost something the owner keeps says that first, in one line.
 - **Picture.** The first shot where it differs from the version in the film, and for the one in the film its
   own first shot. One that differs only in its sound keeps its first shot, and its words say so. A version with
-  a finished movie beside its file has the first shot cut0 holds the clip of.
+  a finished movie beside its file has the first picture of that movie.
 
 Under the row stand the facts of the version in hand. A fact with no value is left out, and an open note is
 given in its own words. Space plays the version; while it plays, what it does and why, or the question that is
-open on the part, stays beside the movie. In Shots, Space plays it too: a version with no movie yet is made
-first, and the page says "Being made" until it plays.
+open on the part, stays beside the movie. Left and Right go to the version beside it, which the command row
+names where there is more than one, and while one plays the next one plays at once. In Shots, Space plays it
+too: a version with no movie yet is made first, and the page says "Being made" until it plays.
 
 ## What waits for the owner
 

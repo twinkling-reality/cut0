@@ -87,6 +87,9 @@ The command looks through the folder first: one with no video, still or sound fi
 cannot be opened, is refused and nothing is made. It then waits for the scan and says how many files
 the project holds. A scan that takes over a minute goes on by itself.
 
+Run it yourself, in Terminal. When an agent runs it, with no terminal and no key of its own, cut0 asks you
+on a page first and reads nothing in before your yes.
+
 Each media file in the folder becomes an asset of the project. Ingest runs as background jobs:
 first a proxy for every file a browser cannot play as it is, then the analysis. See
 [Media analysis](../explanation/media.md) for what each job does.

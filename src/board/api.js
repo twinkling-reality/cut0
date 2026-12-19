@@ -98,10 +98,11 @@ export function createApi() {
     // server's retry with the last id read, or once cut0 answers again where it does not; a busy
     // server (429) is tried again after 10 s; a session that is gone (401) is said (`gone`), and the
     // stream goes on once there is one again. Returns a function that stops it.
-    stream(onMessage) {
+    // `after` is where the page's first read stood (the state read's `stream`): what came since is sent too.
+    stream(onMessage, { after = '' } = {}) {
       let stopped = false;
       let ctrl = null;
-      let last = '';
+      let last = after;
       (async () => {
         while (!stopped) {
           let wait = 2000;

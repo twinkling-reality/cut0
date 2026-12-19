@@ -9,9 +9,15 @@ export const DISCONNECTED = 'Disconnected';
 export const UNTITLED = 'Untitled chat';
 export const ADD = 'Connect a chat';
 export const numbered = (n) => `Chat ${n}`;
+// What the film's chats are called by their program, as the story read gives it ({ lane: name }).
+let programs = new Map();
+export const callChats = (called) => { programs = new Map(Object.entries(called ?? {})); };
+// A chat as he knows it, the same wherever the screen names it: its work's title, else its program or the
+// number cut0 gave it when he connected it, else its role.
 export const chatName = ({ lane, title = null, role = null }) => title ?? calledBy(/^chat-\d+$/.test(lane ?? '') ? lane : role ?? UNTITLED);
-export const calledBy = (name) => (/^chat-\d+$/.test(name ?? '') ? numbered(name.slice(5)) : name);
-export const onlyNumber = (name) => /^Chat \d+$/.test(name ?? '');
+export const calledBy = (name) => (/^chat-\d+$/.test(name ?? '') ? programs.get(name) ?? numbered(name.slice(5)) : name);
+// Whether a name is only a number or a program's, so that a title the chat has says more.
+export const onlyNumber = (name) => /^Chat \d+$/.test(name ?? '') || [...programs.values()].includes(name);
 export const heardWhen = (when) => `Heard ${when}`;
 
 export const SAID = [REFUSED, REFUSED_SHORT, ENDED, OLD_REFUSED, NOT_YET, DISCONNECTED, UNTITLED, ADD, 'Connected', 'Connect again', 'Disconnect'];

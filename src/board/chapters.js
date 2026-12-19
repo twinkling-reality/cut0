@@ -2,7 +2,7 @@
 //
 import { h, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
-import { still, previewOf } from './canvas.js';
+import { still, stillUrl, previewOf } from './canvas.js';
 import { currentOf, inFilm, makersOf } from './model.js';
 import { nextOf, nextLabel, partOf } from './next.js';
 import { wordsOf, canChange, CHANGE } from './asking.js';
@@ -33,8 +33,7 @@ let told = null;
 export const onShape = (f) => { told = f; if (typeof document !== 'undefined') document.fonts?.ready.then(() => told?.()); };
 // A picture's shape when known, else null (not loaded yet, or no picture).
 export function shapeKnown(st, it) {
-  const p = previewOf(it);
-  const url = p?.id ? st.stills.get(p.id)?.url : null;
+  const url = stillUrl(st, previewOf(it));
   return url ? shapes.get(url.split('?')[0]) ?? null : null;
 }
 
@@ -139,6 +138,8 @@ export function filmMap(parts, W, H, shape = () => null) {
 const againstOf = (st, ch, v) => st.against?.get(ch?.part?.id)?.rows?.get(v?.branch) ?? null;
 // The picture of a version: the first shot where it differs from the one in the film, as the read says;
 // its preview's own while that says none, or when that shot's still cannot be made. Nothing is shown
+// while it is read for the first time, so that no picture is put in the place of another; one that is
+// there already stays until that shot's still is made.
 const NONE = new Set(['none', 'failed', 'refused']);
 function lookOf(st, ch, v) {
   if (v.state === 'not built' || v.held) return null;
@@ -148,7 +149,7 @@ function lookOf(st, ch, v) {
   if (typeof p?.clip === 'string') {
     const t = typeof p.at_s === 'number' ? p.at_s : 0;
     const id = `shot:${p.clip}@${t}`;
-    if (!NONE.has(st.stills.get(id)?.status)) return { id, status: 'ready', url: null, exp: null, ask: clipAsk(st.project, p.clip, t, typeof p.out_s === 'number' ? p.out_s : 0) };
+    if (!NONE.has(st.stills.get(id)?.status)) return { id, status: 'ready', url: null, exp: null, until: v.preview?.id, ask: clipAsk(st.project, p.clip, t, typeof p.out_s === 'number' ? p.out_s : 0) };
   }
   return v.preview?.id ? v.preview : null;
 }
@@ -384,10 +385,12 @@ function commandsOf(st, ch, long) {
   } else if (ch.down) {
     const verdict = verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' };
     const nv = newVersionTarget(ch) && { id: 'new', keys: ['N'], label: 'New version' };
-    const all = [shots, play, use || nv, verdict].filter(Boolean);
+    const ways = ch.list.length > 1 && { id: 'versions', keys: ['←', '→'], label: ch.version.post ? rowName(ch.list) : 'Versions' };
+    const job = [play, use || nv, verdict].filter(Boolean);
+    const all = [ways, (!ways || job.length < most - 1) && shots, ...job].filter(Boolean);
     const out = [...all.slice(0, most), next].filter(Boolean);
     const shown = new Set(out.map((c) => c.id));
-    out.hidden = ['up', 'versions', ...[nv, ask, verdict].filter((c) => c && !shown.has(c.id)).map((c) => c.id)];
+    out.hidden = ['up', 'versions', ...[shots, nv, ask, verdict].filter((c) => c && !shown.has(c.id)).map((c) => c.id)];
     return out;
   } else {
     const nv = newVersionTarget(ch) && { id: 'new', keys: ['N'], label: 'New version' };

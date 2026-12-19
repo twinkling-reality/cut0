@@ -90,7 +90,7 @@ function draw() {
   const list = items();
   S.at = Math.min(S.at, Math.max(0, list.length - 1));
   const n = taken().length;
-  const said = r?.state === 'yes' ? (list.some((x) => x.done?.wrong) ? 'Not all of it is on.' : 'It is on. Your chat can go on now.') : null;
+  const said = r?.state === 'yes' ? (list.some((x) => x.done?.wrong) ? 'Not all of it is on.' : 'cut0 is on for this film. Go back to your chat.') : null;
   ask.replaceChildren(...[
     r && r.state !== 'gone' ? h('p', { class: 'st-d-name', style: { marginTop: '3px' }, text: r.state === 'yes' ? said : r.question }) : null,
     !r || r.state === 'gone' ? h('p', { class: 'st-none', text: r?.line ?? S.line ?? '' }) : null,

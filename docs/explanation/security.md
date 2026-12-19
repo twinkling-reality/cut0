@@ -275,11 +275,14 @@ no, and each line he took off, is kept, so that the same thing is not asked agai
 The key that chat gets cannot read a folder in, follow one, connect another chat or make a key, and no answer
 of cut0's names a command to an agent that reads a new folder in without the press.
 
-What stays as it was: these rules hold for what an agent is given, and not against a program that runs as you
-and means to go around them. The `cut0` command reads the lead's token by itself when it is given no other key,
-so an agent that runs `cut0 ingest` of its own accord reads a folder in with no press. One that runs
-`cut0 board-link` holds the one-time link, and can sign in as you with it. With a passkey enrolled it still
-cannot write the yes, or any other owner action that needs one.
+The two commands that would go past the page ask for you as well. `cut0 ingest` run without a key and with
+nobody at a terminal asks on the page, as `cut0 use --footage` does. `cut0 board-link` prints the link that
+signs in as you to a terminal only, never into a pipe, where an agent would read it.
+
+This keeps an agent from doing it by the way. It is no wall against a program that runs as you and means to
+go around it: such a program can open what you can open. It can read the lead's token and the link from their
+files, or run a command in a terminal of its own making, and with the lead's token it reads a folder in with
+no press. With a passkey enrolled it still cannot write the yes, or any other owner action that needs one.
 
 ## Folders the owner names
 

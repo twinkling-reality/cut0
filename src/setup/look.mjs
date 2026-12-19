@@ -49,9 +49,9 @@ async function lengthOf(files, until) {
 const count = (files, type) => files.filter((f) => f.type === type).length;
 const footage = (files) => files.length > 0;
 
-export async function lookIn(folder, { also = [], skip = [] } = {}) {
+export async function lookIn(folder, { also = [], skip = [], only = false } = {}) {
   const own = (p) => skip.some((s) => p === s || p.startsWith(s + path.sep) || s.startsWith(p + path.sep));
-  const tree = walk(folder);
+  const tree = only ? { json: [] } : walk(folder);
   const made = new Set();
   const named = [];
   let versions = 0;
@@ -67,7 +67,7 @@ export async function lookIn(folder, { also = [], skip = [] } = {}) {
   }
   const places = [];
   const put = (folders, files) => places.push({ folders, files });
-  const here = (await mediaIn(folder, made)).filter((f) => !own(f.file));
+  const here = only ? [] : (await mediaIn(folder, made)).filter((f) => !own(f.file));
   // Clips in the folder itself: all of it is the footage. Else each folder in it that holds some.
   if (here.some((f) => path.dirname(f.file) === folder && f.type !== 'image')) put([folder], here);
   else {

@@ -631,7 +631,15 @@ export function createWorkFolders({
       ? serveFile(req, res, p.made, 'video/mp4', { roots: [playDir], pathOf })
       : serveFile(req, res, p.file, 'video/mp4', { roots: [p.root], pathOf }));
   }
-  if (previews?.asIs) previews.asIs(serverOf);
+  // The same movie for its first picture (preview-stills.mjs).
+  function movieFileOf(pid) {
+    const v = byPreview(pid);
+    const p = v ? state.previews[v.id] : null;
+    if (!p || p.status === 'failed') return null;
+    if (p.status !== 'ready') return { waiting: 'The movie beside the file is being checked.' };
+    return p.made ? { file: p.made, roots: [playDir] } : { file: p.file, roots: [p.root] };
+  }
+  if (previews?.asIs) previews.asIs(serverOf, movieFileOf);
 
   // ---------- one look ----------
 
@@ -1300,9 +1308,13 @@ export function createWorkFolders({
       const v = ofBranch(branch);
       if (!v || v.project !== project) return null;
       const play = playOf(v);
-      const first = play ? matched(v).find((s) => s.asset && !s.unusable && timed(s) && s.out > s.in) : null;
+      // Its picture is the first one of its movie, whatever cut0 has of its clips; of a movie that cannot
+      // be played, the first shot cut0 has the clip of.
+      const first = play?.status === 'failed' ? matched(v).find((s) => s.asset && !s.unusable && timed(s) && s.out > s.in) : null;
+      const still = first ? { project, recipe: 'range', of: { asset: first.asset, in: round6(first.in), out: round6(Math.min(first.out, first.in + STILL_S)) } }
+        : play && play.status !== 'failed' ? { movie: play.id } : null;
       return {
-        preview: first ? { ...play, still: { project, recipe: 'range', of: { asset: first.asset, in: round6(first.in), out: round6(Math.min(first.out, first.in + STILL_S)) } } } : play,
+        preview: still ? { ...play, still } : play,
         followed: {
           id: v.id, part: v.part, version: v.version, title: v.title ?? null, line: shownTo(v) ? v.line ?? null : HIDDEN,
           shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), ...moreOut(v), changed: v.time, revisions: v.revisions, fcp: v.fcp ?? null,

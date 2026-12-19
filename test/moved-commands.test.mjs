@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
-import { makeMedia, startTestDaemon, ROOT } from './helpers.mjs';
+import { atTerminal, makeMedia, startTestDaemon, ROOT } from './helpers.mjs';
 import { CLI } from './service-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { freePort } from './free-port.mjs';
@@ -24,8 +24,9 @@ function place(tag) {
   const cut0 = (...args) => new Promise((resolve) => {
     execFile(process.execPath, [CLI, ...args], { env, cwd: dir }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr, all: stdout + stderr }));
   });
+  const terminal = (...args) => atTerminal([process.execPath, CLI, ...args], { env, cwd: dir });
   const at = (...p) => path.join(dir, ...p);
-  return { dir, root, at, cut0, start: (data, port) => startTestDaemon('moved', { dataDir: at(data), keyDir: undefined, keysRoot: root, port }) };
+  return { dir, root, at, cut0, atTerminal: terminal, start: (data, port) => startTestDaemon('moved', { dataDir: at(data), keyDir: undefined, keysRoot: root, port }) };
 }
 
 test('a moved data folder: status, backup and ingest find its cut0 before and after the first start there', async () => {
@@ -48,13 +49,13 @@ test('a moved data folder: status, backup and ingest find its cut0 before and af
       assert.equal(d.keyDir, keyDirOf(w.at('elsewhere'), { root: w.root }));
       const had = listBackups(w.at('elsewhere', 'backups')).length;
       for (const c of commands) {
-        const r = await w.cut0(...c);
-        assert.equal(r.code, 0, `${c[0]}: ${r.all}`);
+        const r = await (c[0] === 'ingest' ? w.atTerminal : w.cut0)(...c);
+        assert.equal(r.code, 0, `${c[0]}: ${r.all ?? r.out}`);
       }
       assert.ok(listBackups(w.at('elsewhere', 'backups')).length > had || had > 0, 'the backup is in the folder that was moved');
       assert.ok(d.store.db.prepare("SELECT 1 FROM projects WHERE id = 'my-film'").get(), 'the footage went into its log');
-      const link = await w.cut0('board-link', '--data', w.at('elsewhere'));
-      assert.match(link.stdout, new RegExp(`^http://localhost:${port}/#code=`), link.all);
+      const link = await w.atTerminal('board-link', '--data', w.at('elsewhere'));
+      assert.ok(new RegExp(`^http://localhost:${port}/#code=`).test(link.out), 'the link of the cut0 that runs there');
     } finally { await d.stop(); }
   }
   assert.ok(!fs.existsSync(w.at('data')), 'nothing was made where it was before');

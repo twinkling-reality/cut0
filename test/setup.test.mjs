@@ -6,7 +6,7 @@ import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { board, boardGet, bearer, makeMedia, mint, ownerPost, request, startTestDaemon, tmpDir, waitFor } from './helpers.mjs';
 import { claudeCode, cut0, freePort, ok } from './loop-made.mjs';
-import { readKey } from '../src/agent-loop/connection.mjs';
+import { keepFolders, readKey, writeKey } from '../src/agent-loop/connection.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const root = fs.realpathSync(tmpDir('setup'));
@@ -119,6 +119,17 @@ test('one yes: the film, the folder, the footage and the chat, with no key shown
     assert.equal((await request(`http://127.0.0.1:${d.port}${route}`, { method: 'POST', body, headers: bearer(own) })).status, 403, route);
   }
   assert.equal(d.store.allFolders().length, before);
+  // The person knows it by its program; a second one gets a number, and one of a program cut0 does not know
+  // keeps only that. An agent is told none of it.
+  const called = async () => ok(await boardGet(d, '/api/board/story?project=harbour-film')).called;
+  assert.deepEqual(await called(), { 'chat-1': 'Claude Code' });
+  const more = [];
+  for (let i = 0; i < 2; i++) more.push(ok(await ownerPost(d, 'connect', { project: 'harbour-film' }), 201).connect.lane);
+  writeKey(keyDir, { lane: more[1], api: `http://127.0.0.1:${d.port}`, token: `cut0_${'n'.repeat(32)}` });
+  keepFolders(keyDir, more[1], [{ folder: path.join(film, 'exports'), made: null, by: 'add' }]);
+  assert.deepEqual(await called(), { 'chat-1': 'Claude Code', [more[1]]: 'Claude Code 2' });
+  assert.equal(ok(await request(`http://127.0.0.1:${d.port}/api/read?uri=${encodeURIComponent('cut0://story/harbour-film')}`, { headers: bearer(own) })).called, undefined);
+  for (const lane of more) ok(await ownerPost(d, 'disconnect', { lane, project: 'harbour-film' }), 201);
   // A second yes to the same is refused, and asking again says that it is on.
   assert.equal((await press('s1', ['follow'])).status, 409);
   assert.match((await use()).out, /^cut0 is on in this folder/);
@@ -185,6 +196,57 @@ test('footage the person took out again: not offered by itself, not said to be i
   ok(await press(v.id, ['footage:0']), 201);
   assert.deepEqual([folders().includes(card), added()], [true, before + 1], 'the same way in as any folder');
   assert.notEqual((await said()).value, 'Taken out again');
+});
+
+test('cut0 ingest with nobody at a terminal: the person is asked on the page, and what is in already is read again', async () => {
+  const card = path.join(root, 'Card 3');
+  fs.mkdirSync(card);
+  for (const n of fs.readdirSync(path.join(film, 'Clips'))) fs.copyFileSync(path.join(film, 'Clips', n), path.join(card, n));
+  const ingest = (project, { cwd = film, folder = card, more = [], env = CLAUDE } = {}) => cut0(['ingest', '--project', project, '--folder', folder, ...more, '--data', dataDir, '--keys', keyDir], { cwd, env });
+  const isIn = () => d.store.folders('harbour-film').some((x) => x.path === card);
+  const r = await ingest('harbour-film');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, new RegExp(`^Say this to the person, .*\n  There (is|are) ${clips} clips? cut0 has not read in: add (it|them)\\? http`));
+  const id = idIn(r.out);
+  const v = await view(id);
+  assert.deepEqual([v.question, v.items.map((x) => x.name), isIn()], ['Add this to Harbour film?', ['Read in the footage in Card 3'], false]);
+  // The command it goes on with waits for this answer, and asks nothing else.
+  assert.match(r.out, /Then run this beside your work, and go on when it ends: .* use .*--wait$/m);
+  let ended = false;
+  const waits = use(['--wait']).then((x) => { ended = true; return x; });
+  await waitFor(() => ended || d.store.db.prepare('SELECT count(*) AS n FROM setup_offers WHERE state = ?').get('waiting').n === 1, { timeoutMs: 15000 });
+  await new Promise((done) => setTimeout(done, 2500));
+  assert.equal(ended, false, 'it waits');
+  assert.deepEqual((await view(id)).items.map((x) => x.name), ['Read in the footage in Card 3']);
+  ok(await press(id, ['footage:0']), 201);
+  assert.match((await waits).out, /cut0 is on in this folder/);
+  assert.equal(isIn(), true);
+  const again = await ingest('harbour-film');
+  assert.deepEqual([again.code, idIn(again.out)], [0, undefined], again.err);
+  assert.match(again.out, /harbour-film now holds /);
+  // A film that is new is made by the yes alone, under the name it was given, from any folder.
+  const made = await ingest('tide-film', { cwd: root, more: ['--title', 'Tide film'] });
+  const tide = await view(idIn(made.out));
+  assert.deepEqual([tide.question, tide.project, d.store.getProject('tide-film') ?? null], ['Use cut0 for Tide film?', 'tide-film', null], made.err);
+  assert.match(made.out, /use .*Card 3' .*--wait$/m, 'the question is kept with the footage');
+  ok(await press(idIn(made.out), []), 201);
+  const no = await ingest('tide-film', { cwd: root });
+  assert.equal(idIn(no.out), undefined, 'not asked twice');
+  assert.match(no.out, /^The person said no to that footage, .* When they ask for it: .* use --footage '.*Card 3' --project tide-film --again/);
+  // It joins what waits in the folder already.
+  const autumn = path.join(root, 'Autumn');
+  fs.mkdirSync(autumn);
+  const leaves = path.join(root, 'Leaves');
+  fs.cpSync(card, leaves, { recursive: true });
+  const first = idIn((await use([], { cwd: autumn })).out);
+  const joined = idIn((await ingest('autumn', { cwd: autumn, folder: leaves })).out);
+  assert.deepEqual([joined, (await view(joined)).items.map((x) => x.key), (await view(joined)).film], [first, ['hear', 'follow', 'footage:0'], 'Autumn']);
+  // What the page does not take is the person's; a key that is given counts as before.
+  const own = await ingest('tide-film', { more: ['--derived'] });
+  assert.equal(own.code, 2);
+  assert.match(own.err, /^--derived is for the person to give: this command is theirs to run, in Terminal\.$/m);
+  const given = await ingest('given-film', { env: { ...CLAUDE, CUT0_LANE_TOKEN: d.leadToken } });
+  assert.match(given.out, /^Created project given-film; /, given.err);
 });
 
 test('versions saved where cut0 does not look: asked once, as the turn ends, and nothing read before', async () => {
@@ -282,12 +344,15 @@ test('the page: read it, leave one out, one press, and the film is there', { ski
     await shot('one left out');
     assert.match(await ev('return document.querySelector("[data-view=setup] .st-answers").textContent'), /^ReturnYes to 2 of 3NNo$/);
     await key('Enter');
-    await until('return document.querySelector("[data-view=setup] .st-rows .st-d-name")?.textContent.startsWith("It is on")');
+    await until('return document.querySelector("[data-view=setup] .st-rows .st-d-name")?.textContent === "cut0 is on for this film. Go back to your chat."');
     await shot('on');
     assert.ok(d.store.getProject('night-market'));
     assert.equal((await follows()).includes(fourth), false, 'what was left out stays off');
     await key('Enter');
     await until('return !document.querySelector("[data-view=setup]") && document.querySelector(".frame-title")?.textContent === "Night market"');
+    // His chat by its program, as he knows it, and never by cut0's own number for it.
+    await until('return /Claude Code, not heard from yet/.test(document.querySelector("main").textContent)');
+    assert.doesNotMatch(await ev('return document.body.innerText'), /chat.?\d/i);
     await shot('the film');
     assert.deepEqual(problems, []);
     const strays = await ev('return document.querySelectorAll("section[data-view]").length');

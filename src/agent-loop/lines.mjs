@@ -40,7 +40,7 @@ const keys = (keyDir) => (!keyDir || keyDir === defaultKeyDir(realOf(path.resolv
 export const addLine = (lane, keyDir) => line('hooks', 'add', lane, ...keys(keyDir));
 // What an agent runs to ask the person for a folder (setup/use.mjs), and to use a tool of cut0's from the
 // command line, in the folder its chat works in (setup/call.mjs).
-export const useLine = (keyDir) => line('use', ...keys(keyDir));
+export const useLine = (keyDir, ...more) => line('use', ...more, ...keys(keyDir));
 export const callLine = (keyDir) => line('call', ...keys(keyDir));
 export const signInLine = (keyDir) => `If the page says that this browser is not signed in: open Terminal, paste this line, press Return, and open the address it prints. ${line('board-link', ...keys(keyDir))}`;
 // What starts the cut0 of a key folder, on the port and the data folder it last ran with: into a pipe it

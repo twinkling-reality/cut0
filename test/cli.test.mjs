@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { execFile } from 'node:child_process';
-import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, BIN_DIR } from './helpers.mjs';
+import { atTerminal, tmpDir, makeMedia, startTestDaemon, mint, waitFor, BIN_DIR } from './helpers.mjs';
 import { CLI, OWN_PORT } from './service-made.mjs';
 import { DAEMON } from '../src/store.mjs';
 
@@ -89,10 +89,11 @@ test('the lead mints a lane token with the lead token from the data folder; a la
   assert.equal(lane.code, 2);
 });
 
-test('board-link prints the unused one-time link from the key folder; without one it says how to get one', async () => {
-  const r = await cli(['board-link', '--keys', d.keyDir]);
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.stdout.trim(), d.bootstrap);
+test('board-link shows the unused one-time link from the key folder at a terminal, and into a pipe only who runs it; without one it says how to get one', async () => {
+  const r = await atTerminal([process.execPath, CLI, 'board-link', '--keys', d.keyDir], { env: { HOME: dir, PATH: process.env.PATH, CUT0_API: d.api } });
+  assert.deepEqual([r.code, r.out.trim() === d.bootstrap], [0, true]);
+  const piped = await cli(['board-link', '--keys', d.keyDir]);
+  assert.deepEqual([piped.code, piped.stdout === '', piped.stderr], [2, true, 'Run this yourself in Terminal: it signs you in.\n']);
   assert.equal(fs.statSync(path.join(d.keyDir, 'board-link')).mode & 0o777, 0o600);
   const none = await cli(['board-link', '--keys', path.join(dir, 'no-keys-here')]);
   assert.equal(none.code, 2);
