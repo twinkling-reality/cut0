@@ -2,12 +2,16 @@
 //
 import fs from 'node:fs';
 import path from 'node:path';
+import { alive } from './folder-lock.mjs';
+import { undo } from './sqlite-safe.mjs';
 
 // ---------- daemon.log ----------
 
 const LOG_FILE = 'daemon.log';
 const LOG_MAX = 10 * 1024 * 1024;
 const LOG_KEEP = 3;
+// What a cut that was itself cut off (the Mac went down) leaves: taken away at the next one.
+const PART = /^daemon\.log\.part-(\d+)$/;
 
 // Cut daemon.log when it has grown past max bytes: what is in it becomes daemon.log.1 (of one more
 // than twice that size, from years without a cut, its newest max bytes), the earlier ones move up to
@@ -34,8 +38,12 @@ export function cutLog(dataDir, { fd = 1, max = LOG_MAX, keep = LOG_KEEP } = {})
     const tail = Buffer.alloc(size);
     const n = fs.readSync(from, tail, 0, size, st.size - size);
     const line = size < st.size ? tail.indexOf(10) + 1 : 0;
+    for (const f of fs.readdirSync(dataDir)) {
+      const pid = Number(PART.exec(f)?.[1]);
+      if (pid && pid !== process.pid && !alive(pid)) fs.rmSync(path.join(dataDir, f), { force: true });
+    }
     const part = `${file}.part-${process.pid}`;
-    fs.writeFileSync(part, tail.subarray(line > 0 && line < n ? line : 0, n), { mode: 0o600 });
+    try { fs.writeFileSync(part, tail.subarray(line > 0 && line < n ? line : 0, n), { mode: 0o600 }); } catch (e) { fs.rmSync(part, { force: true }); throw e; }
     for (let i = keep - 1; i >= 1; i--) { try { fs.renameSync(`${file}.${i}`, `${file}.${i + 1}`); } catch (e) { if (e?.code !== 'ENOENT') throw e; } }
     fs.renameSync(part, `${file}.1`);
     fs.ftruncateSync(from, 0);
@@ -71,7 +79,7 @@ export async function trimJobs(db, { now = () => new Date(), olderMs = JOBS_AFTE
     try {
       for (const id of ids.slice(n, n + batch)) { count.run(id); gone.run(id); progress.run(String(id)); }
       db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    } catch (e) { undo(db); throw e; }
     n = Math.min(ids.length, n + batch);
     // The daemon answers between two lots.
     await new Promise((r) => { setImmediate(r); });
@@ -82,11 +90,12 @@ export async function trimJobs(db, { now = () => new Date(), olderMs = JOBS_AFTE
 // ---------- the daemon's own round ----------
 
 // timer does not keep the process alive.
-export function startUpkeep({ db, dataDir, log = () => {}, everyMs = 60000, jobsEveryMs = 24 * 3600 * 1000, logFile = {} }) {
+export function startUpkeep({ db, dataDir, look = null, log = () => {}, everyMs = 60000, jobsEveryMs = 24 * 3600 * 1000, logFile = {} }) {
   let timer = null;
   let stopped = false;
   let jobsAt = 0;
   const round = async () => {
+    try { look?.(); } catch (e) { log(`the event log could not be looked at: ${e.message}`); }
     try { if (cutLog(dataDir, logFile)) log(`${LOG_FILE} was full: what was in it is in ${LOG_FILE}.1`); } catch (e) { log(`${LOG_FILE} could not be cut: ${e.message}`); }
     if (Date.now() - jobsAt >= jobsEveryMs) {
       jobsAt = Date.now();

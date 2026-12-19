@@ -33,6 +33,7 @@ import { reaches } from './levels.mjs';
 import { FILM } from './scenes.mjs';
 import { PRIVATE } from './graph/schema.mjs';
 import { HIDDEN } from './reasons.mjs';
+import { diskFull } from './sqlite-safe.mjs';
 
 export const RESULT = 'version_result';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -238,11 +239,15 @@ export function createVersionResults({ store }) {
   function step() {
     timer = null;
     if (stopped) return;
+    let now = [];
     try {
       pull();
-      const now = queue.splice(0, PER_TICK).filter((x) => q.branch.get(x.branch)?.project === x.project);
+      now = queue.splice(0, PER_TICK).filter((x) => q.branch.get(x.branch)?.project === x.project);
       if (now.length) measureMany(now);
-    } catch { /* the next look tries again */ }
+    } catch (e) {
+      // With no room on the disk they are measured again when the next event is written.
+      if (diskFull(e)) { queue.unshift(...now); return; }
+    }
     if (queue.length && !stopped) soon();
   }
   function soon() { if (!timer && !stopped) timer = setImmediate(step); }

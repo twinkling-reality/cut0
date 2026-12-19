@@ -67,6 +67,9 @@ version (`run_pick`) write `run_decision` events to the log and require the pass
   compares a log with the log head its key folder last kept, in this place and in the places it was
   moved from. A whole other log of this Mac's, put where no log was before, is not told from one you
   put there.
+- When cut0 finds no key for a log, it says which key folder the data folder names as the last one used.
+  Whoever can write in the data folder can write that name, so start with it only if you know it as
+  yours. cut0 never reads a key because of it.
 - After a [new chain](../how-to/lost-key.md), whether an event before it was changed while the key was
   lost cannot be known.
 - The browser's prompt names the site, not the action. The board page should show the exact events

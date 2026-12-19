@@ -13,11 +13,20 @@ in it, and the tables built from it. It does not hold:
 ## Nightly backups
 
 At 3:00 local time, when the log has new events, the daemon copies the database into `backups/` in
-the data folder (mode 600). The newest seven are kept. When the Mac was asleep or cut0 was not
-running at 3:00, it makes up for that night as soon as it can.
+the data folder (mode 600). When the Mac was asleep or cut0 was not running at 3:00, it makes up for
+that night as soon as it can.
 
-`node bin/cut0.mjs doctor` says when the newest backup was made, where it is, and how many events
-were written since.
+A backup's name says when it was made, how many events it holds and which log it is of:
+`cut0-20260102T020000Z-e1240-3f9a0c21.db`. One made [by hand](#make-a-backup-now) ends in `-hand`.
+After making one, cut0 checks the log in it with the key. One that fails ends in `-broken`: it cannot
+be put back, and cut0 then says that the log does not hold together.
+
+cut0 keeps the newest seven nights, and the newest one whose log holds together however old it is.
+It deletes nothing else: not the ones made by hand, and not those an earlier cut0 made, whose names do
+not say which log they are of. Delete those yourself when you do not need them.
+
+`node bin/cut0.mjs doctor` opens the newest one. It says when it was made, where it is, and how many
+events were written since, or that it cannot be used.
 
 ## Keep them on another disk
 
@@ -28,7 +37,10 @@ node bin/cut0.mjs serve --data ../cut0-data --backups "/Volumes/Backups/cut0"
 ```
 
 Give `service install` the same option if cut0 starts at login. `doctor` and `restore` remember the
-folder. Give each data folder a backups folder of its own: the newest seven are kept per folder.
+folder until cut0 is started without it; after that, name it to them with the same `--backups`.
+
+More than one data folder can use one backups folder: each keeps its own seven nights, and `restore`
+lists the backups of the data folder you name before the others.
 
 ## Make a backup now
 
@@ -36,7 +48,8 @@ folder. Give each data folder a backups folder of its own: the newest seven are 
 node bin/cut0.mjs backup --data ../cut0-data
 ```
 
-This needs a running daemon and the lead's token, which the command reads from the data folder.
+This needs a running daemon and the lead's token, which the command reads from the data folder. cut0
+never deletes it, and it takes the place of no night.
 
 ## Keep the key folder too
 
@@ -58,7 +71,7 @@ doctor` names it under "Key folder". The log key in it never changes; only a
 3. Put one back, by its name or its path:
 
    ```sh
-   node bin/cut0.mjs restore cut0-20260102T020000Z-e1240.db --data ../cut0-data
+   node bin/cut0.mjs restore cut0-20260102T020000Z-e1240-3f9a0c21.db --data ../cut0-data
    ```
 
 4. Start cut0 as usual. The first start reads the whole log.
@@ -69,14 +82,22 @@ finds it whole and that its log is as cut0 wrote it. It refuses:
 - while a cut0 is using the data folder. No cut0 can start on it either until the command has ended;
 - a backup that is damaged, or whose log was changed outside cut0;
 - when the database that is there now holds anything the backup does not. It says how many events
-  and from when. If you want the backup all the same, add `--replace`.
+  and from when;
+- when the backup is of another log than the one that was in this data folder, also when the database is
+  gone.
+
+For the last two, add `--replace` if you want the backup all the same.
+
+When you start cut0 with `--keys` or `--backups`, give `restore` the same. The commands it prints carry
+them.
 
 The database it replaces is kept beside the new one, as `cut0.db.replaced-<time>` with its two side
 files, `-wal` and `-shm`. To go back to it, restore that file the same way. Delete the three when
 you are sure.
 
-What was written after the backup is not in it. That includes tokens you revoked since: they work
-again until you revoke them again.
+What was written after the backup is not in it. That includes what opens the board and the API: tokens
+and passkeys you took away since work again until you take them away again, and passkeys you added since
+are gone.
 
 ## Restore by hand
 
@@ -114,7 +135,7 @@ mkdir ../cut0-data/replaced && mv ../cut0-data/cut0.db* ../cut0-data/replaced/
 
 <!-- steps: put -->
 ```sh
-cp -n ../cut0-data/backups/cut0-20260101T030000Z-e1200.db ../cut0-data/cut0.db
+cp -n ../cut0-data/backups/cut0-20260101T030000Z-e1200-3f9a0c21.db ../cut0-data/cut0.db
 chmod 600 ../cut0-data/cut0.db
 ```
 

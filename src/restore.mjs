@@ -14,16 +14,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { listBackups, nameTime } from './backup.mjs';
+import { listBackups, markOf, nameTime } from './backup.mjs';
+import { alive } from './folder-lock.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { readHeadFile, CHECKPOINT_FILE } from './store.mjs';
 import { fileThere, hashAt, logEnds, openToRead } from './log-check.mjs';
 import { CLONE, DB_NAME, HEAD_FILE, KEY_FILE, command, keepRecord, keyDirOf, keyFolders, keysRoot, ownKey, readKey, readRecord, realOf, takeKeys, unusedName } from './key-folder.mjs';
 import { readWhole } from './new-chain.mjs';
 import { holdToWrite } from './in-use.mjs';
+import { diskFull } from './sqlite-safe.mjs';
 import { quoted } from './doctor-probes.mjs';
 
 const SIDES = ['-wal', '-shm'];
+// With less free than this, SQLite cannot open the database that is there, and says so in other words.
+const LEAST_ROOM = 4 * 1024 * 1024;
 const num = (n) => n.toLocaleString('en-US');
 const events = (n) => `${num(n)} ${n === 1 ? 'event' : 'events'}`;
 // A time as a person reads it, on this Mac's clock.
@@ -33,12 +37,22 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return fal
 const syncDir = (dir) => { const fd = fs.openSync(dir, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
 const no = (...lines) => ({ code: 2, lines });
 
-function listed(dir, again) {
-  const all = listBackups(dir);
+// The backups in a folder, one line each, newest first, those of this data folder's log before any
+// other. log: the hash of its first event, or null when nothing says which log it is.
+function listed(dir, again, log) {
+  const mark = markOf(log);
+  const all = listBackups(dir).map((b) => ({ ...b, other: !!mark && ![mark, null].includes(b.log ?? markOf(hashAt(path.join(dir, b.name), 1))) }));
   if (!all.length) return no(`There is no backup in ${dir}. Name the folder they are in with --backups <folder>, or give a backup's path: ${again('<backup>')}`);
+  const line = (b) => `  ${b.name}  ${b.ahead ? "made while this Mac's clock was ahead" : day(nameTime(b.time))}, ${events(b.head)}${b.hand ? ', made by hand' : ''}${b.broken ? '. Its log does not hold together, so it cannot be put back' : ''}`;
+  const [own, others] = [all.filter((b) => !b.other), all.filter((b) => b.other)];
+  const first = own.find((b) => !b.broken);
   return {
     code: 0,
-    lines: [`The backups in ${dir}, newest first:`, ...all.map((b) => `  ${b.name}  ${day(nameTime(b.time))}, ${events(b.head)}`), `To put one back, with cut0 stopped: ${again(all[0].name)}`],
+    lines: [
+      ...(own.length ? [`The backups in ${dir}, newest first:`, ...own.map(line)] : [`There is no backup of the log of this data folder in ${dir}.`]),
+      ...(others.length ? ['Of another log than the one of this data folder:', ...others.map(line)] : []),
+      ...(first ? [`To put one back, with cut0 stopped: ${again(first.name)}`] : []),
+    ],
   };
 }
 
@@ -54,7 +68,7 @@ function fileOf(backup, dir) {
 function mend(dataDir) {
   for (const f of fs.readdirSync(dataDir)) {
     const pid = /^\.cut0\.db\.restore-(\d+)-[0-9a-f]{8}(-wal|-shm|-journal)?$/.exec(f)?.[1];
-    if (pid && Number(pid) !== process.pid && !running(Number(pid))) fs.rmSync(path.join(dataDir, f), { force: true });
+    if (pid && Number(pid) !== process.pid && !alive(Number(pid))) fs.rmSync(path.join(dataDir, f), { force: true });
   }
   const at = path.join(dataDir, DB_NAME);
   if (exists(at) || !SIDES.some((s) => exists(at + s))) return;
@@ -63,26 +77,67 @@ function mend(dataDir) {
   for (const s of SIDES) if (exists(at + s)) fs.renameSync(at + s, to && !exists(to + s) ? to + s : `${at}.left-${stampOf(new Date())}${s}`);
 }
 
-const running = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
-
 // opts: backup (a path or a name; without one the backups are listed), dataDir, given (--keys), root,
 // backupsDir, replace. onStep is for tests: it is called before each step that changes something.
-export async function restore({ backup = null, dataDir: asked, given = null, root = keysRoot(), backupsDir = null, replace = false, onStep = () => {}, onEvents = null, now = () => new Date() }) {
+export async function restore(opts) {
+  let begun = false;
+  try {
+    return await putBack({ ...opts, onStep: (step) => { begun = true; opts.onStep?.(step); } });
+  } catch (e) {
+    const why = inTheWay(e, realOf(opts.dataDir));
+    if (!why) throw e;
+    return no(`${why[0]} ${begun ? 'The restore was cut off, and nothing is lost: run it again, and it goes on from there.' : 'Nothing was changed.'}`, why[1]);
+  }
+}
+
+// What the disk or the permissions had against a file that was to be written, as [what is wrong, the
+// step], or null when it is something else. A backup that cannot be read is said before (cannotRead).
+function inTheWay(e, dataDir) {
+  if (diskFull(e) || e?.code === 'EDQUOT') return [`The disk ${dataDir} is on is full: a restore needs room there, up to the size of the backup.`, 'Make room on it, then run this again.'];
+  const file = e?.dest ?? e?.path;
+  if (typeof file !== 'string') return null;
+  const at = !e.dest && exists(file) ? file : path.dirname(file);
+  if (e.code === 'EROFS') return [`cut0 cannot write in ${at}: its disk is read only.`, 'Connect it so that it can be written, or name another data folder with --data.'];
+  if (e.code === 'EACCES') return [`cut0 cannot write in ${at}: its permissions are closed to you.`, `To open it: chmod u+rwX ${quoted(at)}. Then run this again.`];
+  if (e.code === 'EPERM') return [`cut0 cannot write in ${at}: macOS does not let this terminal.`, 'In System Settings, Privacy & Security, Files and Folders, allow it, then run this again.'];
+  return null;
+}
+
+// Why a backup cannot be read, with the step, or null when it can.
+function cannotRead(file) {
+  try { fs.closeSync(fs.openSync(file, 'r')); return null; } catch (e) {
+    if (e?.code === 'EACCES') return [`The backup ${file} cannot be read: its permissions are closed to you. Nothing was changed.`, `To open it: chmod u+r ${quoted(file)}. Then run this again.`];
+    if (e?.code === 'EPERM') return [`The backup ${file} cannot be read: macOS does not let this terminal. Nothing was changed.`, 'In System Settings, Privacy & Security, Files and Folders, allow it, then run this again.'];
+    return [`The backup ${file} cannot be read (${e?.code ?? 'error'}). Nothing was changed.`, 'See that its disk is connected, then run this again.'];
+  }
+}
+
+async function putBack({ backup = null, dataDir: asked, given = null, root = keysRoot(), backupsDir = null, replace = false, onStep = () => {}, onEvents = null, now = () => new Date() }) {
   const dataDir = realOf(asked);
   // Where the backups are: the folder named, else the one this data folder was last started with.
-  const folder = path.resolve(backupsDir ?? readRecord(given ? realOf(given) : keyDirOf(dataDir, { root }))?.backups ?? path.join(dataDir, 'backups'));
-  const own = ['--data', dataDir, ...(given ? ['--keys', realOf(given)] : []), ...(backupsDir ? ['--backups', folder] : [])];
+  const was = readRecord(given ? realOf(given) : keyDirOf(dataDir, { root }));
+  const folder = path.resolve(backupsDir ?? was?.backups ?? path.join(dataDir, 'backups'));
+  const keyed = given ? ['--keys', realOf(given)] : [];
+  const own = ['--data', dataDir, ...keyed, ...(backupsDir ? ['--backups', folder] : [])];
+  // The folder of the nights, for the start after this one: cut0 makes them there only when it is named.
+  const nights = folder === path.join(dataDir, 'backups') ? null : folder;
   const again = (name, ...more) => command('restore', name, ...own, ...more);
-  if (!backup) return listed(folder, again);
+  const db = path.join(dataDir, DB_NAME);
+  if (!backup) return listed(folder, again, hashAt(db, 1) ?? was?.log);
   const named = fileOf(backup, folder);
   if (!named) return no(`There is no backup at ${backup}${backup.includes('/') ? '' : `, nor in ${folder}`}. ${command('restore', ...own)} lists them.`);
-  const source = fs.realpathSync(named);
-  const db = path.join(dataDir, DB_NAME);
-  if (!fs.statSync(source).isFile()) return no(`${source} is a folder, not a backup: name a cut0-<time>-e<events>.db file.`);
+  let source;
+  try { source = fs.realpathSync(named); } catch { return no(`${named} is a link to a file that is not there. Connect the disk it is on, or take another backup: ${command('restore', ...own)} lists them.`); }
+  if (!fs.statSync(source).isFile()) return no(`${source} is a folder, not a backup: name a file in it.`);
   if (exists(db) && sameFile(source, db)) return no(`${source} is the database itself, not a backup of it.`);
+  const shut = cannotRead(source);
+  if (shut) return no(...shut);
 
   const newFolder = !exists(dataDir);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  fs.accessSync(dataDir, fs.constants.W_OK | fs.constants.X_OK);
+  const { bavail, bsize } = fs.statfsSync(dataDir);
+  if (bavail * bsize < LEAST_ROOM) throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' });
   const { release, line } = await holdToWrite(dataDir, given ? realOf(given) : keyDirOf(dataDir, { root }), 'cut0 restore');
   if (line) return no(line);
 
@@ -100,17 +155,25 @@ export async function restore({ backup = null, dataDir: asked, given = null, roo
     if (!read) return no('This backup cannot be used: there is no event in its log. Nothing was changed.');
     if (read.newer) return no(`This cut0 cannot use this backup: ${read.newer} Nothing was changed.`, 'Update this clone (git pull), then run this again.');
     if (read.changedAt !== null) return no(`This backup cannot be used: its log was changed outside cut0 (event ${num(read.changedAt)} shows it). Nothing was changed. Take another one: ${command('restore', ...own)} lists them.`);
+    if (read.shut) return no(`Nothing was changed: ${read.shut.line}.`);
     const end = read.ends.last;
 
     // ---------- what is there now ----------
     const said = compare(db, read.ends, part);
     if (said.same && !replace) return { code: 0, lines: [`The data folder already holds everything this backup does, up to event ${num(end.id)}: nothing was changed.`, `If that database is damaged, put the backup in its place with: ${again(backup, '--replace')}`] };
     if (said.loses && !replace) return no(...said.loses, 'Nothing was changed.', `To put the backup in its place all the same (the database there now is kept beside it): ${again(backup, '--replace')}`);
+    // With the database gone, the key folder still says which log was here.
+    const here = readRecord(dir);
+    if (!replace && here?.log && here.log !== read.ends.first.hash) {
+      const kept = readHeadFile(path.join(dir, HEAD_FILE));
+      return no(`This backup is of another log than the one that was in ${dataDir}${kept?.id ? `, which had ${events(kept.id)}` : ''}: other projects, and none of what was decided here. Nothing was changed.`,
+        `This lists the backups there are, those of this data folder first: ${command('restore', ...own)}`, `To put this one in all the same: ${again(backup, '--replace')}`);
+    }
 
     // ---------- the key folder this log goes on with ----------
     const key = read.verdict.state === 'whole' ? read.verdict.key : read.survey.runs.at(-1).by;
     const from = typeof key === 'number' ? read.keys[key].dir : null;
-    const hasOwn = fs.existsSync(path.join(dir, KEY_FILE));
+    const hasOwn = exists(path.join(dir, KEY_FILE));
     if (from && from !== dir && hasOwn) {
       if (given) return no(`The key in ${dir} belongs to another log than this backup, whose key is in ${from}. Nothing was changed. Run this again without --keys, or with --keys ${quoted(from)}.`);
       dir = unusedName(dir);
@@ -132,7 +195,7 @@ export async function restore({ backup = null, dataDir: asked, given = null, roo
       const others = { ...(readRecord(dir)?.others ?? {}) };
       const mine = ownKey(dir);
       for (const f of folders) if (f.dir !== dir && mine && readKey(f.dir)?.equals(mine) && others[f.name] !== 'apart') others[f.name] = readHeadFile(path.join(f.dir, HEAD_FILE))?.hash ?? 'none';
-      keepRecord(dir, { data: dataDir, clone: CLONE, log: read.ends.first.hash, whole: read.verdict.state === 'whole', others, moved: readRecord(dir)?.moved ?? null, backups: readRecord(dir)?.backups ?? null }, now());
+      keepRecord(dir, { data: dataDir, clone: CLONE, log: read.ends.first.hash, whole: read.verdict.state === 'whole', others, moved: readRecord(dir)?.moved ?? null, backups: nights, back: { end: end.id, time: now().toISOString() } }, { root, now: now() });
     }
     onStep('mend');
     mend(dataDir);
@@ -149,7 +212,7 @@ export async function restore({ backup = null, dataDir: asked, given = null, roo
     onStep('done');
     after = { dir, from, aside: had ? aside : null, end };
   } finally { drop(); }
-  return { code: 0, lines: tell({ dataDir, given, root, read, ...after, source }) };
+  return { code: 0, lines: tell({ dataDir, given, nights, root, read, ...after, source }) };
 }
 
 // Copy a database and its write-ahead log, and make the copy one whole file. Returns what is wrong
@@ -168,6 +231,7 @@ function copyWhole(source, part) {
     db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
     db.exec('PRAGMA journal_mode = DELETE');
   } catch (e) {
+    if (diskFull(e)) throw e;
     return `it cannot be read as a database (${String(e?.message ?? e).split('\n')[0].slice(0, 160)})`;
   } finally { try { db?.close(); } catch { /* never opened */ } }
   if (SIDES.some((s) => exists(part + s))) return 'its write-ahead log could not be folded in';
@@ -205,8 +269,9 @@ function unusedStamp(dataDir, stamp) {
   for (let n = 2; ; n++) if (!exists(path.join(dataDir, `${DB_NAME}.replaced-${stamp}-${n}`))) return `${stamp}-${n}`;
 }
 
-function tell({ dataDir, given, root, read, dir, from, aside, end, source }) {
+function tell({ dataDir, given, nights, root, read, dir, from, aside, end, source }) {
   const keys = given ? ['--keys', dir] : [];
+  const start = command('serve', '--data', dataDir, ...keys, ...(nights ? ['--backups', nights] : []));
   const missing = ['proxies', 'posters'].filter((d) => !exists(path.join(dataDir, d)));
   const lines = [`Put back ${path.basename(source)}: ${events(end.id)}, the newest from ${day(end.time)}.`];
   if (aside) lines.push(`The database it replaced is kept as ${aside}. Once you are sure you do not need it, delete that file${SIDES.some((s) => exists(aside + s)) ? ' and the ones beside it that begin with its name' : ''}.`);
@@ -215,9 +280,9 @@ function tell({ dataDir, given, root, read, dir, from, aside, end, source }) {
   const whole = read.verdict.state === 'whole';
   if (from && whole) {
     lines.push(from === dir ? `Its key is in ${dir}.` : `Its key was found in ${from} and copied into ${dir}.`);
-    lines.push(`Start cut0 as usual: ${command('serve', '--data', dataDir, ...keys)}`);
+    lines.push(`Start cut0 as usual: ${start}`);
   } else if (whole) {
-    lines.push(`It is from before cut0 kept a key. Start cut0 as usual: ${command('serve', '--data', dataDir, ...keys)}`);
+    lines.push(`It is from before cut0 kept a key. Start cut0 as usual: ${start}`);
   } else if (from) {
     lines.push(`No one key proves all of it, so cut0 does not start on it yet. This says which events are proven, and what can be done: ${command('lost-key', '--data', dataDir, ...keys)}`);
   } else {

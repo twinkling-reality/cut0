@@ -61,6 +61,26 @@ test('daemon.log is cut while a program goes on writing into it: no line is lost
   assert.equal(fs.statSync(path.join(old, 'daemon.log')).size, 0);
 });
 
+test('a cut that was cut off leaves nothing for good, and loses nothing of the log', async (t) => {
+  const dir = tempDir('upkeep-cut-off');
+  const file = path.join(dir, 'daemon.log');
+  fs.writeFileSync(file, 'a made up line\n'.repeat(400));
+  const gone = spawn(process.execPath, ['-e', '']);
+  await new Promise((r) => { gone.on('exit', r); });
+  const theirs = `daemon.log.part-${process.ppid}`;
+  for (const f of [`daemon.log.part-${gone.pid}`, theirs]) fs.writeFileSync(path.join(dir, f), 'x');
+  const fd = fs.openSync(file, 'a');
+  const write = fs.writeFileSync;
+  const m = t.mock.method(fs, 'writeFileSync', (p, data, ...more) => { write(p, data.subarray(0, 100), ...more); throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); });
+  assert.throws(() => cutLog(dir, { fd, max: 3000 }), { code: 'ENOSPC' });
+  m.mock.restore();
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['daemon.log', theirs], 'the part of a program that is gone is taken away, and the one of one that runs is not');
+  assert.equal(fs.statSync(file).size, 6000);
+  assert.equal(cutLog(dir, { fd, max: 3000 }), true);
+  fs.closeSync(fd);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['daemon.log', 'daemon.log.1', theirs]);
+});
+
 test('a log that is small, is not this program\'s output or was not opened to append is left as it is', async () => {
   const dir = tempDir('upkeep-other');
   const file = path.join(dir, 'daemon.log');

@@ -1,51 +1,113 @@
 // Backups of the database. VACUUM INTO writes a consistent copy of the whole log and its views
 // while the daemon runs, into the data folder's backups folder, mode 600. One runs every night at
 // the hour given (3 by default, local time) when the log has new events, or as soon as it can after a
+// night it missed, and on request.
+//
+// A backup's name says when it was made, the id of the last event in it, which log it is of (the start
+// of the hash of that log's first event), and, when so, that it was made by hand or that the log in it
+// does not hold together: cut0-<time>-e<events>-<log>[-hand][-broken].db. Of each log the newest seven
+// nights are kept, and always the newest night whose log holds together. Nothing else is ever deleted:
+// not the one just made, not those made by hand, not those of another log, and not those from before
+// the name said which log it is.
 //
 // Putting one back is src/restore.mjs: cut0 restore. It is never copied over cut0.db.
 import fs from 'node:fs';
 import path from 'node:path';
+import { alive } from './folder-lock.mjs';
 import { command } from './key-folder.mjs';
+import { openToRead } from './log-check.mjs';
 
-const NAME = /^cut0-(\d{8}T\d{6}Z)-e(\d+)\.db$/;
+const NAME = /^cut0-(\d{8}T\d{6}Z)-e(\d+)(?:-([0-9a-f]{8})(-hand)?(-broken)?)?\.db$/;
+const PART = /^\.cut0-.*\.db\.part-(\d+)(-journal)?$/;
+// A name this far ahead of the clock was made while the clock was wrong.
+const AHEAD_MS = 5 * 60000;
 // The time in a backup's name, 20260102T030405Z, as a time.
 export const nameTime = (t) => t.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, '$1-$2-$3T$4:$5:$6Z');
 const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+// Which log it is, as a backup's name says it: the start of the hash of its first event.
+export const markOf = (hash) => (/^[0-9a-f]{8}/.test(hash ?? '') ? hash.slice(0, 8) : null);
 
-// The backups in a folder, newest first.
-export function listBackups(dir) {
+function ask(file, sql, ...args) {
+  let db = null;
+  try { db = openToRead(file); return db.prepare(sql).get(...args) ?? null; } catch { return null; } finally { db?.close(); }
+}
+const lastOf = (file) => ask(file, 'SELECT id, hash FROM events ORDER BY id DESC LIMIT 1');
+
+// The backups in a folder, newest first: { name, time, head, log, hand, broken, ahead }. log is null for
+// one from before the name said it. ahead: its time is still to come, so when it was made is not known,
+// and it comes after those whose time is. A clock can also have gone back between two backups: one that
+// holds all another does, and more, is the newer whatever their names say.
+export function listBackups(dir, { now = new Date() } = {}) {
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).map((name) => {
+  const all = fs.readdirSync(dir).map((name) => {
     const m = NAME.exec(name);
-    return m ? { name, time: m[1], head: Number(m[2]) } : null;
-  }).filter(Boolean).sort((a, b) => (a.name < b.name ? 1 : -1));
+    return m ? { name, time: m[1], head: Number(m[2]), log: m[3] ?? null, hand: !!m[4], broken: !!m[5], ahead: new Date(nameTime(m[1])) - now > AHEAD_MS } : null;
+  }).filter(Boolean).sort((a, b) => a.ahead - b.ahead || (a.name < b.name ? 1 : -1));
+  const at = (b) => path.join(dir, b.name);
+  const holds = (more, less) => {
+    if (more.head <= less.head || (more.log && less.log && more.log !== less.log)) return false;
+    const last = lastOf(at(less));
+    return !!last?.hash && ask(at(more), 'SELECT hash FROM events WHERE id = ?', last.id)?.hash === last.hash;
+  };
+  for (let j = 1; j < all.length; j++) {
+    const i = all.slice(0, j).findIndex((b) => holds(all[j], b));
+    if (i >= 0) all.splice(i, 0, ...all.splice(j, 1));
+  }
+  return all;
 }
 
-// One backup now, unless the newest already holds every event (unless forced). Keeps the newest
-// `keep`. Returns { name, bytes, head, skipped, pruned }.
-export function backupNow(db, dir, { keep = 7, now = new Date(), force = false } = {}) {
+// One backup now, unless the newest of this log already ends where the log does (unless forced).
+// hand: somebody asked for it, so it does not count among the nights. whole(file): null when the log in
+// a backup holds together, else the first event that shows it does not (0 when it cannot be read).
+// Returns { name, bytes, head, events, broken, skipped, pruned }, with broken as whole() said it.
+export function backupNow(db, dir, { keep = 7, now = new Date(), force = false, hand = false, whole = () => null } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
-  const last = db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 1').get();
+  // What a backup that was cut off (the Mac went down, cut0 was killed) left behind.
+  for (const f of fs.readdirSync(dir)) {
+    const pid = Number(PART.exec(f)?.[1] ?? 0);
+    if (pid && (pid === process.pid || !alive(pid))) fs.rmSync(path.join(dir, f), { force: true });
+  }
+  const last = db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1').get();
   const head = last?.id ?? 0;
-  const newest = listBackups(dir)[0];
-  const later = !!last?.time && !!newest && new Date(last.time) - new Date(nameTime(newest.time)) > 1000;
-  if (!force && newest && newest.head === head && !later) return { name: newest.name, head, skipped: true, pruned: [] };
-  const name = `cut0-${stamp(now)}-e${head}.db`;
-  const file = path.join(dir, name);
-  const tmp = path.join(dir, `.${name}.part-${process.pid}`);
-  fs.rmSync(tmp, { force: true });
+  const log = markOf(db.prepare('SELECT hash FROM events ORDER BY id LIMIT 1').get()?.hash);
+  const mine = () => listBackups(dir, { now }).filter((b) => log && b.log === log);
+  const newest = mine()[0];
+  if (!force && newest && !newest.broken && newest.head === head && lastOf(path.join(dir, newest.name))?.hash === last.hash) return { name: newest.name, head, skipped: true, pruned: [] };
+  const nameOf = (broken) => `cut0-${stamp(now)}-e${head}${log ? `-${log}${hand ? '-hand' : ''}${broken ? '-broken' : ''}` : ''}.db`;
+  const tmp = path.join(dir, `.${nameOf(false)}.part-${process.pid}`);
+  let name;
+  let broken;
+  let events;
   try {
     db.prepare('VACUUM INTO ?').run(tmp);
     fs.chmodSync(tmp, 0o600);
-    fs.renameSync(tmp, file);
+    broken = whole(tmp);
+    events = ask(tmp, 'SELECT count(*) AS n FROM events')?.n ?? 0;
+    name = nameOf(broken !== null);
+    fs.renameSync(tmp, path.join(dir, name));
   } catch (e) {
-    fs.rmSync(tmp, { force: true });
+    for (const s of ['', '-journal']) fs.rmSync(tmp + s, { force: true });
     throw e;
   }
-  const pruned = listBackups(dir).slice(Math.max(1, keep)).map((b) => b.name);
-  for (const p of pruned) fs.rmSync(path.join(dir, p), { force: true });
-  return { name, bytes: fs.statSync(file).size, head, skipped: false, pruned };
+  const made = { name, bytes: fs.statSync(path.join(dir, name)).size, head, events, broken, skipped: false, pruned: [] };
+  if (hand || !log) return made;
+  // ---------- the nights before the newest seven ----------
+  const nights = mine().filter((b) => !b.hand);
+  const old = nights.slice(Math.max(1, keep)).filter((b) => b.name !== name);
+  if (!old.length) return made;
+  // The newest that holds together stays, however old it is. One found out now gets its name.
+  const stays = nights.find((b) => {
+    if (b.broken) return false;
+    if (b.name === name || whole(path.join(dir, b.name)) === null) return true;
+    const said = b.name.replace(/\.db$/, '-broken.db');
+    fs.renameSync(path.join(dir, b.name), path.join(dir, said));
+    b.name = said;
+    return false;
+  });
+  made.pruned = old.filter((b) => b !== stays).map((b) => b.name);
+  for (const p of made.pruned) fs.rmSync(path.join(dir, p), { force: true });
+  return made;
 }
 
 // The next time the clock shows `hour`:00 local time, after `now`.
@@ -56,39 +118,49 @@ export function nextRun(now, hour = 3) {
   return t;
 }
 
+// Whether a night went by without its backup: the newest night of this log, or with none the log
+// itself, is from before the last `hour`:00, or from a time that is still to come.
 export function nightMissed(db, dir, now, hour = 3) {
   const due = nextRun(now, hour);
   due.setDate(due.getDate() - 1);
-  const newest = listBackups(dir)[0];
-  const since = newest ? nameTime(newest.time) : db.prepare('SELECT time FROM events ORDER BY id LIMIT 1').get()?.time;
-  return !!since && new Date(since) < due;
+  const first = db.prepare('SELECT time, hash FROM events ORDER BY id LIMIT 1').get();
+  if (!first) return false;
+  const newest = listBackups(dir, { now }).find((b) => b.log && b.log === markOf(first.hash) && !b.hand && !b.ahead);
+  const since = new Date(newest ? nameTime(newest.time) : first.time);
+  return since < due || since - now > AHEAD_MS;
 }
 
+// What cut0 doctor says of the backups in a folder: { ok, state, line, fix }. all: those of this log,
+// newest first. newest: the first of them that can be used, or null. bad: what is wrong with the newest
+// one when that is another, in words. others: how many there are of other logs.
 // log: { events, first, last } of the log now, first and last being times, or null when it cannot be
 // read. own: dir is the usual folder. sameDisk: dir is on the volume the data folder is on; two
 // volumes can still be one disk, which cannot be seen from here.
 const FRESH_MS = 36 * 3600 * 1000;
-export function backupsSeen({ dir, all, log, own = true, dataDir, sameDisk = false, now = new Date() }) {
+export function backupsSeen({ dir, all, newest = all[0] ?? null, bad = null, others = 0, log, own = true, dataDir, sameDisk = false, now = new Date() }) {
   const disk = sameDisk ? ' That is the disk the data folder is on, so these backups do not survive it: start cut0 with --backups <folder on another disk> to make them there.' : '';
   const step = `With cut0 running: ${command('backup', '--data', dataDir)}`;
   const nightly = 'While it runs, cut0 makes one every night by itself, and makes up for a night it missed.';
   const where = own ? '' : ' If that folder is on a disk you take away, connect it.';
+  const apartFrom = others ? ` ${others === 1 ? 'One there is' : `${others} there are`} of another log.` : '';
   if (!all.length) {
     if (!log) return { ok: false, line: `There is no backup in ${dir}, and cut0.db cannot be read.${where}`, fix: 'See the database above. If your backups are in another folder, name it: --backups <folder>.' };
     if (!log.events) return { ok: false, state: 'not_needed', line: 'None yet, and nothing in the log to back up.', fix: 'Start cut0: it backs up the database every night.' };
-    if (log.first && now - new Date(log.first) < FRESH_MS) return { ok: false, state: 'not_needed', line: `None yet in ${dir}; cut0 makes the first one at 3:00 at night.${where}${disk}`, fix: step };
-    return { ok: false, line: `There is no backup in ${dir}: ${events(log.events)} of the log ${log.events === 1 ? 'is' : 'are'} kept in this data folder only.${where}${disk}`, fix: `${step}. ${nightly}` };
+    if (log.first && now - new Date(log.first) < FRESH_MS) return { ok: false, state: 'not_needed', line: `None yet in ${dir}; cut0 makes the first one at 3:00 at night.${apartFrom}${where}${disk}`, fix: step };
+    return { ok: false, line: `There is no backup in ${dir}: ${events(log.events)} of the log ${log.events === 1 ? 'is' : 'are'} kept in this data folder only.${apartFrom}${where}${disk}`, fix: `${step}. ${nightly}` };
   }
-  const made = new Date(nameTime(all[0].time));
+  if (!newest) return { ok: false, line: `${all.length === 1 ? `The backup in ${dir} cannot` : `None of the ${all.length} backups in ${dir} can`} be used: ${bad}.${apartFrom}`, fix: `${step}. ${nightly}` };
+  const made = new Date(nameTime(newest.time));
   const hours = Math.max(0, Math.round((now - made) / 3600000));
   const ago = hours < 1 ? 'less than an hour ago' : hours < 48 ? `${hours} ${hours === 1 ? 'hour' : 'hours'} ago` : `${Math.floor(hours / 24)} days ago`;
   // The id in a backup's name says how far it goes, unless an older backup was put back since: the
   // log then went on another way from there, and only the times tell that it did.
-  const since = log ? log.events - all[0].head : 0;
-  const apart = !!log && since <= 0 && !!log.last && new Date(log.last) - made > 1000;
+  const since = log ? log.events - newest.head : 0;
+  const apart = !!log && since <= 0 && !newest.ahead && !!log.last && new Date(log.last) - made > 1000;
   const then = !log ? '' : since > 0 ? `; ${events(since)} ${since === 1 ? 'was' : 'were'} written since` : apart ? '; the log was written to since' : ', and holds everything in the log';
-  const line = `The newest of ${all.length} in ${dir} was made ${ago}${then}.${disk}`;
-  if (now - made < FRESH_MS || (since <= 0 && !apart)) return { ok: true, line };
+  const when = newest.ahead ? `when this Mac's clock was ahead, so cut0 cannot say how old it is${then}` : `${ago}${then}`;
+  const line = `${bad ? `The newest in ${dir} cannot be used: ${bad}. The newest that can` : `The newest of ${all.length} in ${dir}`} was made ${when}.${apartFrom}${disk}`;
+  if (!bad && ((!newest.ahead && now - made < FRESH_MS) || (since <= 0 && !apart))) return { ok: true, line };
   return { ok: false, line, fix: `${step}. ${nightly}` };
 }
 const events = (n) => `${n} ${n === 1 ? 'event' : 'events'}`;
@@ -97,7 +169,8 @@ const events = (n) => `${n} ${n === 1 ? 'event' : 'events'}`;
 // while the Mac sleeps; a night the Mac slept through or cut0 was not running is made up for, a
 // minute after the start at the earliest. A backup that failed is tried again at the next look. The
 // timer does not keep the process alive.
-export function scheduleBackups({ db, dir, hour = 3, keep = 7, log = () => {}, now = () => new Date(), firstMs = 60000, everyMs = 15 * 60000 }) {
+// whole: as in backupNow. onBroken: told when the night's backup does not hold together.
+export function scheduleBackups({ db, dir, hour = 3, keep = 7, whole, onBroken = () => {}, log = () => {}, now = () => new Date(), firstMs = 60000, everyMs = 15 * 60000 }) {
   let timer = null;
   let stopped = false;
   let failed = null;
@@ -109,8 +182,9 @@ export function scheduleBackups({ db, dir, hour = 3, keep = 7, log = () => {}, n
   function look() {
     try {
       if (nightMissed(db, dir, now(), hour)) {
-        const r = backupNow(db, dir, { keep, now: now() });
+        const r = backupNow(db, dir, { keep, now: now(), whole });
         if (!r.skipped) log(`backup ${r.name}: ${r.bytes} bytes${r.pruned.length ? `; removed ${r.pruned.length} older` : ''}`);
+        if (Number.isInteger(r.broken)) { log(`backup ${r.name}: the log in it does not hold together${r.broken ? ` at event ${r.broken}` : ''}; the newest one that does is kept`); onBroken(); }
       }
       failed = null;
     } catch (e) {

@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { SCHEMA_VERSION, SCHEMA_KEYED } from './records.mjs';
+import { undo } from './sqlite-safe.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES } from './graph.mjs';
 import { CALLS } from './activity.mjs';
 import { MOMENT_SEARCH } from './moment-search.mjs';
@@ -347,7 +348,7 @@ export function syncTriggers(db, text = SCHEMA) {
     }
     db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    undo(db);
     throw e;
   }
 }
@@ -415,7 +416,7 @@ export function ensureSchema(db) {
   }
   db.exec(JOBS);
   db.exec('BEGIN');
-  try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  try { migrateJobs(db); db.exec('COMMIT'); } catch (e) { undo(db); throw e; }
   db.exec(JOB_INDEXES);
   db.exec(PREVIEW_QUEUE);
   db.exec(VISUAL_EMBEDDINGS);

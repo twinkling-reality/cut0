@@ -5,18 +5,20 @@
 // doctor: 0 when nothing stops cut0 from starting, 1 when something does.
 // What a person caused or can fix is one plain line with the step that fixes it (src/cli-said.mjs); a
 // fault in cut0 keeps its trace.
+// Only Node's own modules, and the two files that say what is wrong, are imported up here: the engine
+// is loaded by the command that needs it, so doctor still runs, and says so, on a Node too old for it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, unknownOption, noAnswer, notSent, keyLine, holderOf, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
+import { COMMANDS, optionsLine, parse } from '../src/cli-options.mjs';
+import { Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, notSent, keyLine, holderOf, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const COMMANDS = ['serve', 'demo', 'doctor', 'service', 'listen-check', 'backup', 'import-board', 'import-fcp', 'board-link', 'passkeys', 'lost-key', 'restore', 'token', 'connect', 'disconnect', 'ingest',
-  'status', 'find', 'brief', 'read', 'md', 'propose', 'post', 'inbox', 'checkpoint', 'resume', 'export', 'relay', 'help'];
 const USAGE = `usage: cut0 <command> [options]
 
   New here: cut0 doctor says what this Mac needs, cut0 demo opens an example film, and
   docs/getting-started.md goes from your own footage to a film.
+  A value follows its option, or an =: --data <dir> is --data=<dir>.
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
              [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--new] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
@@ -42,7 +44,7 @@ const USAGE = `usage: cut0 <command> [options]
   listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] | --app <bundle id> | --pid <pid>
              [--separate <dir>] [--separate-device mps|cpu]
                                             (listens once on this Mac and prints the numbers; nothing is kept)
-  backup                                    (a backup of the database now, with the lead token)
+  backup                                    (a backup of the database now, with the lead token; kept until you delete it)
   restore    [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--replace]
                                             (puts a backup in the place of the database, with cut0 stopped; without
                                              one it lists them. --replace: also when the database holds anything newer)
@@ -93,20 +95,6 @@ const USAGE = `usage: cut0 <command> [options]
   --accept-log starts even when the log does not match its chain or head, and says so in the log.
   --new starts an empty log where cut0 would ask about the one that was there before.`;
 
-function parse(argv) {
-  const out = { _: [], footage: [], notes: [], phrasing: [], pin: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) { out._.push(a); continue; }
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    const v = next !== undefined && !next.startsWith('--') ? argv[++i] : true;
-    if (key === 'footage' || key === 'notes' || key === 'phrasing' || key === 'pin') out[key].push(v);
-    else out[key] = v;
-  }
-  return out;
-}
-
 const defaultData = () => path.resolve(HERE, '..', '..', 'cut0-data');
 
 const dataOf = (a) => path.resolve(a.data ?? defaultData());
@@ -116,7 +104,7 @@ const dataOf = (a) => path.resolve(a.data ?? defaultData());
 async function keysOf(a) {
   if (typeof a.keys === 'string') return path.resolve(a.keys);
   const { lastKeyDirOf } = await import('../src/key-folder.mjs');
-  try { return lastKeyDirOf(fs.realpathSync(dataOf(a))); } catch { return null; }
+  try { return lastKeyDirOf(fs.realpathSync.native(dataOf(a))); } catch { return null; }
 }
 
 // The port of the cut0 that runs on this data folder now, as the folder says, or null when none does.
@@ -318,21 +306,10 @@ async function listenCheck(a) {
   return 0;
 }
 
-function badOptions(a, names) {
-  const bare = names.find((k) => a[k] === true);
-  if (bare) return `--${bare} needs a value.`;
-  if (a.port !== undefined && !/^\d+$/.test(a.port)) return `--port ${a.port} is not a port: give a number from 1 to 65535.`;
-  return null;
-}
-
-const DOCTOR_OPTIONS = ['data', 'keys', 'port', 'cache', 'separate', 'separate-device', 'agent', 'claude-projects', 'agents', 'backups'];
-
 // What this Mac has and lacks for cut0, with no daemon. Nothing is changed and nothing is fetched.
 // The command ends once the list is out, so a lookup the system never answers (a folder on a
 // volume that went away) cannot keep it open, and a stop takes the programs it asked with it.
-async function doctor(a, rest) {
-  const bad = unknownOption(a, { command: 'doctor', known: [...DOCTOR_OPTIONS, 'json'], flags: ['json'], words: rest }) ?? badOptions(a, DOCTOR_OPTIONS);
-  if (bad) { console.error(bad); return 2; }
+async function doctor(a) {
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(1));
   const { runDoctor, doctorText } = await import('../src/doctor.mjs');
   const str = (k) => (typeof a[k] === 'string' ? a[k] : undefined);
@@ -354,12 +331,6 @@ async function service(a, rest) {
     return 2;
   }
   const s = await import('../src/service.mjs');
-  const own = ['agents', 'loader'];
-  const bad = unknownOption(a, {
-    command: `service ${what}`, words: rest.slice(1), flags: [...s.SERVE_BARE, 'json'],
-    known: [...own, ...(what === 'install' ? s.SERVE_OPTIONS : []), ...(what === 'status' ? ['json', 'data', 'port'] : [])],
-  }) ?? badOptions(a, [...own, ...s.SERVE_OPTIONS].filter((k) => !s.SERVE_BARE.includes(k)));
-  if (bad) { console.error(bad); return 2; }
   if (process.platform !== 'darwin' || typeof process.getuid !== 'function') { console.error('cut0 service starts cut0 with launchd, which is part of macOS.'); return 2; }
   const { runProgram, probePort } = await import('../src/doctor-probes.mjs');
   const { DEFAULT_PORT } = await import('../src/daemon.mjs');
@@ -389,13 +360,10 @@ async function service(a, rest) {
 
 // A backup put in the place of the database (src/restore.mjs), or the backups there are.
 async function restoreBackup(a, rest) {
-  const bad = unknownOption(a, { command: 'restore', known: ['data', 'keys', 'backups', 'replace'], words: rest.slice(1) }) ?? badOptions(a, ['data', 'keys', 'backups']);
-  if (bad) { console.error(bad); return 2; }
-  const backup = rest[0] ?? (typeof a.replace === 'string' ? a.replace : null);
   const { restore } = await import('../src/restore.mjs');
   const r = await restore({
-    backup, dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, backupsDir: typeof a.backups === 'string' ? a.backups : null,
-    replace: a.replace !== undefined, onEvents: (n) => console.error(`read ${n} events`),
+    backup: rest[0] ?? null, dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, backupsDir: typeof a.backups === 'string' ? a.backups : null,
+    replace: a.replace === true, onEvents: (n) => console.error(`read ${n} events`),
   });
   for (const l of r.lines) (r.code ? console.error : console.log)(l);
   return r.code;
@@ -403,9 +371,7 @@ async function restoreBackup(a, rest) {
 
 // What can be done about a log whose key is not to be found (src/new-chain.mjs). It changes nothing
 // without --start-new-chain.
-async function lostKey(a, rest) {
-  const bad = unknownOption(a, { command: 'lost-key', known: ['data', 'keys', 'start-new-chain'], flags: ['start-new-chain'], words: rest }) ?? badOptions(a, ['data', 'keys']);
-  if (bad) { console.error(bad); return 2; }
+async function lostKey(a) {
   const { lostKey: ask } = await import('../src/new-chain.mjs');
   const r = await ask({
     dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, start: a['start-new-chain'] === true,
@@ -467,13 +433,11 @@ async function main(argv) {
   const [cmd, ...rest] = a._;
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
   const old = cmd === undefined || cmd === 'help' || cmd === 'doctor' ? null : nodeLine();
-  const bad = old ?? bareOption(a);
+  if (a.help !== undefined && Object.hasOwn(COMMANDS, cmd ?? 'help')) { console.log(USAGE); return 0; }
+  const bad = old ?? optionsLine(a);
   if (bad) return refused(cmd, bad);
   switch (cmd) {
     case 'serve': {
-      const { SERVE_OPTIONS, SERVE_BARE } = await import('../src/service.mjs');
-      const wrong = unknownOption(a, { command: 'serve', known: SERVE_OPTIONS, flags: SERVE_BARE, words: rest }) ?? badOptions(a, []);
-      if (wrong) return refused(cmd, wrong);
       const { startDaemon, DEFAULT_PORT } = await import('../src/daemon.mjs');
       const { runServe } = await import('../src/cli-serve.mjs');
       const { probePort } = await import('../src/doctor-probes.mjs');
@@ -502,8 +466,6 @@ async function main(argv) {
       return code === null ? null : endNow(code);
     }
     case 'demo': {
-      const port = badOptions(a, []);
-      if (port) { console.error(port); return 2; }
       const { createDemo, demoPort } = await import('../src/demo.mjs');
       let demo;
       try {
@@ -587,10 +549,10 @@ async function main(argv) {
       return 0;
     }
     case 'listen-check': return listenCheck(a);
-    case 'doctor': return doctor(a, rest);
+    case 'doctor': return doctor(a);
     case 'service': return service(a, rest);
     case 'passkeys': return passkeys(a, rest);
-    case 'lost-key': return lostKey(a, rest);
+    case 'lost-key': return lostKey(a);
     case 'restore': return restoreBackup(a, rest);
     case 'token':
       a.lead = true;
@@ -620,7 +582,7 @@ async function main(argv) {
     case 'relay': return tool('relay', { post: a.post, text: a.text, ...(a.option ? { option: a.option } : {}), chat_time: a['chat-time'] ?? new Date().toISOString() });
     default: break;
   }
-  if (cmd !== undefined && cmd !== 'help') { console.error(unknownCommand(cmd, COMMANDS)); return 2; }
+  if (cmd !== undefined && cmd !== 'help') { console.error(unknownCommand(cmd, Object.keys(COMMANDS))); return 2; }
   console.error(USAGE);
   return 0;
 }

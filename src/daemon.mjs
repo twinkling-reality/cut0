@@ -28,6 +28,7 @@ import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupNow, scheduleBackups } from './backup.mjs';
+import { diskFull, FULL_LINE } from './sqlite-safe.mjs';
 import { importBoard } from './board-import.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
@@ -86,8 +87,8 @@ import { createDoctorViews } from './doctor.mjs';
 import { createBatches } from './batches.mjs';
 import { closeVisualWorkers } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
-import { command, defaultKeyDir, keyDirOf, keysForStart, realOf } from './key-folder.mjs';
-import { noteFormat } from './log-check.mjs';
+import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } from './key-folder.mjs';
+import { chainBreak, noteFormat } from './log-check.mjs';
 import { startUpkeep } from './upkeep.mjs';
 
 export { defaultKeyDir };
@@ -244,6 +245,7 @@ async function start(opts, hold) {
   const fresh = !fs.existsSync(keyFile);
   const key = fresh ? crypto.randomBytes(32) : Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
   if (key.length !== 32) throw new Error(`cut0 will not start: ${keyFile} is not a 32-byte key.`);
+  const chainBroken = (file) => chainBreak(file, key);
   const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
   const keptHead = !fresh && !opts.acceptLog ? readHeadFile(headFile) : null;
   let stream = null;
@@ -251,7 +253,8 @@ async function start(opts, hold) {
   const store = openStore(path.join(realData, 'cut0.db'), {
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
-    onHead: (h) => { writeHead(h); stream?.wake(); versionResults?.soon(); },
+    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); } },
+    log, asItIs: opts.acceptLog === true,
   });
   unsecret = (t) => store.activity.unsecret(t);
   // The owner's own text is refused when it carries a key, cut0's own or one it keeps secret: the
@@ -264,6 +267,7 @@ async function start(opts, hold) {
   };
   let chain;
   let views;
+  let back = null;
   try {
     if (store.fastPath && !opts.verifyFull && !opts.acceptLog && !fresh) {
       const now = store.head();
@@ -283,6 +287,7 @@ async function start(opts, hold) {
       const kept = readHeadFile(headFile);
       if (kept) {
         const at = kept.id > 0 ? store.db.prepare('SELECT hash FROM events WHERE id = ?').get(kept.id) : null;
+        if (kept.id > now.id) back = now.id;
         if (kept.id > now.id) stop(`the event log ends at event ${now.id}, but the head kept in the key folder is event ${kept.id}: events were cut off the end.`);
         else if (kept.id > 0 && at?.hash !== kept.hash) stop(`event ${kept.id} no longer matches the head kept in the key folder.`);
       } else if (!fresh && now.id > 0) {
@@ -291,7 +296,7 @@ async function start(opts, hold) {
         stop(hasHead ? 'the log head kept in the key folder is unreadable or not a regular file.' : 'the log head kept in the key folder is missing.');
       }
       if (fresh) {
-        writeSecret(keyFile, `${key.toString('hex')}\n`);
+        writeNewKey(realKeys, key);
         if (now.id > 0) log(`made a log key; the ${now.id} events before it are chained with SHA-256 and anchored by the head`);
       }
       writeHead(now);
@@ -300,7 +305,7 @@ async function start(opts, hold) {
       if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
       if (opts.seed !== false) seedConcepts(store, { log });
     }
-    keys.done(log, { whole: chain.ok });
+    store.wentBack(keys.done(log, { whole: chain.ok, back }));
     noteFormat(store);
   } catch (e) {
     store.close();
@@ -442,7 +447,7 @@ async function start(opts, hold) {
   const presenceViews = createPresenceViews({ store });
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
   const doctorOptions = () => ({
-    dataDir: realData, keyDir: realKeys, backupDir, port, running: true, binDir: opts.binDir ?? path.join(realData, 'bin'),
+    dataDir: realData, keyDir: realKeys, backupDir, port, running: true, broken: store.logTrouble, binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
     ...(opts.agent?.command?.[0] ? { agent: opts.agent.command[0] } : {}), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
     ...(opts.doctor?.options ?? {}),
@@ -979,8 +984,9 @@ async function start(opts, hold) {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
           await bodyOf();
           return sendJson(res, 201, door.track(ctx, 'backup', {}, () => {
-            const b = backupNow(store.db, backupDir, { force: true });
-            return { name: b.name, bytes: b.bytes, head: b.head, pruned: b.pruned.length, line: `Backed up ${b.head} events as ${b.name} (${b.bytes} bytes) in the backups folder.` };
+            const b = backupNow(store.db, backupDir, { force: true, hand: true, whole: chainBroken });
+            const bad = b.broken === null ? '' : ` The log in it does not hold together${b.broken ? ` at event ${b.broken}` : ''}, so cut0 restore will not take it: run cut0 doctor.`;
+            return { name: b.name, bytes: b.bytes, head: b.head, whole: b.broken === null, line: `Backed up ${b.events} ${b.events === 1 ? 'event' : 'events'} as ${b.name} (${b.bytes} bytes) in the backups folder. It stays until you delete it.${bad}` };
           }));
         }
         if (p === '/api/status' && req.method === 'GET') {
@@ -989,7 +995,7 @@ async function start(opts, hold) {
           const batchProgress = store.batchProgressSummary(bound ?? undefined);
           const { ok, events } = store.verifyChain({ incremental: true });
           return sendJson(res, 200, door.guard({
-            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events },
+            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events, ...(ok ? {} : { line: store.logTrouble()?.line }) },
             jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(j.live_progress ? { live_progress: j.live_progress } : {}) })) },
             progress: { jobs: jobs.progress, batches: batchProgress },
             paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !bound || id === bound),
@@ -1025,6 +1031,7 @@ async function start(opts, hold) {
       log('error', req.method, p, e);
       // A response already under way (its client went away) is ended, never answered twice.
       if (res.headersSent) return res.destroy();
+      if (diskFull(e)) return sendJson(res, 507, { error: 'disk full', line: FULL_LINE });
       return sendJson(res, 500, { error: 'server error', line: unsecret(door.scrub(e.message || e)) });
     }
   };
@@ -1071,8 +1078,8 @@ async function start(opts, hold) {
     if (opts.claudeCode !== false) claudeCode.start();
     if (opts.workFolders !== false) workFolders.start();
     // A backup every night, into the data folder's backups folder unless --backups names another.
-    backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
-    upkeep = startUpkeep({ db: store.db, dataDir: realData, log });
+    backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, whole: chainBroken, onBroken: () => store.verifyChain(), log });
+    upkeep = startUpkeep({ db: store.db, dataDir: realData, look: () => store.verifyChain({ incremental: true }), log });
   } catch (e) {
     await cleanup().catch(() => {});
     throw e;
@@ -1084,7 +1091,7 @@ async function start(opts, hold) {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     get ownerSession() { return session; }, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
-    backup: (o = {}) => backupNow(store.db, backupDir, { force: true, ...o }),
+    backup: (o = {}) => backupNow(store.db, backupDir, { force: true, hand: true, whole: chainBroken, ...o }),
     stop: cleanup,
   };
 }

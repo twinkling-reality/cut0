@@ -232,10 +232,11 @@ test('cut0 doctor says the same beforehand, and opens no key', async () => {
     const r = await runDoctor({ dataDir: w.at(data), port: await freePort(), only: 'start', ...more }, { parts: { defaultKeyDir: (d) => defaultKeyDir(d, w.root) } });
     return r.checks.find((c) => c.id === 'keys');
   };
+  // Every key is another one while it is asked: an answer that had opened one would be another.
   const closed = async (fn) => {
-    const keys = fs.readdirSync(w.root).map((f) => path.join(w.root, f, 'log.key')).filter((f) => fs.existsSync(f));
-    for (const f of keys) fs.chmodSync(f, 0o000);
-    try { return await fn(); } finally { for (const f of keys) fs.chmodSync(f, 0o600); }
+    const keys = fs.readdirSync(w.root).map((f) => path.join(w.root, f, 'log.key')).filter((f) => fs.existsSync(f)).map((f) => [f, fs.readFileSync(f)]);
+    for (const [f] of keys) fs.writeFileSync(f, '0'.repeat(64));
+    try { return await fn(); } finally { for (const [f, was] of keys) fs.writeFileSync(f, was); }
   };
   await w.run('one', { add: 2 });
   assert.equal((await closed(() => ask('one'))).state, 'ready');
@@ -330,4 +331,38 @@ test('the command: the clone moves, the data folder moves, both move, twice star
     assert.equal(r.up, false);
     assert.match(r.said, /does not match its chain at event 2/);
   }
+});
+
+test('a data folder named in another letter case, or with its accent written the other way, keeps its one key folder', async (t) => {
+  const w = place('letters');
+  const name = 'Caf\u00e9 Data';
+  const first = await w.run(name, { add: 2 });
+  if (!fs.existsSync(w.at(name.toUpperCase()))) { t.skip('this disk tells letter case apart'); return; }
+  const said = [];
+  for (const other of [name.toUpperCase(), name.normalize('NFD'), name.toLowerCase(), name]) {
+    const end = await w.run(other, { quiet: false, log: (l) => said.push(l), look: (d) => assert.equal(d.store.fastPath, true, other) });
+    assert.equal(end.id, first.id);
+    assert.equal(keyDirOf(w.at(other), { root: w.root }), w.own(name), other);
+  }
+  assert.deepEqual(fs.readdirSync(w.root), [path.basename(w.own(name))]);
+  assert.doesNotMatch(said.join('\n'), /a copy of it/);
+  // One named so before its folder was there, and one an earlier cut0 noted in the letters typed.
+  const file = path.join(w.own(name), 'data-folder.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), data: w.at(name.toUpperCase()) }));
+  await w.run(name);
+  assert.equal(fs.readdirSync(w.root).length, 1);
+});
+
+test('a key folder named once is used from then on, also after the clock was ahead when another one was', async () => {
+  const w = place('clock');
+  await w.run('one', { add: 2 });
+  await w.run('two', { add: 4 });
+  // The log of two put in the place of one, whose key folder was last used with the clock years ahead.
+  const file = path.join(w.own('one'), 'data-folder.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), time: '2039-05-06T07:08:09.123Z' }));
+  fs.rmSync(w.at('one'), { recursive: true });
+  fs.renameSync(w.at('two'), w.at('one'));
+  assert.match(await message(w.start('one')), /start once with its key folder: .*cut0 remembers it/);
+  const end = await w.run('one', { keyDir: w.own('two') });
+  for (let i = 0; i < 2; i++) assert.equal((await w.run('one', { look: (d) => assert.equal(d.keyDir, w.own('two')) })).id, end.id);
 });

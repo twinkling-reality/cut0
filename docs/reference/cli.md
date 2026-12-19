@@ -19,6 +19,13 @@ The lead's token goes only to the cut0 it belongs to, on this Mac: before it is 
 show that it knows that token already ([how](http-api.md#the-question-before-the-leads-token)). A cut0
 from before this version cannot, and the command says to stop it and start it again.
 
+## Options
+
+A value follows its option, or an `=`: `--data <dir>` and `--data=<dir>` are the same. Every command
+refuses an option it does not know, with the nearest one it does, and an option without the value it
+needs (an empty one is none), a value given to one that takes none, or a word too many. Nothing has been
+done then. `--help` after any command prints the usage.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -34,8 +41,7 @@ fault in cut0 itself.
 
 Starts the daemon. It does not start, and says why, when its port is taken or when a cut0 already runs
 on the same data folder, on any port: two would write one log. It names the port and the process that
-has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). An option it does not know, or a
-word too many, stops it too. Exit code 2 when it did not start.
+has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). Exit code 2 when it did not start.
 
 | Option | Meaning |
 | --- | --- |
@@ -47,7 +53,7 @@ word too many, stops it too. Exit code 2 when it did not start.
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
 | `--cache <dir>` | Shared build cache folder for the built footage reader (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
 | `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
-| `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. It does not help with a log whose key is not to be found. |
+| `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. It does not help with a log whose key is not to be found, and never begins an empty log. |
 | `--new` | Start an empty log, for one start, where cut0 would ask about the one that was there before: the data folder was moved away, or the clone was moved and its data was not. |
 | `--verify-full` | Bypass the signed startup checkpoint and run full hash-chain verification and view rebuilds on startup, refreshing the checkpoint on clean close. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |

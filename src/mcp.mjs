@@ -5,6 +5,7 @@
 // JSON responses only. The caller's lane and scopes come from its bearer token (checked by the daemon).
 import { KINDS, HOW, BASIS } from './posts.mjs';
 import { Refusal } from './refusal.mjs';
+import { diskFull, FULL_LINE } from './sqlite-safe.mjs';
 import { VERSION } from './store.mjs';
 import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
@@ -1247,7 +1248,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
         return { result: toolResult(await door.call(name, ctx, params.arguments)) };
       } catch (e) {
         if (e instanceof Refusal || e?.name === 'Refusal') return { result: toolRefusal(e) };
-        return { result: { content: [{ type: 'text', text: e.withheld ? e.message : `The door failed: ${door.scrub(e.message)}` }], isError: true } };
+        return { result: { content: [{ type: 'text', text: e.withheld ? e.message : diskFull(e) ? FULL_LINE : `The door failed: ${door.scrub(e.message)}` }], isError: true } };
       }
     }
     case 'resources/list':

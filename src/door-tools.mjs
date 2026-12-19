@@ -907,9 +907,9 @@ export function createDoorTools({
       need(ctx, 'read');
       sameLane(ctx, a);
       if (a.after !== undefined && !(Number.isInteger(a.after) && a.after >= 0)) throw new Refusal({ field: 'after', fix: 'after must be the "next" number from your last inbox read, or 0.' });
-      const from = Number.isInteger(a.after) ? a.after : (store.lane(ctx.lane)?.cursor ?? 0);
+      const { from, line } = store.inboxPlace(ctx.lane, a.after, { tell: true });
       const box = store.inbox(ctx.lane, from);
-      return { ...box, items: box.items.map(graph.inboxItem) };
+      return { ...box, items: box.items.map(graph.inboxItem), ...(line ? { line } : {}) };
     },
 
     lane_checkpoint(ctx, cp = {}) {
@@ -967,8 +967,12 @@ export function createDoorTools({
           resolvedScene = s.id;
         }
       }
+      // A place in the log as it was before an older backup was put back is not kept.
+      const lost = Number.isInteger(cp.cursor) ? store.inboxPlace(ctx.lane, cp.cursor) : null;
+      const kept = !lost || lost.from === cp.cursor;
       const nextCp = {
         ...cp,
+        ...(kept ? {} : { cursor: undefined }),
         ...(resolvedProject ? { project: resolvedProject } : {}),
         ...(hasScene ? { scene: resolvedScene } : {}),
       };
@@ -978,7 +982,7 @@ export function createDoorTools({
         id: ev.id,
         ...(resolvedProject ? { project: resolvedProject } : {}),
         ...(hasScene ? { scene: resolvedScene } : {}),
-        line: `Checkpoint ${ev.id} stored for ${ctx.lane}${Number.isInteger(cp?.cursor) ? `; inbox cursor now ${cp.cursor}` : ''}${sceneNote}.`,
+        line: `Checkpoint ${ev.id} stored for ${ctx.lane}${Number.isInteger(cp?.cursor) ? (kept ? `; inbox cursor now ${cp.cursor}` : '; its cursor was not kept') : ''}${sceneNote}.${kept ? '' : ` ${lost.line}`}`,
       };
     },
 
@@ -988,7 +992,7 @@ export function createDoorTools({
       if (a.model !== undefined && !(typeof a.model === 'string' && a.model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model you run on, up to 120 characters.' });
       const lane = ctx.lane;
       const row = store.lane(lane);
-      const cursor = row?.cursor ?? 0;
+      const { from: cursor, line: wentBack } = store.inboxPlace(lane, null, { tell: true });
       const posts = store.listPosts({ lane }).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
       const box = store.inbox(lane, cursor);
       const inbox = { ...box, items: box.items.map(graph.inboxItem) };
@@ -1013,7 +1017,7 @@ export function createDoorTools({
         claims: { total: claims.length, by_status: claims.reduce((m, c) => ({ ...m, [c.status]: (m[c.status] ?? 0) + 1 }), {}) },
         line: (row || claims.length
           ? `${lane}: ${posts.length} posts (${open} open decisions), ${claims.length} live claims, ${inbox.items.length} owner answers, comments or verdicts since cursor ${cursor}.`
-          : `${lane} has no posts, claims or checkpoints yet.`) + bound + (keeps ? keepsLine(keeps, { project: keeps.project }) : '') + (heard ? ` ${heard.line}` : '')
+          : `${lane} has no posts, claims or checkpoints yet.`) + (wentBack ? ` ${wentBack}` : '') + bound + (keeps ? keepsLine(keeps, { project: keeps.project }) : '') + (heard ? ` ${heard.line}` : '')
           + (asks.length ? ` The owner waits for ${plural(asks.length, 'answer')}${asks.length >= 100 ? ' or more' : ''}: open_asks lists what he asked and how to answer.` : ''),
       };
     },

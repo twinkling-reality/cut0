@@ -24,15 +24,6 @@ export function nodeLine(have = process.versions.node, file = path.join(REPO, 'p
   return `cut0 needs Node.js ${need} or later, and this is ${have}. Install it (https://nodejs.org, or: brew install node), then run this again.`;
 }
 
-const VALUES = new Set(['after', 'agent', 'agent-model', 'agents', 'api', 'app', 'backups', 'backups-root', 'board', 'browser', 'bundle', 'cache', 'chat-time', 'claude-projects',
-  'claude-skip', 'copy', 'cursor', 'data', 'done', 'file', 'folder', 'from', 'goal', 'keys', 'lane', 'library', 'load-limit', 'loader', 'max-runs', 'model', 'name', 'next', 'option', 'out',
-  'pid', 'port', 'post', 'project', 'qos', 'ranges', 'rate', 'role', 'scene', 'scopes', 'seconds', 'separate', 'separate-device', 'skip', 'start', 'text', 'thread', 'title', 'token', 'topics', 'type', 'url']);
-const LISTS = ['footage', 'notes', 'phrasing', 'pin'];
-export function bareOption(a) {
-  const bare = Object.keys(a).find((k) => a[k] === true && VALUES.has(k)) ?? LISTS.find((k) => a[k]?.includes(true));
-  return bare ? `--${bare} needs a value.` : null;
-}
-
 // How many letters apart two words are (added, dropped or changed).
 function apart(a, b) {
   let row = [...Array(b.length + 1).keys()];

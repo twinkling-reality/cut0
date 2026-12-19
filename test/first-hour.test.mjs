@@ -11,7 +11,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { tmpDir, makeMedia, startTestDaemon, mint, tool, request, bearer, ROOT } from './helpers.mjs';
 import {
-  Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted,
+  Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted,
 } from '../src/cli-said.mjs';
 import { folderLine, holds, scanLines } from '../src/cli-ingest.mjs';
 import { makeLibrary } from './fcp-library.mjs';
@@ -144,7 +144,8 @@ test('every wrong command ends in one line that says what to do, and none in a t
     [['ingest', '--project', 'my-film', '--folder', path.join(dir, 'footage')], 2, /"ingest" scope\. If you are the owner/, asLane],
     [['md', '--project', 'my-film', '--out', file], 2, /a-file is there already and is not a folder/, asLane],
   ];
-  for (const [args, code, words, more] of rows) said(await cut0([...args, ...mine()], more), code, words);
+  // listen-check asks no cut0, so it takes no data folder.
+  for (const [args, code, words, more] of rows) said(await cut0([...args, ...(args[0] === 'listen-check' ? [] : mine())], more), code, words);
   // A data folder that is no cut0's, for a cut0 that answers.
   const other = path.join(dir, 'other-data');
   fs.mkdirSync(other);
@@ -313,9 +314,6 @@ test('the start script: up, up already, and not started, with the link on a term
 test('the words on their own', async () => {
   assert.equal(nodeLine(process.versions.node), null);
   assert.match(nodeLine('20.11.0'), /needs Node\.js 24 or later, and this is 20\.11\.0\. Install it/);
-  assert.equal(bareOption({ _: [], footage: [], data: true }), '--data needs a value.');
-  assert.equal(bareOption({ _: [], footage: [true] }), '--footage needs a value.');
-  assert.equal(bareOption({ _: [], json: true, 'accept-log': true, 'retry-failed': true, footage: ['/a'] }), null);
   assert.equal(unknownCommand('statsu', ['status', 'serve']), 'statsu is not a cut0 command. Did you mean status? node bin/cut0.mjs help lists them.');
   assert.doesNotMatch(unknownCommand('frobnicate', ['status', 'serve']), /Did you mean/);
   assert.equal(startStep(), 'zsh scripts/dev.zsh start');

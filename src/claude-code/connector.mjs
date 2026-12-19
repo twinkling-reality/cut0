@@ -53,6 +53,7 @@ import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from '
 import { keepHeard, lineKey, heardDraft, heardBoard } from './heard.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
 import { folderNameOf, placeFor } from './places.mjs';
+import { diskFull } from '../sqlite-safe.mjs';
 
 export { folderNameOf };
 
@@ -360,7 +361,16 @@ export function createClaudeCode({
     }
   }
 
+  // A call that ended while the disk was full is kept at a later look: its line is not read again.
   function keep(p, ending, output) {
+    try { return kept(p, ending, output); } catch (e) {
+      if (!diskFull(e)) throw e;
+      (state.late ??= []).push([p, ending, output]);
+      dirty = true;
+      return null;
+    }
+  }
+  function kept(p, ending, output) {
     const t0 = Date.parse(p.time);
     const t1 = Date.parse(ending.time ?? '');
     const id = store.activity.external({
@@ -607,6 +617,7 @@ export function createClaudeCode({
   // One pass: read the switches from the log, then what is new in each folder that is on.
   function tick() {
     showRunning();
+    for (const late of state.late?.splice(0) ?? []) keep(...late);
     readSwitches(store.db, switches);
     const on = onFolders();
     let read = 0;

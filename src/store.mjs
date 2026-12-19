@@ -85,10 +85,11 @@ export function autoKey(p) {
 // key: the HMAC key for the chain (new events are schema 2); without one, events are chained with
 // SHA-256 (schema 1). keyDir: private key folder where the HMAC-signed startup checkpoint lives.
 // verifyFull: bypass the authenticated startup checkpoint and run full DDL/chain/view checks.
+// onHead(head) is called after each commit that moved the log head; when it throws the write stands, log
 // gives one; activityTotal: what the whole activity log holds.
 export function openStore(file, {
   key = null, keyDir = null, verifyFull = false, expectedHead = undefined, requireHead = false,
-  onHead = null, now = () => Date.now(), activityBytes, activityTotal,
+  onHead = null, log = () => {}, now = () => Date.now(), activityBytes, activityTotal, asItIs = false,
 } = {}) {
   const hmacKey = key ? crypto.createSecretKey(key) : null;
   let realKeyDir = null;
@@ -199,35 +200,52 @@ export function openStore(file, {
     } else applyHold(auth.holds, p, ev);
   }
   function loadAuth() {
+    const kinds = AUTH_KINDS.map((k) => `'${k}'`).join(', ');
+    const rows = db.prepare(`SELECT id, time, kind, project, actor, payload FROM events WHERE kind IN (${kinds}) ORDER BY id`).all();
     auth.at++;
     auth.tokens.clear();
     auth.settings.clear();
     settingsCache.clear();
     auth.holds.clear();
     auth.passkey = false;
-    const kinds = AUTH_KINDS.map((k) => `'${k}'`).join(', ');
-    for (const ev of db.prepare(`SELECT id, time, kind, project, actor, payload FROM events WHERE kind IN (${kinds}) ORDER BY id`).iterate()) authApply(ev);
+    for (const ev of rows) authApply(ev);
   }
   loadAuth();
 
   // One write transaction. Inside another, it joins the outer one, so several writes commit or fail together.
+  //
+  // SQLite can undo a transaction by itself when a write in it fails, as it does on a full disk: so what
+  // is left of one is asked, never assumed. After a failed write the head is the last event that is in
+  // the database, and the tokens, settings and holds kept here are read again from the log; if even
+  // that fails, they are before the next write.
   let depth = 0;
   let moved = false;
+  let reread = false;
+  function readAgain() {
+    reread = true;
+    if (db.isTransaction) db.exec('ROLLBACK');
+    head = q.head.get() ?? { id: 0, hash: ZERO };
+    loadAuth();
+    reread = false;
+  }
+  const UNDONE = 'SQLite undid this write before it was done, as on a full disk: nothing of it was kept';
   function tx(fn) {
     if (depth) return fn();
+    if (reread) readAgain();
+    // Something else wrote to the log: whether it is still whole is asked before anything is added.
+    if ((q.head.get()?.id ?? 0) !== head.id) verifyChain({ incremental: true });
     db.exec('BEGIN IMMEDIATE');
     depth++;
+    const before = head;
+    let out;
     try {
-      const out = fn();
+      out = fn();
+      if (!db.isTransaction) throw new Error(UNDONE);
       db.exec('COMMIT');
-      if (moved && onHead) onHead({ ...head });
-      moved = false;
-      return out;
     } catch (e) {
-      db.exec('ROLLBACK');
-      head = q.head.get() ?? { id: 0, hash: ZERO };
+      head = before;
       moved = false;
-      loadAuth();
+      try { readAgain(); } catch { /* before the next write */ }
       // The events that were rolled back were never written by the call.
       const seen = eventList();
       if (seen) for (let i = seen.length - 1; i >= 0; i--) if (seen[i].id > head.id) seen.splice(i, 1);
@@ -238,6 +256,23 @@ export function openStore(file, {
     } finally {
       depth--;
     }
+    if (moved) keepHead();
+    return out;
+  }
+  // The head is handed on once the events are in the log, so a failure there never says that they are
+  // not. It is tried again at the next event, and at the stop.
+  let headLate = false;
+  function keepHead() {
+    moved = false;
+    if (!onHead) return;
+    try {
+      onHead({ ...head });
+      if (headLate) log('the head of the log is kept again');
+      headLate = false;
+    } catch (e) {
+      if (!headLate) log(`the head of the log could not be kept in the key folder: ${e.message}. The log itself is whole. It is tried again at the next event, and when cut0 stops.`);
+      headLate = true;
+    }
   }
 
   // Append one event and apply it. `env` names the actor and what the event is about. A lane's or a
@@ -245,7 +280,9 @@ export function openStore(file, {
   // standing no or a check; one that would is refused and not written.
   let relays = null;
   function append(env, kind, payload) {
-    if (env.type === 'agent' && !depth) return tx(() => append(env, kind, payload));
+    if (!depth) return tx(() => append(env, kind, payload));
+    if (!db.isTransaction) throw new Error(UNDONE);
+    if (broken && !asItIs) throw new Refusal({ field: 'log', code: 'log-broken', fix: `not saved: ${broken.line}` }, 503);
     const watch = env.type === 'agent' ? (relays ??= relayGuard(store)).before(env, kind, payload) : null;
     const id = head.id + 1;
     const time = env.time ?? new Date().toISOString();
@@ -494,13 +531,21 @@ export function openStore(file, {
   }
 
   let verified = fastCp ? { id: fastCp.last_event_id, hash: fastCp.last_event_hash, keyed: fastCp.keyed } : { id: 0, hash: ZERO, keyed: false };
+  let back = null;
+  const toldBack = new Set();
+  // log that does not hold together, unless the owner took it as it is (asItIs, --accept-log).
+  let broken = null;
   function verifyChain({ incremental = false } = {}) {
     const res = verifyChainRows(db, q.verifyRows, hmacKey, verified, { incremental, initialDataVersion });
     if (!res.ok) {
       chainVerified = false;
       viewsVerified = false;
+      const line = `the event log does not hold together at event ${res.bad}${asItIs ? '' : ', so cut0 writes nothing more to it'}. Stop cut0: cut0 doctor then says how to put it right.`;
+      if (broken?.event !== res.bad) log(`THE LOG IS BROKEN: ${line}`);
+      broken = { event: res.bad, line };
       return res;
     }
+    broken = null;
     verified = res.verified;
     if (!incremental) {
       chainVerified = true;
@@ -834,6 +879,7 @@ export function openStore(file, {
     hasHolds: () => auth.holds.all.size > 0,
     hasPasskey: () => auth.passkey,
     verifyChain,
+    logTrouble: () => broken,
     head: () => ({ ...head }),
 
     // ---------- projects and folders ----------
@@ -1282,6 +1328,27 @@ export function openStore(file, {
     queue(project) {
       return db.prepare(`SELECT id FROM posts WHERE kind = 'decision' AND superseded_by IS NULL ${project ? 'AND project = ?' : ''}
         AND NOT EXISTS (SELECT 1 FROM answers WHERE answers.post = posts.id AND answers.author = 'owner') ORDER BY event`).all(...(project ? [project] : [])).map((r) => getPost(r.id));
+    },
+
+    // The last time an older log was put in the place of a longer one, { end, time }, or null.
+    wentBack(at) { back = at ?? null; },
+    // Where a lane goes on in its inbox: { from }, and with line when the log went back since it last
+    // read it. after: the place it names, or its last checkpoint's. A place from before that is not
+    // one in this log: the events after the end it was put back to are others now.
+    inboxPlace(lane, after = null, { tell = false } = {}) {
+      const own = q.laneRow.get(lane)?.cursor ?? 0;
+      const calls = (sql) => db.prepare(`SELECT 1 FROM calls WHERE lane = ? AND ${sql} LIMIT 1`).get(lane, back.time);
+      const since = !!back && !toldBack.has(lane) && !calls("time > ? AND status < 400 AND tool IN ('board_inbox', 'lane_resume')");
+      const end = since ? Math.min(back.end, head.id) : head.id;
+      const asked = after ?? own;
+      const past = asked > end;
+      const from = past ? (own > end ? 0 : own) : asked;
+      if (!past && !(since && calls('time <= ?'))) return { from };
+      if (tell) toldBack.add(lane);
+      return {
+        from,
+        line: `The log went back${since ? `: an older backup was put in its place on ${back.time}` : ''}. ${since ? `What was written after its event ${end} then is not in it` : `It ends at event ${end}`}${past ? `, so ${asked} is no place in it, and this begins ${from ? `after your last checkpoint's, ${from}` : 'at its start'}` : ''}. Posts, claims and answers of yours from after that backup are gone: read what you go on from again.`,
+      };
     },
 
     inbox(lane, after = 0, limit = 100) {
@@ -1836,6 +1903,7 @@ export function openStore(file, {
     close() {
       if (closed) return;
       try { store.activity?.flush?.(); } catch { /* db closing */ }
+      if (headLate) keepHead();
       const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked;
       closed = true;
       closeWithCheckpoint({

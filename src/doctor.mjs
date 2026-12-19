@@ -122,7 +122,7 @@ async function engineParts() {
     import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'),
   ]);
   return {
-    defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, newerLog: check.newerLog, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, DEFAULT_PORT: daemon.DEFAULT_PORT,
+    defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, eventsLeft: keys.eventsLeft, newerLog: check.newerLog, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, markOf: backup.markOf, DEFAULT_PORT: daemon.DEFAULT_PORT,
     SWIFT_SOURCE: extract.SWIFT_SOURCE, findOnnxPython: extract.findOnnxPython,
     LISTEN_SOURCE: listen.LISTEN_SOURCE, separateCommand: listen.separateCommand, CHROME: browser.CHROME,
     FIREWORKS_KEY_FILE: route.FIREWORKS_KEY_FILE, MANAGED_SETTINGS: route.MANAGED_SETTINGS,
@@ -132,7 +132,7 @@ async function engineParts() {
     FREE_FLOOR_GB: batches.DEFAULT_BATCH_LIMITS.min_free_gb,
     siglipDir: visual.defaultSiglipModelsDir, CAFFEINATE: awake.DEFAULT_CAFFEINATE,
     agentState: service.agentState, agentGone: service.agentGone, defaultAgentsDir: service.defaultAgentsDir, installCommand: service.installCommand, readAgent: service.readAgent,
-    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, openToLook: look.openToLook, readHeadFile: chain.readHeadFile, command: keys.command,
+    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, linkBreak: look.linkBreak, openToLook: look.openToLook, readHeadFile: chain.readHeadFile, command: keys.command,
   };
 }
 
@@ -175,6 +175,8 @@ async function limited(def, ms) {
 // opts: dataDir (needed), usualData (the clone's own place for its data), keyDir, backupDir, port, binDir, cacheDir, claudeProjects, agent (the program of
 //       Ask and Agent runs), separate (the separation model's folder, or the command the daemon
 //       was given for it) and separateDevice, agentsDir (where the service's file would be),
+//       running (true when the daemon asks about itself: the port is its own), broken (what that
+//       (only what stops a start) or 'steps' (only what the steps of ingest need: STEP_NEEDS).
 // deps: the lookups, for tests: nodeVersion, platform, env, which, run, probePort, statfs, volumeOf, realpath,
 //       python, uid, limitMs, toolsLimitMs, packageFile, parts (any of the engine's names).
 export async function runDoctor(opts = {}, deps = {}) {
@@ -341,6 +343,8 @@ export async function runDoctor(opts = {}, deps = {}) {
 
   add('database', 'Database', null, 'start', async () => {
     const l = await log();
+    const left = l ? null : parts.eventsLeft(at(realData), [...(opts.keyDir ? ['--keys', givenKeys] : []), ...(opts.backupDir ? ['--backups', path.resolve(opts.backupDir)] : [])]);
+    if (left) return { ok: false, ...left };
     if (!l) return { ok: true, line: 'No database yet; cut0 makes one at the first start.' };
     const no = (line, fix) => ({ ok: false, line, fix });
     const db = quoted(dbFile);
@@ -365,7 +369,14 @@ export async function runDoctor(opts = {}, deps = {}) {
     if (l.waits) return { ok: true, line: 'Its newest events wait in cut0.db-wal. cut0 looks at them at its next start, before it changes anything.' };
     const newer = parts.newerLog(at(dbFile));
     if (newer) return { ok: false, line: `${newer.charAt(0).toUpperCase()}${newer.slice(1)}`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };
-    return { ok: true, line: 'This cut0 knows every kind of event in it.' };
+    const { broken, seen } = opts.broken ? { broken: opts.broken()?.event, seen: l.events } : await parts.linkBreak(at(dbFile)).catch(() => ({ broken: null, seen: 0 }));
+    if (broken) {
+      return {
+        ok: false, line: `The log does not hold together at event ${broken}: it was changed outside cut0, or written while the disk was full. cut0 writes nothing more to it, and does not start on it.`,
+        fix: `${(await holder()) || opts.running ? 'Stop cut0. Then put' : 'Put'} a backup from before event ${broken} in its place; the database there now is kept beside it. This lists them: ${parts.command('restore', '--data', dataDir, ...(opts.keyDir ? ['--keys', givenKeys] : []), ...(opts.backupDir ? ['--backups', path.resolve(opts.backupDir)] : []))}`,
+      };
+    }
+    return { ok: true, line: `This cut0 knows every kind of event in it${seen >= l.events ? ', and each follows the one before it' : seen ? `, and each of the first ${seen} follows the one before it` : ''}.` };
   });
 
   add('keys', 'Key folder', null, 'start', async () => {
@@ -388,6 +399,11 @@ export async function runDoctor(opts = {}, deps = {}) {
     if (hasKey && (keySize < 64 || keySize > 70)) {
       return { ok: false, line: `log.key in ${keyDir} is not a key: it is ${plural(keySize, 'byte', 'bytes')} long, and a key is 64 letters and digits.`, fix: 'Put log.key back from your copy of the key folder.' };
     }
+    if (hasKey) {
+      try { await fsp.access(path.join(keyDir, 'log.key'), fs.constants.R_OK); } catch {
+        return { ok: false, line: `log.key is in ${keyDir} and cannot be read: its permissions are closed, or it belongs to another user of this Mac. It is not lost.`, fix: `chmod 600 ${quoted(path.join(keyDir, 'log.key'))}` };
+      }
+    }
     const usual = typeof opts.usualData === 'string' && await real(path.resolve(opts.usualData)) === realData;
     // With events that wait in cut0.db-wal the end of the log is not seen, so only a missing key is said.
     const wrong = l?.why || (l?.waits && hasKey) ? null : parts.keysFromOutside({ dataDir: realData, dir: keyDir, root: keysRoot, given: !!opts.keyDir, hasKey, events, keyed, usual, running: opts.running === true });
@@ -397,7 +413,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     }
     const kept = hasKey && !l?.why ? await head() : null;
     if (l && kept?.id > events && !l.waits) {
-      return { ok: false, line: `The log in the data folder ${events ? `ends at event ${events}` : 'is empty'}, and the head kept in ${keyDir} is event ${kept.id}: its newest events are missing.`, fix: `Look for the newer cut0.db first, with its cut0.db-wal, and name the folder it is in: --data <folder>. Else put a backup in (${RESTORE}): ${parts.command('restore', '--data', dataDir)}` };
+      return { ok: false, line: `The log in the data folder ${events ? `ends at event ${events}` : 'is empty'}, and the head kept in ${keyDir} is event ${kept.id}: its newest events are missing.`, fix: `Look for the newer cut0.db first, with its cut0.db-wal, and name the folder it is in: --data <folder>. Else put a backup in (${RESTORE}): ${parts.command('restore', '--data', dataDir, ...(opts.keyDir ? ['--keys', givenKeys] : []), ...(opts.backupDir ? ['--backups', path.resolve(opts.backupDir)] : []))}` };
     }
     if (hasKey && events > 0 && !kept && !l?.why) {
       return { ok: false, line: `The log head cut0 keeps in ${keyDir} cannot be read, so it cannot tell whether events were cut off the log.`, fix: 'Put head.json back from your copy of the key folder.' };
@@ -636,7 +652,28 @@ export async function runDoctor(opts = {}, deps = {}) {
         return { ok: false, line: `${backups} cannot be read (${e.code ?? e.message}).`, fix: `chmod 700 ${quoted(backups)}` };
       }
       const sameDisk = (await d.volumeOf(await nearestExisting(at(realData)))) === (await d.volumeOf(await nearestExisting(at(backups))));
-      return parts.backupsSeen({ dir: backups, all, log: l?.why ? null : l ?? { events: 0 }, own: backups === path.join(realData, 'backups'), dataDir, sameDisk });
+      // Those of this log, the newest first, opened until one can be used. One that does not say which
+      // log it is of says it in its first event.
+      const mark = parts.markOf((l?.why ? null : l?.log) ?? parts.readRecord(keyDir)?.log);
+      const mine = [];
+      let newest = null;
+      let bad = null;
+      for (const b of all) {
+        if (mark && b.log && b.log !== mark) continue;
+        let why = b.broken ? 'the log in it does not hold together' : null;
+        if (!newest && (!why || !b.log)) {
+          try {
+            const seen = await parts.linkBreak(at(path.join(backups, b.name)));
+            if (mark && !b.log && seen.log && parts.markOf(seen.log) !== mark) continue;
+            if (seen.broken) why = `the log in it does not hold together at event ${seen.broken}`;
+            else if (!seen.seen && b.head) why = 'there is no event in it';
+          } catch (e) { if (e instanceof Limit) throw e; why = `it does not open as a database (${String(e?.message ?? e).split('\n')[0].slice(0, 120)})`; }
+        }
+        mine.push(b);
+        if (why) bad ??= why;
+        else newest ??= b;
+      }
+      return parts.backupsSeen({ dir: backups, all: mine, newest, bad: newest === mine[0] ? null : bad, others: all.length - mine.length, log: l?.why ? null : l ?? { events: 0 }, own: backups === path.join(realData, 'backups'), dataDir, sameDisk });
     });
 
     // ---------- the rest ----------

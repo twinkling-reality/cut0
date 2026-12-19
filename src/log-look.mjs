@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { ZERO } from './store-schema.mjs';
 
 export const BUSY_MS = 3000;
 export const DAMAGED_MS = 1000;
@@ -30,6 +31,29 @@ export async function openToLook(file) {
   return new DatabaseSync(location, { readOnly: true });
 }
 
+// How far the events each follow the one before, by their numbers and by the hash each names, which
+// needs no key: { broken, seen, log } with the first that does not, or null, the last one looked at, and
+// the hash of the first. What an event says is not checked here. A very long log is looked at for budgetMs.
+export async function linkBreak(file, { budgetMs = 2000 } = {}) {
+  const db = await openToLook(file);
+  try {
+    const stmt = db.prepare('SELECT id, prev, hash FROM events ORDER BY id');
+    stmt.setReturnArrays(true);
+    let n = 0;
+    let was = ZERO;
+    let log = null;
+    const until = Date.now() + budgetMs;
+    for (const [id, prev, hash] of stmt.iterate()) {
+      if (id !== n + 1 || prev !== was) return { broken: id, seen: n, log };
+      if (id % 1000 === 0 && Date.now() >= until) return { broken: null, seen: id, log };
+      n = id;
+      was = hash;
+      log ??= hash;
+    }
+    return { broken: null, seen: n, log };
+  } finally { db.close(); }
+}
+
 // One read. waits: events wait in cut0.db-wal that it did not see.
 async function read(file, at) {
   const waits = (await size(`${file}-wal`)) > 0 && (await size(`${file}-shm`)) === null;
@@ -37,9 +61,9 @@ async function read(file, at) {
   try {
     db = await openToLook(file);
     const row = db.prepare('SELECT id, schema FROM events ORDER BY id DESC LIMIT 1').get();
-    const hashAt = () => { try { return db.prepare('SELECT hash FROM events WHERE id = ?').get(at)?.hash ?? null; } catch { return null; } };
+    const hashOf = (id) => { try { return db.prepare('SELECT hash FROM events WHERE id = ?').get(id)?.hash ?? null; } catch { return null; } };
     const time = (order) => { try { return db.prepare(`SELECT time FROM events ORDER BY id ${order} LIMIT 1`).get()?.time ?? null; } catch { return null; } };
-    return { events: row?.id ?? 0, schema: row?.schema ?? null, waits, hash: at ? hashAt() : null, first: time('ASC'), last: time('DESC') };
+    return { events: row?.id ?? 0, schema: row?.schema ?? null, waits, hash: at ? hashOf(at) : null, log: hashOf(1), first: time('ASC'), last: time('DESC') };
   } catch (e) {
     if (/no such table/.test(String(e?.message))) return { events: 0, schema: null, waits, hash: null };
     return { error: String(e?.message ?? e).split('\n')[0].slice(0, 200), errcode: (e?.errcode ?? 0) & 0xff };
@@ -48,6 +72,8 @@ async function read(file, at) {
   }
 }
 
+// null when there is no database, else { events, schema, waits, hash, log, first, last } with hash the one
+// of event `at`, log the one of its first event and the times of its first and last event, or { why, error }: why is
 //   shut      the data folder cannot be looked into
 //   closed    its permissions do not let this program read it
 //   readonly  they let it read and not write

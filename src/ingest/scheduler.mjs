@@ -4,6 +4,7 @@ import { RESOURCES, defaultResourceSlots, FIRST_ANALYSIS_TIER } from '../store.m
 import { run, withQos, qosNow, withReadCheck, withJobSignal } from '../media.mjs';
 import { round6 } from '../records.mjs';
 import { HEARD_KINDS } from './common.mjs';
+import { diskFull, waitsForRoom } from '../sqlite-safe.mjs';
 import { scrub } from './why.mjs';
 
 const LOCAL_HEAVY = new Set(['encode', 'decode', 'cpu', 'gpu']);
@@ -59,18 +60,20 @@ export function createScheduler({
   function emitLayerProgress(tracker) {
     if (!store.setProgress) return;
     const completed = tracker.done + tracker.failed + tracker.skipped;
-    store.setProgress('job', tracker.key, {
-      project: tracker.project,
-      done: tracker.done,
-      total: tracker.total,
-      failed: tracker.failed,
-      skipped: tracker.skipped,
-      active: tracker.active,
-      cost_usd: tracker.cost_usd,
-      started_at: tracker.started_at,
-      note: `${tracker.layer}: ${completed}/${tracker.total} (${tracker.done} done, ${tracker.skipped} skip, ${tracker.failed} fail)`,
-      extra: { layer: tracker.layer },
-    });
+    try {
+      store.setProgress('job', tracker.key, {
+        project: tracker.project,
+        done: tracker.done,
+        total: tracker.total,
+        failed: tracker.failed,
+        skipped: tracker.skipped,
+        active: tracker.active,
+        cost_usd: tracker.cost_usd,
+        started_at: tracker.started_at,
+        note: `${tracker.layer}: ${completed}/${tracker.total} (${tracker.done} done, ${tracker.skipped} skip, ${tracker.failed} fail)`,
+        extra: { layer: tracker.layer },
+      });
+    } catch (e) { if (!diskFull(e)) throw e; }
   }
 
   function trackLayerRun({ project, layer, jobIds, skipped = 0 }) {
@@ -165,8 +168,18 @@ export function createScheduler({
   const quiet = () => !running.size && !store.listJobs({ status: 'queued', limit: 1 }).length;
   const settle = () => { if (quiet()) for (const w of waiters.splice(0)) w(); };
 
+  // A write about a job: with no room on the disk it waits, so a job whose end is not written keeps
+  // its place. What was running when cut0 stops is queued again by the next start.
+  const room = waitsForRoom({ log, stopping: () => stopping, nap, everyMs: pollMs, what: 'the jobs' });
+
   async function slotLoop(resource) {
     loops++;
+    while (!stopping) {
+      try { await slot(resource); } catch (e) { log(`jobs (${resource}): ${String(e?.stack ?? e).slice(0, 400)}`); await nap(pollMs); }
+    }
+    loops--;
+  }
+  async function slot(resource) {
     while (!stopping) {
       if (!(await gate(resource))) { await nap(pollMs); continue; }
       if (stopping) break;
@@ -174,9 +187,15 @@ export function createScheduler({
       if ((activeByResource.get(resource) ?? 0) >= cap) { await nap(pollMs); continue; }
       const job = store.nextJob([resource]);
       if (!job) { settle(); await nap(pollMs); continue; }
-      const started = store.startJob(job.id);
-      activeByResource.set(resource, (activeByResource.get(resource) ?? 0) + 1);
-      running.set(job.id, started);
+      // Taken in one go: between a job that is no longer queued and one that is running nobody looks.
+      const started = await room(() => {
+        if (store.getJob(job.id)?.status !== 'queued') return null;
+        const now = store.startJob(job.id);
+        activeByResource.set(resource, (activeByResource.get(resource) ?? 0) + 1);
+        running.set(job.id, now);
+        return now;
+      });
+      if (!started) continue;
       onJobStarted(started);
       const t0 = Date.now();
       // The media the owner waits to see runs at utility QoS, the analysis at background.
@@ -194,31 +213,30 @@ export function createScheduler({
         const out = (await withQos(level, () => (sig ? withJobSignal(sig, runWork) : runWork()))) ?? {};
         status = out.status ?? 'done';
         outData = out.data ?? null;
-        store.finishJob(job.id, status, { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } });
+        await room(() => store.finishJob(job.id, status, { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
       } catch (e) {
         if (stopping || sig?.aborted || e?.name === 'AbortError') {
           aborted = true;
-          store.db.prepare("UPDATE jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id);
+          await room(() => store.db.prepare("UPDATE jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
         } else {
           status = 'failed';
           log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
           // The job keeps the plain reason; the tool's whole answer stays in the log above.
           const { why, error, saw } = await explain(e, job).catch(() => ({ why: 'other', error: scrub(e.stderr || e.message) }));
-          store.finishJob(job.id, 'failed', { error, data: { ...(e.data ?? {}), why, ...(saw ? { saw } : {}), wall_s: round6((Date.now() - t0) / 1000), qos } });
+          await room(() => store.finishJob(job.id, 'failed', { error, data: { ...(e.data ?? {}), why, ...(saw ? { saw } : {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
         }
+      } finally {
+        running.delete(job.id);
+        activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
       }
-      running.delete(job.id);
-      activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
       onJobFinished(started, status, outData, aborted);
       if (!aborted && HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
-        if (job.kind === 'speech') queueSpeechWithSegment(job.project, job.ref);
-        else store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind });
+        await room(() => (job.kind === 'speech' ? queueSpeechWithSegment(job.project, job.ref) : store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind })));
       }
       // A finished job can free jobs on this or other pools.
       wakeAll();
       settle();
     }
-    loops--;
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -6,6 +6,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -24,12 +25,13 @@ after(async () => { for (const f of closing.reverse()) await f(); });
 const made = (name) => { const dir = tmpDir(name); closing.push(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 
 const put = (file, text = '', mode = 0o600) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); fs.chmodSync(file, mode); return file; };
-function makeLog(dataDir, { events = 3, schema = 2, wal = true } = {}) {
-  fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, 'cut0.db'));
+const hashOf = (id) => (id ? crypto.createHash('sha256').update(`made-up event ${id}`).digest('hex') : '0'.repeat(64));
+function makeLog(dataDir, { events = 3, schema = 2, wal = true, file = path.join(dataDir, 'cut0.db') } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
   if (wal) db.exec('PRAGMA journal_mode=WAL');
-  db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, schema INTEGER NOT NULL)');
-  for (let i = 0; i < events; i++) db.prepare('INSERT INTO events (schema) VALUES (?)').run(schema);
+  db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, schema INTEGER NOT NULL, prev TEXT, hash TEXT)');
+  for (let i = 1; i <= events; i++) db.prepare('INSERT INTO events (schema, prev, hash) VALUES (?, ?, ?)').run(schema, hashOf(i - 1), hashOf(i));
   db.close();
 }
 const listing = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((n) => {
@@ -56,9 +58,14 @@ function world(name) {
   put(path.join(w.sep, 'weights', 'checkpoint-multi.ckpt'));
   w.programs[path.join(w.sep, '.venv', 'bin', 'python')] = path.join(w.sep, '.venv', 'bin', 'python');
   makeLog(w.data);
-  w.backup = (hoursAgo, head) => put(path.join(w.data, 'backups', `cut0-${new Date(Date.now() - hoursAgo * 3600000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-e${head}.db`));
+  w.backup = (hoursAgo, head) => {
+    const file = path.join(w.data, 'backups', `cut0-${new Date(Date.now() - hoursAgo * 3600000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-e${head}-${hashOf(1).slice(0, 8)}.db`);
+    makeLog(null, { events: head, wal: false, file });
+    return file;
+  };
   w.lastBackup = w.backup(5, 2);
-  put(path.join(w.keys, 'log.key'), SECRETS.log, 0o000);
+  // The doctor says when the log key cannot be read, so this one can be: that it is not is tested below.
+  put(path.join(w.keys, 'log.key'), SECRETS.log);
   put(path.join(w.keys, 'head.json'), JSON.stringify({ id: 3, hash: 'a'.repeat(64) }));
   put(path.join(w.keys, 'fireworks.key'), SECRETS.fireworks, 0o000);
   put(path.join(w.keys, 'board-link'), SECRETS.link, 0o000);
@@ -129,6 +136,7 @@ const ABSENT = [
   ['database', (w) => { fs.rmSync(path.join(w.data, 'cut0.db')); makeLog(w.data, { schema: 9 }); }, 'missing', STOPS, /written by a newer cut0/, /git pull/],
   ['log-version', (w) => { const db = new DatabaseSync(path.join(w.data, 'cut0.db')); db.exec("ALTER TABLE events ADD COLUMN kind TEXT DEFAULT 'project'; ALTER TABLE events ADD COLUMN actor_type TEXT; ALTER TABLE events ADD COLUMN actor_version TEXT; ALTER TABLE events ADD COLUMN payload TEXT; INSERT INTO events (schema, kind) VALUES (2, 'from_later')"); db.close(); }, 'missing', STOPS, /^The log was written by a newer cut0 than this one.* 1 event of the kind "from_later" \(first at event 4\)/, /git pull/],
   ['keys', (w) => { w.opts.keyDir = path.join(w.data, 'keys'); }, 'missing', STOPS, /each be outside the other/, /--keys <folder>/],
+  ['keys', (w) => { fs.chmodSync(path.join(w.keys, 'log.key'), 0o000); }, 'missing', STOPS, /log\.key is in .* and cannot be read: .* It is not lost\./, /^chmod 600 .*log\.key$/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'log.key')); }, 'missing', STOPS, /chained with a key/, /--keys <folder>/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'head.json')); }, 'missing', STOPS, /log head .* is missing/, /--accept-log/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'log.key')); put(path.join(w.keys, 'log.key'), 'short'); }, 'missing', STOPS, /log\.key .* is not a key: it is 5 bytes long/, /Put log\.key back/],
@@ -270,9 +278,9 @@ test('the doctor loads, and says Node is too old, on a Node that cannot load the
   assert.match(r.skipped, /need Node\.js 24: they were not run/);
   assert.match(doctorText(r), /missing +Node\.js: This is 18\.2\.0/);
   // What is imported before that check is Node's own, and not the modules an old Node lacks.
-  for (const f of ['bin/cut0.mjs', 'src/cli-said.mjs', 'src/doctor.mjs', 'src/doctor-probes.mjs', 'src/needs.mjs']) {
+  for (const f of ['bin/cut0.mjs', 'src/cli-said.mjs', 'src/cli-options.mjs', 'src/doctor.mjs', 'src/doctor-probes.mjs', 'src/needs.mjs']) {
     const from = [...fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]);
-    assert.ok(from.every((m) => (m.startsWith('node:') && m !== 'node:sqlite') || ['./doctor-probes.mjs', './needs.mjs', '../src/cli-said.mjs'].includes(m)), `${f}: ${from}`);
+    assert.ok(from.every((m) => (m.startsWith('node:') && m !== 'node:sqlite') || ['./doctor-probes.mjs', './needs.mjs', './cli-said.mjs', '../src/cli-said.mjs', '../src/cli-options.mjs'].includes(m)), `${f}: ${from}`);
   }
 });
 
@@ -305,9 +313,16 @@ test('no key, token, link, address or chat is ever opened or printed', async () 
   put(path.join(w.keys, 'session'), SECRETS.session, 0o000);
   put(path.join(w.chats, '-made-up-folder', `${SECRETS.chat}.jsonl`), SECRETS.chat, 0o000);
   Object.assign(w.env, { ANTHROPIC_API_KEY: SECRETS.anthropic, CUT0_FIREWORKS_KEY: SECRETS.envkey, ANTHROPIC_BASE_URL: `https://name:pass@${SECRETS.host}/v1`, HTTPS_PROXY: `http://${SECRETS.proxy}:8080`, PATH: '/usr/bin:/bin' });
-  const r = await w.run();
+  const opened = [];
+  const ways = [[fs, 'readFileSync'], [fs, 'openSync'], [fs, 'createReadStream'], [fsp, 'readFile'], [fsp, 'open']].map(([o, name]) => [o, name, o[name]]);
+  for (const [o, name, was] of ways) o[name] = function (file, ...rest) { opened.push(String(file)); return was.call(this, file, ...rest); };
+  let r;
+  try { r = await w.run(); } finally { for (const [o, name, was] of ways) o[name] = was; }
+  assert.ok(opened.some((f) => f.endsWith('head.json')), 'what is opened is seen');
+  assert.deepEqual(opened.filter((f) => f.endsWith('log.key')), []);
   const all = `${JSON.stringify(r)}\n${doctorText(r)}`;
   for (const [k, v] of Object.entries(SECRETS)) assert.ok(!all.includes(v), `${k} is not in the output`);
+  // Names only: what is set is said. The other files are mode 000, so a check that opened one would say so.
   const line = (id) => r.checks.find((c) => c.id === id).line;
   assert.match(line('route.environment'), /ANTHROPIC_BASE_URL, HTTPS_PROXY.*managed settings/);
   assert.match(line('route.anthropic'), /ANTHROPIC_API_KEY is set here/);

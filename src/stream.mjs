@@ -52,7 +52,7 @@ const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 3000
 const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project_title', 'project_premise', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'place_name', 'asset_label'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
 const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
-const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress'];
+const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress', 'log'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
 const ON_EVENT = ['agents', 'waiting'];
 const ON_CALL = ['running', 'agents', 'waiting'];
@@ -227,6 +227,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       batches: store.batchProgressSummary?.() ?? null,
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),
+    log: () => { const t = store.logTrouble?.(); return t ? { whole: false, event: t.event, line: t.line } : undefined; },
     followed: () => ({ sessions: followed() }),
     work_folders: () => workFolders(),
   };
@@ -348,7 +349,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   }
   function tick() {
     if (stopped) return;
-    compute(['jobs', 'progress']);
+    compute(['jobs', 'progress', 'log']);
     for (const c of [...clients]) safely(c, () => sendState(c));
   }
   // Paused clients get no heartbeat: nothing is written to them until they drain.

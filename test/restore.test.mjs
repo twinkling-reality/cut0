@@ -293,3 +293,49 @@ test('the command: it lists, refuses with exit 2, and puts one back', async () =
   assert.equal(d.store.head().id, head);
   await d.stop();
 });
+
+test('what stands in the way of a restore is said with its step, names the right folder, and has changed nothing', async (t) => {
+  const w = await withBackup('in-the-way', 0);
+  await w.run('data', { add: 2 });
+  const bytes = fs.readFileSync(w.db('data'));
+  const keys = () => Object.fromEntries(fs.readdirSync(w.own('data')).sort().map((f) => [f, fs.readFileSync(path.join(w.own('data'), f), 'utf8')]));
+  const was = [fs.readdirSync(w.at('data')).sort(), keys()];
+  const same = () => { assert.deepEqual([fs.readdirSync(w.at('data')).sort(), keys()], was); assert.deepEqual(fs.readFileSync(w.db('data')), bytes); };
+  const full = (e = {}) => Object.assign(new Error('ENOSPC: no space left on device, copyfile'), { code: 'ENOSPC', ...e });
+  // A full disk, found by the copy or by SQLite.
+  for (const [what, name, fail] of [['copy', 'copyFileSync', () => { throw full(); }], ['sqlite', 'chmodSync', () => { throw Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR', errcode: 13 }); }]]) {
+    const m = t.mock.method(fs, name, fail);
+    const r = await w.back('data', w.name, { replace: true });
+    m.mock.restore();
+    assert.equal(r.code, 2, what);
+    assert.match(said(r), /^The disk .*\/data is on is full: a restore needs room there, up to the size of the backup\. Nothing was changed\.\nMake room on it, then run this again\.$/);
+    same();
+  }
+  if (process.getuid() !== 0) {
+    // The data folder cannot be written: never said of the backup.
+    const copy = w.at('a backup.db');
+    fs.copyFileSync(w.file, copy);
+    fs.chmodSync(w.at('data'), 0o500);
+    try {
+      const r = await w.back('data', copy, { replace: true });
+      assert.match(said(r), new RegExp(`^cut0 cannot write in ${w.at('data')}: its permissions are closed to you\\. Nothing was changed\\.\nTo open it: chmod u\\+rwX ${w.at('data')}\\. Then run this again\\.$`));
+    } finally { fs.chmodSync(w.at('data'), 0o700); }
+    same();
+    fs.chmodSync(copy, 0o000);
+    const shut = await w.back('data', copy, { replace: true });
+    assert.match(said(shut), /^The backup .*\/a backup\.db cannot be read: its permissions are closed to you\. Nothing was changed\.\nTo open it: chmod u\+r '.*a backup\.db'/);
+    same();
+  }
+  fs.symlinkSync(w.at('gone.db'), w.at('link.db'));
+  const dead = await w.back('data', w.at('link.db'), { replace: true });
+  assert.equal(dead.code, 2);
+  assert.match(said(dead), /link\.db is a link to a file that is not there\. Connect the disk it is on, or take another backup/);
+  same();
+  // Full in the middle of the change: said as cut off, and the next one goes on.
+  const cut = await w.back('data', w.name, { replace: true, onStep: (s) => { if (s === 'in place') throw full(); } });
+  assert.match(said(cut), /is full.*The restore was cut off, and nothing is lost: run it again, and it goes on from there\./);
+  assert.equal(fs.existsSync(w.db('data')), false);
+  assert.equal((await w.back('data', w.name, { replace: true })).code, 0);
+  assert.equal((await w.run('data')).id, w.saved);
+  assert.deepEqual(fs.readFileSync(w.at('data', aside(w.at('data'))[0])), bytes);
+});

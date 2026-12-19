@@ -775,6 +775,20 @@ test('a folder turned on reads the sessions of the day before; older ones only o
   assert.equal(st.folders.find((f) => f.name === '-synthetic-linked').found, false);
 });
 
+test('calls that ended while the disk was full are kept once there is room', async () => {
+  const session = '0e1e1e1e-0000-4000-8000-00000000000e';
+  const file = path.join(root, '-synthetic-work-gamma', `${session}.jsonl`);
+  fs.writeFileSync(file, jsonl(...[1, 2].flatMap((i) => [use(session, `toolu_full_${i}`, 'Bash', { command: `echo ${i}` }), result(session, `toolu_full_${i}`, 'x')])));
+  d.store.db.exec("CREATE TEMP TRIGGER made_up_full BEFORE INSERT ON main.calls BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END");
+  d.claudeCode.tick();
+  d.claudeCode.tick();
+  assert.deepEqual(calls({ lane: laneOf(session) }), []);
+  d.store.db.exec('DROP TRIGGER temp.made_up_full');
+  d.claudeCode.tick();
+  d.claudeCode.tick();
+  assert.deepEqual(calls({ lane: laneOf(session) }).map((c) => c.args.command).sort(), ['echo 1', 'echo 2']);
+});
+
 test('tail caps single lines at 8 MiB and refuses symlinks, FIFOs and symlinked subagents folders', () => {
   assert.equal(LINE_MAX, 8 * 1024 * 1024);
   const dir = tmpDir('tail-harden');

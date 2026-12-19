@@ -6,6 +6,7 @@
 import { Refusal, isStr, singleLine } from './refusal.mjs';
 import { roleKey } from './roles.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { undo } from './sqlite-safe.mjs';
 
 export const ASK_KINDS = Object.freeze({ owner: ['agent_ask'], agent: ['agent_ask_reply'], daemon: ['agent_ask_reply'] });
 // A lane counts as on a part while its token is live and it has called cut0 within this time.
@@ -159,7 +160,7 @@ export function refillAsks(db) {
     db.exec(ASK_VIEWS);
     for (const ev of rows) applyAgentAsks(db, ev, JSON.parse(ev.payload));
     db.exec('COMMIT');
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  } catch (e) { undo(db); throw e; }
 }
 
 const askRow = (r) => (r ? {

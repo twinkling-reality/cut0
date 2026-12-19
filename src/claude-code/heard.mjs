@@ -144,8 +144,8 @@ export function sync(db) {
     db.prepare("INSERT INTO heard_meta (k, v) VALUES ('last', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(rows.at(-1).id);
     db.exec('RELEASE heard_sync');
   } catch (e) {
-    db.exec('ROLLBACK TO heard_sync');
-    db.exec('RELEASE heard_sync');
+    // On a full disk SQLite undoes all of it by itself, the savepoint too.
+    if (db.isTransaction) { db.exec('ROLLBACK TO heard_sync'); db.exec('RELEASE heard_sync'); }
     throw e;
   } finally {
     db.exec(`PRAGMA secure_delete = ${secure ? 'ON' : 'OFF'}`);

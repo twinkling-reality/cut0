@@ -214,7 +214,7 @@ test('the panel while cut0\'s own run works: who and how long, its newest step i
       await openAsk();
       s = await p.ev(PROBE);
       assert.equal(s.mine, 'Is the drive north too long?');
-      assert.ok(/^Waiting for /.test(s.by) && s.choices.length === 0 && s.answer === null, `${size}: an outside agent's ask waits, with no STOP (${s.by})`);
+      assert.ok(s.by === 'No chat is connected' && s.choices.length === 0 && s.answer === null, `${size}: an outside agent's ask waits, with no STOP (${s.by})`);
       calm(s, 'outside');
       await p.shot(`${sz}-6-outside-waits`);
       await closeAsk();

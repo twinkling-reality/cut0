@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { SCHEMA_KEYED } from './records.mjs';
 import { VERSION, DAEMON } from './refusal.mjs';
 import { COLS, ZERO, LOG_FORMAT, OWNER_KINDS, AGENT_KINDS, EXTRACTOR_KINDS, DAEMON_KINDS } from './store-schema.mjs';
-import { chainPayload, digestRow, eventText, hashEvent } from './store-chain.mjs';
+import { chainPayload, digestRow, eventText, hashEvent, verifyChain } from './store-chain.mjs';
 
 const ROW = `${COLS.join(', ')}, prev, hash`;
 export const fileThere = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
@@ -59,6 +59,35 @@ export function hashAt(file, id) {
 
 // Whether this key made this event.
 export const keyMade = (key, row) => !!row && row.schema >= SCHEMA_KEYED && hashEvent(row.prev, row, key) === row.hash;
+
+// Whether the log in a file holds together under this key: null when it does, else the number of the
+// first event that shows it does not, or 0 when the file cannot be read.
+export function chainBreak(file, key) {
+  let db = null;
+  try {
+    db = openToRead(file);
+    const rows = db.prepare(`SELECT ${ROW} FROM events WHERE id > ? ORDER BY id`);
+    rows.setReturnArrays(true);
+    const r = verifyChain(db, rows, crypto.createSecretKey(key), null);
+    return r.ok ? null : r.bad;
+  } catch { return 0; } finally { db?.close(); }
+}
+
+// The event that began a new chain after a key was lost, when what it says of all the events before it is
+// true: { id, time }, or null. No key is asked, so it says where a chain began and proves nothing.
+export function turnHolds(file) {
+  let db = null;
+  try {
+    db = openToRead(file);
+    const turn = db.prepare("SELECT id, time, payload FROM events WHERE kind = 'chain' ORDER BY id DESC LIMIT 1").get();
+    if (!turn) return null;
+    const rows = db.prepare(`SELECT ${ROW} FROM events WHERE id < ? ORDER BY id`);
+    rows.setReturnArrays(true);
+    const digest = crypto.createHash('sha256');
+    for (const row of rows.iterate(turn.id)) digestRow(digest, row);
+    return chainPayload(turn.payload)?.digest === digest.digest('hex') ? { id: turn.id, time: turn.time } : null;
+  } catch { return null; } finally { db?.close(); }
+}
 
 // ---------- a log a newer cut0 wrote ----------
 

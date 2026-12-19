@@ -13,6 +13,7 @@ import {
   detectTransientFailure, hasDispatchConflict, checkBatchCeilings,
 } from './limits.mjs';
 import { createBatchViews, batchMetricsOf, taskCountsOf, elapsedSecondsOf } from './digest.mjs';
+import { diskFull, waitsForRoom } from '../sqlite-safe.mjs';
 
 export { batchMetricsOf, taskCountsOf, elapsedSecondsOf };
 
@@ -28,6 +29,7 @@ export function createBatches({
   powerStatus = defaultPowerStatus,
   now = () => Date.now(),
   retryDelayMs = defaultRetryDelayMs,
+  roomMs = 5000,
   batteryPollMs = 60000,
 } = {}) {
   const db = store.db;
@@ -175,7 +177,14 @@ export function createBatches({
     try { onActiveChange(); } catch { /* ignore */ }
   }
 
+  // With no room on the disk, what a batch does next is written once there is some, and how far it is
+  // shows later.
+  const room = waitsForRoom({ log, stopping: () => stopping, nap: (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); }), everyMs: roomMs, what: 'the batches' });
+  const noted = (e) => { if (!diskFull(e)) log(`batches: ${e.message}`); };
   function syncBatchProgress(batchId, taskKey = null) {
+    try { countProgress(batchId, taskKey); } catch (e) { if (!diskFull(e) && !stopping) throw e; }
+  }
+  function countProgress(batchId, taskKey) {
     if (!store.setBatchProgress) return;
     const b = store.getBatch(batchId);
     if (!b) return;
@@ -293,8 +302,7 @@ export function createBatches({
       const b = store.getBatch(batchId);
       const t = store.getBatchTask(batchId, taskKey);
       if (!b || b.status !== 'running' || !t || t.status !== 'retrying') return;
-      store.recordBatchState(b.project, b.id, { op: 'task', key: taskKey, status: 'queued' });
-      schedulePump();
+      room(() => store.getBatchTask(batchId, taskKey)?.status === 'retrying' && store.recordBatchState(b.project, b.id, { op: 'task', key: taskKey, status: 'queued' })).then(schedulePump, noted);
     }, delay);
     timer.unref?.();
     retryTimers.set(key, timer);
@@ -315,7 +323,12 @@ export function createBatches({
         scheduleBatteryRecheck(batchId);
         return;
       }
-      store.recordBatchState(again.project, again.id, { op: 'batch', status: 'running', pause_reason: null });
+      try { store.recordBatchState(again.project, again.id, { op: 'batch', status: 'running', pause_reason: null }); } catch (e) {
+        // Written at the next look.
+        noted(e);
+        scheduleBatteryRecheck(batchId);
+        return;
+      }
       notifyActive();
       schedulePump();
     }, Math.max(10, batteryPollMs));
@@ -514,7 +527,7 @@ export function createBatches({
       if (stopping) return;
       const midBatch = store.getBatch(batch.id);
       if (!midBatch || midBatch.status === 'stopped') {
-        reconcileFinishedRun(batch, task, runId);
+        await room(() => reconcileFinishedRun(batch, task, runId));
         return;
       }
       const st = runner.stateOf(runId);
@@ -522,10 +535,10 @@ export function createBatches({
         const curTask = store.getBatchTask(batch.id, task.key);
         const planCost = round6((curTask?.cost_usd ?? 0) + runCostOf(runId));
         if (!midBatch.policy.auto_go) {
-          store.recordBatchState(midBatch.project, midBatch.id, {
+          await room(() => store.recordBatchState(midBatch.project, midBatch.id, {
             op: 'task', key: task.key, status: 'blocked', run: runId, cost_usd: planCost,
             reason: 'plan-waiting', held: 'waiting for owner approval of plan', milestone: buildMilestone(runId),
-          });
+          }));
           return;
         }
         let goRes;
@@ -546,25 +559,25 @@ export function createBatches({
               }
             }
             const nextFails = (store.getBatch(batch.id)?.consecutive_failures ?? midBatch.consecutive_failures) + 1;
-            store.recordBatchState(midBatch.project, midBatch.id, {
+            await room(() => store.recordBatchState(midBatch.project, midBatch.id, {
               op: 'task', key: task.key, status: 'failed', run: runId, cost_usd: planCost,
               reason: e instanceof Refusal ? (e.problems?.[0]?.fix ?? e.message) : String(e.message ?? e),
               consecutive_failures: nextFails, milestone: buildMilestone(runId),
-            });
+            }));
             return;
           }
         }
         if (goRes?.parked) {
-          store.recordBatchState(midBatch.project, midBatch.id, {
+          await room(() => store.recordBatchState(midBatch.project, midBatch.id, {
             op: 'task', key: task.key, status: 'blocked', run: runId, cost_usd: planCost,
             reason: goRes.reason ?? 'ruling-conflict', rulings: goRes.rulings ?? [], milestone: buildMilestone(runId),
-          });
+          }));
           return;
         }
         await runner.live.get(runId)?.done;
         if (stopping) return;
       }
-      reconcileFinishedRun(batch, task, runId);
+      await room(() => reconcileFinishedRun(batch, task, runId));
     } catch (e) {
       log(`batch ${batch.id} task ${task.key}: ${e.message}`);
     } finally {
@@ -643,9 +656,17 @@ export function createBatches({
       mode: task.mode,
       shardAssets: Array.isArray(task.shard_assets) && task.shard_assets.length ? new Set(task.shard_assets) : null,
     });
-    store.recordBatchState(freshBatch.project, freshBatch.id, {
-      op: 'task', key: task.key, status: 'running', run: runId, attempts: attempt, run_started: true,
-    });
+    try {
+      store.recordBatchState(freshBatch.project, freshBatch.id, {
+        op: 'task', key: task.key, status: 'running', run: runId, attempts: attempt, run_started: true,
+      });
+    } catch (e) {
+      // A run the batch could not write down does not go on: the task is started again later.
+      bLive.delete(task.key);
+      if (!bLive.size) liveTasks.delete(freshBatch.id);
+      runner.stopLive(runId).catch(noted);
+      throw e;
+    }
     syncBatchProgress(freshBatch.id, task.key);
     notifyActive();
 
@@ -656,7 +677,7 @@ export function createBatches({
   function schedulePump() {
     if (stopping) return;
     if (pumping) { repump = true; return; }
-    setImmediate(() => { pump().catch((e) => log(`batches: ${e.message}`)); });
+    setImmediate(() => { pump().catch((e) => { noted(e); if (diskFull(e)) scheduleIdlePump(roomMs); }); });
   }
 
   async function pump() {

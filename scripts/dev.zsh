@@ -43,9 +43,12 @@ case $1 in
   start)
     shift
     KEYS=()
-    for ((i = 1; i < $#; i++)); do [[ ${@[i]} == --keys ]] && KEYS=(--keys ${@[i + 1]}); done
+    for ((i = 1; i <= $#; i++)); do
+      [[ ${@[i]} == --keys ]] && KEYS=(--keys ${@[i + 1]})
+      [[ ${@[i]} == --keys=* ]] && KEYS=(--keys ${${@[i]}#--keys=})
+    done
     if [[ -n $(pids) ]]; then
-      ON=$(ps -o command= -p $(pids))
+      ON=${"$(ps -o command= -p $(pids))"/ --data=/ --data }
       if [[ $(noted) != $(pids) && $ON == *" --data "* && $ON != *" --data $DATA"(| *) && $ON != *" --data ${DATA:A}"(| *) ]]; then
         print "port $PORT has a cut0 on another data folder already. Start this one on another port: CUT0_PORT=$((PORT + 1)) zsh scripts/dev.zsh start"; exit 1
       fi

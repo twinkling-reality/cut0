@@ -1,6 +1,6 @@
 # Update cut0
 
-1. Make a backup to go back to: `node bin/cut0.mjs backup`.
+1. Make a backup to go back to: `node bin/cut0.mjs backup`. cut0 never deletes one made this way.
 2. Stop cut0: `zsh scripts/dev.zsh stop`. If it [starts at login](start-at-login.md), use
    `node bin/cut0.mjs service uninstall`, so that nothing starts it in the middle of the update.
 3. In the clone, get the new version: `git pull`.

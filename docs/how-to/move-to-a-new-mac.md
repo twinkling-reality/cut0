@@ -61,7 +61,7 @@ If the old Mac is gone and you have a backup and the key folder: put the key fol
 above, then
 
 ```sh
-node bin/cut0.mjs restore "/Volumes/Backups/cut0-20260102T020000Z-e1240.db" --data ../cut0-data
+node bin/cut0.mjs restore "/Volumes/Backups/cut0-20260102T020000Z-e1240-3f9a0c21.db" --data ../cut0-data
 ```
 
 and start cut0. Proxies and posters are not in a backup. cut0 makes them again when it ingests the

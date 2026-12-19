@@ -16,7 +16,9 @@ with mode 700 and every file in it 600. It holds:
 - Proxies, posters, previews and exports.
 - The footage reader, built from `native/cut0-extract.swift` at the first ingest.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.
-- `backups/`: nightly backups, unless `--backups` names another folder.
+- `backups/`: the [backups](../how-to/back-up-and-restore.md), unless `--backups` names another folder.
+- `key-folder.json`: the key folder of the last start. cut0 says it to you when it finds no key, and never
+  looks for a key because of it.
 - `cut0.db.replaced-<time>`, with its `-wal` and `-shm` files when it had them: a database that
   [`cut0 restore`](cli.md#restore) put a backup in the place of. cut0 never reads or deletes it.
 - `daemon.log`, when started with `scripts/dev.zsh` or as a [service](../how-to/start-at-login.md).

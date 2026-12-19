@@ -92,9 +92,10 @@ export function buildMatcher(values) {
 }
 
 export function createOutputFilter({ store, dataDir, keyDir = null, footage = [], notes = [], log = () => {} }) {
-  let nCache = { head: -1, values: [] };
+  let nCache = { head: null, values: [] };
   function nValues() {
-    const h = store.head().id;
+    // By its hash: after a write that failed, the next event takes the same number.
+    const h = store.head().hash;
     if (nCache.head === h) return nCache.values;
     const set = new Set([dataDir, keyDir, ...footage, ...notes].filter(Boolean));
     const folders = new Set(store.allFolders());

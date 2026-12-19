@@ -45,7 +45,7 @@ export const SOON_MS = 60000;
 export const TRIES = 5;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
 
 // The words for a folder another cut0 has: one plain line.
 export function inUseLine({ pid = null, port = null, state = null, older = false, what = null, keys = false, dir }) {

@@ -1,16 +1,23 @@
 // Backups: VACUUM INTO a private folder while the daemon runs, only when the log has new events,
 // the newest seven kept; a backup holds the whole chained log; one put back by hand needs --accept-log
 // because the head kept in the key folder is newer (cut0 restore settles that: restore.test.mjs). A
-import { test } from 'node:test';
+// night that was missed is made up for, and what cut0 doctor says of the backups. Which ones are deleted:
+// only nights of the same log, never the one just made, and never the newest whose log holds together,
+// also when the clock was wrong.
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { tmpDir, startTestDaemon, request, tool, mint, bearer, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { backupNow, backupsSeen, listBackups, nextRun, nightMissed, scheduleBackups } from '../src/backup.mjs';
-import { openStore } from '../src/store.mjs';
+import { DAEMON, openStore } from '../src/store.mjs';
+import { chainBreak } from '../src/log-check.mjs';
+import { restore } from '../src/restore.mjs';
+import { runDoctor } from '../src/doctor.mjs';
 
 const ok = (r) => { assert.ok(r.status < 300, `${r.status} ${r.text}`); return r.json; };
 const eventsIn = (file) => {
@@ -85,10 +92,10 @@ test('restoring a backup: the daemon will not start on it until --accept-log, th
 test('the newest seven backups are kept; the nightly run falls at the next 3:00', () => {
   const dir = tmpDir('backup-keep');
   const db = new DatabaseSync(path.join(dir, 'cut0.db'));
-  db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT)');
+  db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT, hash TEXT)');
   const t0 = Date.UTC(2026, 0, 1);
   for (let i = 1; i <= 9; i++) {
-    db.prepare('INSERT INTO events (kind) VALUES (?)').run('x');
+    db.prepare('INSERT INTO events (kind, hash) VALUES (?, ?)').run('x', String(i).repeat(64));
     const r = backupNow(db, path.join(dir, 'backups'), { now: new Date(t0 + i * 86400000) });
     assert.equal(r.head, i);
   }
@@ -104,8 +111,8 @@ test('the newest seven backups are kept; the nightly run falls at the next 3:00'
 
 function log(dir, times) {
   const db = new DatabaseSync(path.join(dir, 'cut0.db'));
-  db.exec('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time TEXT)');
-  const add = (t) => db.prepare('INSERT INTO events (time) VALUES (?)').run(t.toISOString());
+  db.exec('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time TEXT, hash TEXT)');
+  const add = (t) => db.prepare('INSERT INTO events (time, hash) VALUES (?, ?)').run(t.toISOString(), crypto.createHash('sha256').update(t.toISOString()).digest('hex'));
   for (const t of times) add(t);
   return { db, add };
 }
@@ -174,4 +181,178 @@ test('after an older backup was put back, a newer one of the same length does no
   assert.match(seen(Date.UTC(2026, 5, 9)).line, /2 days ago, and holds everything in the log\./);
   assert.equal(seen(Date.UTC(2026, 5, 30)).ok, true, 'an old backup of a log nothing was written to is a good one');
   db.close();
+});
+
+// ---------- which backups stay ----------
+
+const KEY = Buffer.alloc(32, 5);
+const whole = (file) => chainBreak(file, KEY);
+const at = (day, hour = 12) => new Date(2026, 5, day, hour);
+// A real log with a key, in a data folder of its own, on a clock that can be set.
+function real(dir, name, { key = KEY, backups = path.join(dir, name, 'backups') } = {}) {
+  fs.mkdirSync(path.join(dir, name), { recursive: true });
+  const w = { data: path.join(dir, name), backups, now: at(1), n: 0 };
+  w.store = openStore(path.join(w.data, 'cut0.db'), { key, now: () => w.now.getTime() });
+  closing.push(() => { try { w.store.close(); } catch { /* closed by the test */ } });
+  w.write = (n = 1) => { for (let i = 0; i < n; i++) w.store.createProject({ ...DAEMON, time: w.now.toISOString() }, { id: `quay-${++w.n}`, title: `Made up ${name}` }); };
+  w.night = (day, o = {}) => { w.now = at(day, 3); w.write(); return backupNow(w.store.db, w.backups, { now: w.now, whole, ...o }); };
+  w.hand = (day, hour = 12) => backupNow(w.store.db, w.backups, { now: at(day, hour), force: true, hand: true, whole });
+  w.names = (now = w.now) => listBackups(w.backups, { now }).map((b) => b.name);
+  w.days = () => listBackups(w.backups, { now: w.now }).map((b) => `${new Date(b.time.replace(/^(....)(..)(..)T(..)(..)(..)Z$/, '$1-$2-$3T$4:$5:$6Z')).getDate()}${b.hand ? ' hand' : ''}${b.broken ? ' broken' : ''}`);
+  return w;
+}
+const closing = [];
+after(() => { for (const f of closing) f(); });
+
+test('a backup says which log it is of, and one made by hand says so', () => {
+  const w = real(tempDir('backup-names'), 'a');
+  const mark = () => w.store.db.prepare('SELECT hash FROM events WHERE id = 1').get().hash.slice(0, 8);
+  const n = w.night(2);
+  const h = w.hand(2);
+  assert.match(n.name, new RegExp(`^cut0-\\d{8}T\\d{6}Z-e${w.store.head().id}-${mark()}\\.db$`));
+  assert.match(h.name, new RegExp(`^cut0-\\d{8}T\\d{6}Z-e${w.store.head().id}-${mark()}-hand\\.db$`));
+  assert.deepEqual([n.broken, h.broken, n.events, whole(path.join(w.backups, n.name))], [null, null, w.store.head().id, null]);
+});
+
+test('the clock was ahead for seven nights and is put right: the backup just made stays, and nights go on', () => {
+  const w = real(tempDir('backup-ahead'), 'a');
+  for (let d = 20; d <= 26; d++) w.night(d);
+  w.now = at(10, 9);
+  assert.equal(nightMissed(w.store.db, w.backups, w.now), true, 'nights that are still to come do not stand for tonight');
+  const r = w.night(10);
+  assert.ok(fs.existsSync(path.join(w.backups, r.name)), 'the one just made is there');
+  assert.deepEqual(r.pruned.length, 1);
+  assert.equal(w.names()[0], r.name, 'and is the newest');
+  assert.equal(nightMissed(w.store.db, w.backups, at(10, 12)), false);
+  assert.equal(nightMissed(w.store.db, w.backups, at(11, 9)), true);
+  // The days the wrong clock had named come: the newest is still the one that holds the most.
+  for (let d = 18; d <= 21; d++) { const b = w.night(d); assert.equal(w.names()[0], b.name, `night ${d}`); }
+  assert.equal(nightMissed(w.store.db, w.backups, at(22, 9)), true);
+});
+
+test('the clock goes back a day: the backup that holds more is listed and offered first', async () => {
+  const dir = tempDir('backup-back');
+  const w = real(dir, 'a');
+  const first = w.night(12);
+  const second = w.night(11);
+  assert.ok(second.head > first.head);
+  assert.deepEqual(w.names(at(13)), [second.name, first.name]);
+  const r = await restore({ dataDir: w.data, root: path.join(dir, 'keys') });
+  assert.match(r.lines.at(-1), new RegExp(`restore ${second.name} `));
+});
+
+test('restore lists the backups of this log first, says which were made by hand or cannot be put back, and offers one that can', async () => {
+  const dir = tempDir('backup-list');
+  const backups = path.join(dir, 'shared');
+  const [a, b] = [real(dir, 'a', { backups }), real(dir, 'b', { backups })];
+  const good = a.night(2);
+  const hand = a.hand(3);
+  const bad = a.night(4, { whole: () => 2 });
+  const other = b.night(5);
+  const old = 'cut0-20250101T030000Z-e1.db';
+  fs.copyFileSync(path.join(backups, other.name), path.join(backups, old));
+  const r = await restore({ dataDir: a.data, root: path.join(dir, 'keys'), backupsDir: backups });
+  assert.deepEqual(r.lines.map((l) => l.trim().split('  ')[0]).slice(1, -1), [bad.name, hand.name, good.name, 'Of another log than the one of this data folder:', other.name, old]);
+  assert.match(r.lines[1], /-broken\.db .*Its log does not hold together, so it cannot be put back$/);
+  assert.match(r.lines[2], /, made by hand$/);
+  assert.match(r.lines.at(-1), new RegExp(`restore ${hand.name} `));
+});
+
+test('an older backup put back: the newest is the one of the log as it went on, not the longer one from before', () => {
+  const dir = tempDir('backup-put-back');
+  const w = real(dir, 'a');
+  const short = w.night(2);
+  w.write(5);
+  const long = w.night(3);
+  const b = real(dir, 'b', { backups: w.backups });
+  b.store.close();
+  fs.rmSync(path.join(b.data, 'cut0.db'));
+  fs.copyFileSync(path.join(w.backups, short.name), path.join(b.data, 'cut0.db'));
+  b.store = openStore(path.join(b.data, 'cut0.db'), { key: KEY, now: () => b.now.getTime() });
+  b.n = 100;
+  const on = b.night(4);
+  assert.ok(on.head < long.head);
+  assert.deepEqual(b.names(at(5)), [on.name, long.name, short.name]);
+});
+
+test('seven backups made by hand take away no night, and stay', () => {
+  const w = real(tempDir('backup-hand'), 'a');
+  for (let d = 2; d <= 8; d++) w.night(d);
+  for (let i = 0; i < 8; i++) assert.deepEqual(w.hand(8, 10 + i).pruned, []);
+  const r = w.night(9);
+  assert.equal(r.pruned.length, 1);
+  assert.deepEqual([w.days().filter((d) => /hand/.test(d)).length, w.days().filter((d) => !/hand/.test(d))], [8, ['9', '8', '7', '6', '5', '4', '3']]);
+  assert.equal(nightMissed(w.store.db, w.backups, at(10, 9)), true);
+  w.hand(10, 8);
+  assert.equal(nightMissed(w.store.db, w.backups, at(10, 9)), true, 'one made by hand is not the night\'s');
+});
+
+test('two data folders with one backups folder, and backups from before the name said the log: each counts its own alone', async () => {
+  const dir = tempDir('backup-two');
+  const backups = path.join(dir, 'shared');
+  const [busy, quiet] = [real(dir, 'busy', { backups }), real(dir, 'quiet', { backups })];
+  const only = quiet.night(2);
+  const old = ['cut0-20250101T030000Z-e3.db', 'cut0-20250102T030000Z-e4.db'];
+  for (const f of old) fs.copyFileSync(path.join(backups, only.name), path.join(backups, f));
+  for (let d = 2; d <= 14; d++) busy.night(d);
+  const left = busy.names();
+  for (const f of [only.name, ...old]) assert.ok(left.includes(f), `${f} stays`);
+  assert.equal(left.length, 7 + 3);
+  assert.equal(nightMissed(quiet.store.db, backups, at(14, 9)), true, 'the nights of the other log are not its own');
+  // The doctor of each speaks of its own.
+  quiet.store.close();
+  const ask = async (w) => (await runDoctor({ dataDir: w.data, keyDir: path.join(dir, 'keys'), backupDir: backups, port: 1, claudeProjects: path.join(dir, 'chats'), agentsDir: path.join(dir, 'agents') })).checks.find((c) => c.id === 'backups');
+  const seen = await ask(quiet);
+  assert.match(seen.line, /^The newest of \d in .* 7 there are of another log\./);
+  for (const f of [only.name, ...old]) fs.rmSync(path.join(backups, f));
+  const none = await ask(quiet);
+  assert.deepEqual([none.state, /^There is no backup in .* kept in this data folder only\. 7 there are of another log\./.test(none.line)], ['missing', true], none.line);
+});
+
+test('a log changed while cut0 ran on: the last whole night stays, the others say what they are, and the doctor says it', async () => {
+  const dir = tempDir('backup-changed');
+  const w = real(dir, 'a');
+  w.write(3);
+  const good = w.night(2);
+  const db = new DatabaseSync(path.join(w.data, 'cut0.db'));
+  db.exec('DROP TRIGGER events_no_update');
+  db.prepare("UPDATE events SET payload = replace(payload, 'Made up', 'Changed') WHERE id = 2").run();
+  db.close();
+  for (let d = 3; d <= 14; d++) {
+    const r = w.night(d);
+    assert.equal(r.broken, 2, `night ${d}`);
+    assert.ok(fs.existsSync(path.join(w.backups, good.name)), `night ${d}: the last whole one stays`);
+  }
+  assert.deepEqual(w.days(), ['14', '13', '12', '11', '10', '9', '8'].map((d) => `${d} broken`).concat('2'));
+  w.store.close();
+  const ask = async () => (await runDoctor({ dataDir: w.data, keyDir: path.join(dir, 'keys'), port: 1, claudeProjects: path.join(dir, 'chats'), agentsDir: path.join(dir, 'agents') })).checks.find((c) => c.id === 'backups');
+  const seen = await ask();
+  assert.equal(seen.state, 'missing');
+  assert.match(seen.line, /^The newest in .* cannot be used: the log in it does not hold together\. The newest that can was made/);
+  fs.rmSync(path.join(w.backups, good.name));
+  assert.match((await ask()).line, /^None of the 7 backups in .* can be used: the log in it does not hold together\./);
+});
+
+test('the doctor opens the newest backup: one that is damaged is not called ready', async () => {
+  const dir = tempDir('backup-torn');
+  const w = real(dir, 'a');
+  w.now = new Date(Date.now() - 3600000);
+  w.write(40);
+  const b = backupNow(w.store.db, w.backups, { whole });
+  w.store.close();
+  const ask = async () => (await runDoctor({ dataDir: w.data, keyDir: path.join(dir, 'keys'), port: 1, claudeProjects: path.join(dir, 'chats'), agentsDir: path.join(dir, 'agents') })).checks.find((c) => c.id === 'backups');
+  assert.equal((await ask()).state, 'ready');
+  fs.writeFileSync(path.join(w.backups, b.name), 'not a database any more '.repeat(400));
+  const seen = await ask();
+  assert.deepEqual([seen.state, /^The backup in .* cannot be used: it does not open as a database/.test(seen.line)], ['missing', true], seen.line);
+});
+
+test('what a backup that was cut off left behind is taken away by the next one', () => {
+  const w = real(tempDir('backup-part'), 'a');
+  fs.mkdirSync(w.backups);
+  const pid = spawnSync(process.execPath, ['-e', '']).pid;
+  const left = ['.cut0-20260601T030000Z-e3.db.part-PID', '.cut0-20260601T030000Z-e3.db.part-PID-journal'].map((f) => f.replace('PID', pid));
+  for (const f of [...left, '.cut0-20260601T030000Z-e3.db.part-1']) fs.writeFileSync(path.join(w.backups, f), 'cut off');
+  const r = w.night(2);
+  assert.deepEqual(fs.readdirSync(w.backups).sort(), ['.cut0-20260601T030000Z-e3.db.part-1', r.name], 'one still being written by another program is left');
 });

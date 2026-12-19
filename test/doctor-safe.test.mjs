@@ -201,7 +201,7 @@ test('the steps of the page about backups put a backup in, keep the old database
   assert.ok(all > inBackup && fs.statSync(path.join(w.data, 'cut0.db-wal')).size > 0);
   const name = fs.readdirSync(path.join(w.data, 'backups')).sort().pop();
   const shell = (lines) => new Promise((resolve) => {
-    fs.writeFileSync(w.at('typed'), `set -e\n${lines.replaceAll('../cut0-data', w.data.replaceAll(' ', '\\ ')).replace('cut0-20260101T030000Z-e1200.db', name)}`);
+    fs.writeFileSync(w.at('typed'), `set -e\n${lines.replaceAll('../cut0-data', w.data.replaceAll(' ', '\\ ')).replace('cut0-20260101T030000Z-e1200-3f9a0c21.db', name)}`);
     execFile('/bin/zsh', ['-f', w.at('typed')], { cwd: ROOT, env: w.env }, (err, out, errout) => resolve({ code: err ? err.code : 0, all: out + errout }));
   });
   for (const s of ['aside', 'put']) { const r = await shell(step[s]); assert.equal(r.code, 0, r.all); }

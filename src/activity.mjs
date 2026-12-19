@@ -39,6 +39,7 @@ import { sha256 } from './redact.mjs';
 import { keyIn, withoutKeys } from './own-keys.mjs';
 import { treesOf } from './trees.mjs';
 import { jsonBufLength, getPushedIds } from './media.mjs';
+import { diskFull, undo } from './sqlite-safe.mjs';
 
 const flushByDb = new WeakMap();
 const pendingByDb = new WeakMap();
@@ -386,6 +387,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   const sealed = (v) => mapTree(v, { onString: unsecret });
   const db = {
     exec: (sql) => base.exec(sql),
+    get isTransaction() { return base.isTransaction; },
     prepare(sql) {
       const st = base.prepare(sql);
       const by = (fn) => (...a) => fn.apply(st, a.map(sealed));
@@ -457,8 +459,8 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         head.offset = nextEnd;
         if (head.offset >= head.ids.length) pendingPushed.shift();
       } catch {
-        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
-        pendingPushed.length = 0;
+        // Nothing of this lot was written, as on a full disk: it waits for the next call or read.
+        try { undo(db); } catch { /* closed */ }
         return;
       }
       if (pendingPushed.length) scheduleFlush();
@@ -470,17 +472,16 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     if (!pendingPushed.length) return;
     db.exec('BEGIN');
     try {
-      while (pendingPushed.length) {
-        const head = pendingPushed[0];
-        insertPushedSlice(head.callId, head.ids, head.offset, head.ids.length);
-        pendingPushed.shift();
-      }
+      for (const p of pendingPushed) insertPushedSlice(p.callId, p.ids, p.offset, p.ids.length);
       db.exec('COMMIT');
     } catch (e) {
-      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      undo(db);
       throw e;
     }
+    pendingPushed.length = 0;
   }
+  // Before a read: what cannot be written now is left out of the read, which still answers.
+  function flushed() { try { flushPending(); } catch (e) { if (!diskFull(e)) throw e; } }
   flushByDb.set(db, flushPending);
   pendingByDb.set(db, pendingPushed);
   const recordsFor = db.prepare('SELECT record, change, kind FROM call_records WHERE call = ? ORDER BY rowid LIMIT ?');
@@ -703,7 +704,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       for (const r of rows) apply(r);
       db.exec('COMMIT');
     } catch (e) {
-      db.exec('ROLLBACK');
+      undo(db);
       throw e;
     }
     grow(trees, lane, -freed, ROW_FIXED * (1 - prev.length) + grew);
@@ -798,7 +799,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       }
       db.exec('COMMIT');
     } catch (e) {
-      db.exec('ROLLBACK');
+      undo(db);
       throw e;
     }
     for (const [lane, n] of delta) grow(trees, lane, 0, n);
@@ -935,7 +936,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         db.exec('COMMIT');
         if (id > lastRowId) lastRowId = id;
       } catch (e) {
-        db.exec('ROLLBACK');
+        undo(db);
         throw e;
       }
       if (deferPushed) {
@@ -972,7 +973,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         db.exec('COMMIT');
         if (id > lastRowId) lastRowId = id;
       } catch (e) {
-        db.exec('ROLLBACK');
+        undo(db);
         throw e;
       }
       notify();
@@ -997,14 +998,14 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
       if (!Number.isInteger(door) || !Number.isInteger(external) || door === external) return false;
       db.exec('BEGIN');
       try {
-        if (linkOf.get(door) || linkOf.get(external) || !exists.get(door) || !exists.get(external)) { db.exec('ROLLBACK'); return false; }
+        if (linkOf.get(door) || linkOf.get(external) || !exists.get(door) || !exists.get(external)) { undo(db); return false; }
         insertLink.run(door, external, 'door');
         insertLink.run(external, door, 'external');
         db.exec('COMMIT');
         notify();
         return true;
       } catch (e) {
-        db.exec('ROLLBACK');
+        undo(db);
         throw e;
       }
     },
@@ -1033,9 +1034,9 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
 
     flush: flushPending,
     pendingPushedSnapshot: () => pendingPushed,
-    get(id) { flushPending(); return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
+    get(id) { flushed(); return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
     // Calls after a call id, oldest first, as the calls list shows each one: where a reader of new rows goes on.
-    after(id, limit = 100) { flushPending(); return afterQ.all(id, limit).map((r) => callOut(r)); },
+    after(id, limit = 100) { flushed(); return afterQ.all(id, limit).map((r) => callOut(r)); },
     lastProjectTime(project) { return lastProjectQ.get(project)?.time ?? null; },
     // A lane and each lane under it (<lane>.<sub>): its steps kept, the times of its first and last,
     // and its last step as the calls list shows it.
@@ -1079,7 +1080,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // door's row, with the connector's as its link, unless the list is of the connector's lane. By
     // an asset, it also lists the reads of it kept in prunes, by lane (pruned_reads).
     list({ lane, tool, project, since, until, record, before, limit = 100 } = {}) {
-      flushPending();
+      flushed();
       const where = [];
       const args = [];
       const add = (sql, v) => { where.push(sql); args.push(v); };

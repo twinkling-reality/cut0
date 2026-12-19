@@ -84,7 +84,7 @@ test('the serve options an install keeps, as absolute paths; options for one sta
   assert.deepEqual(service.optionsOf(['--keys', '/k', '--footage', '/a', '--footage', '/b', '--remux-hevc', '--max-runs', '2', '--from-later', 'x']),
     { options: { footage: ['/a', '/b'], notes: [], keys: '/k', 'remux-hevc': true, 'max-runs': '2' }, unknown: '--from-later' });
   // Every option serve takes is either kept or refused here, so a new one is not dropped unsaid.
-  const serve = /const wrong = unknownOption\(a, \{ command: 'serve'([\s\S]*?)\n    case 'demo'/.exec(fs.readFileSync(path.join(ROOT, 'bin', 'cut0.mjs'), 'utf8'))[1];
+  const serve = /\n    case 'serve'([\s\S]*?)\n    case 'demo'/.exec(fs.readFileSync(path.join(ROOT, 'bin', 'cut0.mjs'), 'utf8'))[1];
   const taken = new Set([...serve.matchAll(/\ba\.(\w+)|\ba\['([\w-]+)'\]/g)].map((m) => m[1] ?? m[2]));
   assert.ok(taken.size > 15);
   for (const k of taken) {
