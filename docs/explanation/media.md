@@ -53,7 +53,9 @@ lines, sound events and Vision labels at their own times, moments, a song's sect
 lift"), the owner's words, claims and notes. Answers are moments (asset, time range, kind, and the
 text with the matched words as offsets), grouped per asset with a count, and paged. They rank by the
 words matched, then the owner's words and notes, speech, moments, music and claims, Vision labels,
-and sound events. Unsure sound events are left out, and so are held media and held ranges.
+and sound events. Unsure sound events are left out, and so are held media and held ranges. A clip is
+found by its name too (kind `name`: the one the owner gave it, else its file's) when every word typed
+is in it, held or not. Agents do not search names.
 
 macOS names what it sees and hears in its own codes (`sunset_sunrise`, `balloon_hotair`). cut0 keeps
 them as they came and says them in plain words, from one list (`src/board/label-words.js`): "sunset or

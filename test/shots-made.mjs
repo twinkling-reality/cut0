@@ -741,7 +741,9 @@ openShots({ api: createApi(), project: 'film', title: ${JSON.stringify(TITLE)}, 
 // it can be moved through. `movie`: the path of the made-up movie file; `long`: the path of the
 // 12 s one. `keeper`: what the owner keeps, locks and asks back (keeps-made.mjs), which answers
 // those reads, marks the story and the shots as the daemon does, and takes his acts (each kept in
-export async function serveShots({ story = madeStory(), shots = madeShots(), movie, long, keeper = null } = {}) {
+// `acts` as sent); with none, nothing is kept, locked or asked, and no act is taken. `said`: what he said
+// in words (src/said.mjs).
+export async function serveShots({ story = madeStory(), shots = madeShots(), movie, long, keeper = null, said = [] } = {}) {
   const reads = [];
   const refused = [];
   const refusedStills = [];
@@ -761,6 +763,7 @@ export async function serveShots({ story = madeStory(), shots = madeShots(), mov
     if (p === '/shots-test.html') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return res.end(PAGE); }
     if (p === '/api/board/story') return url.searchParams.get('project') === PROJECT && story ? json(keeper ? keeper.story(story) : story) : json({ error: 'no story' }, 404);
     if (p === '/api/board/keeps') return json(keeper ? keeper.keeps() : { project: PROJECT, kept_shots: [], locked_parts: [], line: '0 shots kept, 0 parts locked.' });
+    if (p === '/api/board/said') return json({ project: PROJECT, said });
     if (p === '/api/board/asks') return json(keeper ? keeper.asks(url.searchParams.get('status') ?? 'all') : { project: PROJECT, asks: [] });
     if (p === '/api/board/lanes') return json(keeper ? keeper.lanes() : { lanes: [] });
     if (req.method === 'POST' && keeper && (p === '/api/owner/begin' || p === '/api/owner/finish')) {

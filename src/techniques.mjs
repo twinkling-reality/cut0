@@ -649,7 +649,8 @@ export function looksFor(ctx, sigMap, clipsOf = (id) => [id]) {
       for (const id of clipsOf(clip)) {
         const v = sigMap.get(id)?.get('vision.frames');
         if (!v) continue;
-        got = ctx.reader.owner ? v : underHold({ name: 'vision.frames', value: v }, ctx.mergedHoldOf(id))?.value ?? null;
+        const hold = ctx.mergedHoldOf(id);
+        got = ctx.reader.owner && hold !== true ? v : underHold({ name: 'vision.frames', value: v }, hold)?.value ?? null;
         if (got) break;
       }
       kept.set(clip, got ? { frames: (got.frames ?? []).filter((f) => Number.isFinite(f?.t)).sort((a, b) => a.t - b.t) } : null);

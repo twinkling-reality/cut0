@@ -66,31 +66,10 @@
 @supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video, .chapters .chapter-leaving, .chapters .chapter-leaving > img { corner-shape: squircle; } }
 .chapters .chapter-chosen, .chapters .chapter-asked-place { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
 .chapters .chapter-reading { width: 100%; max-width: 60ch; margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
-.chapters .chapter-reading p { margin: 0 0 var(--row); }
-.chapters .reading-context, .chapters .reading-who, .chapters .reading-status { color: var(--ink-3); }
+.chapters .chapter-reading > p { margin: 0 0 var(--row); }
+.chapters .reading-status { color: var(--ink-3); }
 .chapters .reading-said { color: var(--ink-2); }
 .chapters .reading-reason { margin: 0 0 var(--row); }
-
-.chapters .chapter-reading .reading-who { margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); }
-.chapters .chapter-reading .reading-question { margin-bottom: var(--gap); font-weight: var(--name-weight); }
-.chapters .chapter-reading .reading-his, .chapters .chapter-reading .reading-asked { margin-bottom: var(--gap); color: var(--ink-3); }
-.chapters .reading-plan, .chapters .reading-answers { list-style: none; margin: 0 0 var(--gap); padding: 0; }
-.chapters .reading-answers { display: flex; flex-direction: column; gap: var(--row); }
-.chapters .reading-choice { display: flex; align-items: flex-start; gap: var(--row); padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
-.chapters .reading-choice .frame-key { flex: none; }
-.chapters .reading-choice.on .frame-key { background: var(--ink); color: var(--page); }
-.chapters .reading-choice:not(.on):hover .frame-key { background: var(--hair); }
-.chapters .reading-choice:active { transform: scale(0.97); transform-origin: 0 50%; }
-@media (prefers-reduced-motion: reduce) { .chapters .reading-choice { transition: none; } .chapters .reading-choice:active { transform: none; } }
-.chapters .reading-answer { min-width: 0; padding: 2px 0; }
-/* The answer whose picture is in hand, as that picture's own name. */
-.chapters .reading-answer.in-hand > span:first-child { font-weight: 600; }
-.chapters .reading-note { display: block; color: var(--ink-3); }
-.chapters .reading-context { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-/* What a post says is read, not only glanced at: more of it before W. */
-.chapters .reading-context.whole { -webkit-line-clamp: 6; white-space: pre-line; color: var(--ink-2); }
-.chapters .reading-context.open { display: block; white-space: pre-line; -webkit-line-clamp: none; color: var(--ink); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
-.chapters .reading-context.open.scrolling { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 /* A version's reading: a plain list, a pale label column, then the text. */
 .chapters .reading-list { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--block); row-gap: var(--row); margin: 0; }
 .chapters .reading-list dt { color: var(--ink-3); }

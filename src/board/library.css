@@ -32,6 +32,12 @@
 .library .lib-measure { visibility: hidden; left: -10000px; right: auto; top: 0; }
 .library .lib-measure > span { max-width: none; white-space: pre; overflow: visible; }
 .library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
+/* One held whole has no picture: its words stand in the picture's place. */
+.library .lib-cell.away .lib-pic, .library .lib-result.away .lib-pic, .library .lib-result:not(.away) .lib-away { display: none; }
+.library .lib-cell.away .lib-cell-name { justify-content: center; }
+.library .lib-cell.away:hover .lib-cell-name { color: var(--ink); }
+.library .lib-cell.held .lib-cell-name > span { text-overflow: ellipsis; }
+.library .lib-away { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); }
 @supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
 /* The pointer over a clip not in hand: its picture's corner marks at low strength (over a found
    row, the hover band of board.css); over a moment, its
@@ -86,6 +92,7 @@
 .library .lib-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
 .library .lib-rows.open dd { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .library .lib-rows:not(.open) .lib-said-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library .lib-finder { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .library .lib-rows dd.lib-pale { margin: 0; align-self: center; }
 .library .lib-said-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .library .lib-said-line + .lib-said-line { margin-top: 4px; }

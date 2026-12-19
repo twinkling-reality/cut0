@@ -21,6 +21,9 @@
 //            what its agent calls it, what the technique does to who watches, its places as the Library's
 //            strip of small pictures (eight at a time, the film's first), and its facts. "/" opens the one
 //            panel, which asks an agent for the technique somewhere else. A rule: the shot in hand large,
+//            the rule, its facts; a suggestion: asked as every question is (question.js), the rule, then the
+//            words it rests on, then the answers on their numbers. The panel is also where a rule is written
+//            and changed, and where a drop is taken back with the key that dropped it, while the page is open
 //
 // Reads, all from this daemon only: /api/board/techniques (where each stands, technique-places.mjs),
 // /api/board/concepts (the guide: what each is and does; with a project where it was measured in the footage),
@@ -76,6 +79,8 @@ const STILLS_ASKED = 24;
 // The panel where a rule is answered or written: as wide as the film's. Under a shot and over it
 // the same space; a shot that would stand less high than this is left out.
 const PANEL_WIDE = 400;
+// A question's lines break as they do on the film (chapters.js WORDS).
+const QUESTION_WIDE = 440;
 const SHOT_LEAST = 88;
 // The one line under that shot, and the space over it.
 const SHOT_LINE = NAME_TOP + NAME_LINE;
@@ -818,6 +823,7 @@ const saidOf = (c, said) => ([labelFor(c), c.id, ...list(c.altLabel)].some((x) =
 function drawRight(lay, H) {
   if (onRule()) return drawRule(lay);
   T.rules.draw(T.el, {});
+  T.rules.drawAsked(T.el, {});
   const P = T.parts;
   P.under.hidden = true;
   const c = chosenConcept();
@@ -903,6 +909,9 @@ function drawLarge(lay, ex, w, ph, y = lay.top) {
   large.dataset.asset = ex.asset;
 }
 
+// A rule: its words and its facts first, at the same place for every rule, or, of one to be answered, the
+// question block (rules.js drawAsked); then the shot in hand large, then the panel of a rule he writes
+// or changes, its bottom edge on the frame's. The picture has what room the others leave,
 // the same for every shot of the rule, so stepping through them moves no word.
 function drawRule(lay) {
   const P = T.parts;
@@ -920,8 +929,10 @@ function drawRule(lay) {
   P.words.replaceChildren(...kids);
   P.words.dataset.id = T.open;
   Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px`, maxHeight: '' });
-  const tall = T.rules.draw(T.el, { x: lay.right.x, w: Math.min(PANEL_WIDE, rw), top: lay.top, bottom: lay.bottom, calm: calmNow() });
-  const words = r ? P.words.scrollHeight : 0;
+  const place = { x: lay.right.x, w: Math.min(PANEL_WIDE, rw), top: lay.top, bottom: lay.bottom, calm: calmNow() };
+  const asked = T.rules.drawAsked(T.el, { ...place, w: Math.min(QUESTION_WIDE, rw) });
+  const tall = T.rules.draw(T.el, place);
+  const words = r ? P.words.scrollHeight : asked;
   const room = lay.bottom - lay.top - (words ? words + 24 : 0) - (tall ? tall + 24 : 0) - SHOT_LINE;
   const box = Math.min(room, (rw * 9) / 16);
   const shown = !!ex && box >= SHOT_LEAST;
@@ -1032,6 +1043,8 @@ function stopPlay() {
   T.play.el.remove();
   T.play = null;
 }
+// What Space plays: the thing in the large picture, while it shows, where it has a movie or cut0 can make one.
+const playable = () => { const ex = T.parts.large.style.display === 'none' ? null : shownExample(); return ex && (T.clips.get(ex.asset)?.url || ex.at?.version) ? ex : null; };
 // Plays a range of a movie in the large picture's place, from its start; it stops at its end, or with
 // Space or Escape. A version's movie is shown at its own shape.
 function run(url, from, to, own = false) {
@@ -1054,7 +1067,7 @@ function run(url, from, to, own = false) {
 async function play() {
   if (T.play) { stopPlay(); draw(); return; }
   const me = T;
-  const ex = shownExample();
+  const ex = playable();
   if (!ex || me.want === (ex.key ?? null) && ex.key) return;
   const raw = () => { const url = me.clips.get(ex.asset)?.url; if (url) run(url, Number(ex.from_s) || 0, Number(ex.to_s) || 0); };
   if (!ex.at?.version || ex.at.as_picked) return raw();
@@ -1224,12 +1237,11 @@ function ruleCommands() {
   const x = T.rules.find(T.open);
   if (panel?.typing) return [panel.text && { id: 'done', keys: ['Return'], label: 'Then 1 or 2' }, { id: 'back', keys: ['Esc'], label: 'Back' }];
   const shots = T.shots?.length > (T.held ? 1 : 0) && { id: 'step', keys: ['←', '→'], label: 'Shots' };
-  const ex = shownExample();
-  const playing = ex && T.parts.large.style.display !== 'none' && T.clips.get(ex.asset)?.url && { id: 'play', keys: ['Space'], label: T.play ? 'Stop' : 'Play' };
-  if (panel && !standing(panel)) return [shots, { id: 'words', keys: ['/'], label: panel.mode === 'new' ? 'Words' : 'Other words' }, { id: 'back', keys: ['Esc'], label: 'Back' }];
+  const playing = playable() && { id: 'play', keys: ['Space'], label: T.play ? 'Stop' : 'Play' };
+  if (panel && !standing(panel)) return [shots, playing, { id: 'words', keys: ['/'], label: panel.mode === 'new' ? 'Words' : 'Other words' }, { id: 'back', keys: ['Esc'], label: 'Back' }];
   const rules = { id: 'groups', keys: ['↑', '↓'], label: 'Rules' };
-  if (panel?.mode === 'take') return [rules, shots, playing, { id: 'words', keys: ['/'], label: 'Your words' }];
-  if (panel) return [rules, { id: 'new', keys: ['N'], label: 'New rule' }];
+  if (panel?.mode === 'take') return [rules, shots, playing, { id: 'words', keys: ['/'], label: 'In your words' }];
+  if (panel) return [rules, playing, { id: 'new', keys: ['N'], label: 'New rule' }];
   return [rules, shots, x && { id: 'change', keys: ['Return'], label: 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
 }
 // At most four and the way back: where what can be done makes five, the groups' arrows give way and keep
@@ -1240,8 +1252,7 @@ function drawCommands(lay) {
   if (T.focus === 'search') return bar([T.list?.items.length && { id: 'results', keys: ['Return'], label: 'Techniques' }, { id: 'back', keys: ['Esc'], label: 'Back' }]);
   if (onRule()) return bar(ruleCommands());
   const c = chosenConcept();
-  const ex = shownExample();
-  const playing = ex && (T.clips.get(ex.asset)?.url || ex.at?.version) && { id: 'play', keys: ['Space'], label: T.play ? 'Stop' : 'Play' };
+  const playing = playable() && { id: 'play', keys: ['Space'], label: T.play ? 'Stop' : 'Play' };
   const ask = c && { id: 'ask', keys: ['/'], label: 'Ask for it' };
   const cmds = T.focus === 'strip'
     ? [{ id: 'step', keys: ['←', '→'], label: 'Places' }, playing, ask]

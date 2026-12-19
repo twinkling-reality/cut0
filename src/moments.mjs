@@ -583,7 +583,7 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
   const copyIdx = copyIndexOf(store, project);
   const guidanceByAsset = activeGuidanceFactsByAsset(db, project, {
     canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
-    isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
+    isHeld: (assetId, fa, fb) => ctx.mergedHoldOf(assetId) === true || (!isOwner && Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId))),
     includeCrossProject: true,
   });
 

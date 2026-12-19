@@ -14,6 +14,7 @@ import {
   round2, round3, canSeeSpeech, canSeeClass, mergeSpans, intersectSpanLists, subtractSpanList, hasLabel,
 } from './common.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
+import { peopleOf } from '../people.mjs';
 import { detectTakeGroups, measureConceptLinks } from './multicam-sync.mjs';
 import { askedWords, describedIn, findWords, isAsked, namesPeople, PEOPLE_COUNTS } from './described.mjs';
 import { projectPlaces } from '../places-infer.mjs';
@@ -25,6 +26,13 @@ import { forgettable } from '../newest.mjs';
 import { openGate } from '../heavy/gate.mjs';
 
 const queryFootageCache = forgettable();
+
+// The person asked for: a word of their name, or their number, which may be a part of another by now.
+const isNumber = (word) => /^person-\d+$/.test(word);
+const personWanted = (store, project, person) => {
+  const word = person ? person.toLowerCase() : null;
+  return word && isNumber(word) ? peopleOf(store, project).numbered(word)?.id ?? word : word;
+};
 
 // The facts an agent or the person stored of the film's clips, by clip, as this reader may have them.
 function storedFacts(store, project, reader) {
@@ -146,7 +154,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   const prof = projectClipProfiles(store, project, reader);
   if (view === 'people') {
-    const qPerson = opts.person ? opts.person.toLowerCase() : null;
+    const qPerson = personWanted(store, project, opts.person);
     const filtered = prof.people.filter((p) => !qPerson || p.id.toLowerCase() === qPerson || (p.name && p.name.toLowerCase().includes(qPerson)));
     return {
       project,
@@ -227,7 +235,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const apart = { not_described: 0, not_looked: 0, unsure: 0, time_unknown: 0, no_time_zone: 0 };
 
   const matches = [];
-  const personWant = opts.person ? opts.person.toLowerCase() : null;
+  const personWant = personWanted(store, project, opts.person);
   const candidateClips = visualHits
     ? [...visualHits.hitsByAsset.keys()].map((aid) => prof.clips.get(aid)).filter(Boolean)
     : prof.clips.values();
@@ -281,7 +289,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           personWant === 'any'
           || String(f.raw?.person ?? '').toLowerCase() === personWant
           || String(f.label ?? '').toLowerCase() === personWant
-          || String(f.label ?? '').toLowerCase().includes(personWant)
+          || (!isNumber(personWant) && String(f.label ?? '').toLowerCase().includes(personWant))
         ))
         .map((f) => [f.from_s, f.to_s]);
       spans = intersectSpanLists(spans, mergeSpans(faceSpans, 0.5));

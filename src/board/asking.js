@@ -3,9 +3,11 @@
 //
 //   who       who asks and when, on one line; what has stopped for him says so, and what an agent
 //             passed on from his chat says that
+//   pictures  the shots it is about, as what their stills are asked by
 //   question  what is asked, whole
 //   said      his own words, where an agent passed them on
 //   lines     a plan's own lines
+//   notes     what else is true of it, each a short line
 //   answers   [{ label, note, send, done }]: the answers on 1, 2, 3; `send` an owner op ({ op, ... })
 //             or several in one act, or a route of the owner's ({ route, body }); `done` how it
 //             stands once sent
@@ -15,9 +17,12 @@
 //   words     the key "/" sends his own words on it: 'answer' or 'comment'; `write(text)` is that send
 //   more      the question's background, opened with W
 //
+// The names, words and times are the reads' own; nothing here draws: question.js does, for every view.
 import { agoOf } from './chapters-agents.js';
 import { lostWords, backWords } from './kept.js';
 import { shortName } from './version-words.js';
+import { clipAsk } from './picture.js';
+import { ruleWords } from './rules.js';
 
 // How many kept shots are named in one line.
 const NAMED = 3;
@@ -39,7 +44,7 @@ export const CHANGE = 'Change your answer';
 
 export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
   const of = x.of;
-  const out = { who: whoOf(x), question: '', said: null, lines: [], answers: [], other: {}, words: null, write: null, more: null };
+  const out = { who: whoOf(x), pictures: [], question: '', said: null, lines: [], notes: [], answers: [], other: {}, words: null, write: null, more: null };
   // A version among the answers, named as it is in its part.
   const named = (v) => shortName(v, film?.byId?.get(x.scene)?.name);
   const answer = (label, send, note = null, on = false) => out.answers.push({ label, note, send, done: label, on });
@@ -108,6 +113,7 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
     const head = many ? `${of.items.length} kept shots are ${gone === of.items.length ? 'gone' : gone ? 'gone or shorter' : 'shorter'}` : `A kept shot is ${gone ? 'gone' : 'shorter'}`;
     const names = of.items.map(name).filter(Boolean);
     out.question = [head, (many ? names.slice(0, NAMED).join('; ') + (names.length > NAMED ? '; and more' : '') : names[0]) || null].filter(Boolean).join(': ');
+    out.pictures = of.items.filter((k) => typeof k.clip === 'string' && k.in_s < k.out_s).map((k) => clipAsk(project, k.clip, k.in_s, k.out_s));
     if (!many && of.items[0].text) out.said = quoted(of.items[0].text);
     answer(many ? 'Ask for them back' : 'Ask for it back', of.items.map((k) => ({ op: 'ask_agent', project, shot_back: { version: x.version, check: k.id }, ...backText(k, x.version, film) })));
     if (of.locks.length) out.more = `${labelOf(film, x.version) ?? 'This version'} also changes ${lockedAs(of.locks[0])}.`;
@@ -121,7 +127,8 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
     answer('Unlock the part', of.items.map((i) => ({ op: 'lock', project, unlock: i.id })));
     answer('Drop this version', { op: 'verdict', target: x.version, verdict: 'cut' });
   } else if (x.kind === 'rule') {
-    out.question = of.text;
+    // What it would change is shown in Techniques, which says it in the same words.
+    Object.assign(out, ruleWords({ time: x.time, ...of }, { project }));
   }
   return out;
 }

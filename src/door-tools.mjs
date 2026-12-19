@@ -24,7 +24,7 @@ import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv, readRangeUri, rateOf, isProjectRate } from './time.mjs';
 import { copyOf } from './copies.mjs';
-import { filesOf } from './held-copies.mjs';
+import { heldSince, holdsNow } from './held-copies.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { FILM } from './scenes.mjs';
@@ -1058,7 +1058,7 @@ export function createDoorTools({
       const explicitModel = checkModel(input.model);
       const answerModel = resolveModel(ctx, explicitModel);
       const who = env({ ...ctx, model: explicitModel ?? ctx.model });
-      const was = new Map(holds.flatMap((h) => [...filesOf(store, h.asset).keys()]).map((id) => [id, JSON.stringify(store.heldOf(id))]));
+      const was = holdsNow(store);
       const { post, duplicate } = store.atomic(() => {
         const out = store.addPost(who, { ...p, media: pub, ...(said.scene ? { scene: said.scene } : {}) }, files);
         if (!out.duplicate) {
@@ -1070,7 +1070,7 @@ export function createDoorTools({
         return out;
       });
       if (duplicate) return { id: post.id, duplicate: true, url: `${origin}/#/p/${post.id}`, line: `Already posted as ${post.id}; returned that post.` };
-      for (const [asset, before] of was) if (JSON.stringify(store.heldOf(asset)) !== before) remakeFor(asset);
+      for (const id of heldSince(store, was)) remakeFor(id);
       ingest.queuePostMedia(post);
       for (const m of pub.filter((x) => x.preview)) {
         try { previews.request({ id: m.preview }, { lane: ctx.lane }); } catch (e) { if (!(e instanceof Refusal)) throw e; postNotes.push(`preview ${m.preview} is made when the owner opens it`); }

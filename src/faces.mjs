@@ -137,7 +137,7 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   const found = peopleOf(store, project, { extractor });
   const names = found.named(reader);
   const rawMe = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const me = rawMe ? found.byKey(rawMe) ?? found.people.find((p) => p.id === rawMe) ?? null : null;
+  const me = rawMe ? found.byKey(rawMe) ?? found.numbered(rawMe) : null;
   const clusters = found.seenBy(reader).map(({ name: _name, joined: _joined, asked: _asked, tracks: _tracks, pieces: _pieces, ...cl }) => {
     const { sample, box } = isOwner ? sampleOf(store, project, cl) : { sample: null, box: null };
     return {

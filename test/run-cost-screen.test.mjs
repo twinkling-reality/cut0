@@ -33,7 +33,10 @@ async function film(chrome, things, size, change = () => {}) {
   const f = waitingFilm(things);
   f.cost = { project: 'film', can_start: true, paid: paid(), so_far: null };
   change(f);
-  const d = await serveReal(f.story, { answers: { ...f.answers, '/api/board/run-cost': () => f.cost }, refuse: (ops) => (f.no ? { line: f.no, status: 409 } : f.take(ops)) });
+  // One chat of the film can answer too, and has no name yet.
+  const time = new Date().toISOString();
+  const lanes = { lanes: [{ lane: 'lane-story', calls: 1, last_call: time, first_call: time, scopes: ['read'], tokens: { live: 1, revoked: 0, minted: time }, work: null }] };
+  const d = await serveReal(f.story, { answers: { '/api/board/agents': { time, agents: [] }, '/api/board/lanes': lanes, ...f.answers, '/api/board/run-cost': () => f.cost }, refuse: (ops) => (f.no ? { line: f.no, status: 409 } : f.take(ops)) });
   left.add(d);
   const p = await openPage(chrome, d.url, { width: size[0], height: size[1] });
   await p.ready();
@@ -49,7 +52,7 @@ test('beside the ask box, before he sends: who answers, on whose account, at mos
       const at = size.join(' by ');
       const { f, d, p, shot, panel, close } = await film(chrome, 0, size);
       await p.key('/', 400);
-      assert.deepEqual([(await panel()).cost, (await panel()).to], [null, 'Ask the film\'s agents'], `${at}: his own chats cost what they cost him anyway`);
+      assert.deepEqual([(await panel()).cost, (await panel()).to], [null, 'Leave it for the next chat that asks cut0'], `${at}: his own chats cost what they cost him anyway`);
       await tab(p);
       const s = await panel();
       assert.deepEqual([s.to, s.cost, s.fits], ['Ask cut0\'s own agent', 'Claude answers, on your account, at most $5', true], at);
@@ -64,7 +67,8 @@ test('beside the ask box, before he sends: who answers, on whose account, at mos
       for (const [cost, words] of [
         [{ can_start: true, paid: paid({ limit_usd: 100, route: 'fireworks' }) }, 'Fireworks answers, on your account, at most $100'],
         [{ can_start: true, paid: paid({ free: true }) }, 'The example film\'s stand-in answers, at no cost'],
-        [{ can_start: false, why: 'cut0 starts no agent here: whatever started it named none.' }, 'cut0 cannot start its own agent here'],
+        // Where cut0 can start none, its own is not offered.
+        [{ can_start: false, why: 'cut0 starts no agent here: whatever started it named none.' }, null],
         [null, 'What it may cost could not be read'],
       ]) {
         f.cost = cost;

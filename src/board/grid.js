@@ -3,8 +3,11 @@
 // stills asked for them and kept.
 import { frameOf } from './frame.js';
 import { still } from './canvas.js';
+import { shapeOf } from './picture.js';
 import { lost } from './live.js';
 import { MOVE, calmNow } from './motion.js';
+
+export { shapeOf, clipAsk } from './picture.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -29,35 +32,16 @@ const COLS = 4;
 const CELL_LEAST = 64;
 export const GAP = 12;
 export const UNDER = 6;
-const LABEL_LINE = 14;
+export const LABEL_LINE = 14;
 export const FADE = 32;
 export function tileLay(lay) {
   const cols = clamp(Math.floor((lay.list.w + GAP) / (CELL_LEAST + GAP)), 3, COLS);
   const cw = Math.floor((lay.list.w - (cols - 1) * GAP) / cols);
   return { cols, cw, rowH: cw + GAP + UNDER + LABEL_LINE };
 }
-// A picture's shape, width over height: a still's inside when canvas.js cut bars off it (it then
-// carries the inside's share of a 16 by 9 box), else the file's own; a movie's own.
-export function shapeOf(img) {
-  if (img instanceof HTMLVideoElement) return img.videoWidth && img.videoHeight ? img.videoWidth / img.videoHeight : 16 / 9;
-  const fw = parseFloat(img.style.getPropertyValue('--fw'));
-  const fh = parseFloat(img.style.getPropertyValue('--fh'));
-  return fw && fh ? (fw / fh) * (16 / 9) : img.naturalWidth / Math.max(1, img.naturalHeight);
-}
 // A picture's size in its square place of side cw: its own shape; one on its way, or with none,
 // the room of a wide one.
 export const sizeIn = (cw, img) => { const a = img ? shapeOf(img) : 16 / 9; return a >= 1 ? [cw, cw / a] : [cw * a, cw]; };
-
-// Half a second of a clip from t, as the Library asks a clip's still, kept inside what the film
-// uses of the clip when the read says where that ends. In and out as numbers of seconds.
-const STILL_S = 0.5;
-const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
-export function clipAsk(project, asset, t, end) {
-  let a = sec3(t);
-  let b = sec3(a + STILL_S);
-  if (end > 0 && b > end) { b = sec3(end); a = Math.min(a, sec3(Math.max(0, b - STILL_S))); }
-  return { project, recipe: 'range', of: { asset, in: a, out: b } };
-}
 
 // The stills of one open view, asked as the film screen asks its own (app.js): one call at a time,
 // at most STILLS_ASKED in it, REST_MS after the drawing that wants them, so a row scrolled past
@@ -166,4 +150,47 @@ async function stillsOf(api, asks) {
     try { out.push((await call([ask]))[0] ?? null); } catch (e) { out.push(refusal(e) ? { status: 'refused' } : null); }
   }
   return out;
+}
+
+// The words under a picture in two lines of `room`, broken between words (never at a no-break space) and
+// inside a word too long for a line; when they do not all fit, the second line ends in an ellipsis. Each
+// line is measured as the page draws it: in `probe`, a hidden label of the view's own, with its font and
+// letter spacing.
+const fitted = new WeakMap();
+export function linesIn(text, room, probe) {
+  if (!fitted.has(probe)) fitted.set(probe, new Map());
+  const known = fitted.get(probe);
+  const key = `${room}|${text}`;
+  if (known.has(key)) return known.get(key);
+  const fits = (t) => { probe.textContent = t; return probe.getBoundingClientRect().width <= room; };
+  const lines = [];
+  let line = '';
+  const chars = [...String(text).replace(/[^\S\u00a0]+/g, ' ').trim()];
+  let i = 0;
+  while (i < chars.length && lines.length < 2) {
+    let j = i;
+    while (j < chars.length && chars[j] === ' ') j++;
+    let k = j;
+    while (k < chars.length && chars[k] !== ' ') k++;
+    const word = chars.slice(j, k).join('');
+    const next = line ? `${line} ${word}` : word;
+    if (fits(next)) { line = next; i = k; continue; }
+    if (line && fits(word)) { lines.push(line); line = ''; i = j; continue; }
+    // A word wider than the room goes in character by character.
+    let cut = line ? `${line} ` : '';
+    let m = j;
+    while (m < k && fits(cut + chars[m])) cut += chars[m++];
+    if (m === j && !line) cut += chars[m++];
+    lines.push(cut.trimEnd());
+    line = '';
+    i = m;
+  }
+  if (line && lines.length < 2) { lines.push(line); line = ''; }
+  if (chars.slice(i).join('').trim() && lines.length) {
+    let last = lines[lines.length - 1];
+    while (last && !fits(`${last.trimEnd()}…`)) last = last.slice(0, -1);
+    lines[lines.length - 1] = `${last.trimEnd()}…`;
+  }
+  known.set(key, lines);
+  return lines;
 }

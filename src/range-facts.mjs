@@ -17,7 +17,7 @@ import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage
 import { vlmSearchText } from './vlm.mjs';
 import { cleanLabel, hasLabel, labelWays } from './footage/common.mjs';
 import { forgettable } from './newest.mjs';
-import { heardKey } from './own-film.mjs';
+import { asTyped, heardKey } from './own-film.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SOUND_EVENT_FLOOR = 0.35;
@@ -250,11 +250,11 @@ function buildCorpus(store, project, reader, { bound = null, includeHistory = fa
       if (r.name === 'speech.text' && !canSeeSpeech(reader, project, r.class)) continue;
       if (r.name !== 'speech.text' && !isOwner && !reader.seen(project, r.class)) continue;
       const hold = heldOf(r.asset);
-      if (!isOwner && hold === true) continue;
+      if (hold === true) continue;
       let val;
       try { val = JSON.parse(r.value); } catch { continue; }
       const obsObj = { id: r.id, name: r.name, run: r.run, class: r.class, about: r.in_s !== null && r.out_s !== null ? { asset: r.asset, in_s: r.in_s, out_s: r.out_s } : null, value: val };
-      const safeObs = isOwner ? obsObj : underHold(obsObj, hold, muted);
+      const safeObs = !isOwner ? underHold(obsObj, hold, muted) : r.name === 'speech.text' ? underHold(obsObj, hold) : obsObj;
       if (!safeObs) continue;
       const an = analyzerMetaOfRun(runsIdx.byId.get(r.run), r.extractor);
       if (r.name === 'sound.windows') {
@@ -338,10 +338,12 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
   } = opts;
 
   const corpus = cachedCorpus(store, project, reader, { bound, includeHistory: Boolean(include_history || run) });
-  const kindLower = kind ? kind.toLowerCase() : null;
+  const kindLower = kind ? asTyped(kind).toLowerCase() : null;
   const labelLower = label ? label.toLowerCase() : null;
-  const analyzerLower = analyzer ? analyzer.toLowerCase() : null;
-  const versionLower = version ? version.toLowerCase() : null;
+  const analyzerLower = analyzer ? asTyped(analyzer).toLowerCase() : null;
+  // What a fact was said to come from is looked for as it was written, also where that reads like an id.
+  const versionLower = version ? asTyped(version).toLowerCase() : null;
+  const ofRun = asTyped(run);
   const qTokens = q ? q.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
   const matched = [];
@@ -366,7 +368,7 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
       const verStr = `${f.analyzer?.version ?? ''} ${f.analyzer?.derived_version ?? ''}`.toLowerCase();
       if (!verStr.includes(versionLower)) continue;
     }
-    if (run && f.analyzer?.run !== run) continue;
+    if (run && f.analyzer?.run !== ofRun) continue;
     if (qTokens.length) {
       const valText = f.kind === 'speech'
         ? String(f.value?.text ?? '')

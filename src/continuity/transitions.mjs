@@ -189,7 +189,7 @@ export function checkClippedBeforePayoff({ store, project, preloaded, mediaActiv
   const clipped_before_payoff = [];
   const guidanceByAsset = preloaded?.guidanceByAsset ?? activeGuidanceFactsByAsset(store.db, project, {
     canSee: (cls) => isOwner || (cls !== 'N' && (cls === 'D' ? reader.seen?.(project, 'D') !== false : !!reader.seen?.(project, 'P'))),
-    isHeld: (assetId, fa, fb) => !isOwner && (ctx.mergedHoldOf(assetId) === true || (Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId)))),
+    isHeld: (assetId, fa, fb) => ctx.mergedHoldOf(assetId) === true || (!isOwner && Array.isArray(ctx.mergedHoldOf(assetId)) && overlaps(fa, fb, ctx.mergedHoldOf(assetId))),
     includeCrossProject: true,
   });
   for (const it of mediaActive) {

@@ -26,6 +26,26 @@ export function faceCrop([x, y, w, hh], a, side) {
   return { x: -clamp((x + w / 2) * a - s / 2, 0, a - s) * k, y: -clamp(y + hh / 2 - s / 2, 0, 1 - s) * k, w: a * k, h: k };
 }
 
+// A picture's shape, width over height: a still's inside when canvas.js cut bars off it (it then
+// carries the inside's share of a 16 by 9 box), else the file's own; a movie's own.
+export function shapeOf(img) {
+  if (img instanceof HTMLVideoElement) return img.videoWidth && img.videoHeight ? img.videoWidth / img.videoHeight : 16 / 9;
+  const fw = parseFloat(img.style.getPropertyValue('--fw'));
+  const fh = parseFloat(img.style.getPropertyValue('--fh'));
+  return fw && fh ? (fw / fh) * (16 / 9) : img.naturalWidth / Math.max(1, img.naturalHeight);
+}
+
+// Half a second of a clip from t, as the Library asks a clip's still, kept inside what the film
+// uses of the clip when the read says where that ends. In and out as numbers of seconds.
+const STILL_S = 0.5;
+const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
+export function clipAsk(project, asset, t, end) {
+  let a = sec3(t);
+  let b = sec3(a + STILL_S);
+  if (end > 0 && b > end) { b = sec3(end); a = Math.min(a, sec3(Math.max(0, b - STILL_S))); }
+  return { project, recipe: 'range', of: { asset, in: a, out: b } };
+}
+
 // A picture at a size, its corner the picture corner, its still inside and cut to its
 // shape. Without its still it is the empty fill, one look whether one is coming or not; `state`
 // (waiting or none) is kept on it for its view. With `crop` the still is the whole

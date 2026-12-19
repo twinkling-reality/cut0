@@ -7,6 +7,7 @@
 //   read("cut0://resolve/<project>/<sequence>?t=<t>")      agent door read
 //   { op: "note", project, sequence, t, text, class? }     owner op via /api/owner/begin + /finish
 import { Refusal, checkProjectId, unknownFields, requestMeta } from './refusal.mjs';
+import { asTyped } from './own-film.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
@@ -109,7 +110,7 @@ function resolvePartOrSeq(store, project, raw) {
   if (!s) return FILM;
   if (s === FILM || /^sc\d+(?:-\d+)?$/.test(s) || /^b\d+$/.test(s) || /^x\d+$/.test(s) || /^a[0-9a-f]{16}$/.test(s)) return s;
   const rows = store.db.prepare("SELECT id, key, name, status FROM scenes WHERE project = ? ORDER BY CASE WHEN status = 'live' THEN 0 ELSE 1 END, event DESC").all(project);
-  const low = s.toLowerCase();
+  const low = asTyped(s).toLowerCase();
   const hit = rows.find((r) => (r.key && r.key.toLowerCase() === low) || (r.name && r.name.toLowerCase() === low));
   return hit ? hit.id : s;
 }

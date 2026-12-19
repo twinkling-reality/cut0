@@ -51,6 +51,8 @@ import { failedKinds } from './ingest/again.mjs';
 import { createStepLook, jobReason } from './ingest/why.mjs';
 import { fileLinks, found, keptTurn } from './newest.mjs';
 import { toldApart } from './board/clip-name.js';
+import { likeOf } from './held-copies.mjs';
+import { underHold } from './holds.mjs';
 import { peopleOf } from './people.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
@@ -94,6 +96,11 @@ const SOURCES = new Set(['files', 'library', 'all']);
 const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
 // A place to a cell of a tenth of a degree (about 11 km), the facet's value.
 const cellOf = (p) => (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? `${p.lat.toFixed(1)},${p.lon.toFixed(1)}` : null);
+// The clip another is held for looking like, by what the owner sees it called.
+function likeSaid(store, labels, id) {
+  const { label, file_name: file } = labels.forAsset(store.getAsset(id), { fileName: path.basename(store.assetPaths(id, null, { ever: true })[0]?.path ?? id), given: true });
+  return { id, name: label ?? file };
+}
 const folderIdOf = (dir) => `f${crypto.createHash('sha256').update(String(dir)).digest('hex').slice(0, 12)}`;
 const normDir = (p) => {
   if (!p || typeof p !== 'string' || !p.startsWith('/')) return null;
@@ -107,9 +114,12 @@ const inFolder = (filePath, dir) => {
 };
 
 // The media read's short rows: how many at a time, and what each tells of its clip, as bits in this
+// order: what was found in it, whether the film uses it, whether it has a name better than its file's, whether
+// it is held back, whole or in part, and whether only for looking like another that is.
 const INDEX_MOST = 10000;
 const INDEX_BITS = { 'speech.text': (row) => row.has.includes('speech.text'), 'sound.labels': (row) => row.has.includes('sound.labels'), 'meta.taken': (row) => row.has.includes('meta.taken'),
-  used: (row) => !!row.film?.uses?.length, labeled: (row) => !!row.label_source && row.label_source !== 'filename' && !!String(row.label ?? '').trim() };
+  used: (row) => !!row.film?.uses?.length, labeled: (row) => !!row.label_source && row.label_source !== 'filename' && !!String(row.label ?? '').trim(),
+  held: (row) => !!row.held && row.held !== 'open', like: (row) => !!row.like };
 const IDS_MOST = 120;
 
 // Two shorter forms of the media read, for a view that must not wait on everything found in every clip:
@@ -136,7 +146,7 @@ export function oncePerClip(rows, { siblingsOf, canonicalOf }) {
     if (files.length < 2) return [row];
     if (files[0] !== row) return [];
     copies[row.asset.id] = files.slice(1).map((f) => f.asset.id);
-    return [{ ...row, has: [...new Set(files.flatMap((f) => f.has))], film: row.film ?? files.find((f) => f.film)?.film ?? null }];
+    return [{ ...row, has: row.away ? row.has : [...new Set(files.filter((f) => !f.away).flatMap((f) => f.has))], film: row.film ?? files.find((f) => f.film)?.film ?? null }];
   });
   return { rows: out, copies };
 }
@@ -145,7 +155,7 @@ export function oncePerClip(rows, { siblingsOf, canonicalOf }) {
 // failed and whether the tools it needs are here now (ingest/needs.mjs); none without one.
 export function createOwnerViews({ store, card = (a) => a, ingestWait = () => null, ingest = () => null }) {
   const db = store.db;
-  const search = createMomentSearch({ store, card });
+  const search = createMomentSearch({ store, card, names: true });
   const mediaCache = new Map();
   const mediaRespCache = new Map();
 
@@ -234,6 +244,9 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     };
   }
 
+  // Whether a clip is held back whole, or the file Final Cut's entry for it stands for.
+  const heldWhole = (hold, file) => hold === true || (!!file && store.heldOf(file) === true);
+
   // Every media item of a project with what the facets need, from a few queries.
   function mediaRows(project, sources) {
     const firstPath = new Map();
@@ -289,11 +302,14 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const profiles = projectClipProfiles(store, project, OWNER_READER);
     // What each is called where there is little room. An entry of Final Cut's and its file are one clip,
     // and so are all its files.
+    const called = (id) => likeSaid(store, labelCtx, id);
     const told = (rows) => {
       const { canonicalOf } = copyIndexOf(store, project);
       const clip = (r) => { const id = r.file ?? r.asset.id; return `${canonicalOf.get(id) ?? id} ${r.label}`; };
       const short = toldApart([...new Map(rows.map((r) => [clip(r), { ...r, id: clip(r) }])).values()]);
       for (const r of rows) r.label_short = r.label_source === 'filename' ? null : short.get(clip(r)) ?? null;
+      // What is held only for looking like another clip says which, by its name.
+      for (const r of rows) if (r.like) r.like = called(r.like);
       return rows;
     };
     return {
@@ -309,9 +325,13 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         const name = !library
           ? (p ? path.basename(p) : a.id)
           : (fcpMediaNames.get(a.id) ?? (localPath ? path.basename(localPath) : (p ? path.basename(p) : a.id)));
-        const d = details.get(a.id) ?? (fileId ? details.get(fileId) ?? {} : {});
         const labelInfo = labelCtx.forAsset(a, { fileName: name });
         const hold = store.holdOf(a.id, p || null);
+        // A clip held back whole says which it is and nothing of what is in it, to its owner too: only when it was
+        // taken of what was found.
+        const away = heldWhole(hold, fileId);
+        const said = details.get(a.id) ?? (fileId ? details.get(fileId) ?? {} : {});
+        const d = away ? { taken: said.taken } : said;
         const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
         const u = uses.get(a.id) ?? { n: 0, sequences: [] };
         const filmUse = filmUses.get(a.id) ?? (fileId ? filmUses.get(fileId) ?? null : null);
@@ -321,13 +341,13 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         const directDir = !library && p.startsWith('/') ? normDir(path.dirname(path.resolve(p))) : null;
         const directFolder = directDir ? folderIdOf(directDir) : null;
         const tags = tagsByAsset.get(a.id) ?? [];
-        const prof = profiles.clips.get(a.id) ?? (fileId ? profiles.clips.get(fileId) ?? null : null);
+        const prof = away ? null : profiles.clips.get(a.id) ?? (fileId ? profiles.clips.get(fileId) ?? null : null);
         return [{
           asset: a, library, file: fileId, name,
           label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
           day: d.taken?.day ?? dayOf(d.taken?.time) ?? dayOf(a.taken) ?? dayOf(a.created), device,
-          place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open',
-          used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: names.get(a.id) ?? [],
+          place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open', like: hold ? likeOf(store, a.id) : null,
+          used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: (names.get(a.id) ?? []).filter((n) => !away || n === 'meta.taken'), away,
           film: filmUse, filmState: filmUse ? 'in' : 'out',
           folder: directFolder, folders: matchingFolders, tags,
           seen: prof?.seen ?? [],
@@ -343,9 +363,10 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       })),
     };
   }
-  // One facet's values for a row (some facets have several).
+  // One facet's values for a row (some facets have several). One held back whole has none of what is in it.
   const valuesOf = (row, f) => (
-    f === 'sequence' ? row.sequences
+    row.away && (f === 'place' || f === 'device') ? []
+    : f === 'sequence' ? row.sequences
       : f === 'has' ? row.has
         : f === 'place' ? [row.cell ?? 'none']
           : f === 'film' ? [row.filmState]
@@ -389,7 +410,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       ...(note ? { note } : {}),
       file: row.file, name: row.name, label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
       ...(row.label_short ? { label_short: row.label_short } : {}),
-      day: row.day, device: row.device, place: row.place, held: row.held,
+      day: row.day, device: row.device, place: row.place, held: row.held, ...(row.like ? { like: row.like } : {}),
       uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
       film: row.film, folder: row.folder, tags: row.tags,
       seen: row.seen,
@@ -489,7 +510,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     return kept(lazyJson(body));
   }
 
-  // One asset with everything found in it and every note on it.
+  // One asset with everything found in it and every note on it; of one held back whole, what says which it is.
   function record(id, q) {
     const asset = store.getAsset(id);
     const needs = ingest()?.needs ?? null;
@@ -499,7 +520,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const stepLook = createStepLook(store, project, { needs });
     const at = `cut0://asset/${id}`;
     const inRange = `cut0://range/${id}/`;
-    const observations = store.listObservations({ project, asset: id, full: true, limit: 5000 });
+    const listed = store.listObservations({ project, asset: id, full: true, limit: 5000 });
     // names=a,b: only the observations of these names are in the answer.
     const named = q.has('names') ? new Set(q.get('names').split(',')) : null;
     const detail = (n) => observations.find((o) => o.name === `meta.${n}`)?.value ?? null;
@@ -513,25 +534,37 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const note = asset.media?.note ?? null;
     const isLibrary = paths[0]?.path?.startsWith('fcp://') ?? false;
     const file = isLibrary ? (fileMapFor(project).libToFile.get(id) ?? null) : id;
-    const fcpName = observations.find((o) => o.name === 'fcp.name')?.value?.name ?? null;
+    const fcpName = listed.find((o) => o.name === 'fcp.name')?.value?.name ?? null;
     const name = !isLibrary
       ? (paths[0]?.path ? path.basename(paths[0].path) : id)
       : (fcpName ?? (file && store.assetPaths(file, project)[0]?.path ? path.basename(store.assetPaths(file, project)[0].path) : (paths[0]?.path ? path.basename(paths[0].path) : id)));
+    const hold = store.holdOf(id, paths[0]?.path ?? null);
+    const away = heldWhole(hold, file);
+    // Of a clip held back whole only when it was taken, and of a held part not the words said in it.
+    const observations = listed.filter((o) => (away ? o.name === 'meta.taken' : o.name !== 'speech.text' || underHold(o, hold)));
     const filmUses = filmUsesByAsset(store, project);
     const film = filmUses.get(id) ?? (file ? filmUses.get(file) ?? null : null);
     const tags = store.assetTags(project, id);
     const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
     const labelInfo = labelCtx.forAsset(asset, { fileName: name });
+    const like = likeOf(store, id);
+    // What tells a held file apart without its picture: its name, the folder it is in from the one added, its size.
+    const fileSaid = ([first], { bytes }) => {
+      if (!first?.path.startsWith('/')) return null;
+      const root = store.folders(project, { ever: true }).map((f) => f.path).filter((f) => inFolder(first.path, f)).sort((a, b) => b.length - a.length)[0];
+      const dir = path.dirname(first.path);
+      return { name: path.basename(first.path), folder: root ? path.join(path.basename(root), path.relative(root, dir)) : path.basename(dir), size: bytes ?? null };
+    };
     const profiles = projectClipProfiles(store, project, OWNER_READER);
-    const prof = profiles.clips.get(id) ?? (file ? profiles.clips.get(file) ?? null : null);
+    const prof = away ? null : profiles.clips.get(id) ?? (file ? profiles.clips.get(file) ?? null : null);
     const targetAsset = file ?? id;
     const runHistory = db.prepare('SELECT id, time, extractor, tool, version, params FROM runs WHERE project = ? AND (asset = ? OR id IN (SELECT DISTINCT run FROM observations WHERE project = ? AND asset = ?)) ORDER BY event DESC').all(project, targetAsset, project, targetAsset)
       .map((r) => ({ id: r.id, time: r.time, extractor: r.extractor, tool: r.tool ?? null, version: r.version ?? null, params: (() => { try { return JSON.parse(r.params || '{}'); } catch { return {}; } })() }));
     return {
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
-      film, tags, paths, hold: store.holdOf(id, paths[0]?.path ?? null),
-      camera: detail('camera'), taken: detail('taken'), place: detail('place'), who: peopleOf(store, project).inClip(targetAsset),
+      film, tags, paths, hold, ...(hold === true ? { held_file: fileSaid(paths, asset) } : {}), ...(like ? { like: likeSaid(store, labelCtx, like) } : {}),
+      camera: detail('camera'), taken: detail('taken'), place: detail('place'), who: away ? [] : peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,
@@ -543,10 +576,10 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         moments: prof.moments,
         analyzers: prof.analyzers,
       } : null,
-      analyzer_history: runHistory,
+      analyzer_history: away ? [] : runHistory,
       observations: named ? observations.filter((o) => named.has(o.name)) : observations,
-      claims: store.listClaims({ project, asset: id }),
-      owner_words: store.listOwnerWords({ project, asset: id }),
+      claims: away ? [] : store.listClaims({ project, asset: id }),
+      owner_words: away ? [] : store.listOwnerWords({ project, asset: id }),
       steps: db.prepare("SELECT id, time, author, data FROM steps WHERE project = ? AND (json_extract(data, '$.about.asset') = ? OR instr(data, ?) > 0 OR instr(data, ?) > 0) ORDER BY event")
         .all(project, id, at, inRange).map((r) => boardStep(store, project, { id: r.id, time: r.time, author: r.author, ...JSON.parse(r.data) })),
       links: db.prepare('SELECT id, time, author, from_uri, concept, relation FROM concept_links WHERE retracted_by IS NULL AND (from_uri = ? OR from_uri LIKE ?) ORDER BY event').all(at, `${inRange}%`),

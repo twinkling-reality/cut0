@@ -198,3 +198,54 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 /* The pointer's band comes in over 120 ms; the chosen band moves with the keys at once. */
 :is(#hover-band, .hover-band):not(.chosen-band):hover { background: var(--chapter-empty); transition: background-color 120ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .grp-strip, :is(#hover-band, .hover-band):not(.chosen-band):hover { transition: none; } }
+/* The question block (question.js), the same in every view: who and when on one label line, the shots it
+   is about, the question, then each answer on its key; a plan's lines between them. */
+.question { font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink); overflow-wrap: anywhere; }
+.question > p { margin: 0 0 var(--gap); }
+.question > p.reading-who { margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.question > p.reading-question { font-weight: var(--name-weight); }
+.question > p.reading-his { color: var(--ink-3); }
+/* What was asked, small over the answer he gave. */
+.question > p.reading-asked { margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.question > p.reading-noted { margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.question > p.reading-noted:has(+ :not(.reading-noted)) { margin-bottom: var(--gap); }
+.question > p.reading-context { margin-bottom: var(--row); color: var(--ink-3); }
+.reading-pictures { display: flex; gap: var(--gap); margin: 4px 0 var(--gap); }
+.reading-picture { position: relative; flex: none; overflow: hidden; border-radius: var(--r, 0); }
+.reading-picture > img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; }
+@supports (corner-shape: squircle) { .reading-picture { corner-shape: squircle; } }
+.reading-plan, .reading-answers { list-style: none; margin: 0 0 var(--gap); padding: 0; }
+.reading-answers { display: flex; flex-direction: column; gap: var(--row); }
+.reading-choice { display: flex; align-items: flex-start; gap: var(--row); padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
+.reading-choice .frame-key { flex: none; }
+.reading-choice.on .frame-key { background: var(--ink); color: var(--page); }
+.reading-choice:not(.on):hover .frame-key { background: var(--hair); }
+.reading-choice:disabled { cursor: default; }
+.reading-choice:disabled, .reading-answers.quiet .frame-key { color: var(--ink-3); }
+.reading-choice:active { transform: scale(0.97); transform-origin: 0 50%; }
+@media (prefers-reduced-motion: reduce) { .reading-choice { transition: none; } .reading-choice:active { transform: none; } }
+.reading-answer { min-width: 0; padding: 2px 0; }
+/* The answer whose picture is in hand, as that picture's own name. */
+.reading-answer.in-hand > span:first-child { font-weight: 600; }
+.reading-note { display: block; color: var(--ink-3); }
+.reading-context { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* What a post says is read, not only glanced at: more of it before W. */
+.question > p.reading-context.whole { -webkit-line-clamp: 6; white-space: pre-line; color: var(--ink-2); }
+.question > p.reading-context.open { display: block; white-space: pre-line; -webkit-line-clamp: none; color: var(--ink); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
+.reading-context.open.scrolling { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+/* What he said (said.js): the words alone, one under another, small over them the question they answer; then
+   what opens the others. All of them, whole, under the day he said it, where there is room beside the facts. */
+dl.reading-list dd.reading-yours, dl.sv-rows dd.reading-yours { display: flex; flex-direction: column; align-items: flex-start; gap: var(--row); }
+.reading-yours p { margin: 0; }
+.said-one { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.said-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.said-of { display: block; max-width: 100%; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: inherit; text-align: left; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.said-of, .said-more { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+button.said-of:hover, .said-more:hover { text-decoration-color: currentColor; }
+.said-more { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink-3); }
+.chapter-said { margin-top: var(--block); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink); }
+.chapter-said .said-name { margin: 0 0 4px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.chapter-said .said-words { -webkit-line-clamp: none; display: block; }
+.chapter-said .said-of { white-space: normal; }
+/* More of them under the edge: the foot fades, as a list's does. */
+.chapter-said.more { mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); }

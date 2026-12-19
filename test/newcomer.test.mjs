@@ -99,7 +99,7 @@ test('a connected chat has one name on the film, in Agents and in the ask, the o
     const rows = (await f.seen()).rows;
     assert.equal(rows[rows.indexOf('Agent') + 1], 'Chat 1');
     await f.p.key('/', 600);
-    assert.deepEqual(await f.p.ev("return [document.querySelector('.chapter-ask-field').placeholder, document.querySelector('.ask-model').textContent]"), ['Ask Chat 1', 'no model named']);
+    assert.deepEqual(await f.p.ev("return [document.querySelector('.chapter-ask-field').placeholder, document.querySelector('.ask-model').textContent]"), ['Ask \u201cChat 1\u201d', 'no model named']);
     // And it reaches that chat: an ask that names nobody is in no chat's inbox.
     await f.p.type('Is the second clip sharp?');
     await f.p.key('Return', 600);
@@ -108,7 +108,7 @@ test('a connected chat has one name on the film, in Agents and in the ask, the o
     assert.deepEqual(await got(), ['Is the second clip sharp?']);
     await f.p.key('Esc');
     await f.p.press('.frame-view[data-view="agents"]');
-    await f.p.wait("return document.querySelector('.agv-row-title')?.textContent === 'Chat 1'");
+    await f.p.wait("return document.querySelector('.agents-view .grp-text')?.textContent === 'Chat 1'");
     assert.doesNotMatch((await f.seen()).all, /No agent has worked/);
     await f.close();
   } finally { await chrome.close(); await stopAll(); }

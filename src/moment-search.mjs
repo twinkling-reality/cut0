@@ -10,6 +10,7 @@ import { terms } from './graph.mjs';
 import { STAYS } from './clips-out.mjs';
 import { anyOf } from './graph/schema.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
+import { withoutEnding } from './board/clip-name.js';
 import { cleanLabel, namesSaid, stem, wordsIn } from './footage/common.mjs';
 
 export const MOMENT_SEARCH = `CREATE VIRTUAL TABLE IF NOT EXISTS moment_search USING fts5(text, kind UNINDEXED, ref UNINDEXED,
@@ -17,12 +18,14 @@ export const MOMENT_SEARCH = `CREATE VIRTUAL TABLE IF NOT EXISTS moment_search U
   tokenize = 'porter unicode61 remove_diacritics 2');`;
 
 export const KINDS = ['speech', 'sound', 'vision', 'moment', 'music', 'owner_words', 'claim', 'note'];
+// What a clip is called, for the owner alone: an agent is not told the name of a file.
+const NAME = 'name';
 // Names that are the newest only with the newest run of another: a song's sections and marks go
 // with its beats, which every music run records, so a run that finds none retires the old ones.
 export const LATEST_WITH = { 'music.section': 'music.beats', 'music.mark': 'music.beats', 'music.phrase': 'music.beats', 'music.ending': 'music.beats', 'music.entry': 'music.beats' };
 // Kinds by how much a match says, for ranking after the number of words matched: the owner's own
 // words first, sound classifier labels (the noisiest) last.
-export const TIER = { owner_words: 0, note: 0, speech: 1, moment: 2, music: 2, claim: 2, vision: 3, sound: 4 };
+export const TIER = { name: 0, owner_words: 0, note: 0, speech: 1, moment: 2, music: 2, claim: 2, vision: 3, sound: 4 };
 // A sound event is indexed from this SoundAnalysis confidence up: the confidence from which cut0
 // counts a window as speech (ingest's SPEECH_GATE). The extractor reports classes from 0.3, and
 // between the two the classifier often names a similar sound instead.
@@ -119,7 +122,7 @@ function inWords(marked, words, prefix) {
   return { text, marks, has: words.filter((w) => both.some((x) => is(x, w))).length };
 }
 
-function queryOf(q) {
+function queryOf(q, all) {
   const text = q.get('q');
   const phrasings = q.getAll('phrasing');
   if ((text === null || !text.trim()) && !phrasings.length) throw new Refusal({ field: 'q', fix: 'q is the words to search for, e.g. ?project=demo&q=dog barking.' });
@@ -128,8 +131,8 @@ function queryOf(q) {
   }
   if (phrasings.length > 8) throw new Refusal({ field: 'phrasing', fix: 'give at most 8 phrasings: the same question put other ways.' });
   const kinds = q.getAll('kind').flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
-  const bad = kinds.find((k) => !KINDS.includes(k));
-  if (bad) throw new Refusal({ field: 'kind', fix: `kind is one of ${KINDS.join(', ')}.` });
+  const bad = kinds.find((k) => !all.includes(k));
+  if (bad) throw new Refusal({ field: 'kind', fix: `kind is one of ${all.join(', ')}.` });
   const num = (k, d, max) => {
     const v = q.get(k);
     if (v === null) return d;
@@ -141,7 +144,19 @@ function queryOf(q) {
 
 const SCAN = 20000;
 
-export function createMomentSearch({ store, card = (a) => a }) {
+// The names a clip is found by that have every word typed: the one the owner gave it and its file's, without
+// its ending, each with where the words stand in it.
+function named(names, typed, prefix) {
+  const is = (x, w) => stem(x) === stem(w) || (w === prefix && x.startsWith(w));
+  return names.flatMap((text) => {
+    const at = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => [m[0].toLowerCase(), m.index]);
+    return typed.every((w) => at.some(([x]) => is(x, w))) ? [{ text, marks: at.filter(([x]) => typed.some((w) => is(x, w))).map(([x, i]) => [i, i + x.length]) }] : [];
+  });
+}
+
+// names: whether a clip is found by what it is called too.
+export function createMomentSearch({ store, card = (a) => a, names: byName = false }) {
+  const all = byName ? [...KINDS, NAME] : KINDS;
   const db = store.db;
   const obsRow = db.prepare('SELECT run, name, asset FROM observations WHERE id = ?');
   const muted = mutedBy(store);
@@ -155,7 +170,7 @@ export function createMomentSearch({ store, card = (a) => a }) {
     const project = q.get('project');
     checkProjectId(project, 'project');
     store.needProject(project);
-    const a = queryOf(q);
+    const a = queryOf(q, all);
     const typed = terms(a.text);
     const words = [...new Set([...typed, ...a.phrasings.flatMap(terms)])].slice(0, 32);
     if (!words.length) throw new Refusal({ field: 'q', fix: 'q has no words to search for beyond small ones like "the" and "and".' });
@@ -165,7 +180,7 @@ export function createMomentSearch({ store, card = (a) => a }) {
     const find = (query, kinds) => db.prepare(`SELECT rowid, kind, ref, asset, in_s, out_s, post, n, bm25(moment_search) AS score, highlight(moment_search, 0, ?, ?) AS marked
       FROM moment_search WHERE moment_search MATCH ? AND project = ? AND ${STAYS('moment_search')}${kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY score LIMIT ?`)
       .all(OPEN, CLOSE, query, project, ...kinds, SCAN + 1);
-    const rows = find(match, a.kinds);
+    const rows = a.kinds.length && a.kinds.every((k) => k === NAME) ? [] : find(match, a.kinds.filter((k) => k !== NAME));
     const capped = rows.length > SCAN;
     rows.splice(SCAN);
     // What is seen or heard, by the word cut0 has for it where macOS's own name has another.
@@ -230,13 +245,29 @@ export function createMomentSearch({ store, card = (a) => a }) {
       g.moments.push(m);
       moments++;
     }
+    // By its name a clip is found held back or not: that says which it is, and nothing of what is in it.
+    if (byName && typed.length && (!a.kinds.length || a.kinds.includes(NAME))) {
+      const labels = store.assetLabels(project);
+      const first = new Map();
+      for (const r of db.prepare("SELECT p.asset, p.path FROM asset_paths p JOIN assets x ON x.id = p.asset WHERE p.project = ? AND x.type != 'sequence' AND p.path LIKE '/%' ORDER BY p.event").all(project)) if (!first.has(r.asset)) first.set(r.asset, r.path);
+      for (const [id, file] of first) {
+        const [hit] = named([labels.get(id)?.label, withoutEnding(file.split('/').pop())].filter(Boolean), typed, prefix);
+        if (!hit || !assetOf(id)) continue;
+        if (!groups.has(id)) groups.set(id, { id, count: 0, kinds: {}, moments: [] });
+        const g = groups.get(id);
+        g.count++;
+        g.kinds[NAME] = 1;
+        g.moments.push({ kind: NAME, ref: id, at: null, ...hit, matched: typed.length, score: 0 });
+        moments++;
+      }
+    }
     // Best first: the moments that match more of the words, then by kind (TIER), then FTS5's bm25
     // rank. An asset ranks by its best moment, then by how many it has.
     const better = (x, y) => y.matched - x.matched || TIER[x.kind] - TIER[y.kind] || y.score - x.score;
     for (const g of groups.values()) g.moments.sort((x, y) => better(x, y) || (x.at?.in_s ?? -1) - (y.at?.in_s ?? -1));
     const ranked = [...groups.values()].sort((x, y) => better(x.moments[0], y.moments[0]) || y.count - x.count || x.id.localeCompare(y.id));
     return {
-      project, q: a.text, phrasings: a.phrasings, words, ...(prefix ? { prefix } : {}), kinds: a.kinds.length ? a.kinds : KINDS,
+      project, q: a.text, phrasings: a.phrasings, words, ...(prefix ? { prefix } : {}), kinds: a.kinds.length ? a.kinds : all,
       assets: ranked.length, moments, held, capped, offset: a.offset, limit: a.limit, per: a.per,
       groups: ranked.slice(a.offset, a.offset + a.limit).map((g) => ({ asset: card(assetOf(g.id), project), count: g.count, kinds: g.kinds, moments: g.moments.slice(0, a.per) })),
     };

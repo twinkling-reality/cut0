@@ -794,7 +794,7 @@ export function createOwnerRules({ store }) {
 
   function waiting(project) {
     const list = suggested(project);
-    return { project, waiting: list.length, since: list[0]?.time ?? null, next: list[0] ? { id: list[0].id, text: list[0].text } : null };
+    return { project, waiting: list.length, since: list[0]?.time ?? null, next: list[0] ? suggestionOut(project, list[0]) : null };
   }
   function read(project) {
     const list = standing(project).map((r) => ruleOut(project, r));
@@ -838,5 +838,8 @@ export function createOwnerRules({ store }) {
     return read(project);
   }
 
-  return { read, one, reading, waiting, written: taken, measureLate, stop, route };
+  // The rulings its rules are, or were made from.
+  const rulingsOf = (project) => new Set(standing(project).flatMap((r) => [r.t?.id, ...r.qs.map((c) => c.data.precedent)]).filter(Boolean));
+
+  return { read, one, reading, waiting, rulingsOf, written: taken, measureLate, stop, route };
 }

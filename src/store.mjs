@@ -61,11 +61,11 @@ import {
   CHECKPOINT_FILE, sha256, hashEvent, readHeadFile, removeCheckpoint,
   tryFastCheckpoint, writeCleanCheckpoint, closeWithCheckpoint, invalidateCheckpoint,
   verifyChain as verifyChainRows, viewDigests as computeViewDigests, snapshotViews,
-  holdIndex, applyHold, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
+  holdIndex, applyHold, pairKey, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
 } from './store-chain.mjs';
 import { checkInParts, fillTables } from './store-parts.mjs';
+import { filesOf, holdsToAdd, letGoWith, mayHold } from './held-copies.mjs';
 import { asTyped, heard } from './own-film.mjs';
-import { filesOf, holdsToAdd, mayHold } from './held-copies.mjs';
 
 export {
   VERSION, SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS,
@@ -767,18 +767,21 @@ export function openStore(file, {
       const hold = checkHold(input.hold, 'hold', { now: store.holdOf(input.asset, null), owner: true });
       return { kind: 'hold', project: input.project ?? null, ref: null, about: { asset: input.asset }, class: 'N', payload: { asset: input.asset, path: null, hold, request: requestMeta(request) } };
     },
+    // Letting one file of a clip go lets every file of it go, and what was held only for looking like it: one
+    // event each, all signed at once.
     release(input, request) {
       const { asset = null, path: filePath = null, project = null } = input ?? {};
       if (!asset && !filePath) throw new Refusal({ field: 'asset', fix: 'give the asset id (or the file path) whose hold the owner releases.' });
-      const letGo = (id, at = null) => {
+      const letGo = (id, at = null, more = {}) => {
         const only = (x) => q.assetsAt.all(x).every((r) => r.asset === id);
         const paths = id ? [...new Set(store.assetPaths(id, null, { ever: true }).map((x) => x.path))].filter((x) => auth.holds.paths.has(x) && only(x)) : [];
-        return { kind: 'hold', project, ref: null, about: id ? { asset: id } : null, class: 'N', payload: { asset: id, path: at, ...(paths.length ? { paths } : {}), release: true, request: requestMeta(request) } };
+        return { kind: 'hold', project, ref: null, about: id ? { asset: id } : null, class: 'N', payload: { asset: id, path: at, ...(paths.length ? { paths } : {}), release: true, ...more, request: requestMeta(request) } };
       };
       // A file let go by its path is free when nothing else holds it.
       const free = asset ? [asset] : store.assetsAt(filePath).filter((id) => !store.holdOf(id, null, (h, key) => key === `path:${filePath}`));
       const others = new Set(free.flatMap((id) => [...filesOf(store, id).keys()]).filter((id) => !free.includes(id) && store.heldOf(id)));
-      return [letGo(asset, filePath), ...[...others].map((id) => letGo(id))];
+      const { apart, with: also } = letGoWith(store, [...free, ...others]);
+      return [letGo(asset, filePath, apart.length ? { apart } : {}), ...[...others].map((id) => letGo(id)), ...[...also].map(([id, like]) => letGo(id, null, { like }))];
     },
     check(input, request) {
       const { project, ...rest } = input ?? {};
@@ -1202,10 +1205,12 @@ export function openStore(file, {
     },
     // Holds each other file of the clip this one is of as this one is held, where it is not yet.
     holdFilesOf(asset, project = null) {
-      return tx(() => holdsToAdd(store, asset).map((p) => { append({ ...DAEMON, project, class: 'N', about: { asset: p.asset } }, 'hold', p); return p.asset; }));
+      tx(() => { for (const p of holdsToAdd(store, asset)) append({ ...DAEMON, project, class: 'N', about: { asset: p.asset } }, 'hold', p); });
     },
     // Every file held now, in whole or in part, by the same holds heldOf goes by.
     filesHeld: () => [...new Set([...auth.holds.byAsset.keys(), ...[...auth.holds.paths.keys()].flatMap((x) => store.assetsAt(x))])],
+    // Whether the owner let one of these two go as no copy of the other.
+    letApart: (a, b) => auth.holds.apart.has(pairKey(a, b)),
     assetsAt: (filePath) => q.assetsAt.all(filePath ?? null).map((r) => r.asset),
     heldOf(asset) {
       if (heldMemo.at !== head) { heldMemo.at = head; heldMemo.of.clear(); }

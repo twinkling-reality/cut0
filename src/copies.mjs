@@ -249,7 +249,7 @@ function loadContours(db, project, obsName, candidateIds, durations) {
 }
 
 // The newest look at each clip of a film (copy.of), or at one of these.
-function looksOf(db, project, ids = null) {
+export function looksOf(db, project, ids = null) {
   const seen = new Set();
   const out = [];
   for (const r of db.prepare(`SELECT asset, value FROM main.observations WHERE project = ? AND name = 'copy.of'

@@ -22,6 +22,7 @@
 // he stands on is as he read it until he goes elsewhere.
 import { h } from './view.js';
 import { offFront } from './version-words.js';
+import { questionBlock } from './question.js';
 
 // A row of the list: "s:" a suggestion, "r:" a rule that stands, "new" the row that writes one.
 export const NEW = 'new';
@@ -97,6 +98,37 @@ const checkedLine = (checked, text, stands = false) => {
 // The measures a shot's own length decides: its length then stands with its name.
 export const byLength = (checked) => checked.some((c) => ['shot.length', 'hold.payoff'].includes(c.measure));
 
+// A suggestion in the words of the one question block (question.js), with what each answer sends: who
+// suggests it and when, the rule, what it rests on (what he did, what he said), what will check it and
+// what it clashes with, the answers, and the agent's own reason last. An agent that asks to widen a rule
+// he has is not answered with a drop: it stays in this film, or goes as far as it asks.
+export function ruleWords(s, { project = null } = {}) {
+  const did = youDid(s.acts, s.lengths);
+  const said = s.quote ? `\u201c${tidy(s.quote)}\u201d` : null;
+  const when = day(s.time);
+  const who = s.from === 'said' ? `You said it ${s.times} times, last on ${day(s.last)}`
+    : s.from === 'lift' ? `${s.by ?? 'An agent'} asks for it in ${s.reach?.level === 'person' ? 'all your work' : reachName(s.reach)}, ${when}`
+      : [`Suggested${s.by ? ` by ${s.by}` : ''}`, when].filter(Boolean).join(', ');
+  const to = s.from === 'lift' ? s.reach : { level: 'person' };
+  const send = { op: 'rule', project, suggestion: s.id };
+  const answers = [
+    { label: keepFor({ level: 'work' }), send: { ...send, level: 'work' } },
+    { label: keepFor(to), send: { ...send, level: to.level } },
+    ...(s.from === 'lift' ? [] : [{ label: 'Drop', send: { ...send, drop: true } }]),
+  ].map((a) => ({ note: null, on: false, done: a.label, ...a }));
+  return {
+    who, question: tidy(s.text), said: did && said ? `${did}${s.lengths ? ',' : ''} and said ${said}` : did ?? (said ? `You said ${said}` : null),
+    lines: [], notes: [s.checked ? checkedLine(s.checked, s.text, s.from === 'lift') : null, clashLine(s.clashes)].filter(Boolean),
+    answers, more: s.why ? tidy(s.why).replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : null,
+  };
+}
+// The rules a rule clashes with, in one line.
+function clashLine(list) {
+  if (!list?.length) return null;
+  const said = list.slice(0, 2).map((c) => `\u201c${c.text}\u201d`);
+  return `Clashes with ${said.join(list.length > 2 ? ', ' : ' and ')}${list.length > 2 ? ` and ${count(list.length - 2, 'more rule')}` : ''}`;
+}
+
 // `changed` draws the page again; `went(key)` goes to a row after something was written.
 export function createRules({ api, project, changed, went }) {
   const q = (o) => new URLSearchParams({ project, ...o }).toString();
@@ -109,7 +141,7 @@ export function createRules({ api, project, changed, went }) {
     chosen: null, read: null, stays: new Map(), late: false,
     // When what an answer led to was shown (QUIET_MS).
     shown: -Infinity,
-    load, follow, find, sections, window: windowed, page, choose, evidence, facts, draw: drawPanel, close, write, edit, done, answer, choices,
+    load, follow, find, sections, window: windowed, page, choose, evidence, facts, draw: drawPanel, drawAsked, close, write, edit, done, answer, choices,
     busy: () => !!R.panel?.busy, typing: () => !!R.panel?.typing,
   };
   let gone = false;
@@ -292,11 +324,6 @@ export function createRules({ api, project, changed, went }) {
     const said = list.slice(0, 2).map((c) => (!c.reach || headingOf(c.reach) === here ? c.text : `${c.text}, in ${headingOf(c.reach)}`));
     return said.length ? [...said, ...(list.length > 2 ? [`${list.length - 2} more`] : [])].join('; ') : null;
   }
-  function clashLine(list) {
-    if (!list?.length) return null;
-    const said = list.slice(0, 2).map((c) => `\u201c${c.text}\u201d`);
-    return `Clashes with ${said.join(list.length > 2 ? ', ' : ' and ')}${list.length > 2 ? ` and ${count(list.length - 2, 'more rule')}` : ''}`;
-  }
   // What a standing rule says of itself, at most eight lines: [label, value, name, long].
   function facts(r) {
     const out = [];
@@ -439,14 +466,6 @@ export function createRules({ api, project, changed, went }) {
     return s ? `s:${s.id}` : null;
   }
 
-  function byLine(s) {
-    const when = day(s.time);
-    const why = s.why ? `: ${tidy(s.why)}` : '';
-    if (s.from === 'said') return `You said it ${s.times} times, last on ${day(s.last)}`;
-    if (s.from === 'lift') return `${s.by ?? 'An agent'} asks for it in ${s.reach.level === 'person' ? 'all your work' : reachName(s.reach)}, ${when}${why}`;
-    return `Suggested${s.by ? ` by ${s.by}` : ''}, ${when}${why}`;
-  }
-
   // His line: what he did, what he said, or both. Of his words two lines, cut between two words;
   // pressed, the whole of it.
   function quote(e, text, did, p) {
@@ -468,62 +487,108 @@ export function createRules({ api, project, changed, went }) {
     said(`${words.slice(0, lo).join(' ').replace(/[.,;:]+$/, '')}\u2026`);
   }
 
-  function drawPanel(box, { x, w, top, bottom, calm }) {
-    let el = box.querySelector(':scope > .tq-panel');
-    const p = R.panel;
-    if (!p) { el?.remove(); return 0; }
-    if (el && el.owner !== p) { el.remove(); el = null; }
-    const opened = !el;
-    if (!el) {
-      const field = h('input', { class: 'field tq-field', type: 'text', maxlength: String(MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
-      field.addEventListener('input', () => typed(field.value));
-      field.addEventListener('focus', () => { if (R.panel === p && !p.typing) edit(); });
-      field.addEventListener('blur', () => { if (R.panel === p && document.hasFocus()) done(); });
-      el = h('section', { class: 'tq-panel', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
-        h('div', { class: 'tq-panel-head' }, h('span', { class: 'tq-panel-name' }), h('span', { class: 'tq-panel-place' })),
-        h('p', { class: 'tq-panel-mine' }), h('p', { class: 'tq-panel-by' }), h('p', { class: 'tq-panel-rule' }), h('p', { class: 'tq-panel-checked' }), h('p', { class: 'tq-panel-clash' }),
-        h('div', { class: 'tq-choices' }), field);
-      el.owner = p;
-      box.append(el);
-    }
-    const [name, place, mine, by, rule, checked, clash, row, field] = ['.tq-panel-name', '.tq-panel-place', '.tq-panel-mine', '.tq-panel-by', '.tq-panel-rule', '.tq-panel-checked', '.tq-panel-clash', '.tq-choices', '.tq-field'].map((k) => el.querySelector(k));
-    const set = (e, text) => { e.textContent = text ?? ''; e.hidden = !text; };
-    const s = p.mode === 'take' ? p.item : null;
-    const list = R.data?.suggested ?? [];
-    const at = s ? list.findIndex((y) => y.id === s.id) : -1;
-    el.dataset.mode = p.mode;
-    name.textContent = { take: 'Suggested rule', new: 'New rule', change: 'Change rule', dropped: 'Dropped rule' }[p.mode];
-    el.setAttribute('aria-label', name.textContent);
-    set(place, at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : null);
-    const did = youDid(s?.acts, s?.lengths);
-    mine.hidden = !s?.quote && !did;
-    set(by, p.line ?? (s ? (p.text ? 'In your own words' : byLine(s)) : null));
-    by.classList.toggle('said', !!p.line);
-    const words = p.text ?? (s || p.mode === 'dropped' ? p.item.text : null);
-    set(rule, words);
-    // While typed words are being read nothing is said of them.
-    const how = p.text ? p.reading && (p.reading.failed ? 'It could not be read whether this can be checked.' : checkedLine(p.reading.checked, p.text)) : s ? checkedLine(s.checked, s.text, s.from === 'lift') : null;
-    const hits = evidence(R.chosen);
-    checked.textContent = (how && /^Will be checked/.test(how) && hits.would && hits.shots?.length ? `${how}. Nothing is cut.` : how) || '\u00a0';
-    checked.hidden = !words || p.mode === 'dropped';
-    set(clash, p.text ? clashLine(p.reading?.clashes) : s ? clashLine(s.clashes) : null);
-    row.replaceChildren(...choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
-      h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))));
-    row.hidden = !row.childElementCount;
-    row.classList.toggle('typing', p.typing);
-    field.hidden = p.mode === 'dropped';
-    field.placeholder = p.mode === 'take' ? 'Or in your own words' : p.mode === 'new' ? 'Your rule, in your own words' : 'Other words';
+  // The field he types a rule's words in, kept across drawings with its focus and its words.
+  function fieldOf(p) {
+    const field = h('input', { class: 'field tq-field', type: 'text', maxlength: String(MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
+    field.addEventListener('input', () => typed(field.value));
+    field.addEventListener('focus', () => { if (R.panel === p && !p.typing) edit(); });
+    field.addEventListener('blur', () => { if (R.panel === p && document.hasFocus()) done(); });
+    return field;
+  }
+  function fillField(field, p) {
     field.disabled = p.busy;
     if (field.value !== p.value) field.value = p.value;
     if (p.typing && document.activeElement !== field) field.focus({ preventScroll: true });
     else if (!p.typing && document.activeElement === field) field.blur();
     if (p.whole) { p.whole = false; field.select(); }
+  }
+  // What is known of the words he typed, or of the rule as it was suggested: what will check it, and what
+  // it clashes with. Where shots would break it: taking it tells and checks, and leaves every cut as it is.
+  function notesOf(p) {
+    const s = p.mode === 'take' ? p.item : null;
+    // While typed words are being read nothing is said of them.
+    const how = p.text ? p.reading && (p.reading.failed ? 'It could not be read whether this can be checked.' : checkedLine(p.reading.checked, p.text)) : s ? checkedLine(s.checked, s.text, s.from === 'lift') : null;
+    const hits = evidence(R.chosen);
+    return { how: how && /^Will be checked/.test(how) && hits.would && hits.shots?.length ? `${how}. Nothing is cut.` : how, clash: p.text ? clashLine(p.reading?.clashes) : s ? clashLine(s.clashes) : null };
+  }
+
+  // A suggestion to answer, or one he dropped: the one question block (question.js), where a rule's own
+  // words stand; under it the field, while he answers in words of his. Returns its height.
+  const asks = (p) => p?.mode === 'take' || p?.mode === 'dropped';
+  function drawAsked(box, { x, w, top, bottom, calm }) {
+    let el = box.querySelector(':scope > .tq-asked');
+    const p = asks(R.panel) ? R.panel : null;
+    if (!p) { el?.remove(); return 0; }
+    if (el && el.owner !== p) { el.remove(); el = null; }
+    const opened = !el;
+    if (!el) {
+      const field = fieldOf(p);
+      el = h('div', { class: 'tq-asked', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } }, h('div', {}), field);
+      el.owner = p;
+      box.append(el);
+    }
+    const s = p.mode === 'take' ? p.item : null;
+    const said = ruleWords(p.item, { project });
+    const { how, clash } = notesOf(p);
+    const words = {
+      ...said, who: !s ? 'You dropped it' : p.text ? 'In your own words' : said.who, question: p.text ?? said.question, said: s ? said.said : null,
+      notes: s ? [how || (p.text ? '\u00a0' : null), clash].filter(Boolean) : [], more: s && !p.text ? said.more : null,
+      answers: choices().map((c) => ({ key: String(c.n), label: c.label, note: null, on: !!c.on })),
+    };
+    const block = questionBlock(words, { press: (id) => answer(Number(id.slice(7))), busy: p.busy, quiet: p.typing });
+    if (p.line) block.prepend(h('p', { class: 'reading-said', text: p.line }));
+    el.replaceChild(block, el.firstChild);
+    const field = el.lastChild;
+    field.hidden = !p.typing;
+    field.placeholder = 'Your rule, in your own words';
+    fillField(field, p);
+    Object.assign(el.style, { left: `${x}px`, top: `${top}px`, width: `${w}px`, maxHeight: `${bottom - top}px` });
+    const his = block.querySelector('.reading-his');
+    if (his) quote(his, s.quote ? tidy(s.quote) : null, youDid(s.acts, s.lengths), p);
+    if (opened && !calm) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
+    return el.offsetHeight;
+  }
+
+  // The panel in `box`, for a rule he writes or changes: kept across drawings so the field keeps its
+  // focus and its words. Its bottom edge is fixed at `bottom`; it grows upward, never past `top`.
+  // Returns its height.
+  function drawPanel(box, { x, w, top, bottom, calm }) {
+    let el = box.querySelector(':scope > .tq-panel');
+    const p = asks(R.panel) ? null : R.panel;
+    if (!p) { el?.remove(); return 0; }
+    if (el && el.owner !== p) { el.remove(); el = null; }
+    const opened = !el;
+    if (!el) {
+      const field = fieldOf(p);
+      el = h('section', { class: 'tq-panel', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
+        h('div', { class: 'tq-panel-head' }, h('span', { class: 'tq-panel-name' })), h('p', { class: 'tq-panel-by' }), h('p', { class: 'tq-panel-rule' }), h('p', { class: 'tq-panel-checked' }), h('p', { class: 'tq-panel-clash' }),
+        h('div', { class: 'tq-choices' }), field);
+      el.owner = p;
+      box.append(el);
+    }
+    const [name, by, rule, checked, clash, row, field] = ['.tq-panel-name', '.tq-panel-by', '.tq-panel-rule', '.tq-panel-checked', '.tq-panel-clash', '.tq-choices', '.tq-field'].map((k) => el.querySelector(k));
+    const set = (e, text) => { e.textContent = text ?? ''; e.hidden = !text; };
+    el.dataset.mode = p.mode;
+    name.textContent = p.mode === 'new' ? 'New rule' : 'Change rule';
+    el.setAttribute('aria-label', name.textContent);
+    set(by, p.line);
+    by.classList.toggle('said', !!p.line);
+    set(rule, p.text);
+    const notes = notesOf(p);
+    checked.textContent = notes.how || '\u00a0';
+    checked.hidden = !p.text;
+    set(clash, notes.clash);
+    row.replaceChildren(...choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
+      h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))));
+    row.hidden = !row.childElementCount;
+    row.classList.toggle('typing', p.typing);
+    field.placeholder = p.mode === 'new' ? 'Your rule, in your own words' : 'Other words';
+    fillField(field, p);
     Object.assign(el.style, { left: `${x}px`, width: `${w}px`, maxHeight: `${bottom - top}px`, top: '0px' });
     // The answers on one line when they fit it, else one under another.
     row.classList.remove('stood');
     if (!row.hidden) row.classList.toggle('stood', row.scrollHeight > row.firstElementChild.offsetHeight + 1);
     // Its height as laid out, whatever the opening has it at.
-    if (s?.quote || did) quote(mine, s.quote, did, p);
     const tall = el.offsetHeight;
     el.style.top = `${bottom - tall}px`;
     if (opened && !calm) {

@@ -204,6 +204,8 @@ const sure = forgettable();
 // What the clips of a project are called, for one reader: everything a name is made of is read here, so
 // that whoever asks gets the same name. `forAsset` takes a clip, or Final Cut's entry for one, which is
 // called as its file is. An agent's names leave out what it may not know: a file's name, where the
+// footage was taken, and words said unless the owner lets speech out. The owner's leave out the words of a held
+// part, and of a clip held whole say only which it is: `given` asks for that of any clip.
 export function loadProjectLabelContext(store, project, { isOwner = true, seen = () => true, speechSeen = () => false } = {}) {
   const reader = { owner: isOwner, seen };
   const db = store.db;
@@ -259,10 +261,10 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
       if (!topRun) newestSpeechRun.set(r.asset, r.run);
       if (speechByAsset.has(r.asset)) continue;
       const hold = typeof store.heldOf === 'function' ? store.heldOf(r.asset) : null;
-      if (!isOwner && hold === true) continue;
+      if (hold === true) continue;
       let v = null;
       try { v = JSON.parse(r.value); } catch { continue; }
-      if (!isOwner && Array.isArray(hold)) {
+      if (Array.isArray(hold)) {
         const checked = underHold({ name: 'speech.text', about: { in_s: r.in_s, out_s: r.out_s }, value: v }, hold);
         if (!checked) continue;
       }
@@ -284,8 +286,9 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
     if (!arr) { arr = []; peopleByAsset.set(assetId, arr); }
     if (!arr.includes(name)) arr.push(name);
   };
-  if (facesEnabled && personNames.size > 0) {
-    for (const p of peopleOf(store, project).seenBy(reader)) for (const c of p.clips) if (!c.likely) addPerson(c.asset, personNames.get(p.id)?.name);
+  const found = facesEnabled ? peopleOf(store, project) : null;
+  if (found && personNames.size > 0) {
+    for (const p of found.seenBy(reader)) for (const c of p.clips) if (!c.likely) addPerson(c.asset, personNames.get(p.id)?.name);
   }
 
   // Active range facts enrich who/where/what.
@@ -300,8 +303,9 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
     if (!raw) continue;
     const kind = String(f.kind ?? '').toLowerCase().trim();
     if (PERSON_FACT_KINDS.has(kind)) {
-      const named = personNames.get(raw.toLowerCase());
-      const resolved = named && (isOwner || seen(project, named.class)) ? named.name : (/^person-\d+$/.test(raw.toLowerCase()) ? null : raw);
+      const isNumber = /^person-\d+$/.test(raw.toLowerCase());
+      const named = personNames.get(isNumber && found?.people.length ? found.numbered(raw.toLowerCase(), f)?.id : raw.toLowerCase());
+      const resolved = named && (isOwner || seen(project, named.class)) ? named.name : (isNumber ? null : raw);
       if (resolved) addPerson(f.asset, resolved);
     } else if (PLACE_FACT_KINDS.has(kind) && !placeFactByAsset.has(f.asset)) {
       placeFactByAsset.set(f.asset, raw);
@@ -311,7 +315,7 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
   }
 
   return {
-    forAsset(asset, { fileName = null } = {}) {
+    forAsset(asset, { fileName = null, given = false } = {}) {
       const asked = asset?.id ?? asset;
       const file = fileAt.has(asked) ? null : fileOfEntry.get(asked);
       const aid = file && fileAt.has(file) ? file : asked;
@@ -341,8 +345,10 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
         : null;
       const pn = cell ? placeNames.get(cell) : null;
       const placeName = pn && (isOwner || seen(project, pn.class)) ? pn.name : null;
+      const which = { type: asset?.type ?? 'video', ownerLabel, fileName: fileName ?? names[0] ?? null, otherNames: names, assetId: asked };
+      if (given || (isOwner && [asked, aid].some((id) => store.heldOf?.(id) === true))) return buildClipLabel(which);
       return buildClipLabel({
-        type: asset?.type ?? 'video',
+        ...which,
         visionLabels: vl,
         visionPeopleMax: vp,
         soundEvents,
@@ -353,10 +359,6 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
         placeFact: placeFactByAsset.get(aid) ?? null,
         whatFact: whatFactByAsset.get(aid) ?? null,
         taken,
-        ownerLabel,
-        fileName: fileName ?? names[0] ?? null,
-        otherNames: names,
-        assetId: asked,
       });
     },
   };

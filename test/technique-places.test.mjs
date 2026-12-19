@@ -89,6 +89,16 @@ test('a place says where it stands, what was measured there, and from where to p
   assert.equal([...r.film, ...r.other].some((t) => t.concept === 'hard-cut'), false);
 });
 
+test('of a clip he holds back nothing that was seen in it, and all of it again when it is let go', async () => {
+  const was = told((await places()).film);
+  await owned('hold', { asset: C.lamp, hold: true });
+  const r = told((await places()).film);
+  assert.equal('pan-tilt' in r, false, 'what the camera does in it');
+  assert.deepEqual(r, Object.fromEntries(Object.entries(was).filter(([k]) => k !== 'pan-tilt')), 'how the version is cut, and what its agent said of that, stays');
+  await owned('release', { asset: C.lamp });
+  assert.deepEqual(told((await places()).film), was);
+});
+
 test('a version picked is the film, and the one before it gives what it has more', async () => {
   await owned('precedent', { kind: 'pick', scene: sceneOf(one), branches: [one, two], pick: one, text: 'this one' });
   const r = await places();

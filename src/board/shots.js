@@ -96,6 +96,7 @@ import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKe
 import { clipLabels } from './clips.js';
 import { HIDDEN, shortName } from './version-words.js';
 import { calledBy } from './chat-words.js';
+import { SAID_MOST, saidCell, saidOfShot } from './said.js';
 
 let R = null;
 export const shotsOpen = () => !!R;
@@ -282,7 +283,7 @@ export async function openShots({ api, project, title, version = null, part = nu
     labels: null,
     // What he keeps and has locked, and the shots he asked back that are still open, as last read;
     // the chats there are, read when one is asked for; the name of each lane the story gives one.
-    keeps: { kept: [], locked: [] }, asks: [], lanes: null, names: new Map(), keptAsk: 0,
+    keeps: { kept: [], locked: [] }, asks: [], sayings: [], saidOpen: null, lanes: null, names: new Map(), keptAsk: 0,
     // His acts not landed yet, each shown as done, by what it is on; they are sent one after another.
     doing: new Map(), acts: Promise.resolve(),
     // Why the last act was not done, until he does or chooses something else. The name of the
@@ -435,14 +436,17 @@ function readShots(ask) {
     draw();
   });
 }
+// What he keeps and has locked, the shots he asked back that are still open, and what he said in words;
+// each stays as it was when its read fails.
 function readKept() {
   const me = R;
   const n = ++me.keptAsk;
   const q = new URLSearchParams({ project: me.project });
-  return Promise.all([me.api.read(`/api/board/keeps?${q}`).catch(() => null), me.api.read(`/api/board/asks?${q}&status=open&limit=500`).catch(() => null)]).then(([k, a]) => {
+  return Promise.all([me.api.read(`/api/board/keeps?${q}`).catch(() => null), me.api.read(`/api/board/asks?${q}&status=open&limit=500`).catch(() => null), me.api.read(`/api/board/said?${q}`).catch(() => null)]).then(([k, a, said]) => {
     if (R !== me || me.keptAsk !== n) return;
     if (k) me.keeps = { kept: Array.isArray(k.kept_shots) ? k.kept_shots : [], locked: Array.isArray(k.locked_parts) ? k.locked_parts : [] };
     if (Array.isArray(a?.asks)) me.asks = a.asks.filter((x) => x?.shot_back);
+    if (Array.isArray(said?.said)) me.sayings = said.said;
     draw();
   });
 }
@@ -1267,6 +1271,7 @@ const lengthOf = (s) => (timedShot(s) ? span(s.film_out_s - s.film_in_s) : num(s
 // said instead, pale, in the film screen's words. Under the reason of a gone shot he liked, and of a shot of the
 // film he liked that was cut, a second paragraph in the second ink: his own words in quotation
 // marks when the file gives them, else the reporter's sentence as it is; and a fact, Liked, that
+// says who noted it. A fact is [label, value, name], its value a text, the pieces of one, or the cell itself.
 function wordsOf(row) {
   const read = readOf(row);
   const list = read ? read.list : [];
@@ -1301,7 +1306,7 @@ function wordsOf(row) {
     if (ask) readLanes();
     facts.push(['Kept', g.kept ? keptWords(row, g.kept.check) : null, 'kept'],
       ['Asked back', ask ? clockOf(ask.time) : null, 'asked'], ['Waits for', ask && R.lanes?.list ? waitsWords(hearer(ask)) : null, 'waits'], ['Answer', plain(ask?.answers?.at(-1)?.text), 'answer'],
-      ['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
+      ['You said', yoursOf(g), 'said'], ['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
       ['Liked', liked?.by, 'liked'], ['Clip', lost && (why || kept) ? NOT_HELD_FACT : null, 'clip']);
   } else if (s) {
     kids.push(h('p', { class: 'sv-name sv-what', text: said(s.what) ?? `Shot ${R.chosen + 1}` }), h('p', { class: 'sv-sub', text: `${R.chosen + 1} of ${read.total}` }));
@@ -1322,7 +1327,7 @@ function wordsOf(row) {
     const lose = his?.short ?? null;
     facts.push(lose ? ['Lost', [...lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `, since ${nameOfBranch(lose.stood.version)}`].filter(Boolean), 'lost'] : ['Change', changeOf(s, read.frame), 'change'],
       ...techniquesOf(read, s),
-      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'],
+      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['You said', yoursOf(s), 'said'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'],
       ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
@@ -1377,14 +1382,25 @@ function wordsOf(row) {
   kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : kept ? 'hidden' : absent ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? (kept ? KEPT_BACK : absent ?? NO_REASON) }));
   if (liked) kids.push(h('p', { class: 'sv-sentence sv-liked', 'data-liked': liked.own ? 'his words' : 'reported', text: liked.text }));
   const dl = h('dl', { class: 'sv-rows' });
-  const rows = facts.filter(([, b]) => b?.length);
+  const rows = facts.filter(([, b]) => b instanceof Element || b?.length);
   // Eight at most at rest, as on the film: where it comes from gives way.
   if (rows.length > 8 && rows.at(-1)[2] === 'from') rows.pop();
   // On a shot the second technique cut0 found does, then the name of its part.
   for (const id of ['also', 'part']) if (rows.length > 8 && rows.some((r) => r[2] === id)) rows.splice(rows.findIndex((r) => r[2] === id), 1);
-  for (const [a, b, id] of rows) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: TWO_LINES.has(id) ? 'two' : null }, ...pieces(b)));
+  for (const [a, b, id] of rows) dl.append(h('dt', { text: a }), b instanceof Element ? b : h('dd', { 'data-row': id, class: TWO_LINES.has(id) ? 'two' : null }, ...pieces(b)));
   if (dl.childElementCount) kids.push(dl);
   return kids.filter(Boolean);
+}
+
+// What he said in words about a shot, in any version that plays it: the newest, and the others once he opens
+// them, in their place.
+function yoursOf(x) {
+  const own = saidOfShot(R.sayings, { clips: [x.clip, x.canonical_asset].filter(Boolean), in_s: num(x.source_in_s) ?? 0, out_s: num(x.source_out_s) });
+  const key = `${x.clip} ${x.source_in_s}`;
+  if (!own.length) return null;
+  const cell = saidCell(own, { most: R.saidOpen === key ? own.length : SAID_MOST, press: () => { R.saidOpen = key; draw(); } });
+  cell.dataset.row = 'said';
+  return cell;
 }
 
 // The right box as Review fills it (review.js drawChosen, the same numbers): the picture or the movie

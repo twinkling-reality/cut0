@@ -118,6 +118,14 @@
 /* A rule's own words and the words of his it quotes stand whole; every other value is one line. */
 .techniques .tq-name.tq-long, .techniques .tq-rows dd.tq-long { white-space: normal; overflow-wrap: anywhere; }
 
+/* What an agent suggests, or a rule he dropped: the question block (board.css) where a rule's words
+   stand, and under it, while he answers in words of his, the field. */
+.techniques .tq-asked { position: absolute; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; }
+.techniques .tq-asked .reading-said { margin: 0 0 var(--row); color: var(--ink-2); }
+.techniques .tq-asked .tq-field { margin-top: var(--row); }
+.techniques .tq-asked .tq-field[hidden] { display: none; }
+.techniques .tq-asked .reading-his.more { cursor: pointer; }
+.techniques .tq-asked .reading-his.more:hover { color: var(--ink-2); }
 /* The panel that asks for a technique (chapters-ask.js, its look in chapters.css) in the right box; why an
    ask was refused is read whole. */
 .techniques .tq-ask { inset: 0; pointer-events: none; }
@@ -135,10 +143,6 @@
 .techniques .tq-panel [hidden] { display: none; }
 .techniques .tq-panel-head { display: flex; align-items: baseline; gap: var(--gap); flex: none; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; }
 .techniques .tq-panel-name { flex: 1; min-width: 0; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.techniques .tq-panel-place { flex: none; color: var(--ink-3); }
-.techniques .tq-panel-mine { flex: none; text-align: right; color: var(--ink-3); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.techniques .tq-panel-mine.more { cursor: pointer; }
-.techniques .tq-panel-mine.more:hover { color: var(--ink-2); }
 .techniques .tq-panel-by, .techniques .tq-panel-checked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .techniques .tq-panel-by.said { color: var(--ink-2); }
 .techniques .tq-panel-rule { flex: 0 1 auto; min-height: var(--text-line); overflow-y: auto; scrollbar-width: none; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

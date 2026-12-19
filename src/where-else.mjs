@@ -60,7 +60,8 @@ export function whereElse(store, project, { clips = [], at = null, person = null
   let who;
   if (person) {
     const word = person.trim().toLowerCase();
-    who = people.filter((p) => p.id === word || p.person_key === word || names.get(p.id)?.name.trim().toLowerCase() === word);
+    const numbered = found.numbered(word)?.id;
+    who = people.filter((p) => p.id === numbered || p.person_key === word || names.get(p.id)?.name.trim().toLowerCase() === word);
     if (!who.length) throw new Refusal({ field: 'person', fix: `nobody ${JSON.stringify(person)} is known in this film. cut0://presence/${project} lists who is.` }, 404);
   } else {
     // Those in every clip asked about, or where none is, those in any.

@@ -90,7 +90,7 @@ export function brokenBy({ film, keeps = null, read = null, asks = [] }) {
       const entry = (kind, id) => list(how.get(b)?.[kind]).find((x) => x?.check === id) ?? {};
       const lost = list(keeps.kept_shots).filter((k) => list(k.broken_in).includes(b));
       const asked = new Set(lost.filter((k) => askFor(asks, { clip: k.clip, source_in_s: k.in_s, source_out_s: k.out_s }, scene)));
-      const kept = lost.filter((k) => !asked.has(k)).map((k) => ({ ...entry('broken', k.id), id: k.id, what: k.what, text: k.text, film: k.in_film ?? null }));
+      const kept = lost.filter((k) => !asked.has(k)).map((k) => ({ clip: k.clip, in_s: k.in_s, out_s: k.out_s, ...entry('broken', k.id), id: k.id, what: k.what, text: k.text, film: k.in_film ?? null }));
       const locks = list(keeps.locked_parts).filter((l) => list(l.changed_in).includes(b) && l.version !== b).map((l) => ({ ...entry('locked', l.id), id: l.id, scene: l.scene, as: l.version_label, text: l.text, film: l.in_film ?? null }));
       const one = { branch: b, scene, who: v.writer, time: v.time };
       if (kept.length) out.push({ kind: 'kept', ...one, items: kept, locks });
@@ -161,7 +161,7 @@ export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [
     out.push({ key: `${x.kind}:${x.branch}:${x.items.map((i) => i.id).join(',')}`, kind: x.kind, act: ACT[x.kind], part, scene: x.scene, place: film.byId.get(part ?? x.scene)?.name ?? title ?? film.root.name, version: x.branch, who: x.who, time: x.time, stopped: false, stale: false, of: x });
   }
   // The read gives the first suggestion and since when; who made it only where it says so.
-  if (typeof rule?.next?.id === 'string' && rule.next.text && ms(rule.since) != null) out.push({ key: `rule:${rule.next.id}`, kind: 'rule', act: ACT.rule, part: null, scene: null, place: 'A suggested rule', version: null, who: calledBy(rule.next.by?.name) ?? null, time: rule.since, stopped: false, stale: false, of: rule.next });
+  if (typeof rule?.next?.id === 'string' && rule.next.text && ms(rule.since) != null) out.push({ key: `rule:${rule.next.id}`, kind: 'rule', act: ACT.rule, part: null, scene: null, place: 'A suggested rule', version: null, who: calledBy(rule.next.by?.name ?? rule.next.by) ?? null, time: rule.since, stopped: false, stale: false, of: rule.next });
   return out.sort((a, b) => rankOf(a) - rankOf(b) || b.stopped - a.stopped || ms(a.time) - ms(b.time) || a.key.localeCompare(b.key, 'en', { numeric: true }));
 }
 

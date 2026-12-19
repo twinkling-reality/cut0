@@ -129,6 +129,8 @@ CREATE TRIGGER IF NOT EXISTS call_links_no_delete BEFORE DELETE ON call_links
 const scope = new AsyncLocalStorage();
 export const withEvents = (list, fn) => scope.run(list, fn);
 export const eventList = () => scope.getStore();
+// What cut0 writes for itself while it answers a call is not the call's.
+export const outsideCall = (fn) => scope.run(undefined, fn);
 
 // A door row keeps its arguments up to ARGS_MAX bytes, else their size, hash and first HEAD
 // characters, and a refusal's first PROBLEMS_MAX problems. A connector's row, from the owner's own

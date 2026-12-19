@@ -53,14 +53,16 @@ run), holding an auto-starting plan (`POST /api/owner/run/hold`), and revealing 
 (`reveal`). Agreeing to a plan (`run_go`, also with a higher limit), declining a waiting plan
 (`run_decline`), picking a version (`run_pick`), and asking again with a higher limit (`run_again`) write `run_decision` events to the log and require the passkey once enrolled.
 
-Three more write nothing: `POST /api/owner/choose-folder` opens the Mac's own window for choosing a folder
-and gives the page the path chosen, `POST /api/owner/count-folder` counts the clips in it, and
-`POST /api/owner/leaving` says what a folder taken out would take with it. Like every
-owner route they take the board page with the owner's session and no agent's key. What runs is `osascript`
-with fixed arguments, started without a shell; nothing a request holds is in it, and no key is handed on to
-it. The folder is added by the `ingest` action after that, which looks at the folder again, and taken out by
-`take_out`: both are owner events, so both ask for the passkey once one is enrolled, and no agent can do
-either. A clip that left with its folder is in no read of an agent, not even by an id it had before.
+Four more write nothing: `POST /api/owner/choose-folder` opens the Mac's own window for choosing a folder
+and gives the page the path chosen, `POST /api/owner/count-folder` counts the clips in it,
+`POST /api/owner/leaving` says what a folder taken out would take with it, and `POST /api/owner/show-in-finder`
+points at the file of a held clip in Finder. Like every owner route they take the board page with the
+owner's session and no agent's key. What runs is `osascript` with fixed arguments, or `open -R` with the
+path cut0 recorded for that clip, started without a shell; nothing a request holds is in it, and no key is
+handed on to it. The folder is added by the `ingest` action after that, which looks at the folder again,
+and taken out by `take_out`: both are owner events, so both ask for the passkey once one is enrolled, and
+no agent can do either. A clip that left with its folder is in no read of an agent, not even by an id it
+had before.
 
 ## What this does not cover
 
@@ -254,6 +256,23 @@ length and shape of a held clip is looked at beside it before it is written down
 moment it is there. This needs the held clip's file: while that is away, a new file of it is told to be one
 only once its own loudness and movement are measured, and is held from then on. When a link is undone, both
 files stay held until each is released.
+
+Some files cannot be told from a held clip, nor told to be another recording: nothing moves in either, they
+have one length and shape, and the sound is the same. Beside a held clip such a file is held too, by a
+`hold` event of cut0's own that names the held file (`like`). So is one with the same pictures and another sound,
+or none. Where neither has a sound to go by, they are told apart by the time of recording, if both files give
+one. The two are not linked. Released, such a file goes alone with its own copies, the release names
+the pair (`apart`), and neither is held for the other again. Released with the held clip is what was held only
+for looking like it. Beside a clip that is not held, what cannot be told is said to be no copy, and nothing else
+follows from it.
+
+The pictures and sound of a clip held whole are served to nobody, the owner's page included, since an agent can
+read a screen or drive a browser; the owner looks at its file in the Mac's Finder, which only the owner's page
+can ask cut0 to open. For the same reason the owner's page says only which clip it is: the name the owner gave it or its
+file's, its folder, length, size and when it was taken, and what it looks like. What is seen, said or heard in it,
+who is in it and its moments are in none of the owner's reads, lists or counts, and a search finds it by its name
+alone. Nothing is thrown away: let go, all of it is there again. Of a clip held in part the owner's page leaves out
+the words said in that part.
 
 ## Served files
 

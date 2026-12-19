@@ -100,7 +100,7 @@ function buildPeopleMomentsSnapshot(store, project, reader) {
   for (const m of ranked.moments) {
     const aid = m.asset;
     const hold = store.heldOf(aid);
-    if (!isOwner && (hold === true || (Array.isArray(hold) && overlaps(m.in_s, m.out_s, hold)))) continue;
+    if (hold === true || (!isOwner && Array.isArray(hold) && overlaps(m.in_s, m.out_s, hold))) continue;
 
     const apps = (appsByAsset.get(aid) ?? []).filter((ap) => ap.t >= m.in_s - 0.5 && ap.t <= m.out_s + 0.5);
     const byKey = new Map();

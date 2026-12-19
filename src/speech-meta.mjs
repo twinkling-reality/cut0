@@ -170,7 +170,7 @@ function buildSpeechMetaSnapshot(store, project, reader) {
   const lines = [];
   for (const [aid, rawLines] of linesByAsset) {
     const hold = store.heldOf(aid);
-    if (!isOwner && hold === true) continue;
+    if (hold === true) continue;
     const frames = visionByAsset.get(aid) ?? [];
     const loud = loudByAsset.get(aid) ?? null;
     const swins = soundByAsset.get(aid) ?? [];

@@ -109,6 +109,8 @@ function seen(l, now, called) {
 }
 // Who gets a shot asked back, only as the reads say it, in the engine's own order (agent-asks.mjs
 // openAsksFor): the chat that made the version, when it is connected; else the one on that part;
+// else whichever asks cut0 about this film next (`lane`: the one it will be, while only one can, else `of` how many); else no
+// one is connected now.
 // `lane`: the chat the ask is for (null for a version read from a folder). `around`: that part and
 // the ones around it. `nameOf`: a chat's name as the page says it, by its lane, or null.
 export function receiverOf({ lane = null, around = [], lanes = [], project, nameOf = () => null, now = Date.now() }) {
@@ -117,7 +119,8 @@ export function receiverOf({ lane = null, around = [], lanes = [], project, name
   const free = all.filter((l) => !RUN.test(l.lane) && !(Array.isArray(l.scopes) && !l.scopes.includes('read')) && !(l.budget?.project && l.budget.project !== project));
   const on = free.find((l) => seen(l, now) && l.work?.project === project && around.includes(l.work.scene));
   if (on) return { kind: 'part', name: nameOf(on.lane) ?? 'the agent on this part' };
-  if (free.some((l) => seen(l, now, true) && !(l.work?.project && l.work.project !== project))) return { kind: 'next', name: 'the next chat that asks cut0' };
+  const next = free.filter((l) => seen(l, now, true) && !(l.work?.project && l.work.project !== project));
+  if (next.length) return { kind: 'next', name: 'the next chat that asks cut0', ...(next.length === 1 ? { lane: next[0].lane } : { of: next.length }) };
   return { kind: 'none', name: null };
 }
 // Who an open ask waits for, the same on the film and on the version page. One sent to a chat or a role

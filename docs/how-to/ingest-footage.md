@@ -233,11 +233,19 @@ These are options of `cut0 serve`:
 - `--remux-hevc` copies HEVC video into an MP4 instead of encoding an H.264 proxy, for files that
   need no other change. It is off by default, as HEVC playback in every browser is not checked.
 
-## Hold a file
+## Hold a clip back
 
-A hold is the owner's: the `hold` action on a file or a range of it, and `release` to end it
-([Owner actions](../reference/owner-actions.md)). The board has no control for either yet. A held file
-is not analysed, and nothing about it reaches an agent. See [The owner, agents and privacy](../explanation/security.md#holds).
+Press `H` on a clip in the Library. No agent is told about it from then on: not its name, its pictures, nor
+what is said in it. Its card says "Held back" in place of its picture, and `H` on it lets it go. cut0 shows
+a held clip to nobody, not even you: `O` points at its file in Finder, where you can look at it. It says only
+which clip it is: its name, file, folder, length and size, and when it was taken. Its name is how you find it,
+and no list or count at the left has it for what is in it, until you let it go. A part of
+a clip is held with the `hold` action ([Owner actions](../reference/owner-actions.md)). A held clip is not
+analysed while it is held. See [The owner, agents and privacy](../explanation/security.md#holds).
 
 You hold the clip, not the file: every other file of it is held too, also one that is taken in later, and
-letting one of them go lets all of them go. The library says "Held back" with the facts of the clip.
+letting one of them go lets all of them go.
+
+Where nothing moves, cut0 cannot always tell whether a file is the held clip or another recording of the same
+place. Then it holds that file too, and its card says which clip it looks like. If it is no copy, press `H` on
+it: it alone is let go, and it is not held for that again.

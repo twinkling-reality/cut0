@@ -77,12 +77,10 @@ function buildSpeechCorpus(store, project, reader) {
   for (const r of kept) {
     if (!canSeeSpeech(reader, project, r.class)) continue;
     const hold = store.heldOf(r.asset);
-    if (!isOwner) {
-      if (hold === true) continue;
-      if (Array.isArray(hold)) {
-        if (heardHeld(hold, muted(r.run))) continue;
-        if (r.in_s !== null && r.out_s !== null && overlaps(...heardRange('speech.text', r.in_s, r.out_s), hold)) continue;
-      }
+    if (hold === true) continue;
+    if (Array.isArray(hold)) {
+      if (!isOwner && heardHeld(hold, muted(r.run))) continue;
+      if (r.in_s !== null && r.out_s !== null && overlaps(...heardRange('speech.text', r.in_s, r.out_s), hold)) continue;
     }
     let val;
     try { val = JSON.parse(r.value); } catch { continue; }
@@ -96,7 +94,7 @@ function buildSpeechCorpus(store, project, reader) {
       const w1 = Number(w[1]);
       const wt = String(w[2] ?? '').trim();
       if (!Number.isFinite(w0) || !Number.isFinite(w1) || !wt) continue;
-      if (!isOwner && Array.isArray(hold) && overlaps(w0, w1, hold)) continue;
+      if (Array.isArray(hold) && overlaps(w0, w1, hold)) continue;
       words.push([round6(w0), round6(w1), wt, normWord(wt)]);
     }
     const segIn = r.in_s !== null ? round6(r.in_s) : (words.length ? words[0][0] : 0);

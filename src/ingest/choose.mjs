@@ -29,10 +29,12 @@ const OPEN_MS = 60 * 60 * 1000;
 // A browser gives up on an answer that says nothing for about a minute: a space is sent until it comes.
 const BEAT_MS = 15000;
 
-export function chooserProgram({ named = null, usual = false, dataDir = null, env = process.env, platform = process.platform } = {}) {
-  if (named) return [...named];
-  return usual && platform === 'darwin' && env.CUT0_CHOOSER !== '0' && !trialOf({ dataDir, env }) ? [OSASCRIPT] : null;
-}
+// Whether something of the Mac's own may open on its screen: it is a person's own cut0 (`cut0 serve`, usual)
+// on a Mac and no trial. CUT0_CHOOSER=0 is for a Mac whose screen is not the one the board is read on.
+export const ownScreen = ({ usual = false, dataDir = null, env = process.env, platform = process.platform } = {}) => usual && platform === 'darwin' && env.CUT0_CHOOSER !== '0' && !trialOf({ dataDir, env });
+// The program that opens the window, or null where none may, and the path is typed: whoever starts a daemon
+// names one, or it opens on the owner's own screen.
+export const chooserProgram = ({ named = null, ...at } = {}) => (named ? [...named] : ownScreen(at) ? [OSASCRIPT] : null);
 
 // The path it printed, without the line's end and the slash macOS puts after a folder; null for anything else.
 function pathIn(out) {

@@ -17,10 +17,12 @@
 //   told                        Settings' what each chat was told (nothing)
 //   frames-sent                 Settings' stills that went to a chat (none, and off)
 //   deliver                     the film's Movie row (no movie file made yet)
+//   said                        what he said in words, at its part, its shot or the film (nothing)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
 import { paidBy } from '../src/run-cost.mjs';
 
 export const EMPTY_READS = Object.freeze({
+  '/api/board/said': { said: [] },
   '/api/board/rules/waiting': { waiting: 0, since: null, next: null },
   '/api/board/faces': { clusters: [] },
   '/api/board/places': { places: [] },
@@ -40,6 +42,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
   '/api/board/techniques': { project: 'film', film: [], other: [], versions: 0, line: 'No technique was found yet.' },
   '/api/board/rules': { rules: [], suggested: [], waiting: { waiting: 0, since: null, next: null }, line: '0 standing rules; 0 suggestions waiting.' },
+  '/api/board/agent-work': { project: 'film', time: '2026-01-05T12:00:00.000Z', since: '2026-01-05T00:00:00.000Z', chats: [], asked: {} },
   '/api/board/chats': { chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } },
   '/api/board/told': { decisions: [], chats: [] },
   '/api/board/frames-sent': { on: false, a_call: 12, a_day: 120, today: 0, total: 0, sends: [] },

@@ -213,7 +213,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       const visibleName = cl.name ?? null;
       const clipsList = (cl.clips ?? []).filter((c) => {
         const hold = heldOf(c.asset);
-        return isOwner || hold !== true;
+        return hold !== true;
       });
       peopleIndex.push({
         id: cl.id,
@@ -261,7 +261,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     pc.perAsset.clear();
     for (const a of assets) {
       liveIds.add(a.id);
-      if (isOwner || heldOf(a.id) !== true) dirtyAssets.add(a.id);
+      if (heldOf(a.id) !== true) dirtyAssets.add(a.id);
     }
   } else {
     // Assets with new observations since pc.obsMaxEv
@@ -274,7 +274,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     for (const a of assets) {
       liveIds.add(a.id);
       const hold = heldOf(a.id);
-      if (!isOwner && hold === true) {
+      if (hold === true) {
         pc.perAsset.delete(a.id);
         continue;
       }
@@ -361,7 +361,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const a = pc.assetById.get(aid);
     if (!a) { pc.perAsset.delete(aid); continue; }
     const hold = heldOf(a.id);
-    if (!isOwner && hold === true) { pc.perAsset.delete(aid); continue; }
+    if (hold === true) { pc.perAsset.delete(aid); continue; }
     pc.stats.assets_built += 1;
     const dur = Number(a.duration) || 0;
     const am = obsByAsset.get(a.id) ?? new Map();
@@ -381,8 +381,9 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       const out = [];
       for (const r of list) {
         if (!canSeeClass(reader, project, r.class, name.startsWith('speech.'))) continue;
-        if (!isOwner && Array.isArray(hold) && r.in_s !== null && r.out_s !== null) {
-          if ((name.startsWith('music.') || name.startsWith('speech.')) && heardHeld(hold, muted(r.run))) continue;
+        // Of a held part the owner is told all but the words said in it.
+        if (Array.isArray(hold) && (!isOwner || name.startsWith('speech.')) && r.in_s !== null && r.out_s !== null) {
+          if (!isOwner && (name.startsWith('music.') || name.startsWith('speech.')) && heardHeld(hold, muted(r.run))) continue;
           if (overlaps(...heardRange(name, r.in_s, r.out_s), hold)) continue;
         }
         const val = safeJson(r.value);

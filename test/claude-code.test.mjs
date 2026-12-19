@@ -555,6 +555,9 @@ test('off means off: what was written while a folder was off is never read, also
   // Later still: the call that waited too long is kept as no result seen.
   const { createClaudeCode } = await import('../src/claude-code/connector.mjs');
   d.claudeCode.stop();
+  // Two hours without one it is no longer shown as running: a chat closed in the middle of a call.
+  const after = (hours) => { const c = createClaudeCode({ store: d.store, dataDir: d.dataDir, root, now: () => Date.now() + hours * 3600 * 1000 }); c.tick(); const on = c.running().map((x) => x.tool); c.stop(); return on; };
+  assert.deepEqual([after(0).includes('Agent'), after(3)], [true, []]);
   const later = createClaudeCode({ store: d.store, dataDir: d.dataDir, root, now: () => Date.now() + 7 * 3600 * 1000 });
   later.tick();
   later.stop();

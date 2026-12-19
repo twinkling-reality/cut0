@@ -223,6 +223,15 @@ test('what a chat writes, and what it asks a picture of, is answered as if there
     told.push(...w.told); words.push(...w.words);
     return a;
   };
+  // A part it gives a name that reads like an id of the other film is found by that name.
+  const name = kinds.get('s');
+  assert.ok((await send('propose', { project: MINE, branches: [{ scene: name, label: 'Named', rationale: 'made up', ranges: [`cut0://range/${mine.a}/0-2`] }] })).status < 300);
+  assert.equal((await send('show_footage', { project: MINE, version: name })).status, 200);
+  for (const uri of [`cut0://shots/${MINE}/${name}`, `cut0://resolve/${MINE}/${name}?t=1`]) assert.equal((await send('read', { uri })).status, 200, uri);
+  // So is what it says of a clip, by the version and the run it gave for it.
+  const run = kinds.get('r');
+  assert.ok((await send('propose', { project: MINE, range_facts: [{ asset: mine.a, from_s: 0, to_s: 1, kind: 'mood', label: 'calm', analyzer: 'by-hand', analyzer_version: name, run }] })).status < 300);
+  for (const q of [`version=${name}`, `run=${run}`]) assert.equal((await send('read', { uri: `cut0://facts/${MINE}?${q}` })).json.total, 1, q);
   // Every value in every field with CUT0_OWN_FILM_ALL=1, which takes minutes; else some of them in each, by turns.
   const most = process.env.CUT0_OWN_FILM_ALL === '1' ? Infinity : 6;
   const done = new Set();

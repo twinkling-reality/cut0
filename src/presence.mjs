@@ -182,10 +182,11 @@ function buildAssetSignals(ctx) {
     }
     e.intervals.push(interval);
   };
+  // What a reader may be told of a range: nothing of a clip held whole, and of one held in part the owner all of it.
   const open = (asset, spans) => {
-    if (isOwner) return spans;
     const hold = heldOf(asset);
     if (hold === true) return [];
+    if (isOwner) return spans;
     return spans.flatMap(([a, b]) => (Array.isArray(hold) ? outsideOf([a, b], mergeIntervals(hold)) : [[a, b]])).filter(([a, b]) => reader.shown({ asset, in_s: a, out_s: b }));
   };
 
@@ -217,7 +218,7 @@ function buildAssetSignals(ctx) {
   // 2. What was seen in the looks at a clip, its labels, and for the owner alone where it was taken.
   for (const asset of assets) {
     const hold = heldOf(asset.id);
-    if (!isOwner && hold === true) continue;
+    if (hold === true) continue;
     const am = obsMap.get(asset.id);
     if (!am) continue;
     const dur = typeof asset.duration === 'number' && Number.isFinite(asset.duration) && asset.duration > 0 ? asset.duration : 0;
@@ -314,7 +315,7 @@ function buildAssetSignals(ctx) {
     if (!asset || !assetById.has(asset)) continue;
     if (!isOwner && !reader.seen(project, f.class)) continue;
     const hold = heldOf(asset);
-    if (!isOwner && hold === true) continue;
+    if (hold === true) continue;
     if (!isOwner && (Array.isArray(hold) && overlaps(f.from_s, f.to_s, hold))) continue;
     if (!isOwner && !reader.shown({ asset: f.asset, in_s: f.from_s, out_s: f.to_s })) continue;
     if (!(f.to_s > f.from_s)) continue;
@@ -327,8 +328,10 @@ function buildAssetSignals(ctx) {
     if (PERSON_FACT_KINDS.has(kind)) {
       const word = rawName.toLowerCase();
       const isNumber = /^person-\d+$/.test(word);
-      if (isNumber && people.length && !(f.event > found.since)) { sig.someone.push([f.from_s, f.to_s]); continue; }
-      const key = isNumber ? word : calledBy.get(word) ?? slugOf(rawName);
+      // A number that is of nobody who can be told of says that somebody is there, and not who.
+      const numbered = isNumber ? found.numbered(word, f) : null;
+      if (isNumber && people.length && !numbered) { sig.someone.push([f.from_s, f.to_s]); continue; }
+      const key = isNumber ? numbered?.id ?? word : calledBy.get(word) ?? slugOf(rawName);
       const name = visibleNames.get(key)?.name ?? (isNumber ? null : rawName);
       addInterval(sig.people, key, {
         label: name ?? key,
@@ -737,7 +740,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
     const dur = typeof a.duration === 'number' && Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
     if (!(dur > 0)) continue;
     const hold = heldOf(a.id);
-    if (!isOwner && hold === true) continue;
+    if (hold === true) continue;
     const blocked = [...(usedByAsset.get(a.id) ?? [])];
     if (!isOwner && Array.isArray(hold)) for (const h of hold) blocked.push(h);
     const rem = outsideOf([0, dur], mergeIntervals(blocked));

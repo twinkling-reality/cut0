@@ -66,6 +66,7 @@ async function film(name, more = {}) {
     async close() { await ingest.stop(); store.close?.(); },
   };
 }
+const still = (more) => record({ camera: 'stand', people: 0, seconds: 6, ...more });
 const small = ['-vf', 'scale=256:144', '-r', '25', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k'];
 
 test('another file of a clip is linked before its analysis, and takes over what was found', async () => {
@@ -259,5 +260,34 @@ test('a new file of a clip he holds back is held from the first moment it is her
   assert.deepEqual(read.filter((x) => /b$/.test(x)), [], 'and nothing is read out of it');
   assert.ok(read.includes('vision c'), 'the other is a clip like any');
   assert.ok(!m.log.some((l) => l.includes(b) || l.includes('b.mov')), m.log.join('\n'));
+  await m.close();
+});
+
+test('a file that cannot be told from a held clip is held from the first moment it is here, and beside any other it is a clip like any', async () => {
+  const at = path.join(dir, 'kept-like');
+  const at10 = (t) => ['-movflags', 'use_metadata_tags', '-metadata', `com.apple.quicktime.creationdate=2024-03-02T${t}+0100`];
+  const place = still({ scene: 9, take: 91 });
+  const a = await write(`${at}/camera/a.mov`, place);
+  const s = await remake(await write(`${at}/camera/s.mp4`, still({ scene: 10, take: 101, sound: null })), `${at}/camera/silent.mov`, ['-c', 'copy', ...at10('10:00:00')]);
+  fs.rmSync(`${at}/camera/s.mp4`);
+  fs.mkdirSync(`${at}/edit`, { recursive: true });
+  const b = await remake(a, `${at}/edit/b.mov`, small);
+  const c = await write(`${at}/edit/c.mov`, still({ scene: 9, take: 92 }));
+  const t = await remake(s, `${at}/edit/t.mov`, [...small, ...at10('10:00:00')]);
+  const u = await remake(s, `${at}/edit/u.mov`, [...small, '-map_metadata', '-1']);
+  const v = await remake(s, `${at}/edit/v.mov`, [...small, ...at10('10:04:00')]);
+  const m = await film('kept-like-data');
+  await m.takeIn(`${at}/camera`);
+  const ids = Object.fromEntries(await Promise.all(Object.entries({ a, b, c, s, t, u, v }).map(async ([k, file]) => [k, await m.idOf(file)])));
+  for (const x of [ids.a, ids.s]) { m.store.ownerHold({ asset: x, hold: true }); m.ingest.holdChanged(x); }
+  const read = await m.takeIn(`${at}/edit`);
+  const held = Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, m.store.heldOf(id)]));
+  assert.deepEqual(held, { a: true, b: true, c: null, s: true, t: true, u: true, v: null });
+  // The one look each had says why: nothing is sure, and nothing is linked.
+  const said = (k, of) => { const { pictures, sound } = m.of(ids[k], 'copy.of')[0].value.looked.find((x) => x.asset === ids[of]); return [pictures, sound]; };
+  assert.deepEqual([said('b', 'a'), said('c', 'a'), said('t', 's'), said('v', 's')], [['nothing', 'same'], ['nothing', 'other'], ['nothing', 'nothing'], ['nothing', 'nothing']]);
+  assert.equal(copyIndexOf(m.store, 'film').group_count, 0);
+  assert.deepEqual(read.filter((x) => /^(vision|speech|sound) [btu]$/.test(x)), [], 'nothing is read out of them');
+  assert.ok(read.includes('vision c') && read.includes('vision v'), read.join());
   await m.close();
 });

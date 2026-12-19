@@ -18,7 +18,7 @@ apply now stand bottom right, each with what it does, and each can be pressed th
 | Breakdown | Who and what is in the film, and for how long: people, things and places, first those in the film, then those only in the footage. |
 | Review | What agents noted on the film, what the checks found, and how the film stands in Final Cut Pro. |
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with the number of places. Then those that only other versions have. The chosen one says what cut0 measured there and what it does to the viewer. And the film's own rules, with those agents suggest. |
-| Agents | What waits for the owner, then each agent: what it works on and the steps it took. |
+| Agents | What waits for the owner, answered there, then who works on what and what each chat made today. |
 | Settings | The film's title and premise, what agents may do, what runs may cost, the footage and the connections. |
 
 ## Parts, versions and shots
@@ -69,6 +69,8 @@ name, by another name it has, or by what it is.
 | Ask for a lost shot back | `B` on the lost shot | `ask_agent` with `shot_back` |
 | Make the film's movie file | "Make the movie file" on the film | `POST /api/owner/deliver/make` |
 | Name a person or a clip | `R` in Library or Breakdown | `name_person`, `asset_label` |
+| Hold a clip back from every agent, or let it go | `H` in Library | `hold`, `release` |
+| Look at a held clip, whose pictures cut0 does not show | `O` in Library | `POST /api/owner/show-in-finder` |
 | Close, verify or reopen a note | `A`, `V` or `O` in Review | `note_status`, `note_verify`, `note_reopen` |
 | Say a finding is fine as it is, or bring it back | `F` in Review | `finding_fine` |
 | Ask for a technique in another place | `/` in Techniques | `ask_agent` |
@@ -116,11 +118,25 @@ choose which to watch.
   own first shot. One that differs only in its sound keeps its first shot, and its words say so. A version with
   a finished movie beside its file has the first picture of that movie.
 
-Under the row stand the facts of the version in hand. A fact with no value is left out, and an open note is
-given in its own words. Space plays the version; while it plays, what it does and why, or the question that is
+Under the row stand the facts of the version in hand. A fact with no value is left out. Space plays the version; while it plays, what it does and why, or the question that is
 open on the part, stays beside the movie. Left and Right go to the version beside it, which the command row
 names where there is more than one, and while one plays the next one plays at once. In Shots, Space plays it
 too: a version with no movie yet is made first, and the page says "Being made" until it plays.
+
+## What the owner said
+
+What the owner said in words stands where it belongs, newest first, the words alone (`/api/board/said` in the
+[HTTP API](http-api.md)): what was asked of the agents, notes, answers, comments, and words kept as words.
+
+- **A part.** "You said" in its facts: three at most, then "and 4 more", which opens all of them beside the
+  facts, each under its day. `Esc` closes them.
+- **A version.** Only what was said of that version, with the words it was picked with. A verdict stays the
+  version's Verdict.
+- **A shot.** "You said" at that shot in Shots, in every version that plays it.
+- **The film.** With what the film is about, in the same way.
+
+An answer stands under the question it answers; a press on the question opens what it was asked on. The last
+thing asked and its answer stand beside the facts ("Asked", "Answer", "By") and not in them as well.
 
 ## What waits for the owner
 
@@ -145,9 +161,14 @@ version among the others, and Down to the answers again. An answer with nothing 
 under the question, and a question with none of these reads as before (see [What a question
 plays](story.md#what-a-question-plays)).
 
+Whatever waits reads the same in every view that shows it: who asks and when, the pictures of the shots it is
+about, the question, the owner's own words where it rests on them, the answers on their numbers, then the
+reason, two lines of it until `W` opens the rest. A kept shot that is gone is shown over its question. A
+suggested rule is the rule, then the words it rests on. Wherever `Space` plays, the command row offers it.
+
 The line under a part's name says what waits there ("question waiting") only for the part the owner is
-on and the one the corner names. The rest stand in the Agents view, under "Waiting for you". The same
-line says "Not in the film" of a part that plays nothing, while other parts are in the film.
+on and the one the corner names. All of it stands in the [Agents view](#agents), under "Waiting for you".
+The same line says "Not in the film" of a part that plays nothing, while other parts are in the film.
 
 | What waits | The read that gives it | What an answer sends |
 | --- | --- | --- |
@@ -162,7 +183,7 @@ line says "Not in the film" of a part that plays nothing, while other parts are 
 | A page cut0 may listen to | the stream's `waiting`, `listens` | `listen_go`, or `POST /api/owner/listen/stop` |
 | The newest version of a part lost a shot the owner keeps, or cut it short | `/api/board/keeps`, `broken_in`; how, from the version's `keeps` | `ask_agent` with `shot_back` for each, or `keep` with `let_go` |
 | The newest version of a part changes one he locked | the same, `changed_in` | `lock` on that version, `lock` with `unlock`, or a `cut` verdict on it |
-| A rule an agent suggests | `/api/board/rules/waiting` | Read and answered in Techniques, which opens at it |
+| A rule an agent suggests | `/api/board/rules/waiting` | `rule`; read in Techniques, which opens at it, or in Agents |
 
 What an agent has stopped for (a held version, a run at its plan or its pick) comes first, then the
 oldest, then what a new version broke, then a suggested rule, since nothing waits on one. A version is
@@ -172,8 +193,35 @@ as he chose it when its file is saved again, so its own line says "A kept shot i
 film lost the shot (`in_film` in `/api/board/keeps`), and nothing when cut0 cannot tell. A question asked before the version now
 in the film, or about a version since replaced, is read at its part and not offered. A question with
 no asker or no time on record is not shown. Other posts are read at their part (`P`) and take a
-`comment`. The Agents view
-lists what waits as the first section of its list; Return there goes to it.
+`comment`.
+
+## Agents
+
+The left list has three groups, each there only when it has something in it: "Waiting for you", with the
+number of things that wait, "Working" and "Done today", with the number of chats. A chat is one row with
+one name, also where it calls cut0 from a window and with a key; the agents it started are a count on its
+row. A chat with a question open stays under "Waiting for you" however long it has been quiet, and stands
+under one of the others too.
+
+In "Waiting for you" the middle holds every question, chat by chat, each the picture of the shot or the
+part it is about with two lines of the question under it. The one in hand stands at the right as it does
+on the film, and is answered there on the same keys; the next one then stands in its place. In the others
+the middle holds what the chosen chat made today, newest first: its versions as pictures, then a
+question, a rule or a note as a line each, then one line of counts for what it only read. At the right is
+the one in hand, or the chat: what it works on in its own words, since when, how many agents it started
+and what it made.
+
+`GET /api/board/agent-work` (see [HTTP API](http-api.md)) gives the chats, and whose question each thing
+that waits is. A chat's sentence is the step it marked in its own list or wrote down with
+`lane_checkpoint`; without one, the title of the newest agent it started. No line of the log stands for it.
+
+## Who answers an ask
+
+`/` opens the field on what is in hand, and the field says who gets the words: the chat connected to this film
+by its name, with the model it said it runs, or the agent at work on that part. Where several agents could take
+it, the words wait for the next one that asks cut0, and the field says so. `Tab` gives them to cut0's own agent
+instead, where cut0 can start one: the field then names the model of its last run, and over it stands on whose
+account it runs and what it may cost at most. With no chat connected cut0's own agent is the only one named.
 
 ## The address a chat gives
 
@@ -270,8 +318,7 @@ owner](#what-waits-for-the-owner)). A drag or a sideways scroll moves the film, 
 zooms it. While a field is open, `Return` sends what is typed and `Esc` closes it.
 
 In the other views `Up` and `Down` go through the groups, `Left` and `Right` through what is in the
-group. `Esc` ends what is open there, then goes back to the film. In Agents, `Up` and `Down` go
-through the list and `Right` into the steps of the one chosen. Each view's own keys stand bottom
+group. `Esc` ends what is open there, then goes back to the film. Each view's own keys stand bottom
 right. In Review, `Space` plays what a finding is about: the one place, then the other.
 
 The arrow keys reach every part, version and shot; `Tab` goes through the buttons. With Reduce motion

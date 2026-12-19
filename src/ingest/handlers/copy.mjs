@@ -10,9 +10,13 @@
 // The link is looked at once more over the whole clip before anything is carried, when both are measured
 // from end to end. When that says no, the link is undone and every step does its own work.
 //
+// A held clip is looked at too, since its other files are held with it, and so is one that cannot be told from
+// it (held-copies.mjs). A new file is looked at beside every held clip it may be a file of before it is written
+// down at all (takeIn).
 import fs from 'node:fs';
 import { alikeAtAll, glance, later, lookAt, mayBe } from '../../copy-look.mjs';
 import { partDone } from '../../heavy/job.mjs';
+import { heldSince, holdsNow, leftOpen } from '../../held-copies.mjs';
 import { seconds } from '../../time.mjs';
 import { extractorActor, VERSION } from '../../store.mjs';
 import { gridOf, round6, snap, toRange } from '../../records.mjs';
@@ -115,6 +119,8 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     value: found ? { of: found.other.id, offset_s: found.seen.offset_s, sound_offset_s: found.seen.sound_offset_s, by: byOf(found.seen), numbers: found.seen.numbers, looked } : { of: null, looked },
   }]);
 
+  // Writes a file down. What the look found beside the held clips goes in with it, so that another file of one,
+  // and one that may be, is held in the write that says it is there: no read comes between.
   async function takeIn(env, project, file) {
     let said = null;
     const asset = { ...file.probe, id: file.id, type: file.type };
@@ -124,7 +130,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     }
     return store.atomic(() => {
       const written = store.recordAsset(env, project, file);
-      if (said?.found) keep(project, asset, said);
+      if (said?.found || said?.looked.some((x) => leftOpen(store, file.id, x.asset, x))) keep(project, asset, said);
       return written;
     });
   }
@@ -133,10 +139,10 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     const asset = store.getAsset(job.ref);
     const others = candidates(job.project, asset);
     if (!others.length) return { status: 'skipped', note: 'no clip of its length and shape is here' };
-    const before = new Set(store.filesHeld());
+    const held = holdsNow(store);
     const { found, looked } = await beside(job.project, asset, others);
     keep(job.project, asset, { found, looked });
-    for (const id of store.filesHeld()) if (!before.has(id)) ctx.holdChanged(id);
+    for (const id of heldSince(store, held)) ctx.holdChanged(id);
     if (found && store.heldOf(asset.id)) return { note: 'another file of a clip that is held back: held with it' };
     // Where both are measured from end to end already, the later look is now, not when something is carried.
     const link = found && sourceFor(job.project, asset.id);

@@ -70,6 +70,9 @@ export const EVERY_MS = 2000;
 export const LOOKBACK_MS = 24 * 3600 * 1000;
 // A call with no result after this long is kept as "no result seen".
 export const STALE_MS = 6 * 3600 * 1000;
+// A call this old is not shown as running: a command ends long before, and a chat closed in the middle
+// of one never gives its result. A chat that only waits for its helpers is shown by their calls.
+export const RUNNING_MS = 2 * 3600 * 1000;
 // The owner's stream sends the sessions with a step this recent, at most this many.
 export const FOLLOWED_MS = 3600 * 1000;
 const FOLLOWED_MAX = 8;
@@ -781,7 +784,7 @@ export function createClaudeCode({
   // Calls seen but whose result is not yet, in the folders that are on, newest first.
   function running() {
     const on = new Set(onFolders().map(([name]) => name));
-    const cut = now() - staleMs;
+    const cut = now() - Math.min(staleMs, RUNNING_MS);
     return Object.values(state.pending)
       .filter((p) => on.has(p.folder) && !(Date.parse(p.time) < cut))
       .map((p) => ({ lane: p.lane, tool: p.tool, line: p.line, since: p.time, project: p.project, team: p.session, agent: agentOf(p.session, p.agent), turn: p.turn }))
@@ -953,6 +956,8 @@ export function createClaudeCode({
     running,
     followed,
     places,
+    // The own title of the session with this lane, or null.
+    titleOfLane: (lane) => Object.entries(state.titles).find(([session, x]) => x?.title && laneOf(session) === lane)?.[1].title ?? null,
     skipWorkingFolder,
     // The answer for one board path, or undefined when the path is not one of these.
     route(p, q) {

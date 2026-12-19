@@ -61,14 +61,15 @@ test('a name stays with the person it was given to when later footage changes wh
   assert.deepEqual(people(f).map((p) => [p.id, p.assets]), [['person-1', [a]], ['person-2', [b]]]);
   f.do('name_person', { person: 'person-1', name: 'Ann' });
   f.do('name_person', { person: 'person-2', name: 'Ben' });
+  // Ben is in three more clips: he is seen most now, and is who he was.
   const more = [1, 2, 3].map((i) => f.clip([[near(BEN, i / 20)], [BEN], [BEN], [BEN]]));
   assert.deepEqual(called(f), { Ben: [b, ...more], Ann: [a] });
   assert.equal(people(f)[0].name.name, 'Ben');
   const said = presenceOfProject(f.store, 'film').unused.people.map((p) => [p.id, p.name, p.seconds]);
-  assert.deepEqual(said, [['person-1', 'Ben', 14], ['person-2', 'Ann', 3]]);
+  assert.deepEqual(said, [['person-2', 'Ben', 14], ['person-1', 'Ann', 3]]);
   // An agent is told a private name by nobody.
   const agents = presenceOfProject(f.store, 'film', { reader: other }).unused.people.map((p) => [p.id, p.name]);
-  assert.deepEqual(agents, [['person-1', null], ['person-2', null]]);
+  assert.deepEqual(agents, [['person-2', null], ['person-1', null]]);
   f.store.close();
 });
 
@@ -176,7 +177,7 @@ test('a number that is no longer anybody is refused, and a name whose face is he
   assert.throws(() => f.do('name_person', { person: 'person-9', name: 'Nobody' }), /no such person/);
   f.do('name_person', { person: whoIn(f, a)[0].id, name: 'Ann' });
   f.do('hold', { project: undefined, asset: a, hold: true });
-  assert.deepEqual(people(f).map((p) => [p.id, p.assets, p.name]), [['person-1', [b], null]]);
+  assert.deepEqual(people(f).map((p) => [p.id, p.assets, p.name]), [['person-2', [b], null]]);
   f.store.close();
 });
 
@@ -284,8 +285,9 @@ test('the few seen most are asked for, each until it is named or put off; somebo
   f.do('name_person', { person: 'person-1', name: 'Ann' });
   f.do('name_person', { person: 'person-2', later: true });
   assert.deepEqual(asked(), ['person-3', 'person-4']);
+  // Ben is seen most now: put off stays put off.
   f.clip(many(40, near(BEN)));
-  assert.deepEqual([whoIn(f, b)[0].id, asked()], ['person-1', ['person-3', 'person-4']]);
+  assert.deepEqual([people(f)[0] === whoIn(f, b)[0], whoIn(f, b)[0].id, asked()], [true, 'person-2', ['person-3', 'person-4']]);
   // What an agent reads says nothing of it.
   assert.equal(presenceOfProject(f.store, 'film', { reader: other }).who_is, undefined);
   assert.equal(whoIn(f, a)[0].name.name, 'Ann');

@@ -10,6 +10,7 @@
 //   read("cut0://shots/<project>[/<version>]")                      agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
+import { asTyped } from './own-film.mjs';
 import { round6 } from './records.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
@@ -49,7 +50,7 @@ function resolvePartOrVersionRef(store, project, rawRef) {
   }
   // Match live scene by key or case-insensitive name (e.g. "Opening", "Part Two", "part-two").
   const rows = store.db.prepare("SELECT id, key, name, status FROM scenes WHERE project = ? ORDER BY CASE WHEN status = 'live' THEN 0 ELSE 1 END, event DESC").all(project);
-  const low = ref.toLowerCase();
+  const low = asTyped(ref).toLowerCase();
   const hit = rows.find((r) => (r.key && r.key.toLowerCase() === low) || (r.name && r.name.toLowerCase() === low));
   if (hit) return hit.id;
   return ref;

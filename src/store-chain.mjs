@@ -401,10 +401,14 @@ export function snapshotViews(db) {
   return JSON.parse(JSON.stringify(out));
 }
 
+// The holds now, by key ("asset:<id>", "path:<path>", "copy:<id>:<id>" or "like:<id>:<id>"), with two indexes: each
+// held path to its hold, and each asset to the keys of the holds placed with it. apart: the pairs of files the
+// owner let go of as two clips (held-copies.mjs).
 export function holdIndex() {
   const all = new Map();
   const paths = new Map();
   const byAsset = new Map();
+  const apart = new Set();
   const drop = (k) => {
     const h = all.get(k);
     if (!h) return;
@@ -420,22 +424,27 @@ export function holdIndex() {
     if (k.startsWith('path:')) paths.set(k.slice('path:'.length), h);
     if (h.asset) byAsset.set(h.asset, (byAsset.get(h.asset) ?? new Set()).add(k));
   };
-  return { all, paths, byAsset, drop, put, clear() { all.clear(); paths.clear(); byAsset.clear(); } };
+  return { all, paths, byAsset, apart, drop, put, clear() { all.clear(); paths.clear(); byAsset.clear(); apart.clear(); } };
 }
 
 // The keys a hold event names: a release by asset clears every hold placed with that asset and the
 // holds on the paths it was recorded at when it was released (paths, written into the event). A hold taken
-export const holdKeys = (p) => [p.asset ? (p.copy_of ? `copy:${p.asset}:${p.copy_of}` : `asset:${p.asset}`) : null, p.path ? `path:${p.path}` : null, ...(p.paths ?? []).map((x) => `path:${x}`)].filter(Boolean);
+// over from another file of the clip (copy_of), or from a held one it looks like (like), is kept apart from
+// the file's own (held-copies.mjs).
+export const holdKeys = (p) => [p.asset ? (p.copy_of ? `copy:${p.asset}:${p.copy_of}` : p.like ? `like:${p.asset}:${p.like}` : `asset:${p.asset}`) : null, p.path ? `path:${p.path}` : null, ...(p.paths ?? []).map((x) => `path:${x}`)].filter(Boolean);
+
+export const pairKey = (a, b) => (a < b ? `${a} ${b}` : `${b} ${a}`);
 
 // One hold event applied to the holds now.
 export function applyHold(ix, p, ev) {
   if (p.release) {
+    for (const [a, b] of p.apart ?? []) ix.apart.add(pairKey(a, b));
     for (const k of [...holdKeys(p), ...(p.asset ? ix.byAsset.get(p.asset) ?? [] : [])]) ix.drop(k);
     return;
   }
   for (const key of holdKeys(p)) {
     const old = ix.all.get(key);
-    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, copy_of: p.copy_of ?? null, hold: mergeHolds(old ? old.hold : null, p.hold, { cap: false }), event: ev.id, actor: ev.actor });
+    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, copy_of: p.copy_of ?? null, like: p.like ?? null, hold: mergeHolds(old ? old.hold : null, p.hold, { cap: false }), event: ev.id, actor: ev.actor });
   }
 }
 

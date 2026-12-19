@@ -29,6 +29,7 @@ import { createIngest } from './ingest.mjs';
 import { createDeliver } from './deliver.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
 import { chooserProgram, createChooser } from './ingest/choose.mjs';
+import { createFinder, finderProgram } from './ingest/finder.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
@@ -49,6 +50,7 @@ import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { createChats } from './chats.mjs';
+import { createAgentWork } from './agent-work.mjs';
 import { slimOf } from './board-slim.mjs';
 import { sendJson, attachJsonBuf, serveMedia, serveFile, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
@@ -89,6 +91,7 @@ import { createResolve } from './resolve.mjs';
 import { createReferenceViews } from './reference-metrics.mjs';
 import { createCriticViews } from './critic.mjs';
 import { createFaceViews } from './faces.mjs';
+import { firstNumbers } from './people.mjs';
 import { createWhereElseViews } from './where-else.mjs';
 import { createAssemble } from './assemble.mjs';
 import { createExplain } from './explain.mjs';
@@ -97,6 +100,7 @@ import { createFootageViews } from './footage-analysis.mjs';
 import { createSpeechViews } from './speech-search.mjs';
 import { alignLyricsLocal } from './lyrics-align.mjs';
 import { createNotesViews } from './notes.mjs';
+import { createSaidViews } from './said.mjs';
 import { createPresenceViews } from './presence.mjs';
 import { createBreakdownViews } from './breakdown.mjs';
 import { createFindingsViews } from './findings.mjs';
@@ -117,7 +121,7 @@ import { startMeter } from './start-progress.mjs';
 import { startingAnswer, startingApart } from './starting-page.mjs';
 import { PARTS_FROM } from './store-parts.mjs';
 import { createKeptCheck, startUpkeep } from './upkeep.mjs';
-import { filesOf } from './held-copies.mjs';
+import { heldSince, holdsNow } from './held-copies.mjs';
 
 export { defaultKeyDir };
 export const DEFAULT_PORT = 4756;
@@ -477,6 +481,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The chats connected to a film, when each was last heard from, and the calls refused since its key ended (chats.mjs).
   const chats = createChats({ store, dataDir: realData, log });
+  const agentWork = createAgentWork({ store, titleOf: claudeCode.titleOfLane, called: (project) => offers.called(project) });
   // A chat's key is kept for its hooks alone, once the owner turns them on (agent-loop/chat-keys.mjs).
   const chatKeys = createChatKeys({ store, keyDir: realKeys, api: `http://127.0.0.1:${port}`, log });
   chatKeys.ended();
@@ -491,6 +496,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
   const chooser = createChooser({ program: chooserProgram({ named: opts.chooser?.command, usual: opts.chooser?.usual === true, dataDir: realData }), log });
+  // A held clip's file shown in Finder (ingest/finder.mjs).
+  const finder = createFinder({ store, program: finderProgram({ named: opts.chooser?.finder, usual: opts.chooser?.usual === true, dataDir: realData }), log });
   // Sleep assertion held only while runs or active batches opting into keep-awake are running.
   const keepAwake = createKeepAwake({ log, ...(opts.keepAwake ?? {}) });
   let runner = null;
@@ -566,6 +573,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const footageViews = createFootageViews({ store, dataDir: realData, heavy });
   const speechSearch = createSpeechViews({ store });
   const notesViews = createNotesViews({ store });
+  const saidViews = createSaidViews({ store });
   const presenceViews = createPresenceViews({ store });
   const breakdownViews = createBreakdownViews({ store, clips: ownerViews.clips });
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
@@ -864,6 +872,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (ran) return sendJson(res, ran.status, ran.body);
         // A folder chosen in the Mac's own window, and what is in it before it is added: neither writes.
         if (what === 'choose-folder') return await chooser.serve(res, body);
+        if (what === 'show-in-finder') return sendJson(res, 200, await finder.show(body));
         if (what === 'count-folder') return sendJson(res, 200, await ownerIngest.look(body));
         // What would leave the film with a folder taken out: it changes nothing.
         if (what === 'leaving') return sendJson(res, 200, ownerIngest.leaving(body));
@@ -904,11 +913,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
         // Begin builds the owner's events and a challenge over them; finish writes them.
         if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
         if (what === 'finish') {
+          const held = holdsNow(store);
           const written = store.ownerFinish(body, passkeys.proof(body));
           // Applied at once, before anything waits, so that the same act from another window finds it done.
           const ran = runner.written(written);
           ran.catch(() => { /* answered below */ });
           const holdActions = [];
+          const released = new Set();
           for (const ev of body.events) {
             if (ev.kind === 'version_hold') {
               const p = ev.payload ?? {};
@@ -925,11 +936,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
               if (ev.payload?.name === 'vision.faces' && ev.payload?.value === true && ev.project) ingest.backfillFaces(ev.project);
               continue;
             }
-            if (ev.kind !== 'hold') continue;
-            const released = !!ev.payload.release;
-            const assets = ev.payload?.asset ? [ev.payload.asset] : store.assetsAt(ev.payload?.path);
-            for (const asset of released ? assets : new Set(assets.flatMap((a) => [...filesOf(store, a).keys()]))) ingest.holdChanged(asset, { released });
+            // A release by path frees each file recorded at that path; the files of a clip are named one by one.
+            if (ev.kind === 'hold' && ev.payload.release) for (const id of ev.payload.asset ? [ev.payload.asset] : store.assetsAt(ev.payload.path)) released.add(id);
           }
+          for (const id of released) ingest.holdChanged(id, { released: true });
+          for (const id of heldSince(store, held)) if (!released.has(id)) ingest.holdChanged(id);
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
           // The film one yes makes comes before what is done in it.
           offers.making(written);
@@ -988,13 +999,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
         // What a view leaves out of what it reads (board-slim.mjs).
         const slim = slimOf(url.searchParams);
         const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
-        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return answer(followedView);
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
         if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
         const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams);
         if (rulesView !== undefined) return answer(rulesView);
-        const view = macLimits.route(p) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
+        const view = macLimits.route(p) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? saidViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return answer(await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return answer(passkeys.view());
@@ -1241,6 +1252,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     // good as through, which a stop ends as it should.
     await servers.apart?.back();
     for (const s of servers) { if (starting) s.off('request', starting); s.on('request', answer); }
+    // Before any face is added, the people a film shows keep the numbers they have.
+    try { firstNumbers(store); } catch (e) { log(`the people in the footage have no numbers yet: ${e?.message || e}`); }
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
     batches.start();

@@ -216,7 +216,8 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   choices.style.display = mode === 'verdict' || stop || more ? '' : 'none';
   // Who answers, on whose account and up to how much, before he sends it (run-cost.mjs).
   set(paid, mode === 'ask' ? cost : null);
-  field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.name ? `Ask ${to.name}` : 'Ask the agents');
+  // 6. The field: who gets it, a chat by the name it has in quotes, and the model that will answer at its right end.
+  field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.none ? 'No chat is connected to this film' : to?.next ? `Leave it for ${to.name}` : to?.name ? `Ask ${to.kind === 'cut0' ? to.name : `\u201c${to.name}\u201d`}` : 'Ask the agents');
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : mode === 'version' ? makesIt(to) : '';
   const own = panel.querySelector('.ask-commands');
@@ -251,7 +252,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
 // A long name cut to fit a command or the field's end.
 export const cut = (name) => (name.length > 28 ? `${name.slice(0, 27).trimEnd()}…` : name);
 // Who makes a new version, at the field's right end: the chat his words go to, or that none is there.
-const makesIt = (to) => (to?.none ? to.model : to?.lane ? cut(to.name) : '');
+const makesIt = (to) => (to?.none ? 'none connected' : to?.lane ? cut(to.name) : '');
 // The model at the field's right end gives way when the typed line would reach it.
 function fitModel(panel) {
   const field = panel.querySelector('.chapter-ask-field');

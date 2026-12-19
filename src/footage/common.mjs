@@ -137,11 +137,13 @@ export function safeJson(s) {
 }
 
 // All runs of a project: Map<runId, runMeta> plus per-(asset, extractor) run history. The records of stills
+// that left for a description (stills-sent.mjs) and the numbers of the people (people-numbers.mjs) are no
+// analysis and are left out. One index for all who ask, kept up to date: it changes with the next run.
 export const loadRunsIndex = kept('which run touched which clip', readRunsIndex, addToRunsIndex, {
   say: ({ byId, byExtractor, direct, batch }) => [[...byId.values()], ...[byExtractor, direct, batch].map((m) => [...m].map(([k, runs]) => [k, runs.map((r) => r.id)]))],
 });
 
-const RUNS = "SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? AND extractor <> 'cut0.vlm-sent'";
+const RUNS = "SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? AND extractor NOT IN ('cut0.vlm-sent', 'cut0.people')";
 const byEvent = (a, b) => a.event - b.event;
 
 // The history of an (asset, extractor) is in `direct` where a run was started for that asset, in `batch`

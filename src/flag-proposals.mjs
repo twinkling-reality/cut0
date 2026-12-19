@@ -74,7 +74,7 @@ function buildFlagsSnapshot(store, project, reader) {
   const pushProposal = (p) => {
     const hold = store.heldOf(p.asset);
     const alreadyHeld = hold === true || (Array.isArray(hold) && overlaps(p.in_s, p.out_s, hold));
-    if (!isOwner && alreadyHeld) return;
+    if (hold === true || (!isOwner && alreadyHeld)) return;
     proposals.push({
       asset: p.asset,
       in_s: round6(p.in_s),
@@ -170,7 +170,7 @@ function buildFlagsSnapshot(store, project, reader) {
     if (cur === undefined) topSpRun.set(r.asset, runNum);
     else if (runNum !== cur) continue;
     const hold = store.heldOf(r.asset);
-    if (!isOwner && (hold === true || heardHeld(hold, muted(r.run)) || (Array.isArray(hold) && overlaps(...heardRange('speech.text', Number(r.in_s), Number(r.out_s)), hold)))) continue;
+    if (hold === true || (!isOwner && (heardHeld(hold, muted(r.run)) || (Array.isArray(hold) && overlaps(...heardRange('speech.text', Number(r.in_s), Number(r.out_s)), hold))))) continue;
     let txt = '';
     try { txt = String(JSON.parse(r.value)?.text ?? ''); } catch { continue; }
     if (PRIVATE_TALK_RE.test(txt)) {

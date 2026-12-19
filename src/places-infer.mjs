@@ -100,7 +100,7 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
   // Build chronological records
   const entries = [];
   for (const a of assets) {
-    if (!isOwner && store.heldOf(a.id) === true) continue;
+    if (store.heldOf(a.id) === true) continue;
     const takenRaw = takenMap.get(a.id) ?? a.taken ?? a.created ?? null;
     const ms = takenRaw ? Date.parse(takenRaw) : NaN;
     const gps = gpsMap.get(a.id) ?? null;
