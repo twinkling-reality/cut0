@@ -86,7 +86,8 @@ The key is the whole name, lowercase, its letters and digits joined by `-`: name
 text once normalised (a ligature, full width letters, Latin accents) share one, and no others do.
 The names a split, a divide, a merge or the first cut give when none are sent are the scene's name
 and a number, cut short to leave room for it; a change finds them or is refused, never failing. A name is
-class D, a label agents may read, and `class` `"P"` keeps it with the owner. A change of boundaries
+class D, a label agents may read, and `class` `"P"` keeps it with the owner. Every action takes it: the whole
+change is the owner's then, the names it makes with it, and an agent's reason for asking. A change of boundaries
 never changes what the film plays. A change is worked out when asked for (`/api/owner/begin`) and
 again as it is written when the log moved in between; one the film moved past is refused with 409,
 "the film changed since this change was asked for", and why it no longer fits. See
@@ -99,8 +100,8 @@ again as it is written when the log moved in between; one the film moved past is
 | `rename` | `scene`, `name`, `class`? | A new name. |
 | `role` | `scene`, `role` (1 to 3 words on one line, or `null` to clear), `class`? | Sets or clears what the scene does in the story (no fixed list). Takes precedence over agent `scene.role` claims. |
 | `line` | `scene`, `line` (1 to 300 characters on one line, or `null` to clear), `class`? | Sets or clears why the scene is in the story. Takes precedence over agent `scene.line` claims. |
-| `split` | `scene`, `at_s`, `names`? | Two scenes side by side in place of one that plays its cut (`names` gives both). |
-| `divide` | `scene`, `at_s` (a list, in order), `names`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. Accepting a list of times (including exact fraction strings from `suggested[].at`, or sending `scene.suggested_op` directly) accepts all of a scene's suggested boundaries in one owner act. |
+| `split` | `scene`, `at_s`, `names`?, `class`? | Two scenes side by side in place of one that plays its cut (`names` gives both). |
+| `divide` | `scene`, `at_s` (a list, in order), `names`?, `class`? | Scenes inside a scene that plays its cut, at most 4 levels down; its pick stops playing over them. Accepting a list of times (including exact fraction strings from `suggested[].at`, or sending `scene.suggested_op` directly) accepts all of a scene's suggested boundaries in one owner act. |
 | `merge` | `scenes` (side by side, in one scene), `name`?, `class`? | One scene in place of several: scenes that each play a cut, or scenes that each have scenes inside them. |
 | `boundary` | `scenes` (two, in film order), `at_s` | Moves the boundary between two scenes side by side; a pick on either stops playing. |
 | `order` | `scene`, `children` | The scenes inside a scene (or the film) in a new order: every one of them, once. |

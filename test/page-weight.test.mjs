@@ -104,7 +104,7 @@ test('the board: each view first stands on less than 300 KB, whatever the film h
     library: "document.querySelectorAll('.library .lib-cell').length > 5",
     breakdown: "document.querySelector('.bd-groups .grp-row') && document.querySelector('.bd-cell, .bd-line')",
     review: "document.querySelectorAll('.review .grp-row').length > 1",
-    techniques: "document.querySelector('.tq-groups .grp-row') && document.querySelector('.techniques .tq-cell, .techniques .tq-line')",
+    techniques: "document.querySelector('.tq-groups .grp-strip') && document.querySelector('.techniques .tq-cell, .techniques .tq-line')",
   };
   const chrome = await launchChrome();
   try {

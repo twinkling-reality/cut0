@@ -58,6 +58,7 @@ import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { createQuestionPlays } from './question-media.mjs';
 import { forgettable } from './newest.mjs';
 import { heardKey } from './own-film.mjs';
+import { exportClass } from './private-source.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -283,6 +284,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const exportOut = (() => {
       const rawExp = o.branch?.export ?? null;
       if (!rawExp) return null;
+      if (!reader.owner && !reader.seen(project, exportClass(store.db, st, o.branch.class))) return PRIVATE;
       const exp = {};
       if (rawExp.id) {
         exp.id = rawExp.id;

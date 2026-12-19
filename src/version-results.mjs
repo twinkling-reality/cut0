@@ -44,6 +44,7 @@ import { HIDDEN } from './reasons.mjs';
 import { diskFull } from './sqlite-safe.mjs';
 import { filmOf } from './scene-tree.mjs';
 import { keptEvents } from './newest.mjs';
+import { exportClass } from './private-source.mjs';
 
 const retirements = keptEvents('when a rule was taken back', "SELECT time, json_extract(payload, '$.retire') AS id FROM events WHERE id > ? AND kind = 'check' AND json_extract(payload, '$.retire') IS NOT NULL ORDER BY id");
 
@@ -368,7 +369,7 @@ export function createVersionResults({ store }) {
           ...(owner ? b.verdict : { status: b.verdict.status, verified: b.verdict.verified }),
           ...(b.verdict.changed_since ? { changed_since: sinceFor(b.verdict.changed_since, reader) } : {}),
         },
-        export: b.export ? (owner || typeof b.export !== 'object' ? b.export : exportShown) : null,
+        export: !b.export ? null : owner ? b.export : !seen(project, exportClass(db, store.branchStateRow(b.id), b.class)) ? PRIVATE : typeof b.export !== 'object' ? b.export : exportShown,
         result: resultView(r, owner), states_measured: all.length,
         ...(inFilm?.version === b.id ? { as_picked: inFilm.as_picked } : {}),
       };

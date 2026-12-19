@@ -52,6 +52,7 @@ function ask(db) {
       his: db.prepare(`SELECT id, class, payload FROM events WHERE actor_type = 'owner' AND project = ? AND id > ?
         AND kind IN ('precedent', 'owner_words', 'check', 'verdict', 'version_state', 'version_hold', 'override', 'lift', 'agent_ask', 'answer', 'comment', 'note_status', 'project_premise') ORDER BY id`),
       passed: db.prepare("SELECT event AS id, class, data AS payload FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? ORDER BY event"),
+      exported: db.prepare("SELECT id, class FROM events WHERE actor_type = 'owner' AND kind = 'version_state' AND ref = ? AND json_type(payload, '$.export') IS NOT NULL ORDER BY id DESC LIMIT 1"),
       head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
       hash: db.prepare('SELECT hash FROM events WHERE id = ?'),
       words: new Map(),
@@ -68,6 +69,15 @@ export function recordClass(db, id) {
   const m = typeof id === 'string' ? /^[a-z]{1,2}(\d{1,15})$/.exec(id) : null;
   const row = m ? ask(db).event.get(Number(m[1])) : null;
   return row?.ref === id ? eventClass(db, Number(m[1]), row.class) : 'D';
+}
+
+// The class of what is said of a version's export, which may be more private than the version. Its state
+// (store.branchStateRow) says class N of one with a file: that is the file's own, which no agent gets, and
+// what stands beside it has the class of the act that gave it. Only the owner gives a file.
+export function exportClass(db, state, own) {
+  if (state?.export_class !== 'N') return state?.export_class ?? own;
+  const said = ask(db).exported.get(state.branch);
+  return said ? eventClass(db, said.id, said.class) : own;
 }
 
 const plain = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

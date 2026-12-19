@@ -27,7 +27,7 @@ export async function everyRead(d, film, { films = ['film', 'other'], more = {} 
   const assets = [film.a, film.b, film.song, film.sequence, ...(film.more ?? [])];
   const on = ['true', 'false'];
   const VALUES = {
-    id: [...ids], project: films, asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: versions, version: versions,
+    id: [...ids], project: films, asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: film.against ?? versions, version: versions,
     sequence: [film.sequence], song: [film.song], batch: like(/^bt\d+$/), identity: ['harbour'], role: ['music', 'story'], view: ['brief', 'precedents', 'decisions', 'glossary', 'bible'], rule: like(/^q\d+$/), before: ['1000000'],
     compare_to: [...versions, ...like(/^rt\d+$/)], reference: assets, clip: ['0', '1', ...assets], run: like(/^r\d+$/), run_a: film.runs, run_b: [...film.runs].reverse(), t: ['1'], at_s: ['0', '1'], from: ['0'], to: ['4'], from_s: ['0'], to_s: ['4'], start_s: ['0'], end_s: ['4'],
     max_s: ['3'], split_s: ['0.2'], duck_db: ['6'], target_shot_s: ['1'], window_s: ['1'], loudness_lu: ['1'], limit: ['50'], min_score: ['1'],
@@ -120,7 +120,8 @@ export async function given(on, token, uris, asks) {
   await pool(parts, async (part) => {
     for (let left = part; left.length;) {
       const r = await tool(on, token, 'read_many', { uris: left, max_bytes: 1024 * 1024 });
-      if (r.status >= 500) {
+      // One that fails, or is of a clip taken out of the film (410), stops all it was asked with: one by one.
+      if (r.status >= 500 || r.status === 410) {
         for (const uri of left) { const one = await tool(on, token, 'read', { uri }); answers.set(uri, one.text); if (one.status >= 500) broken.push(`${uri}: ${one.json?.line}`); }
         break;
       }

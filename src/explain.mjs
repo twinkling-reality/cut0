@@ -32,6 +32,7 @@ import { conceptLookup } from './technique-names.mjs';
 import { FOUND } from './techniques.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { heardKey } from './own-film.mjs';
+import { exportClass } from './private-source.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MAX_CACHE = 128;
@@ -634,6 +635,13 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
     if (!isOwner && !reader.seen(project, store.branchStateRow(id)?.verdict_class ?? cls)) return PRIVATE;
     return { status: v.status ?? null, text: v.text ?? null, by: byOf(v.by), verified: v.verified === true, at: v.at ?? null, ...since(v) };
   };
+  // So has what is said of its export; the name of the file itself goes to no agent.
+  const exportShown = ({ id, class: cls, export: ex }) => {
+    if (!ex || isOwner) return ex && Object.keys(ex).length ? { ...ex } : null;
+    if (!reader.seen(project, exportClass(store.db, store.branchStateRow(id), cls))) return PRIVATE;
+    const { file: _f, ...rest } = ex;
+    return Object.keys(rest).length ? rest : null;
+  };
   const ownerVerdictForPart = (sceneId, activeBranchId) => {
     const partRulings = rulings.filter((p) => {
       if (p.scene === sceneId) return true;
@@ -827,11 +835,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         state: activeVisible.state ?? null,
         date: activeVisible.date ?? null,
         verdict: verdictShown(activeVisible),
-        export: activeVisible.export ? (() => {
-          const ex = { ...activeVisible.export };
-          if (!isOwner) delete ex.file;
-          return Object.keys(ex).length ? ex : null;
-        })() : null,
+        export: exportShown(activeVisible),
         parent: activeVisible.parent ?? null,
         sequence: activeVisible.sequence ?? null,
         by: byOf(activeVisible.author),
@@ -929,11 +933,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         state: focusBranch.state ?? null,
         date: focusBranch.date ?? null,
         verdict: verdictShown(focusBranch),
-        export: focusBranch.export ? (() => {
-          const ex = { ...focusBranch.export };
-          if (!isOwner) delete ex.file;
-          return Object.keys(ex).length ? ex : null;
-        })() : null,
+        export: exportShown(focusBranch),
         parent: focusBranch.parent ?? null, sequence: focusBranch.sequence ?? null,
         by: byOf(focusBranch.author), at: focusBranch.time,
       } : (focusExport ? {

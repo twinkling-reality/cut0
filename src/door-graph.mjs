@@ -78,6 +78,7 @@ import { HIDDEN, agentShown } from './reasons.mjs';
 import { alwaysTold } from './graph/precedents.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
 import { notSearched, leftOutLine } from './not-searched.mjs';
+import { exportClass } from './private-source.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -256,6 +257,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       : null;
     const exportOut = (() => {
       if (!b.export) return null;
+      if (!seen(b.project, exportClass(store.db, st, b.class))) return PRIVATE;
       const exp = { ...b.export };
       delete exp.file; // Class N file path/name never leaves through the agent door.
       if (exp.asset && !shown({ asset: exp.asset, in_s: null, out_s: null })) delete exp.asset;
@@ -308,7 +310,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const { status, text, at, changed_since: since } = b.verdict;
     return { status, text, at, ...(TURNED_DOWN.has(status) ? { turned_down: true } : {}), ...(since ? { changed_since: since } : {}) };
   }
-  const linkShown = (l) => (l.project ? seen(l.project, l.class) : l.class === 'D') && shown(aboutOf(l.from));
+  // A clip that left the film with its folder (clips-out.mjs) is in no answer, so nor is what an agent or
+  // the owner linked from it or promised with it: it is back with the clip.
+  const leftWith = store.db.prepare('SELECT 1 FROM main.clips_out WHERE project = ? AND asset = ?');
+  const left = (project, asset) => !!project && !!asset && !!leftWith.get(project, asset);
+  const linkShown = (l) => (l.project ? seen(l.project, l.class) : l.class === 'D') && shown(aboutOf(l.from)) && !left(l.project, aboutOf(l.from)?.asset);
   function conceptView(c) {
     if (!c) return null;
     return { ...c, examples: c.examples.filter(linkShown), used_by: c.used_by.filter(linkShown) };
@@ -515,7 +521,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   function levelRecordView(type, id) {
     const r = store.getLevelRecord(type, id);
     if (!r) return null;
-    if (['setup', 'payoff'].includes(type)) return rangeShown(r) ? r : null;
+    if (['setup', 'payoff'].includes(type)) return rangeShown(r) && !left(r.project, r.asset) ? r : null;
     return type === 'reference' ? refShown(r) : worded(r);
   }
   function identityShown(id) {

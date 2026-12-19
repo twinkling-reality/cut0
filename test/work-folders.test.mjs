@@ -1960,6 +1960,18 @@ test('a Claude Code folder is followed for versions by its name: cut0 finds the 
   assert.deepEqual([(await rowOf(named)).on, (await rowOf(named)).versions, lastSwitch().folder], [true, 1, named]);
 });
 
+test('versions whose movie is one file under two names have its picture each', async () => {
+  const at = (n) => path.join(work, 'sheets', `twice-v${n}-preview.mp4`);
+  for (const n of [1, 2]) save(`sheets/twice-v${n}.json`, { part: 'Twice', version: `v${n}`, shots: [{ media: 'never-read-in.mp4', in: 0, out: 1 }] });
+  fs.copyFileSync(media['clip30.mp4'], at(1));
+  fs.linkSync(at(1), at(2));
+  await look();
+  for (const n of [1, 2]) {
+    const given = await stillOf(await optionOf((await versionOf(path.join('sheets', `twice-v${n}.json`))).branch));
+    assert.equal(given.status, 'ready', `v${n}: ${JSON.stringify(given)}`);
+  }
+});
+
 // ---------- docs ----------
 
 test('the contract and the switch are described where the repo describes its connectors', () => {

@@ -21,6 +21,7 @@
 // The page follows the log (follow): what an agent suggests comes into the list as it is said. What
 // he stands on is as he read it until he goes elsewhere.
 import { h } from './view.js';
+import { offFront } from './version-words.js';
 
 // A row of the list: "s:" a suggestion, "r:" a rule that stands, "new" the row that writes one.
 export const NEW = 'new';
@@ -69,7 +70,15 @@ const restsOn = (acts, lengths) => withLengths(known(acts).length ? known(acts).
 // Over the shots he acted on, what he did with them.
 const ACTED = { kept_shot: 'Shots you kept', asked_back: 'Shots you asked back', locked_part: 'In parts you locked', picked: 'In versions you picked', gave_verdict: 'In versions you judged' };
 
-export const versionName = (v) => [v.part && !plain(v.label).includes(plain(v.part)) ? v.part : null, v.label, v.changed_since?.line].filter(Boolean).join(', ');
+// A version's name with its part's, which a label of his often says already: then a comma keeps the two
+// apart where the label has only a space ("Ferry v5" stays). And, of the file of one he picked, that it
+// changed since, in the read's own words.
+function labelWords({ label, part }) {
+  const own = offFront(label ?? '', part);
+  const front = own && label.slice(0, -own.length);
+  return own && /[^\s,:\-\u2010-\u2015]\s+$/.test(front) && !/^v\d/i.test(own) ? `${front.trimEnd()}, ${own}` : label;
+}
+export const versionName = (v) => [v.part && !plain(v.label).includes(plain(v.part)) ? v.part : null, labelWords(v), v.changed_since?.line].filter(Boolean).join(', ');
 
 // Where a rule is checked, and how when its own words do not say it: never more than the engine
 // does. Null for one that nothing checks.

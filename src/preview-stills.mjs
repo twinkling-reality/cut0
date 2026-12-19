@@ -35,7 +35,8 @@ export function createPreviewStills({
   isStopping, movieOf = () => null,
 }) {
   const probedSizes = new Map();
-  async function probeDisplaySize(filePath) {
+  // inside: the folders the file may be in, where they are not the footage's.
+  async function probeDisplaySize(filePath, inside = roots) {
     let st;
     try { st = fs.statSync(filePath); } catch { return null; }
     const cacheKey = `${filePath}\u0000${st.mtimeMs}\u0000${st.size}`;
@@ -47,7 +48,7 @@ export function createPreviewStills({
     ], { timeoutMs: 15000 });
     let size = null;
     try {
-      const { stdout } = await (pathOf ? withReadCheck({ pathOf, roots }, go) : go());
+      const { stdout } = await (pathOf ? withReadCheck({ pathOf, roots: inside }, go) : go());
       const v = JSON.parse(stdout).streams?.[0];
       if (v && v.width > 0 && v.height > 0) {
         let rot = 0;
@@ -138,7 +139,7 @@ export function createPreviewStills({
     if (m.waiting) return m;
     let st;
     try { st = fs.statSync(m.file); } catch { return { why: 'not in cut0' }; }
-    const size = await probeDisplaySize(m.file);
+    const size = await probeDisplaySize(m.file, () => m.roots);
     if (!size) return { why: 'cannot be shown' };
     const box = stillBox(size, STILL_EDGE);
     return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, 'movie'], file: m.file, size: st.size, mtime: st.mtimeMs, box })).slice(0, 32), movie: m, box } };
@@ -213,7 +214,7 @@ export function createPreviewStills({
         if (sp.movie && !fs.existsSync(tmp)) await ffmpeg(stillMovieArgs(sp, tmp, { any: true }), { signal: abort.signal });
       };
       // One picture is too little to fill a place of this Mac: it waits only while memory is short.
-      await heavy.run({ kind: 'a picture', place: false, signal: abort.signal }, () => withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots: sp.movie?.roots ?? roots }, go) : go())));
+      await heavy.run({ kind: 'a picture', place: false, signal: abort.signal }, () => withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots: sp.movie ? () => sp.movie.roots : roots }, go) : go())));
       if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
       if (!isStopping()) {
         fs.renameSync(tmp, out);

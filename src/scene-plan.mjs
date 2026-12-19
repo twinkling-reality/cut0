@@ -153,6 +153,8 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
   const placed = (parent, ids) => ids.map((id, position) => ({ id, parent, position }));
   const carried = (n) => (n.pick ? { carried: [...n.row.carried, n.pick.ruling] } : {});
   const sameClass = (n) => (n.row.class === 'P' ? 'P' : 'D');
+  // Scenes cut out of one whose name is the owner's are named after it, and so are his too.
+  const cutClass = (n) => (n.row.class === 'P' ? 'P' : classOf(input.class, 'D'));
   const fields = {};
   const patch = { create: [], move: [], set: [], end: [] };
   let privatePlan = false;
@@ -251,12 +253,12 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       leaf(n, 'split');
       const at = timeIn('at_s', input.at_s, n.segs, n.id);
       ending.add(n.id);
-      const names = namesFor('names', input.names, n.row.name, 2, sameClass(n));
+      const names = namesFor('names', input.names, n.row.name, 2, cutClass(n));
       const [left, right] = splitAt(film.fc, n.segs, at);
       const ids = n.parent.children.map((c) => c.id);
       const i = ids.indexOf(n.id);
       ids.splice(i, 1, 'new:1', 'new:2');
-      [left, right].forEach((segs, k) => patch.create.push({ n: k + 1, parent: n.parent.id, position: i + k, name: names[k], class: sameClass(n), cut: cutOf(segs), made: 'split', from: [n.id] }));
+      [left, right].forEach((segs, k) => patch.create.push({ n: k + 1, parent: n.parent.id, position: i + k, name: names[k], class: cutClass(n), cut: cutOf(segs), made: 'split', from: [n.id] }));
       patch.move.push(...placed(n.parent.id, ids).filter((m) => !m.id.startsWith('new:')));
       patch.end.push({ id: n.id, into: ['new:1', 'new:2'] });
       Object.assign(fields, { scene: n.id, at_s: secs(at), names });
@@ -269,7 +271,7 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       if (!Array.isArray(input.at_s) || input.at_s.length < 1 || input.at_s.length > MAX_SCENES - 1) fail('at_s', `at_s lists 1 to ${MAX_SCENES - 1} times into ${n.id}, in order.`);
       const times = input.at_s.map((t, i) => timeIn(`at_s[${i}]`, t, n.segs, n.id));
       times.forEach((t, i) => { if (i && t.cmp(times[i - 1]) <= 0) fail(`at_s[${i}]`, 'the times are in order, each on a later frame than the one before.'); });
-      const names = namesFor('names', input.names, n.row.name, times.length + 1, sameClass(n));
+      const names = namesFor('names', input.names, n.row.name, times.length + 1, cutClass(n));
       let rest = n.segs;
       let done = ZERO;
       const parts = [];
@@ -279,7 +281,7 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
         [rest, done] = [b, t];
       }
       parts.push(rest);
-      parts.forEach((segs, k) => patch.create.push({ n: k + 1, parent: n.id, position: k, name: names[k], class: sameClass(n), cut: cutOf(segs), made: 'divide', from: [] }));
+      parts.forEach((segs, k) => patch.create.push({ n: k + 1, parent: n.id, position: k, name: names[k], class: cutClass(n), cut: cutOf(segs), made: 'divide', from: [] }));
       patch.set.push({ id: n.id, cut: null, ...carried(n) });
       Object.assign(fields, { scene: n.id, at_s: times.map(secs), names });
       break;
@@ -427,6 +429,9 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
     return sorted.map((x) => parent.children[x]);
   }
   for (const k of Object.keys(patch)) if (!patch[k].length) delete patch[k];
+  // A change asked for privately is private whole, with its reason, also where it names nothing. The
+  // mark is one of its fields, so that the owner's yes to a proposal makes the change as it was asked for.
+  if (classOf(input.class, null) === 'P') { privatePlan = true; fields.class ??= 'P'; }
   return { action, fields, patch, class: privatePlan || named.some((x) => x.cls === 'P') ? 'P' : 'D' };
 }
 

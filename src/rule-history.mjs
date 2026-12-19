@@ -23,6 +23,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { MEASURES, RULES_ONLY, measurableIn } from './learning.mjs';
 import { reaches } from './levels.mjs';
 import { asTyped, hears } from './own-film.mjs';
+import { PRIVATE } from './graph/schema.mjs';
 import { FILM } from './scenes.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { heardTexts } from './claude-code/heard.mjs';
@@ -57,7 +58,7 @@ function createRuleHistory({ store }) {
   const q = {
     rules: db.prepare(`SELECT * FROM checks WHERE ${RULES_ONLY} ORDER BY event`),
     results: db.prepare('SELECT event, time, branch, state, data FROM version_results WHERE project = ? AND rule_count > 0 ORDER BY event'),
-    scenes: db.prepare('SELECT id, name FROM scenes WHERE project = ?'),
+    scenes: db.prepare('SELECT id, name, class FROM scenes WHERE project = ?'),
     branches: db.prepare('SELECT id, scene, class, label FROM branches WHERE project = ?'),
     rulings: db.prepare("SELECT id, time, author, kind, class, topics, data FROM precedents WHERE project = ? AND author IN ('owner', 'relayed') AND kind IN ('rejection', 'correction', 'rule', 'note') ORDER BY event"),
     // Through the owner's own events, few beside the log's.
@@ -73,9 +74,11 @@ function createRuleHistory({ store }) {
 
   // ---------- what broke a rule, version by version ----------
 
+  // The film's measured states that hold a rule, oldest first, each with its version's part and class,
+  // and the class of the part's name, which may be kept to the owner where the version is not.
   const measured = (project) => once(`measured ${project}`, () => {
-    const names = new Map(q.scenes.all(project).map((s) => [s.id, s.name]));
-    const made = new Map(q.branches.all(project).map((b) => [b.id, { part: b.scene ?? FILM, part_name: b.scene && b.scene !== FILM ? names.get(b.scene) ?? null : null, class: b.class, label: b.label ?? null }]));
+    const names = new Map(q.scenes.all(project).map((s) => [s.id, s]));
+    const made = new Map(q.branches.all(project).map((b) => [b.id, { part: b.scene ?? FILM, part_name: b.scene && b.scene !== FILM ? names.get(b.scene)?.name ?? null : null, name_class: names.get(b.scene)?.class ?? 'D', class: b.class, label: b.label ?? null }]));
     return q.results.all(project).filter((r) => made.has(r.branch)).map((r) => ({ event: r.event, time: r.time, version: r.branch, state: r.state, at: made.get(r.branch), data: parse(r.data) ?? {} }));
   });
   // What a version breaks as it plays now, of those of its states that hold the rule.
@@ -94,7 +97,7 @@ function createRuleHistory({ store }) {
       if (!seen(r.at.class)) { left(); continue; }
       const breaks = mine.reduce((n, x) => n + x.breaks, 0);
       if (!breaks && mine.some((x) => x.unmeasured)) continue;
-      if (!parts.has(r.at.part)) parts.set(r.at.part, { part: r.at.part, part_name: r.at.part_name, by: new Map() });
+      if (!parts.has(r.at.part)) parts.set(r.at.part, { part: r.at.part, part_name: r.at.part_name !== null && !seen(r.at.name_class) ? PRIVATE : r.at.part_name, by: new Map() });
       const { by } = parts.get(r.at.part);
       if (!by.has(r.version)) by.set(r.version, []);
       // A state written again when another rule was taken broke this one no differently.
@@ -108,6 +111,8 @@ function createRuleHistory({ store }) {
       return { part, part_name, versions: by.size, points };
     });
   }
+  // A part as a sentence begins: by its id where its name is not told.
+  const called = ({ part, part_name: name }) => (name === PRIVATE ? `Part ${part}` : name ?? 'The film');
   // A rule's shots in the first version and in the newest of each part that has enough of them, or
   // that there are too few; null for a rule no version was measured against. `of`: what is counted,
   // shots, or times where no one shot breaks it. `line` is what the page and the agents' read say of it.
@@ -119,7 +124,7 @@ function createRuleHistory({ store }) {
     const ends = enough.map((p) => [p.points[0], p.points.at(-1)]);
     const of = ends.flat().some((x) => x.shots) || !ends.flat().some((x) => x.breaks) ? 'shots' : 'breaks';
     const sum = (i) => ends.reduce((n, e) => n + e[i][of], 0);
-    const where = enough.length > 1 ? plural(enough.length, 'part') : enough[0].part_name ?? 'The film';
+    const where = enough.length > 1 ? plural(enough.length, 'part') : called(enough[0]);
     return {
       of: of === 'shots' ? 'shots' : 'times', then: sum(0), now: sum(1), parts: enough.length, ...(enough.length === 1 && enough[0].part_name ? { part_name: enough[0].part_name } : {}), versions: enough.reduce((n, p) => n + p.versions, 0),
       line: endsLine(where, sum(0), sum(1), of === 'shots' ? 'shot' : 'time', enough.length > 1),
@@ -135,8 +140,8 @@ function createRuleHistory({ store }) {
     return ids;
   }
   const count = (p) => (p.shots ? plural(p.shots, 'shot') : p.breaks ? plural(p.breaks, 'break') : 'none');
-  function partLine({ part_name, versions, points }) {
-    const where = part_name ?? 'The film';
+  function partLine({ part, part_name, versions, points }) {
+    const where = called({ part, part_name });
     const first = `${count(points[0])} in ${points[0].version}`;
     if (versions < 2 && points.length < 2) return `${where}: ${first}, the only version measured against it: too few to say more.`;
     const last = points.at(-1);
