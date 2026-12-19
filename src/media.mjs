@@ -14,6 +14,7 @@ import { needSaid } from './needs.mjs';
 import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 import { round6 } from './records.mjs';
+import { adopt } from './heavy/job.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
 export const STILL_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.dng', '.webp', '.gif', '.avif']);
@@ -393,6 +394,7 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr
   try {
     return await new Promise((resolve, reject) => {
       const child = spawn(cmd, io.args, { stdio: ['ignore', 'pipe', 'pipe', ...io.fds], timeout: timeoutMs });
+      adopt(child);
       let aborted = false;
       const doneAbort = killOnAbort(child, sig, () => { aborted = true; });
       const out = [];
@@ -430,6 +432,7 @@ function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
   return new Promise((resolve, reject) => {
     const extra = onProgress && duration ? ['-progress', 'pipe:2', '-nostats'] : [];
     const child = spawn(...nicedCmd('ffmpeg', [...extra, ...io.args]), { stdio: ['ignore', 'pipe', 'pipe', ...io.fds] });
+    adopt(child);
     let aborted = false;
     const doneAbort = killOnAbort(child, signal, () => { aborted = true; });
     let err = '';
@@ -1079,8 +1082,13 @@ export async function makePoster(m, served, { posterDir }) {
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   if (m.type === 'video') args.push('-ss', String(at));
   args.push(...inputOf(served), '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3', '-f', 'image2', tmp);
-  await ffmpeg(args);
-  await fsp.rename(tmp, out);
+  try {
+    await ffmpeg(args);
+    await fsp.rename(tmp, out);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
   return { out, at };
 }
 

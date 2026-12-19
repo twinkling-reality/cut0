@@ -20,6 +20,8 @@ a design.
   a version and a short brief, without the agent having to ask; for Claude Code and any other agent.
 - [Ingest footage](how-to/ingest-footage.md): add a folder from the board or the command line,
   follow its progress, see what failed and why, try it again, skip folders, tune QoS.
+- [Keep heavy work inside limits](how-to/limit-heavy-work.md): how many jobs run at once, what one may take,
+  the memory kept free, and `cut0 run` for what an agent runs.
 - [Enrol and manage passkeys](how-to/passkeys.md): enrol, add a second passkey, recover, verify.
 - [Back up and restore](how-to/back-up-and-restore.md): nightly backups, a backup on demand, a
   restore.

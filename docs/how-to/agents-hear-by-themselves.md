@@ -29,7 +29,7 @@ key ends, so paste the new line in its folder and restart it.
 
 | When | What the chat gets | The most it waits |
 | --- | --- | --- |
-| it starts, or its history was shortened | the brief: who it is here, your standing rules, what has to stay, what waits for you, and how much of each person, thing and place is in the film as it is cut | 3 s |
+| it starts, or its history was shortened | the brief: who it is here, your standing rules, what has to stay, what waits for you, how much of each person, thing and place is in the film as it is cut, and [`cut0 run` for heavy commands](limit-heavy-work.md) | 3 s |
 | you send a message | what you decided since it last heard, each thing once | 1.5 s |
 | it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, what the film shows twice and what else the checks of a cut find, and the form to give a reason in where the version or a shot has none | 1.5 s |
 | its turn ends | the same, whether the preview movie is missing, and [the line for you](#what-the-chat-tells-you) | 1.5 s |

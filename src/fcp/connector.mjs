@@ -36,6 +36,7 @@ import { finalCutStepsOfRead } from './steps.mjs';
 import { guideForRead } from './guides.mjs';
 import { mediaIdsOf, liveLibraryOf } from './media-files.mjs';
 import { nicedCmd, inspect, copyIntoStoreNamed, probeOf, resolveAsset, inside, toolVersion } from '../media.mjs';
+import { adopt } from '../heavy/job.mjs';
 import { extractorActor, DAEMON } from '../store.mjs';
 import { Refusal } from '../refusal.mjs';
 import { seconds } from '../time.mjs';
@@ -708,6 +709,7 @@ function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs 
   };
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd(process.execPath, [`--max-old-space-size=${heapMb}`, CHILD]), { stdio: ['pipe', 'pipe', 'pipe'] });
+    adopt(child);
     const out = [];
     let outBytes = 0;
     let aborted = null;

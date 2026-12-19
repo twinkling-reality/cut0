@@ -26,6 +26,7 @@ import { openRegularNoFollow } from './io-safe.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { wordsIn, loudIn, clock } from './stretch-facts.mjs';
+import { openGate } from './heavy/gate.mjs';
 
 export const FRAMES = 'share.frames';
 // The settings as the owner's Settings names them.
@@ -61,7 +62,7 @@ export const FRAMES_TOOL = {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const dayOf = (ms) => { const t = new Date(ms); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 
-export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = () => [], log = () => {}, now = () => Date.now() }) {
+export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = () => [], log = () => {}, now = () => Date.now(), heavy = openGate }) {
   const file = path.join(dataDir, 'frames-sent.jsonl');
   const making = new Map(); // a project's pictures being made now
   const waiting = new Map(); // an answer's id: its pictures, until the MCP side takes them
@@ -162,7 +163,7 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
       const made = new Map(); // by the time each is at, so two times on one frame give it once
       let late = times.length - open.length;
       for (let i = 0; i < open.length; i += AT_ONCE) {
-        const got = await Promise.all(open.slice(i, i + AT_ONCE).map((t) => frameAt(source.path, t).catch((e) => { log(`a frame of ${clip.id}: ${String(e.stderr || e.message).split('\n')[0]}`); return null; })));
+        const got = await heavy.answer({ kind: 'pictures for an agent' }, () => Promise.all(open.slice(i, i + AT_ONCE).map((t) => frameAt(source.path, t).catch((e) => { log(`a frame of ${clip.id}: ${String(e.stderr || e.message).split('\n')[0]}`); return null; }))));
         // A frame is later than the time asked for by less than its own length: it is inside the range too.
         for (const f of got) if (f && f.at_s < to) { if (heldAt(clip.id, f.at_s)) late++; else made.set(f.at_s, f); }
       }

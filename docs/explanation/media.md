@@ -31,9 +31,12 @@ render files) are skipped, and so is any folder an ingest names in `skip`.
 
 ## Scheduling
 
-Jobs are scheduled by resource. At most one encode, one decode and one CPU job run at once, niced,
-plus one light job (file details, library reads) that need not wait for the proxies. Every proxy
-comes before any analysis. Jobs pause while the load or memory pressure is high. Proxies run at
+Jobs are scheduled by resource: so many encodes, decodes, CPU and GPU jobs at once as the Mac's cores and
+memory carry, niced, plus light jobs (file details, library reads) that need not wait for the proxies.
+Each then asks the gate that all heavy work on this Mac goes through: previews, exports, finished films and
+what agents run with `cut0 run` ask it too, so together they keep to the jobs at once, the memory and the
+time [you allow](../how-to/limit-heavy-work.md). Nothing new starts while the load is high or less memory is
+free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis. Proxies run at
 utility QoS and the analysis at background QoS. The job picker reads an index, not the whole
 queue.
 

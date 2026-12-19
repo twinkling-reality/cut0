@@ -1,0 +1,89 @@
+// Nothing heavy goes past the gate of This Mac: every place in cut0 that starts a program of its own is
+// known here, and puts it in the job it works for (adopt) or is said to be no heavy work, and why. A new
+// one fails this test until its place is found. What a running cut0 starts outside all jobs is caught
+// in heavy-daemon.test.mjs, and over the whole suite with CUT0_STRAYS (heavy-net.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT } from './helpers.mjs';
+
+// The starts of each file that are not put in a job where they stand, each with the reason.
+const KNOWN = {
+  'src/batches/limits.mjs': ['reads what macOS says, for a moment'],
+  'src/demo.mjs': ['the example film of `cut0 demo`: a few small clips, made once by hand'],
+  'src/doctor-probes.mjs': ['asks a tool for its version, with a time limit'],
+  'src/extract.mjs': [
+    'lsof, for a moment',
+    'a worker that stays: each clip it works on puts it in that clip\'s job',
+    'a worker that stays: each request puts it in the job it is for',
+    'asks for the path of one open file',
+  ],
+  'src/fcp/export-job.mjs': ['a thread with a limit of its own memory, asked for through the gate (door.mjs)'],
+  'src/fcp/guides.mjs': ['a thread with a limit of its own memory'],
+  'src/folder-lock.mjs': ['lsof, for a moment'],
+  'src/heavy/places.mjs': ['ps, for a moment'],
+  'src/heavy/run.mjs': ['the command of `cut0 run`, put in its job once it is started'],
+  'src/heavy/watch.mjs': ['the watcher itself'],
+  'src/keep-awake.mjs': ['caffeinate, which does nothing but wait'],
+  'src/listen-browser.mjs': ['the browser of a listen: one at a time, with a time limit'],
+  'src/listen-guard.mjs': ['ps, for a moment', 'the browser of a listen'],
+  'src/listen.mjs': ['the sound of a listen: one at a time, with a time limit', 'the sound of a listen', 'the sound of a listen'],
+  'src/runner.mjs': ['an agent: runs have limits of their own'],
+  'src/store-parts.mjs': ['threads that read the log at a start'],
+  'src/visual-search.mjs': ['a worker that stays: each request puts it in the job it is for'],
+};
+const START = /(?<![\w.])(?:spawn|spawnSync|execFile|execFileSync|spawnFn|execFileP|exec|execSync|fork)\(|new Worker\(/;
+const files = (dir) => fs.readdirSync(path.join(ROOT, dir), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => path.join(dir, f)).sort();
+
+test('every place in cut0 that starts a program puts it in its job, or is known here with the reason', () => {
+  const wrong = [];
+  const seen = new Set();
+  for (const f of [...files('src'), ...files('bin')]) {
+    const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    if (!/node:child_process|node:worker_threads/.test(text)) continue;
+    const code = text.split('\n').map((l) => l.replace(/^\s*\/\/.*$/, ''));
+    const open = [];
+    let starts = 0;
+    code.forEach((l, i) => {
+      if (!START.test(l) || /^\s*(?:export )?(?:async )?function /.test(l)) return;
+      starts++;
+      // Put in its job where it stands: within the call and the lines right after it.
+      if (!code.slice(i, i + 18).some((x) => /(?<![\w.])adopt\(/.test(x))) open.push(i + 1);
+    });
+    const known = KNOWN[f] ?? [];
+    if (known.length) seen.add(f);
+    if (!starts && /node:child_process/.test(text)) wrong.push(`${f} takes node:child_process and starts nothing by a name this test knows: add that name to START.`);
+    if (open.length !== known.length) {
+      wrong.push(`${f} starts ${open.length} outside a job${open.length ? `, at line ${open.join(', ')}` : ''}, and ${known.length} known here. If it is heavy, put adopt(child) from src/heavy/job.mjs right after it and start it inside heavy.run or an ingest job; if it is not, say why in test/heavy-net.test.mjs.`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(Object.keys(KNOWN).filter((f) => !seen.has(f) && !fs.existsSync(path.join(ROOT, f))), [], 'known here, and no more there');
+});
+
+// ffmpeg and the models join the job that is under way by themselves (media.mjs), if there is one. So
+// each file that asks for them is known with what opens the job it works in.
+const IN_JOB = {
+  'src/deliver.mjs': 'names the tool only',
+  'src/deliver/check.mjs': 'the film file (deliver.mjs)',
+  'src/deliver/join.mjs': 'the film file (deliver.mjs)',
+  'src/deliver/own.mjs': 'the film file (deliver.mjs)',
+  'src/deliver/sound.mjs': 'the film file (deliver.mjs)',
+  'src/demo.mjs': 'none: see above',
+  'src/export-checks.mjs': 'the checks of a movie (work-folders/follower.mjs) and of a film file',
+  'src/extract.mjs': 'ingest jobs, and frame lookups (frame-lookup.mjs)',
+  'src/frames.mjs': 'pictures for an agent, in its own heavy.answer',
+  'src/ingest/handlers/audio.mjs': 'ingest jobs',
+  'src/media.mjs': 'where ffmpeg is started',
+  'src/movie-compare.mjs': 'the checks of a movie (work-folders/follower.mjs)',
+  'src/preview-stills.mjs': 'its own heavy.run',
+  'src/previews.mjs': 'its own heavy.run',
+  'src/vlm.mjs': 'ingest jobs',
+};
+test('every file that asks for ffmpeg is known with the job it works in', () => {
+  const asks = files('src').filter((f) => fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').some((l) => !/^\s*\/\//.test(l) && /(?<![\w.])ffmpeg\(|(?:run|nicedCmd|execFileP|spawn)\(.*['"]ffmpeg['"]/.test(l)));
+  assert.deepEqual(asks.filter((f) => !IN_JOB[f]).map((f) => `${f} asks for ffmpeg: say in test/heavy-net.test.mjs which job it works in (heavy.run, heavy.answer or an ingest job)`), []);
+  // What opens its own job does ask the gate.
+  for (const f of Object.keys(IN_JOB).filter((x) => /its own heavy/.test(IN_JOB[x]))) assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /heavy\.(run|answer)\(/, f);
+});

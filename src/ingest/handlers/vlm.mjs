@@ -2,7 +2,8 @@
 // lifecycle for local Qwen3-VL-8B batches and live non-chain progress streaming.
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkInput } from '../../media.mjs';
+import { checkInput, jobSignalNow } from '../../media.mjs';
+import { partDone } from '../../heavy/job.mjs';
 import { OTHER_PROVIDER, analyseAssetVlm, startLocalVlmServer } from '../../vlm.mjs';
 import { stillsSpentUsd } from '../../stills-sent.mjs';
 import { HELD } from '../common.mjs';
@@ -130,7 +131,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     const localServerUrl = explicitServerUrl ?? managedServer?.url ?? null;
 
     const worker = async () => {
-      while (!isStopping() && !budgetStopped && !quotaStopped && !refused) {
+      while (!isStopping() && !jobSignalNow()?.aborted && !budgetStopped && !quotaStopped && !refused) {
         const idx = cursor++;
         if (idx >= items.length) break;
         const item = items[idx];
@@ -190,6 +191,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
         } finally {
           inFlight--;
           processed++;
+          partDone();
           emitProgress(processed >= items.length);
         }
       }

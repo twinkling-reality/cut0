@@ -22,6 +22,7 @@ import { SHORT, shortMatch } from './short.mjs';
 import { LITTLE, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine } from './looked.mjs';
 import { parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
+import { openGate } from '../heavy/gate.mjs';
 
 const queryFootageCache = forgettable();
 
@@ -656,14 +657,14 @@ const APART = {
 };
 const apartLine = (apart) => Object.entries(APART).filter(([k]) => apart[k]).map(([k, say]) => ` ${say(apart[k])}`).join('');
 
-export async function queryFootageAsync(store, project, opts = {}, reader = OWNER_READER, { bound = null, dataDir = null, modelsDir = null, queryVec = null } = {}) {
+export async function queryFootageAsync(store, project, opts = {}, reader = OWNER_READER, { bound = null, dataDir = null, modelsDir = null, queryVec = null, heavy = openGate } = {}) {
   if (!opts.visual_q && !queryVec) {
     return queryFootage(store, project, opts, reader, { bound, dataDir });
   }
   const t0 = performance.now();
   const models = modelsDir ?? defaultSiglipModelsDir(dataDir);
   if (!queryVec && !siglipAvailable(models)) throw new Refusal({ field: 'visual_q', fix: 'the files that search pictures by words are not on this Mac: search with seen, and ask the owner to run "cut0 doctor", which says what is missing.' }, 409);
-  const vec = queryVec ?? await encodeVisualQuery(opts.visual_q, { modelsDir: models });
+  const vec = queryVec ?? await heavy.answer({ kind: 'finding pictures by words' }, () => encodeVisualQuery(opts.visual_q, { modelsDir: models }));
   const tEnc = performance.now();
   const visualHits = searchVisualEmbeddings(store, project, vec, {
     reader,
@@ -679,14 +680,14 @@ export async function queryFootageAsync(store, project, opts = {}, reader = OWNE
   return res;
 }
 
-export function createFootageViews({ store, dataDir = null }) {
+export function createFootageViews({ store, dataDir = null, heavy = openGate }) {
   return {
     route(p, q) {
       if (p === '/api/board/footage') {
         const project = q.get('project');
         checkProjectId(project, 'project');
         const parsed = parseFootageQuery(q);
-        if (parsed.visual_q) return queryFootageAsync(store, project, parsed, OWNER_READER, { dataDir });
+        if (parsed.visual_q) return queryFootageAsync(store, project, parsed, OWNER_READER, { dataDir, heavy });
         return queryFootage(store, project, parsed, OWNER_READER, { dataDir });
       }
       if (p === '/api/board/analyzers') {

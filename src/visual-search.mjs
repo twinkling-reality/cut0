@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
+import { jobSignalNow } from './media.mjs';
+import { adopt } from './heavy/job.mjs';
 import { fileURLToPath } from 'node:url';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
@@ -297,14 +299,17 @@ function createLineWorker(scriptArgs, { niced = false, idleMs = null } = {}) {
 
   function send(payload, timeoutMs = 120000) {
     const run = () => new Promise((resolve, reject) => {
+      if (jobSignalNow()?.aborted) { reject(Object.assign(new Error('siglip2 worker: the job was stopped'), { name: 'AbortError' })); return; }
       const p = ensure();
+      const leave = adopt(p);
       const timer = setTimeout(() => {
+        leave();
         close();
         reject(new Error(`siglip2 worker timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       waiters.push({
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
+        resolve: (v) => { clearTimeout(timer); leave(); resolve(v); },
+        reject: (e) => { clearTimeout(timer); leave(); reject(e); },
       });
       p.stdin.write(`${JSON.stringify(payload)}\n`);
     });

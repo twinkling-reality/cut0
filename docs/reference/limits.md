@@ -5,6 +5,9 @@ so malformed or oversized inputs fail cleanly with an actionable refusal rather 
 daemon or exhausting memory or disk space. Each limit leaves headroom for large Final Cut Pro
 libraries (tens of projects, hundreds of media files, and multi-thousand-item timelines).
 
+How much memory and time heavy work may take on this Mac, and how much of it runs at once, is yours to set:
+[Keep heavy work inside limits](../how-to/limit-heavy-work.md).
+
 ## Property lists (`plist`)
 
 | Limit | Value | When exceeded | Remedy |

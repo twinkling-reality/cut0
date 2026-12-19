@@ -8,6 +8,9 @@
 //   the file or folder   denied (macOS does not let cut0 open it), closed (its permissions do not),
 //                        gone, link (a link stands in its place), damaged, kind (a kind cut0 does
 //                        not read)
+//   a limit of this Mac  job-memory, job-time, job-programs: the step took more than a job may
+//                        (Settings, This Mac) and was stopped; mac-memory: the Mac as a whole ran
+//                        short, and it was the biggest job (heavy/gate.mjs)
 //   empty                a folder with nothing in it that cut0 reads
 //   other                cut0 does not know: the tool's own words are kept with it
 // It is kept on the job as `data.why`. What is true is looked at again each time it is said: a tool
@@ -19,11 +22,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NEEDS, STEP_NEEDS, needSaid } from '../needs.mjs';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT } from '../media.mjs';
+import { SET_IN, plainly } from '../heavy/job.mjs';
 import { stillAt } from './place.mjs';
 
 export const isNeed = (why) => typeof why === 'string' && Object.hasOwn(NEEDS, why);
 export const FILE_WHYS = Object.freeze(['denied', 'closed', 'gone', 'link', 'damaged', 'kind']);
-export const WHYS = Object.freeze([...STEP_NEEDS, ...FILE_WHYS, 'other']);
+export const LIMIT_WHYS = Object.freeze(['job-memory', 'job-time', 'job-programs', 'mac-memory']);
+export const WHYS = Object.freeze([...STEP_NEEDS, ...FILE_WHYS, ...LIMIT_WHYS, 'other']);
 // At most this many files are kept by name with a scan, and looked at again when it is told.
 export const NAMES_MAX = 200;
 
@@ -73,7 +78,13 @@ const DAMAGED = /Invalid data found when processing input|moov atom not found|me
 // Why a step failed: { why, error, saw }. `error` is the plain reason the job keeps, with no path;
 // `saw` is the size and time of a damaged file, so that a good copy in its place is known as one.
 // needs is what is asked about this Mac (ingest/needs.mjs), file the file the step read. A step that
+// could not run because one before it failed (`after`, that job) has that one's cause. Of a step that
+// was stopped at a limit, `saw` is that limit and what it took, so that a higher one is known as one.
 export async function explain(e, { needs = null, file = null } = {}) {
+  if (e?.over) {
+    const why = LIMIT_OF[e.over.why];
+    return { why, error: plainly(e), saw: { limit: e.over.limit, took: Math.round(e.over.took * 10) / 10 } };
+  }
   // A folder's scan says it in its own words.
   if (e?.said) return { why: e.why, error: e.message };
   if (e?.after?.status === 'failed') return { why: whyOf(e.after), error: e.after.error || 'The task before it failed', ...(e.after.data?.saw ? { saw: e.after.data.saw } : {}) };
@@ -118,6 +129,16 @@ const ONE = {
   damaged: { line: 'Its file is damaged, or is no clip at all.', fix: 'Put a good copy in its place.' },
   kind: { line: 'Its file is of a kind cut0 does not read.', fix: 'Put a copy in the folder as MP4, MOV, JPEG or WAV.' },
 };
+// Of steps that were stopped at a limit: `because` says why, where they themselves are the reason, and
+// `now` what is put right.
+const LIMIT_OF = { memory: 'job-memory', time: 'job-time', processes: 'job-programs', mac: 'mac-memory' };
+const change = (name) => `Change ${name} in Settings, This Mac.`;
+const LIMIT = {
+  'job-memory': { because: 'took too much memory', fix: change(SET_IN.memory), now: 'A job may take more memory now' },
+  'job-time': { because: 'took too long', fix: change(SET_IN.time), now: 'A job may run longer now' },
+  'job-programs': { because: 'ran too many programs at once', fix: null, now: null },
+  'mac-memory': { because: null, fix: null, now: 'This Mac was running out of memory then' },
+};
 // Of a folder as a whole.
 const FOLDER = {
   denied: { row: 'Folder closed', line: 'macOS did not let cut0 read the folder.', fix: ALLOW },
@@ -146,7 +167,7 @@ const ONE_NOW = { denied: 'Its file can be opened now', link: 'Its file can be o
 export function jobReason(job, { look, needs = null }) {
   if (job?.status !== 'failed') return null;
   const { why, ready } = look({ why: whyOf(job), ref: job.ref, saw: job.data?.saw ?? null });
-  if (ready) return { why, ready, line: `${cap(isNeed(why) ? NEEDS[why].now : ONE_NOW[why])}: it can be tried again.`, fix: null };
+  if (ready) return { why, ready, line: `${cap(isNeed(why) ? NEEDS[why].now : ONE_NOW[why] ?? LIMIT[why].now)}: it can be tried again.`, fix: null };
   if (isNeed(why)) {
     const { say, fix } = needs?.state(why) ?? needSaid(why);
     return { why, ready, line: sentence(say), fix };
@@ -173,9 +194,9 @@ function otherSaid(error) {
 //   line    one sentence, `said` the tool's own words where cut0 has none, `fix` the step that fixes it
 //   now     for what is ready: what was put right, in a few words ("ffmpeg is here")
 //   names   the files, relative to the folder: for the owner only, never through the door
-const ORDER = [...STEP_NEEDS, 'denied', 'closed', 'gone', 'link', 'damaged', 'empty', 'other', 'kind'];
+const ORDER = [...STEP_NEEDS, ...LIMIT_WHYS, 'denied', 'closed', 'gone', 'link', 'damaged', 'empty', 'other', 'kind'];
 const NO_FAULT = new Set(['kind', 'empty']);
-const ALWAYS = new Set(['disk', 'other', 'kind', 'damaged', 'empty']);
+const ALWAYS = new Set(['disk', 'other', 'kind', 'damaged', 'empty', 'job-programs']);
 export function createTally({ needs = null } = {}) {
   const groups = new Map();
   const at = (why, ready) => {
@@ -221,6 +242,12 @@ function told(g, needs) {
     const state = needs?.state(g.why);
     const { say, row = say, fix } = state && !state.ready ? state : needSaid(g.why);
     return { row, say, line: `${cap(what)} ${g.steps ? 'failed' : g.files === 1 ? 'was not read' : 'were not read'}: ${lower(say)}.`, fix };
+  }
+  if (Object.hasOwn(LIMIT, g.why)) {
+    const { because, fix, now } = LIMIT[g.why];
+    const [be, they] = g.steps === 1 ? ['was', 'it'] : ['were', 'they'];
+    if (g.ready) return { row: `${steps} can run again`, line: `${steps} can run again.`, now };
+    return { row: `${steps} stopped`, line: `${steps} ${be} stopped because ${because ? `${they} ${because}` : 'this Mac was running out of memory'}.`, fix };
   }
   if (g.why === 'other') {
     // The words said most often; the others stand on each clip's record.
@@ -305,6 +332,7 @@ export function createStepLook(store, project, { folder = null, needs = null, sh
   };
   return (step) => {
     if (isNeed(step.why)) return { why: step.why, ready: needs?.state(step.why)?.ready === true, file: null };
+    if (LIMIT_WHYS.includes(step.why)) return { why: step.why, ready: needs?.raised?.(step.why, step.saw) === true, file: null };
     if (step.why === 'other' || step.why === 'kind') return { why: step.why, ready: false, file: step.why === 'kind' ? fileOf(step.ref)?.path ?? null : null };
     const f = fileOf(step.ref);
     if (!f || f.now === undefined) return { why: step.why, ready: false, file: f?.path ?? null };

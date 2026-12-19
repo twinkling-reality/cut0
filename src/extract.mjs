@@ -9,6 +9,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { adopt, jobNow } from './heavy/job.mjs';
 import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort } from './media.mjs';
 import { readRegularNoFollow } from './io-safe.mjs';
 import { whichOn, runProgram } from './doctor-probes.mjs';
@@ -86,6 +87,7 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs, signal } = 
   if (sig?.aborted) return Promise.reject(Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' }));
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd(bin, args), { stdio: ['pipe', 'pipe', 'pipe'] });
+    adopt(child);
     const timer = timeoutMs ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : null;
     let aborted = false;
     const doneAbort = killOnAbort(child, sig, () => { aborted = true; });
@@ -360,12 +362,16 @@ export function createExtractor({
   async function runBatchWorker(bin, cmd, args, { onProgress, onItem, timeoutMs, signal } = {}) {
     const sig = signal ?? jobSignalNow();
     if (sig?.aborted) throw Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' });
+    // A worker is the heavy job's while it works for it: it may be handed over from another job's end.
+    const job = jobNow();
     return new Promise((resolve, reject) => {
       let settled = false;
       let worker = null;
       let timer = null;
       let onAbort = null;
+      let leave = null;
       const cleanup = () => {
+        leave?.();
         if (timer) { clearTimeout(timer); timer = null; }
         if (sig && onAbort) { sig.removeEventListener('abort', onAbort); onAbort = null; }
       };
@@ -380,6 +386,7 @@ export function createExtractor({
         },
         assign: (w) => {
           worker = w;
+          leave = adopt(w.proc, job);
           if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
           setSwiftWorkerRef(w, true);
           const id = ++swiftSeq;
@@ -551,7 +558,8 @@ export function createExtractor({
     return new Promise((resolve, reject) => {
       const proc = ensureFacesReidWorker(mDir);
       const id = ++reidSeq;
-      reidQueue.push({ id, resolve, reject });
+      const leave = adopt(proc);
+      reidQueue.push({ id, resolve: (v) => { leave(); resolve(v); }, reject: (e) => { leave(); reject(e); } });
       try {
         proc.stdin.write(`${JSON.stringify({ ...req, id })}\n`);
       } catch (e) {

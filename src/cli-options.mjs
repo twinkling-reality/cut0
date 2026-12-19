@@ -50,6 +50,8 @@ export const COMMANDS = {
   hook: takes({ values: 'keys data', flags: 'wait again', count: 1 }),
   hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes', count: 1 }), remove: takes({ values: 'keys data folder', count: 1 }) } }),
   checkpoint: asks({ values: 'done next cursor' }),
+  // What follows its own options is another program's command (commandOf).
+  run: takes({ values: 'keys data' }),
   resume: asks(),
   export: asks({ values: 'project name ranges rate' }),
   relay: asks({ values: 'post text option chat-time' }),
@@ -85,6 +87,15 @@ export function parse(argv) {
     else out[key] = v;
   }
   return out;
+}
+
+// `cut0 run` is followed by the command of another program, whose options are not cut0's: the words of
+// cut0, to be parsed, and that command; null for every other.
+export function commandOf(argv) {
+  if (argv[0] !== 'run') return { own: argv, command: null };
+  let i = 1;
+  while (i < argv.length && argv[i].startsWith('-') && argv[i] !== '--') i += COMMANDS.run.values.includes(argv[i].slice(2)) ? 2 : 1;
+  return { own: argv.slice(0, i), command: argv.slice(argv[i] === '--' ? i + 1 : i) };
 }
 
 // What is wrong with what a command was given, in one line, or null. A word that is no command is not

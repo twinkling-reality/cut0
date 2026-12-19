@@ -24,6 +24,7 @@ import path from 'node:path';
 import { Refusal, checkProjectId, unknownFields } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
 import { toolVersion, jobSignalNow, withJobSignal } from './media.mjs';
+import { partDone, plainly, stoppedAt } from './heavy/job.mjs';
 import { measureExportFile, formatClock } from './export-checks.mjs';
 import { diskFull } from './sqlite-safe.mjs';
 import { round6, readTime } from './records.mjs';
@@ -210,6 +211,12 @@ export function createDeliver({
       return await withJobSignal(signal, () => make(job, signal));
     } catch (e) {
       sweep(job.project);
+      // It took more of this Mac than a job may: said here, with the step that lets it take more.
+      const over = stoppedAt();
+      if (over && !own.signal.aborted) {
+        const line = `The film file was not finished. ${plainly(over)} Then ask again: the parts that are made are kept.`;
+        return { status: 'skipped', note: line, data: { failed: line, said: true } };
+      }
       // cut0 itself stops: the job is queued again, and goes on from what is kept.
       if (daemon?.aborted) throw e;
       if (own.signal.aborted) return { status: 'skipped', note: 'stopped: nothing was changed' };
@@ -290,7 +297,7 @@ export function createDeliver({
         const long = p.own.clips.reduce((t, c) => t + readTime(c.out).sub(readTime(c.in)).toNumber(), 0);
         await room(piecesDir(project), long * 8e6, p.name, async () => {
           const tmp = tmpIn(project, piecesDir(project), 'mov');
-          await makeOwn(p.own.clips, p.own.want, piecesDir(project), tmp, { onShot: (i) => note(`making ${p.name} from its clips (shot ${i + 1} of ${p.own.clips.length})`, first0 * ((shot + i) / shots)) });
+          await makeOwn(p.own.clips, p.own.want, piecesDir(project), tmp, { onShot: (i) => { partDone(); note(`making ${p.name} from its clips (shot ${i + 1} of ${p.own.clips.length})`, first0 * ((shot + i) / shots)); } });
           fs.renameSync(tmp, p.file);
         });
       }
@@ -329,6 +336,7 @@ export function createDeliver({
       }
       p.piece = await look(file);
       at += p.look.seconds;
+      partDone();
     }
     await checkPieces(using.map((p) => p.piece));
     let first = 0;
@@ -353,6 +361,7 @@ export function createDeliver({
         note(`measuring the sound of ${p.name}`, 0.4 + 0.1 * (i / using.length));
         again.measured.push(p.name);
         m = await measurePart(p.look, p.samples);
+        partDone();
         await room(piecesDir(project), 1e6, 'what was measured', async () => fs.writeFileSync(file, JSON.stringify(m), { mode: 0o600 }));
       }
       p.measure = m;
@@ -476,6 +485,7 @@ export function createDeliver({
           });
         }
         small.push({ look: await look(file), frames: p.frames });
+        partDone();
       }
       await checkPieces(small.map((x) => x.look));
       note('putting the phone copy together', 0.98);

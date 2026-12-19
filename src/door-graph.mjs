@@ -157,7 +157,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null, heavy = null }) {
   followMovies(store, workFolders);
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
@@ -1529,7 +1529,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const short = key === 'matches' && !query.has('limit') && !(rest && rest.limit);
       const best = (res) => (rest ? { uri, ...res } : firstOf({ uri, ...res }, 'matches', BEST));
       if (parsed.visual_q) {
-        return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir }).then((res) => (short ? best(res) : { uri, ...res }));
+        return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir, ...(heavy ? { heavy } : {}) }).then((res) => (short ? best(res) : { uri, ...res }));
       }
       if (short) return best(queryFootage(store, proj, { ...parsed, short }, rdr, { bound, dataDir }));
       return key ? listed(key, query, parsed, (asked) => queryFootage(store, proj, asked, rdr, { bound, dataDir })) : { uri, ...queryFootage(store, proj, parsed, rdr, { bound, dataDir }) };

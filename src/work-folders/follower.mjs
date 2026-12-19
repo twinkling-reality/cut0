@@ -37,7 +37,9 @@ import path from 'node:path';
 import { Refusal, checkProjectId, requestMeta, extractorActor } from '../refusal.mjs';
 import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
 import { marksOf, signedText, whole } from '../read-marks.mjs';
-import { inspect, remuxable, makeRemux, makeProxy, serveFile } from '../media.mjs';
+import { inspect, remuxable, makeRemux, makeProxy, serveFile, jobSignalNow } from '../media.mjs';
+import { openGate } from '../heavy/gate.mjs';
+import { plainly } from '../heavy/job.mjs';
 import { pathField } from '../redact.mjs';
 import { keyIn } from '../own-keys.mjs';
 import { FILE_STATE, saidWhen, versionShotsOf } from '../version-shots.mjs';
@@ -89,7 +91,7 @@ export const previewId = (id) => `v${sha(`${SOURCE}\0${id}`).slice(0, 16)}`;
 
 export function createWorkFolders({
   store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
-  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null,
+  maxDepth, maxEntries, now = () => Date.now(), onChange = null, places = null, heavy = openGate,
 }) {
   const dir = path.join(dataDir, 'work-folders');
   const stateFile = path.join(dir, 'state.json');
@@ -503,7 +505,7 @@ export function createWorkFolders({
     state.previews[v.id] = { file, root, ...st, status: 'pending' };
     changed();
     jobs.set(v.id, prepare(v, file, root, st, p?.made ?? null).then(() => queueChecks(v.id), (e) => {
-      state.previews[v.id] = { file, root, ...st, status: 'failed', error: String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
+      state.previews[v.id] = { file, root, ...st, status: 'failed', error: plainly(e) ?? String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
       changed();
     }).finally(() => { jobs.delete(v.id); markBuilt(v.id); if (!stopping) { try { save(); } catch { /* next look */ } tell(); } }));
   }
@@ -536,8 +538,8 @@ export function createWorkFolders({
       const mark = movieMark(p);
       const began = now();
       let result;
-      try { result = await step(v, p, stopper.signal); } catch (e) {
-        result = { status: 'failed', error: String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
+      try { result = await heavy.run({ kind: 'the checks of a movie', signal: stopper.signal }, () => step(v, p, AbortSignal.any([stopper.signal, jobSignalNow()].filter(Boolean)))); } catch (e) {
+        result = { status: 'failed', error: plainly(e) ?? String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
       }
       // Stopped, or the movie was saved again meanwhile: nothing is kept, and it is done again.
       const cur = state.previews[id];
@@ -554,7 +556,8 @@ export function createWorkFolders({
     let made = null;
     if (!info.reasons.every((r) => PLAYS_AS_IT_IS.has(r))) {
       const m = { ...info, path: file };
-      made = (remuxable(m) ? await makeRemux(m, { proxyDir: playDir, log }) : await makeProxy(m, { proxyDir: playDir, log })).out;
+      const make = () => (remuxable(m) ? makeRemux : makeProxy)(m, { proxyDir: playDir, log });
+      made = (await heavy.run({ kind: 'a movie to play', first: true, signal: stopper.signal }, make)).out;
     }
     if (old && old !== made) { try { fs.rmSync(old, { force: true }); } catch { /* kept */ } }
     state.previews[v.id] = {

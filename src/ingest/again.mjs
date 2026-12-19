@@ -35,7 +35,7 @@ export function createTryAgain({ store, needs, extractor, retryFailed, handledBy
     for (const s of failedSteps(store, project, folder)) {
       const now = look(s);
       if (!wanted(s.why) && !wanted(now.why)) continue;
-      if (now.ready || needs.mayWork(now.why) || (asked(now.why) && ['disk', 'other'].includes(now.why))) picked.set(s.id, now.ready && NEEDS[now.why] ? NEEDS[now.why].now : 'asked for again');
+      if (now.ready || needs.mayWork(now.why) || (asked(now.why) && ['disk', 'other', 'job-programs'].includes(now.why))) picked.set(s.id, now.ready && NEEDS[now.why] ? NEEDS[now.why].now : 'asked for again');
     }
     // The folders whose scan failed or left something out, where looking again may find it.
     const scans = [];

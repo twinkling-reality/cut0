@@ -165,6 +165,12 @@ Each owner event records its proof:
   checked against the enrolled key later. Once one passkey is enrolled, every owner action needs
   this, except `reveal`, which changes nothing agents act on.
 
+## The limits of this Mac
+
+| Op | What it does |
+| --- | --- |
+| `this_mac` | How much of this Mac heavy work may take: `{"op": "this_mac", "limit", "value"}`, `limit` one of `jobs_at_once`, `job_memory_gb`, `job_minutes` and `free_memory_gb`, `value` a whole number, or null for what cut0 works out itself. Each has a range on this Mac (`GET /api/board/this-mac`), and a number outside it is refused (422). It is about the Mac and no film, so it takes no `project`. It holds from the next job on, on a Mac with the cores and memory of the one it was set on. It writes a `connector` event with `source: "this-mac"`, class N: no agent reads it. See [Keep heavy work inside limits](../how-to/limit-heavy-work.md). |
+
 ## Settings
 
 Settings are per project, written with the `setting` op. Each has a row on the board: press E until

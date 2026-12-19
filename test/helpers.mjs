@@ -6,6 +6,10 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { netFromEnv } from './heavy-net.mjs';
+
+// What goes past the gate of heavy work, written down when asked for (heavy-net.mjs).
+netFromEnv();
 
 const execFileP = promisify(execFile);
 export const ROOT = path.dirname(path.dirname(new URL(import.meta.url).pathname));
@@ -63,8 +67,10 @@ export async function startTestDaemon(name, opts = {}) {
   const { startDaemon } = await import('../src/daemon.mjs');
   const dataDir = opts.dataDir ?? tmpDir(name);
   // Keys of a test daemon sit beside its data folder, never in the owner's Library. The load gate
+  // is off unless a test sets loadLimit, and the memory of this Mac is not looked at unless a test hands
+  // in a reading (heavy.gate.memory), so results never depend on how busy the machine is.
   // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs.
-  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts });
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).

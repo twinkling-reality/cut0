@@ -194,10 +194,13 @@ function writeRecord(dir, r) {
   writeFileAtomic(path.join(dir, RECORD_FILE), `${JSON.stringify({ v: 1, ...r })}\n`, { mode: 0o600, fsync: false });
 }
 
+// Beside the key folders in the key root, and none of them: what all cut0 of one person share about this
+// Mac (heavy/limits.mjs).
+export const MAC_FOLDER = 'this-mac';
 // Every folder in the key root, with what it says about its data folder.
 export function keyFolders(root = keysRoot()) {
   let names = [];
-  try { names = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch { /* no key root yet */ }
+  try { names = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== MAC_FOLDER).map((e) => e.name).sort(); } catch { /* no key root yet */ }
   return names.map((name) => ({ name, dir: path.join(root, name), record: readRecord(path.join(root, name)) }));
 }
 

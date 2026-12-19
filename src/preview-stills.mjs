@@ -28,6 +28,7 @@ const STILL_STEP_S = 2;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export function createPreviewStills({
+  heavy,
   stillsDir, stillOf, retryMs, ttlSeconds, pathOf, roots, log,
   assetOf, fileFor, playable, holdOf, versionOf, specOf, idOf, load, save,
   persistEnqueue, persistRemove, sigOf, validSig, touch, settle, aborts, sleep,
@@ -191,7 +192,8 @@ export function createPreviewStills({
     aborts.add(abort);
     try {
       const go = () => ffmpeg(args, { signal: abort.signal });
-      await withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go()));
+      // One picture is too little to fill a place of this Mac: it waits only while memory is short.
+      await heavy.run({ kind: 'a picture', place: false, signal: abort.signal }, () => withQos(qos, () => (checkReads && pathOf ? withReadCheck({ pathOf, roots }, go) : go())));
       if (stillHeld(sp)) throw Object.assign(new Error(`${sp.file} is held`), { held: true });
       if (!isStopping()) {
         fs.renameSync(tmp, out);

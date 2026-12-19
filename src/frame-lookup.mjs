@@ -34,6 +34,7 @@ import { lastRuns } from './fcp/connector.mjs';
 import { seconds } from './time.mjs';
 import { ASSET_ID, round6, rangeUri, toRange } from './records.mjs';
 import { agentMayRead } from './scan-rules.mjs';
+import { openGate } from './heavy/gate.mjs';
 
 export const CANON = 299;
 export const MARGIN = Object.freeze({ high: 0.10, medium: 0.05 });
@@ -181,7 +182,7 @@ const IMAGE_FIX = 'image is the picture to look up: a data URL ("data:image/png;
 const inHold = (t, hold) => Array.isArray(hold) && hold.some(([s, e]) => t >= s && t < e);
 
 // The frame lookup service: the ingest job that makes prints, and the lookup itself.
-export function createFrameLookup({ store, extractor, dataDir, sourceOf, check = null }) {
+export function createFrameLookup({ store, extractor, dataDir, sourceOf, check = null, heavy = openGate }) {
   const dir = path.join(dataDir, 'prints');
   const work = path.join(dataDir, 'work');
   const waiting = { owner: [], agents: [] };
@@ -402,7 +403,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
         const r = list.filter((u) => ofFilm(u) && u.value?.enabled !== false && Number.isFinite(u.about?.in_s)).map((u) => [u.about.in_s, u.about.out_s]);
         if (r.length) used[id] = r;
       }
-      const out = await withQos('utility', () => extractor.lookup({ query: q.query, assets: manifest, used, k: 3, candidates: n }, { timeoutMs: LOOKUP_TIMEOUT_MS }));
+      const out = await heavy.answer({ kind: 'finding a picture' }, () => withQos('utility', () => extractor.lookup({ query: q.query, assets: manifest, used, k: 3, candidates: n }, { timeoutMs: LOOKUP_TIMEOUT_MS })));
       return shape(out, { project, film, scope, n, searched: manifest.length, unprinted });
     } finally {
       await q.cleanup?.();

@@ -7,6 +7,7 @@ import { MEASURES, KEPT, checkWordsClass } from '../learning.mjs';
 import { keepsOf } from '../keeps.mjs';
 import { filmSaid } from '../presence.mjs';
 import { versionPicked } from './news.mjs';
+import { RUN_LINE } from './ask.mjs';
 import { MOST_TITLE, clock, plural, round2, safeWords } from './words.mjs';
 
 // The most words a brief holds, and what each kind of line may take of them. A helper's is the part that
@@ -32,6 +33,7 @@ export function createBrief({ store, graph, follows, news, carries, aside }) {
   const keeps = keepsOf(store);
   const q = {
     pick: db.prepare("SELECT id, scene, max(event) AS event FROM precedents WHERE project = ? AND kind = 'pick' AND status = 'standing' AND author = 'owner' AND scene IS NOT NULL AND decision IS NULL GROUP BY scene ORDER BY event DESC LIMIT 20"),
+    video: db.prepare("SELECT 1 FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type = 'video' LIMIT 1"),
     waits: db.prepare("SELECT p.id FROM posts p WHERE p.lane = ? AND p.project = ? AND p.kind = 'decision' AND p.superseded_by IS NULL AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.post = p.id) ORDER BY p.event DESC LIMIT 21"),
   };
 
@@ -118,7 +120,9 @@ export function createBrief({ store, graph, follows, news, carries, aside }) {
     // What the owner keeps to themselves is said to be kept, never what it is or whether there is any.
     const unshared = graph.notShared(['speech', 'records'], project);
     if (unshared) out.push(unshared);
-    if (helper) return { text: out.join('\n'), told, left };
+    // Where there is video to cut: how a heavy command keeps to what this Mac can stand, and what needs none.
+    const heavy = q.video.get(project) ? [RUN_LINE] : [];
+    if (helper) return { text: [...out, ...heavy].join('\n'), told, left };
 
     const asks = graph.openAsks(project, { lane, scene: on });
     if (asks.length) {
@@ -146,9 +150,9 @@ export function createBrief({ store, graph, follows, news, carries, aside }) {
     if (last?.next) out.push(`This chat's own last note, ${clock(last.time)}: next, ${quoted(typeof last.next === 'string' ? last.next : JSON.stringify(last.next), 120)}`);
     const where = `${follows?.follows?.(project) ? 'A version file saved in a folder cut0 follows is measured against all this as it is saved. ' : 'cut0 follows no folder of this film: a version reaches it through the propose tool. '}The film's parts and versions: cut0://story/${project}. Everything above in full: ${everything}.`;
     // fits, or not at all.
-    const room = MOST_BRIEF - wordsIn([...out, where].join('\n'));
+    const room = MOST_BRIEF - wordsIn([...out, where, ...heavy].join('\n'));
     const seen = counted(project, reader, scope?.scenes ?? null).find((l) => wordsIn(l) <= room);
-    return { text: [...out, ...(seen ? [seen] : []), where].join('\n'), told, left };
+    return { text: [...out, ...(seen ? [seen] : []), where, ...heavy].join('\n'), told, left };
   }
   return { of };
 }

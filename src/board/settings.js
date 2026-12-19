@@ -24,6 +24,8 @@
 // (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
 // /api/board/coverage (the share of clips each layer covers), /api/board/stills-sent (the stills of
 // clips that went to Claude), /api/board/frames-sent (the still pictures agents got), /api/board/run-cost (what runs cost), /api/board/claude-code, /api/board/work-folders (the folders followed
+// four limits of heavy work, what cut0 works out for each on this Mac, and its range).
+// Acts: setting, this_mac (a limit of heavy work), project_title, project_premise, ingest (a folder of footage added to the film),
 // connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
@@ -138,6 +140,18 @@ const SETTING = {
   'run.keep_awake': { label: 'Keep the Mac awake during runs', value: SWITCH },
   'reasons.before_pick': { label: 'Show agents\' reasons before I pick', value: SWITCH },
   'presence.say': { label: 'Tell agents who and what is in a version', value: SWITCH },
+  // This Mac (heavy/limits.mjs): of no film, set by an op of its own.
+  jobs_at_once: { label: 'Jobs at once', value: (v) => String(v) },
+  job_memory_gb: { label: 'Memory per job', value: (v) => `${v} GB` },
+  job_minutes: { label: 'Time per job', value: (v) => `${v} min` },
+  free_memory_gb: { label: 'Memory kept free', value: (v) => `${v} GB` },
+};
+// What is said with each limit, as facts.
+const MAC_SAYS = {
+  jobs_at_once: [['Covers', 'Analysis, previews, exports and cut0 run']],
+  job_memory_gb: [['Over it', 'The job is stopped']],
+  job_minutes: [['Over it', 'The job is stopped'], ['Counts', 'One clip at a time']],
+  free_memory_gb: [['Under it', 'No new job starts']],
 };
 const ON_OFF = [[true, 'On'], [false, 'Off']];
 // The three switches of a Claude Code folder, and what is said with the second and the third.
@@ -228,6 +242,7 @@ const READS = {
   agents: () => '/api/board/agents',
   chats: (p) => `/api/board/chats?${new URLSearchParams({ project: p })}`,
   told: (p) => `/api/board/told?${new URLSearchParams({ project: p })}`,
+  mac: () => '/api/board/this-mac',
 };
 async function load(only = Object.keys(READS)) {
   const me = S;
@@ -322,6 +337,24 @@ function settingRow(name, facts = []) {
   return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts, change };
 }
 
+// How much of this Mac heavy work may take: four whole numbers, each the one cut0 works out for this
+// Mac until the owner types his own; an empty field goes back to it. The folders are read again with it:
+// what was stopped at a limit can run again once it is higher.
+function macRows() {
+  const m = S.d.mac;
+  return Object.keys(MAC_SAYS).map((key) => {
+    const { label, value } = SETTING[key];
+    const l = m?.limits?.[key];
+    if (!l) return { key, name: label, value: unread('mac') ?? '' };
+    const op = (t) => ({ op: 'this_mac', limit: key, value: t === '' ? null : /^\d+$/.test(t) ? Number(t) : t });
+    return {
+      key, name: label, value: value(l.value),
+      facts: [...MAC_SAYS[key], ['Default', value(l.usual)], ['This Mac', `${plural(m.mac.cores, 'core')}, ${m.mac.memory_gb} GB`]],
+      change: { kind: 'number', text: String(l.value), hint: String(l.usual), max: 6, op, again: ['mac', 'folders'], refused: (why) => `Not changed. ${why.replace(/, or null .*$/, ', or empty for the default.')}` },
+    };
+  });
+}
+
 // The most one run may cost, its plan and its change together, with whose account it is and what the runs
 // that ended really cost (run-cost.mjs), so that the number is set from those. They are of every film.
 function costRow() {
@@ -407,9 +440,12 @@ function folderFacts(x, moving) {
   const p = moving ? problems.find((o) => o.steps && o.fault) : problems[0];
   const also = problems.filter((o) => o !== p);
   if (p) {
-    if (p.steps) facts.push(['Failed', moving ? plural(p.steps, 'task') : `${p.steps} of ${plural(steps.total, 'task')}`]);
+    // Tasks stopped at a limit of this Mac: one sentence says how many and why.
+    const stopped = /^(job|mac)-/.test(p.why) && !p.ready;
+    if (stopped) facts.push(['Reason', bare(p.line)]);
+    else if (p.steps) facts.push(['Failed', moving ? plural(p.steps, 'task') : `${p.steps} of ${plural(steps.total, 'task')}`]);
     else if (p.files && !/^\d/.test(p.row)) facts.push(['Not read', plural(p.files, 'file')]);
-    const why = p.said ?? (!p.fault ? p.line : moving && !/ failed$/.test(p.row) ? p.say ?? p.row : null);
+    const why = stopped ? null : p.said ?? (!p.fault ? p.line : moving && !/ failed$/.test(p.row) ? p.say ?? p.row : null);
     if (why) facts.push(['Reason', bare(why)]);
     if (p.fix) facts.push(['Fix', bare(p.fix)]);
     else if (p.now) facts.push(['Now', p.now]);
@@ -628,6 +664,7 @@ function groupsOf() {
       { key: 'claude-code', name: 'Claude Code folders', read: 'cc', rows: ccRows, word: wordOf(ccRows), none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') },
       { key: 'connected-now', name: 'Agents connected now', read: 'lanes', rows: live.map(agentRow), none: noneOf('lanes', asChat.size ? 'No other agent is connected now' : 'No agent is connected now') },
     ] },
+    { key: 'this-mac', title: 'This Mac', parts: [{ key: 'this-mac', read: 'mac', rows: macRows() }] },
     ...(others.length ? [alone('other', 'Other', others)] : []),
   ];
 }

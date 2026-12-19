@@ -78,8 +78,17 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
   is. It holds no secret;
 - `chats/`, mode 700: for each chat whose hooks are on, its token and the project folders that hold its
   lines ([a chat's key](../explanation/security.md#a-chats-key)).
+- `this-mac/`, mode 700, only in a key folder kept elsewhere than under `~/Library/Application Support/cut0/`:
+  the places of heavy work (below).
 
-The folder is named after the data folder's path. A data folder that was moved has a new, empty one,
+Beside the key folders, `~/Library/Application Support/cut0/this-mac/` (mode 700) is shared by every cut0 and
+every `cut0 run` of this person. It holds `limits.json`, [the limits of this Mac](../how-to/limit-heavy-work.md)
+as they were last set, and a small file for each heavy job that runs (`places/`) or waits (`line/`), with the
+job's process and no name of a file or film. A job that crashed leaves its file behind; the next one that
+looks for a place removes it. Nothing is lost when the folder is deleted while nothing runs: cut0 writes it again
+when it starts.
+
+The key folder is named after the data folder's path. A data folder that was moved has a new, empty one,
 so at the start cut0 tries the other folders beside it until one holds the key that made this log,
 copies the log key, the log head and the Fireworks key from it, and leaves the old folder as it is.
 It then reads the whole log under that key, so a log that was changed is refused in its new place

@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COMMANDS, optionsLine, parse } from '../src/cli-options.mjs';
+import { commandOf, COMMANDS, optionsLine, parse } from '../src/cli-options.mjs';
 import { Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, notSent, keyLine, holderOf, notThere, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +82,11 @@ const USAGE = `usage: cut0 <command> [options]
              [--session <id>] [--helper <id>] [--lane <chat>]   (without a project: the short one a chat starts with)
   check      <version file | version id> [--lane <chat>]   (what is wrong with a version)
              --at step|end --session <id> [--helper <id>] [<file> ...]   (only what this session was not told)
+  run        [--keys <dir>] [--data <dir>] <command> [its arguments]
+                                            (a heavy command, such as ffmpeg, inside the limits of Settings, This Mac:
+                                             it waits for its turn, and is stopped with all it started when it takes
+                                             more memory or time than a job may; its own exit code, 137 stopped for
+                                             memory, 124 for time; needs no daemon)
   read       <cut0:// address>
   md         --project <id> --out <dir>      (writes brief, precedents, decisions and glossary as read-only .md)
   propose    --project <id> --file <claims.json>       (a JSON list of claims)
@@ -93,7 +98,7 @@ const USAGE = `usage: cut0 <command> [options]
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
 
-  Every command but serve, demo, doctor, service, board-link, passkeys, lost-key, restore and listen-check talks to the
+  Every command but run, serve, demo, doctor, service, board-link, passkeys, lost-key, restore and listen-check talks to the
   daemon at --api or on --port, or to the one that runs on --data <dir>, and to no other when one of these is given (by
   default where the cut0 of the usual data folder last started, else http://127.0.0.1:4756), with the token in
   CUT0_LANE_TOKEN or --token. token, connect, disconnect, ingest, status, backup, import-board and import-fcp use
@@ -485,7 +490,8 @@ const refused = (cmd, line) => {
 };
 
 async function main(argv) {
-  const a = parse(argv);
+  const { own, command } = commandOf(argv);
+  const a = parse(own);
   const [cmd, ...rest] = a._;
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
   const old = cmd === undefined || cmd === 'help' || cmd === 'doctor' ? null : nodeLine();
@@ -493,6 +499,12 @@ async function main(argv) {
   const bad = old ?? optionsLine(a);
   if (bad) return refused(cmd, bad);
   switch (cmd) {
+    case 'run': {
+      if (!command.length) return refused(cmd, 'Say which command: cut0 run ffmpeg -i in.mov out.mp4.');
+      const { runCommand } = await import('../src/heavy/run.mjs');
+      // The usual place of the limits is the key root itself, so no key folder is looked for.
+      return endNow(await runCommand(command, { keyDir: a.keys || a.data ? await keysOf(a) : null }));
+    }
     case 'serve': {
       const { startDaemon, DEFAULT_PORT } = await import('../src/daemon.mjs');
       const { runServe } = await import('../src/cli-serve.mjs');

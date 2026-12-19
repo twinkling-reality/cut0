@@ -98,6 +98,9 @@ import { createBreakdownViews } from './breakdown.mjs';
 import { createFindingsViews } from './findings.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
+import { createGate, readMemory } from './heavy/gate.mjs';
+import { createMacLimits } from './heavy/setting.mjs';
+import { gateFolder } from './heavy/limits.mjs';
 import { createDoctorViews } from './doctor.mjs';
 import { createBatches } from './batches.mjs';
 import { closeVisualWorkers } from './visual-search.mjs';
@@ -346,8 +349,17 @@ async function start(opts, hold, say = () => {}) {
   });
   // The one agent program this daemon may start, if any.
   const agent = agentProgram({ named: opts.agent?.command, usual: opts.agent?.usual === true, dataDir: realData });
+  // All heavy work on this Mac goes through one gate, shared with `cut0 run` (heavy/gate.mjs), inside
+  // the limits the owner set in Settings, This Mac.
+  const macFolder = gateFolder(realKeys, opts.keysRoot);
+  const macLimits = createMacLimits({ store, dir: macFolder, by: path.basename(realKeys), log, ...(opts.heavy?.mac ? { mac: opts.heavy.mac } : {}) });
+  const freeNow = opts.heavy?.gate?.memory ?? readMemory;
+  const heavy = createGate({
+    dir: macFolder, limits: macLimits.limits, log, ...(opts.heavy?.gate ?? {}),
+    memory: opts.pressure ? async () => ({ ...(await freeNow()), pressure: await opts.pressure() }) : freeNow,
+  });
   const ingest = createIngest({
-    agent,
+    agent, heavy,
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() }, doctor: { options: () => doctorOptions(), deps: opts.doctor?.deps },
@@ -382,7 +394,7 @@ async function start(opts, hold, say = () => {}) {
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
   const previews = createPreviews({
-    store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit,
+    store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit, heavy,
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
@@ -390,7 +402,7 @@ async function start(opts, hold, say = () => {}) {
   // saves there becomes a version of its part, with no call from the agent. The Claude Code
   // connector tells it where a folder named by its Claude Code name is.
   const workFolders = createWorkFolders({
-    store, dataDir: realData, keyDir: realKeys, previews, log, onChange: () => stream?.wake(['work_folders']), places: claudeCode.places,
+    store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => stream?.wake(['work_folders']), places: claudeCode.places,
     ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
   });
   // The film as one file, made of the movies exported of its parts (deliver.mjs).
@@ -415,8 +427,8 @@ async function start(opts, hold, say = () => {}) {
   // What the address an agent hands the person names now (links.mjs).
   const links = createLinks({ store });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
-  const frames = createFrames({ store, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
+  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -502,7 +514,7 @@ async function start(opts, hold, say = () => {}) {
   const assemble = createAssemble({ store });
   const explain = createExplain({ store });
   const rangeFacts = createRangeFactViews({ store });
-  const footageViews = createFootageViews({ store, dataDir: realData });
+  const footageViews = createFootageViews({ store, dataDir: realData, heavy });
   const speechSearch = createSpeechViews({ store });
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
@@ -935,7 +947,7 @@ async function start(opts, hold, say = () => {}) {
         if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
         const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams);
         if (rulesView !== undefined) return answer(rulesView);
-        const view = deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
+        const view = macLimits.route(p) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return answer(await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return answer(passkeys.view());
@@ -1055,11 +1067,11 @@ async function start(opts, hold, say = () => {}) {
           const a = await bodyOf();
           checkProjectId(a.project, 'project');
           // The lead waits for this one: utility QoS, like the media the owner waits for.
-          return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => withQos('utility', () => importFcp({
+          return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => heavy.answer({ kind: 'reading a Final Cut library' }, () => withQos('utility', () => importFcp({
             store, project: a.project, source: fcpSource(a), dataDir: realData, ingest,
             allowedRoots: [...store.allFolders(), path.join(realData, 'store'), ...footage],
             log, wait: opts.fcpWait,
-          }))));
+          })))));
         }
         if (p === '/api/import/fcp/watch') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a library watch is the lead\'s: send the lead token.' }, 403);
@@ -1157,6 +1169,7 @@ async function start(opts, hold, say = () => {}) {
     closeVisualWorkers();
     await stopLocalVlmServers();
     await previews.stop();
+    heavy.close();
     await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
     store.close();
   };
@@ -1192,7 +1205,7 @@ async function start(opts, hold, say = () => {}) {
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     get ownerSession() { return session; }, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, hand: true, whole: chainBroken, ...o }),

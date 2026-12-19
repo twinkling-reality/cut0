@@ -15,7 +15,7 @@ import { DAEMON } from '../src/store.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { lostKey } from '../src/new-chain.mjs';
 import { restore } from '../src/restore.mjs';
-import { CLONE, defaultKeyDir, findKeyFolder, keyDirOf, readKey, readRecord } from '../src/key-folder.mjs';
+import { CLONE, defaultKeyDir, findKeyFolder, keyDirOf, keyFolders, readKey, readRecord } from '../src/key-folder.mjs';
 
 let n = 0;
 // A place with a key root of its own, and daemons started in it.
@@ -36,7 +36,7 @@ function place(tag) {
   return { dir, root, at, start, run, own: (data) => defaultKeyDir(at(data), root) };
 }
 const head = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'head.json'), 'utf8'));
-const treeOf = (dir) => (fs.existsSync(dir) ? Object.fromEntries(fs.readdirSync(dir).sort().map((f) => [f, crypto.hash('sha256', fs.readFileSync(path.join(dir, f)), 'hex')])) : null);
+const treeOf = (dir) => (fs.existsSync(dir) ? Object.fromEntries(fs.readdirSync(dir, { recursive: true }).sort().filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, crypto.hash('sha256', fs.readFileSync(path.join(dir, f)), 'hex')])) : null);
 const openRaw = (file, fn) => {
   const db = new DatabaseSync(file);
   for (const t of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) db.exec(`DROP TRIGGER ${t.name}`);
@@ -427,13 +427,13 @@ test('a data folder named in another letter case, or with its accent written the
     assert.equal(end.id, first.id);
     assert.equal(keyDirOf(w.at(other), { root: w.root }), w.own(name), other);
   }
-  assert.deepEqual(fs.readdirSync(w.root), [path.basename(w.own(name))]);
+  assert.deepEqual(keyFolders(w.root).map((f) => f.name), [path.basename(w.own(name))]);
   assert.doesNotMatch(said.join('\n'), /a copy of it/);
   // One named so before its folder was there, and one an earlier cut0 noted in the letters typed.
   const file = path.join(w.own(name), 'data-folder.json');
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), data: w.at(name.toUpperCase()) }));
   await w.run(name);
-  assert.equal(fs.readdirSync(w.root).length, 1);
+  assert.equal(keyFolders(w.root).length, 1);
 });
 
 test('a key folder named once is used from then on, also after the clock was ahead when another one was', async () => {

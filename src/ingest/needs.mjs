@@ -5,12 +5,18 @@
 //   look({ maxAge })   ask again when what is kept is older than maxAge (ms); answers when it is known
 //   state(id)          { ready, say, fix } as last seen, or null when it was not asked or could not say
 //   doubt(id)          a step just found it missing: what was seen before is dropped
+//   raised(why, saw)   whether a step that was stopped at a limit of this Mac may go further now
 //   mayWork(id)        whether a step it stopped may work now: the need is there, or it is the
 //                      extractor and macOS and the developer tools to build it are there
 import { runDoctor } from '../doctor.mjs';
 import { NEEDS, needSaid } from '../needs.mjs';
 
-export function createNeeds({ options, deps = {}, extractor = null, run = runDoctor, ttlMs = 15000, now = Date.now, log = () => {} }) {
+const LIMIT_AT = { 'job-memory': 'job_memory_gb', 'job-time': 'job_minutes' };
+// Whether a step that was stopped at a limit may go further by the limits that hold now. The Mac that ran
+// short is looked at when the step starts again: it waits until there is memory.
+export const raisedBy = (limits) => (why, saw) => why === 'mac-memory' || (Number.isFinite(saw?.limit) && limits?.()[LIMIT_AT[why]] > saw.limit);
+
+export function createNeeds({ options, deps = {}, extractor = null, run = runDoctor, ttlMs = 15000, now = Date.now, log = () => {}, limits = null }) {
   let kept = null;
   let at = -Infinity;
   let going = null;
@@ -38,6 +44,7 @@ export function createNeeds({ options, deps = {}, extractor = null, run = runDoc
       return going;
     },
     state,
+    raised: raisedBy(limits),
     doubt(id) { if (state(id)?.ready) { kept = null; at = -Infinity; } },
     mayWork(id) {
       if (state(id)?.ready) return true;

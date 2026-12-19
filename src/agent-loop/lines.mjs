@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLONE, defaultKeyDir, realOf } from '../key-folder.mjs';
+import { gateFolder } from '../heavy/limits.mjs';
 
 const CUT0 = fs.realpathSync(fileURLToPath(new URL('../../bin/cut0.mjs', import.meta.url)));
 const quoted = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`);
@@ -29,3 +30,6 @@ export const checkLine = (version, lane, keyDir) => line('check', version, '--la
 const keys = (keyDir) => (keyDir === defaultKeyDir(realOf(path.resolve(CLONE, '..', 'cut0-data'))) ? [] : ['--keys', keyDir]);
 export const addLine = (lane, keyDir) => line('hooks', 'add', lane, ...keys(keyDir));
 export const removeLine = (lane, keyDir) => line('hooks', 'remove', lane, ...keys(keyDir));
+// What stands before a heavy command, so that it keeps to the limits of this Mac (heavy/run.mjs). An
+// agent types it again and again: the key folder is named only where `cut0 run` would not find its place.
+export const runLine = (keyDir) => line('run', ...(gateFolder(keyDir) === gateFolder(null) ? [] : ['--keys', keyDir]));

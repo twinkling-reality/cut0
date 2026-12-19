@@ -30,7 +30,9 @@ import { writeFileAtomic } from './io-safe.mjs';
 import { sameText } from './own-keys.mjs';
 import { ASSET_ID, round6, rangeUri, readTime } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore, readRangeUri } from './time.mjs';
-import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath } from './media.mjs';
+import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath, jobSignalNow } from './media.mjs';
+import { openGate } from './heavy/gate.mjs';
+import { plainly } from './heavy/job.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
 import {
@@ -127,6 +129,7 @@ function sharedSize(sizes) {
 export function createPreviews({
   store, dataDir, log = () => {}, secret, roots = () => [], capBytes = 32 * MIB, cacheBytes = 1024 * MIB, keepRecords = 2000,
   loadLimit = Math.min(20, os.availableParallelism()), ttlSeconds = 3600, retryMs = 5 * 60 * 1000, pollMs = 2000, pathOf = null,
+  heavy = openGate,
 } = {}) {
   const dir = path.join(dataDir, 'previews');
   const filesDir = path.join(dir, 'files');
@@ -150,6 +153,8 @@ export function createPreviews({
   const waiters = [];
   // The preview being made in each turn: the owner's (what the owner looks at, made at once at
   // owner QoS and never held by the load limit) and the agents' (at utility QoS, waiting while the
+  // Mac is busy), so neither waits on the other. Both ask the gate of this Mac (heavy/gate.mjs): the
+  // agents' waits there for a place, the owner's only for memory.
   const runs = { owner: null, agents: null };
   const aborts = new Set();
   let stopping = false;
@@ -608,6 +613,7 @@ export function createPreviews({
           if (start) pump();
         } else if (runs.agents?.plan.key === plan.key && runs.agents.waiting) {
           runs.agents.promoted = true;
+          runs.agents.leave?.();
           queue.push({ plan, rec, lane: null, owner: true, qos: 'owner', background: false });
           if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'owner', lane: null, wait: false, spec: rec.spec });
           if (start) pump();
@@ -692,18 +698,27 @@ export function createPreviews({
         await sleep(pollMs);
       }
       if (turn === 'agents') {
-        next.waiting = false;
         state.waiting = null;
         if (next.promoted) return;
       }
       if (!stopping) {
-        await render(next.plan, next.rec, next.qos ?? (turn === 'owner' ? 'owner' : 'utility'));
+        const wait = new AbortController();
+        aborts.add(wait);
+        next.leave = () => wait.abort();
+        const onWait = (why) => { state.waiting = why; bumpVer(); };
+        await heavy.run({ kind: 'a preview', now: turn === 'owner', signal: wait.signal, onWait }, () => {
+          aborts.delete(wait);
+          next.waiting = false;
+          state.waiting = null;
+          return render(next.plan, next.rec, next.qos ?? (turn === 'owner' ? 'owner' : 'utility'));
+        }).finally(() => aborts.delete(wait));
         bumpVer();
         if (!stopping) persistRemove('preview', next.rec.id);
       }
     } catch (e) {
-      if (!stopping) {
-        const line = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
+      // One the owner asked for while it waited is made in the owner's turn.
+      if (!stopping && !next.promoted) {
+        const line = plainly(e) ?? String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
         failures.set(next.plan.key, { line, at: Date.now() });
         bumpVer();
         persistRemove('preview', next.rec.id);
@@ -739,7 +754,7 @@ export function createPreviews({
           state.encoder = encoder;
         };
         try { await run('videotoolbox'); } catch (e) {
-          if (stopping) throw e;
+          if (stopping || jobSignalNow()?.aborted) throw e;
           log(`preview ${rec.id}: the hardware encoder failed, using libx264: ${String(e.stderr || e.message).split('\n')[0]}`);
           await run('x264');
         }
@@ -838,6 +853,7 @@ export function createPreviews({
   // Probe the displayed dimensions of a media file when asset metadata lacks rotated dimensions.
   const idOf = (spec) => `v${sha(JSON.stringify(spec)).slice(0, 16)}`;
   stills = createPreviewStills({
+    heavy,
     stillsDir, stillOf, retryMs, ttlSeconds, pathOf, roots, log,
     assetOf, fileFor, playable, holdOf, versionOf, specOf, idOf, load, save,
     persistEnqueue, persistRemove, sigOf, validSig, touch, settle, aborts, sleep,

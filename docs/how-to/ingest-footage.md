@@ -124,6 +124,9 @@ A failed job is counted in `failed`, never in `finished`.
 | `link` | A link stands where the file was. cut0 does not follow it. | Put the file itself there |
 | `damaged` | The file is damaged, or is no clip at all. | Put a good copy in its place |
 | `kind` | The file is of a kind cut0 does not read. This is no failure. | Put a copy beside it as MP4, MOV, JPEG or WAV |
+| `job-memory`, `job-time` | The job took more memory or time than a job may, and was stopped. | Raise that [limit](limit-heavy-work.md) in Settings, This Mac |
+| `job-programs` | The job started more programs at once than a job may, and was stopped. | Try again; if it happens again it is a fault of cut0 |
+| `mac-memory` | The Mac ran short of memory, and this was the biggest job. | Try again when less is going on |
 | `other` | cut0 does not know the cause. It says what the tool said, without any path. | Read those words, then try again |
 
 The names of the files are for you alone: they stand in Settings and in the board's own reads, and
@@ -160,6 +163,8 @@ These are options of `cut0 serve`:
 - `--load-limit <n>` is the one-minute load average above which ingest jobs and agents' preview
   renders wait: by default the number of cores, at most 20. Jobs also wait while memory pressure is
   high. What the owner is looking at never waits for the load.
+- How many jobs run at once in all, what one may take and how much memory stays free are set in
+  Settings, This Mac, not here: [Keep heavy work inside limits](limit-heavy-work.md).
 - `--remux-hevc` copies HEVC video into an MP4 instead of encoding an H.264 proxy, for files that
   need no other change. It is off by default, as HEVC playback in every browser is not checked.
 

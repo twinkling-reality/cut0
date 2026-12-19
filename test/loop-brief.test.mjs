@@ -5,7 +5,12 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { madeFilm, cut0, claudeCode, P, wordsIn, ok } from './loop-made.mjs';
 import { tool } from './helpers.mjs';
+import { TOOLS } from '../src/mcp.mjs';
 import { MOST_BRIEF } from '../src/agent-loop/brief.mjs';
+import { RUN_LINE } from '../src/agent-loop/ask.mjs';
+import { runLine } from '../src/agent-loop/lines.mjs';
+import { defaultKeyDir } from '../src/key-folder.mjs';
+import { DAEMON } from '../src/store.mjs';
 
 let f;
 before(async () => { f = await madeFilm('brief', { parts: ['Opening', 'Market', 'Evening', 'Night'] }); await f.look(); });
@@ -16,7 +21,25 @@ test('a film with nothing decided yet is a few lines', async () => {
   const text = await f.hear(c.token, 'session_brief', { session: 's' });
   assert.match(text, /^cut0 keeps the record of this film, harbour, titled "Harbour morning"\. This chat is chat-1 there\.$/m);
   assert.match(text, /No rule of the owner's that this chat may read stands for it yet\.\nWhat people say and private records are left out: the owner has not shared them for this film\./);
-  assert.ok(wordsIn(text) <= 80, `${wordsIn(text)} words`);
+  assert.ok(wordsIn(text) <= 120, `${wordsIn(text)} words`);
+});
+
+test('a chat on a film with video hears once how a heavy command is run, and what needs none', async () => {
+  const c = await f.chat({ title: 'Cut the opening' });
+  const text = await f.hear(c.token, 'session_brief', { session: 's' });
+  assert.equal(text.split(RUN_LINE).length, 2, text);
+  assert.ok((await f.hear(c.token, 'session_brief', { session: 's', helper: 'h' })).includes(RUN_LINE), 'and what it starts for itself');
+  for (const name of ['show_footage', 'preview', 'find']) assert.ok(TOOLS.some((t) => t.name === name), `${name} is a tool of cut0`);
+  // The chat's own program puts in the whole command, which runs as it stands.
+  await f.hooksOn(c);
+  const said = (await cut0(['brief', '--lane', c.lane, '--keys', f.keyDir])).out;
+  assert.ok(said.includes(`Put \`${runLine(f.keyDir)}\` before ffmpeg`), said);
+  assert.match(runLine(f.keyDir), / run --keys /);
+  assert.match(runLine(defaultKeyDir('/somewhere/cut0-data')), /cut0\.mjs run$/, 'no folder where the usual one serves');
+  // A film with no video has nothing heavy to cut.
+  f.d.store.createProject(DAEMON, { id: 'words', title: 'Only words' });
+  const w = await f.chat({ project: 'words' });
+  assert.doesNotMatch(await f.hear(w.token, 'session_brief', { session: 's' }), /cut0 run/);
 });
 
 test('what stands, nearest to the work first, with what waits for an answer', async () => {
@@ -41,12 +64,12 @@ test('what stands, nearest to the work first, with what waits for an answer', as
   assert.equal(text.match(/Decided since[^]*?\nA version/)[0].split('\n').length, 3, 'what is said above is not said again as news');
   assert.match(text, new RegExp(`The owner waits for 1 answer .*:\n- ${ask} \\(\\d\\d:\\d\\d\\): "Can it start later\\?"`));
   assert.match(await f.hear(c.token, 'session_brief', { session: 's' }), new RegExp(`Picked by the owner: ${v} for ${f.S.Opening}\\.`));
-  assert.ok(wordsIn(text) < 210, `${wordsIn(text)} words`);
+  assert.ok(wordsIn(text) < 250, `${wordsIn(text)} words`);
 
   const helper = await f.hear(c.token, 'session_brief', { session: 's', helper: 'h1' });
   for (const id of [no, near, film, keep, lock]) assert.ok(helper.includes(`- ${id} `), `${id} is not in the helper's part:\n${helper}`);
   assert.doesNotMatch(helper, new RegExp(`${ask}|Picked|last note`));
-  assert.ok(wordsIn(helper) < 150, `${wordsIn(helper)} words`);
+  assert.ok(wordsIn(helper) < 190, `${wordsIn(helper)} words`);
 });
 
 test('it comes again after a compaction, and a session that goes on hears only what is new', async () => {
@@ -91,7 +114,7 @@ test('300 rules and 2,000 kept shots: the same length, the rest counted, with on
   assert.match(text, /\d{4} more are at cut0:\/\/md\/harbour\/brief\./);
   for (const uri of ['cut0://precedents/harbour', 'cut0://md/harbour/brief', 'cut0://story/harbour']) ok(await (await import('./helpers.mjs')).request(`${f.d.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: { authorization: `Bearer ${c.token}` } }));
   const helper = await f.hear(c.token, 'session_brief', { session: 's', helper: 'h' });
-  assert.ok(wordsIn(helper) <= 190, `${wordsIn(helper)} words`);
+  assert.ok(wordsIn(helper) <= 230, `${wordsIn(helper)} words`);
   // A worst case of a turn: everything of it, at once.
   const old = await f.chat();
   await f.many(Array.from({ length: 60 }, (_, i) => ({ op: 'precedent', kind: 'rule', scene: 'whole film', scope: 'rule', text: `${'word '.repeat(90)}${i}` })));

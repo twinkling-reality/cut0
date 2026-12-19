@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
 import { ffmpeg, inputOf, nicedCmd } from './media.mjs';
+import { adopt } from './heavy/job.mjs';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { addressHere, postHere } from './this-mac.mjs';
@@ -374,6 +375,7 @@ async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, 
       '--disable-slash-commands',
       '--max-budget-usd', String(STILLS_CALL_MAX_USD),
     ], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    adopt(child);
     const say = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
     const ask = (n) => say({ type: 'control_request', request_id: `cut0-${n}`, request: { subtype: WHO_SERVES[n] } });
     const answers = [];
@@ -495,6 +497,7 @@ export async function startLocalVlmServer({
   let child;
   try {
     child = spawn(...nicedCmd(bin, args), { stdio: ['ignore', 'pipe', 'pipe'] });
+    adopt(child);
   } catch (e) {
     log(`vlm: auto llama-server unavailable (${e.message}); falling back to llama-mtmd-cli`);
     return null;
@@ -607,6 +610,7 @@ export async function callLocalQwenVlm({
 
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd('llama-mtmd-cli', args), { stdio: ['ignore', 'pipe', 'pipe'] });
+    adopt(child);
     let out = '';
     let err = '';
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} reject(new Error('llama-mtmd-cli timed out')); }, timeoutMs);

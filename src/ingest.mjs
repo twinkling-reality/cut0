@@ -22,6 +22,7 @@ import { createFaceHandlers } from './ingest/handlers/faces.mjs';
 import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
+import { openGate } from './heavy/gate.mjs';
 
 export {
   HANDLED, mediaType, listMedia, memoryPressure, probeOf, resolveAsset,
@@ -31,20 +32,20 @@ export {
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, pools = null, fcpWait, reads = null,
-  doctor = {}, agent = null,
+  doctor = {}, agent = null, heavy = openGate,
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
   };
   const check = reads ? { pathOf: reads.pathOf, roots: () => [...Object.values(dirs), path.join(dataDir, 'store'), ...reads.roots()] } : null;
   // Whether the tools ingest needs are here, as `cut0 doctor` finds them for the way cut0 was started.
-  const needs = createNeeds({ options: doctor.options ?? (() => ({ dataDir, ...(keyDir ? { keyDir } : {}) })), deps: doctor.deps, extractor, log });
+  const needs = createNeeds({ options: doctor.options ?? (() => ({ dataDir, ...(keyDir ? { keyDir } : {}) })), deps: doctor.deps, extractor, log, limits: heavy.limits });
   const ctx = createIngestContext({ store, extractor, dataDir, keyDir, dirs, log, remuxHevc, fcpWait, reads });
   // The agent program cut0 was started with, or why there is none (agent-program.mjs), for a step that asks Claude.
   ctx.agent = agent;
   // Why a step failed, with the file it read looked at.
   ctx.explain = (e, job) => explain(e, { needs, file: job?.file ?? ctx.fileOf(job) });
-  const frames = createFrameLookup({ store, extractor, dataDir, sourceOf: ctx.sourceOf, log, check });
+  const frames = createFrameLookup({ store, extractor, dataDir, sourceOf: ctx.sourceOf, log, check, heavy });
   const changedWhileMeasured = new Set();
 
   let scheduler = null;
@@ -88,6 +89,7 @@ export function createIngest({
     loadLimit,
     pollMs,
     pressure,
+    heavy,
     resources,
     pools,
     changedWhileMeasured,

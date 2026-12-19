@@ -14,6 +14,7 @@ import { isKey, keyRefusal } from './own-keys.mjs';
 import { agentActor, DAEMON } from './store.mjs';
 import { ASSET_ID } from './records.mjs';
 import { onThread } from './fcp/export-job.mjs';
+import { openGate } from './heavy/gate.mjs';
 import { createBases } from './fcp/bases.mjs';
 import { createGraphDoor, RECORD_LISTS, LEVEL_LISTS, LEVEL_PROJECT_LISTS } from './door-graph.mjs';
 import { withEvents, LANE_BYTES } from './activity.mjs';
@@ -103,8 +104,10 @@ export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filte
   .map(([r, how]) => [r, BOUND.writes.routes.includes(r) ? 'write' : how === 'tool' || how === 'mcp' ? 'tool' : 'read']));
 
 export function createDoor({
-  store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {},
-  previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }), listener = null,
+  store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {}, heavy = openGate,
+  // A timeline worked on for an export or a base, on a thread of its own.
+  thread = (job) => heavy.answer({ kind: 'a timeline' }, () => onThread(job)),
+  previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log, thread }), listener = null,
   workFolders = null, loopTiming = {}, deliver = null, chatView = null, frames = null,
 }) {
   const exportDir = path.join(dataDir, 'exports');
@@ -130,7 +133,7 @@ export function createDoor({
   sweepExports();
   const calls = new Map();
   const { nValues, carries, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
-  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders });
+  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders, heavy });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.
@@ -353,7 +356,7 @@ export function createDoor({
     for (let k = 0; ; k++) {
       const files = await filesOf(project);
       const sent = new Set(files.opaque);
-      const r = await onThread({ ...job, ...files });
+      const r = await thread({ ...job, ...files });
       if ((r.plays ?? []).every((x) => wholly(x) === sent.has(x))) return r;
       if (k) throw new Refusal({ field: 'base', fix: 'the owner changed a hold while this was being worked on: try again.' }, 409);
     }

@@ -6,6 +6,7 @@ import { round6 } from '../records.mjs';
 import { HEARD_KINDS } from './common.mjs';
 import { diskFull, waitsForRoom } from '../sqlite-safe.mjs';
 import { scrub } from './why.mjs';
+import { openGate } from '../heavy/gate.mjs';
 
 const LOCAL_HEAVY = new Set(['encode', 'decode', 'cpu', 'gpu']);
 
@@ -37,6 +38,7 @@ export function createScheduler({
   loadLimit = Math.min(20, os.availableParallelism()),
   pollMs = 5000,
   pressure = memoryPressure,
+  heavy = openGate,
   resources = RESOURCES,
   pools = null,
   changedWhileMeasured = new Set(),
@@ -52,6 +54,9 @@ export function createScheduler({
   const waiters = [];
   const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false };
   let stopController = null;
+  // The slots that have work and wait in the line of this Mac (heavy/gate.mjs): { why: 'place' while
+  // other heavy work has them all, 'memory' while the Mac is short of it }.
+  const inLine = new Set();
 
   // Live multi-clip layer progress trackers (jobId -> tracker).
   const layerTrackersByJob = new Map();
@@ -129,7 +134,9 @@ export function createScheduler({
       const shownLoad = paused.now && paused.why === 'load' ? paused.load : loadNow;
       return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})`;
     }
-    if (paused.now && paused.why === 'memory') return 'waiting on memory pressure';
+    const lined = [...inLine].map((x) => x.why);
+    if ((paused.now && paused.why === 'memory') || lined.includes('memory')) return 'waiting on memory pressure';
+    if (lined.includes('place') && !running.size) return 'waiting for other heavy work on this Mac to end';
     return null;
   }
 
@@ -140,6 +147,8 @@ export function createScheduler({
     return `ingest ${waitNote() ?? 'running'}: ${far}`;
   }
 
+  // The gate: load average at or under the limit, memory pressure normal, and as much memory free as
+  // the owner keeps (heavy/gate.mjs, which every other kind of heavy work asks too). Read at most once
   // per poll, so all worker coroutines share one reading. Under high load (>85% of loadLimit),
   // local heavy pools gracefully throttle down to 1 active slot instead of oversubscribing.
   let reading = null;
@@ -147,10 +156,10 @@ export function createScheduler({
   async function gate(resource) {
     if (!reading || Date.now() - readAt >= pollMs) {
       readAt = Date.now();
-      reading = (async () => ({ load: os.loadavg()[0], pressure: await pressure() }))();
+      reading = (async () => ({ load: os.loadavg()[0], pressure: await pressure(), short: await heavy.short() }))();
     }
-    const { load, pressure: level } = await reading;
-    const why = load > loadLimit ? 'load' : level !== null && level >= 2 ? 'memory' : null;
+    const { load, pressure: level, short } = await reading;
+    const why = load > loadLimit ? 'load' : short || (level !== null && level >= 2) ? 'memory' : null;
     const throttled = !why && Number.isFinite(loadLimit) && load > loadLimit * 0.85;
     Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled });
     if (why) return false;
@@ -185,58 +194,83 @@ export function createScheduler({
       if (stopping) break;
       const cap = paused.throttled && LOCAL_HEAVY.has(resource) ? 1 : (poolSlots[resource] ?? 1);
       if ((activeByResource.get(resource) ?? 0) >= cap) { await nap(pollMs); continue; }
-      const job = store.nextJob([resource]);
-      if (!job) { settle(); await nap(pollMs); continue; }
-      // Taken in one go: between a job that is no longer queued and one that is running nobody looks.
-      const started = await room(() => {
-        if (store.getJob(job.id)?.status !== 'queued') return null;
-        const now = store.startJob(job.id);
-        activeByResource.set(resource, (activeByResource.get(resource) ?? 0) + 1);
-        running.set(job.id, now);
-        return now;
-      });
-      if (!started) continue;
-      onJobStarted(started);
-      const t0 = Date.now();
-      // The media the owner waits to see runs at utility QoS, the analysis at background.
-      const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
-      const qos = withQos(level, qosNow);
-      const sig = stopController?.signal;
-      let status = 'done';
-      let outData = null;
-      let aborted = false;
-      try {
-        const handler = handlers[job.kind];
-        if (!handler) throw new Error(`unknown job kind ${job.kind}`);
-        const work = () => handler(started);
-        const runWork = () => (check ? withReadCheck(check, work) : work());
-        const out = (await withQos(level, () => (sig ? withJobSignal(sig, runWork) : runWork()))) ?? {};
-        status = out.status ?? 'done';
-        outData = out.data ?? null;
-        await room(() => store.finishJob(job.id, status, { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
-      } catch (e) {
-        if (stopping || sig?.aborted || e?.name === 'AbortError') {
-          aborted = true;
-          await room(() => store.db.prepare("UPDATE jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
-        } else {
-          status = 'failed';
-          log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
-          // The job keeps the plain reason; the tool's whole answer stays in the log above.
-          const { why, error, saw } = await explain(e, job).catch(() => ({ why: 'other', error: scrub(e.stderr || e.message) }));
-          await room(() => store.finishJob(job.id, 'failed', { error, data: { ...(e.data ?? {}), why, ...(saw ? { saw } : {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
-        }
-      } finally {
-        running.delete(job.id);
-        activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
-      }
-      onJobFinished(started, status, outData, aborted);
-      if (!aborted && HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
-        await room(() => (job.kind === 'speech' ? queueSpeechWithSegment(job.project, job.ref) : store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind })));
-      }
-      // A finished job can free jobs on this or other pools.
-      wakeAll();
-      settle();
+      const next = store.nextJob([resource]);
+      if (!next) { settle(); await nap(pollMs); continue; }
+      // Its place among all heavy work on this Mac, then the job: while it waited, another slot may
+      // have taken that one.
+      const turn = await placeFor(next, resource);
+      if (!turn) continue;
+      try { await work(resource, turn, cap); } finally { turn.release(); }
     }
+  }
+  // Work that only talks to a service or reads a few bytes fills no place.
+  async function placeFor(job, resource) {
+    const me = { why: null };
+    inLine.add(me);
+    try {
+      return await heavy.ask({
+        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER, place: LOCAL_HEAVY.has(resource), signal: stopController?.signal,
+        onWait: (why) => { me.why = why; },
+      });
+    } catch (e) {
+      if (e?.name === 'AbortError') return null;
+      throw e;
+    } finally { inLine.delete(me); }
+  }
+  async function work(resource, turn, cap) {
+    if (stopping || (activeByResource.get(resource) ?? 0) >= cap) return;
+    const job = store.nextJob([resource]);
+    if (!job) return;
+    // Taken in one go: between a job that is no longer queued and one that is running nobody looks.
+    const started = await room(() => {
+      if (store.getJob(job.id)?.status !== 'queued') return null;
+      const now = store.startJob(job.id);
+      activeByResource.set(resource, (activeByResource.get(resource) ?? 0) + 1);
+      running.set(job.id, now);
+      return now;
+    });
+    if (!started) return;
+    onJobStarted(started);
+    const t0 = Date.now();
+    // The media the owner waits to see runs at utility QoS, the analysis at background.
+    const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
+    const qos = withQos(level, qosNow);
+    const sig = stopController?.signal;
+    let status = 'done';
+    let outData = null;
+    let aborted = false;
+    try {
+      const handler = handlers[job.kind];
+      if (!handler) throw new Error(`unknown job kind ${job.kind}`);
+      const step = () => handler(started);
+      const runWork = () => (check ? withReadCheck(check, step) : step());
+      const held = () => turn.run(runWork);
+      const out = (await withQos(level, () => (sig ? withJobSignal(sig, held) : held()))) ?? {};
+      status = out.status ?? 'done';
+      outData = out.data ?? null;
+      await room(() => store.finishJob(job.id, status, { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
+    } catch (e) {
+      if (stopping || sig?.aborted || e?.name === 'AbortError') {
+        aborted = true;
+        await room(() => store.db.prepare("UPDATE jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
+      } else {
+        status = 'failed';
+        log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
+        // The job keeps the plain reason; the tool's whole answer stays in the log above.
+        const { why, error, saw } = await explain(e, job).catch(() => ({ why: 'other', error: scrub(e.stderr || e.message) }));
+        await room(() => store.finishJob(job.id, 'failed', { error, data: { ...(e.data ?? {}), why, ...(saw ? { saw } : {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
+      }
+    } finally {
+      running.delete(job.id);
+      activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
+    }
+    onJobFinished(started, status, outData, aborted);
+    if (!aborted && HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
+      await room(() => (job.kind === 'speech' ? queueSpeechWithSegment(job.project, job.ref) : store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind })));
+    }
+    // A finished job can free jobs on this or other pools.
+    wakeAll();
+    settle();
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

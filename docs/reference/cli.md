@@ -6,7 +6,7 @@ node bin/cut0.mjs <command> [options]
 
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
-Every command but `serve`, `demo`, `doctor`, `service`, `board-link`, `restore`, `lost-key`, `passkeys` and
+Every command but `run`, `serve`, `demo`, `doctor`, `service`, `board-link`, `restore`, `lost-key`, `passkeys` and
 `listen-check` talks to a running cut0, with the token in `CUT0_LANE_TOKEN` or `--token`.
 It goes to the one you name, and to no other: `--api <address>`, `--port <number>` for one on this Mac, or
 `--data <dir>` for the one that runs on that data folder. When none runs there it says so and asks
@@ -37,7 +37,33 @@ done then. `--help` after any command prints the usage.
 | 1 | The daemon could not be reached, or failed. For `doctor`: something stops cut0 from starting. |
 
 What you can put right is said in one line with the step that does it. A trace is printed only for a
-fault in cut0 itself.
+fault in cut0 itself. [`cut0 run`](#run) gives back the exit code of the command it ran.
+
+## run
+
+```sh
+cut0 run [--keys <dir>] [--data <dir>] <command> [its arguments]
+```
+
+Runs a heavy command, such as ffmpeg or a script that cuts video, inside
+[the limits of this Mac](../how-to/limit-heavy-work.md). It waits for a place among the jobs at once and for
+enough free memory, and says so when it waits longer than two seconds. Then the command runs in this shell,
+with its own input and output. It is stopped, with all it started, when it takes more memory or time than
+a job may, or runs more than 200 programs at once. A program it leaves running is stopped when it ends.
+
+What cut0 says goes to standard error, each line starting with `cut0 run:`. It needs no cut0 to run and no
+token. The options of cut0 stand before the command: all that follows it is the command's own. `--keys` or
+`--data` is for a cut0 that was started with them.
+
+| Code | Meaning |
+| --- | --- |
+| the command's own | It ended by itself. 128 and the number of the signal when a signal ended it. |
+| 137 | Stopped: too much memory, too many programs, or the Mac ran short of memory and this was the biggest job. |
+| 124 | Stopped: it ran longer than a job may. |
+| 127, 126 | There is no such command, or it may not be run. |
+| 2 | No command, or an option cut0 does not know. |
+
+Inside another `cut0 run` it takes no second place: it is counted as part of the first.
 
 ## serve
 
