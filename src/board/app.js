@@ -3,14 +3,14 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { opens, opensBy, back, away, reloads, sheet } from './live.js';
-import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal } from './model.js';
+import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade } from './model.js';
 import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt, ofVersion } from './chapters.js';
+import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt, ofVersion, receiversOf, ownStill } from './chapters.js';
 import { canChange } from './asking.js';
 import { createCamera } from './chapters-camera.js';
-import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
+import { askTarget, verdictTarget, newVersionTarget, VERDICTS, CHOOSE } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
@@ -52,6 +52,8 @@ const st = {
   shots: new Map(),
   // How the film as one movie file stands, and what stood in its way when he last asked (movie.js).
   movie: null,
+  // Each chosen part's versions against the one in the film (askAgainst), by the part.
+  against: new Map(),
   // What waits for him (next.js): `thing` the one he went to at a part, `loose` one about no part on the
   // line, `done` his answer standing where it was, `passed` those he went by with J in this walk.
   chap: { chosen: 0, pick: 0, answer: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
@@ -122,6 +124,20 @@ function draw() {
   renderChapters(root, st, on);
   askStillsSoon();
   askShots();
+  askAgainst();
+}
+
+// The chosen part's versions against the one in the film (src/against.mjs), asked again when the story
+// changes; what was read stands until then. Without an answer a version keeps the picture of its preview.
+function askAgainst() {
+  const node = chosenOf(st)?.part?.node;
+  if (!st.project || !node?.versions.some((v) => !v.now)) return;
+  const had = st.against.get(node.id);
+  if (had?.asking || had?.of === st.read) return;
+  const of = st.read;
+  st.against.set(node.id, { of, rows: had?.rows ?? null, asking: true });
+  api.read(`/api/board/shots/against?${new URLSearchParams({ project: st.project, part: node.id })}`).then((r) => new Map([...(Array.isArray(r?.versions) ? r.versions : []).map((x) => [x.version, x]), ...(r?.film ? [[`${node.id}:now`, r.film]] : [])]), (e) => { gone(e); return had?.rows ?? new Map(); })
+    .then((rows) => { st.against.set(node.id, { of, rows, asking: false }); if (!st.gone) draw(); });
 }
 
 // The chosen version's shots, asked once until the story changes; the reading shows the count.
@@ -143,6 +159,7 @@ function setRead(read) {
   st.read = read;
   if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
+  plansMade(st.film, st.asks);
   asTheFilmPlays(st.film, read, st.keeps);
   st.shots = new Map();
   rowOut();
@@ -343,8 +360,11 @@ function ranged(q) {
 const stillAsk = (p) => p.ask ?? p.still ?? null;
 function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
 function inView() {
-  const vrow = versionsRow(st, chosenOf(st), innerWidth).filter((x) => !x.empty).map((x) => previewOf(x.it));
-  return [...st.row.items.map((r) => previewOf(r.it)), ...vrow];
+  const ch = chosenOf(st);
+  const vrow = versionsRow(st, ch, innerWidth);
+  // The first picture of what he would play, for the shape of the movie.
+  const own = ownStill(st, ch, vrow);
+  return [...st.row.items.map((r) => previewOf(r.it)), ...vrow.filter((x) => !x.empty).map((x) => previewOf(x.it)), ...(own ? [previewOf(own.it)] : [])];
 }
 async function askStills() {
   if (stillsBusy || st.gone || !st.project || document.hidden) return;
@@ -444,7 +464,7 @@ const on = {
     const n = st.film.byId.get(scene);
     if (!n) return;
     if (v.run) {
-      try { await api.act([{ op: 'run_pick', run: v.run, version: v.export }]); } catch (e) {
+      try { await api.act([{ op: 'run_pick', run: v.run, version: v.id }]); } catch (e) {
         if (gone(e)) return;
         say(e instanceof Refused ? refusalWords(null, e, st.film) : 'cut0 could not be reached. Nothing was changed.');
       }
@@ -552,6 +572,7 @@ function playChapter() {
   el.dataset.preview = pv.id;
   el.src = pv.url;
   el.addEventListener('ended', () => { stopChapterPlay(); draw(); });
+  el.addEventListener('loadedmetadata', () => { if (st.chap.play?.el === el) draw(); });
   st.chap.play = { key: ch.key, el, preview: pv.id, paused: false };
   el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
   draw();
@@ -844,12 +865,15 @@ on.askStep = (d) => { if (!st.ask.on) return; st.ask.at = Math.max(0, (st.ask.at
 on.askTo = () => { if (!st.ask.on || st.ask.mode !== 'ask') return; st.ask.to = st.ask.to ? 0 : 1; draw(); };
 on.verdictPick = (n) => { if (!st.ask.on || st.ask.mode !== 'verdict') return; st.ask.pick = n; st.ask.line = null; draw(); root.querySelector('.chapter-ask-field')?.focus(); };
 // Return in a verdict: the owner's verdict on the version (records.mjs validateVerdict); in a new
+// version: the owner's version op, planned on the part with his words as its direction, and the same
+// words as an ask to the chat that makes it, in one act (one touch of his passkey). Sent once;
 // the panel closes when taken, and shows the daemon's refusal in its words when not.
 async function panelSend() {
   const ch = chosenOf(st);
   const text = st.ask.text.trim();
   let op;
-  let said = 'New version planned.';
+  let also = [];
+  let said = null;
   if (st.ask.mode === 'answer' || st.ask.mode === 'comment') {
     const x = ch?.thing;
     const w = x ? wordsHere(st, x) : null;
@@ -871,18 +895,23 @@ async function panelSend() {
   } else if (st.ask.mode === 'verdict') {
     const target = verdictTarget(ch);
     if (!target) return;
-    if (!st.ask.pick) { st.ask.line = 'Choose 1 to 4 first.'; draw(); return; }
+    if (!st.ask.pick) { st.ask.line = CHOOSE; draw(); return; }
     op = { op: 'verdict', target, verdict: VERDICTS[st.ask.pick - 1][0], ...(text ? { note: text } : {}) };
   } else {
     const scene = newVersionTarget(ch);
     if (!scene) return;
     if (!text) { st.ask.line = 'Say what it should do differently first.'; draw(); return; }
+    const to = receiversOf(st, ch)[0];
+    const { part: _part, ...where } = askTarget(st, ch);
     op = { op: 'version', project: st.project, scene, direction: text };
+    // With nobody there it waits for the next chat that asks cut0.
+    also = [{ op: 'ask_agent', project: st.project, text, ...(to.lane ? { lane: to.lane } : {}), ...where }];
+    said = to.lane ? `New version sent to ${to.name}.` : to.none ? 'New version planned. No chat is connected: Settings, Connections.' : 'New version planned.';
   }
   if (st.ask.busy) return;
   st.ask.busy = true;
   try {
-    await api.act([op]);
+    await api.act([op, ...also]);
   } catch (e) {
     st.ask.busy = false;
     if (gone(e)) return;
@@ -965,14 +994,16 @@ on.askCancel = () => {
 on.askSend = async () => {
   if (st.ask.on && firstMinute()) return firstSend();
   if (st.ask.on && st.ask.mode !== 'ask') return panelSend();
-  const target = askTarget(st, chosenOf(st));
+  const ch = chosenOf(st);
+  const target = askTarget(st, ch);
   const text = st.ask.text.trim();
   if (!st.ask.on || !target || !text) return;
   const { part, ...where } = target;
   // To the working agent: the owner's op ask_agent. To cut0's own agent: a new run, mode ask, on the
   // part or the version (runner.mjs check).
   const own = st.ask.to === 1;
-  await send(part, text, own, own ? { mode: 'ask', project: st.project, text, ...where } : { op: 'ask_agent', project: st.project, text, ...where });
+  const { lane } = receiversOf(st, ch)[0];
+  await send(part, text, own, own ? { mode: 'ask', project: st.project, text, ...where } : { op: 'ask_agent', project: st.project, text, ...(lane ? { lane } : {}), ...where });
 };
 // One ask on its way: a run of cut0's own, or an op to the agents. What is refused is said under his words.
 async function send(part, text, own, body, more = {}) {

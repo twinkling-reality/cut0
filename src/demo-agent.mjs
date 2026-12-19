@@ -100,13 +100,15 @@ async function runTool(id, toolName, args, { text = '', parent = null } = {}) {
 }
 
 const phase = /^Phase:\s*(\w+)/m.exec(prompt)?.[1] ?? 'ask';
-const marker = /\[demo:(complete|live)\s+([^\]]+)\]/.exec(prompt);
-const mode = marker?.[1] ?? 'complete';
-const kv = Object.fromEntries((marker?.[2] ?? '').split(/\s+/).map((x) => x.split('=')).filter((p) => p.length === 2));
-const project = kv.project ?? 'demo-film';
-const clipA = kv.a ?? '';
-const clipB = kv.b ?? '';
-const scene = kv.scene ?? '';
+// What this run does, by the words it was asked with (demo.mjs).
+const runsFile = flag('--runs');
+const runs = runsFile ? JSON.parse(fs.readFileSync(runsFile, 'utf8')) : {};
+const job = runs[Object.keys(runs).find((words) => prompt.includes(words))] ?? {};
+const mode = job.does ?? 'complete';
+const project = job.project ?? 'demo-film';
+const clipA = job.a ?? '';
+const clipB = job.b ?? '';
+const scene = job.scene ?? '';
 
 await out({
   type: 'system', subtype: 'init', session_id: sessionId,

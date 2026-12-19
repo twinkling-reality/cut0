@@ -53,7 +53,7 @@ export function validateWorkFolder(input, { keep = [], placeOf = null } = {}) {
   const real = at?.real ?? realFolder(folder);
   if (at) {
     if (!at.named) bad(field, 'folder is the absolute path of one folder on this Mac, as the Finder shows it, e.g. "/Volumes/Work/film".');
-    if (!at.dir) bad(field, 'folder is not a folder on this Mac: give the absolute path of the folder the versions are saved in.', 404);
+    if (!at.dir) bad(field, 'there is no folder at that path on this Mac: give the absolute path of the folder the versions are saved in.', 404);
     if (at.home || real === path.parse(real).root) bad(field, 'folder is the folder the versions are saved in, not the whole disk or your home folder.');
     if (at.own) bad(field, 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the versions are saved in.');
   }

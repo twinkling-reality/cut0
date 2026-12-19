@@ -52,6 +52,9 @@
 .chapters .version-state { font-size: var(--label-size); color: var(--ink-3); }
 .chapters .version-state.waits { color: var(--ink); }
 
+.chapters .version-label > .version-does { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow-wrap: anywhere; font-size: var(--label-size); color: var(--ink-3); }
+.chapters .version-label > .version-does.short { -webkit-line-clamp: 2; }
+
 .chapters .version-state.broke { color: var(--fault); white-space: nowrap; }
 
 .chapters .chapter-large, .chapters .chapter-leaving { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; transform-origin: 0 0; }

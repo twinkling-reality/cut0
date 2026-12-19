@@ -89,6 +89,27 @@ seconds; once cut0 answers the line goes and the page is brought up to date. Wha
 is refused where it was typed, and the words stay in the field; those typed in the ask come back when
 the page is reloaded for one of these.
 
+## The versions of a part
+
+The versions of the part in hand stand in one row under the film, so that the owner can tell them apart and
+choose which to watch.
+
+- **Name.** The version's own name, without the part's: the `version` its file gives, else its label. A check
+  mark stands after the one that is in the film, and nothing else says so.
+- **What it does differently.** At most three lines: the `line` of its file, else its `direction`. Without
+  either, what cut0 measures against the version in the film, such as "4 shots fewer, 12 s shorter, music
+  from the start" (`/api/board/shots/against` in the [HTTP API](http-api.md)); the one in the film then gives
+  its own shots and length. With nothing to measure, its why. A version that was replaced, is not built
+  yet, holds a question or lost something the owner keeps says that first, in one line.
+- **Picture.** The first shot where it differs from the version in the film, and for the one in the film its
+  own first shot. One that differs only in its sound keeps its first shot, and its words say so. A version with
+  a finished movie beside its file has the first shot cut0 holds the clip of.
+
+Under the row stand the facts of the version in hand. A fact with no value is left out, and an open note is
+given in its own words. Space plays the version; while it plays, what it does and why, or the question that is
+open on the part, stays beside the movie. In Shots, Space plays it too: a version with no movie yet is made
+first, and the page says "Being made" until it plays.
+
 ## What waits for the owner
 
 While something waits for the owner, the last place of the command row names the next one: `J`, the

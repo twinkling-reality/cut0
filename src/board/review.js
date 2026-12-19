@@ -33,6 +33,7 @@ import { previewOf } from './canvas.js';
 import { setPicture } from './picture.js';
 import { clipLabels } from './clips.js';
 import { partOf, placeOf } from './checks.js';
+import { calledBy } from './chat-words.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
@@ -359,7 +360,12 @@ function cutOf(back, table) {
   }
   const pieces = Array.isArray(table?.rows) ? table.rows : [];
   const fps = num(table?.fps);
+  // A piece is faulted once for each piece it meets (footage used in four places, three times): to him that is one fault, said once.
+  const told = new Set();
   for (const x of Array.isArray(table?.checks?.faults) ? table.checks.faults : []) {
+    const same = x.row == null ? null : `${x.check} ${x.part ?? ''} ${x.row}`;
+    if (told.has(same)) continue;
+    if (same) told.add(same);
     const piece = x.row == null ? null : pieces.find((r) => String(r?.row) === String(x.row));
     const at = fps > 0 && num(piece?.rec_in) != null ? piece.rec_in / fps : null;
     const item = { set: 'cut', kind: 'faults', shot: x.row == null ? null : String(x.row), film_s: at, part: null, line: '', whole: true, rows: [], raw: x };
@@ -384,7 +390,7 @@ const STATES = [['open', 'Open'], ['answered', 'Answered'], ['verified', 'Verifi
 function byOf(b) {
   if (!b || b.kind === 'owner') return 'You';
   if (b.kind === 'critic') return 'cut0 critic';
-  return b.role ? cap(b.role) : b.name ? cap(b.name) : 'An agent';
+  return cap(calledBy(b.role || b.name) || 'An agent');
 }
 function noteOf(n) {
   return { kind: 'note', id: n.id, film_s: num(n.pin?.film_s), part: n.pin?.part ?? (n.scene_name ? { id: n.scene, name: n.scene_name } : null), line: String(n.text ?? '').replace(/\s+/g, ' ').trim(), raw: n };

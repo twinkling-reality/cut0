@@ -5,6 +5,7 @@
 //   faces, places, song-maps   the Breakdown's people's keys, places and songs
 //   ledger, copies, speech-meta the Library's best unused, copies, to camera and background
 //   shots                       the film screen's Shots fact (and Review's exact pictures)
+//   shots/against               the film screen's versions, each against the one in the film
 //   export-checks, taste, flags Review's Export, Taste and Flags
 //   readback, edit-table        Review's Final Cut (no readback: no heading)
 //   coverage                    Settings' share of each analysed layer
@@ -27,6 +28,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/copies': { group_count: 0, groups: [] },
   '/api/board/speech-meta': { words_withheld: true, total_lines: 0, to_camera_count: 0, background_count: 0, lines: [] },
   '/api/board/shots': { total_shots: 0, total_frames: 0, portrait_shots: 0, shots: [] },
+  '/api/board/shots/against': { in_film: null, film: null, versions: [] },
   '/api/board/export-checks': { findings: [], black_frames: [], silent_stretches: [], loudness: [] },
   '/api/board/taste': { advisory_only: true, counts: {}, warnings: [] },
   '/api/board/flags': { total: 0, counts: {}, proposals: [] },

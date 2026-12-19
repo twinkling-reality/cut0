@@ -279,7 +279,7 @@ function groupsOf() {
   const named = L.sum?.named ?? 0;
   groups.push({
     key: 'people', title: 'People',
-    empty: L.sum && (!L.sum.vision_faces_enabled || !people.length) ? 'Not analysed yet' : null,
+    empty: !L.sum ? null : !L.sum.vision_faces_enabled ? 'Find faces is off' : people.length ? null : 'Not analysed yet',
     head: people.length ? (named ? `${named} named` : 'None named yet') : null,
     rows: Array.from(people, (p, i) => (p ? { key: p.id, person: p, text: p.name ?? '', count: span(p.seconds) } : { key: `not read ${i}`, text: '', skip: true })),
   });

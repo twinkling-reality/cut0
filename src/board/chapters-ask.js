@@ -42,7 +42,11 @@ export function newVersionTarget(ch) {
   if (!ch?.part) return null;
   return (ch.part.node.children ?? []).length ? null : ch.part.node.id;
 }
-export const VERDICTS = [['keep', 'Keep'], ['revise', 'Revise'], ['maybe', 'Maybe'], ['cut', 'Cut']];
+// The verdicts, numbered as the daemon's words (records.mjs VERSION_VERDICT_STATUSES). Its `cut` is his no
+// to a version, which an editor would read as an edit.
+export const VERDICTS = [['keep', 'Keep'], ['revise', 'Revise'], ['maybe', 'Maybe'], ['cut', 'Drop']];
+// Said when his words are sent with no verdict chosen: the number pressed next is the verdict.
+export const CHOOSE = 'Choose 1 to 4 first.';
 
 // Whether a scene is the part or inside it, and the part's versions by id and branch.
 function within(st, partId) {
@@ -145,7 +149,8 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
       else if (ev.key === 'Escape') { ev.preventDefault(); on.askCancel(); }
       else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); on.askStep(ev.key === 'ArrowUp' ? 1 : -1); }
       else if (ev.key === 'Tab') { ev.preventDefault(); on.askTo(); }
-      else if (st.ask.mode === 'verdict' && /^[1-4]$/.test(ev.key) && !field.value) { ev.preventDefault(); on.verdictPick(Number(ev.key)); }
+      // A verdict's number, typed before any words or when it is all that is missing, chooses it.
+      else if (st.ask.mode === 'verdict' && /^[1-4]$/.test(ev.key) && (!field.value || st.ask.line === CHOOSE)) { ev.preventDefault(); on.verdictPick(Number(ev.key)); }
       // While cut0's own run works, 1 before any words stops it.
       else if (ev.key === '1' && !field.value && panel.dataset.stop) { ev.preventDefault(); on.runStop(panel.dataset.stop); }
       // One that its money limit ended: 1 before any words asks the same again with more.
@@ -209,7 +214,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   set(paid, mode === 'ask' ? cost : null);
   field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.name ? `Ask ${to.name}` : 'Ask the agents');
   if (field.value !== st.ask.text) field.value = st.ask.text;
-  model.textContent = mode === 'ask' ? to?.model ?? '' : '';
+  model.textContent = mode === 'ask' ? to?.model ?? '' : mode === 'version' ? makesIt(to) : '';
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';
   panel.style.display = '';
   panel.dataset.open = '1';
@@ -236,13 +241,17 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   }
   return panel;
 }
+// A long name cut to fit a command or the field's end.
+export const cut = (name) => (name.length > 28 ? `${name.slice(0, 27).trimEnd()}…` : name);
+// Who makes a new version, at the field's right end: the chat his words go to, or that none is there.
+const makesIt = (to) => (to?.none ? to.model : to?.lane ? cut(to.name) : '');
 // The model at the field's right end gives way when the typed line would reach it.
 function fitModel(panel) {
   const field = panel.querySelector('.chapter-ask-field');
   const model = panel.querySelector('.ask-model');
   const mw = model.textContent ? model.getBoundingClientRect().width || textWidth(model.textContent) : 0;
   const free = field.clientWidth - 2 * PAD - (mw ? mw + MODEL_GAP : 0);
-  const shown = !!mw && textWidth(field.value) <= free;
+  const shown = !!mw && textWidth(field.value || field.placeholder) <= free;
   model.style.visibility = shown ? '' : 'hidden';
   field.style.paddingRight = `${PAD + (shown ? mw + MODEL_GAP : 0)}px`;
 }

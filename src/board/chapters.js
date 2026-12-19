@@ -7,19 +7,22 @@ import { currentOf, inFilm, makersOf } from './model.js';
 import { nextOf, nextLabel, partOf } from './next.js';
 import { wordsOf, canChange, CHANGE } from './asking.js';
 import { agoOf } from './chapters-agents.js';
-import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
+import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, cut, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 import { pictureCorner } from './picture.js';
 import { hearerOf } from './kept.js';
 import { movieCell, movieWords } from './movie.js';
+import { calledBy, onlyNumber } from './chat-words.js';
+import { clipAsk } from './grid.js';
+import { lengthWords, shortName, doesWords } from './version-words.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
 const NAME = { under: 12, line: 14, lines: 2, count: 18, slot: 72, stub: 62, apart: 14 };
-// A length as the Breakdown says it: seconds, minutes and seconds, hours and minutes.
-const lengthWords = (t) => { const x = Math.max(0, Number(t) || 0); if (x > 0 && x < 0.5) return 'under 1 s'; const s = Math.round(x); if (s < 60) return `${s} s`; if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; const m = Math.round(s / 60); return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 const STUB = { at: 0.3, most: 40, corner: 12 };
-const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, keysGap: 16 };
+const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, roomy: 150, fine: 110, share: 240, most: 0.25, under: 8, labels: 60, answers: 56, words: 160, least: 72, keep: 140, smallest: 48, keysGap: 16 };
+const labelsOf = (ch) => (ch?.list[0]?.post ? LOWER.answers : LOWER.labels);
+const wordsRoom = (st, ch, high = LOWER.keep) => st.row.band.lowEnd - st.row.vt - high - LOWER.under - labelsOf(ch);
 const WORDS = { column: 440, beside: 48, asked: 440, least: 320 };
 const MARK = { out: 6 };
 const EMPTY = { node: null, preview: null };
@@ -40,7 +43,7 @@ const RANK = { building: 1, 'not built': 2, superseded: 4 };
 function versionsOf(node) {
   const row = currentOf(node);
   const others = node.versions.filter((v) => v !== row && !v.now);
-  const rank = (v) => RANK[v.state] ?? 3;
+  const rank = (v) => (v.run && v.status === 'picked' ? 0 : RANK[v.state] ?? 3);
   const sorted = others.map((v, i) => ({ v, i })).sort((a, b) => rank(a.v) - rank(b.v) || (rank(a.v) === 4 ? b.i - a.i : a.i - b.i)).map((x) => x.v);
   return { row, others: sorted, list: row ? [row, ...sorted] : sorted };
 }
@@ -131,6 +134,35 @@ export function filmMap(parts, W, H, shape = () => null) {
   return { items, parts, P, gap, band: { ...band, bottom }, box, fork: bottom + LOWER.fork, vt, byKey: new Map(items.map((r) => [r.key, r])) };
 }
 
+// What cut0 reads of a version against the one in the film (src/against.mjs): its row, or null.
+const againstOf = (st, ch, v) => st.against?.get(ch?.part?.id)?.rows?.get(v?.branch) ?? null;
+// The picture of a version: the first shot where it differs from the one in the film, as the read says;
+// its preview's own while that says none, or when that shot's still cannot be made. Nothing is shown
+const NONE = new Set(['none', 'failed', 'refused']);
+function lookOf(st, ch, v) {
+  if (v.state === 'not built' || v.held) return null;
+  const at = st.against?.get(ch.part?.id);
+  if (v.branch && !v.post && at?.asking && !at.rows) return null;
+  const p = againstOf(st, ch, v)?.picture;
+  if (typeof p?.clip === 'string') {
+    const t = typeof p.at_s === 'number' ? p.at_s : 0;
+    const id = `shot:${p.clip}@${t}`;
+    if (!NONE.has(st.stills.get(id)?.status)) return { id, status: 'ready', url: null, exp: null, ask: clipAsk(st.project, p.clip, t, typeof p.out_s === 'number' ? p.out_s : 0) };
+  }
+  return v.preview?.id ? v.preview : null;
+}
+function shareOut(wide, room, pad) {
+  let free = room - pad * (wide.length - 1);
+  let rest = [...wide];
+  for (let s = free / rest.length; rest.some((w) => w > s); s = free / Math.max(1, rest.length)) {
+    free -= rest.filter((w) => w > s).reduce((n, w) => n + w, 0);
+    rest = rest.filter((w) => w <= s);
+    if (!rest.length) break;
+  }
+  const s = Math.max(LOWER.slot, Math.min(LOWER.share, rest.length ? free / rest.length : 0));
+  return wide.map((w) => Math.max(w, s));
+}
+
 export function versionsRow(st, ch, W) {
   if (!ch?.list.length) return [];
   const row = st.row;
@@ -140,7 +172,7 @@ export function versionsRow(st, ch, W) {
   const list = ch.list.map((v) => {
     let it = EMPTY;
     if (v === ch.row && inFilm(node) && part && !part.empty) it = part.it;
-    else if (v !== ch.row && v.preview?.id && v.state !== 'not built') it = { node, preview: v.preview };
+    else if (v !== ch.row) { const preview = lookOf(st, ch, v); if (preview) it = { node, preview }; }
     return { v, it, empty: it === EMPTY, key: `vrow:${v.id}`, a: it === EMPTY ? null : shapeKnown(st, it) };
   });
   const tally = new Map();
@@ -149,19 +181,27 @@ export function versionsRow(st, ch, W) {
   const usual = commonest ?? (part && !part.empty ? shapeKnown(st, part.it) : null) ?? 16 / 9;
   for (const o of list) if (!(o.a > 0)) o.a = usual;
   const need = st.wordsNeed ?? LOWER.words;
-  const tall = Math.min(LOWER.most * innerHeight, Math.max(LOWER.smallest / 2, band.lowEnd - need - LOWER.clear - LOWER.under - LOWER.labels - row.vt));
+  const over = (!!ch.thing || !!ch.done) && need > wordsRoom(st, ch);
+  const above = (words) => band.lowEnd - words - LOWER.under - labelsOf(ch) - row.vt;
+  const tall = Math.min(LOWER.most * innerHeight, over ? Math.max(LOWER.smallest / 2, above(need)) : Math.max(LOWER.keep, above(Math.max(need, ASK_LEAST))));
   const room = band.right - band.left;
-  let V = (room - LOWER.pad * (list.length - 1)) / list.reduce((n, x) => n + x.a, 0);
-  for (let i = 0; i < 12; i++) {
-    const narrow = list.filter((o) => o.a * V < LOWER.slot).length;
-    V = (room - LOWER.pad * (list.length - 1) - narrow * LOWER.slot) / Math.max(1e-6, list.filter((o) => o.a * V >= LOWER.slot).reduce((n, x) => n + x.a, 0));
-  }
-  V = Math.max(LOWER.smallest / 2, Math.min(tall, V));
-  const slots = list.map((o) => Math.max(o.a * V, LOWER.slot));
+  const heightAt = (least) => {
+    let V = (room - LOWER.pad * (list.length - 1)) / list.reduce((n, x) => n + x.a, 0);
+    for (let i = 0; i < 12; i++) {
+      const narrow = list.filter((o) => o.a * V < least).length;
+      V = (room - LOWER.pad * (list.length - 1) - narrow * least) / Math.max(1e-6, list.filter((o) => o.a * V >= least).reduce((n, x) => n + x.a, 0));
+    }
+    return V;
+  };
+  const roomy = heightAt(LOWER.roomy);
+  const V = Math.max(LOWER.smallest / 2, Math.min(tall, roomy >= LOWER.fine ? roomy : heightAt(LOWER.slot)));
+  const wides = list.map((o) => o.a * V);
+  const slots = ch.list[0].post ? wides.map((w) => Math.max(w, LOWER.slot)) : shareOut(wides, room, LOWER.pad);
   const wide = slots.reduce((n, w) => n + w, 0) + LOWER.pad * (list.length - 1) - slots.at(-1) + list.at(-1).a * V;
+  const all = slots.reduce((n, w) => n + w, 0) + LOWER.pad * (list.length - 1);
   const p = row.items[ch.index];
-  const drop = p ? stubX(p, p.slot, row.gap) : band.left;
-  let x = clamp(drop - wide / 2, band.left, Math.max(band.left, band.right - wide));
+  const drop = p ? trunkX(row, ch.index, p, 1) : band.left;
+  let x = clamp(drop - wide / 2, band.left, Math.max(band.left, band.right - all));
   return list.map((o, i) => { const r = { ...o, x, y: row.vt, w: o.a * V, h: V, slot: slots[i] }; x += r.slot + LOWER.pad; return r; });
 }
 
@@ -234,7 +274,7 @@ export function chosenOf(st) {
   const preview = inRow || (!down && version?.asked) ? partPlays : version && version.state !== 'not built' ? version.preview ?? null : null;
   const playable = canPlay(preview);
   const versionsChoice = node.choices.find((c2) => c2.kind === 'versions');
-  const canUse = down && !inRow && !version.post && versionsChoice?.status === 'open' && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing;
+  const canUse = down && !inRow && !version.post && (versionsChoice?.status === 'open' || (versionsChoice?.status === 'picked' && !!versionsChoice.ruling)) && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing && !(version.run && version.status !== 'open');
   // What Down leads to from a version that waits: what its question plays.
   const below = down && !pictures.length && thing ? picturesOf(thing) : [];
   return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, thing, done, preview, playable, canUse, key, below, ofHeld: heldPlays.length > 0 };
@@ -311,7 +351,7 @@ function commandsOf(st, ch, long) {
   if (!ch) return [];
   if (st.ask?.on) {
     const agents = (st.ask.mode ?? 'ask') === 'ask';
-    return [{ id: 'send', keys: ['Return'], label: SEND[st.ask.mode] ?? 'Send' }, panelOf(st, ch).exchanges.length > 1 && { id: 'earlier', keys: ['↑', '↓'], label: 'Earlier' },
+    return [{ id: 'send', keys: ['Return'], label: st.ask.mode === 'version' && receiversOf(st, ch)[0].lane ? 'Send' : SEND[st.ask.mode] ?? 'Send' }, panelOf(st, ch).exchanges.length > 1 && { id: 'earlier', keys: ['↑', '↓'], label: 'Earlier' },
       agents && { id: 'to', keys: ['Tab'], label: otherOf(st, ch) }, { id: 'cancel', keys: ['Esc'], label: 'Close' }].filter(Boolean);
   }
   const playing = !!st.chap.play && !st.chap.play.paused;
@@ -334,12 +374,11 @@ function commandsOf(st, ch, long) {
     const ways = !ch.down ? parts : ch.list.length > 1 || !heard ? { id: 'versions', keys: ['←', '→'], label: ch.version.post ? rowName(ch.list) : 'Versions' } : null;
     want = [
       ch.thing.act === 'again' && { id: 'escape', keys: ['Esc'], label: 'Back' },
-      ...(heard ? [play, ways] : ch.down ? [below] : ch.list[0]?.asked ? [down] : []),
+      ...(heard ? [play, ways] : ch.down ? [below, play] : ch.list[0]?.asked ? [down, play] : [play]),
       w.words && { id: 'words', keys: ['/'], label: w.words === 'comment' ? 'Comment' : w.answers.length ? 'In your words' : 'Answer' },
       w.other.reasons && { id: 'reasons', keys: ['R'], label: 'Reasons' },
       long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : ch.thing.act === 'read' ? 'More' : 'Why' },
-      ways,
-      ch.down ? play : down, shots, play, !w.words && ask,
+      ways, !ch.down && down, shots, !w.words && ask,
     ];
   } else if (ch.down) {
     const verdict = verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' };
@@ -363,6 +402,12 @@ export const wordsHere = (st, x) => wordsOf(x, { project: st.project, film: st.f
 
 const stubOff = (gap) => Math.min(STUB.at * gap, STUB.most);
 const stubX = (b, slot, gap) => b.x + Math.min(slot + gap - 10, Math.max(slot + stubOff(gap), NAME.stub));
+const nameRoom = (row, i, b, k) => Math.max(0, Math.min(row.band.right - b.x, row.items[i].slot * k + row.gap * k - 8) - (i === row.items.length - 1 ? 0 : NAME.apart));
+function trunkX(row, i, b, k) {
+  const { slot } = row.items[i];
+  const name = Math.max(0, ...nameLines(row.parts[i].node.name, nameRoom(row, i, b, k), 600).map((t) => nameWidth(t, 600)));
+  return Math.max(stubX(b, slot * k, row.gap * k), Math.min(b.x + (slot + row.gap) * k - 10, b.x + Math.ceil(name) + 8));
+}
 const onScreen = (cam, r) => ({ x: (r.x - cam.x) * cam.k, y: (r.y - cam.y) * cam.k, w: r.w * cam.k, h: r.h * cam.k });
 const f2 = (v) => Math.round(v * 100) / 100;
 const NS = 'http://www.w3.org/2000/svg';
@@ -459,8 +504,8 @@ function drawMap(map, st, ch) {
     const n = versionsOf(node).list.length;
     const trunk = chosen && r.others > 0;
     const edge = row.band.right - b.x;
-    const whole = Math.max(0, Math.min(edge, trunk ? stubX(b, r.slot * k, gap) - b.x - 6 : r.slot * k + gap - 8));
-    const room = Math.max(0, whole - (trunk || i === row.items.length - 1 ? 0 : NAME.apart));
+    const whole = Math.max(0, Math.min(edge, trunk ? trunkX(row, i, b, k) - b.x - 6 : r.slot * k + gap - 8));
+    const room = trunk ? whole : nameRoom(row, i, b, k);
     const lines = nameLines(node.name, room, chosen ? 600 : 400);
     const name = h('div', { class: `chapter-name${inFilm(node) ? '' : ' out'}${chosen ? ' chosen' : ''}`, 'data-part': String(i) },
       h('span', { class: 'chapter-name-text' }, ...lines.map((t) => h('span', { class: 'chapter-name-line', text: t }))));
@@ -497,8 +542,7 @@ function drawFork(top, st, ch, boxes, vrow) {
     const row = st.row;
     const band = row.band;
     const y = part.y + part.h / 2;
-    const slot = row.items[ch.index].slot * st.cam.k;
-    const s = stubX(part, slot, row.gap * st.cam.k);
+    const s = trunkX(row, ch.index, part, st.cam.k);
     const fy = row.fork;
     const c = Math.max(1, Math.min(STUB.corner, s - part.x - part.w, (fy - y) / 3));
     const order = [...vrow].sort((a, b) => (a.v === ch.row) - (b.v === ch.row));
@@ -556,6 +600,7 @@ export function renderChapters(root, st, on) {
   const world = top.querySelector(':scope > .world') ?? top.appendChild(h('div', { class: 'world' }));
   const ch = chosenOf(st);
   root.dataset.focus = ch?.down ? 'versions' : 'film';
+  const plays = !!ch && st.chap.play?.key === ch.key;
   root.toggleAttribute('data-asking', !!ch?.thing && ch.thing.act !== 'read');
   const boxes = drawMap(world, st, ch);
   const band = st.row.band;
@@ -565,7 +610,7 @@ export function renderChapters(root, st, on) {
   let column = top.querySelector(':scope > .chapter-chosen');
   let asked = top.querySelector(':scope > .chapter-asked-place');
   if (ch) {
-    const block = readingOf(st, ch, on);
+    const block = readingOf(st, ch, on, plays);
     if (!column) column = top.appendChild(h('div', { class: 'chapter-chosen' }));
     column.replaceChildren(...(block ? [block] : []));
     column.dataset.part = String(ch.index);
@@ -580,11 +625,23 @@ export function renderChapters(root, st, on) {
     column?.remove(); column = null;
     asked?.remove(); asked = null;
   }
-  const tallest = () => Math.max(LOWER.least, ASK_LEAST, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
+  const tallest = () => Math.max(LOWER.least, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
   const teaser = column?.querySelector('.reading-context:not(.open, .whole)') ?? null;
-  const tooTall = !!teaser && !!ch.list.length && tallest() > band.lowEnd - st.row.vt - LOWER.smallest - LOWER.under - LOWER.labels - LOWER.clear;
+  const tooTall = !!teaser && !plays && !!ch.list.length && tallest() > wordsRoom(st, ch, LOWER.fine);
   if (tooTall) { teaser.style.display = 'none'; if (teaser.previousElementSibling) teaser.previousElementSibling.style.marginBottom = '0'; }
-  const measured = () => { st.wordsNeed = (st.chap.why || ch?.done) && st.wordsNeed != null ? st.wordsNeed : tallest(); return st.wordsNeed; };
+  const asks = !!ch?.thing || !!ch?.done;
+  if (column && !asks && !plays && ch.list.length) {
+    const was = st.wordsNeed;
+    st.wordsNeed = Infinity;
+    const wide = versionsRow(st, ch, W);
+    const r = wide.find((x) => x.v === ch.version);
+    const does = r ? doesWords(r.v, againstOf(st, ch, r.v)) : null;
+    const whole = does && measure(does, '400 11px Inter, system-ui, sans-serif', '-0.13px') <= r.slot * (newsOf(r, ch, st.chap.want) ? 1.6 : 2.5);
+    fitFacts(column, wordsRoom(st, ch, wide[0].h), whole ? ['What it does', ...(does === r.v.reason ? ['Why'] : [])] : []);
+    if (asked) fitFacts(asked, wordsRoom(st, ch, wide[0].h));
+    st.wordsNeed = was;
+  }
+  const measured = () => { st.wordsNeed = (st.chap.why || ch?.done || plays) && st.wordsNeed != null ? st.wordsNeed : tallest(); return st.wordsNeed; };
   let need = measured();
   let vrow = versionsRow(st, ch, W);
   const spots = wordsAt(st, ch, boxes, vrow, { x: band.left, w: colW, asked: askedW, words: () => wordsWide(column) });
@@ -602,7 +659,7 @@ export function renderChapters(root, st, on) {
     let el = st.media.get(key);
     if (!el) { el = h('div', { class: 'item vrow', 'data-key': r.key }); st.media.set(key, el); }
     el.classList.toggle('empty', r.empty);
-    el.classList.toggle('replaced', r.v.state === 'superseded');
+    el.classList.toggle('replaced', outOfIt(r.v, ch.part?.node ?? null));
     el.classList.toggle('chosen', !!ch && ch.key === r.key);
     Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
     el.style.setProperty('--r', `${pictureCorner(r.w, r.h)}px`);
@@ -612,9 +669,12 @@ export function renderChapters(root, st, on) {
     kids.push(el);
     const chosen = !!ch && ch.key === r.key;
     const ticked = r.v === ch.row && inFilm(ch.part?.node ?? null);
-    const label = h('div', { class: `version-label${r.v.state === 'superseded' ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': r.key },
-      h('span', { class: 'version-label-text' }, h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
-      h('span', { class: `version-state${r.v.broke ? ' broke' : r.v.waits && !r.v.post ? ' waits' : ''}`, text: r.v.broke ? r.v.broke[brokeRoom(r) ? 0 : 1] : r.v.asked ? playsWords(r.v, st.chap.want) : r.v.post ? '' : r.v.waits ? 'Question waiting' : stateOf(r.v, ch.part.node) }));
+    const state = newsOf(r, ch, st.chap.want);
+    const does = r.v.post ? null : doesWords(r.v, r.v === ch.row ? { ...againstOf(st, ch, r.v), against: null } : againstOf(st, ch, r.v));
+    const label = h('div', { class: `version-label${outOfIt(r.v, ch.part?.node ?? null) ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': r.key },
+      h('span', { class: 'version-label-text' }, h('span', { text: fitLine(r.v.post ? r.v.label ?? '' : shortName(r.v, ch.part?.node.name), r.slot - (ticked ? 14 : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
+      ...(state ? [h('span', { class: `version-state${r.v.broke ? ' broke' : r.v.waits && !r.v.post ? ' waits' : ''}`, text: state })] : []),
+      ...(does ? [h('span', { class: `version-does${state ? ' short' : ''}`, text: does })] : []));
     Object.assign(label.style, { left: `${r.x}px`, top: `${r.y + r.h + LOWER.under}px`, width: `${r.slot}px` });
     kids.push(label);
   }
@@ -626,14 +686,18 @@ export function renderChapters(root, st, on) {
   carried(lower, [{ opacity: 0, transform: `translateY(${MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
   drawFork(top, st, ch, boxes, vrow);
   let large = top.querySelector(':scope > .chapter-large');
-  const playing = ch && st.chap.play?.key === ch.key ? st.chap.play.el : null;
+  const playing = plays ? st.chap.play.el : null;
   const beside = {};
+  { const own = ownStill(st, ch, vrow); if (own) { still(st, own); shapeOf(st.media.get(`still:${own.key}`)); } }
   const sourceOf = (key) => { const el = st.media.get(`pic:${key}`); return el?.isConnected && el.style.display !== 'none' ? el.getBoundingClientRect() : null; };
   if (playing) {
     const r = ch.down ? vrow.find((x) => x.key === ch.key) : st.row.byKey.get(ch.key);
-    const a = r && !r.empty ? shapeKnown(st, r.it) ?? 16 / 9 : 16 / 9;
-    const words = ch.version?.asked && column ? Math.min(colW, wordsWide(column)) + WORDS.beside : 0;
-    const hh = Math.max(0, Math.min(band.lowEnd - st.row.vt, (band.right - band.left - words) / a));
+    const own = ownStill(st, ch, vrow);
+    const a = own ? shapeKnown(st, own.it) ?? 16 / 9 : playing.videoWidth > 0 ? playing.videoWidth / playing.videoHeight : 16 / 9;
+    const high = band.lowEnd - st.row.vt;
+    const wide = column?.firstChild ? Math.min(colW, wordsWide(column)) : 0;
+    const words = !wide ? 0 : (ch.version?.asked ? wide : Math.max(Math.min(wide, WORDS.least), Math.min(colW, room - high * a - WORDS.beside))) + WORDS.beside;
+    const hh = Math.max(0, Math.min(high, (room - words) / a));
     if (words) Object.assign(beside, { left: `${band.left + hh * a + WORDS.beside}px`, width: `${words - WORDS.beside}px` });
     const grows = !large;
     if (!large) large = top.appendChild(h('div', { class: 'chapter-large' }));
@@ -641,7 +705,8 @@ export function renderChapters(root, st, on) {
     Object.assign(large.style, { left: `${band.left}px`, top: `${st.row.vt}px`, width: `${hh * a}px`, height: `${hh}px` });
     large.style.setProperty('--r', `${pictureCorner(hh, hh)}px`);
     const img = r && !r.empty ? st.media.get(`still:${r.key}`) : null;
-    if (img?.dataset.trim) playing.style.setProperty('object-view-box', img.dataset.trim);
+    const bars = own ? st.media.get(`still:${own.key}`)?.dataset.trim : null;
+    if (bars) playing.style.setProperty('object-view-box', bars);
     if (large.lastChild !== playing) large.replaceChildren(...(img ? [img.cloneNode()] : []), playing);
     const from = grows && !calm ? sourceOf(ch.key) : null;
     if (from) large.animate([{ transform: over(large.getBoundingClientRect(), from) }, { transform: 'none' }], { duration: MOVE.grow, easing: SPRING });
@@ -661,8 +726,8 @@ export function renderChapters(root, st, on) {
     large = null;
   }
   lower.style.visibility = playing ? 'hidden' : '';
-  const vBottom = vrow.length ? Math.max(...vrow.map((r) => r.y + r.h)) + LOWER.under + LOWER.labels : 0;
-  const wordsTop = vrow.length ? Math.min(band.lowEnd - need, vBottom + LOWER.clear) : ch && !ch.part ? band.lowEnd - need : st.row.vt;
+  const vBottom = vrow.length ? Math.max(...vrow.map((r) => r.y + r.h)) + LOWER.under + labelsOf(ch) : 0;
+  const wordsTop = vrow.length ? (asks ? Math.min(band.lowEnd - need, vBottom) : vBottom) : ch && !ch.part ? band.lowEnd - need : st.row.vt;
   const wordsH = Math.max(0, band.wordsBottom - wordsTop);
   for (const x of [column, asked]) if (x) Object.assign(x.style, { top: `${wordsTop}px`, maxHeight: `${wordsH}px` });
   const swapped = !!ch && st.chap.shownKey !== ch.key && st.chap.shownKey != null && !calm && !!st.motion?.pointer;
@@ -696,6 +761,15 @@ export function renderChapters(root, st, on) {
   for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el) && !el.classList.contains('chapter-leaving')) el.remove();
 }
 
+// The first picture of what the thing in hand plays, as a place of the row has one: the place's own where
+// its picture is that, else one kept beside it. null when the preview carries no request (a finished movie).
+export function ownStill(st, ch, vrow) {
+  const p = ch?.preview;
+  if (!p?.id || !p.ask) return null;
+  const r = ch.down ? vrow.find((x) => x.key === ch.key) : st.row.byKey.get(ch.key);
+  return r && !r.empty && previewOf(r.it)?.id === p.id ? r : { key: `own:${p.id}`, it: { node: null, preview: p } };
+}
+
 function wordsWide(column) {
   if (!column) return 0;
   const { left } = column.getBoundingClientRect();
@@ -704,6 +778,20 @@ function wordsWide(column) {
   let wide = 0;
   while (walk.nextNode()) { range.selectNodeContents(walk.currentNode); for (const r of range.getClientRects()) wide = Math.max(wide, r.right - left); }
   return Math.ceil(wide) + 1;
+}
+
+const GIVES = ['Made', 'Agent', 'Method', 'Shots', 'State', 'Film', 'Posted', 'Verdict', 'Version'];
+function fitFacts(column, room, said = []) {
+  const list = column.querySelector('.reading-list');
+  const over = () => column.scrollHeight > room;
+  if (!list) return;
+  for (const k of [...said, ...GIVES]) {
+    if (!over()) return;
+    const dt = [...list.querySelectorAll('dt')].find((x) => x.textContent === k);
+    dt?.nextElementSibling?.remove();
+    dt?.remove();
+  }
+  for (const most of [2, 1]) for (const dd of [...list.querySelectorAll('dd')].reverse()) { if (!over()) return; dd.style.webkitLineClamp = String(most); }
 }
 
 function wordsAt(st, ch, boxes, vrow, rest) {
@@ -724,13 +812,30 @@ function wordsAt(st, ch, boxes, vrow, rest) {
   return spots;
 }
 
+// The chat his words go to by name, among those connected to this film (an ask that names nobody reaches
+// no inbox): the one that made the version in hand, else the one that works on this part now, else the
+// one that made what the part plays, else the one cut0 heard from last. null while none is connected.
+export function chatOf(st, ch, working = st.agents?.view()?.working ?? []) {
+  const on = new Map((st.read?.connected ?? []).map((c) => [c.lane, c]));
+  if (!on.size) return null;
+  const lanes = new Map((st.agents?.lanes() ?? []).map((l) => [l.lane, l]));
+  const maker = on.get(ch?.version?.lane)?.lane;
+  const here = working.find((x) => on.has(x.lane) && x.part && x.part === ch?.part?.node.name)?.lane;
+  const heard = (c) => [lanes.get(c.lane)?.last_call, c.since].filter(Boolean).sort().at(-1) ?? '';
+  const lane = (ch?.down ? maker ?? here : here ?? maker) ?? [...on.values()].sort((a, b) => heard(b).localeCompare(heard(a)))[0].lane;
+  return { lane, name: st.agents?.titleOf(lane) ?? calledBy(on.get(lane).by?.name) ?? 'the chat', model: modelName(lanes.get(lane)?.model) ?? null };
+}
 export function receiversOf(st, ch) {
   const node = ch?.part?.node;
   const all = st.agents?.view()?.working ?? [];
   const here = all.filter((x) => node && x.part && x.part === node.name)[0] ?? null;
+  const chat = chatOf(st, ch, all);
   const models = [...new Set(all.map((x) => modelName(x.model)))];
   const film = !all.length ? 'none connected' : models.length === 1 && models[0] ? models[0] : `${all.length} working`;
-  const agent = here ? { kind: 'agent', name: here.title, model: modelName(here.model) ?? 'no model named' } : { kind: 'agent', name: FILMS, model: film };
+  // One that works here with no key of its own is reached by its part, not by name.
+  const named = chat && (!here || ch.down || chat.lane === here.lane) ? chat : null;
+  const agent = named ? { kind: 'agent', ...named, model: named.model ?? 'no model named' }
+    : here ? { kind: 'agent', name: here.title, model: modelName(here.model) ?? 'no model named' } : { kind: 'agent', name: FILMS, model: film, none: !all.length };
   return [agent, { kind: 'cut0', name: OWN, model: routeWords(st) }];
 }
 const FILMS = "the film's agents";
@@ -742,8 +847,7 @@ function hearsOf(st) {
   return (ask) => lanes && hearerOf(ask, { root: st.film.root.id, lanes, project: st.project, nameOf: (lane) => names.get(lane) ?? st.agents.titleOf(lane) });
 }
 function otherOf(st, ch) {
-  const other = receiversOf(st, ch)[st.ask.to ? 0 : 1].name;
-  return other.length > 28 ? `${other.slice(0, 27).trimEnd()}…` : other;
+  return cut(receiversOf(st, ch)[st.ask.to ? 0 : 1].name);
 }
 function routeWords(st) {
   const fireworks = st.route === 'fireworks';
@@ -787,17 +891,31 @@ export function dayOf(s) {
   const d = new Date(bare ? `${s}T00:00:00Z` : s);
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(bare ? { timeZone: 'UTC' } : {}) }) : null;
 }
-const VERDICT_WORDS = { keep: 'Keep', revise: 'Revise', maybe: 'Maybe', cut: 'Cut', pick: 'Picked', accept: 'Accepted', reject: 'Rejected', hold: 'On hold' };
+const VERDICT_WORDS = { keep: 'Keep', revise: 'Revise', maybe: 'Maybe', cut: 'Drop', pick: 'Picked', accept: 'Accepted', reject: 'Rejected', hold: 'On hold' };
 export function verdictWords(v) {
-  if (!v) return 'None yet';
+  if (!v) return null;
   const head = VERDICT_WORDS[v.status] ?? v.status;
-  return [head, v.text, v.by ? `From ${v.by}${v.at && dayOf(v.at) ? `, ${dayOf(v.at)}` : ''}` : null].filter(Boolean).join('. ');
+  return [head, v.text, v.by ? `From ${v.by}${v.at && dayOf(v.at) ? `, ${dayOf(v.at)}` : ''}` : null].filter(Boolean).reduce((said, next) => `${said}${/[.!?…]$/.test(said) ? '' : '.'} ${next}`);
 }
 
-export function stateOf(v, node) {
+export function stateOf(v, node, whole = false) {
   if (!v) return '';
-  return v.state === 'superseded' ? 'Replaced' : v.state === 'not built' ? 'Not built yet' : v.state === 'building' ? 'Being built' : v === currentOf(node) && inFilm(node) ? 'In the film' : 'Not in the film';
+  if (v.run && v.status === 'picked') return whole ? 'Picked, goes into the film through Final Cut Pro' : 'Picked, for Final Cut Pro';
+  if (v.state === 'superseded') return 'Replaced';
+  if (v.state !== 'not built' && v.state !== 'building' && v === currentOf(node) && inFilm(node)) return 'In the film';
+  if (v.verdict?.status === 'cut') return 'Dropped';
+  return v.state === 'not built' ? 'Not built yet' : v.state === 'building' ? 'Being built' : 'Not in the film';
 }
+function newsOf(r, ch, want) {
+  const v = r.v;
+  if (v.broke) return v.broke[brokeRoom(r) ? 0 : 1];
+  if (v.asked) return playsWords(v, want);
+  if (v.post) return '';
+  if (v.waits) return 'Question waiting';
+  const s = stateOf(v, ch.part.node);
+  return s === 'In the film' || s === 'Not in the film' ? '' : s;
+}
+const outOfIt = (v, node) => ['Replaced', 'Dropped'].includes(stateOf(v, node));
 
 const WAITS = { kept: 'kept shot gone', short: 'kept shot shorter', lock: 'not as locked', plan: 'plan waiting', pick: 'choice waiting', change: 'change waiting', question: 'question waiting', confirm: 'answer to confirm' };
 const waitsAs = (x) => (x.act === 'confirm' ? 'confirm' : x.kind === 'hold' || x.kind === 'post' ? 'question' : x.kind === 'kept' && x.of.items.every((k) => k.state === 'shortened') ? 'short' : x.kind);
@@ -849,7 +967,8 @@ export function postedAt(st, partId) {
   return all.sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')))[0] ?? null;
 }
 const fileCell = (f) => h('dd', { class: 'reading-export' }, f.url ? h('a', { class: 'reading-download', href: f.url, download: '', text: /\.[a-z]\w{1,5}$/i.test(f.name) ? f.name : `${f.name}.fcpxml` }) : h('span', { text: f.name }));
-export function readingOf(st, ch, on = null) {
+const BESIDE = new Set(['Version', 'What it does', 'Why']);
+export function readingOf(st, ch, on = null, playing = false) {
   const lines = [];
   if (st.said) lines.push(h('p', { class: 'reading-said', text: st.said }));
   if (st.chap.file) lines.push(h('dl', { class: 'reading-list' }, h('dt', { text: 'Export' }), fileCell(st.chap.file)));
@@ -862,29 +981,32 @@ export function readingOf(st, ch, on = null) {
     lines.push(...askingOf(st, ch.thing, on, ch.down && ch.version?.asked && !ch.version.shot ? ch.version.label : null));
   } else if (ch.version) {
     const v = ch.version;
-    const state = stateOf(v, ch.part.node);
+    const state = stateOf(v, ch.part.node, true);
     const exPart = Array.isArray(st.explain?.film?.arc) ? st.explain.film.arc.find((p) => p?.id === ch.part.id) ?? null : null;
-    const whyText = v.reason || (exPart?.reason_status === 'hidden' ? 'Hidden until picked' : 'No reason given');
     const methods = Array.isArray(exPart?.methods) ? exPart.methods.map((m) => m?.label || m?.concept).filter(Boolean) : [];
-    const openNotes = Array.isArray(exPart?.open_notes) ? exPart.open_notes.length : 0;
+    const notes = (Array.isArray(exPart?.open_notes) ? exPart.open_notes : []).filter((n) => typeof n?.text === 'string' && n.text.trim()).sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
+    const noteText = notes.length ? `${notes[0].text.trim()}${notes.length > 1 ? ` (and ${notes.length - 1} more)` : ''}` : null;
     const premise = st.explain?.film?.premise;
     const premiseText = typeof premise === 'string' ? premise : typeof premise?.text === 'string' ? premise.text : null;
     const shots = st.shots?.get(shotsAsk(st, ch)) ?? 0;
     const posted = ch.down ? null : postedAt(st, ch.part.id);
+    const does = playing ? doesWords(v, v === ch.row ? { ...againstOf(st, ch, v), against: null } : againstOf(st, ch, v)) : v.line ?? v.direction;
     const rows = [
-      ...(!ch.down ? [['Film', premiseText ?? 'No premise yet', premiseText ? 'premise' : 'none'], ...(movieWords(st.movie) ? [['Movie', '', 'movie']] : [])] : []),
+      ['Film', ch.down ? null : premiseText, 'premise'],
+      ['Movie', ch.down ? null : movieWords(st.movie), 'movie'],
       ['Version', v.label, 'version'],
       ['State', state, 'state'],
-      ...(ch.down ? [['Made', dayOf(v.date) ?? 'Not given', v.date ? 'made' : 'none'], ['Verdict', verdictWords(v.verdict), v.verdict ? 'verdict' : 'none'], ['Export', v.file?.name ?? 'None yet', v.file ? 'export' : 'none']] : []),
-      ...(shots > 0 ? [['Shots', String(shots), 'shots']] : []),
-      ...(v.direction ? [['What it does', v.direction, 'direction']] : []),
-      ...(methods.length ? [['Method', methods.join(', '), 'method']] : []),
-      ['Why', whyText, v.reason ? 'reason' : 'none'],
-      ...(openNotes ? [['Open notes', String(openNotes), 'notes']] : []),
-      ...(v.writer ? [['Agent', v.writer, 'who']] : []),
-      ...(!ch.down && posted ? [['Posted', posted.title, 'posted']] : []),
-    ];
-    for (const k of ['Shots', 'Open notes', 'Method']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
+      ...(ch.down ? [['Made', dayOf(v.date ?? v.saved ?? v.time), 'made'], ['Verdict', verdictWords(v.verdict), 'verdict'], ['Export', v.file?.name, 'export']] : []),
+      ['Shots', shots > 0 ? String(shots) : null, 'shots'],
+      ['What it does', does === v.reason ? null : does, 'direction'],
+      ['Method', methods.join(', '), 'method'],
+      ['Why', v.reason || (exPart?.reason_status === 'hidden' ? 'Hidden until picked' : null), v.reason ? 'reason' : 'kept'],
+      ['Note', noteText, 'notes'],
+      ['Agent', (onlyNumber(v.writer) && st.agents?.titleOf(v.lane)) || v.writer, 'maker'],
+      ['Posted', posted?.title, 'posted'],
+    ].filter(([k, t]) => t && (!playing || BESIDE.has(k)));
+    if (playing && rows.length < 2) return null;
+    for (const k of ['Shots', 'Note', 'Method']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
     const cell = (t, c) => (c === 'posted' ? h('dd', { class: 'reading-posted' }, h('button', { class: 'reading-download', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.('post'), text: t }))
       : c === 'export' ? fileCell(v.file) : c === 'movie' ? movieCell(st.movie, on) : h('dd', { class: `reading-${c}`, text: t }));
     lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), cell(t, c)])));

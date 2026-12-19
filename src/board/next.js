@@ -15,6 +15,7 @@
 // Nothing here draws or sends.
 import { currentOf } from './model.js';
 import { askFor, brokeWords } from './kept.js';
+import { calledBy } from './chat-words.js';
 
 // The name in the corner, at most this many letters, cut after a whole word.
 export const NAME_MOST = 22;
@@ -144,7 +145,7 @@ export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [
     }
   }
   for (const c of film.unplaced ?? []) choice(c, null);
-  for (const r of runs) if (r?.needs === 'plan' && typeof r.run === 'string') add('plan', r.run, r, { scene: r.scene ?? null, who: r.by?.name ?? r.agent?.name ?? CUT0, time: r.time });
+  for (const r of runs) if (r?.needs === 'plan' && typeof r.run === 'string') add('plan', r.run, r, { scene: r.scene ?? null, who: calledBy(r.by?.name ?? r.agent?.name) ?? CUT0, time: r.time });
   for (const p of film.proposals ?? []) add('change', p.id, p, { scene: [p.at, ...(p.scenes ?? [])].find((id) => film.byId.has(id) && id !== film.root.id) ?? null, who: p.by === 'You' ? null : p.by, time: p.time });
   for (const p of posts) {
     if (!p.asks || p.replaced || p.status === 'answered') continue;
@@ -152,14 +153,14 @@ export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [
     if (p.status === 'relayed' && p.relayed) add('post', p.id, p, { scene, who: p.relayed.by, time: p.relayed.time, act: 'confirm' });
     else add('post', p.id, p, { scene, who: p.by, time: p.time, stale: overtaken(scene, p.time) });
   }
-  for (const l of listens) if (typeof l?.id === 'string') add('listen', l.id, l, { who: l.by?.name ?? (l.by?.lane ? 'An agent' : null), time: l.time });
+  for (const l of listens) if (typeof l?.id === 'string') add('listen', l.id, l, { who: calledBy(l.by?.name) ?? (l.by?.lane ? 'An agent' : null), time: l.time });
   for (const x of brokenBy({ film, keeps, read, asks })) {
     if (ms(x.time) == null) continue;
     const part = x.scene ? partOf(film, parts, x.scene) : null;
     out.push({ key: `${x.kind}:${x.branch}:${x.items.map((i) => i.id).join(',')}`, kind: x.kind, act: ACT[x.kind], part, scene: x.scene, place: film.byId.get(part ?? x.scene)?.name ?? title ?? film.root.name, version: x.branch, who: x.who, time: x.time, stopped: false, stale: false, of: x });
   }
   // The read gives the first suggestion and since when; who made it only where it says so.
-  if (typeof rule?.next?.id === 'string' && rule.next.text && ms(rule.since) != null) out.push({ key: `rule:${rule.next.id}`, kind: 'rule', act: ACT.rule, part: null, scene: null, place: 'A suggested rule', version: null, who: rule.next.by?.name ?? null, time: rule.since, stopped: false, stale: false, of: rule.next });
+  if (typeof rule?.next?.id === 'string' && rule.next.text && ms(rule.since) != null) out.push({ key: `rule:${rule.next.id}`, kind: 'rule', act: ACT.rule, part: null, scene: null, place: 'A suggested rule', version: null, who: calledBy(rule.next.by?.name) ?? null, time: rule.since, stopped: false, stale: false, of: rule.next });
   return out.sort((a, b) => rankOf(a) - rankOf(b) || b.stopped - a.stopped || ms(a.time) - ms(b.time) || a.key.localeCompare(b.key, 'en', { numeric: true }));
 }
 

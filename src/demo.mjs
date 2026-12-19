@@ -20,6 +20,9 @@ import { recordsOf, sequenceAssetId, EXTRACTOR, TOOL } from './fcp/connector.mjs
 const execFileP = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEMO_AGENT = path.join(HERE, 'demo-agent.mjs');
+// What each made-up run does, by the words it is asked with: for the stand-in agent alone, so that nothing
+// of it stands in the words shown.
+const RUNS = 'demo-runs.json';
 
 export const DEMO_DEFAULT_PORT = 4810;
 const CHATS = 'claude-projects';
@@ -218,6 +221,7 @@ export async function createDemo(opts = {}) {
     fs.mkdirSync(path.join(realData, CHATS), { mode: 0o700 });
   } catch (e) { held.release(); throw e; }
 
+  const runsFile = path.join(realData, RUNS);
   const daemon = await startDaemon({
     held,
     port,
@@ -230,7 +234,7 @@ export async function createDemo(opts = {}) {
     quiet: opts.quiet ?? true,
     pollMs: 100,
     loadLimit: Infinity,
-    agent: { command: [process.execPath, DEMO_AGENT], free: true, limits: { ask: 60, plan: 60, agent: 3600 } },
+    agent: { command: [process.execPath, DEMO_AGENT, '--runs', runsFile], free: true, limits: { ask: 60, plan: 60, agent: 3600 } },
   });
 
   try {
@@ -390,19 +394,19 @@ export async function createDemo(opts = {}) {
     });
 
     // 6. Run one completed Agent run (sub-agent, step timing, craft concepts, two versions with directions).
-    const completed = daemon.runner.start({
-      mode: 'agent', project, scene: scTurn, role: 'rhythm',
-      text: `Compare two split-edit cuts on the turn [demo:complete project=${project} a=${turn} b=${dusk} scene=${scTurn}]`,
-    }).run;
+    const COMPARE = 'Compare two split-edit cuts on the turn';
+    const AUDITION = 'Audition tighter L-cut pacing across the middle';
+    fs.writeFileSync(runsFile, JSON.stringify({
+      [COMPARE]: { does: 'complete', project, a: turn, b: dusk, scene: scTurn },
+      [AUDITION]: { does: 'live', project, a: harbor, b: turn, scene: scMid },
+    }), { mode: 0o600 });
+    const completed = daemon.runner.start({ mode: 'agent', project, scene: scTurn, role: 'rhythm', text: COMPARE }).run;
     await daemon.runner.live.get(completed)?.done;
     await daemon.runner.go({ run: completed }, {});
     await daemon.runner.live.get(completed)?.done;
 
     // 7. Start one Agent run that stays working live with an active sub-agent and in-flight steps.
-    const liveRun = daemon.runner.start({
-      mode: 'agent', project, scene: scMid, role: 'pacing',
-      text: `Audition tighter L-cut pacing across the middle [demo:live project=${project} a=${harbor} b=${turn} scene=${scMid}]`,
-    }).run;
+    const liveRun = daemon.runner.start({ mode: 'agent', project, scene: scMid, role: 'pacing', text: AUDITION }).run;
     await daemon.runner.live.get(liveRun)?.done;
     await daemon.runner.go({ run: liveRun }, {});
     await waitFor(() => {

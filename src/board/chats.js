@@ -1,7 +1,7 @@
 //
 //
 import { h } from './view.js';
-import { ADD, DISCONNECTED, ENDED, NOT_YET, OLD_REFUSED, REFUSED, REFUSED_SHORT, UNTITLED, heardWhen, numbered } from './chat-words.js';
+import { ADD, DISCONNECTED, ENDED, NOT_YET, OLD_REFUSED, REFUSED, REFUSED_SHORT, chatName, heardWhen } from './chat-words.js';
 
 const FOLLOW_MS = 5000;
 const PASTE = 'Paste it in Terminal, in the chat\'s folder, then restart the chat.';
@@ -18,12 +18,11 @@ const WAKE_MOST = 'Most in a day';
 const LAST_TOLD = 'Last told';
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-const nameOf = (c) => c.title ?? (/^chat-\d+$/.test(c.lane) ? numbered(c.lane.slice(5)) : c.role ?? UNTITLED);
 const isEnded = (c) => !!c.refused && !c.live;
 const isOld = (c) => !!c.refused && c.live && (!c.heard || c.refused.last > c.heard);
 const wrongness = (c) => (isEnded(c) ? 2 : isOld(c) ? 1 : 0);
 
-export const chatsElsewhere = (S) => new Map((S.d.chats?.elsewhere ?? []).map((c) => [c.lane, { name: nameOf(c), sentence: `Connected to ${c.film}. Disconnect it in that film's Settings.` }]));
+export const chatsElsewhere = (S) => new Map((S.d.chats?.elsewhere ?? []).map((c) => [c.lane, { name: chatName(c), sentence: `Connected to ${c.film}. Disconnect it in that film's Settings.` }]));
 
 export function chatsPart(S, { row, when, of, none }) {
   const read = S.d.chats;
@@ -36,7 +35,7 @@ export function chatsPart(S, { row, when, of, none }) {
   const rows = list.map((c) => {
     const key = `chat:${c.lane}`;
     const refused = isEnded(c) ? [REFUSED, ENDED] : isOld(c) ? [OLD_REFUSED, OLD_KEY] : null;
-    const name = nameOf(c);
+    const name = chatName(c);
     if (line?.key === key) return { key, name, value: line.value, absent: true, facts: [] };
     const choosing = S.editing?.key === key;
     const { model, client, work } = of(c.lane);
@@ -81,7 +80,7 @@ function showLine(S, a, r) {
   const at = S.chatRows.keys.indexOf(key);
   const words = c.line.split(' ').flatMap((w, i) => [i ? ' ' : '', h('span', { text: w })]);
   S.field = h('div', { class: 'st-line' }, h('p', { class: 'st-d-value' }, ...words), h('p', { class: 'st-d-sentence', text: ended ? TAKE_OUT : / hooks add /.test(c.line) ? PASTE_ASKS : PASTE }));
-  S.editing = { kind: 'line', key, label: 'Copy', lane: c.lane, ended, name: r.key === key ? r.name : nameOf(c), value: ended ? DISCONNECTED : NOT_YET, at: at >= 0 ? at : S.chatRows.wrong };
+  S.editing = { kind: 'line', key, label: 'Copy', lane: c.lane, ended, name: r.key === key ? r.name : chatName(c), value: ended ? DISCONNECTED : NOT_YET, at: at >= 0 ? at : S.chatRows.wrong };
   S.open = 'chats';
   S.at.chats = { key, i: 0 };
 }

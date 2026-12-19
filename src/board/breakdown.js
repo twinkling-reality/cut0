@@ -255,7 +255,7 @@ function emptyOf(list) {
   const p = B.sum;
   if (!list || list.count) return null;
   if (!p.any) return 'Nothing in this film has been analysed yet';
-  if (list.kind === 'people' && p.vision_faces_enabled === false) return 'Faces are not analysed yet';
+  if (list.kind === 'people' && p.vision_faces_enabled === false) return 'Find faces is off: Settings, Permissions';
   return list.side === 'film' ? `No ${list.many} found in the film` : `No ${list.many} in the footage not used`;
 }
 

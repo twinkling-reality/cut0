@@ -5,6 +5,8 @@
 // and the ops' fields.
 
 import { brokeWords } from './kept.js';
+import { calledBy, onlyNumber } from './chat-words.js';
+import { HIDDEN } from './version-words.js';
 const MAX_DEPTH = 5; // the film and four levels under it
 
 export class CanvasRefusal extends Error {
@@ -42,11 +44,12 @@ export function plain(s) {
 }
 
 // Who asked for something or did it, from a read's `by`: "You" for the owner, an agent by its role's
+// name (a chat that has only a number, "Chat 1", chat-words.js), "An agent" where the read knows the agent and its role has no name; null when no one is on
 // record, and then what it is about is never shown as waiting.
 function askerOf(by) {
   const o = obj(by);
   if (!o) return null;
-  return o.owner === true ? 'You' : plain(o.name) ?? (str(o.lane) ? 'An agent' : null);
+  return o.owner === true ? 'You' : calledBy(plain(o.name)) ?? (str(o.lane) ? 'An agent' : null);
 }
 
 // A URL's expiry (`exp`, in seconds since 1970), or null for none known: never taken as expired.
@@ -84,6 +87,10 @@ function versionOf(o, made) {
     duration: num(o.duration_s), status: str(o.status) ?? 'open', held, preview, song: songOf(o.song),
     // Which way it takes the part, in a few words, when the read gives them.
     direction: plain(o.direction) ?? null,
+    // The name and the line its own file gives a version read from a folder; no line while its words are
+    // kept back until he picks.
+    own: plain(obj(o.followed)?.version),
+    line: ((t) => (t === HIDDEN ? null : t))(plain(obj(o.followed)?.line)),
     // Whether it is the version in the film now (on a part's Final Cut versions).
     current: o.current === true,
     // Where it stands: done, building, not built or superseded.
@@ -100,12 +107,13 @@ function versionOf(o, made) {
     // Why it was made, in its maker's words, when the read says (its reasons' why, else rationale,
     // else note), and who wrote that by name when the read names them.
     reason: plain(obj(o.reasons)?.why) ?? plain(obj(o.reasons)?.rationale) ?? plain(obj(o.reasons)?.note) ?? null,
-    writer: obj(o.by)?.owner === true ? null : plain(obj(o.by)?.name) ?? null,
+    writer: obj(o.by)?.owner === true ? null : calledBy(plain(obj(o.by)?.name)) ?? null,
     // Which chat made it here; none for a version read from a folder.
     lane: o.followed ? null : str(obj(o.by)?.lane),
     // When it was made, the verdict on it (status, words, who, when; withheld ones left out) and the
     // file it was exported as (its id and name, and the owner's download address when the read gives one).
     date: str(o.date),
+    saved: str(obj(o.followed)?.changed),
     verdict: verdictOf(o.verdict),
     file: exportOf(o.export),
     // What it broke of what he keeps and locked, in one line, long and short (kept.js), when it did.
@@ -143,6 +151,7 @@ function seconds(v) {
 }
 
 // A choice: a decision, a scene's versions, or a run's versions (kind run), which are picked with
+// the run: each of those keeps its run, and its id is the file it is.
 function choiceOf(c, made) {
   const o = obj(c);
   const id = str(o?.id);
@@ -158,10 +167,11 @@ function choiceOf(c, made) {
     if (!str(v?.id) || seen.has(v.id)) continue;
     if (run && !str(v.version)) continue;
     seen.add(v.id);
-    versions.push(run ? { ...versionOf({ ...v, id: v.version }, made), run, export: v.version } : versionOf(v, made));
+    // A run's options are named by their key (A, B): as versions of the scene they are the files it made.
+    versions.push(run ? { ...versionOf({ ...v, id: v.version }, made), run } : versionOf(v, made));
   }
   const passed = obj(o.relayed);
-  return { id, kind, ...(run ? { run } : {}), question: str(o.question), status: str(o.status) ?? 'open', versions,
+  return { id, kind, ...(run ? { run } : {}), question: str(o.question), status: str(o.status) ?? 'open', ruling: str(o.ruling), versions,
     // The question's background, and who asked when, as the read gives them (null when it does not);
     // the version it is about, when it names one; and, when an agent passed on his ruling from a chat,
     // who, when and his words: it waits for his own.
@@ -178,7 +188,12 @@ function sceneOf(raw, parent, depth, ctx) {
   const plays = str(obj(raw.plays)?.from) ?? 'nothing';
   const choices = list(raw.choices).map((c) => choiceOf(c, ctx.made)).filter(Boolean);
   const preview = plays === 'nothing' ? null : previewOf(raw.preview, ctx.made);
-  const versions = [...(choices.find((c) => c.kind === 'versions')?.versions ?? []), ...choices.filter((c) => c.kind === 'run' && c.status === 'open').flatMap((c) => c.versions)];
+  // The scene's versions, with those a run made on it waiting for the owner's pick, and the one he
+  // picked of a run: a file, which is in the film only once it is put there in Final Cut Pro, so it stays
+  // until what the film plays here is newer.
+  const own = choices.find((c) => c.kind === 'versions')?.versions ?? [];
+  const since = own.find((v) => v.current || v.status === 'picked')?.time ?? '';
+  const versions = [...own, ...choices.filter((c) => c.kind === 'run').flatMap((c) => (c.status === 'open' ? c.versions : c.versions.filter((v) => v.status === 'picked' && !(since > (v.time ?? '')))))];
   // What the scene plays now, its cut or the scenes inside it, is the owner's own version beside
   // the agents' when no option is the owner's: it plays until one is chosen, and is never chosen.
   // Who made a version comes from the read's `by` alone.
@@ -317,9 +332,18 @@ export function postOf(p) {
   };
 }
 
+// A version he planned and sent to a chat in one act (its ask is the next event in the log): once a chat
+// has answered that ask with a version, the plan is done, and reads as replaced by it.
+export function plansMade(film, asks) {
+  const made = new Map(list(asks).filter((a) => /^b\d+$/.test(a?.answered_ref ?? '')).map((a) => [`b${a.event - 1}`, plain(a.text)]));
+  for (const n of film.byId.values()) for (const v of n.versions) if (v.owner && v.state === 'not built' && made.has(v.branch) && made.get(v.branch) === v.direction) v.state = 'superseded';
+}
+
 export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
 
-export const makersOf = (film) => new Map([...(film?.byId.values() ?? [])].flatMap((n) => n.versions).filter((v) => v.lane && v.writer).map((v) => [v.lane, v.writer]));
+// Each chat's name as the read says it, by its lane, from the versions it made; one that is only a
+// number is left to the chats' own titles (titleOf, chapters-agents.js), which may say more.
+export const makersOf = (film) => new Map([...(film?.byId.values() ?? [])].flatMap((n) => n.versions).filter((v) => v.lane && v.writer && !onlyNumber(v.writer)).map((v) => [v.lane, v.writer]));
 
 // film's parts name current; in a part that plays nothing, its plan not built yet; else what plays.
 export const currentOf = (n) => (n?.plays === 'pick' && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;
@@ -421,16 +445,19 @@ export function pickRead(read, choiceId, optionId) {
   }
   if (!choice) refuse('That question is gone. Read the story again.');
   const isVersions = (choice.kind ?? 'versions') === 'versions';
-  if ((choice.status ?? 'open') !== 'open') refuse(isVersions ? `${nameOf(owner)} has a chosen version already.` : 'This question is answered already.');
+  // Another version in the place of the one picked: one act, which names the pick it is instead of.
+  const instead = isVersions && choice.status === 'picked' ? str(choice.ruling) : null;
+  if ((choice.status ?? 'open') !== 'open' && !instead) refuse(isVersions ? `${nameOf(owner)} has a chosen version already.` : 'This question is answered already.');
   const option = list(choice.options).find((o) => o?.id === optionId) ?? refuse('That version is gone. Read the story again.');
   choice.status = 'picked';
+  choice.ruling = null;
   for (const o of choice.options) o.status = o === option ? 'picked' : 'not picked';
   if (isVersions) {
     owner.plays = { from: 'pick', version: { branch: str(option.branch) ?? optionId } };
     if (num(option.duration_s) > 0) owner.duration_s = option.duration_s;
   }
   if (obj(copy.film)) retime(copy.film, num(copy.film.film_in_s));
-  return { read: copy, op: { op: 'story_pick', project: copy.project ?? null, choice: choiceId, option: optionId } };
+  return { read: copy, op: { op: 'story_pick', project: copy.project ?? null, choice: choiceId, option: optionId, ...(instead ? { instead } : {}) } };
 }
 
 // The live stream: `apply` says whether a message means the story should be read again. A call is

@@ -4,10 +4,13 @@
 //   /api/board/lanes           each lane's profile, with the time of its last call
 //
 // and the stream's `running` state (the calls in flight, each with its line). An agent is one lane
+// with a title, or a chat he connected (in Settings or Terminal), by the name Settings gives it, once
+// it has called. It is working while it runs a call, or when its last call is inside the daemon's own
 // active window (roles.mjs STATE_ACTIVE_MS and activity.mjs ACTIVE_MS, both ten minutes). Never
 // shown: lane ids, tool names, token counts.
 //
 import { h } from './view.js';
+import { chatName } from './chat-words.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
 const STEPS = 40;
@@ -51,16 +54,19 @@ export function createAgents(api, changed) {
         a.profiles = new Map((lanes?.lanes ?? []).map((l) => [l.lane, { first: l.first_call ?? null, last: l.last_call ?? null, model: words(l.model), calls: Number.isFinite(l.calls) ? l.calls : null, client: words(l.client?.name), part: work.get(l.lane) ?? null }]));
         const histories = await Promise.all(roles.map((r) => api.read(`/api/board/agents/${encodeURIComponent(r.role)}`).catch(() => null)));
         const byLane = new Map();
-        histories.forEach((hh, i) => {
-          for (const w of hh?.works ?? []) {
-            if (!w?.lane || !w.title || byLane.has(w.lane)) continue;
-            byLane.set(w.lane, { lane: w.lane, title: String(w.title), joined: w.time ?? null, role: roles[i], team: w.team?.id ? { id: String(w.team.id), title: words(w.team.title) } : null, lead: leadOf(w), source: words(w.source), project: words(w.project) });
+        const all = histories.flatMap((hh, i) => (hh?.works ?? []).map((w) => [w, i])).filter(([w]) => w?.lane);
+        const his = (w) => w.source === 'mint' && (w.by === 'owner' || w.by === 'lead');
+        // A title a lane has anywhere is its name, before the number or the role of one that has none.
+        for (const pass of [(w) => w.title, (w) => !w.title && his(w)]) {
+          for (const [w, i] of all) {
+            if (!pass(w) || byLane.has(w.lane)) continue;
+            byLane.set(w.lane, { lane: w.lane, title: chatName({ lane: w.lane, title: words(w.title), role: words(w.name) }), quiet: !w.title && !last.get(w.lane), joined: w.time ?? null, role: roles[i], team: w.team?.id ? { id: String(w.team.id), title: words(w.team.title) } : null, lead: leadOf(w), source: words(w.source), project: words(w.project) });
           }
-        });
+        }
         a.titles = new Map([...byLane.values()].map((x) => [x.lane, x.title]));
         const now = Date.now();
         a.list = [...byLane.values()].map((x) => ({ ...x, seen: later(x.joined, last.get(x.lane) ?? null), last: last.get(x.lane) ?? null, part: work.get(x.lane) ?? null, model: models.get(x.lane) ?? null }))
-          .filter((x) => x.seen && Date.parse(x.seen) >= midnight(now));
+          .filter((x) => !x.quiet && x.seen && Date.parse(x.seen) >= midnight(now));
         const served = new Map();
         for (const project of new Set(a.list.filter((x) => x.source === 'run' && x.project).map((x) => x.project))) {
           const r = await api.read(`/api/board/runs?${new URLSearchParams({ project, limit: '200' })}`).catch(() => null);

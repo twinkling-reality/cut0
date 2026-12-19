@@ -1,5 +1,6 @@
 // What the film holds while nothing is cut in it, from the reads the board has: which state it is in,
 // the one act that comes next, and the film a first folder makes. first.js draws it, app.js sends.
+import { calledBy } from './chat-words.js';
 const arr = (x) => (Array.isArray(x) ? x : []);
 const str = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
 // A folder being read in: waiting for its turn, its clips being looked for, the clips read.
@@ -20,7 +21,7 @@ export function factsOf({ project = null, state = null, folders = null, media = 
   return {
     project: own ? project : null, count,
     folders: arr(folders?.folders).filter((f) => f?.ingest).map((f) => ({ path: str(f.path), live: LIVE.has(f.ingest.state), line: str(f.ingest.line), waiting: str(f.ingest.waiting), wrong: str(f.ingest.wrong), got: (f.ingest.steps?.total ?? 0) > 0, again: arr(f.ingest.problems).some(worthAgain) })),
-    chats: arr(connected).filter((c) => typeof c?.lane === 'string').map((c) => ({ lane: c.lane, name: str(c.by?.name) ?? 'A chat', heard: heard.get(c.lane) ?? null }))
+    chats: arr(connected).filter((c) => typeof c?.lane === 'string').map((c) => ({ lane: c.lane, name: calledBy(str(c.by?.name)) ?? 'A chat', heard: heard.get(c.lane) ?? null }))
       .sort((a, b) => String(b.heard ?? '').localeCompare(String(a.heard ?? ''))),
     // His newest ask about the whole film.
     ask: arr(asks).filter((a) => !a.scene && !a.branch).map((a) => ({ text: str(a.text) ?? '', answer: str(a.answer_text), open: a.status !== 'answered' }))[0] ?? null,

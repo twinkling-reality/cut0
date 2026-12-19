@@ -40,7 +40,7 @@ const LIVE = new Set(['queued', 'running']);
 // What a refusal says. None carries a path.
 export const FIX = Object.freeze({
   absolute: 'folder is the absolute path of one folder of footage on this Mac, e.g. "/Volumes/Work/footage".',
-  missing: 'folder is not a folder on this Mac: give the absolute path of the folder the footage is in.',
+  missing: 'there is no folder at that path on this Mac: give the absolute path of the folder the footage is in.',
   wide: 'folder is the folder the footage is in, not a whole disk or your home folder.',
   own: 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the footage is in.',
   denied: 'folder cannot be opened: macOS did not let cut0 read it. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again.',

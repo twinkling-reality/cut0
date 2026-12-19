@@ -11,6 +11,8 @@
 //   right    a version in hand: its movie when its preview is ready (else its first shot), its
 //            name, how many shots and how long, its own line, its facts; a shot in hand: the shot
 //            large, what it is, which of how many, why it is there, its facts
+//   commands Up and Down the versions, Left and Right the shots, Space Play or Pause, the movie
+//            made first when there is none yet, Esc to the film
 // It is a place inside the film (opened by Return on a version or a part there), so FILM is the
 // current page in the row of views while it is open.
 // While the movie plays, the shot on screen is the one marked and read; pressing a shot moves the
@@ -91,6 +93,8 @@ import { renderAskPanel, ASK_WIDE } from './chapters-ask.js';
 import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, worstWords, hisCount, askFor, hearerOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 import { clipLabels } from './clips.js';
+import { HIDDEN, offFront } from './version-words.js';
+import { calledBy } from './chat-words.js';
 
 let R = null;
 export const shotsOpen = () => !!R;
@@ -136,7 +140,6 @@ const timedShot = (x) => num(x?.film_in_s) != null && num(x?.film_out_s) != null
 // (src/reasons.mjs HIDDEN): not the version's or the shot's words. Where one is kept back the
 // page says so, pale, in the film screen's words for it (chapters.js); "No reason recorded" is
 // said only where there truly is none.
-const HIDDEN = 'hidden until you pick';
 const KEPT_BACK = 'Hidden until picked';
 const told = (s) => { const t = plain(s); return t === HIDDEN ? null : t; };
 const keptBack = (s) => plain(s) === HIDDEN;
@@ -163,17 +166,6 @@ const NOTED = { agent: 'Noted by an agent' };
 
 // ---------- the film's parts and versions ----------
 
-// The engine's key for a name (work-folders/version-file.mjs nameKey): case, spaces and dashes aside.
-const nameKey = (s) => String(s ?? '').toLowerCase().replace(/[\s\-\u2010-\u2015]+/g, '');
-function offFront(label, part) {
-  const k = nameKey(part);
-  if (!k) return null;
-  for (let i = 1; i < label.length; i++) {
-    if (!/[\s\-\u2010-\u2015]/.test(label[i]) || nameKey(label.slice(0, i)) !== k) continue;
-    return label.slice(i).replace(/^[\s\-\u2010-\u2015]+/, '') || null;
-  }
-  return null;
-}
 const ownName = (v, node, x) => (x?.followed ? x.bare ?? offFront(v.label, node.name) ?? v.label : v.label);
 
 // What the story read says of a version the daemon picked up from a work folder, which the film
@@ -200,7 +192,7 @@ function extrasOf(read) {
         // else no one (story.mjs byOf: lane, role, name). A lane's own name is never shown: it
         // is the machine's word for an agent, not a name. `lane`: which chat that is, to tell
         // whether it is still there to hear him; none for a version read from a folder.
-        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: plain(o?.by?.name), lane: f ? null : plain(o?.by?.lane), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
+        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: calledBy(plain(o?.by?.name)), lane: f ? null : plain(o?.by?.lane), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
         for (const k of [o?.id, o?.branch, o?.version]) if (typeof k === 'string') by.set(k, x);
       }
     }
@@ -248,7 +240,16 @@ function partsOf(film, read) {
 }
 const rowByKey = (key) => R.parts.flatMap((p) => p.rows).find((r) => r.key === key) ?? null;
 const here = () => (R.key ? rowByKey(R.key) : null);
-const ready = (row) => (row?.v?.preview?.status === 'ready' && row.v.preview.url ? row.v.preview : null);
+// The version's preview when it is ready to play: the one made here, or the one the story read gives.
+const ready = (row) => {
+  const p = row?.v?.preview;
+  const m = p?.id ? R.made.get(p.id) : null;
+  if (m?.status === 'ready') return { ...p, status: 'ready', url: m.url };
+  return p?.status === 'ready' && p.url ? p : null;
+};
+// Whether Space plays it: it is ready, or cut0 can make it first, as on the Film screen.
+const FAILED = new Set(['failed', 'none', 'refused']);
+const canPlay = (row) => !!ready(row) || (!!row?.v?.preview?.id && !!row.v.preview.ask && !FAILED.has(R.made.get(row.v.preview.id)?.status ?? row.v.preview.status));
 
 // ---------- open and close ----------
 
@@ -271,6 +272,8 @@ export async function openShots({ api, project, title, version = null, part = nu
     fresh: 0,
     // The version's movie: its element by the preview's address, and whether it is on and paused.
     video: null, movie: null, raf: 0,
+    // The movies made here, by the preview's id, and the one he waits for after he pressed Space.
+    made: new Map(), want: null,
     // What the clips of the versions shown so far are called (readLabels).
     labels: null,
     // What he keeps and has locked, and the shots he asked back that are still open, as last read;
@@ -525,6 +528,7 @@ function pickRow(key) {
     R.goneAt = -1;
     R.goneOpen = false;
     R.refusal = null;
+    R.want = null;
     R.parts_.list.scrollTop = 0;
     R.fresh = performance.now();
   }
@@ -589,6 +593,15 @@ const base = () => {
 // page's own guess (base) only where the read gives none of these.
 function inMovie(s) {
   const [a, b] = [num(s?.movie_in_s), num(s?.movie_out_s)];
+  // A movie cut0 made of a version from a folder (it has a request) is its shots end to end, those cut0 has
+  // no clip of left out: the file's movie times are of another movie, the one saved beside it.
+  if (here()?.v.preview?.ask && (a != null || readOf(here())?.start != null)) {
+    const held = (x) => timedShot(x) && !x.missing && !x.unusable;
+    if (!held(s)) return null;
+    const list = shotsHere();
+    const from = list.slice(0, list.indexOf(s)).filter(held).reduce((n, x) => n + x.film_out_s - x.film_in_s, 0);
+    return [from, from + s.film_out_s - s.film_in_s];
+  }
   if (a != null && b != null && b >= a) return [a, b];
   if (!timedShot(s)) return null;
   const read = readOf(here());
@@ -621,7 +634,11 @@ function run(el) {
 // Space: the movie from the shot in hand (from its start with the version in hand, or with a shot
 function play() {
   closePanel();
-  const el = shotsHere().length ? videoOf() : null;
+  if (!shotsHere().length) return;
+  const p = here()?.v.preview;
+  // One with no movie yet is made first, and one whose address has run out is asked for again.
+  if (!R.movie && p?.ask && (!ready(here()) || ranOut(ready(here()).url))) { make(here()); return; }
+  const el = videoOf();
   if (!el) return;
   // A gone shot is not in the movie: with one in hand the movie starts from the version's start.
   R.goneAt = -1;
@@ -635,6 +652,33 @@ function play() {
   seek(el, R.chosen);
   run(el);
   draw();
+}
+// Whether a signed address has run out, or will within a few seconds.
+const ranOut = (url) => { const e = Number(new URL(url, location.href).searchParams.get('exp')); return e > 0 && e * 1000 < Date.now() + 5000; };
+// Has cut0 make the version's movie, as Space does on the Film screen (app.js askPreviews), and plays it
+// once it is there if he still has that version in hand. Pressed again meanwhile, nothing more is asked.
+const AGAIN_S = 1.5;
+async function make(row) {
+  const { id, ask } = row.v.preview;
+  if (!canPlay(row) || R.want === id) return;
+  const me = R;
+  me.want = id;
+  me.made.delete(id);
+  draw();
+  for (let status = 'not made'; ;) {
+    const r = await (status === 'not made' || status === 'waiting' ? me.api.post('/api/board/preview', ask) : me.api.read(`/api/board/preview/${encodeURIComponent(id)}`)).catch(() => ({ status: 'failed' }));
+    if (R !== me || me.want !== id) return;
+    status = typeof r?.status === 'string' ? r.status : 'failed';
+    if (status === 'ready' && typeof r.url === 'string') {
+      me.want = null;
+      me.made.set(id, { status, url: r.url });
+      play();
+      return;
+    }
+    if (FAILED.has(status) || status === 'ready') { me.want = null; me.made.set(id, { status: 'failed' }); draw(); return; }
+    await new Promise((go) => setTimeout(go, 1000 * AGAIN_S));
+    if (R !== me || me.want !== id) return;
+  }
 }
 // A shot chosen while the movie is on moves the movie to it. One with no time has no known place
 // in the movie: taking it in hand stops the movie, as taking a gone shot does.
@@ -1271,6 +1315,9 @@ function wordsOf(row) {
   }
   // Why his last act was not done, in cut0's own line.
   if (R.refusal) kids.push(h('p', { class: 'sv-sentence', 'data-said': 'refused', text: R.refusal }));
+  // The movie he asked for with Space, in the Film screen's words.
+  const movie = row.v.preview?.id;
+  if (movie && (R.want === movie || R.made.get(movie)?.status === 'failed')) kids.push(h('p', { class: 'sv-sentence pale', 'data-said': 'movie', text: R.want === movie ? 'Being made' : 'It could not be made' }));
   kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : kept ? 'hidden' : absent ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? (kept ? KEPT_BACK : absent ?? NO_REASON) }));
   if (liked) kids.push(h('p', { class: 'sv-sentence sv-liked', 'data-liked': liked.own ? 'his words' : 'reported', text: liked.text }));
   const dl = h('dl', { class: 'sv-rows' });
@@ -1338,6 +1385,7 @@ function drawChosen(lay, H) {
 // ---------- commands and keys ----------
 
 // At most four commands and the way out, in every view's order: the versions on the left (Up and
+// Down), the shots in the middle (Left and Right), Play or Pause when it has a movie or cut0 can make it, then his
 // one act on what is in hand, Esc. Where that makes five, the versions' arrows give way and keep
 // working. While the panel has the keys, only Return and Esc, as on the film.
 function drawCommands(lay) {
@@ -1346,7 +1394,7 @@ function drawCommands(lay) {
   const cmds = [
     R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Versions' },
     shotsHere().length + goneHere().length > 0 && { id: 'lines', keys: ['←', '→'], label: 'Shots' },
-    ready(here()) && shotsHere().length > 0 && { id: 'play', keys: ['Space'], label: R.movie && !R.movie.paused ? 'Pause' : 'Play' },
+    canPlay(here()) && shotsHere().length > 0 && { id: 'play', keys: ['Space'], label: R.movie && !R.movie.paused ? 'Pause' : 'Play' },
     own && { id: own.id, keys: [own.key], label: own.label },
     { id: 'film', keys: ['Esc'], label: 'Film' },
   ].filter(Boolean);

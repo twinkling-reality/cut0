@@ -20,6 +20,7 @@ import { underHold } from './holds.mjs';
 import { rateFor } from './frame-rate.mjs';
 import { forgettable } from './newest.mjs';
 import { facesOfFrame, saliencyOfFrame } from './face-box.mjs';
+import { versionsAgainst } from './against.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const shotsCache = forgettable();
@@ -398,6 +399,10 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
 export function createShotsViews({ store, followed = null, keeps }) {
   return {
     route(p, q) {
+      if (p === '/api/board/shots/against') {
+        for (const k of q.keys()) if (k !== 'project' && k !== 'part') throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)}: give project and part.` });
+        return versionsAgainst(store, q.get('project'), q.get('part'), { followed });
+      }
       if (p !== '/api/board/shots') return undefined;
       const project = q.get('project');
       checkProjectId(project, 'project');

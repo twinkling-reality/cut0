@@ -9,6 +9,9 @@ export const DISCONNECTED = 'Disconnected';
 export const UNTITLED = 'Untitled chat';
 export const ADD = 'Connect a chat';
 export const numbered = (n) => `Chat ${n}`;
+export const chatName = ({ lane, title = null, role = null }) => title ?? calledBy(/^chat-\d+$/.test(lane ?? '') ? lane : role ?? UNTITLED);
+export const calledBy = (name) => (/^chat-\d+$/.test(name ?? '') ? numbered(name.slice(5)) : name);
+export const onlyNumber = (name) => /^Chat \d+$/.test(name ?? '');
 export const heardWhen = (when) => `Heard ${when}`;
 
 export const SAID = [REFUSED, REFUSED_SHORT, ENDED, OLD_REFUSED, NOT_YET, DISCONNECTED, UNTITLED, ADD, 'Connected', 'Connect again', 'Disconnect'];

@@ -823,7 +823,7 @@ export function createStory({ store, previews, runner = null, followed = null })
     throw new Refusal({ field: 'choice', fix: `no choice ${JSON.stringify(choice)} in project ${project}: read the story (/api/board/story?project=${project}) for its choices.` }, 404);
   }
   function pickDraft(input, request) {
-    const { project, choice, option, text, rejected, level, lock } = input ?? {};
+    const { project, choice, option, text, rejected, level, lock, instead } = input ?? {};
     if (typeof choice !== 'string' || !choice) throw new Refusal({ field: 'choice', fix: 'choice is the id of a choice in the story: a decision id, or "versions:<scene>".' });
     if (choice.startsWith(RUN)) {
       throw new Refusal({ field: 'choice', fix: `a run's versions are picked with the run: {"op": "run_pick", "run": "${choice.slice(RUN.length)}", "version": "<export id>"}, which ends the run.` });
@@ -840,14 +840,19 @@ export function createStory({ store, previews, runner = null, followed = null })
       throw new Refusal({ field: 'choice', fix: `${scene.id} plays inside ${scene.plays.covered_by}, whose pick (${over?.id}) plays instead: reverse that pick first: {"op": "precedent", "project": "${project}", "kind": "reversal", "supersedes": ["${over?.id}"]}.` }, 409);
     }
     // Picked already: when the pick is asked for, and again as it is written. A pick of a version that
+    // changed since is no pick of what it plays now: picking again takes its place. So does one that names
+    // the standing pick it is made instead of: the owner changed their mind, in one act.
     const stale = (x) => (x?.status === 'picked' && x.options.some((o) => o.status === 'picked' && o.changed_since) ? x.ruling : null);
-    const before = stale(c);
+    if (instead !== undefined && (c.status !== 'picked' || c.ruling !== instead)) {
+      throw new Refusal({ field: 'instead', fix: c.status === 'picked' ? `the standing pick of ${choice} is ${c.ruling}, not ${JSON.stringify(instead)}: read the story again.` : `${choice} has no standing pick to take the place of: leave instead out.` }, 409);
+    }
+    const before = instead ?? stale(c);
     const once = (x) => {
-      if (x?.status !== 'picked' || (before && stale(x) === before)) return;
+      if (x?.status !== 'picked' || (before && x.ruling === before)) return;
       // A reversal is at the level of what it reverses (levels.mjs).
       const { level } = store.getPrecedent(x.ruling);
       const at = level === 'work' ? '' : `, "level": "${level}"`;
-      throw new Refusal({ field: 'choice', fix: `${choice} is picked already (${x.ruling}). To pick again, reverse that pick first: {"op": "precedent", "project": "${project}", "kind": "reversal", "supersedes": ["${x.ruling}"]${at}}.` }, 409);
+      throw new Refusal({ field: 'choice', fix: `${choice} is picked already (${x.ruling}). To pick again, name it in instead ("instead": "${x.ruling}"), or reverse that pick first: {"op": "precedent", "project": "${project}", "kind": "reversal", "supersedes": ["${x.ruling}"]${at}}.` }, 409);
     };
     once(c);
     if (!c.options.some((o) => o.id === option)) throw new Refusal({ field: 'option', fix: `option is one of ${c.options.map((o) => o.id).join(', ')}.` });

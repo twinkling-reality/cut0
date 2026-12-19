@@ -17,7 +17,7 @@ async function onFilm(name, work) {
   let f = null;
   try { f = await madeFilm(name); await work(f, chrome); } finally { await chrome.close(); await f?.d.stop(); }
 }
-const ROW = `return { names: [...document.querySelectorAll('.version-label')].map((e) => [e.querySelector('.version-label-text').textContent.replace(/ ✓$/, ''), e.querySelector('.version-state').textContent]),
+const ROW = `return { names: [...document.querySelectorAll('.version-label')].map((e) => [e.querySelector('.version-label-text').textContent.replace(/ ✓$/, ''), (e.querySelector('.version-state') ?? e.querySelector('.version-does'))?.textContent ?? '']),
   playing: document.querySelector('.chapter-large video')?.dataset.preview ?? null, status: document.querySelector('.reading-status')?.textContent ?? null };`;
 
 test('the answers of a decision that show something stand in the row, and Space plays the one he is on', { skip, timeout: 180000 }, async () => {
@@ -100,7 +100,7 @@ test('which song: the same pictures play with each, at a part and at a version t
     // Up is the version that waits, among the part's versions, and Down its answers again.
     await p.key('Up', 400);
     at = await p.seen();
-    assert.deepEqual((await p.ev(ROW)).names.map((x) => x[0]), ['Valley walk', 'Path first']);
+    assert.deepEqual((await p.ev(ROW)).names.map((x) => x[0]), ['Walk', 'Path first'], 'each by its own name, without the part\'s (Valley)');
     assert.equal(at.question, 'Which song does the walk down end on?');
     assert.ok(at.cmds.includes('↓ Answers') && at.cmds.length <= 4, at.cmds.join());
     await p.shot('hear-5-version');

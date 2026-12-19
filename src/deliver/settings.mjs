@@ -30,7 +30,7 @@ export function checkFolder(folder, { keep = [], footage = [], movies = path.joi
   if (typeof folder !== 'string' || !folder || folder.length > 1024 || folder.includes('\0') || !path.isAbsolute(folder)) bad('folder is the absolute path of one folder on this Mac, e.g. "/Volumes/Work/films", or null for cut0\'s own.');
   const at = folderPlace(folder, { keep });
   if (!at.named) bad('folder is the absolute path of one folder on this Mac, as the Finder shows it.');
-  if (!at.dir) bad('folder is not a folder on this Mac: make it first, then name it here.', 404);
+  if (!at.dir) bad('there is no folder at that path on this Mac: make it first, then name it here.', 404);
   if (at.home || at.disk && at.real === path.parse(at.real).root) bad('folder is a folder for the films, not the whole disk or your home folder.');
   if (at.own) bad('folder is, holds or sits in a folder cut0 keeps its own files in: name a folder of your own.');
   if (inLibrary(at.real)) bad('folder is inside a Final Cut library, and cut0 never writes there.');

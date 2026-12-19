@@ -141,7 +141,7 @@ test('none, two and thirty kept in one version: the words under the pictures, un
     }
     for (const n of [2, 30]) assert.deepEqual([at[n].top, { ...at[n].facts, Kept: undefined }, at[n].commands, at[n].rows], [at[0].top, { ...at[0].facts, Kept: undefined }, at[0].commands, at[0].rows], `${size}: at rest ${n} kept shots add nothing but their words`);
     assert.deepEqual([at[2].facts.Kept, Object.values(at[2].film).filter((x) => / Kept$/.test(x)).length], [undefined, 2]);
-    assert.deepEqual([at[0].commands, Object.values(at[0].film).some((x) => /Kept/.test(x))], [['↑↓ Versions', '←→ Shots', 'K Lock', 'Esc Film'], false]);
+    assert.deepEqual([at[0].commands, Object.values(at[0].film).some((x) => /Kept/.test(x))], [['←→ Shots', 'Space Play', 'K Lock', 'Esc Film'], false]);
   }
 }));
 

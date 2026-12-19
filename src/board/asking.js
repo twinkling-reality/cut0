@@ -63,7 +63,7 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
     answer('No', { op: 'run_decline', run: of.run });
   } else if (x.kind === 'pick') {
     out.question = of.question ?? 'Versions to choose from';
-    for (const v of of.versions) answer(v.label, { op: 'run_pick', run: of.run, version: v.export }, v.direction);
+    for (const v of of.versions) answer(v.label, { op: 'run_pick', run: of.run, version: v.id }, v.direction);
   } else if (x.kind === 'change') {
     out.question = changeWords(of, film);
     out.more = of.reason;
