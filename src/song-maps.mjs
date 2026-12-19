@@ -11,6 +11,7 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { rateFor, continuesAcross } from './frame-rate.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const songMapsCache = new WeakMap();
@@ -274,7 +275,7 @@ export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER
   store.needProject(project);
 
   const head = store.head?.()?.hash ?? null;
-  const visKey = `${project}\0${isOwner ? 'O' : 'A'}`;
+  const visKey = `${project}\0${readerKey(reader, project)}`;
   let snap = null;
   if (head) {
     let entry = songMapsCache.get(store);

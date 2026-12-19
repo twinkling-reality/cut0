@@ -17,6 +17,7 @@ import {
   deriveMotionFacts, deriveLoudnessFacts, deriveSpeechSilenceFacts, deriveSoundEventFacts,
 } from './derived-audio.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
+import { readerKey } from '../reader-key.mjs';
 
 // ---------- Analyzer Inventory & Non-Destructive Run/Version Comparison ----------
 
@@ -183,7 +184,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
 
   const { asset = null, layer = null, extractor = null, run_a = null, run_b = null, limit = 100 } = opts;
   const head = store.head?.()?.hash ?? null;
-  const aKey = `${project}\0${isOwner ? 'O' : 'A'}\0${asset ?? ''}\0${layer ?? ''}\0${extractor ?? ''}\0${run_a ?? ''}\0${run_b ?? ''}\0${limit}`;
+  const aKey = `${project}\0${readerKey(reader, project)}\0${asset ?? ''}\0${layer ?? ''}\0${extractor ?? ''}\0${run_a ?? ''}\0${run_b ?? ''}\0${limit}`;
   if (head) {
     let entry = analyzersCache.get(store);
     if (!entry || entry.head !== head) {
@@ -226,10 +227,13 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
     });
   }
 
+  // Also include stored range_facts analyzers (agents / owner / external local VLMs), each with the facts
+  const may = (cls, ofSpeech) => Number(canSeeClass(reader, project, cls, ofSpeech));
+  const readable = isOwner ? '1' : `CASE class WHEN 'D' THEN ${may('D')} WHEN 'P' THEN CASE WHEN lower(kind) LIKE '%speech%' THEN ${may('P', true)} ELSE ${may('P')} END ELSE 0 END`;
   const storedFactAnalyzers = store.db.prepare(`
     SELECT COALESCE(analyzer, author) AS analyzer, analyzer_version AS version, source, COUNT(*) AS facts, COUNT(DISTINCT asset) AS assets
     FROM range_facts
-    WHERE project = ? AND superseded_by IS NULL ${asset ? 'AND asset = ?' : ''}
+    WHERE project = ? AND superseded_by IS NULL AND ${readable} ${asset ? 'AND asset = ?' : ''}
     GROUP BY COALESCE(analyzer, author), analyzer_version, source
     ORDER BY facts DESC
   `).all(...(asset ? [project, asset] : [project]));

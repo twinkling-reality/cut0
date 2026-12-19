@@ -12,6 +12,7 @@ import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { peoplePerMoment } from './people-moments.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 export const FLAG_KINDS = Object.freeze(['number_plate', 'readable_sign', 'private_talk', 'food', 'strangers']);
@@ -47,7 +48,7 @@ export function parseFlagsQuery(q) {
 function buildFlagsSnapshot(store, project, reader) {
   const isOwner = !!reader.owner;
   const head = store.head?.()?.hash ?? null;
-  const visKey = `${project}\0${isOwner ? 'O' : 'A'}`;
+  const visKey = `${project}\0${readerKey(reader, project)}`;
   if (head) {
     let entry = flagsCache.get(store);
     if (!entry || entry.head !== head) {

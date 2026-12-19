@@ -9,6 +9,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const speechMetaCache = new WeakMap();
@@ -92,7 +93,7 @@ export function parseSpeechMetaQuery(q) {
 function buildSpeechMetaSnapshot(store, project, reader) {
   const isOwner = !!reader.owner;
   const head = store.head?.()?.hash ?? null;
-  const visKey = `${project}\0${isOwner ? 'O' : 'A'}`;
+  const visKey = `${project}\0${readerKey(reader, project)}`;
   if (head) {
     let entry = speechMetaCache.get(store);
     if (!entry || entry.head !== head) {

@@ -12,6 +12,7 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MUSIC_LABEL_RE = /music|singing|song|guitar|piano|drum|percussion|synth|orchestra|band|melody|beat/i;
@@ -323,7 +324,7 @@ export function measureReferenceAsset(store, project, assetId, { reader = OWNER_
   if (!asset) return null;
   const isOwner = !!reader.owner;
   const head = store.head?.()?.hash ?? null;
-  const cacheKey = `${project}\0${assetId}\0${isOwner ? '1' : '0'}`;
+  const cacheKey = `${project}\0${assetId}\0${readerKey(reader, project)}`;
   if (head) {
     let slot = refMetricsCache.get(store);
     if (!slot || slot.head !== head) { slot = { head, byKey: new Map() }; refMetricsCache.set(store, slot); }

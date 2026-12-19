@@ -20,6 +20,7 @@ import { continuityOf } from './continuity.mjs';
 import { createProjectContext, filmForReader, resolveRef } from './compare.mjs';
 import { extractorActor } from './store.mjs';
 import { FILM } from './scenes.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const checksCache = new WeakMap();
@@ -506,7 +507,7 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
 
   const { exportId = null, version = null, scene = null } = opts;
   const head = store.head?.()?.hash ?? null;
-  const cacheKey = `${project}\0${exportId ?? ''}\0${version ?? ''}\0${scene ?? ''}\0${isOwner ? 'O' : 'A'}`;
+  const cacheKey = `${project}\0${exportId ?? ''}\0${version ?? ''}\0${scene ?? ''}\0${readerKey(reader, project)}`;
   if (head) {
     let entry = checksCache.get(store);
     if (!entry || entry.head !== head) {

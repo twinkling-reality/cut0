@@ -8,6 +8,7 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const placesCache = new WeakMap();
@@ -42,7 +43,7 @@ export function parsePlacesQuery(q) {
 function buildPlacesSnapshot(store, project, maxGapS, reader) {
   const isOwner = !!reader.owner;
   const head = store.head?.()?.hash ?? null;
-  const visKey = `${project}\0${isOwner ? 'O' : 'A'}\0${maxGapS}`;
+  const visKey = `${project}\0${readerKey(reader, project)}\0${maxGapS}`;
   if (head) {
     let entry = placesCache.get(store);
     if (!entry || entry.head !== head) {

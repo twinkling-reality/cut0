@@ -17,6 +17,7 @@ import { projectSongMaps } from './song-maps.mjs';
 import { formatClock } from './export-checks.mjs';
 import { FILM } from './scenes.mjs';
 import { MEASURES } from './learning.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const tasteCache = new WeakMap();
@@ -112,7 +113,7 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
   store.needProject(project);
 
   const head = store.head?.()?.hash ?? null;
-  const cacheKey = `${project}\0${versionRef}\0${isOwner ? 'O' : 'A'}`;
+  const cacheKey = `${project}\0${versionRef}\0${readerKey(reader, project)}`;
   if (head) {
     let entry = tasteCache.get(store);
     if (!entry || entry.head !== head) {

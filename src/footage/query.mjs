@@ -2,6 +2,8 @@
 import { Refusal, checkProjectId } from '../refusal.mjs';
 import { round6, rangeUri } from '../records.mjs';
 import { scopeOf } from '../scene-work.mjs';
+import { notSearched } from '../not-searched.mjs';
+import { readerKey } from '../reader-key.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { vlmSearchText } from '../vlm.mjs';
 import {
@@ -27,7 +29,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   store.needProject(project);
 
   const head = !visualHits && !bound ? (store.head?.()?.hash ?? null) : null;
-  const qfKey = head ? `${project}\0${isOwner ? 'O' : `A:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}\0${JSON.stringify(opts)}` : null;
+  const qfKey = head ? `${project}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}\0${JSON.stringify(opts)}` : null;
   if (head && qfKey) {
     let entry = queryFootageCache.get(store);
     if (!entry || entry.head !== head) {
@@ -134,7 +136,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       count: 0,
       matches: [],
       withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project',
-      line: `0 matches in ${project} (speech_q withheld until share.speech is turned on).`,
+      line: notSearched(['speech'], { because: reader.unread?.(project) ?? null }),
     };
   }
 

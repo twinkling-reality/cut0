@@ -13,6 +13,7 @@ import { Store as FcpLibraryCopyStore } from './reader.mjs';
 import { FILM } from '../scenes.mjs';
 import { frameRate } from '../scene-tree.mjs';
 import { fpsOfRate } from '../frame-rate.mjs';
+import { readerKey } from '../reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const readbackCache = new WeakMap();
@@ -174,7 +175,7 @@ export function readbackProjectVersion(store, project, opts = {}, reader = OWNER
   const versionRef = opts.version || FILM;
   const seqRef = opts.sequence || null;
   const head = store.head?.()?.hash ?? null;
-  const cacheKey = `${project}\0${versionRef}\0${seqRef ?? ''}\0${isOwner ? 'O' : 'A'}`;
+  const cacheKey = `${project}\0${versionRef}\0${seqRef ?? ''}\0${readerKey(reader, project)}`;
   if (head) {
     let entry = readbackCache.get(store);
     if (!entry || entry.head !== head) {

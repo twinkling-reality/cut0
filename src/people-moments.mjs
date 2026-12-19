@@ -13,6 +13,7 @@ import { scopeOf } from './scene-work.mjs';
 import { facesOfProject } from './faces.mjs';
 import { rankMoments } from './moments.mjs';
 import { overlaps } from './holds.mjs';
+import { readerKey } from './reader-key.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const peopleMomentsCache = new WeakMap();
@@ -41,7 +42,7 @@ function buildPeopleMomentsSnapshot(store, project, reader) {
   const isOwner = !!reader.owner;
   const head = store.head?.()?.hash ?? null;
   const meSetting = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const visKey = `${project}\0${isOwner ? 'O' : 'A'}\0${meSetting}`;
+  const visKey = `${project}\0${readerKey(reader, project)}\0${meSetting}`;
   if (head) {
     let entry = peopleMomentsCache.get(store);
     if (!entry || entry.head !== head) {
