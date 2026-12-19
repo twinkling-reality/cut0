@@ -349,3 +349,41 @@ test('a moment shown five times is one finding with its five places, in every re
   await f.save('Opening', 'v3', cut(...list, ['talk', 1, 3], ['boat', 1, 4]));
   assert.match(await hear(session, agent), /- Shown twice: 1 to 4 s of a0000000000000001 in shot 1 \(0:00\.0\), shot 3 \(0:05\.0\), shot 7 \(0:14\.0\), shot 9 \(0:19\.0\) and 2 more places\./);
 });
+
+test('the same words in two clips are asked about at the save, once, and are no finding; not where speech is not shared, and not where the owner kept both', async () => {
+  const f = await film(['Opening', 'Market']);
+  const says = (name, from, text) => {
+    const words = text.split(' ').map((w, i) => [from + i / 2, from + i / 2 + 0.4, w]);
+    const run = d.store.startRun(extractorActor('speech', 'test', '1'), f.project, { asset: C[name], params: {} });
+    d.store.observe(run, [{ name: 'speech.text', about: { asset: C[name], in: String(from), out: String(words.at(-1)[1]) }, value: { text, words } }]);
+  };
+  says('talk', 2, 'Well, we took the long road over the hill.');
+  says('lamp', 10, 'So we took the long road, over a bridge');
+  says('rope', 5, 'and the long road was closed');
+  const agent = /Bearer (\S+?)"/.exec(ok(await ownerPost(d, 'connect', { project: f.project })).connect.line)[1];
+  const session = 'takes';
+  await hear(session, agent);
+  const m1 = await f.save('Market', 'v1', cut(['net', 1, 3], ['lamp', 10, 15]));
+  await hear(session, agent);
+  const told = async (id) => (await faults({ version: id }, agent)).text.split('\n').filter((x) => /same words/.test(x));
+  const one = await f.save('Opening', 'v1', cut(['talk', 2, 7], ['rope', 5, 8]));
+  assert.deepEqual(await told(one), [], 'what is said is not shared with agents');
+  ok(await ownerPost(d, 'setting', { project: f.project, name: 'share.speech', value: true }));
+  const line = (n, at) => `- To look at, the same words in two clips, which may be two takes of one moment: shot ${n} (${at}) and part ${f.S.Market}, named "Market" (0:02.0).`;
+  assert.deepEqual(await told(one), [line(1, '0:00.0')], 'three words in a row are no more than a saying');
+  const c = await f.board('continuity', `&version=${one}`);
+  assert.deepEqual([c.same_words, c.findings.filter((x) => /words/.test(x.message)).length], [undefined, 0], 'a question is no finding');
+  // New in the version that brings it in, and not told again by the next.
+  await hear(session, agent);
+  await f.save('Opening', 'v2', cut(['gull', 1, 3], ['net', 10, 12]));
+  await hear(session, agent);
+  await f.save('Opening', 'v3', cut(['gull', 1, 3], ['net', 10, 12], ['talk', 2, 7]));
+  assert.match(await hear(session, agent), /- To look at, the same words in two clips/);
+  const v4 = await f.save('Opening', 'v4', cut(['gull', 1, 4], ['net', 10, 12], ['talk', 2, 7]));
+  assert.doesNotMatch(await hear(session, agent), /same words/);
+  // The part of the sentence that is cut away is not said.
+  assert.deepEqual(await told(await f.save('Opening', 'v5', cut(['talk', 2, 4]))), []);
+  ok(await ownerPost(d, 'keep', { project: f.project, version: m1, shot: 2, scene: f.S.Market }));
+  ok(await ownerPost(d, 'keep', { project: f.project, version: v4, shot: 3, scene: f.S.Opening }));
+  assert.deepEqual(await told(v4), []);
+});

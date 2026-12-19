@@ -34,6 +34,7 @@ const bySame = {
     && !!sharedMoment({ from: a.overlap.in_s, to: a.overlap.out_s }, { from: b.overlap.in_s, to: b.overlap.out_s }),
   mid_word_cut: (a, b) => a.asset === b.asset && a.edge === b.edge && a.word_in_s === b.word_in_s,
   adjacent_same_moment: (a, b) => [0, 1].every((i) => a.clips[i].asset === b.clips[i].asset && !!sharedMoment(spanOf(a.clips[i]), spanOf(b.clips[i]))),
+  same_words: (a, b) => [0, 1].every((i) => a.occurrences[i].asset === b.occurrences[i].asset && !!sharedMoment(spanOf(a.occurrences[i]), spanOf(b.occurrences[i]))),
   join_level_jump: (a, b) => a.from_asset === b.from_asset && a.to_asset === b.to_asset && a.delta_lu * b.delta_lu > 0,
 };
 
@@ -59,7 +60,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
   // What the checks of the film find in a version (continuity.mjs), as a lane may read it: by check, only
   // what the version before did not have already (then; none to say all). Null when it may not read it.
   function found(project, b, reader, then) {
-    const read = (branch, as) => aside(project, 'What the checks find in a version', () => continuityOf(store, project, { version: branch, reader: as }));
+    const read = (branch, as) => aside(project, 'What the checks find in a version', () => continuityOf(store, project, { version: branch, reader: as, asks: true }));
     const fresh = (as, shown = () => true) => {
       const now = read(b.id, as);
       if (!now) return null;
@@ -87,7 +88,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     // What its file says is meant is counted, not told: meant is also what a file lists as changed.
     const twice = c.duplicate_footage.filter((x) => !x.meant);
     const meant = c.duplicate_footage.filter((x) => x.meant?.by === 'version').length;
-    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, unsaid = 0 } = c;
+    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, same_words: words, unsaid = 0 } = c;
     const loud = [...level].sort((a, b) => b.abs_delta_lu - a.abs_delta_lu);
     return [
       twice.length ? { key: 'twice', text: `Shown twice: ${some(twice, all)}${meant ? ` ${meant} more in a stretch its file says is meant.` : ''}` }
@@ -96,6 +97,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
       unsaid ? { key: 'word', text: 'Something about its spoken words is left out here: the owner does not share what is said with agents.' } : null,
       near.length ? { key: 'near', text: `The same clip again ${near.some((x) => x.between) ? 'within a few shots' : 'in the next shot, at the same moment'}: ${some(near, (x) => `${shot(x.clips[0].shot, x.clips[0].film_in_s)} and ${shot(x.clips[1].shot, x.clips[1].film_in_s)}`)}` } : null,
       loud.length ? { key: 'level', text: `The sound changes at a cut: ${some(loud, (x) => `${x.delta_lu < 0 ? 'falls' : 'rises'} ${Math.round(x.abs_delta_lu)} dB at ${shot(x.shot, x.film_at_s)}`)}` } : null,
+      words.length ? { key: 'words', text: `To look at, the same words in two clips, which may be two takes of one moment: ${some(words, (x) => listed(x.occurrences.map((o) => where(o, x.occurrences[0].scene))))}` } : null,
     ].filter(Boolean);
   }
 

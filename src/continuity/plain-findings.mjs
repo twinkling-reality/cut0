@@ -16,12 +16,12 @@ import {
   DEFAULT_LOUDNESS_LU, OWNER_READER, speechAllowed, checkLoudnessThreshold,
   createCheckHelpers, continuityFullCache, contShownKey,
 } from './context.mjs';
-import { timesSaid, checkDuplicateFootage, checkAdjacentSameMoment, checkPlaceholderDone } from './duplicates.mjs';
+import { timesSaid, askSameWords, checkDuplicateFootage, checkAdjacentSameMoment, checkPlaceholderDone } from './duplicates.mjs';
 import { checkFlashFramesAndGaps, checkCameraClash, checkMidWordCut, checkClippedBeforePayoff, checkOutsideGroupFace } from './transitions.mjs';
 import { checkLoudnessJumps, checkUnduckedMusic, checkJoinLevelJump } from './loudness.mjs';
 import { checkBeatSync, checkWeakDropPick, checkSongFadeCut, checkSongMidPhraseCut, buildSongJoins } from './beat-sync.mjs';
 
-export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null, preloaded = null } = {}) {
+export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null, preloaded = null, asks = false } = {}) {
   if (!reader) throw new Error('continuityOf needs a reader');
   checkProjectId(project, 'project');
   const threshold = checkLoudnessThreshold(loudnessLu, 'loudness_lu');
@@ -45,7 +45,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
     const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${contShownKey(reader.shown)}`;
     const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
-    fullCacheKey = `${project}\n${scene ?? ''}\n${version ?? ''}\n${threshold}\n${visKey}\n${scopeKey}\n${allowKey}`;
+    fullCacheKey = `${project}\n${scene ?? ''}\n${version ?? ''}\n${threshold}\n${visKey}\n${scopeKey}\n${allowKey}${asks ? '\nasks' : ''}`;
     const hit = fullCacheSlot.entries.get(fullCacheKey);
     if (hit) return hit;
   }
@@ -514,6 +514,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     loudness_jumps,
     join_level_jump,
     adjacent_same_moment,
+    ...(asks ? { same_words: askSameWords({ uses, near: adjacent_same_moment, isOwner, helpers, ctx, clipOf, sceneNameOf }) } : {}),
     weak_drop_pick,
     song_fade_cut,
     song_mid_phrase_cut,

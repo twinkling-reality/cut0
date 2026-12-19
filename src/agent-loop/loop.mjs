@@ -44,7 +44,7 @@ const HANDED_MS = 5000;
 const BRIEF = 'brief';
 const SEEN = 'seen';
 const QUIET = Object.freeze({ text: '' });
-const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
+const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 // The tools a chat's own program calls by itself: counted apart from what the agent asks, and in no

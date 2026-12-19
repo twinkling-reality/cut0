@@ -51,10 +51,8 @@ export function sameMoments(uses, asked = () => true) {
 export const timesSaid = (n) => (n === 2 ? 'twice' : `${n} times`);
 const MOST_RANGES = 4;
 
-// uses: every use of a clip, [{ it, target }]: an item, and whether it is of what is checked or of the rest
-// of the film (then only told where it comes back in what is checked). One that is meant carries meant, and is
-// no finding.
-export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings }) {
+// The uses that show a picture a reader may know of, as sameMoments takes them: [{ clip, from, to, it, target, n }].
+function picturesOf(all, { isOwner, ctx, clipOf }) {
   const uses = [];
   for (const { it, target } of all) {
     if (it.kind === 'gap' || it.kind === 'transition' || it.enabled === false) continue;
@@ -66,7 +64,14 @@ export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf
     const [tin, tout] = still ? [ZERO, it.duration] : [it.sourceIn, it.sourceOut];
     uses.push({ clip: clipOf(it.asset), from: tin.toNumber(), to: tout.toNumber(), tin, tout, it, target, n: uses.length });
   }
+  return uses;
+}
 
+// uses: every use of a clip, [{ it, target }]: an item, and whether it is of what is checked or of the rest
+// of the film (then only told where it comes back in what is checked). One that is meant carries meant, and is
+// no finding.
+export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings }) {
+  const uses = picturesOf(all, { isOwner, ctx, clipOf });
   const duplicate_footage = [];
   for (const { uses: of, from, to } of sameMoments(uses, (x, y) => x.target || y.target)) {
     // What is checked first, then in the order of the film.
@@ -131,6 +136,38 @@ export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf
   // In the order of the film.
   duplicate_footage.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1]);
   return duplicate_footage.map(({ order: _order, ...dup }) => dup);
+}
+
+// This many words in a row, said in two clips, may be one moment from two takes or two cameras. Measured on
+// written English, for want of speech: 40 to 75 of 100 second takes are found, by how well the words were
+// heard, and about 1 in 10 said is another moment, more where phrases are fixed. 4 words: 1 in 4 is wrong;
+// 7 words: half as many are found. Too often wrong for a finding.
+const SAME_WORDS = 5;
+
+// Shots of two clips in which the same words are said: [{ occurrences: [first, second] }], each as rangeEntry
+// gives it. A question for who cuts, no finding: a saying, a song and a sentence somebody likes come back
+// too. One that is meant (as in meantTwice) is not asked, nor what near says of two neighbours already.
+export function askSameWords({ uses: all, near, isOwner, helpers, ctx, clipOf, sceneNameOf }) {
+  const told = new Set(near.map((x) => x.clips.map((c) => `${c.asset} ${c.film_in_s}`).join(' ')));
+  const place = (u) => { const r = rangeEntry(u.it, sceneNameOf); return `${r.asset} ${r.film_in_s}`; };
+  const by = new Map(); // words in a row: the uses that say them
+  const asked = new Map();
+  for (const u of picturesOf(all, { isOwner, ctx, clipOf }).sort((a, b) => Number(b.target) - Number(a.target) || a.n - b.n)) {
+    const said = helpers.speechInfoOf(u.it.asset).words.filter(([a, b]) => a >= u.from && b <= u.to).sort((a, b) => a[0] - b[0])
+      .map((w) => w[2].toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')).filter(Boolean);
+    for (let i = 0; i + SAME_WORDS <= said.length; i++) {
+      const run = said.slice(i, i + SAME_WORDS);
+      // One word over and over is a noise to who wrote it down.
+      if (new Set(run).size < SAME_WORDS - 1) continue;
+      const key = run.join(' ');
+      const first = by.get(key);
+      if (!first) { by.set(key, u); continue; }
+      if (first.clip === u.clip || !first.target || asked.has(`${first.n} ${u.n}`)) continue;
+      if (helpers.meantTwice([first, u], clipOf) || told.has(`${place(first)} ${place(u)}`)) continue;
+      asked.set(`${first.n} ${u.n}`, { occurrences: [first, u].map((x) => rangeEntry(x.it, sceneNameOf)) });
+    }
+  }
+  return [...asked.values()];
 }
 
 // One clip that comes back after no more than this many other shots is said. Measured on cuts of 60 shots in

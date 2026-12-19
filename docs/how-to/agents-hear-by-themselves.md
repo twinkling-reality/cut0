@@ -56,8 +56,10 @@ another part; a cut inside a spoken word; one clip again within a few shots; the
 rises at a cut. Each is one line with the two worst places and the address of the rest, and only what the
 version before did not have already. A moment shown twice is quiet when the file lists its stretch as
 [`meant`](work-folders.md), when you kept both as shots of their parts, or when you gave the version, or
-both, the verdict keep. It says what and where, never that it is wrong. With `share.speech`
-off the chat hears that something about the spoken words is left out, and no more.
+both, the verdict keep. It says what and where, never that it is wrong. Last comes a question, which is
+no finding and on no list: the same words said in two clips, which may be two takes of one moment, or
+only a saying. With `share.speech` off the chat hears that something about the spoken words is left out,
+and no more.
 
 A version is checked when its file is in [a folder cut0 follows](work-folders.md), or when it was made
 with cut0's tools. What an agent or a file wrote is always said to be theirs, never yours.
