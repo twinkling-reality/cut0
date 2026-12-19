@@ -145,9 +145,9 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         const finished = jobs().filter((j) => j.status === 'done' && !['scan', 'segment'].includes(j.kind)).map((j) => `${j.id} ${j.ended}`);
         t.put('ffmpeg');
         await p.key('enter');
-        await row('3 clips');
+        await row('1 clip, 1 still, 1 sound');
         r = await p.ev(DETAIL);
-        assert.deepEqual([r.value, r.fault, r.said, r.facts, r.commands], ['3 clips', false, null, [['Path', folder]], ['Groups', 'Settings', 'Take out', 'Add footage']]);
+        assert.deepEqual([r.value, r.fault, r.said, r.facts, r.commands], ['1 clip, 1 still, 1 sound', false, null, [['Path', folder]], ['Groups', 'Settings', 'Take out', 'Add footage']]);
         await p.shot('read-in');
         const now = jobs();
         assert.deepEqual(finished.filter((x) => !now.some((j) => `${j.id} ${j.ended}` === x)), [], 'no finished step ran twice');

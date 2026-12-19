@@ -7,8 +7,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, bearer, tool, ROOT } from './helpers.mjs';
+import { atTerminal, tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, bearer, tool, ROOT } from './helpers.mjs';
 import { madeTools } from './made-tools.mjs';
 import { runDoctor, doctorText } from '../src/doctor.mjs';
 import { NEEDS } from '../src/needs.mjs';
@@ -110,18 +109,19 @@ test('no ffprobe: the scan fails and says that, nothing is queued while it is mi
 
 test('the ingest command says the daemon\'s reason in one line, and the same command reads the folder in once the tool is there', async () => {
   const f = await footage(['clip30.mp4', 'still.jpg']);
-  const ingest = () => new Promise((resolve) => {
-    execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'ingest', '--project', f.project, '--folder', f.folder, '--data', d.dataDir, '--keys', d.keyDir],
-      { env: { HOME: dir, PATH: process.env.PATH }, cwd: dir }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
-  });
+  // As the person types it: asked for by a program, the same command waits for the person's yes.
+  const ingest = () => atTerminal([process.execPath, path.join(ROOT, 'bin', 'cut0.mjs'), 'ingest', '--project', f.project, '--folder', f.folder, '--data', d.dataDir, '--keys', d.keyDir],
+    { env: { HOME: dir, PATH: process.env.PATH }, cwd: dir });
   t.take('ffprobe');
   const no = await ingest();
-  assert.deepEqual([no.code, no.stderr], [2, '2 files were not read: ffprobe is missing. Fix: brew install ffmpeg. Then run this again.\n']);
+  assert.equal(no.code, 2, no.out);
+  assert.equal(no.out.trimEnd().split('\n').at(-1), '2 files were not read: ffprobe is missing. Fix: brew install ffmpeg. Then run this again.');
   t.put('ffprobe');
   await fresh();
   const yes = await ingest();
-  assert.deepEqual([yes.code, yes.stderr], [0, ''], yes.stderr);
-  assert.match(yes.stdout, new RegExp(`${f.project} now holds 1 video and 1 still\\.`));
+  assert.equal(yes.code, 0, yes.out);
+  assert.doesNotMatch(yes.out, /not read|Fix:/);
+  assert.match(yes.out, new RegExp(`${f.project} now holds 1 video and 1 still\\.`));
   await d.ingest.idle();
   assert.equal((await f.row()).state, 'done');
 });
