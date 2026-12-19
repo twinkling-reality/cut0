@@ -158,19 +158,19 @@ const KINDS = {
   },
   song_mid_phrase_cut: {
     name: 'Music cut mid-phrase',
-    says: (f) => `The music ${f.detail?.edge === 'entry' ? 'comes in' : 'stops'} in the middle of a phrase.`,
-    can: (f) => (f.detail?.edge === 'entry' ? 'Let it come in where a phrase starts, or fade it in.' : 'Let it play to the end of the phrase, or fade it out.'),
+    says: (f) => `The music ${f.detail?.edge === 'entry' ? 'starts' : 'stops'} in the middle of a phrase.`,
+    can: (f) => (f.detail?.edge === 'entry' ? 'Start it at the beginning of a phrase, or fade it in.' : 'Let it play to the end of the phrase, or fade it out.'),
   },
   clipped_before_payoff: {
     name: 'Cut before the payoff',
-    says: (f) => `The shot ends ${span(f.detail?.clipped_by_s)} before the moment it builds to is over.`,
+    says: (f) => `The shot ends ${span(f.detail?.clipped_by_s)} before its moment is over.`,
     can: (f) => `Let it run ${span(f.detail?.clipped_by_s)} longer.`,
     rows: (f) => [(f.detail?.label || f.detail?.kind) && ['Moment', cap(f.detail.label ?? f.detail.kind)]],
   },
   outside_group_face: {
     name: 'Face outside the group',
-    says: () => 'This face is in this one clip and in no other.',
-    can: () => 'Use another shot if this person should not be in the film.',
+    says: () => 'This person is seen in one clip only.',
+    can: () => 'Use another shot if they should not be in the film.',
   },
 };
 // A place as a person says it: "4:12 in The long drive north", the part left out where it is the one named
