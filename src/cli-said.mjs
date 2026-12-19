@@ -72,7 +72,7 @@ export function plainError(e, { named = [], data = null } = {}) {
   if (/^cut0 will not start: /.test(e?.message ?? '')) return { line: e.message, code: 2 };
   if (e?.code === 'ERR_SQLITE_ERROR' && data) {
     const db = path.join(data, 'cut0.db');
-    if (e.errcode === 11 || e.errcode === 26) return { line: `${db} is not a database cut0 can read. Put the newest file from the backups folder in its place, as docs/how-to/back-up-and-restore.md says, or name another data folder with --data.`, code: 2 };
+    if (e.errcode === 11 || e.errcode === 26) return { line: `${db} is not a database cut0 can read. Put a backup in its place with: node bin/cut0.mjs restore (docs/how-to/back-up-and-restore.md), or name another data folder with --data.`, code: 2 };
     if (e.errcode === 13) return { line: `The disk ${data} is on is full. Free some space, then run this again.`, code: 2 };
   }
   const roots = [...named, ...(data ? [data] : [])].filter((p) => typeof p === 'string' && p).map((p) => path.resolve(p));

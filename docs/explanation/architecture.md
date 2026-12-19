@@ -15,8 +15,24 @@ the newest event's id and hash beside it. At every start the daemon checks the c
 head, refuses to start if either does not match, and rebuilds every view from the log and
 compares. Tokens, settings and holds are read from the log, never from view rows.
 
-Views are tables built from the log for fast reads: assets, observations, claims, posts, story
-records, jobs. They can always be built again from the log.
+When the key is lost for good, the owner can have cut0 begin a new chain (`cut0 lost-key`). Its first
+event, of kind `chain`, is under a new key and holds one SHA-256 digest over every event before it as
+stored. From then on a start checks the earlier events against that digest and the later ones against
+the key: a change to an earlier one is noticed but not which, and what happened to them before the
+new chain cannot be proven. See [When the key of the log is lost](../how-to/lost-key.md).
+
+No version of cut0 rewrites an event, so a later version can write what an earlier one does not know.
+Before it opens a log, cut0 looks for events of a kind it does not know and for the log's format, a
+number that is raised when a known kind comes to mean something else and is then written into the log
+once, as an event of kind `log_format`. It refuses a log that is later than itself and changes
+nothing in it. See [Update cut0](../how-to/update.md).
+
+Views are tables built from the log for fast reads: assets, observations, claims, posts and story
+records. They can always be built again from the log.
+
+Jobs, what the worker does next and has done, are kept beside the log and are not part of it. Once a
+day the rows of jobs that ended well over 30 days ago, and were run again since, are taken away. Every
+failed job and the newest run of each stay, and the counts go on counting the ones that went.
 
 ## Actors
 

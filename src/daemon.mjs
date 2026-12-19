@@ -80,10 +80,12 @@ import { createDoctorViews } from './doctor.mjs';
 import { createBatches } from './batches.mjs';
 import { closeVisualWorkers } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
+import { command, defaultKeyDir, keysForStart } from './key-folder.mjs';
+import { noteFormat } from './log-check.mjs';
+import { startUpkeep } from './upkeep.mjs';
 
+export { defaultKeyDir };
 export const DEFAULT_PORT = 4756;
-// Where the keys of a data folder live unless --keys says: one folder per data folder.
-export const defaultKeyDir = (dataDir) => path.join(os.homedir(), 'Library', 'Application Support', 'cut0', crypto.createHash('sha256').update(dataDir).digest('hex').slice(0, 16));
 const SESSION_HEADER = 'x-cut0-session';
 const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const SESSION_COOKIE_MAX_AGE_S = 30 * 24 * 3600;
@@ -182,6 +184,7 @@ function fcpSource(a) {
 export async function startDaemon(opts = {}) {
   process.umask(0o077);
   const dataDir = path.resolve(opts.dataDir);
+  const keys = keysForStart(opts);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dataDir, 0o700);
   const realData = fs.realpathSync(dataDir);
@@ -193,7 +196,7 @@ export async function startDaemon(opts = {}) {
   const notes = [].concat(opts.notes ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
 
   // ---------- the key folder, the chain and the head ----------
-  const keyDir = path.resolve(opts.keyDir ?? defaultKeyDir(realData));
+  const keyDir = keys.dir;
   fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(keyDir, 0o700);
   const realKeys = fs.realpathSync(keyDir);
@@ -240,9 +243,9 @@ export async function startDaemon(opts = {}) {
         throw new Error(`cut0 will not start: ${why} Start with --accept-log only if you know why, for example after restoring a backup.`);
       };
       const keyed = store.db.prepare('SELECT 1 FROM events WHERE schema >= 2 LIMIT 1').get();
-      if (fresh && keyed) stop(`the event log was chained with a key that is not in ${realKeys}.`);
+      if (fresh && keyed) throw new Error(`cut0 will not start: the event log was chained with a key that is not in ${realKeys}.`);
       chain = store.verifyChain();
-      if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: it was changed outside the daemon.`);
+      if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: ${chain.earlier ? `${chain.why}, outside the daemon; which one cannot be told` : 'it was changed outside the daemon'}. To see what can still be proven: ${command('lost-key', '--data', realData, ...(opts.keyDir ? ['--keys', realKeys] : []))}.`);
       const now = store.head();
       const kept = readHeadFile(headFile);
       if (kept) {
@@ -264,6 +267,8 @@ export async function startDaemon(opts = {}) {
       if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
       if (opts.seed !== false) seedConcepts(store, { log });
     }
+    keys.done(log, { whole: chain.ok });
+    noteFormat(store);
   } catch (e) {
     store.close();
     throw e;
@@ -406,7 +411,7 @@ export async function startDaemon(opts = {}) {
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
   const doctorViews = createDoctorViews({
     options: () => ({
-      dataDir: realData, keyDir: realKeys, port, running: true, binDir: opts.binDir ?? path.join(realData, 'bin'),
+      dataDir: realData, keyDir: realKeys, backupDir, port, running: true, binDir: opts.binDir ?? path.join(realData, 'bin'),
       ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
       ...(opts.agent?.command?.[0] ? { agent: opts.agent.command[0] } : {}), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
       ...(opts.doctor?.options ?? {}),
@@ -974,11 +979,13 @@ export async function startDaemon(opts = {}) {
   };
 
   let backups = null;
+  let upkeep = null;
   const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
   const cleanup = async () => {
     stream.stop();
     versionResults.stop();
     backups?.stop();
+    upkeep?.stop();
     // A listen first: its page closes while its tap still holds the sound.
     await listener.stopAll();
     await batches.stopAll();
@@ -1008,11 +1015,12 @@ export async function startDaemon(opts = {}) {
     if (opts.workFolders !== false) workFolders.start();
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, log });
+    upkeep = startUpkeep({ db: store.db, dataDir: realData, log });
   } catch (e) {
     await cleanup().catch(() => {});
     throw e;
   }
-  log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
+  log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events${chain.since ? `, under a new chain from event ${chain.since} on` : ''}` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(`open the board (this link works once): ${firstLink}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,

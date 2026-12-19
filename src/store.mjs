@@ -498,7 +498,7 @@ export function openStore(file, {
       chainVerified = true;
       initialDataVersion = res.dvStart;
     }
-    return { ok: true, events: res.events, head: res.head, keyed: res.keyed };
+    return { ok: true, events: res.events, head: res.head, keyed: res.keyed, ...(res.since ? { since: res.since } : {}) };
   }
 
   // ---------- the owner's events: begin, then finish ----------
@@ -1645,7 +1645,9 @@ export function openStore(file, {
       };
     },
     jobSummary(project) {
-      const rows = db.prepare(`SELECT kind, status, count(*) AS n FROM jobs ${project ? 'WHERE project = ?' : ''} GROUP BY kind, status`).all(...(project ? [project] : []));
+      const rows = db.prepare(`SELECT kind, status, sum(n) AS n FROM (
+          SELECT kind, status, count(*) AS n FROM jobs ${project ? 'WHERE project = ?' : ''} GROUP BY kind, status
+          UNION ALL SELECT kind, status, n FROM jobs_trimmed ${project ? 'WHERE project = ?' : ''}) GROUP BY kind, status`).all(...(project ? [project, project] : []));
       const byStatus = {};
       const byKind = {};
       for (const r of rows) {

@@ -56,6 +56,8 @@ function world(name) {
   put(path.join(w.sep, 'weights', 'checkpoint-multi.ckpt'));
   w.programs[path.join(w.sep, '.venv', 'bin', 'python')] = path.join(w.sep, '.venv', 'bin', 'python');
   makeLog(w.data);
+  w.backup = (hoursAgo, head) => put(path.join(w.data, 'backups', `cut0-${new Date(Date.now() - hoursAgo * 3600000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-e${head}.db`));
+  w.lastBackup = w.backup(5, 2);
   put(path.join(w.keys, 'log.key'), SECRETS.log, 0o000);
   put(path.join(w.keys, 'head.json'), '{}');
   put(path.join(w.keys, 'fireworks.key'), SECRETS.fireworks, 0o000);
@@ -82,6 +84,7 @@ function world(name) {
     run: async (cmd, args) => { w.asked.push([cmd, ...args]); const base = path.basename(cmd); return w.answers[/^python/.test(base) ? 'python' : base](args); },
     probePort: async () => (w.port === 'silent' ? { state: 'other', silent: true } : { state: w.port }),
     statfs: async () => ({ bavail: BigInt(Math.round(w.freeGb * 1024)), bsize: 1024n * 1024n }),
+    volumeOf: async (p) => (p.includes('/backups') ? 2 : 1),
   };
   w.run = () => runDoctor(w.opts, w.deps);
   w.check = async (id) => { const r = await w.run(); return { r, c: r.checks.find((c) => c.id === id) }; };
@@ -101,6 +104,16 @@ test('with everything there, every check is ready and nothing stops the start', 
   assert.ok(w.asked.filter(([cmd]) => /python/.test(cmd)).every((a) => a[1] === '-B' && a.includes(PYTHON_NEEDS_SCRIPT)));
 });
 
+test('good backups on the disk of the data folder are ready, and the line says they do not survive that disk', async () => {
+  const w = world('one-disk');
+  assert.match((await w.check('backups')).c.line, /was made 5 hours ago; 1 event was written since\.$/);
+  w.deps.volumeOf = async () => 1;
+  const { r, c } = await w.check('backups');
+  assert.equal(c.state, 'ready');
+  assert.match(c.line, /so these backups do not survive it: start cut0 with --backups <folder on another disk> to make them there\.$/);
+  assert.equal(r.ok, true);
+});
+
 // Each need taken away: its state, that it stops the start or not, its line and its fix.
 const STOPS = true;
 const ABSENT = [
@@ -114,6 +127,7 @@ const ABSENT = [
   ['data', (w) => { const shut = path.join(w.dir, 'shut'); fs.mkdirSync(shut, { mode: 0o500 }); w.opts.dataDir = path.join(shut, 'data'); }, 'missing', STOPS, /cannot make it/, /you can write to/],
   ['database', (w) => { fs.writeFileSync(path.join(w.data, 'cut0.db'), 'not a database at all, only some words that go on'.repeat(40)); }, 'missing', STOPS, /cannot be read/, /back-up-and-restore/],
   ['database', (w) => { fs.rmSync(path.join(w.data, 'cut0.db')); makeLog(w.data, { schema: 9 }); }, 'missing', STOPS, /written by a newer cut0/, /git pull/],
+  ['log-version', (w) => { const db = new DatabaseSync(path.join(w.data, 'cut0.db')); db.exec("ALTER TABLE events ADD COLUMN kind TEXT DEFAULT 'project'; ALTER TABLE events ADD COLUMN actor_type TEXT; ALTER TABLE events ADD COLUMN actor_version TEXT; ALTER TABLE events ADD COLUMN payload TEXT; INSERT INTO events (schema, kind) VALUES (2, 'from_later')"); db.close(); }, 'missing', STOPS, /^The log was written by a newer cut0 than this one.* 1 event of the kind "from_later" \(first at event 4\)/, /git pull/],
   ['keys', (w) => { w.opts.keyDir = path.join(w.data, 'keys'); }, 'missing', STOPS, /each be outside the other/, /--keys <folder>/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'log.key')); }, 'missing', STOPS, /chained with a key/, /--keys <folder>/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'head.json')); }, 'missing', STOPS, /log head .* is missing/, /--accept-log/],
@@ -161,6 +175,13 @@ const ABSENT = [
   ['route.anthropic', (w) => { delete w.programs.claude; }, 'not_needed', false, /needs Claude Code/, /sign in/],
   ['route.fireworks', (w) => { fs.rmSync(path.join(w.keys, 'fireworks.key')); }, 'not_needed', false, /No Fireworks key/, /chmod 600/],
   ['route.fireworks', (w) => { fs.chmodSync(path.join(w.keys, 'fireworks.key'), 0o044); }, 'not_needed', false, /can be read by others/, /^chmod 600 /],
+  ['backups', (w) => { fs.rmSync(w.lastBackup); }, 'missing', false, /There is no backup in .*\/backups: 3 events of the log are kept in this data folder only\./, /^With cut0 running: node bin\/cut0\.mjs backup --data /],
+  ['backups', (w) => { fs.rmSync(w.lastBackup); w.backup(75, 2); }, 'missing', false, /^The newest of 1 in .* was made 3 days ago; 1 event was written since\.$/, /makes up for a night it missed/],
+  ['backups', (w) => { fs.rmSync(w.lastBackup); w.opts.backupDir = path.join(w.dir, 'elsewhere', 'backups'); }, 'missing', false, /There is no backup in .*\/elsewhere\/backups.* on a disk you take away, connect it\./, /cut0\.mjs backup/],
+  ['backups', (w) => { fs.rmSync(w.lastBackup); fs.writeFileSync(path.join(w.data, 'cut0.db'), 'not a database at all, only some words that go on'.repeat(40)); }, 'missing', null, /no backup in .* and cut0\.db cannot be read/, /--backups <folder>/],
+  ['backups', (w) => { const b = path.join(w.data, 'backups'); fs.chmodSync(b, 0o000); closing.push(() => fs.chmodSync(b, 0o700)); }, 'missing', false, /backups cannot be read \(EACCES\)/, /^chmod 700 /],
+  ['backups', (w) => { fs.rmSync(w.lastBackup); for (const f of fs.readdirSync(w.data)) if (f.startsWith('cut0.db')) fs.rmSync(path.join(w.data, f)); fs.rmSync(path.join(w.keys, 'log.key')); }, 'not_needed', false, /nothing in the log to back up/, /backs up the database every night/],
+  ['backups', (w) => { w.deps.volumeOf = async () => 1; fs.rmSync(w.lastBackup); w.backup(75, 2); }, 'missing', false, /3 days ago; 1 event was written since\. That is the disk the data folder is on, so these backups do not survive it: start cut0 with --backups <folder on another disk>/, /cut0\.mjs backup/],
   ['lead-token', (w) => { fs.rmSync(path.join(w.data, 'lead.token')); }, 'not_needed', false, /mints it at the first start/, /dev\.zsh start/],
   ['lead-token', (w) => { fs.chmodSync(path.join(w.data, 'lead.token'), 0o044); }, 'missing', false, /other users of this Mac can read it/, /^chmod 600 /],
   ['claude-chats', (w) => { w.opts.claudeProjects = path.join(w.dir, 'nowhere'); }, 'not_needed', false, /is not there/, /--claude-projects/],
@@ -180,8 +201,9 @@ test('each need taken away gives its state, its line and its fix, and stops the 
       assert.equal(c.state, state, c.line);
       assert.match(c.line, line);
       assert.match(c.fix, fix);
-      assert.equal(c.required, stops);
-      assert.equal(r.ok, !stops, `stops: ${r.stops}`);
+      assert.equal(c.required, stops === STOPS);
+      // null: the same fault also stops the start, in a check of its own.
+      if (stops !== null) assert.equal(r.ok, !stops, `stops: ${r.stops}`);
       if (stops) assert.ok(r.stops.includes(id));
     });
   }

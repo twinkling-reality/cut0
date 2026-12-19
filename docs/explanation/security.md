@@ -44,6 +44,12 @@ version (`run_pick`) write `run_decision` events to the log and require the pass
   read the key folder can act as the owner.
 - Whoever reaches an empty install first enrols the first passkey. That is why its fingerprint is
   shown to the owner, to keep and pin with `cut0 passkeys verify --pin`.
+- cut0 finds the key folder of a data folder that was moved by the key that made its log. It
+  compares a log with the log head its key folder last kept, in this place and in the places it was
+  moved from. A whole other log of this Mac's, put where no log was before, is not told from one you
+  put there.
+- After a [new chain](../how-to/lost-key.md), whether an event before it was changed while the key was
+  lost cannot be known.
 - The browser's prompt names the site, not the action. The board page should show the exact events
   being signed next to the button.
 

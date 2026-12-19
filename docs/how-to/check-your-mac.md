@@ -36,7 +36,7 @@ tools) says so and counts as not ready.
 
 | Feature | Needs |
 | --- | --- |
-| To start cut0 | Node.js 24; a data folder you can write to, with a database this cut0 can read; the key folder that goes with it; a free port, or cut0 already on it. |
+| To start cut0 | Node.js 24; a data folder you can write to, with a database this cut0 can read, not one a [newer cut0](update.md#go-back-to-the-earlier-version) wrote to; the key folder that goes with it; a free port, or cut0 already on it. |
 | Ingest | `ffmpeg` and `ffprobe`; 5 GB free where the data folder is, the space under which an unattended batch stops too. |
 | Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its extractor with them at the first ingest. |
 | Face matching | Python with `numpy`, `opencv-python` and `onnxruntime`; the two AuraFace files in `models/auraface-v1` in the data folder. |
@@ -46,6 +46,7 @@ tools) says so and counts as not ready.
 | Listen | macOS 14.2, the developer tools, the separation model's folder and Google Chrome. See [Listen to a clip](listen-to-a-clip.md). |
 | Ask and Agent runs | Claude Code on your `PATH`, signed in. `doctor` does not start it, so it cannot see whether it is signed in. |
 | Fireworks runs | A Fireworks key. See [Runs](../reference/runs.md#route). |
+| Backups | A backup from the last day and a half, or one that holds everything in the log. Better: in a folder on [another disk](back-up-and-restore.md#keep-them-on-another-disk). |
 | The service | Nothing more: the list says whether cut0 is installed to [start at login](start-at-login.md). |
 
 The Python is the one named by `CUT0_PYTHON`, else a Python 3.11 in its usual places, else
@@ -70,6 +71,7 @@ A file that holds a key, a token or the board link is only checked for being the
 read it. It is never opened. Of the environment, `doctor` says which names are set and never a
 value. Of your Claude Code chats it checks that the folder can be read, and opens no chat.
 
-The database is opened read-only, to read the number of its newest event. `doctor` does not check the
-log against its chain and head: cut0 does that itself when it starts, and says in its log when they
-do not match.
+The database is opened read-only. `doctor` compares the log's newest event with the log head in the key
+folder, so it says when events are missing at the end or the key folder belongs to another log. It
+does not read the whole log against its key: cut0 does that itself when it starts, and says so when
+they do not match.

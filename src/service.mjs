@@ -56,7 +56,7 @@ const SERVE_FOLDERS = ['keys', 'board', 'cache', 'backups', 'claude-projects', '
 const SERVE_FOLDER_LISTS = ['footage', 'notes'];
 const SERVE_VALUES = ['load-limit', 'qos', 'agent-model', 'max-runs', 'separate-device'];
 const SERVE_FLAGS = ['remux-hevc'];
-const ONE_START = ['accept-log', 'verify-full'];
+const ONE_START = ['accept-log', 'verify-full', 'new'];
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const unxml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');

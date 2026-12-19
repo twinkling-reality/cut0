@@ -30,8 +30,13 @@ const MOMENT_OBS = new Set(['speech.text', 'segment.moment', 'music.section', 'm
 
 export const sha256 = (s) => crypto.hash('sha256', s, 'hex');
 
+// What an event's hash is taken over: the hash before it, and its columns in the order of COLS.
+export const eventText = (prev, cols) => `${prev}\n${JSON.stringify(cols)}`;
+// One event, whole, into a digest over many: its columns, the hash before it and its own.
+export const digestRow = (digest, row) => digest.update(JSON.stringify(row)).update('\n');
+
 export function hashEvent(prev, row, hmacKey) {
-  const text = `${prev}\n${JSON.stringify(COLS.map((c) => row[c] ?? null))}`;
+  const text = eventText(prev, COLS.map((c) => row[c] ?? null));
   if (row.schema >= SCHEMA_KEYED) return hmacKey ? crypto.createHmac('sha256', hmacKey).update(text).digest('hex') : null;
   return sha256(text);
 }
@@ -301,8 +306,21 @@ export function invalidateCheckpoint(cpFile) {
   removeCheckpoint(cpFile);
 }
 
+// What an event of kind "chain" says, or null.
+export function chainPayload(text) {
+  try { const p = JSON.parse(text); return p && typeof p === 'object' && HEX64.test(p.digest) ? p : null; } catch { return null; }
+}
+
 // Check every event's hash against the one before it. Returns { ok, events, head, keyed, verified, dvStart } or failure.
+//
+// When a new chain was begun after a key was lost, the newest event of kind "chain" is its first.
+// The hashes of the events before it cannot be checked any more, as the key they were made with is
+// gone, so they are checked against the digest that event holds of all of them; it is itself under
+// the present key, like everything after it. since: the id of that event, when there is one.
 export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = false, initialDataVersion = null } = {}) {
+  const turn = db.prepare("SELECT id FROM events WHERE kind = 'chain' ORDER BY id DESC LIMIT 1").get()?.id ?? null;
+  if (incremental && turn !== null && turn > verified.id) incremental = false;
+  const before = turn !== null && !incremental ? crypto.createHash('sha256') : null;
   const dvStart = incremental ? initialDataVersion : db.prepare('PRAGMA data_version').get().data_version;
   let { id: n, hash: prev, keyed } = incremental ? verified : { id: 0, hash: ZERO, keyed: false };
   for (const row of verifyStmt.iterate(n)) {
@@ -318,15 +336,20 @@ export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = f
     if (rowPrev !== prev || rowId !== n) {
       return { ok: false, events: n, bad: rowId };
     }
+    if (before && rowId < turn) digestRow(before, row);
     row.length = 17;
-    const text = `${prev}\n${JSON.stringify(row)}`;
+    if (before && rowId < turn && schema >= SCHEMA_KEYED) { prev = rowHash; continue; }
+    const text = eventText(prev, row);
     const want = schema >= SCHEMA_KEYED ? (hmacKey ? crypto.createHmac('sha256', hmacKey).update(text).digest('hex') : null) : sha256(text);
     if (want !== rowHash) {
       return { ok: false, events: n, bad: rowId };
     }
+    if (before && rowId === turn && chainPayload(row[16])?.digest !== before.digest('hex')) {
+      return { ok: false, events: n, bad: rowId, earlier: true, why: `one of events 1 to ${rowId - 1} was changed after the new chain began at event ${rowId}` };
+    }
     prev = rowHash;
   }
-  return { ok: true, events: n, head: prev, keyed, verified: { id: n, hash: prev, keyed }, dvStart };
+  return { ok: true, events: n, head: prev, keyed, verified: { id: n, hash: prev, keyed }, dvStart, ...(turn === null ? {} : { since: turn }) };
 }
 
 // An order-free digest of each view table: its row count and a sum of row hashes.

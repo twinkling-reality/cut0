@@ -1,0 +1,79 @@
+// After a data folder was moved, every command looks in the key folder that goes with it: before the
+// copy does not talk to the cut0 of the folder it was copied from. The commands run as a person types
+// them, with a home folder made here and with the usual port shut to them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { execFile } from 'node:child_process';
+import { makeMedia, startTestDaemon, ROOT } from './helpers.mjs';
+import { tempDir } from './temp-folder.mjs';
+import { freePort } from './free-port.mjs';
+import { listBackups } from '../src/backup.mjs';
+import { keyDirOf } from '../src/key-folder.mjs';
+
+function place(tag) {
+  const dir = tempDir(`moved-${tag}`);
+  const home = path.join(dir, 'home');
+  const root = path.join(home, 'Library', 'Application Support', 'cut0');
+  fs.mkdirSync(home);
+  const env = { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? '/tmp', NODE_OPTIONS: `--import ${pathToFileURL(path.join(ROOT, 'test', 'never-the-real-port.mjs'))}` };
+  const cut0 = (...args) => new Promise((resolve) => {
+    execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), ...args], { env, cwd: dir }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr, all: stdout + stderr }));
+  });
+  const at = (...p) => path.join(dir, ...p);
+  return { dir, root, at, cut0, start: (data, port) => startTestDaemon('moved', { dataDir: at(data), keyDir: undefined, keysRoot: root, port }) };
+}
+
+test('a moved data folder: status, backup and ingest find its cut0 before and after the first start there', async () => {
+  const w = place('data');
+  await makeMedia(w.at('footage'), ['tone.wav']);
+  const [one, two] = [await freePort(), await freePort()];
+  let d = await w.start('data', one);
+  await d.stop();
+  fs.renameSync(w.at('data'), w.at('elsewhere'));
+  const commands = [['status'], ['backup'], ['ingest', '--project', 'my-film', '--folder', w.at('footage')]].map((c) => [...c, '--data', w.at('elsewhere')]);
+  for (const c of commands) {
+    const r = await w.cut0(...c);
+    assert.equal(r.code, 1, r.all);
+    assert.match(r.stderr, new RegExp(`cannot reach cut0 at http://127\\.0\\.0\\.1:${one}: it is not running\\. Start it: CUT0_PORT=${one} CUT0_DATA=`), c[0]);
+  }
+  for (const port of [two, await freePort()]) {
+    d = await w.start('elsewhere', port);
+    try {
+      assert.equal(d.keyDir, keyDirOf(w.at('elsewhere'), { root: w.root }));
+      const had = listBackups(w.at('elsewhere', 'backups')).length;
+      for (const c of commands) {
+        const r = await w.cut0(...c);
+        assert.equal(r.code, 0, `${c[0]}: ${r.all}`);
+      }
+      assert.ok(listBackups(w.at('elsewhere', 'backups')).length > had || had > 0, 'the backup is in the folder that was moved');
+      assert.ok(d.store.db.prepare("SELECT 1 FROM projects WHERE id = 'my-film'").get(), 'the footage went into its log');
+      const link = await w.cut0('board-link', '--data', w.at('elsewhere'));
+      assert.match(link.stdout, new RegExp(`^http://localhost:${port}/#code=`), link.all);
+    } finally { await d.stop(); }
+  }
+  assert.ok(!fs.existsSync(w.at('data')), 'nothing was made where it was before');
+});
+
+test('a copy that was never started does not talk to the cut0 of the folder it was copied from, and starts beside it', async () => {
+  const w = place('copy');
+  const [one, two] = [await freePort(), await freePort()];
+  let d = await w.start('data', one);
+  await d.stop();
+  fs.cpSync(w.at('data'), w.at('copy'), { recursive: true });
+  d = await w.start('data', one);
+  try {
+    const r = await w.cut0('backup', '--data', w.at('copy'));
+    assert.equal(r.code, 1, r.all);
+    assert.match(r.stderr, /cannot reach cut0 at http:\/\/127\.0\.0\.1:4756: it is not running/, 'it asks the usual port, not the other folder\'s cut0');
+    assert.deepEqual(listBackups(w.at('data', 'backups')), []);
+    const copy = await w.start('copy', two);
+    try {
+      const b = await w.cut0('backup', '--data', w.at('copy'));
+      assert.equal(b.code, 0, b.all);
+      assert.deepEqual([listBackups(w.at('copy', 'backups')).length, listBackups(w.at('data', 'backups')).length], [1, 0]);
+    } finally { await copy.stop(); }
+  } finally { await d.stop(); }
+});

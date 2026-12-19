@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const COMMANDS = ['serve', 'demo', 'doctor', 'service', 'listen-check', 'backup', 'import-board', 'import-fcp', 'board-link', 'passkeys', 'token', 'connect', 'disconnect', 'ingest',
+const COMMANDS = ['serve', 'demo', 'doctor', 'service', 'listen-check', 'backup', 'import-board', 'import-fcp', 'board-link', 'passkeys', 'lost-key', 'restore', 'token', 'connect', 'disconnect', 'ingest',
   'status', 'find', 'brief', 'read', 'md', 'propose', 'post', 'inbox', 'checkpoint', 'resume', 'export', 'relay', 'help'];
 const USAGE = `usage: cut0 <command> [options]
 
@@ -19,7 +19,7 @@ const USAGE = `usage: cut0 <command> [options]
   docs/getting-started.md goes from your own footage to a film.
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
-             [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
+             [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--new] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
              [--agent <program>] [--agent-model <name>] [--max-runs <n>]   (the claude CLI that runs Ask and Agent requests)
@@ -27,7 +27,7 @@ const USAGE = `usage: cut0 <command> [options]
   demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
                                             (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
   doctor     [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separate <dir>] [--agent <program>]
-             [--claude-projects <dir>] [--separate-device mps|cpu] [--agents <dir>] [--json]
+             [--claude-projects <dir>] [--separate-device mps|cpu] [--backups <dir>] [--agents <dir>] [--json]
                                             (what this Mac has and lacks for cut0, each with the step that fixes it;
                                              needs no daemon, changes nothing and fetches nothing;
                                              exit 0 when nothing stops cut0 from starting, 1 when something does)
@@ -42,6 +42,9 @@ const USAGE = `usage: cut0 <command> [options]
              [--separate <dir>] [--separate-device mps|cpu]
                                             (listens once on this Mac and prints the numbers; nothing is kept)
   backup                                    (a backup of the database now, with the lead token)
+  restore    [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--port 4756] [--replace]
+                                            (puts a backup in the place of the database, with cut0 stopped; without
+                                             one it lists them. --replace: also when the database holds anything newer)
   import-board --project <id> [--from http://127.0.0.1:4747]
                                             (decisions, answers and media of an earlier board, read with GET only)
   import-fcp --project <id> [--library <name>] [--backups-root <dir>] | --bundle <x.fcpbundle> | --copy <dir>
@@ -51,6 +54,9 @@ const USAGE = `usage: cut0 <command> [options]
   passkeys   verify [--data <dir>] [--pin "<fingerprint>"]...
                                             (checks every owner event against the passkeys in the log, and
                                              with pins, each passkey against the fingerprint kept at enrolment)
+  lost-key   [--data <dir>] [--keys <dir>] [--port 4756] [--start-new-chain]
+                                            (what can be done when the key of the log is not to be found; changes
+                                             nothing unless --start-new-chain is given)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
              [--project <id> [--scene <scene> | --thread <thread>]] | revoke --lane <name>
   connect    --lane <name> [the options of token mint] [--json]
@@ -73,13 +79,15 @@ const USAGE = `usage: cut0 <command> [options]
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
 
-  Every command but serve, demo, doctor, service, board-link, passkeys and listen-check talks to the daemon at --api (by
-  default on the port the cut0 of --data <dir> last started on, else http://127.0.0.1:4756) with the token in
+  Every command but serve, demo, doctor, service, board-link, passkeys, lost-key, restore and listen-check talks to the
+  daemon at --api (by default on the port the cut0 of --data <dir> last started on, else http://127.0.0.1:4756) with the token in
   CUT0_LANE_TOKEN or --token. token, connect, disconnect, ingest, status, backup, import-board and import-fcp use
   the lead's token from --data <dir>/lead.token when neither is given.
   The key folder (--keys) holds the log key, the log head, the startup checkpoint and the owner session; by default it
   is in ~/Library/Application Support/cut0. --verify-full bypasses the startup checkpoint and checks the whole chain and views.
-  --accept-log starts even when the log does not match its chain or head, and says so in the log.`;
+  A data folder that was moved finds its key folder there again.
+  --accept-log starts even when the log does not match its chain or head, and says so in the log.
+  --new starts an empty log where cut0 would ask about the one that was there before.`;
 
 function parse(argv) {
   const out = { _: [], footage: [], notes: [], phrasing: [], pin: [] };
@@ -99,10 +107,18 @@ const defaultData = () => path.resolve(HERE, '..', '..', 'cut0-data');
 
 const dataOf = (a) => path.resolve(a.data ?? defaultData());
 
+// The key folder of the data folder a command is for, found again after a move, or null while there is
+// no data folder.
 async function keysOf(a) {
   if (typeof a.keys === 'string') return path.resolve(a.keys);
-  const { defaultKeyDir } = await import('../src/daemon.mjs');
-  try { return defaultKeyDir(fs.realpathSync(dataOf(a))); } catch { return null; }
+  const { lastKeyDirOf } = await import('../src/key-folder.mjs');
+  try { return lastKeyDirOf(fs.realpathSync(dataOf(a))); } catch { return null; }
+}
+
+async function portOf(a) {
+  if (a.port !== undefined) return Number(a.port);
+  const keys = await keysOf(a);
+  return (keys && lastPort(keys)) ?? (await import('../src/daemon.mjs')).DEFAULT_PORT;
 }
 
 async function apiOf(a) {
@@ -284,13 +300,13 @@ function badOptions(a, names) {
 // The command ends once the list is out, so a lookup the system never answers (a folder on a
 // volume that went away) cannot keep it open, and a stop takes the programs it asked with it.
 async function doctor(a) {
-  const bad = badOptions(a, ['data', 'keys', 'port', 'cache', 'separate', 'separate-device', 'agent', 'claude-projects', 'agents']);
+  const bad = badOptions(a, ['data', 'keys', 'port', 'cache', 'separate', 'separate-device', 'agent', 'claude-projects', 'agents', 'backups']);
   if (bad) { console.error(bad); return 2; }
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(1));
   const { runDoctor, doctorText } = await import('../src/doctor.mjs');
   const str = (k) => (typeof a[k] === 'string' ? a[k] : undefined);
   const r = await runDoctor({
-    dataDir: a.data ?? defaultData(), keyDir: str('keys'), port: a.port !== undefined ? Number(a.port) : undefined, cacheDir: str('cache'),
+    dataDir: a.data ?? defaultData(), usualData: defaultData(), keyDir: str('keys'), backupDir: str('backups'), port: a.port !== undefined ? Number(a.port) : undefined, cacheDir: str('cache'),
     claudeProjects: str('claude-projects'), agent: str('agent'), separate: str('separate'), separateDevice: str('separate-device'), agentsDir: str('agents'),
   });
   await new Promise((done) => process.stdout.write(a.json ? `${JSON.stringify(r, null, 2)}\n` : doctorText(r), done));
@@ -333,6 +349,34 @@ async function service(a, rest) {
     r = await s.status({ ...base, port });
     if (a.json) { const { code, lines, ...facts } = r; console.log(JSON.stringify(facts, null, 2)); return code; }
   }
+  for (const l of r.lines) (r.code ? console.error : console.log)(l);
+  return r.code;
+}
+
+// A backup put in the place of the database (src/restore.mjs), or the backups there are.
+async function restoreBackup(a, rest) {
+  const bad = badOptions(a, ['data', 'keys', 'port', 'backups']);
+  if (bad) { console.error(bad); return 2; }
+  const backup = rest[0] ?? (typeof a.replace === 'string' ? a.replace : null);
+  const { restore } = await import('../src/restore.mjs');
+  const r = await restore({
+    backup, dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, backupsDir: typeof a.backups === 'string' ? a.backups : null,
+    port: await portOf(a), replace: a.replace !== undefined, onEvents: (n) => console.error(`read ${n} events`),
+  });
+  for (const l of r.lines) (r.code ? console.error : console.log)(l);
+  return r.code;
+}
+
+// What can be done about a log whose key is not to be found (src/new-chain.mjs). It changes nothing
+// without --start-new-chain.
+async function lostKey(a) {
+  const bad = badOptions(a, ['data', 'keys', 'port']);
+  if (bad) { console.error(bad); return 2; }
+  const { lostKey: ask } = await import('../src/new-chain.mjs');
+  const r = await ask({
+    dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, start: a['start-new-chain'] === true,
+    port: await portOf(a), onEvents: (n) => console.error(`read ${n} events`), log: (l) => console.error(l),
+  });
   for (const l of r.lines) (r.code ? console.error : console.log)(l);
   return r.code;
 }
@@ -387,7 +431,7 @@ async function main(argv) {
       const d = await startDaemon({
         port: at.port, dataDir: at.dataDir, footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
-        verifyFull: a['verify-full'] === true,
+        verifyFull: a['verify-full'] === true, newLog: a.new !== undefined, usualData: defaultData(),
         backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
         cacheDir: typeof a.cache === 'string' ? a.cache : undefined,
         qos: a.qos === 'off' ? null : typeof a.qos === 'string' ? a.qos : undefined,
@@ -477,13 +521,8 @@ async function main(argv) {
       a.lead = true;
       return call(a, 'POST', '/api/backup', {});
     case 'board-link': {
-      const { defaultKeyDir } = await import('../src/daemon.mjs');
-      let keys = typeof a.keys === 'string' ? path.resolve(a.keys) : null;
-      if (!keys) {
-        const data = path.resolve(a.data ?? defaultData());
-        if (!fs.existsSync(data)) { console.error(`no data folder at ${data}: give --data, or start cut0 serve first`); return 2; }
-        keys = defaultKeyDir(fs.realpathSync(data));
-      }
+      const keys = await keysOf(a);
+      if (!keys) { console.error(`no data folder at ${dataOf(a)}: give --data, or start cut0 serve first`); return 2; }
       const f = path.join(keys, 'board-link');
       if (!fs.existsSync(f)) { console.error('no board link yet: start cut0 serve, which writes one'); return 2; }
       // A link is only good while the cut0 that wrote it runs: the next start writes another.
@@ -499,6 +538,8 @@ async function main(argv) {
     case 'doctor': return doctor(a);
     case 'service': return service(a, rest);
     case 'passkeys': return passkeys(a, rest);
+    case 'lost-key': return lostKey(a);
+    case 'restore': return restoreBackup(a, rest);
     case 'token':
       a.lead = true;
       if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', mintBody(a));

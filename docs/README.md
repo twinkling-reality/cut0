@@ -21,6 +21,11 @@ a design.
 - [Enrol and manage passkeys](how-to/passkeys.md): enrol, add a second passkey, recover, verify.
 - [Back up and restore](how-to/back-up-and-restore.md): nightly backups, a backup on demand, a
   restore.
+- [Update cut0](how-to/update.md): get a new version, what happens to the data, and how to go back.
+- [Move cut0 to another Mac, disk or folder](how-to/move-to-a-new-mac.md): what to copy, where to
+  put it, and what cut0 finds again by itself.
+- [When the key of the log is lost](how-to/lost-key.md): what the log can still prove, and a new
+  chain from here.
 - [Read a Final Cut library](how-to/final-cut-library.md): one read, or a read after each backup.
 - [Import an earlier board](how-to/import-a-board.md): decisions, answers and media from another
   board on the same Mac.

@@ -1,6 +1,6 @@
 // Backups: VACUUM INTO a private folder while the daemon runs, only when the log has new events,
-// the newest seven kept; a backup holds the whole chained log; restoring one needs --accept-log
-// because the head kept in the key folder is newer.
+// the newest seven kept; a backup holds the whole chained log; one put back by hand needs --accept-log
+// because the head kept in the key folder is newer (cut0 restore settles that: restore.test.mjs). A
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +8,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { tmpDir, startTestDaemon, request, tool, mint, bearer, ROOT } from './helpers.mjs';
-import { backupNow, listBackups, nextRun } from '../src/backup.mjs';
+import { tempDir } from './temp-folder.mjs';
+import { backupNow, backupsSeen, listBackups, nextRun, nightMissed, scheduleBackups } from '../src/backup.mjs';
 import { openStore } from '../src/store.mjs';
 
 const ok = (r) => { assert.ok(r.status < 300, `${r.status} ${r.text}`); return r.json; };
@@ -99,4 +100,78 @@ test('the newest seven backups are kept; the nightly run falls at the next 3:00'
   assert.deepEqual([at.getDate(), at.getHours(), at.getMinutes()], [10, 3, 0]);
   const after = nextRun(new Date(2026, 5, 10, 3, 0), 3);
   assert.deepEqual([after.getDate(), after.getHours()], [11, 3]);
+});
+
+function log(dir, times) {
+  const db = new DatabaseSync(path.join(dir, 'cut0.db'));
+  db.exec('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time TEXT)');
+  const add = (t) => db.prepare('INSERT INTO events (time) VALUES (?)').run(t.toISOString());
+  for (const t of times) add(t);
+  return { db, add };
+}
+
+test('a night the Mac slept through or cut0 was not running is made up for, once', async () => {
+  const dir = tempDir('backup-missed');
+  const backups = path.join(dir, 'backups');
+  const { db, add } = log(dir, [new Date(2026, 5, 10, 12, 0)]);
+  assert.equal(nightMissed(db, backups, new Date(2026, 5, 10, 23, 0)), false, 'its first night has not come yet');
+  assert.equal(nightMissed(db, backups, new Date(2026, 5, 11, 2, 59)), false);
+  assert.equal(nightMissed(db, backups, new Date(2026, 5, 11, 9, 0)), true);
+  // The clock jumps as it does when a Mac wakes: the timer looks at the clock, not at what it had left.
+  let now = new Date(2026, 5, 10, 23, 0);
+  const lines = [];
+  const s = scheduleBackups({ db, dir: backups, now: () => now, log: (l) => lines.push(l), firstMs: 5, everyMs: 10 });
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  try {
+    await wait(60);
+    assert.deepEqual(listBackups(backups), []);
+    now = new Date(2026, 5, 12, 9, 0);
+    for (let i = 0; i < 200 && !lines.length; i++) await wait(10);
+    await wait(60);
+    assert.equal(listBackups(backups).length, 1);
+    assert.equal(lines.length, 1);
+    add(now);
+    await wait(60);
+    assert.equal(listBackups(backups).length, 1, 'the next one waits for its night');
+  } finally { s.stop(); }
+  const name = listBackups(backups)[0].name;
+  now = new Date(2026, 5, 13, 9, 0);
+  await wait(60);
+  assert.deepEqual(listBackups(backups).map((b) => b.name), [name], 'stopped');
+  db.close();
+});
+
+test('a nightly backup that fails is said once and tried again', async () => {
+  const dir = tempDir('backup-fails');
+  const { db } = log(dir, [new Date(2026, 5, 10, 12, 0)]);
+  const backups = path.join(dir, 'a-file', 'backups');
+  fs.writeFileSync(path.join(dir, 'a-file'), '');
+  const lines = [];
+  const s = scheduleBackups({ db, dir: backups, now: () => new Date(2026, 5, 12, 9, 0), log: (l) => lines.push(l), firstMs: 5, everyMs: 10 });
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  try {
+    await wait(120);
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0], /^backup failed: /);
+    fs.rmSync(path.join(dir, 'a-file'));
+    for (let i = 0; i < 200 && lines.length < 2; i++) await wait(10);
+    assert.equal(listBackups(backups).length, 1);
+  } finally { s.stop(); db.close(); }
+});
+
+test('after an older backup was put back, a newer one of the same length does not stand for the log', () => {
+  const dir = tempDir('backup-apart');
+  const backups = path.join(dir, 'backups');
+  const { db, add } = log(dir, [new Date(Date.UTC(2026, 5, 1)), new Date(Date.UTC(2026, 5, 2)), new Date(Date.UTC(2026, 5, 3))]);
+  backupNow(db, backups, { now: new Date(Date.UTC(2026, 5, 4)) });
+  assert.equal(backupNow(db, backups, { now: new Date(Date.UTC(2026, 5, 5)) }).skipped, true);
+  db.exec('DELETE FROM events WHERE id = 3');
+  add(new Date(Date.UTC(2026, 5, 6)));
+  const seen = (at) => backupsSeen({ dir: backups, all: listBackups(backups), log: { events: 3, first: '2026-06-01T00:00:00Z', last: '2026-06-06T00:00:00Z' }, dataDir: dir, now: new Date(at) });
+  assert.equal(seen(Date.UTC(2026, 5, 9)).ok, false);
+  assert.match(seen(Date.UTC(2026, 5, 9)).line, /5 days ago; the log was written to since/);
+  assert.equal(backupNow(db, backups, { now: new Date(Date.UTC(2026, 5, 7)) }).skipped, false);
+  assert.match(seen(Date.UTC(2026, 5, 9)).line, /2 days ago, and holds everything in the log\./);
+  assert.equal(seen(Date.UTC(2026, 5, 30)).ok, true, 'an old backup of a log nothing was written to is a good one');
+  db.close();
 });

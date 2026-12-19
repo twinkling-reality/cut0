@@ -13,7 +13,11 @@ with mode 700 and every file in it 600. It holds:
 - The Swift extractor, built from `native/cut0-extract.swift` at the first ingest.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.
 - `backups/`: nightly backups, unless `--backups` names another folder.
+- `cut0.db.replaced-<time>`, with its `-wal` and `-shm` files when it had them: a database that
+  [`cut0 restore`](cli.md#restore) put a backup in the place of. cut0 never reads or deletes it.
 - `daemon.log`, when started with `scripts/dev.zsh` or as a [service](../how-to/start-at-login.md).
+  Past 10 MB it becomes `daemon.log.1` and begins again; `daemon.log.2` and `.3` are the ones before,
+  and older ones go.
 
 cut0 will not ingest a folder that holds its data folder or its key folder.
 
@@ -29,7 +33,18 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
   restarts;
 - the board link, with its one-time code;
 - the Fireworks key, `fireworks.key`, when the owner puts one there; cut0 only reads it, and
-  uses it only when it is a regular file of the daemon's user that no one else can read (mode 600).
+  uses it only when it is a regular file of the daemon's user that no one else can read (mode 600);
+- `head.json.replaced-<time>`: the log head from before a restore;
+- `data-folder.json`: where the data folder and the clone were at the last start, and which log it
+  is. It holds no secret.
+
+The folder is named after the data folder's path. A data folder that was moved has a new, empty one,
+so at the start cut0 tries the other folders beside it until one holds the key that made this log,
+copies the log key, the log head and the Fireworks key from it, and leaves the old folder as it is.
+It then reads the whole log under that key, so a log that was changed is refused in its new place
+too. The owner's session is not copied: `cut0 board-link` prints the link that opens the board
+again. A key folder brought from elsewhere is found the same way once it is in
+`~/Library/Application Support/cut0/`, under any name. cut0 never looks for a key in the data folder.
 
 Any program that can read the key folder can act as the owner until a passkey is enrolled. See
 [The owner, agents and privacy](../explanation/security.md#what-this-does-not-cover).

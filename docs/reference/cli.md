@@ -6,8 +6,8 @@ node bin/cut0.mjs <command> [options]
 
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
-Every command but `serve`, `demo`, `doctor`, `service`, `board-link`, `passkeys` and `listen-check`
-talks to the daemon at `--api` or `CUT0_API`, with the token in `CUT0_LANE_TOKEN` or `--token`.
+Every command but `serve`, `demo`, `doctor`, `service`, `board-link`, `restore`, `lost-key`, `passkeys` and
+`listen-check` talks to the daemon at `--api` or `CUT0_API`, with the token in `CUT0_LANE_TOKEN` or `--token`.
 With no address given it goes to the port the cut0 of the data folder last started on, else to
 `http://127.0.0.1:4756`.
 `token`, `connect`, `disconnect`, `ingest`, `status`, `backup`, `import-board` and `import-fcp` use
@@ -35,13 +35,14 @@ on the same data folder, on any port: two would write one log.
 | --- | --- |
 | `--port <n>` | Port, 4756 by default. |
 | `--data <dir>` | Data folder. |
-| `--keys <dir>` | Key folder; by default a folder under `~/Library/Application Support/cut0/`. |
+| `--keys <dir>` | Key folder; by default a folder under `~/Library/Application Support/cut0/`, found again after the data folder was moved ([how](files.md#key-folder)). |
 | `--footage <dir>` | A folder whose media the board may post and serve. Repeat for more. |
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
 | `--cache <dir>` | Shared build cache folder for the compiled Swift extractor (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
 | `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
-| `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. |
+| `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. It does not help with a log whose key is not to be found. |
+| `--new` | Start an empty log, for one start, where cut0 would ask about the one that was there before: the data folder was moved away, or the clone was moved and its data was not. |
 | `--verify-full` | Bypass the signed startup checkpoint and run full hash-chain verification and view rebuilds on startup, refreshing the checkpoint on clean close. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
 | `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the extractor. `tier`, the default, runs proxies at utility and analysis at background. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
@@ -83,7 +84,7 @@ port from 4810 on. Refuses a port that is taken, reserved ports (`4756`,
 ## doctor
 
 ```sh
-cut0 doctor [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separate <dir>] [--separate-device mps|cpu] [--agent <program>] [--claude-projects <dir>] [--agents <dir>] [--json]
+cut0 doctor [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separate <dir>] [--separate-device mps|cpu] [--agent <program>] [--claude-projects <dir>] [--backups <dir>] [--agents <dir>] [--json]
 ```
 
 Lists what this Mac has and lacks for cut0, each with the step that fixes it. It needs no daemon,
@@ -170,6 +171,35 @@ cut0 board-link [--data <dir>] [--keys <dir>]
 
 Prints the current unused one-time link that opens the board. When cut0 is not running it prints no
 link, as the last one opens nothing, and says how to start it (exit code 1).
+
+## restore
+
+```sh
+cut0 restore [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--port 4756] [--replace]
+```
+
+Puts a backup in the place of the database, with no daemon running. `<backup>` is a name in the
+backups folder (`--backups`, by default `backups/` in the data folder) or a path. Without one it
+lists the backups. It checks the backup first, keeps the database it replaces as
+`cut0.db.replaced-<time>` beside the new one, sets the log head in the key folder to the backup's
+end, and copies the key folder into its place when it finds it elsewhere on this Mac.
+
+It exits with 2 and changes nothing when a cut0 uses the data folder, when the backup is damaged or
+was changed, and, without `--replace`, when the database there holds anything the backup does not.
+See [Back up and restore](../how-to/back-up-and-restore.md#restore-a-backup).
+
+## lost-key
+
+```sh
+cut0 lost-key [--data <dir>] [--keys <dir>] [--port 4756] [--start-new-chain]
+```
+
+Reads the whole log with every key it can find, with no daemon, and says which events are proven.
+Without `--start-new-chain` it changes nothing and exits 0 when the key is not lost, 2 otherwise.
+With it, and only when no key fits, it makes a new key and begins a new chain. It refuses while a
+cut0 uses the data folder (it asks the database, and the cut0 on `--port`), when the key is in
+another folder, and when the log was changed. See
+[When the key of the log is lost](../how-to/lost-key.md).
 
 ## passkeys verify
 

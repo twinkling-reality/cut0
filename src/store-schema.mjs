@@ -25,7 +25,8 @@ export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 export const STEP_EXTRACTORS = ['cut0.fcp-library'];
-export const DAEMON_KINDS = ['project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon];
+// chain: a new chain begun after the key of the old one was lost (new-chain.mjs).
+export const DAEMON_KINDS = ['chain', 'log_format', 'project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
 export const ZERO = '0'.repeat(64);
 export const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
@@ -169,18 +170,20 @@ CREATE INDEX IF NOT EXISTS precedent_levels_above ON precedent_levels (level, ev
 CREATE INDEX IF NOT EXISTS claims_proj_live_event ON claims (project, event) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS claims_proj_pred_live ON claims (project, predicate, event) WHERE superseded_by IS NULL AND status <> 'rejected';
 CREATE INDEX IF NOT EXISTS checkpoints_lane_event ON checkpoints (lane, event);
+CREATE INDEX IF NOT EXISTS events_chain ON events (id) WHERE kind = 'chain';
 `;
 export const CALLS_INDEXES = "CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start';";
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
 // or the CPU) and has a tier: board media and proxies before any analysis, analysis before the
 // background hashes. waiting counts the jobs it waits on that have not finished (job_deps lists
-// them), so the next job is one indexed query.
+// them), so the next job is one indexed query. jobs_trimmed counts the finished rows upkeep.mjs took away.
 export const JOBS = `
 CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, project TEXT, ref TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, after TEXT NOT NULL,
   progress REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, note TEXT, data TEXT NOT NULL,
   created TEXT NOT NULL, started TEXT, ended TEXT, resource TEXT NOT NULL DEFAULT 'cpu', tier INTEGER NOT NULL DEFAULT 2, waiting INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS job_deps (job INTEGER NOT NULL, dep INTEGER NOT NULL, PRIMARY KEY (job, dep));
+CREATE TABLE IF NOT EXISTS jobs_trimmed (project TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (project, kind, status));
 `;
 export const JOB_INDEXES = `
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
@@ -277,7 +280,10 @@ export const planOf = (kind, data = null) => {
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
   'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
 
+export const LOG_FORMAT = 1;
+
 export const SCHEMA_HASH = sha256(JSON.stringify({
+  log_format: LOG_FORMAT,
   schema_version: SCHEMA_VERSION,
   schema_keyed: SCHEMA_KEYED,
   schema: SCHEMA,

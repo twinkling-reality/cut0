@@ -99,13 +99,13 @@ async function nearestExisting(dir) {
 
 // The engine's names, from the modules that own them.
 async function engineParts() {
-  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service] = await Promise.all([
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, keys, backup, check] = await Promise.all([
     import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
     import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
-    import('./keep-awake.mjs'), import('./service.mjs'),
+    import('./keep-awake.mjs'), import('./service.mjs'), import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'),
   ]);
   return {
-    defaultKeyDir: daemon.defaultKeyDir, DEFAULT_PORT: daemon.DEFAULT_PORT,
+    defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, newerLog: check.newerLog, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, DEFAULT_PORT: daemon.DEFAULT_PORT,
     SWIFT_SOURCE: extract.SWIFT_SOURCE, findOnnxPython: extract.findOnnxPython,
     LISTEN_SOURCE: listen.LISTEN_SOURCE, separateCommand: listen.separateCommand, CHROME: browser.CHROME,
     FIREWORKS_KEY_FILE: route.FIREWORKS_KEY_FILE, MANAGED_SETTINGS: route.MANAGED_SETTINGS,
@@ -129,7 +129,8 @@ async function readLog(file) {
   try {
     db = new DatabaseSync(location, { readOnly: true });
     const row = db.prepare('SELECT id, schema FROM events ORDER BY id DESC LIMIT 1').get();
-    return { events: row?.id ?? 0, schema: row?.schema ?? null };
+    const time = (order) => { try { return db.prepare(`SELECT time FROM events ORDER BY id ${order} LIMIT 1`).get()?.time ?? null; } catch { return null; } };
+    return { events: row?.id ?? 0, schema: row?.schema ?? null, first: time('ASC'), last: time('DESC') };
   } catch (e) {
     if (/no such table/.test(String(e?.message))) return { events: 0, schema: null };
     return { error: String(e?.message ?? e).split('\n')[0].slice(0, 200) };
@@ -159,15 +160,17 @@ async function limited(def, ms) {
   }
 }
 
+// opts: dataDir (needed), usualData (the clone's own place for its data), keyDir, backupDir, port, binDir, cacheDir, claudeProjects, agent (the program of
 //       Ask and Agent runs), separate (the separation model's folder, or the command the daemon
 //       was given for it) and separateDevice, agentsDir (where the service's file would be),
+// deps: the lookups, for tests: nodeVersion, platform, env, which, run, probePort, statfs, volumeOf, realpath,
 //       python, uid, limitMs, toolsLimitMs, packageFile, parts (any of the engine's names).
 export async function runDoctor(opts = {}, deps = {}) {
   if (typeof opts.dataDir !== 'string' || !opts.dataDir) throw new Error('cut0 doctor: dataDir must be given');
   const stop = new AbortController();
   const d = {
     nodeVersion: process.versions.node, platform: process.platform, env: process.env, uid: process.getuid?.() ?? null, run: runProgram, probePort,
-    statfs: (dir) => fsp.statfs(dir), realpath: (p) => fsp.realpath(p), limitMs: CHECK_MS, toolsLimitMs: TOOLS_CHECK_MS, packageFile: PACKAGE_FILE, ...deps,
+    statfs: (dir) => fsp.statfs(dir), volumeOf: async (dir) => (await fsp.stat(dir)).dev, realpath: (p) => fsp.realpath(p), limitMs: CHECK_MS, toolsLimitMs: TOOLS_CHECK_MS, packageFile: PACKAGE_FILE, ...deps,
   };
   const which = d.which ?? ((name) => whichOn(name, d.env.PATH ?? ''));
   const notMine = (st) => d.uid !== null && d.uid !== undefined && st.uid !== d.uid;
@@ -217,7 +220,8 @@ export async function runDoctor(opts = {}, deps = {}) {
     return dir;
   };
   const realData = await real(dataDir);
-  const givenKeys = path.resolve(opts.keyDir ?? parts.defaultKeyDir(realData));
+  const keysRoot = path.dirname(parts.defaultKeyDir(realData));
+  const givenKeys = path.resolve(opts.keyDir ?? parts.keyDirOf(realData, { root: keysRoot }));
   const keyDir = await real(givenKeys);
   const at = (p) => {
     const dir = silent.find((s) => inside(p, s));
@@ -325,6 +329,14 @@ export async function runDoctor(opts = {}, deps = {}) {
     return { ok: true, line: `cut0.db opens read-only: ${plural(l.events, 'event', 'events')} in its log.` };
   });
 
+  add('log-version', 'Log', null, 'start', async () => {
+    const l = await log();
+    if (!l || l.shut || l.error || !l.events) return { ok: true, line: 'No event to read yet, or none that can be read: see the database above.' };
+    const newer = parts.newerLog(at(dbFile));
+    if (newer) return { ok: false, line: `${newer.charAt(0).toUpperCase()}${newer.slice(1)}`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };
+    return { ok: true, line: 'This cut0 knows every kind of event in it.' };
+  });
+
   add('keys', 'Key folder', null, 'start', async () => {
     if (inside(keyDir, realData) || inside(realData, keyDir)) {
       return { ok: false, line: `The key folder (${keyDir}) and the data folder must each be outside the other.`, fix: 'Name a key folder elsewhere: --keys <folder>.' };
@@ -340,9 +352,9 @@ export async function runDoctor(opts = {}, deps = {}) {
     const events = l?.events ?? 0;
     const keyed = events > 0 && l.schema >= parts.SCHEMA_KEYED;
     const hasKey = there && await isFile(path.join(keyDir, 'log.key'));
-    if (keyed && !hasKey) {
-      return { ok: false, line: `The log in the data folder was chained with a key, and that key is not in ${keyDir}.`, fix: 'Start cut0 with the key folder this data folder was used with (--keys <folder>), or put that folder back from your copy of it.' };
-    }
+    const usual = typeof opts.usualData === 'string' && await real(path.resolve(opts.usualData)) === realData;
+    const wrong = l?.shut || l?.error ? null : parts.keysFromOutside({ dataDir: realData, dir: keyDir, root: keysRoot, given: !!opts.keyDir, hasKey, events, keyed, usual, running: opts.running === true });
+    if (wrong) return wrong;
     if (hasKey && events > 0 && !(await isFile(path.join(keyDir, 'head.json')))) {
       return { ok: false, line: `The log head cut0 keeps in ${keyDir} is missing, so it cannot tell whether events were cut off the log.`, fix: 'Put head.json back from your copy of the key folder. Start with --accept-log only if you know why it is gone.' };
     }
@@ -554,6 +566,19 @@ export async function runDoctor(opts = {}, deps = {}) {
         line: [names.length ? `Set here, and Claude Code follows ${names.length === 1 ? 'it' : 'them'}: ${names.join(', ')}.` : null,
           managed ? 'Claude Code has managed settings on this Mac, which win over cut0\'s route.' : null].filter(Boolean).join(' '),
       };
+    });
+
+    // ---------- backups ----------
+    const backups = path.resolve(opts.backupDir ?? parts.readRecord(keyDir)?.backups ?? path.join(realData, 'backups'));
+    add('backups', 'Nightly backups', 'backups', 'main', async () => {
+      const l = await log();
+      let all;
+      try { all = parts.listBackups(at(backups)); } catch (e) {
+        if (e instanceof Limit) throw e;
+        return { ok: false, line: `${backups} cannot be read (${e.code ?? e.message}).`, fix: `chmod 700 ${quoted(backups)}` };
+      }
+      const sameDisk = (await d.volumeOf(await nearestExisting(at(realData)))) === (await d.volumeOf(await nearestExisting(at(backups))));
+      return parts.backupsSeen({ dir: backups, all, log: l?.shut || l?.error ? null : l ?? { events: 0 }, own: backups === path.join(realData, 'backups'), dataDir, sameDisk });
     });
 
     // ---------- the rest ----------
