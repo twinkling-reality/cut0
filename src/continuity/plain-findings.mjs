@@ -2,6 +2,7 @@
 import { Refusal, checkProjectId } from '../refusal.mjs';
 import { PRIVATE } from '../graph.mjs';
 import { round6 } from '../records.mjs';
+import { byRun, newestRuns } from '../newest.mjs';
 import { overlaps } from '../holds.mjs';
 import { FILM, SCENE_ID } from '../scenes.mjs';
 import { ZERO, finalCut } from '../scene-tree.mjs';
@@ -618,20 +619,24 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
   const exportsList = readStore.listExports(project);
   const exportsById = new Map(exportsList.map((e) => [e.id, e]));
 
+  // One bulk query for all observation kinds consulted by per-version checks, except what reads of a Final
+  // Cut library found: those repeat all of it, so one read of one timeline is looked up when it is asked for.
   const latestByKey = new Map();
   const topRunByKey = new Map();
   const byRunKey = new Map();
-  const qs = BULK_CHECK_OBS.map(() => '?').join(', ');
+  const bulk = BULK_CHECK_OBS.filter((n) => !n.startsWith('fcp.'));
+  const qs = bulk.map(() => '?').join(', ');
+  const objOf = (r) => ({
+    id: r.id, time: r.time, project: r.project, run: r.run, extractor: r.extractor, name: r.name, class: r.class,
+    about: { asset: r.asset, in: r.t_in, out: r.t_out, in_s: r.in_s, out_s: r.out_s },
+    derived_from: JSON.parse(r.derived_from),
+    value: JSON.parse(r.value),
+  });
   for (const r of readStore.db.prepare(
     `SELECT id, time, project, run, extractor, name, class, asset, t_in, t_out, in_s, out_s, derived_from, value
      FROM observations WHERE project = ? AND name IN (${qs}) AND asset IS NOT NULL ORDER BY event DESC`,
-  ).all(project, ...BULK_CHECK_OBS)) {
-    const obj = {
-      id: r.id, time: r.time, project: r.project, run: r.run, extractor: r.extractor, name: r.name, class: r.class,
-      about: { asset: r.asset, in: r.t_in, out: r.t_out, in_s: r.in_s, out_s: r.out_s },
-      derived_from: JSON.parse(r.derived_from),
-      value: JSON.parse(r.value),
-    };
+  ).all(project, ...bulk)) {
+    const obj = objOf(r);
     const rk = `${r.asset}\u0000${r.run}\u0000${r.name}`;
     let rArr = byRunKey.get(rk);
     if (!rArr) { rArr = []; byRunKey.set(rk, rArr); }
@@ -648,6 +653,25 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
   }
   for (const arr of latestByKey.values()) arr.reverse();
   for (const arr of byRunKey.values()) arr.reverse();
+  const { db } = readStore;
+  const newestRun = newestRuns(db);
+  const libraryRows = db.prepare(`SELECT * FROM observations ${byRun(db)} WHERE run = ? AND asset = ? AND project = ? ORDER BY event`);
+  const libraryReads = new Map();
+  const ofLibrary = (asset, name, run) => {
+    const at = run ?? newestRun(project, asset, name);
+    if (!at || !BULK_CHECK_OBS.includes(name)) return [];
+    const k = `${asset}\u0000${at}`;
+    if (!libraryReads.has(k)) {
+      const found = new Map();
+      for (const r of libraryRows.iterate(at, asset, project)) {
+        if (!BULK_CHECK_OBS.includes(r.name)) continue;
+        if (!found.has(r.name)) found.set(r.name, []);
+        found.get(r.name).push(objOf(r));
+      }
+      libraryReads.set(k, found);
+    }
+    return libraryReads.get(k).get(name) ?? [];
+  };
 
   const bulkStore = Object.assign(Object.create(readStore), {
     needProject: () => {},
@@ -657,6 +681,7 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
     listExports: () => exportsList,
     listObservations({ asset, name, run, latest = true } = {}) {
       if (!asset || !name) return [];
+      if (name.startsWith('fcp.')) return ofLibrary(asset, name, run);
       if (run) return byRunKey.get(`${asset}\u0000${run}\u0000${name}`) ?? [];
       if (latest) return latestByKey.get(`${asset}\u0000${name}`) ?? [];
       return latestByKey.get(`${asset}\u0000${name}`) ?? [];

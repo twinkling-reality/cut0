@@ -2,6 +2,7 @@
 // names, and where an anchor (scene-tree.mjs) is on the newest read. Both the film as it plays
 // (scene-tree.mjs) and what a version plays (version-shots.mjs) are worked out from it.
 import { seconds } from './time.mjs';
+import { newestRuns } from './newest.mjs';
 
 export const ZERO = seconds(0);
 const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
@@ -20,13 +21,14 @@ export function finalCut(store, project) {
   const cache = new Map();
   // The newest run that placed a sequence's items, looked up once (a search for the newest run per
   // row would grow with the square of the items).
-  const newestRun = store.db.prepare("SELECT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.placement' ORDER BY CAST(substr(run, 2) AS INTEGER) DESC LIMIT 1");
+  const newest = newestRuns(store.db);
+  const newestRun = (sequence) => newest(project, sequence, 'fcp.placement');
   // The newest read of a sequence, or one read of it: { run, spine: [{ item, kind, tc, in, out }],
   // length, placements (every item, each lane, as observed) }.
   function read(sequence, run = null) {
     const k = `${sequence}/${run ?? ''}`;
     if (!cache.has(k)) {
-      const at = run ?? newestRun.get(project, sequence)?.run ?? null;
+      const at = run ?? newestRun(sequence);
       const list = at ? store.listObservations({ project, asset: sequence, name: 'fcp.placement', run: at, latest: false, full: true, limit: 200000 }) : [];
       // Each placement with its times read once (tin, tout).
       const placed = list.filter((o) => o.about?.in !== null && o.about?.out !== null && o.value).map((o) => ({ ...o, tin: seconds(o.about.in), tout: seconds(o.about.out) }));
@@ -42,7 +44,7 @@ export function finalCut(store, project) {
   function sequenceInfo(sequence, run = null) {
     const k = `info/${sequence}/${run ?? ''}`;
     if (!cache.has(k)) {
-      const at = run ?? newestRun.get(project, sequence)?.run ?? null;
+      const at = run ?? newestRun(sequence);
       const obs = at ? store.listObservations({ project, asset: sequence, name: 'fcp.sequence', run: at, latest: false, full: true, limit: 1 })[0] : null;
       cache.set(k, obs?.value ?? null);
     }

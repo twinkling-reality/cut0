@@ -31,6 +31,7 @@ import { eventList, createActivity } from './activity.mjs';
 import { keyIn, keyRefusal } from './own-keys.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { LATEST_WITH } from './moment-search.mjs';
+import { byRun, newestRuns } from './newest.mjs';
 import { checkDraft, checkProposalDraft } from './learning.mjs';
 import { levelStore } from './levels.mjs';
 import { roleStore } from './roles.mjs';
@@ -177,6 +178,7 @@ export function openStore(file, {
     progRequeueJobs: db.prepare("UPDATE live_progress SET active = 0, updated_at = ? WHERE scope = 'job' AND active > 0"),
   };
   q.verifyRows.setReturnArrays(true);
+  const newestRun = newestRuns(db);
   let vq = prepApply(db);
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
@@ -1147,14 +1149,23 @@ export function openStore(file, {
       if (prefix) { where.push('o.name LIKE ?'); args.push(`${prefix}%`); }
       if (run) { where.push('o.run = ?'); args.push(run); }
       if (overlap) { where.push('o.in_s < ? AND o.out_s > ?'); args.push(overlap[1], overlap[0]); }
+      const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      let rows;
       if (latest) {
-        where.push(`CAST(substr(o.run, 2) AS INTEGER) = (SELECT max(CAST(substr(o2.run, 2) AS INTEGER)) FROM observations o2
-          WHERE o2.project = o.project AND o2.asset IS o.asset AND o2.name = o.name)`);
-        for (const [k, of] of Object.entries(LATEST_WITH)) where.push(`(o.name <> '${k}' OR CAST(substr(o.run, 2) AS INTEGER) = (SELECT max(CAST(substr(o3.run, 2) AS INTEGER))
-          FROM observations o3 WHERE o3.project = o.project AND o3.asset IS o.asset AND o3.name = '${of}'))`);
+        // The newest run of each name on each clip is looked up once, not once for each record: a clip's
+        // records grow with every read of a library, and that search would grow with their square.
+        const kinds = project && asset && name ? [{ project, asset, name }] : db.prepare(`SELECT DISTINCT o.project, o.asset, o.name FROM observations o ${filter}`).all(...args);
+        const newest = [];
+        for (const k of kinds) {
+          const at = newestRun(k.project, k.asset, k.name);
+          if (at && (!LATEST_WITH[k.name] || newestRun(k.project, k.asset, LATEST_WITH[k.name]) === at)) newest.push([k.project, k.asset, k.name, at]);
+        }
+        rows = newest.length ? db.prepare(`SELECT o.* FROM json_each(?) n CROSS JOIN observations o ${byRun(db)}
+          ON o.run = n.value ->> 3 AND o.asset IS n.value ->> 1 AND o.project = n.value ->> 0 AND o.name = n.value ->> 2
+          ${filter} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(JSON.stringify(newest), ...args, limit) : [];
+      } else {
+        rows = db.prepare(`SELECT o.* FROM observations o ${run ? byRun(db) : ''} ${filter} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(...args, limit);
       }
-      const rows = db.prepare(`SELECT o.* FROM observations o ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY o.asset, o.in_s, o.event LIMIT ?`)
-        .all(...args, limit);
       return rows.map((r) => observationOut(r, { full }));
     },
 

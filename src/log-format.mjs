@@ -10,6 +10,7 @@
 // of such a log with an error of its own. So the words for it stand where it looks, whatever it is
 // asked: the table it kept comments in is called post_comments now, and from format 2 on its old name
 // is a view of a column that is not there. SQLite then says "no such column:" and the name, and the
+// name is the sentence. Nothing here ever reads that view; whatever goes over all views steps around it.
 import { KEPT, LOCKED } from './learning.mjs';
 import { VERSION, DAEMON } from './refusal.mjs';
 
@@ -32,6 +33,10 @@ export function formatOf(kind, by, p) {
 const WORDS = 'cut0 will not start. A newer cut0 wrote this log, and this older one cannot read all of it. The log is as it was. '
   + 'Update this clone (git pull) and start cut0 again. To go back to this older one, put back the backup from before the update with the newer one first: '
   + 'its page docs/how-to/update.md says how.';
+// While that view is there SQLite refuses to rename any table or column of the database, and to drop a
+// column ("error in view comments"), whichever table it is. Whoever adds such a change to ensureSchema
+// takes the view away first (DROP VIEW IF EXISTS comments); the same start puts it back. Adding a
+// column, a table or an index, dropping a table, VACUUM, VACUUM INTO and the checks all work with it.
 const tellOlder = (db) => db.exec(`CREATE VIEW IF NOT EXISTS comments AS SELECT [${WORDS}]`);
 
 // The newest format noted in a log: { format, version }, or null.

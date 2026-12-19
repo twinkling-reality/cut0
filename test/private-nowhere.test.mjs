@@ -39,9 +39,11 @@ before(async () => {
   d = film.d;
   twin = await start('twin');
 
+  // Every id there is, from every table and view with one. The view named comments holds nothing: it is
+  // what stops an older cut0 (log-format.mjs).
   const { db } = d.store;
   ids = new Set();
-  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'").all()) {
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND NOT (type = 'view' AND name = 'comments')").all()) {
     if (!db.prepare(`SELECT 1 FROM pragma_table_info('${name}') WHERE name = 'id'`).get()) continue;
     for (const { id } of db.prepare(`SELECT DISTINCT id FROM "${name}" LIMIT 400`).all()) if (typeof id === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(id)) ids.add(id);
   }

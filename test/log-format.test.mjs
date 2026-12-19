@@ -137,3 +137,49 @@ test('a backup from before is one an older cut0 reads, and one from after tells 
   assert.deepEqual(JSON.parse(fs.readFileSync(state, 'utf8')), { v: 1, files: {}, previews: { wf1: 'kept' } }, 'the older one reads the version files saved since again');
   assert.equal(says(path.join(o.dataDir, 'cut0.db')), 'no such table: comments');
 });
+
+test('with the words for an older cut0 in the database: what SQLite still does to it, what it refuses, and the way round', async () => {
+  const dir = tempDir('format-view');
+  const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys') };
+  const file = path.join(o.dataDir, 'cut0.db');
+  const raw = (fn, at = file) => { const db = new DatabaseSync(at); try { return fn(db); } finally { db.close(); } };
+  const view = (at) => raw((db) => db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'view' AND name = 'comments'").get().n, at);
+  let d = await startTestDaemon('format', o);
+  d.store.createProject(DAEMON, { id: 'harbour', title: 'Made up' });
+  ask(d.store, { take_back: ask(d.store, { text: 'open on the water' }).ref });
+  const backup = d.backup();
+  await d.stop();
+
+  const copy = path.join(dir, 'copy.db');
+  for (const [sql, refused] of [
+    ['ALTER TABLE projects ADD COLUMN made TEXT', false], ['CREATE TABLE made (id TEXT)', false], ['CREATE INDEX made ON projects (title)', false], ['DROP TABLE post_comments', false],
+    ['VACUUM', false], [`VACUUM INTO '${path.join(dir, 'into.db')}'`, false], ['REINDEX', false], ['PRAGMA optimize', false],
+    ['ALTER TABLE projects RENAME TO films', true], ['ALTER TABLE projects RENAME COLUMN title TO name', true], ['ALTER TABLE projects DROP COLUMN title', true],
+  ]) {
+    fs.copyFileSync(file, copy);
+    raw((db) => {
+      if (!refused) { db.exec(sql); return; }
+      assert.throws(() => db.exec(sql), /^Error: error in view comments: no such column: cut0 will not start\./, sql);
+      db.exec('DROP VIEW IF EXISTS comments');
+      db.exec(sql);
+    }, copy);
+    assert.equal(raw((db) => db.prepare('PRAGMA integrity_check').get().integrity_check, copy), 'ok', sql);
+  }
+  assert.equal(view(path.join(dir, 'into.db')), 1, 'a copy says it too');
+
+  // The view taken away, as for such a change: the next start puts it back, and writes nothing.
+  const end = raw((db) => { db.exec('DROP VIEW comments'); return db.prepare('SELECT max(id) AS n FROM events').get().n; });
+  for (const verifyFull of [false, true]) {
+    d = await startTestDaemon('format', { ...o, verifyFull });
+    assert.equal(d.store.head().id, end);
+    await d.stop();
+    assert.equal(view(), 1);
+  }
+  // A backup that has it is checked, put back and started on like any other.
+  const r = await restore({ dataDir: o.dataDir, given: o.keyDir, backup: backup.name, replace: true });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.equal(view(), 1);
+  d = await startTestDaemon('format', o);
+  assert.deepEqual([d.store.head().id, d.store.verifyChain().ok, d.store.rebuildViews().changed], [end, true, []]);
+  await d.stop();
+});

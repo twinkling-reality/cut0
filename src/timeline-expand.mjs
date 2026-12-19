@@ -4,6 +4,7 @@
 import { Refusal, isStr } from './refusal.mjs';
 import { PRIVATE } from './graph.mjs';
 import { ASSET_ID, mergeHolds } from './records.mjs';
+import { fileLinks } from './newest.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { overlaps, underHold, mutedBy } from './holds.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
@@ -48,27 +49,8 @@ export function createProjectContext(store, project, reader) {
   const readStore = Object.assign(Object.create(store), { getAsset: assetOf });
   const muted = mutedBy(store);
 
-  const fcpFileMap = new Map();
-  const aliasAdj = new Map();
-  const linkAlias = (a, b) => {
-    if (!a || !b || a === b) return;
-    let sa = aliasAdj.get(a);
-    if (!sa) { sa = new Set(); aliasAdj.set(a, sa); }
-    sa.add(b);
-    let sb = aliasAdj.get(b);
-    if (!sb) { sb = new Set(); aliasAdj.set(b, sb); }
-    sb.add(a);
-  };
-  for (const r of store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event").all(project)) {
-    if (!r.asset) continue;
-    try {
-      const v = JSON.parse(r.value);
-      if (typeof v?.asset === 'string' && ASSET_ID.test(v.asset)) {
-        fcpFileMap.set(r.asset, v.asset);
-        linkAlias(r.asset, v.asset);
-      }
-    } catch { /* ignore malformed */ }
-  }
+  // Every fcp.file mapping (library media asset id <-> ingested file content asset id).
+  const { fileOf: fcpFileMap, links: aliasAdj } = fileLinks(store.db, project);
 
   // All bidirectional fcp.file aliases of an asset (including itself).
   const aliasesOf = once((assetId) => {

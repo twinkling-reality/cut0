@@ -82,8 +82,10 @@ export function createCheckHelpers(store, project, ctx, reader) {
     }
   }
 
+  // Single bulk query for assets that have music.beats or music.tempo. Not DISTINCT: for that SQLite goes
+  // through every record of the project in the order of the clips.
   const musicAssetSet = new Set(
-    db.prepare("SELECT DISTINCT asset FROM observations WHERE project = ? AND name IN ('music.beats', 'music.tempo') AND asset IS NOT NULL")
+    db.prepare("SELECT asset FROM observations WHERE project = ? AND name IN ('music.beats', 'music.tempo') AND asset IS NOT NULL")
       .all(project).map((r) => r.asset),
   );
 

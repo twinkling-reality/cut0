@@ -104,7 +104,8 @@ test('a mistyped --keys: the folder is said not to be there, no new chain is beg
   assert.doesNotMatch(turned, /changed outside/);
   const look = await w.lost('one', { given: keys });
   assert.deepEqual([look.code, new RegExp(`A new chain was begun in this log at event ${at} .* with a key that is not in ${keys}`).test(said(look))], [2, true], said(look));
-  assert.equal((await w.run('one', { keyDir: second })).id, at);
+  // That start notes the log's format after the new chain (log-format.mjs).
+  assert.equal((await w.run('one', { keyDir: second })).id, at + 1);
   // A log that was changed after it is still called changed.
   assert.match(await message(w.start('one', { keyDir: keys })), new RegExp(`This data folder was last used with the key folder ${second}`));
 });

@@ -1,5 +1,6 @@
 // Shared constants, span utilities, reader gates, and run metadata indexing for footage analysis.
 import { round6 } from '../records.mjs';
+import { byRun } from '../newest.mjs';
 
 export const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 export const DERIVED_ANALYZER_VERSION = '1.0.0';
@@ -143,13 +144,12 @@ export function loadRunsIndex(store, project) {
     eArr.push(rec);
   }
   if (batchRunIds.length) {
-    const by = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'observations_run_asset'").get() ? 'INDEXED BY observations_run_asset' : '';
     let first = null;
     const firstIn = (run, asset) => (first ??= store.db.prepare('SELECT name, event FROM observations WHERE run = ? AND asset = ? AND project = ? ORDER BY name, event LIMIT 1')).get(run, asset, project);
     for (let i = 0; i < batchRunIds.length; i += 500) {
       const chunk = batchRunIds.slice(i, i + 500);
       const links = store.db.prepare(
-        `SELECT DISTINCT asset, run FROM observations ${by} WHERE project = ? AND asset IS NOT NULL AND run IN (${chunk.map(() => '?').join(',')})`,
+        `SELECT DISTINCT asset, run FROM observations ${byRun(store.db)} WHERE project = ? AND asset IS NOT NULL AND run IN (${chunk.map(() => '?').join(',')})`,
       ).all(project, ...chunk);
       const clips = new Map();
       for (const l of links) {
