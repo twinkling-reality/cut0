@@ -207,10 +207,16 @@ const shownOf = (b) => (kindFolded(b) ? b.items.slice(0, KIND_SHOWN) : b.items);
 // The shots that break the chosen rule, or that the words in the panel would catch, as examples are
 function shotsNow() {
   if (!isRule(T.open)) return null;
-  const { shots, lengths } = T.rules.evidence(T.open);
-  const key = (s) => (s.changed_since ? `${s.version}:now` : s.version);
-  return shots?.map((s) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id: `${key(s)}:${s.shot}`, version: key(s), of: versionName(s), other: !s.in_film, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot })) ?? null;
+  const { acted, shots, lengths, would } = T.rules.evidence(T.open);
+  if (!shots) return null;
+  // The same version can be there twice: as he picked it, and as its file is now. A shot kept in no
+  // version has its clip's name alone.
+  const key = (s) => (s.changed_since ? `${s.version}:now` : s.version ?? s.clip);
+  const shot = (s, id, under) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id, version: key(s), of: s.version ? versionName(s) : nameOf(T.clips.get(s.clip)) ?? 'One clip', under, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot });
+  const breaks = would ? 'Shots that would break this rule' : 'Shots that break this rule';
+  return [...acted.map((s, i) => shot(s, `${s.act}:${key(s)}:${s.shot ?? i}`, s.under)), ...shots.map((s) => shot(s, `${key(s)}:${s.shot}`, s.in_film ? breaks : 'In other versions'))];
 }
+const sayShot = (s) => (s.shot ? `Shot ${s.shot} of ${s.of}` : s.of);
 const seconds = (s) => `${Math.round(s * 10) / 10}\u00a0s`;
 // The example whose picture stands large: the one in hand, when it has a picture; of a rule, the
 // shot in hand.
@@ -442,10 +448,13 @@ function drawCentre(lay) {
 }
 
 // What the middle's pictures are: the open group's techniques, or the shots of the chosen rule
+// over its shots; `apart` the line over them when they are not what the head says: those in versions
+// that are not in the film, and what the rule would catch after what he did; its example, or none.
 function tilesNow() {
   if (!isRule(T.open)) return { head: null, at: T.chosen, pick: choose, all: T.list.items.map((c) => ({ id: c.id, name: labelFor(c), ex: pictureExample(c) })) };
-  const { would } = T.rules.evidence(T.open);
-  return { head: would ? 'Shots that would break this rule' : 'Shots that break this rule', at: T.held ? T.shot : -1, pick: takeShot, all: T.shots.map((s) => ({ id: s.id, name: s.length, of: s.of, other: s.other, version: s.version, says: `Shot ${s.shot} of ${s.of}`, ex: pictured(s) ? s : null })) };
+  const { acted, would } = T.rules.evidence(T.open);
+  const head = acted.length ? T.shots[0].under : would ? 'Shots that would break this rule' : 'Shots that break this rule';
+  return { head, at: T.held ? T.shot : -1, pick: takeShot, all: T.shots.map((s) => ({ id: s.id, name: s.length, of: s.of, apart: s.under === head ? null : s.under, version: s.version, says: sayShot(s), ex: pictured(s) ? s : null })) };
 }
 // A small picture: at the shape of the clip it comes from; the whole square place for one with none.
 const tileSize = (t, cw) => (t.ex ? sizeIn(cw, shapeOf(T.clips.get(t.ex.asset))) : [cw, cw]);
@@ -462,18 +471,20 @@ function widthOf(text) {
 }
 // The rows of pictures, each { i, n, top, y, tall, end }: its first item and how many, where its
 // pictures start (under its version's name, `of`, when it is that version's first row, and that under
+// one line at `apart` where another kind of shots begins), how high their place is and
 // where the next row starts. A row has one line for its names, two when a name in
 function rowsOf(items, cols, cw, from) {
   const rows = [];
   let y = from;
   for (let i = 0; i < items.length;) {
     const { of, version } = items[i];
+    const alike = (x) => x?.version === version && x.apart === items[i].apart;
     let n = 1;
-    while (n < cols && i + n < items.length && items[i + n].version === version) n++;
+    while (n < cols && i + n < items.length && alike(items[i + n])) n++;
     const row = items.slice(i, i + n);
-    const named = of && items[i - 1]?.version !== version;
+    const named = of && !alike(items[i - 1]);
     const top = y;
-    const apart = items[i].other && !items[i - 1]?.other ? y + (i ? GAP : 0) : null;
+    const apart = items[i].apart && items[i - 1]?.apart !== items[i].apart ? y + (i ? GAP : 0) : null;
     if (apart !== null) y = apart + KIND_H + GAP;
     if (named) y += (i && apart === null ? GAP : 0) + NAME_LINE + GAP;
     const tall = of ? Math.max(...row.map((t) => tileSize(t, cw)[1])) : cw;
@@ -515,7 +526,7 @@ function drawTiles() {
   const names = [];
   rows.forEach((row) => {
     if (row.end <= box.scrollTop || row.top >= box.scrollTop + box.clientHeight) return;
-    if (row.apart !== null) names.push(h('p', { class: 'tq-kind tq-apart', style: { top: `${row.apart}px` }, text: 'In other versions' }));
+    if (row.apart !== null) names.push(h('p', { class: 'tq-kind tq-apart', style: { top: `${row.apart}px` }, text: items[row.i].apart }));
     if (row.of) names.push(h('p', { class: 'tq-of', style: { top: `${row.y - GAP - NAME_LINE}px` }, text: row.of }));
     for (let k = 0; k < row.n; k++) {
       const i = row.i + k;
@@ -761,7 +772,7 @@ function drawRule(lay) {
     const ph = Math.min(box, rw / a);
     const y = lay.top + (words ? words + 24 : 0);
     drawLarge(lay, ex, ph * a, ph, y);
-    P.under.textContent = `Shot ${ex.shot} of ${ex.of}, ${seconds(ex.to_s - ex.from_s)}`;
+    P.under.textContent = `${sayShot(ex)}, ${seconds(ex.to_s - ex.from_s)}`;
     Object.assign(P.under.style, { left: `${lay.right.x}px`, top: `${y + ph + NAME_TOP}px`, width: `${rw}px` });
   } else {
     P.large.style.display = 'none';

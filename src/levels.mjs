@@ -575,7 +575,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     // A lane suggests a check to the owner (learning.mjs, checkProposalDraft). Only the owner makes
     // it a check, with op check and its proposal; a lane never accepts one.
     check_proposal(env, a = {}) {
-      needObj(a, 'check_proposal', 'a check proposal is {"measure", the measure\'s numbers and words, "quote", "said", "precedent"?, "why"?}.');
+      needObj(a, 'check_proposal', 'a check proposal is {"measure", the measure\'s numbers and words, "quote" and "said" or "acts", "precedent"?, "why"?}.');
       if (env.actor === 'owner') throw new Refusal({ field: 'check_proposal', fix: 'the owner makes a check himself: op check, with measure and its numbers.' }, 403);
       needProject(a.project);
       const c = checker();

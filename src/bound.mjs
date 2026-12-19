@@ -25,7 +25,7 @@ export const BOUND = Object.freeze({
     // The film's Final Cut projects and likely sections, and one scene laid out: by project.
     film: 'own', scene: 'own',
     compare: 'own', continuity: 'own', moments: 'own', resolve: 'own', references: 'own', critic: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
-    coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', history: 'own', readback: 'own', 'movie-compare': 'own', batches: 'own',
+    coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', history: 'own', acts: 'own', learning: 'own', readback: 'own', 'movie-compare': 'own', batches: 'own',
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
     fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
     concept: 'shared', concepts: 'shared', skills: 'shared', skill: 'shared', glossary: 'shared',
@@ -88,7 +88,7 @@ export function boundGate(store) {
   // project's and one that does not exist are both false, by the same lookups.
   function within(kind, uri, bound) {
     let m;
-    if (['project', 'checks', 'levels', 'story', 'precedents', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve', 'references', 'critic', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies', 'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'history', 'readback', 'movie-compare', 'batches'].includes(kind)) return /^cut0:\/\/[a-z][a-z-]*\/([^/?]+)/.exec(uri)?.[1] === bound;
+    if (['project', 'checks', 'levels', 'story', 'precedents', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve', 'references', 'critic', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies', 'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'history', 'acts', 'learning', 'readback', 'movie-compare', 'batches'].includes(kind)) return /^cut0:\/\/[a-z][a-z-]*\/([^/?]+)/.exec(uri)?.[1] === bound;
     if (kind === 'md') return /^cut0:\/\/md\/([^/]+)\/[a-z]+$/.exec(uri)?.[1] === bound;
     if (kind === 'asset' || kind === 'range') return !!(m = /^cut0:\/\/(?:asset|range)\/(a[0-9a-f]{16})(?:\/|$)/.exec(uri)) && store.assetPaths(m[1], bound).length > 0;
     if (RECORD_TABLES[kind]) return !!(m = /^cut0:\/\/[a-z]+\/([a-z]+\d+)$/.exec(uri)) && get(`SELECT project FROM ${RECORD_TABLES[kind]} WHERE id = ?`, m[1])?.project === bound;

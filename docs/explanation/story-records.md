@@ -333,7 +333,20 @@ In Techniques the owner sees these as one thing, his rules: My rules for all his
 this film, and Suggested while one waits, which come into the open page as agents make them. A
 suggestion shows his words it rests on, word for word, only when they are on record as his; then who
 suggested it and when. He takes it for this film or for all his work, puts it in his own words, or
-drops it, and a suggestion he drops is not offered again from the same words of his. A rule whose words a detector can read is checked, and says how; any other is told to
+drops it, and a suggestion he drops is not offered again from the same words of his.
+
+Most of what he does comes with no words: he keeps a shot, asks one back, locks a part, picks a version
+over another. Agents read these acts as facts (`cut0://acts/<project>`), each with what was measured of
+it and what stood beside it. cut0 draws nothing from them and never says what his taste is: an agent
+may suggest a rule that cites at least three of them, and he decides. Such a suggestion says what it
+rests on in the same line ("You kept 4 shots like this, 4 to 5.9 s"; the seconds only for a rule about a
+shot's length, and an agent whose number lies outside them has to say why), and the shots he acted on come first among
+those he can look through. It waits only while three of its acts stand, and one he drops is not offered
+again from the same acts, whatever it says. A kept shot counts while the film, as he picked it, or any
+version still holds it. Acts stay in their film. Only a rule he makes for all his
+work reaches another.
+
+A rule whose words a detector can read is checked, and says how; any other is told to
 agents, and stands last in its section under Not checked. A rule he takes late is measured at once on
 the newest version of each part. Its row says how many shots of the film break it, the film being the
 version he picked of each part, or the newest where none is picked; a closed section says it for its
@@ -341,6 +354,11 @@ rules together. The shots show as pictures under the name of their version, thos
 after the film's. A rule that clashes with another he has names it in its facts, and a suggestion
 that would says so before he takes it; nothing settles it but his changing or dropping one. One he
 drops can be taken back for as long as the page is open.
+
+Then and now, among a rule's facts, says how many shots broke it in the first version measured after he
+gave it and how many do in the newest, for the parts with three versions or more since; with fewer it
+says that there are too few. `cut0://learning/<project>` gives agents the count of every version, and
+what he said more than once. They are counts: cut0 draws no trend from them.
 
 `node scripts/learning-eval.mjs --data <folder>` replays the owner's decisions in time order and
 reports how often earlier precedents would have found and agreed with each one.

@@ -25,6 +25,8 @@
 //
 //   GET /api/board/history?project=<id>&part=<scene>   owner board read: a part's versions in order
 //   read("cut0://history/<project>/<part>")             agent door read: the same, counts and names
+//   GET /api/board/learning?project=<id>                owner board read: does it get better (learning
+//                                                       here, with rule-history.mjs)
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, DAEMON } from './refusal.mjs';
 import { shotsOfVersion } from './shots.mjs';
@@ -425,11 +427,6 @@ export function createVersionResults({ store }) {
       const bad = [...query.keys()].find((k) => !['project', 'part'].includes(k));
       if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on history: give project and part.` });
       return history(query.get('project'), query.get('part'), OWNER_READER);
-    }
-    if (p === '/api/board/learning') {
-      const bad = [...query.keys()].find((k) => k !== 'project');
-      if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on learning: give project.` });
-      return learning(query.get('project'));
     }
     return undefined;
   }

@@ -1971,7 +1971,7 @@ export function openStore(file, {
   Object.assign(store, personNameStore({ db }));
   Object.assign(store, clipLabelStore({ db }));
   Object.assign(store, levelStore({
-    db, tx, append, needProject, proposeCheck: (project, input, fail) => checkProposalDraft(db, project, input, fail),
+    db, tx, append, needProject, proposeCheck: (project, input, fail) => checkProposalDraft(db, project, input, fail, { mayCite: (act) => store.mayCite?.(project, act) ?? true, holds: (act) => store.holdsAct?.(project, act) ?? true }),
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
   }));
   Object.assign(store, graphStore({

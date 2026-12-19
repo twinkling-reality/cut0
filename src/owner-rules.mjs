@@ -2,6 +2,9 @@
 //
 // A rule is a precedent of his that reaches past one thing (graph/precedents.mjs), the checks that
 // measure it (learning.mjs), or both. A suggestion is a check a lane proposed, a lift a lane asked
+// for, or three or more of his own precedents that agree. One a lane rests on what he did
+// (act-records.mjs) says so as counts of those acts that still stand, and waits only while there are
+// enough of them; the shots he acted on are read with it, before those it would catch. Nothing here is a new kind of record: the
 // one owner action `rule` writes the same events as `precedent`, `check` and `lift`, all that one
 // press means in one batch, so a rule in his words and the check that measures it are never apart.
 //
@@ -37,12 +40,15 @@
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
 import { MEASURES, checkDraft, conditionOf, createChecks, droppedOf, suggestionsOf } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
+import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
+import { keepsOf } from './keeps.mjs';
 import { RESULT, versionResultsOf } from './version-results.mjs';
+import { ruleHistoryOf } from './rule-history.mjs';
 import { shotsOfVersion } from './shots.mjs';
+import { sincePicked, versionShotsOf } from './version-shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { FILM } from './scenes.mjs';
 import { filmOf as filmAsPlayed, madeOf } from './scene-tree.mjs';
-import { sincePicked } from './version-shots.mjs';
 import { requestMeta } from './store.mjs';
 
 const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -316,6 +322,12 @@ export function createOwnerRules({ store }) {
     }
     return { broken, kept, unread };
   }
+  // What broke it in the first versions measured after he gave it and in the newest, part by part
+  // (rule-history.mjs thenAndNow).
+  function overVersions(project, r) {
+    const ids = new Set(r.qs.filter((c) => c.measure !== 'export.duration').flatMap((c) => [...idsOf(c)]));
+    return ids.size ? ruleHistoryOf(store).thenAndNow(project, ids) : null;
+  }
   // `in_film`: the film has it now (inFilm). `changed_since`: the file, as it is now, of a version he
   // picked before it changed.
   const named = ({ version: v, film, since }) => ({ version: v.id, label: v.label, part: v.part, in_film: film, ...(since && !film ? { changed_since: sincePicked(since, READER) } : {}) });
@@ -437,8 +449,60 @@ export function createOwnerRules({ store }) {
   // name again, which is the machine's word for an agent and no name.
   const byOf = (lane) => { const name = store.roleOfLane?.(lane)?.name ?? null; return name && plainWords(name) !== plainWords(lane) ? name : null; };
 
+  // ---------- what he did ----------
+
+  // The version a pick chose; null for an option that is no version.
+  function pickedVersion(project, a) {
+    if (a.branches) return a.pick;
+    const d = a.decision ? store.getDecision(a.decision) : null;
+    const option = d?.options?.find((o) => o.id === a.pick);
+    return option ? versionShotsOf(store).branchOfOption(project, d.id, d.scene ?? a.scene, option) : null;
+  }
+  // Acts as counts, in the order of their kinds: [{ act, count, of? }], `of` option for picks that
+  // were not among versions.
+  function countsOf(project, acts) {
+    const by = new Map();
+    for (const kind of ACT_KINDS) for (const a of acts) if (a.kind === kind) {
+      const option = a.kind === 'picked' && !pickedVersion(project, a);
+      const key = `${a.kind} ${option}`;
+      if (!by.has(key)) by.set(key, { act: a.kind, count: 0, ...(option ? { of: 'option' } : {}) });
+      by.get(key).count++;
+    }
+    return [...by.values()];
+  }
+  // The same as a suggestion or a rule has it: for one about a shot's length, with how long those shots are.
+  function actsOut(project, acts, measure) {
+    const lengths = MEASURES[measure]?.shot_length ? lengthsOf(acts) : null;
+    return acts.length ? { acts: countsOf(project, acts), ...(lengths ? { lengths } : {}) } : {};
+  }
+  // The shots he acted on, each with the act: those he kept and asked back, then those of the versions
+  // he locked, picked or gave a verdict on, as the film plays them where it does, else as they stand. A
+  // kept shot of no version has its clip alone.
+  function actedShots(project, acts) {
+    const { by } = versionsOf(project);
+    const played = (v) => inFilm(project).find((x) => x.version === v) ?? { version: v, film: false, ref: v.id, since: null };
+    const one = [];
+    for (const a of acts) {
+      const s = a.kind === 'kept_shot' ? { clip: a.check.asset, in_s: a.check.in_s, out_s: a.check.out_s, from: a.check.from?.version, shot: a.check.from?.shot } : a.kind === 'asked_back' ? a.shot_back : null;
+      if (!s?.clip) continue;
+      const v = by.has(s.from) ? named(played(by.get(s.from))) : null;
+      one.push({ act: a.kind, ...(v ?? { version: null, label: null, part: null, in_film: false }), shot: v ? s.shot ?? null : null, clip: s.clip, in_s: s.in_s, out_s: s.out_s, at_s: null });
+    }
+    const n = (s) => by.get(s.version)?.n ?? -1;
+    one.sort((a, b) => ACT_KINDS.indexOf(a.act) - ACT_KINDS.indexOf(b.act) || n(b) - n(a) || (a.shot ?? 0) - (b.shot ?? 0));
+    const whole = [];
+    for (const a of acts) {
+      const v = by.get(a.kind === 'locked_part' ? a.check.version : a.kind === 'picked' ? pickedVersion(project, a) : a.kind === 'gave_verdict' ? a.branch : null);
+      if (v && !whole.some((x) => x.version === v)) whole.push({ act: a.kind, version: v });
+    }
+    whole.sort((a, b) => ACT_KINDS.indexOf(a.act) - ACT_KINDS.indexOf(b.act) || b.version.n - a.version.n);
+    const rest = whole.flatMap(({ act, version }) => picturesOf(project, [{ ...played(version), shots: Array.from({ length: PICTURES }, (_, i) => i + 1) }]).map((s) => ({ act, ...s })));
+    return [...one, ...rest].slice(0, PICTURES);
+  }
+
   // ---------- suggestions ----------
 
+  const holds = (project) => (a) => keepsOf(store).holdsAct(project, a);
   // What waits for his answer, the one that has waited longest first. `base`: what it would measure.
   function suggested(project) {
     return once(`suggested ${project}`, () => {
@@ -448,7 +512,9 @@ export function createOwnerRules({ store }) {
         const p = parse(r.data);
         if (!MEASURES[p.measure] || now.some((x) => x.qs.some((c) => c.measure === p.measure && same(c.condition, p.condition)))) continue;
         const base = [{ measure: p.measure, condition: p.condition }];
-        out.push({ id: r.id, from: 'check', time: r.time, text: says(base[0]), base, quote: p.quote && onRecord(project, p.quote, p) ? p.quote : null, by: byOf(r.author), why: p.why ?? null, level: 'person' });
+        const acts = standingActs(db, project, p.acts, holds(project));
+        if (p.acts?.length && !p.quote && acts.length < FEWEST_ACTS) continue;
+        out.push({ id: r.id, from: 'check', time: r.time, text: says(base[0]), base, acts, quote: p.quote && onRecord(project, p.quote, p) ? p.quote : null, by: byOf(r.author), why: p.why ?? null, level: 'person' });
       }
       for (const r of q.proposals.all('lift_proposal', project)) {
         const p = parse(r.data);
@@ -613,6 +679,9 @@ export function createOwnerRules({ store }) {
 
   // ---------- a rule taken late ----------
 
+  function shotsIn(project, branch) {
+    try { return shotsOfVersion(store, project, branch, { limit: 2000 }, READER).shots.filter((x) => !x.withheld).length; } catch (e) { if (e instanceof Refusal) return null; throw e; }
+  }
   // The newest version of a part measured against the rules it was never measured against: a newer
   // record of the same state, holding what it had and them. Nothing when there are none.
   function measureLate(project, branch) {
@@ -631,7 +700,7 @@ export function createOwnerRules({ store }) {
     store.appendEvents([{
       env: { ...DAEMON, project, ref: (id) => `vr${id}`, class: 'D' }, kind: RESULT,
       payload: {
-        ...was, rules, rule_count: rules.length, breaks: rules.reduce((n, x) => n + x.breaks, 0), late: missing.map((c) => c.id),
+        ...was, shots: was.shots ?? shotsIn(project, branch), rules, rule_count: rules.length, breaks: rules.reduce((n, x) => n + x.breaks, 0), late: missing.map((c) => c.id),
         line: broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((x) => `${x.check} ${x.says}: ${plural(x.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured. Advisory: nothing is refused.`
           : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.`,
       },
@@ -689,7 +758,7 @@ export function createOwnerRules({ store }) {
     };
     // Whose suggestion he took, as it was offered; in his own words the rule is his alone.
     const offered = () => {
-      for (const c of r.qs) for (let x = c.row, i = 0; x && i < 50; x = q.checkBefore.get(x.id), i++) { const y = parse(x.data).proposal; if (y) return { by: byOf(q.proposal.get(y)?.author) }; }
+      for (const c of r.qs) for (let x = c.row, i = 0; x && i < 50; x = q.checkBefore.get(x.id), i++) { const { proposal: y, acts } = parse(x.data); if (y) return { by: byOf(q.proposal.get(y)?.author), ...actsOut(x.project, standingActs(db, x.project, acts, holds(x.project)), x.measure) }; }
       return null;
     };
     const suggestion = r.t ? null : offered();
@@ -700,14 +769,16 @@ export function createOwnerRules({ store }) {
     return {
       id: r.id, text, exact: words ? words.exact : !!r.qs[0].data.text, reach: placeName(row), time: p?.said_at ?? row.time,
       ...(said && plainWords(said) !== plainWords(text) ? { said } : {}),
-      ...(suggestion ? { suggested: suggestion } : {}),
+      ...(suggestion ? { suggested: { by: suggestion.by } } : {}),
+      // What he did that the suggestion he took rested on, as far as it still stands; on its own film.
+      ...(suggestion?.acts && homeOf(r) === project ? { acts: suggestion.acts, ...(suggestion.lengths ? { lengths: suggestion.lengths } : {}) } : {}),
       ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
       ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
-      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(broken), kept, unread,
+      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(broken), kept, unread, over_versions: overVersions(project, r),
       ...(aside ? { aside: aside.reason } : {}),
     };
   }
-  const suggestionOut = (project, { base, cites: _c, topic: _t, precedent, level, ...s }) => ({ ...s, checked: checkedBy(base), clashes: wouldClash(project, base, precedent), reach: level === 'person' ? { level } : placeName({ level, ...placed(s, level) }) });
+  const suggestionOut = (project, { base, cites: _c, topic: _t, precedent, level, acts = [], ...s }) => ({ ...s, ...actsOut(project, acts, base[0]?.measure), checked: checkedBy(base), clashes: wouldClash(project, base, precedent), reach: level === 'person' ? { level } : placeName({ level, ...placed(s, level) }) });
   // Where a lift would put a rule: the identity or outlet of the work it was made in.
   function placed(s, level) {
     const at = store.placementOf(q.precedent.get(parse(q.record.get(s.id).data).precedent).project);
@@ -729,7 +800,7 @@ export function createOwnerRules({ store }) {
   }
   function one(project, id) {
     const s = suggested(project).find((x) => x.id === id);
-    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(project, s), would: brokenOut(would), shots: picturesOf(project, would) }; }
+    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(project, s), ...(s.acts?.length ? { acted: actedShots(project, s.acts) } : {}), would: brokenOut(would), shots: picturesOf(project, would) }; }
     const r = ruleOf(project, id);
     return { project, rule: ruleOut(project, r), shots: picturesOf(project, outcome(project, r).broken) };
   }

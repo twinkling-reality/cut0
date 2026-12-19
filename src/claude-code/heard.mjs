@@ -232,6 +232,14 @@ export function heardDoor(db, project, { sharesP = true, lane = null, shown = (c
   };
 }
 
+// What he typed on a project that is kept, oldest first, for counting what he said more than once
+// (rule-history.mjs).
+export function heardTexts(db, project) {
+  ensure(db);
+  sync(db);
+  return db.prepare('SELECT n, time, text FROM heard WHERE project = ? AND text IS NOT NULL AND dropped IS NULL ORDER BY time, n').all(project).map((r) => ({ id: idOf(r.n), time: r.time, text: r.text }));
+}
+
 // What the owner typed that a lane has not read yet: { count, newest, last_look, uri, line }, or null
 // for nothing new. A count and times alone: the words are read at the address, by a token that may.
 export function heardNew(db, project, lane) {

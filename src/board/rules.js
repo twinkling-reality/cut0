@@ -55,6 +55,20 @@ const headingOf = (r) => HEADINGS[r?.level] ?? `${r?.name ?? (r?.level === 'outl
 // The answer that keeps a rule there.
 const keepFor = (r) => `Keep for ${REACH[r?.level] ? REACH[r.level].charAt(0).toLowerCase() + REACH[r.level].slice(1) : reachName(r)}`;
 
+// What he did that a suggestion rests on, counted (owner-rules.mjs acts): after "You", and after how
+// many. An option is a pick that was not among versions.
+const DID = { kept_shot: ['kept', 'shot'], asked_back: ['asked back', 'shot'], locked_part: ['locked', 'part'], picked: ['picked', 'version'], gave_verdict: ['judged', 'version'], dropped_suggestion: ['dropped', 'suggestion'], corrected_label: ['named', 'clip'] };
+const listed = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0] ?? '');
+const wordFor = (a) => (a.of === 'option' ? 'option' : DID[a.act][1]);
+const known = (acts) => (Array.isArray(acts) ? acts : []).filter((a) => DID[a.act]);
+// How long the shots among them are, for a rule about a shot's length.
+const lasting = (l) => (l ? `${l.shortest_s === l.longest_s ? '' : `${l.shortest_s} to `}${l.longest_s}\u00a0s` : null);
+const withLengths = (said, acts, l) => (!said || !l ? said : `${said}, ${known(acts).every((a) => ['kept_shot', 'asked_back'].includes(a.act)) ? '' : 'the shots '}${lasting(l)}`);
+export const youDid = (acts, lengths) => withLengths(known(acts).length ? `You ${listed(known(acts).map((a) => `${DID[a.act][0]} ${count(a.count, wordFor(a))}`))} like this` : null, acts, lengths);
+const restsOn = (acts, lengths) => withLengths(known(acts).length ? known(acts).map((a) => `${count(a.count, wordFor(a))} you ${DID[a.act][0]}`).join(', ') : null, acts, lengths);
+// Over the shots he acted on, what he did with them.
+const ACTED = { kept_shot: 'Shots you kept', asked_back: 'Shots you asked back', locked_part: 'In parts you locked', picked: 'In versions you picked', gave_verdict: 'In versions you judged' };
+
 export const versionName = (v) => [v.part && !plain(v.label).includes(plain(v.part)) ? v.part : null, v.label, v.changed_since?.line].filter(Boolean).join(', ');
 
 // Where a rule is checked, and how when its own words do not say it: never more than the engine
@@ -249,14 +263,17 @@ export function createRules({ api, project, changed, went }) {
   }
   const panel = (mode, item) => ({ mode, item, text: null, typing: mode === 'new', value: '', reading: null, line: null, busy: false });
   // The shots to show for a row: those that break the rule, or, while nothing is taken yet, those
+  // its words would catch as the film stands. Null while they are being read. `acted`: the shots he
+  // acted on that a suggestion rests on, each `under` what he did; they come first.
   function evidence(key) {
     const p = R.panel;
     const x = find(key);
-    if (p?.text) return { would: true, shots: p.reading?.shots ?? (p.was ?? null), read: !!p.reading, lengths: byLength(p.reading?.checked ?? p.item?.checked ?? []) };
-    if (!x) return { would: true, shots: [], read: false };
-    if (x.kind === 'dropped') return { would: false, shots: [], read: true };
+    const acted = x?.kind === 'suggestion' ? (R.one.get(x.item.id)?.acted ?? []).filter((s) => ACTED[s.act]).map((s) => ({ ...s, under: ACTED[s.act] })) : [];
+    if (p?.text) return { acted, would: true, shots: p.reading?.shots ?? (p.was ?? null), read: !!p.reading, lengths: byLength(p.reading?.checked ?? p.item?.checked ?? []) };
+    if (!x) return { acted, would: true, shots: [], read: false };
+    if (x.kind === 'dropped') return { acted, would: false, shots: [], read: true };
     const one = R.one.get(x.item.id);
-    return { would: x.kind === 'suggestion', shots: one ? one.shots ?? [] : null, read: !!one, lengths: byLength(x.item.checked) };
+    return { acted, would: x.kind === 'suggestion', shots: one ? one.shots ?? [] : null, read: !!one, lengths: byLength(x.item.checked) };
   }
   // The rules a rule clashes with: each in its own words, and the section it is in; what a platform
   // refuses as it is on record.
@@ -276,6 +293,7 @@ export function createRules({ api, project, changed, went }) {
     const out = [];
     const put = (k, v, id, long = false) => { if (v && out.length < FACTS) out.push([k, v, id, long]); };
     put('You said', r.said ? `\u201c${r.said}\u201d` : null, 'said', true);
+    put('Rests on', restsOn(r.acts, r.lengths), 'acts');
     put('Suggested by', r.suggested ? r.suggested.by ?? 'An agent' : null, 'suggested');
     put('Passed on', r.passed_on ? (r.passed_on.by ? `By ${r.passed_on.by}` : 'By an agent') : null, 'passed');
     put('Since', day(r.time, true), 'since');
@@ -290,10 +308,15 @@ export function createRules({ api, project, changed, went }) {
       return shots ? `${count(shots, 'shot')} in ${where}` : where;
     };
     put('Broken by', [now.length && by(now), others.length && by(others, 'other version')].filter(Boolean).join(', and ') || null, 'broken');
+    // Of the parts that have had enough versions, in the read's own words: Broken by is of the whole film.
+    // That there are too few to say is the last of the facts, where there is room for it.
+    const over = r.over_versions;
+    put('Then and now', over?.then || over?.now ? over.line : null, 'then');
     put('Not broken in', r.kept ? count(r.kept, 'version') : null, 'kept');
     put('Not read in', r.unread ? count(r.unread, 'version') : null, 'unread');
     put('Set aside', r.aside, 'aside');
     r.before.slice(0, 2).forEach((b, i) => put(i ? 'Earlier' : 'Before', `${b.text ?? reachName({ level: b.level })}, until ${day(b.until)}`, `before${i || ''}`));
+    put('Then and now', over?.too_few ? over.line : null, 'then');
     return out;
   }
 
@@ -415,8 +438,11 @@ export function createRules({ api, project, changed, went }) {
     return `Suggested${s.by ? ` by ${s.by}` : ''}, ${when}${why}`;
   }
 
-  function quote(e, text, p) {
-    const said = (t) => { e.textContent = `You said \u201c${t}\u201d`; };
+  // His line: what he did, what he said, or both. Of his words two lines, cut between two words;
+  // pressed, the whole of it.
+  function quote(e, text, did, p) {
+    if (!text) { e.textContent = did; e.classList.remove('more'); e.onclick = null; return; }
+    const said = (t) => { e.textContent = `${did ? `${did}${p.item.lengths ? ',' : ''} and said` : 'You said'} \u201c${t}\u201d`; };
     const most = 2 * parseFloat(getComputedStyle(e).lineHeight) + 1;
     said(text);
     const long = e.scrollHeight > most;
@@ -460,7 +486,8 @@ export function createRules({ api, project, changed, went }) {
     name.textContent = { take: 'Suggested rule', new: 'New rule', change: 'Change rule', dropped: 'Dropped rule' }[p.mode];
     el.setAttribute('aria-label', name.textContent);
     set(place, at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : null);
-    mine.hidden = !s?.quote;
+    const did = youDid(s?.acts, s?.lengths);
+    mine.hidden = !s?.quote && !did;
     set(by, p.line ?? (s ? (p.text ? 'In your own words' : byLine(s)) : null));
     by.classList.toggle('said', !!p.line);
     const words = p.text ?? (s || p.mode === 'dropped' ? p.item.text : null);
@@ -487,7 +514,7 @@ export function createRules({ api, project, changed, went }) {
     row.classList.remove('stood');
     if (!row.hidden) row.classList.toggle('stood', row.scrollHeight > row.firstElementChild.offsetHeight + 1);
     // Its height as laid out, whatever the opening has it at.
-    if (s?.quote) quote(mine, s.quote, p);
+    if (s?.quote || did) quote(mine, s.quote, did, p);
     const tall = el.offsetHeight;
     el.style.top = `${bottom - tall}px`;
     if (opened && !calm) {

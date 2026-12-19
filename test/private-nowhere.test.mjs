@@ -9,6 +9,7 @@ import { test, before, after } from 'node:test';
 import { bearer, mint, ownerPost, request, startTestDaemon, tool } from './helpers.mjs';
 import { makePrivateFilm, PRIVATE } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
+import { ACT_KINDS } from '../src/act-records.mjs';
 import { DAEMON } from '../src/store.mjs';
 
 const SRC = path.join(import.meta.dirname, '..', 'src');
@@ -51,14 +52,14 @@ before(async () => {
   const on = ['true', 'false'];
   VALUES = {
     id: [...ids], project: ['film', 'other'], asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: versions, version: versions,
-    sequence: [film.sequence], song: [film.song], batch: like(/^bt\d+$/), identity: ['harbour'], role: ['music', 'story'], view: ['brief', 'precedents', 'decisions', 'glossary', 'bible'],
+    sequence: [film.sequence], song: [film.song], batch: like(/^bt\d+$/), identity: ['harbour'], role: ['music', 'story'], view: ['brief', 'precedents', 'decisions', 'glossary', 'bible'], rule: like(/^q\d+$/), before: ['1000000'],
     compare_to: [...versions, ...like(/^rt\d+$/)], reference: assets, clip: ['0', '1'], run: like(/^r\d+$/), run_a: film.runs, run_b: [...film.runs].reverse(), t: ['1'], from: ['0'], to: ['4'], from_s: ['0'], to_s: ['4'], start_s: ['0'], end_s: ['4'],
     max_s: ['3'], split_s: ['0.2'], duck_db: ['6'], target_shot_s: ['1'], window_s: ['1'], loudness_lu: ['1'], limit: ['50'], min_score: ['1'],
     in_film: on, missing_only: on, speech_aware: on, split_edits: on, duck_music: on, include_measured: on, include_history: on, checked: on, compare: on, no_speech: on, clipping: on, stutter: on, shot_change: on,
     min_aesthetics: ['0'], min_lufs: ['-60'], max_lufs: ['0'], min_motion: ['0'], max_motion: ['1'],
     // Words every private text holds beside its own, and the kinds and names that go with them.
     q: ['softly', 'loudly'], text: ['softly', 'loudly', 'what does it sound like, softly'], phrasings: [['softly', 'loudly']], speech_q: ['softly'], vlm_q: ['softly'], visual_q: ['softly'], seen: ['softly'], sound: ['softly'], topics: [['softly']],
-    person: ['person-1'], speaker: ['speaker-1'], kind: ['payoff', 'mood', 'rule', 'pick', 'note'], label: ['softly'], source: ['owner', 'agent'], analyzer: ['fcp-library', 'speech'], layer: ['speech'], concept: ['j-cut'],
+    person: ['person-1'], speaker: ['speaker-1'], kind: ['payoff', 'mood', 'rule', 'pick', 'note', ...ACT_KINDS], label: ['softly'], source: ['owner', 'agent'], analyzer: ['fcp-library', 'speech'], layer: ['speech'], concept: ['j-cut'],
     camera_motion: ['static'], framing: ['wide'], camera: ['any'], day: ['2026-01-01'], sort: ['climax', 'time'], vlm_backend: ['local'], prefix: ['film'],
     name: ['speech.text', 'fcp.name', 'fcp.placement'], predicate: ['mood', 'scene.role', 'scene.line', 'film.premise', 'owner.words'], status: ['open', 'answered', 'all', 'live'], author: ['owner', 'maker'], decision: like(/^d\d+$/), branch: like(/^b\d+$/),
     after: [0], model: ['any'], max_bytes: [1024 * 1024],

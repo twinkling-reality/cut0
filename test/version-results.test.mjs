@@ -160,6 +160,7 @@ test('the learning read: breaks per version falling over time, and what was said
   assert.equal(rule.check, t.q);
   assert.deepEqual(rule.series.map((x) => x.breaks), [1, 2, 1, 1, 0], 'falling, from the version that was there when he took it');
   assert.deepEqual([rule.versions_measured, rule.versions_broke], [4, 4]);
+  assert.deepEqual([rule.parts[0].versions, rule.parts[0].shots], [4, [1, 2, 1, 0]], 'one number a version, what it breaks as it plays now');
   assert.equal(L.measured.with_no_rule, 0);
   assert.equal(L.said_again.count, 2, JSON.stringify(L.said_again));
   assert.deepEqual(L.said_again.items.map((x) => [x.kind, x.quote, x.rule]), [['suggestion', 'cut the long holds', t.q], ['precedent', 'again: no shots longer than 3 s', t.q]]);
@@ -197,4 +198,19 @@ test('taste rules are measured shot by shot with the others', async () => {
   assert.deepEqual(rec.rules.map((x) => [x.check, x.measure, x.breaks]).sort(), [[q2, 'person.run', 0], [t.q, 'shot.length', 0]].sort());
   assert.deepEqual(r.json.measured[0], { version: r.json.records.branches[0], state: rec.state, rule_count: 2, breaks: 0 });
   assert.equal(r.json.warnings, undefined);
+});
+
+test('a first version put right in place is one version, and its first number is what it was', async () => {
+  await owned('scene', { project: P, action: 'add', name: 'Market' });
+  scene = (await boardGet(d, `/api/board/story?project=${P}`)).json.film.children[1].id;
+  placements([[C[0], 0, 4], [C[1], 4, 2]]);
+  const b = (await propose({ label: 'Market v1', rationale: 'from the editor', ranges: [{ asset: SEQ, in: 0, out: 6 }] })).json.records.branches[0];
+  const part = async () => (await boardGet(d, `/api/board/learning?project=${P}`)).json.rules.find((r) => r.check === t.q).parts.find((p) => p.part_name === 'Market');
+  assert.deepEqual([(await part()).versions, (await part()).shots], [1, [1]]);
+  placements([[C[0], 0, 2], [C[1], 2, 2]]);
+  await waitFor(() => records(b).length === 2, { timeoutMs: 10000 });
+  const now = await part();
+  assert.deepEqual([now.versions, now.shots, now.too_few], [1, [1, 0], true]);
+  const { line } = (await boardGet(d, `/api/board/learning?project=${P}&rule=${t.q}`)).json.rules[0].parts.find((p) => p.part_name === 'Market');
+  assert.equal(line, `Market: 1 shot in ${b} at first, none as it is now: one version, too few to say more.`);
 });

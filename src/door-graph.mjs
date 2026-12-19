@@ -41,6 +41,9 @@ import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
+import { actsOf } from './acts.mjs';
+import { ruleHistoryOf } from './rule-history.mjs';
+import { actIn, lengthsOf, restsOn } from './act-records.mjs';
 import { readbackProjectVersion, parseReadbackQuery } from './fcp/readback.mjs';
 import { readMovieCompare } from './movie-compare.mjs';
 import { resolveTimecode } from './resolve.mjs';
@@ -75,7 +78,7 @@ const PROPOSE_LEVEL_FIELDS = {
   setups: ['range', 'promise', 'arc', 'class'],
   payoffs: ['range', 'setup', 'text', 'class'],
   conflicts: ['between', 'why'],
-  check_proposals: ['measure', 'quote', 'said', 'precedent', 'why', 'heard', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {})]))],
+  check_proposals: ['measure', 'quote', 'said', 'acts', 'precedent', 'why', 'heard', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {})]))],
 };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
@@ -248,6 +251,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // A version's own read says what it does to what the owner keeps (keeps.mjs), or null when nothing of
   // it reaches the version.
   const reader = () => ({ owner: false, seen, speechSeen, shown, why: (b) => { const v = branchView(b); return v?.why ?? v?.rationale ?? null; } });
+  // A suggestion cites the acts its reader may have, and no others (learning.mjs actsCited).
+  store.mayCite = (project, act) => actsOf(store).mayCite(project, reader(), act);
+  store.holdsAct = (project, act) => keepsOf(store).holdsAct(project, act);
   // The shot an ask asks back (shot-back.mjs), as this reader may see it.
   const shotBack = (project, ask) => keepsOf(store).shotBack(project, reader(), ask);
   // The owner's open asks a lane should answer (agent-asks.mjs), for brief and lane_resume, each with how
@@ -436,7 +442,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(p.text && (!from || seen(from.project, from.class)) ? { text: p.text } : {}) };
     };
     return {
-      ...l, checks: l.checks.map(told), open_setups: l.open_setups.filter(rangeShown),
+      ...l, checks: l.checks.map(told), check_proposals: l.check_proposals.filter((p) => restsOn(store.db, project, p, (a) => store.holdsAct(project, a)).enough).map((p) => citing(project, p)), open_setups: l.open_setups.filter(rangeShown),
       references: { person: refs.person.map(refShown), identity: refs.identity.map(refShown), work: refs.work.map(refShown) },
     };
   }
@@ -773,7 +779,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       levels,
       verified_facts: verifiedFacts,
       continuity,
-      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, `cut0://footage/${project}`, `cut0://analyzers/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
+      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://acts/${project}`, `cut0://learning/${project}`, `cut0://facts/${project}`, `cut0://footage/${project}`, `cut0://analyzers/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow${rulesLeft ? ` (${rulesLeft.count} more not listed: read ${rulesLeft.uri})` : ''}, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}${turnedDown ? ` (${turnedDown} turned down by the owner)` : ''}.${keptLine}${openAsks.length ? ` The owner waits for ${openAsks.length} answer${openAsks.length === 1 ? '' : 's'}${openAsks.length >= 100 ? ' or more' : ''}: open_asks lists what he asked and how to answer.` : ''} ${levels.line}`,
     };
     const res = guard(rawRes);
@@ -906,6 +912,25 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     },
   };
 
+  // What he did and whether it helps stay in the film they are about: a lane whose work is in one
+  // project, whole or one scene of it, reads them for no other, though it may read other works' records.
+  const awayFrom = (project) => { const w = writeScopeOf(store, calling.getStore() ?? null); return w && w.project !== project ? w.project : null; };
+  function oneFilm(project, what) {
+    const mine = awayFrom(project);
+    if (mine) throw new Refusal({ field: 'project', fix: `your work is in project ${mine}: read ${what} inside that project.` }, 403);
+  }
+  // A suggestion or a check as a reader of one film has it: of the acts it cites, those that still
+  // stand and that it may have, and none of another film's; for a rule about a shot's length, with how
+  // long the shots he acted on are.
+  function citing(project, r) {
+    if (!r.acts) return r;
+    const { acts, ...rest } = r;
+    if (r.project !== project || awayFrom(project)) return rest;
+    const mine = acts.map((id) => actIn(store.db, project, id)).filter((a) => a && store.holdsAct(project, a) && store.mayCite(project, a));
+    const lengths = MEASURES[r.measure]?.shot_length ? lengthsOf(mine) : null;
+    return { ...rest, acts: mine.map((a) => a.id), ...(lengths ? { lengths } : {}) };
+  }
+
   // A story-record address as an object, or null when the address is not one of these.
   function read(uri, bound = null) {
     const role = roleView.read(uri, bound);
@@ -928,7 +953,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       store.needProject(m[1]);
       // clip, which the agent needs to comply; never the owner's words on it.
       const cls = (id) => (typeof id === 'string' ? store.db.prepare('SELECT class FROM precedents WHERE id = ?').get(id)?.class : null);
-      const shownCheck = (c) => (seen(m[1], cls(c.precedent) ?? 'D') ? c : { ...c, text: undefined });
+      const shownCheck = (c) => citing(m[1], seen(m[1], cls(c.precedent) ?? 'D') ? c : { ...c, text: undefined });
       return { uri, checks: createChecks({ store }).list(m[1]).map(shownCheck), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
     }
     if (uri === 'cut0://identities') return { uri, identities: store.listIdentities() };
@@ -1186,6 +1211,29 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const sc = scopeOf(store, lane);
       if (sc && sc.project !== proj) throw new Refusal({ field: 'project', fix: `your work is in project ${sc.project}: read history inside that project.` }, 403);
       return { uri, ...versionResultsOf(store).history(proj, part, { ...reader(), lane }) };
+    }
+    // What the owner did on a film, as facts (acts.mjs). An agent whose work is in one film reads no other's.
+    if (uri.startsWith('cut0://acts/')) {
+      const [base, query = ''] = uri.split('?');
+      const am = /^cut0:\/\/acts\/([^/]+)$/.exec(base);
+      let proj = null;
+      try { proj = am && decodeURIComponent(am[1]); } catch { /* refused below */ }
+      if (!proj) throw new Refusal({ field: 'uri', fix: 'acts address is cut0://acts/<project>[?kind=&before=&limit=].' });
+      oneFilm(proj, 'what the owner did');
+      store.needProject(proj);
+      const acts = actsOf(store);
+      return { uri, ...acts.read(proj, reader(), acts.asked(new URLSearchParams(query), 'cut0://acts')) };
+    }
+    // Whether his rules are broken less often, and what he said more than once (rule-history.mjs).
+    if (uri.startsWith('cut0://learning/')) {
+      const [base, query = ''] = uri.split('?');
+      const lm = /^cut0:\/\/learning\/([^/]+)$/.exec(base);
+      let proj = null;
+      try { proj = lm && decodeURIComponent(lm[1]); } catch { /* refused below */ }
+      if (!proj) throw new Refusal({ field: 'uri', fix: 'learning address is cut0://learning/<project>[?rule=].' });
+      oneFilm(proj, 'whether it gets better');
+      const past = ruleHistoryOf(store);
+      return { uri, ...past.read(proj, { ...reader(), heard: !bound && allows('P') }, past.asked(new URLSearchParams(query), 'cut0://learning')) };
     }
     if (uri.startsWith('cut0://readback/')) {
       const qIdx = uri.indexOf('?');

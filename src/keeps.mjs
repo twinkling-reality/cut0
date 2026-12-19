@@ -104,6 +104,16 @@ export function holdingOf(range, shots, { canon = (a) => a, within = LOOSE_S } =
   };
 }
 
+// What stands where a shot stood: of the shots of now, the index of the one between the two that were
+// the neighbours of shot i of was, or null when there is no one shot there.
+export function inPlaceOf(now, was, i) {
+  const to = matchShots(now, was);
+  const back = new Map(to.map((j, k) => [j, k]).filter(([j]) => j !== null));
+  const p = i === 0 ? -1 : back.get(i - 1);
+  const n = i === was.length - 1 ? now.length : back.get(i + 1);
+  return p === undefined || n === undefined || n - p !== 2 || to[p + 1] !== null ? null : p + 1;
+}
+
 export function createKeeps({ store }) {
   const db = store.db;
   const q = {
@@ -273,17 +283,13 @@ export function createKeeps({ store }) {
     const then = list.filter((x) => Number(x.id.slice(1)) < c.event).at(-1);
     return list.some((x) => (x === then || Number(x.id.slice(1)) > c.event) && keeps(project, c, x.id));
   }
+  // What stands where the shot stood, against the version that last held it.
   function standsThere(project, c, b, last) {
     if (!last) return null;
     const now_ = shotsFor(project, b.id).shots;
-    const was = shotsFor(project, last.id).shots;
-    const i = holding(project, c, last.id).at;
-    const to = matchShots(now_, was);
-    const back = new Map(to.map((j, k) => [j, k]).filter(([j]) => j !== null));
-    const p = i === 0 ? -1 : back.get(i - 1);
-    const n = i === was.length - 1 ? now_.length : back.get(i + 1);
-    if (p === undefined || n === undefined || n - p !== 2 || to[p + 1] !== null) return null;
-    const s = now_[p + 1];
+    const at = inPlaceOf(now_, shotsFor(project, last.id).shots, holding(project, c, last.id).at);
+    if (at === null) return null;
+    const s = now_[at];
     return { shot: s.index, clip: s.asset ?? null, in_s: typeof s.in === 'number' ? s.in : null, out_s: typeof s.out === 'number' ? s.out : null };
   }
   function keepOutcome(project, c, b) {
@@ -368,6 +374,17 @@ export function createKeeps({ store }) {
     if (said.some(([, n]) => n > 0)) return false;
     return said.length && said.every(([how, n]) => how !== 'inside' && n === 0) ? true : null;
   }
+
+  // Whether the film or any version holds a kept shot now, its newest first: a version is judged by what
+  // it plays now, and one he picked whose file changed since by the shots the film plays of it. One that
+  // nothing holds any more is kept all the same, but speaks for no suggestion (learning.mjs).
+  function stillHeld(project, id) {
+    const c = now(project).records.find((x) => x.id === id && x.measure === KEPT);
+    if (!c) return false;
+    return (!!c.from?.version && keeps(project, c, c.from.version)) || filmKeeps(project, c) === true || branches(project).some((b) => keeps(project, c, b.id));
+  }
+  // Whether an act of his (act-records.mjs) may speak for a suggestion in that respect.
+  const holdsAct = (project, a) => a.kind !== 'kept_shot' || stillHeld(project, a.id);
 
   // What a version does to all the owner keeps: { kept, broken, locked }.
   function outcomeOf(project, id) {
@@ -668,6 +685,6 @@ export function createKeeps({ store }) {
   return {
     // The work folders, so versions read from files are read here too.
     follow(workFolders) { followed = workFolders; held = { key: null }; },
-    standing, viewFor, countsFor, rulesFor, filedShots, shotsFor, route, shotBack: back.shown, shotsFound: back.found,
+    standing, stillHeld, holdsAct, viewFor, countsFor, rulesFor, filedShots, shotsFor, shotsAt, route, shotBack: back.shown, shotsFound: back.found,
   };
 }

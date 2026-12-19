@@ -20,6 +20,7 @@ import { FILM } from './scenes.mjs';
 import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 import { flushActivityDb } from './activity.mjs';
 import { checkHeardQuote } from './claude-code/heard.mjs';
+import { FEWEST_ACTS, MOST_ACTS, actIn, lengthsOf, restsOn } from './act-records.mjs';
 
 export const CHECK_VIEWS = `
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
@@ -34,6 +35,7 @@ const secs = (x) => (typeof x === 'number' ? x : seconds(x).toNumber());
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
 // The measures a check can hold, each with the detector that measures it. params: each number's
+// range; shot_length: they are the length of one shot; need: the numbers a check must give; dflt: those it may leave out; whole: those that are
 // whole numbers; lists: each list of words with its most items and longest item. A measure with
 // taste (the name the taste read gives what it finds) reads a version shot by shot, in the taste
 // read (taste-rules.mjs), with find(film, condition, add); it never runs on proposed ranges or
@@ -44,7 +46,7 @@ export const MEASURES = {
     says: (c) => `integrated loudness ${c.target} LUFS, give or take ${c.tolerance} LU`,
   },
   'shot.length': {
-    params: { min: [0.01, 3600], max: [0.01, 3600] }, need: [], dflt: {},
+    params: { min: [0.01, 3600], max: [0.01, 3600] }, need: [], dflt: {}, shot_length: true,
     says: (c) => [c.min !== undefined ? `shots ${c.min} s or longer` : null, c.max !== undefined ? `shots ${c.max} s or shorter` : null].filter(Boolean).join(' and '),
   },
   'motion.held': {
@@ -264,11 +266,21 @@ export function checkDraft(db, project, input = {}) {
   if (level === 'identity') { if (!at) fail('level', `work ${project} is in no identity yet: place it first.`); where.identity = at.identity; }
   if (level === 'outlet') { if (!at?.outlet) fail('level', `work ${project} has no outlet yet: place it on one first.`); where.outlet = at.outlet; }
   if (input.lock !== undefined && (!LOCKS.includes(input.lock) || level === 'work')) fail('lock', `lock is ${LOCKS.join(' or ')}, for a check above one work.`);
-  const from = proposal ? { proposal: proposal.id, quote: proposal.quote, said: proposal.said, ...(proposal.heard ? { heard: proposal.heard, quote_verified: proposal.quote_verified === true } : {}) } : {};
+  const from = proposal ? { proposal: proposal.id, ...(proposal.quote ? { quote: proposal.quote, said: proposal.said } : {}), ...(proposal.acts ? { acts: proposal.acts } : {}), ...(proposal.heard ? { heard: proposal.heard, quote_verified: proposal.quote_verified === true } : {}) } : {};
   return { measure: input.measure, condition, scope, ...(input.asset ? { asset: input.asset } : {}), ...(level !== 'work' ? { level, ...where } : {}), ...(input.lock ? { lock: input.lock } : {}), ...(precedent ? { precedent } : {}), ...from, ...(cites.length ? { cites } : {}), ...(supersedes ? { supersedes } : {}), ...(input.text ? { text: input.text } : {}) };
 }
 
-export function checkProposalDraft(db, project, input, fail) {
+// A lane's proposal of a check, for the owner: { measure, ...condition, quote, said, acts, precedent?,
+// why? }. It rests on the owner's own words (quote, and where he said them, said), on what he did
+// (acts, the ids of at least three acts of his on this film that still stand, act-records.mjs), or on
+// both. A length that none of the shots it cites has is his to judge, so why says where it comes from. Whether the acts point where the lane says is for the owner to see, not for cut0. It changes
+// nothing: the owner accepts it (op check with proposal), with other numbers if he likes, or declines
+// it. One the owner declined is not offered again, with the same condition, in other words or numbers
+// from the same words of his (droppedOn), or from the same acts whatever it says (sameActs); nor is
+// one that is open or already stands for the work.
+// mayCite(act): whether this lane may have that act; one it may not is answered as one there is not.
+// holds(act): whether a kept shot is still in the film or a version (keeps.mjs holdsAct).
+export function checkProposalDraft(db, project, input, fail, { mayCite = () => true, holds = () => true } = {}) {
   const measure = input.measure;
   const condition = conditionOf(measure, input, fail);
   const text = (k, max, fix) => {
@@ -277,12 +289,15 @@ export function checkProposalDraft(db, project, input, fail) {
     if (!isStr(v) || v.length > max) return fail(k, `${k} is text, up to ${max} characters.`);
     return v;
   };
-  const quote = text('quote', 2000, 'add quote: the owner\'s own words this rule rests on, as he said or wrote them.');
+  const acts = input.acts === undefined ? null : actsCited(db, project, input.acts, fail, (a) => holds(a) && mayCite(a));
+  const bare = input.acts !== undefined && input.quote === undefined;
+  const quote = bare ? undefined : text('quote', 2000, 'add quote: the owner\'s own words this rule rests on, as he said or wrote them; or acts: the ids of at least three things he did that point the same way, as cut0://acts/<project> lists them.');
   // A quote from a heard record (claude-code/heard.mjs) is checked against its text: matched, said
   // is the record's; not matched, it is kept as unverified, never refused.
   if (input.heard !== undefined && (!isStr(input.heard) || input.heard.length > 64)) fail('heard', 'heard is the id of a heard record ("hd12"), as cut0://heard/<project> lists them.');
   const heard = isStr(input.heard) && input.heard.length <= 64 && isStr(quote) ? checkHeardQuote(db, project, input.heard, quote) : null;
-  const said = heard?.quote_verified ? heard.said : text('said', 500, 'add said: where the owner said them, e.g. a precedent, a post, or "from the owner\'s notes on this film"; or heard, the heard record the quote is from.');
+  if (bare) for (const k of ['said', 'heard']) if (input[k] !== undefined) fail(k, `${k} goes with a quote: give quote, the owner's own words, or leave ${k} out.`);
+  const said = bare ? undefined : heard?.quote_verified ? heard.said : text('said', 500, 'add said: where the owner said them, e.g. a precedent, a post, or "from the owner\'s notes on this film"; or heard, the heard record the quote is from.');
   const why = input.why === undefined ? undefined : (isStr(input.why) && input.why.length <= 2000 ? input.why : fail('why', 'why is text, up to 2000 characters.'));
   let precedent;
   if (input.precedent !== undefined) {
@@ -292,7 +307,9 @@ export function checkProposalDraft(db, project, input, fail) {
   }
   if (MEASURES[measure]) {
     const same = (rows) => rows.find((r) => sameCondition(JSON.parse(r.data).condition ?? {}, condition));
-    const before = same(db.prepare("SELECT id, status, by, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND json_extract(data, '$.measure') = ? AND status IN ('open', 'declined')").all(project, measure));
+    // One made from acts he has taken back since waits for no answer, so it stands in no one's way.
+    const before = same(db.prepare("SELECT id, status, by, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND json_extract(data, '$.measure') = ? AND status IN ('open', 'declined')").all(project, measure)
+      .filter((r) => r.status === 'declined' || restsOn(db, project, JSON.parse(r.data), holds).enough));
     if (before?.status === 'declined') {
       const reason = db.prepare("SELECT json_extract(payload, '$.reason') AS r FROM events WHERE id = ?").get(Number(String(before.by).slice(1)))?.r;
       fail('measure', `the owner declined this as ${before.id}${reason ? ` ("${reason}")` : ''}: it is not offered again. Leave it, or propose a rule from new words of his.`);
@@ -302,8 +319,41 @@ export function checkProposalDraft(db, project, input, fail) {
     if (stands) fail('measure', `the owner's check ${stands.id} at level ${stands.level} already holds this for the work.`);
     const gone = before ? null : droppedOn(db, project, { measure, quote, heard: heard?.heard, precedent });
     if (gone) fail('quote', `the owner dropped a suggestion that rests on the same words (${gone}): it is not offered again in other words or numbers. Leave it, or propose a rule from new words of his.`);
+    const twin = before || gone || !acts ? null : sameActs(db, project, { measure, acts }, holds);
+    if (twin) {
+      fail('acts', `${{ open: `${twin.id} rests on the same acts and is open: wait for the owner.`, accepted: `the owner took ${twin.id}, which rests on the same acts.`, declined: `the owner dropped ${twin.id}, which rests on the same acts: it is not offered again in other words or numbers.` }[twin.status]}`
+        + ` Leave it until ${FEWEST_ACTS} more things he did point that way, or rest a rule on new words of his alone.`);
+    }
   }
-  return { measure, condition, quote, said, ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(precedent ? { precedent } : {}), ...(why ? { why } : {}) };
+  const span = acts && MEASURES[measure]?.shot_length ? lengthsOf(acts.map((x) => actIn(db, project, x)).filter(Boolean)) : null;
+  const beyond = span ? ['min', 'max'].filter((k) => condition[k] < span.shortest_s - 0.05 || condition[k] > span.longest_s + 0.05) : [];
+  if (beyond.length && !why?.trim()) {
+    const run = span.shortest_s === span.longest_s ? `are ${span.shortest_s} s long` : `run ${span.shortest_s} to ${span.longest_s} s`;
+    fail('why', `${beyond.map((k) => `${k} ${condition[k]}`).join(' and ')} ${beyond.length === 1 ? 'is' : 'are'} outside what he did: the shots this cites ${run}. Say in why where the number comes from, or give one from those shots.`);
+  }
+  return { measure, condition, ...(quote ? { quote, said } : {}), ...(acts ? { acts } : {}), ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(precedent ? { precedent } : {}), ...(why ? { why } : {}) };
+}
+
+// The acts a proposal names, each of them the owner's, on this film and standing: one answer for any
+// that is not, so nothing is told of another film or of what he keeps to himself.
+function actsCited(db, project, list, fail, mayCite) {
+  if (!Array.isArray(list) || list.some((id) => typeof id !== 'string')) return fail('acts', `acts is a list of the ids of things the owner did, as cut0://acts/${project} lists them, e.g. ["q12", "k30", "t8"].`);
+  const ids = [...new Set(list)];
+  if (ids.length < FEWEST_ACTS || ids.length > MOST_ACTS) return fail('acts', `acts names ${FEWEST_ACTS} to ${MOST_ACTS} different things the owner did that point the same way; this names ${ids.length}.`);
+  const bad = ids.filter((id) => { const a = actIn(db, project, id); return !a || !mayCite(a); });
+  if (bad.length) return fail('acts', `${bad.slice(0, 5).map((x) => JSON.stringify(x.slice(0, 40))).join(', ')} ${bad.length === 1 ? 'is no act' : 'are no acts'} of the owner's that ${bad.length === 1 ? 'stands' : 'stand'} on this film: read cut0://acts/${project} for the ones that do.`);
+  return ids;
+}
+// The earlier suggestion a new one says over again, or null: one of the same measure, whatever its
+// words and numbers, when fewer than three of the acts it names are new against all the suggestions of
+// that measure before it. A suggestion the owner took counts, and one that waits for him.
+function sameActs(db, project, { measure, acts }, holds) {
+  const before = db.prepare("SELECT id, status, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND json_extract(data, '$.measure') = ? AND status IN ('open', 'accepted', 'declined') AND json_extract(data, '$.acts') IS NOT NULL ORDER BY event DESC")
+    .all(project, measure).map((r) => ({ id: r.id, status: r.status, p: JSON.parse(r.data) })).filter((x) => x.status !== 'open' || restsOn(db, project, x.p, holds).enough);
+  const used = new Set(before.flatMap((x) => x.p.acts));
+  if (acts.filter((id) => !used.has(id)).length >= FEWEST_ACTS) return null;
+  const shared = (x) => acts.filter((id) => x.p.acts.includes(id)).length;
+  return before.sort((a, b) => shared(b) - shared(a) || Number(b.status === 'declined') - Number(a.status === 'declined'))[0] ?? null;
 }
 
 export function applyCheck(db, ev, p) {
@@ -335,7 +385,7 @@ export function checkOut(row) {
   return {
     id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope, ...(p.asset ? { asset: p.asset } : {}),
     level: row.level ?? 'work', ...(row.identity ? { identity: row.identity } : {}), ...(row.outlet ? { outlet: row.outlet } : {}), ...(row.lock ? { lock: row.lock } : {}),
-    precedent: row.precedent, ...(p.proposal ? { proposal: p.proposal, quote: p.quote, said: p.said, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}) } : {}), cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
+    precedent: row.precedent, ...(p.proposal ? { proposal: p.proposal, ...(p.quote ? { quote: p.quote, said: p.said } : {}), ...(p.acts ? { acts: p.acts } : {}), ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}) } : {}), cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
     says: `${(MEASURES[row.measure] ?? KEEP_MEASURES[row.measure])?.says(p.condition) ?? row.measure}${p.asset ? ` (asset ${p.asset})` : ''}`, confirmed: { event: row.event, proof: row.proof },
   };
 }
@@ -344,7 +394,7 @@ export function checkOut(row) {
 
 // Integrated loudness (BS.1770 gating, absolute -70 LUFS, relative -10 LU) from momentary
 // loudness values: 400 ms windows every `step` s, value k ending at t0 + k * step.
-function integrated(pieces) {
+export function integrated(pieces) {
   const kept = [];
   for (const { m, a, b } of pieces) {
     m.values.forEach((v, k) => {

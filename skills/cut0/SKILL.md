@@ -51,9 +51,17 @@ from. Fix the range or ask the owner. Only the owner makes or changes a check.
 Taste checks (`person.run`, `look.posed`, `hold.payoff`, `action.cut`, `scenery.reveal`,
 `person.introduced`) read a whole version shot by shot instead: `cut0://taste/<project>/<version>`
 lists what they find, advisory, never blocking. To suggest one, propose `check_proposals` with the
-measure, its numbers, `quote` (the owner's own words it rests on) and `said` (where he said them).
-It shows in the taste read with `standing: false` and changes nothing until the owner accepts it.
-One he declined is not offered again with the same numbers.
+measure, its numbers, and what it rests on: `quote` (the owner's own words) with `said` (where he said
+them), or `acts`, or both. It shows in the taste read with `standing: false` and changes nothing until
+the owner accepts it. One he declined is not offered again: not with the same numbers, from the same
+words or from the same acts.
+
+Most of what he does comes with no words. Read `cut0://acts/<project>`: the shots he kept and asked
+back, the parts he locked, the versions he picked and passed over, each with what was measured of it.
+These are facts, not his taste: think before you suggest. When at least three point the same way,
+cite their ids as `acts`. For a length, `kept_lengths` says how long the shots he keeps are; a number
+outside the shots you cite needs a `why` that says where it comes from. After each version look at `cut0://learning/<project>`: how many shots broke
+each rule, version by version, and what he had to say twice.
 
 ## Search
 
