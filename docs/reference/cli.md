@@ -348,7 +348,8 @@ terminal in the agent chat's folder. The line adds cut0's MCP server to Claude C
 for that folder (local scope), with the token as its bearer header; nothing is written into the
 folder. Behind it stands `cut0 hooks add --tools` (below), which asks before it changes anything, and with a
 yes puts `cut0 mcp` (above) in the place of the address and the token. `--json` prints the
-`.mcp.json` entry instead, for other MCP clients. The token is printed once and kept nowhere, until you
+`.mcp.json` entry instead, for other MCP clients. Without `--project` the chat hears of all films, which is said in
+the line "Hears of: All films" (on standard error with `--json`); where there is one film alone, it is connected to that one. The token is printed once and kept nowhere, until you
 turn the chat's hooks on. Lead only.
 
 ## disconnect

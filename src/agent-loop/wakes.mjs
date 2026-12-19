@@ -9,6 +9,7 @@
 // command that asks here and waits. One wait a session: the next turn, or a newer wait, ends it, and so
 // does the end of the key it asks with. The day's number is one for all windows of a chat, and is taken as
 // a turn is started. The yes is for the chat as it is connected now: disconnected, or connected again, it
+// is off until the owner says so anew. So it is once the chat hears of all films (connect.mjs chat_hears).
 //
 //   { op: 'chat_wakes', project, lane, on: true, most_a_day?: 5 }   an owner event of kind "connector"
 import { AsyncResource } from 'node:async_hooks';
@@ -35,6 +36,7 @@ export function createWakes({ store, log = () => {}, now = () => Date.now(), set
       let p;
       try { p = JSON.parse(r.payload); } catch { continue; }
       if (r.kind !== 'connector') switches.delete(p.lane);
+      else if (p.source === 'chat-hears' && p.all) switches.delete(p.lane);
       else if (p.source === SOURCE && typeof p.lane === 'string') switches.set(p.lane, { on: p.on === true, most: Number.isInteger(p.most_a_day) ? p.most_a_day : DAILY });
     }
   }

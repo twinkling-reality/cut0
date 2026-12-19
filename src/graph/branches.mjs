@@ -154,7 +154,7 @@ export function createBranchStore(ctx, h) {
     if (input.option !== undefined) {
       const o = input.option;
       if (o && typeof o === 'object' && !Array.isArray(o)) c.problems.push(...unknownFields(o, ['decision', 'option'], { prefix: 'option', what: 'branch.option' }));
-      const row = o && typeof o === 'object' ? get('SELECT d.project FROM options o JOIN decisions d ON d.id = o.decision WHERE o.decision = ? AND o.id = ?', o.decision, o.option) : null;
+      const row = isStr(o?.decision) && isStr(o.option) ? get('SELECT d.project FROM options o JOIN decisions d ON d.id = o.decision WHERE o.decision = ? AND o.id = ?', o.decision, o.option) : null;
       if (!row || row.project !== project) c.fail('option', 'option is {"decision": "d7", "option": "A"}: the option this version answers.');
       else option = { decision: o.decision, option: o.option };
     }

@@ -110,7 +110,7 @@ until you copy something else.
 
 The chats are named Chat 1, Chat 2 and so on (the lanes `chat-1`, `chat-2`), or by the title of their
 work. The list holds every chat with a token that works only in the open film, so one connected with
-`cut0 connect --project` is in it too. Each says one of four things:
+`cut0 connect --project` is in it too, and every chat that hears of all films. Each says one of four things:
 
 - **Not heard from yet**: no call has come with its token since it was connected.
 - **Heard 3 min ago**: when its last call came.
@@ -124,12 +124,28 @@ the lanes it minted. cut0 shows the `claude mcp remove` line, to paste in the sa
 While a chat calls with a token that has ended, Connections says Fault and Chats says Refused in the
 list on the left, and that chat stands first.
 
+### What a chat hears of
+
+Each chat says under Hears of which films it is told of: the film's name, or All films.
+
+A chat connected to a film hears of that film alone. Whatever it reads, lists, searches or asks, no title, count, clip,
+person, folder or record of another film is in the answer, and it is not told that there are others: a film it names
+and does not hear of is answered as one that does not exist. A chat you gave work in a second film
+hears of both. A rule you set for a brand, for yourself or for all your films still reaches it, without
+the film it was first made in.
+
+A chat made for no film, by `cut0 connect` with no `--project`, hears of all of them, and the command says so. Where
+there is one film alone, the command connects it to that one.
+
+To change it, choose the chat, press Return, and at Hears of pick This film or All films. The chat keeps its key, so there
+is nothing to paste again. With This film, the agents it connected itself are kept to the film too. What it read before stays in the chat.
+
 A Claude Code chat that cut0 only reads, from a folder followed under Connections, has no token, so
 there is nothing to disconnect: turn its folder off instead. A chat connected to another film is
 disconnected in that film's Settings.
 
-Both are owner actions, `connect` and `disconnect`
-(see [Owner actions](../reference/owner-actions.md)), which can also name a scene, a role and a title.
+These are owner actions, `connect`, `disconnect` and `chat_hears`
+(see [Owner actions](../reference/owner-actions.md)); `connect` can also name a scene, a role and a title.
 What they do is kept as the owner's: the token, and its end, name the owner's event, and the lead has
 no part in it.
 
@@ -203,9 +219,9 @@ Options:
 - `--title <work>` is the title of the lane's work. The lane joins the team of the lane that
   minted it, and `--goal <team goal>` gives that team's goal.
 - `--project <id>` is the project the lane's work is on. It must exist. `lane_resume` tells the
-  lane, so it never has to ask for the id. The lane then writes only in that project (a write
-  elsewhere gets 403) and reads every project, as any lane does. A lane minted without a project
-  writes in any project. With it, `--scene <scene>` or `--thread <thread>`
+  lane, so it never has to ask for the id. The lane then writes only in that project and
+  [hears of no other](#what-a-chat-hears-of). A lane minted without a project reads every project and
+  writes in any of them. With it, `--scene <scene>` or `--thread <thread>`
   gives the lane a scene or a thread (below).
 
 Lanes named `run-...` are cut0's own Ask and Agent runs, and `lead` is the lead's: a token for

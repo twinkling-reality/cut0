@@ -53,8 +53,9 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     if (!c) return null;
     const from = c.precedent ? store.getPrecedent(c.precedent) : null;
     const reader = graph.reader();
-    if ((from && !reader.seen(from.project, from.class)) || !reader.seen(c.project, checkWordsClass(store.db, c))) return null;
-    return JSON.parse(c.data).text ?? (from?.words?.kind === 'verbatim' ? from.words.text : null);
+    if ((from && !reader.ruleSeen(from.project, from.class)) || !reader.ruleSeen(c.project, checkWordsClass(store.db, c))) return null;
+    // What it rests on may stay in another film while the rule itself reaches this one.
+    return JSON.parse(c.data).text ?? (from?.words?.kind === 'verbatim' && graph.ruleSeen(from) ? from.words.text : null);
   };
 
   // What the checks of the film find in a version (continuity.mjs), as a lane may read it: by check, only

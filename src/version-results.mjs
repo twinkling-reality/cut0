@@ -28,6 +28,7 @@
 //   GET /api/board/learning?project=<id>                owner board read: does it get better (learning
 //                                                       here, with rule-history.mjs)
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, checkProjectId, DAEMON } from './refusal.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { evaluateTasteRules } from './taste-rules.mjs';
@@ -36,6 +37,7 @@ import { MEASURES, RULES_ONLY, createChecks, measurableIn } from './learning.mjs
 import { keepsOf } from './keeps.mjs';
 import { sinceFor, sincePicked, versionShotsOf } from './version-shots.mjs';
 import { reaches } from './levels.mjs';
+import { heard, hears } from './own-film.mjs';
 import { FILM } from './scenes.mjs';
 import { PRIVATE } from './graph/schema.mjs';
 import { HIDDEN } from './reasons.mjs';
@@ -78,7 +80,16 @@ export function createVersionResults({ store }) {
     timeline: db.prepare("SELECT t_in, t_out, value FROM observations WHERE project = ? AND asset = ? AND run = ? AND name = 'fcp.placement' ORDER BY event"),
   };
   const plays = versionShotsOf(store);
-  const outOf = (row) => ({ id: row.id, measured_at: row.time, ...parse(row.data) });
+  // A rule above all films that is about one clip measures nothing in a film without it: an agent that hears of
+  // no film with that clip is told nothing of it.
+  const ruleAt = db.prepare('SELECT project, data FROM checks WHERE id = ?');
+  const tells = (x) => { const c = ruleAt.get(x.check); return !c || hears(c.project) || store.hearsClip(parse(c.data)?.asset); };
+  const asHeard = (r) => {
+    if (!heard() || !r.rules || r.rules.every(tells)) return r;
+    const rules = r.rules.filter(tells);
+    return { ...r, rules, rule_count: rules.length };
+  };
+  const outOf = (row) => asHeard({ id: row.id, measured_at: row.time, ...parse(row.data) });
 
   // The fingerprint of what a version plays, read from records alone (no layout): its ranges, each
   // named asset's length, and each Final Cut project's newest timeline.
@@ -208,7 +219,7 @@ export function createVersionResults({ store }) {
   // What a reply adds: { warnings, measured } for the versions it made, or {}.
   // A version no rule reaches adds nothing to the reply.
   function replyFor(records, reader = OWNER_READER) {
-    const ruled = records.filter((r) => r.rule_count);
+    const ruled = records.map(asHeard).filter((r) => r.rule_count);
     if (!ruled.length) return {};
     const warnings = warningsOf(ruled, reader);
     return {
@@ -227,6 +238,8 @@ export function createVersionResults({ store }) {
 
   // ---------- following the log, for versions made by any other path ----------
 
+  // It is measured in nobody's name, whoever's call wrote it.
+  const outside = AsyncLocalStorage.snapshot();
   // From the head when the measurer starts: what the log held before was measured then, or is
   // measured when it next changes.
   let cursor = store.head?.()?.id ?? 0;
@@ -269,7 +282,7 @@ export function createVersionResults({ store }) {
     }
     if (queue.length && !stopped) soon();
   }
-  function soon() { if (!timer && !stopped) timer = setImmediate(step); }
+  function soon() { if (!timer && !stopped) timer = outside(setImmediate, step); }
   function stop() { stopped = true; if (timer) clearImmediate(timer); timer = null; queue = []; }
 
   // ---------- reads ----------
@@ -293,7 +306,7 @@ export function createVersionResults({ store }) {
     const { pick } = n;
     const version = pick.version.branch;
     let rules;
-    try { rules = rulesOn(project, scene); } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    try { ({ rules } = asHeard({ rules: rulesOn(project, scene) })); } catch (e) { if (e instanceof Refusal) return null; throw e; }
     if (!rules.length) return null;
     const breaks = rules.reduce((sum, x) => sum + x.breaks, 0);
     const unread = rules.filter((x) => !x.breaks && x.unmeasured).length;

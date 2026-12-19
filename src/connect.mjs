@@ -14,8 +14,13 @@
 //   disconnect  {lane}: revokes the lane's token, and the lanes minted under it, as cut0 disconnect.
 //               {lane, refused: true} is for a chat whose token ended already and that still calls:
 //               nothing is left to revoke, and its refused calls are told no more (chats.mjs).
-import { Refusal, checkLane, isStr } from './refusal.mjs';
+//   chat_hears  {project, lane, all}: whether a connected chat hears of this film alone and writes in
+//               it alone (all: false), or of all of them, as one connected with no project does (own-film.mjs).
+//               The chat keeps its token: there is nothing to paste again. Kept to one film, the lanes it
+//               minted are too.
+import { Refusal, checkLane, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
+import { createOwnFilm } from './own-film.mjs';
 import { isKey } from './own-keys.mjs';
 import { workFor, writeScopeOf } from './scene-work.mjs';
 import { checkNotSaid, checkRole, checkTitle } from './roles.mjs';
@@ -41,6 +46,7 @@ export const CLAUDE_REMOVE = 'claude mcp remove --scope local cut0';
 export const connectLine = (api, { lane, token, keyDir, again = false }) => `${again ? `${CLAUDE_REMOVE}; ` : ''}${claudeAdd(api, token)}${keyDir ? ` && ${addLine(lane, keyDir)} --tools` : ''}`;
 export const disconnectLine = (lane, keyDir) => `${CLAUDE_REMOVE}${keyDir ? `; ${removeLine(lane, keyDir)}` : ''}`;
 const CHAT = /^chat-(\d+)$/;
+const HEARS = 'chat-hears'; // the source of its event
 
 // lead(): the lead's context ({lane, scopes, budget}). The owner's connect grants what the lead's
 // would, and is the owner's doing: the token and its end name the owner's event, as the folders the
@@ -50,13 +56,19 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
   // A title from before one had to show something goes when the chat is connected again.
   const titleOrNone = (t) => { try { return checkTitle(t); } catch { return null; } };
   const isLive = (lane) => store.tokens().some((t) => t.lane === lane && live(t));
+  const { filmsOf } = createOwnFilm({ store });
+  // What a chat of the project is connected with, to connect it again as it was. all: it was made for no
+  // film, so it is told of in each of them.
   const asItWas = (project, asked) => {
     const lane = checkLane(asked, 'lane');
     const token = store.tokens().filter((t) => t.lane === lane).pop();
-    const scope = token && lane !== 'lead' && !/^run-/.test(lane) && treesOf(store).headOf(lane) === lane ? writeScopeOf(store, lane) : null;
+    const chat = !!token && lane !== 'lead' && !/^run-/.test(lane) && treesOf(store).headOf(lane) === lane;
+    const given = chat ? writeScopeOf(store, lane) : null;
+    const all = chat && !given && filmsOf({ lane }) === null;
+    const scope = all ? { project } : given;
     if (scope?.project !== project) throw new Refusal({ field: 'lane', fix: `${lane} is not a chat connected to ${project}: connect a new one.` }, 404);
     const work = store.workOfLane(lane);
-    return { lane, scopes: token.scopes, budget: token.budget, scene: scope.scene ?? undefined, thread: scope.thread ?? undefined, role: work?.name ?? null, title: titleOrNone(work?.title) };
+    return { lane, all, scopes: token.scopes, budget: token.budget, scene: scope.scene ?? undefined, thread: scope.thread ?? undefined, role: work?.name ?? null, title: titleOrNone(work?.title) };
   };
   const connectLanes = store.db.prepare("SELECT json_extract(payload, '$.lane') AS lane FROM events WHERE kind = 'connect'");
   const hasConnectLane = store.db.prepare("SELECT 1 FROM events WHERE kind = 'connect' AND json_extract(payload, '$.lane') = ? LIMIT 1");
@@ -78,7 +90,7 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
     if (!isStr(project)) throw new Refusal({ field: 'project', fix: 'name the project the chat works on.' });
     if (!fresh) store.needProject(project);
     if (again && ['scene', 'thread', 'role', 'title'].some((k) => input[k] !== undefined && input[k] !== null)) throw new Refusal({ field: 'again', fix: 'a chat connected again keeps its scene, role and title: send project and lane alone.' });
-    const { scene, thread, role, title } = again ? asItWas(project, askedLane) : input;
+    const { scene, thread, role, title, all } = again ? asItWas(project, askedLane) : { ...input, all: false };
     let work;
     try { work = fresh ? null : workFor(store, project, { scene, thread }); } catch (e) {
       if (again) throw new Refusal({ field: 'lane', fix: 'the part of the film this chat worked on is gone: connect a new chat.' }, 409);
@@ -101,7 +113,7 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
       lane = `chat-${nextLane()}`;
     }
     return {
-      kind: 'connect', project, ref: null, about: null, class: 'D',
+      kind: 'connect', project: all ? null : project, ref: null, about: null, class: 'D',
       payload: {
         lane,
         ...(again ? { again: true } : {}),
@@ -136,6 +148,21 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
     };
   });
 
+  store.ownerOp('chat_hears', (input, request) => {
+    const bad = unknownFields(input ?? {}, ['op', 'project', 'lane', 'all'], { what: 'chat_hears' });
+    if (bad.length) throw new Refusal(bad);
+    const project = checkProjectId(input?.project, 'project');
+    store.needProject(project);
+    const lane = checkLane(input?.lane);
+    if (typeof input.all !== 'boolean') throw new Refusal({ field: 'all', fix: 'all is false (the chat hears of this film alone) or true (it hears of all your films).' });
+    const check = () => {
+      const films = filmsOf({ lane });
+      if (lane === 'lead' || /^run-/.test(lane) || !isLive(lane) || treesOf(store).headOf(lane) !== lane || (films && !films.includes(project))) throw new Refusal({ field: 'lane', fix: `${lane} is not a chat connected to ${project}.` }, 404);
+    };
+    check();
+    return { kind: 'connector', project, ref: null, about: null, class: 'N', payload: { source: HEARS, lane, all: input.all, request: requestMeta(request) }, check };
+  });
+
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
     draft: connectDraft,
@@ -145,14 +172,22 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
       const out = {};
       for (const w of list) {
         const ev = readEvent.get(w.id);
-        if (ev?.kind !== 'connect' && ev?.kind !== 'disconnect') continue;
+        if (!['connect', 'disconnect', 'connector'].includes(ev?.kind)) continue;
         const p = JSON.parse(ev.payload);
+        if (ev.kind === 'connector') {
+          if (p.source !== HEARS) continue;
+          door.putOn(p.lane, p.all ? null : ev.project);
+          // Kept to one film, so are the agents it connected in turn, or it would hear of the others from them.
+          const more = (lane) => filmsOf({ lane })?.some((film) => film !== ev.project) ?? true;
+          if (!p.all) for (const lane of treesOf(store).under(p.lane)) if (isLive(lane) && more(lane)) door.putOn(lane, ev.project);
+          continue;
+        }
         // A mint or revoke refused after the event (another chat took the name meanwhile) says why.
         try {
           if (ev.kind === 'connect') {
             const was = p.again ? asItWas(ev.project, p.lane) : null;
             const minted = door.connect(lead(), {
-              lane: p.lane, project: ev.project,
+              lane: p.lane, ...(ev.project ? { project: ev.project } : {}),
               ...(was ? { scopes: was.scopes, budget: was.budget } : {}),
               ...(p.scene ? { scene: p.scene } : {}),
               ...(p.thread ? { thread: p.thread } : {}),

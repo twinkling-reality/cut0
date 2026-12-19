@@ -57,6 +57,7 @@ import { keepsOf } from './keeps.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { createQuestionPlays } from './question-media.mjs';
 import { forgettable } from './newest.mjs';
+import { heardKey } from './own-film.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -105,7 +106,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     }
     const visKey = reader.owner
       ? 'O'
-      : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
+      : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}|${heardKey()}`;
     cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed ? followed.version() : ''}\0${checked ? 1 : 0}\0${called ? JSON.stringify(called) : ''}`;
     const hit = cacheSlot.entries.get(cacheKey);
     if (hit && Date.now() < hit.minTokenExpiry) {

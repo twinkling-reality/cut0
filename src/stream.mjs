@@ -48,6 +48,7 @@
 // paths and names, events go out only of the kinds above, never of class N, each as a fixed set of
 // its fields, and every message made from the logs or the views passes the door's output filter
 // (guard), once a message until the next commit.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
 import { boardCall } from './reasons.mjs';
 import { callLine } from './activity-lines.mjs';
@@ -116,6 +117,8 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   const made = new Map();
   let logId = null;
   let scheduled = false;
+  // What an agent's call sets off is made for the owner, not as that agent may read it.
+  const outside = AsyncLocalStorage.snapshot();
   let stopped = false;
   let timers = null;
 
@@ -343,7 +346,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     for (const k of kinds) dirty.add(k);
     if (scheduled) return;
     scheduled = true;
-    setImmediate(flush);
+    outside(setImmediate, flush);
   }
   const onCalls = () => wake(onCall);
   let progressTimer = null;
@@ -358,7 +361,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   function onProgress() {
     if (stopped || !clients.size || progressTimer) return;
     const wait = Math.max(0, o.progressThrottleMs - (o.now() - lastProgressAt));
-    progressTimer = setTimeout(flushProgress, wait);
+    progressTimer = outside(setTimeout, flushProgress, wait);
     progressTimer.unref?.();
   }
   function tick() {

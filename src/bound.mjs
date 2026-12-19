@@ -1,13 +1,22 @@
+// What a token that hears of some films alone may get from each way in: every tool, every HTTP route
+// a token reaches, every MCP method and every kind of cut0:// address. Such a token is a run's, bound to
+// one project, or a connected chat's (own-film.mjs says which films a call hears of). One table, read in
+// one place (boundGate below) by the door, the daemon and the MCP server. Each entry is one of:
 //   own      records of its project alone; another project's record and an id that does not exist
 //            get the same answer (404, the same words, the same lookups)
 //   lane     its lane's own records (a run's lane works in its project alone)
 //   reach    the owner's defaults that reach its project: its identity, its outlet, and level records
 //            placed where they reach it; any other is answered as one that does not exist
 //   shared   a list or text that holds no work's records
+//   refused  refused to a run's token; a chat's gets its own film's, as own
 //   session  the owner's board alone (its session, or a signed link for one item): no token is taken
 //   tool, uri, mcp  as the tool, address or method it carries says
-import { Refusal } from './refusal.mjs';
-import { placementOf, reaches } from './levels.mjs';
+// A way in that is not listed is refused to both (test/bound.test.mjs keeps the table whole). What a chat
+// names of a film it does not hear of is nothing to it: the same answer, word for word, as for what does
+// not exist (test/own-film-only.test.mjs asks every one of them).
+import { Refusal, checkProjectId } from './refusal.mjs';
+import { placementOf, precedentLevelOf, reaches } from './levels.mjs';
+import { heard, hears, hide } from './own-film.mjs';
 
 export const BOUND = Object.freeze({
   tools: {
@@ -90,9 +99,19 @@ export function kindOf(uri) {
 export const routeOf = (method, p) => `${method} ${/^\/api\/tools\/[a-z_]+$/.test(p) ? '/api/tools/<tool>' : p}`;
 
 const RECORD_TABLES = { claim: 'claims', observation: 'observations', post: 'posts', run: 'runs', export: 'exports', decision: 'decisions', precedent: 'precedents', branch: 'branches', step: 'steps', guide: 'guides' };
+// The kinds whose address begins with the project it is of.
+const BY_PROJECT = new Set(['project', 'checks', 'levels', 'story', 'precedents', 'md', 'heard', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve',
+  'references', 'critic', 'problems', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies',
+  'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'history', 'acts', 'learning',
+  'readback', 'movie-compare', 'batches']);
 const LEVEL_RECORD = /^(fact|override|arc|series|setup|payoff|reference|lift|conflict)$/;
 
-export function boundGate(store) {
+// The refusal of a project that is not there: the one the store gives (store.mjs needProject), naming the
+// films that are heard of.
+const isProjectId = (id) => { try { return checkProjectId(id) === id; } catch { return false; } };
+const noFilm = (id) => new Refusal({ field: 'project', fix: `project "${id}" does not exist. Projects: ${heard().join(', ')}.` }, 404);
+
+export function boundGate(store, { previewOf = () => null } = {}) {
   const db = store.db;
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const refused = (field, what) => new Refusal({ field, fix: `a run's token works in its project alone, and ${what} is not open to it.` }, 403);
@@ -100,7 +119,7 @@ export function boundGate(store) {
   // project's and one that does not exist are both false, by the same lookups.
   function within(kind, uri, bound) {
     let m;
-    if (['project', 'checks', 'levels', 'story', 'precedents', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve', 'references', 'critic', 'problems', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies', 'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'history', 'acts', 'learning', 'readback', 'movie-compare', 'batches'].includes(kind)) return /^cut0:\/\/[a-z][a-z-]*\/([^/?]+)/.exec(uri)?.[1] === bound;
+    if (BY_PROJECT.has(kind) && kind !== 'md' && kind !== 'heard') return /^cut0:\/\/[a-z][a-z-]*\/([^/?]+)/.exec(uri)?.[1] === bound;
     if (kind === 'md') return /^cut0:\/\/md\/([^/]+)\/[a-z]+$/.exec(uri)?.[1] === bound;
     if (kind === 'asset' || kind === 'range') return !!(m = /^cut0:\/\/(?:asset|range)\/(a[0-9a-f]{16})(?:\/|$)/.exec(uri)) && store.assetPaths(m[1], bound).length > 0;
     if (RECORD_TABLES[kind]) return !!(m = /^cut0:\/\/[a-z]+\/([a-z]+\d+)$/.exec(uri)) && get(`SELECT project FROM ${RECORD_TABLES[kind]} WHERE id = ?`, m[1])?.project === bound;
@@ -116,11 +135,65 @@ export function boundGate(store) {
     }
     return false;
   }
+  // Whether an id is of a film this call does not hear of: the film its event names, unless it is a rule or
+  // a record the owner placed above its film, where it reaches one that is heard of.
+  const eventAt = db.prepare('SELECT project, ref FROM events WHERE id = ?');
+  const leftWith = db.prepare('SELECT 1 FROM main.clips_out WHERE project = ? AND asset = ?');
+  const reached = (lv) => heard().some((film) => reaches(db, film, lv));
+  function elsewhere(id) {
+    if (!heard()) return false;
+    // A clip that left a film that is heard of, with its folder, is told as that (door.mjs stillIn).
+    if (/^a[0-9a-f]{16}$/.test(id)) return !heard().some((film) => store.inProject(film, id) || leftWith.get(film, id)) && !!store.getAsset(id);
+    if (/^v[0-9a-f]{16}$/.test(id)) { const film = previewOf(id); return !!film && !hears(film); }
+    const ev = eventAt.get(Number(/\d+$/.exec(id)[0]));
+    if (/^sc\d+$/.test(id)) return !!ev && !hears(ev.project) && !!get('SELECT 1 FROM scenes WHERE id = ? OR id GLOB ?', id, `${id}-*`);
+    if (!ev || ev.ref !== id) return false;
+    const lv = get('SELECT project, identity, outlet, level FROM level_records WHERE id = ?', id);
+    if (lv) return !(lv.project && hears(lv.project)) && !reached({ ...lv, level: lv.level ?? (lv.project ? 'work' : lv.outlet ? 'outlet' : lv.identity ? 'identity' : 'person') });
+    if (hears(ev.project)) return false;
+    const check = get('SELECT project, identity, outlet, level FROM checks WHERE id = ?', id);
+    return !reached(check ?? { project: ev.project, ...precedentLevelOf(db, id) });
+  }
+  // The films a call names, each at any depth of what it was sent: one that is not heard of does not exist.
+  function films(v, depth = 0) {
+    if (!v || typeof v !== 'object' || depth > 32) return;
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'project' && isProjectId(x) && !hears(x)) throw noFilm(x);
+      films(x, depth + 1);
+    }
+  }
   return {
+    elsewhere,
+    // What a call was sent, as one that hears of some films alone may ask it: { args, swapped } (own-film.mjs
+    // hide). Names no film but those it hears of, or is refused as if there were none.
+    asked(args) {
+      if (!heard()) return { args, swapped: null };
+      films(args);
+      return hide(args, elsewhere);
+    },
+    // A tool: refused to a run's token when the table says so, and to it and a chat's when the table does not name it.
     tool(name, bound) {
-      if (!bound) return;
       const how = BOUND.tools[name];
-      if (!how || how === 'refused') throw refused('tool', `the tool ${name}`);
+      if (!how && heard()) throw refused('tool', `the tool ${name}`);
+      if (bound && how === 'refused') throw refused('tool', `the tool ${name}`);
+    },
+    // The film an address is answered for, of those this call hears of, or null for a list or a record of
+    // none. One of a film it does not hear of was made the address of nothing before this (asked).
+    film(uri) {
+      if (!heard()) return null;
+      const kind = kindOf(uri);
+      if (!kind || !BOUND.resources[kind]) throw refused('uri', uri);
+      const first = /^cut0:\/\/[a-z-]+\/([^/?]+)/.exec(uri)?.[1] ?? null;
+      if (first === null) return null;
+      if (BY_PROJECT.has(kind) && uri !== 'cut0://md/glossary') {
+        let film = first;
+        try { film = decodeURIComponent(first); } catch { /* looked up as it stands */ }
+        if (isProjectId(film) && !hears(film)) throw noFilm(film);
+        return film;
+      }
+      if (kind === 'asset' || kind === 'range') return heard().find((film) => store.inProject(film, first)) ?? null;
+      if (['identity', 'bible', 'outlet'].includes(kind) && !heard().some((film) => placementOf(db, film)?.[kind === 'outlet' ? 'outlet' : 'identity'] === first)) throw new Refusal({ field: 'uri', fix: `no ${kind === 'outlet' ? 'outlet' : 'identity'} ${first}.` }, 404);
+      return RECORD_TABLES[kind] ? get(`SELECT project FROM ${RECORD_TABLES[kind]} WHERE id = ?`, first)?.project ?? null : null;
     },
     // An address: refused (403) when the table says so; another project's record, or one that does
     // not reach it, answered as one that does not exist (404). Lists (projects, identities, roles) are

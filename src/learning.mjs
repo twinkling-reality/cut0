@@ -19,6 +19,7 @@ import { terms } from './graph.mjs';
 import { FILM } from './scenes.mjs';
 import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 import { flushActivityDb } from './activity.mjs';
+import { heard, hears } from './own-film.mjs';
 import { checkHeardQuote } from './claude-code/heard.mjs';
 import { FEWEST_ACTS, MOST_ACTS, actIn, lengthsOf, restsOn } from './act-records.mjs';
 import { eventClass, recordClass } from './private-source.mjs';
@@ -533,7 +534,7 @@ export function createChecks({ store }) {
     for (const c of checks) {
       const mine = c.asset ? (shownByAsset.get(c.asset) ?? []) : shown;
       const from = () => (c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
-        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}, from ${c.precedent ? `precedent ${c.precedent}` : `proposal ${c.proposal}`}`);
+        : `check ${c.id}${c.level && c.level !== 'work' ? ` at level ${c.level}` : ''}${hears(c.project) ? `, from ${c.precedent ? `precedent ${c.precedent}` : `proposal ${c.proposal}`}` : ''}`);
       const failed = (r, value, words) => out.failed.push({ check: c.id, measure: c.measure, ...(c.fact ? { fact: true } : {}), range: r ? at(r) : null, value, words: `${words} (${from()})` });
       const unmeasured = (r, words) => out.unmeasured.push({ check: c.id, measure: c.measure, range: r ? at(r) : null, words });
       if (c.measure === 'shot.length' && shots && !c.asset) {
@@ -621,7 +622,11 @@ export function countersOf(db, project) {
   const sceneOfRecord = db.prepare('SELECT scene FROM decisions WHERE id = ? UNION ALL SELECT scene FROM branches WHERE id = ? UNION ALL SELECT scene FROM precedents WHERE id = ?');
   const sceneNamed = db.prepare("SELECT id FROM scenes WHERE project = ? AND (id = ? OR key = ?) AND status = 'live'");
   for (const id of mine.keys()) out.set(id, { pushed: 0, followed: 0, edited: 0, overridden: 0 });
-  for (const r of db.prepare("SELECT record, count(DISTINCT call) AS n FROM call_records WHERE change = 'pushed' GROUP BY record").all()) {
+  // A rule lifted above its film is told in others too: one that hears of some films alone is told how often it was in those.
+  const films = heard();
+  const told = films ? db.prepare(`SELECT r.record, count(DISTINCT r.call) AS n FROM call_records r JOIN calls c ON c.id = r.call WHERE r.change = 'pushed' AND c.project IN (${films.map(() => '?').join(', ')}) GROUP BY r.record`).all(...films)
+    : db.prepare("SELECT record, count(DISTINCT call) AS n FROM call_records WHERE change = 'pushed' GROUP BY record").all();
+  for (const r of told) {
     if (mine.has(r.record)) out.get(r.record).pushed = r.n;
   }
   const madeIn = db.prepare("SELECT c.id, c.args FROM call_records r JOIN calls c ON c.id = r.call WHERE r.record = ? AND r.change = 'created'");

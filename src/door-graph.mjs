@@ -24,6 +24,7 @@ import { proposeScene } from './scene-plan.mjs';
 import { threadChange } from './threads.mjs';
 import { priorRouteChange } from './prior-routes.mjs';
 import { checkScope, scopeOf, writeScopeOf } from './scene-work.mjs';
+import { heard, heardKey, hears, within } from './own-film.mjs';
 import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { compareVersions } from './compare.mjs';
 import { continuityOf, continuitySummary, checkLoudnessThreshold } from './continuity.mjs';
@@ -153,7 +154,7 @@ export function lineOfQuote(text, quote) {
 // to, if it is (a run on the Fireworks route reads class D alone), and the project it is bound to, if any.
 const calling = new AsyncLocalStorage();
 const capping = new AsyncLocalStorage();
-const binding = new AsyncLocalStorage();
+const binding = new AsyncLocalStorage(); // the films a call hears of are own-film.mjs's
 const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.includes(cls); };
 
 const CLASS_N = Object.freeze({ withheld: 'class N' });
@@ -182,9 +183,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // Why a chat reads nothing private of a film whatever its owner shares: its key, its work, or null.
   const unread = (project) => (!allows('P') ? 'key' : project && !ofFilm(calling.getStore(), project) ? 'film' : null);
   // What a saved answer depends on beside the log and the lane: the caller's cap and its film.
-  const readsAs = () => `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}|${filmOfLane(calling.getStore()) ?? ''}|${binding.getStore() ?? ''}`;
-  const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.private')));
-  const speechSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.speech')));
+  const readsAs = () => `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}|${filmOfLane(calling.getStore()) ?? ''}|${binding.getStore() ?? ''}|${heardKey()}`;
+  // A record of a film the call does not hear of never goes out (own-film.mjs); `classSeen` leaves that out, for
+  // a rule of the owner's that reaches a film from another one.
+  const classSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.private')));
+  const seen = (project, cls) => hears(project) && classSeen(project, cls);
+  const speechSeen = (project, cls) => hears(project) && allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.speech')));
   const claimSeen = (c) => !!c && seen(c.project, c.class);
   const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
   const noteCache = new Map();
@@ -219,9 +223,15 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   }
   // A precedent names no ruling this reader may not see: not one it superseded, nor the one that
   // superseded it.
-  const seenRuling = (id) => { const x = store.getPrecedent(id); return !!x && seen(x.project, x.class); };
+  // A rule of the owner's that they placed above its film reaches others: an agent of one of those reads
+  // it there, and nothing of where it comes from (fromElsewhere).
+  const ruleSeen = (p) => seen(p.project, p.class) || (!hears(p.project) && classSeen(p.project, p.class) && (p.level ?? 'work') !== 'work' && heard().some((film) => store.reachesFilm(film, p)));
+  const OF_A_RULE = ['id', 'uri', 'time', 'kind', 'status', 'superseded_by', 'level', 'identity', 'outlet', 'lock', 'voice', 'class', 'topics', 'scope', 'kind_of', 'words', 'feeling', 'said_at', 'supersedes'];
+  const fromElsewhere = (p) => (hears(p.project) ? p : { ...Object.fromEntries(OF_A_RULE.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])), project: null, scene: null, decision: null, options: [], pick: null, rejected: [], source: [] });
+  const seenRuling = (id) => { const x = store.getPrecedent(id); return !!x && ruleSeen(x); };
   function precedentView(p) {
-    if (!p || !seen(p.project, p.class)) return null;
+    if (!p || !ruleSeen(p)) return null;
+    p = fromElsewhere(p);
     const v = p.supersedes.length || p.superseded_by
       ? { ...p, supersedes: p.supersedes.length ? p.supersedes.filter(seenRuling) : p.supersedes, superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null }
       : p;
@@ -268,7 +278,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   }
   // A version's own read says what it does to what the owner keeps (keeps.mjs), or null when nothing of
   // it reaches the version.
-  const reader = () => ({ owner: false, seen, speechSeen, shown, why: (b) => { const v = branchView(b); return v?.why ?? v?.rationale ?? null; } });
+  const reader = () => ({ owner: false, seen, ruleSeen: classSeen, speechSeen, shown, why: (b) => { const v = branchView(b); return v?.why ?? v?.rationale ?? null; } });
   // A suggestion cites the acts its reader may have, and no others (learning.mjs actsCited).
   store.mayCite = (project, act) => actsOf(store).mayCite(project, reader(), act);
   store.holdsAct = (project, act) => keepsOf(store).holdsAct(project, act);
@@ -312,7 +322,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const since = (x) => (x?.changed_since ? ` (${x.changed_since.line})` : '');
     const labels = (rs) => rs.map((r) => `"${short(r.label ?? r.id, 60)}"${since(r)}`).join(', ');
     const what = {
-      pick: () => `picked "${short(p.pick?.label ?? p.pick?.id, 80)}"${since(p.pick)}`,
+      pick: () => (p.pick ? `picked "${short(p.pick.label ?? p.pick.id, 80)}"${since(p.pick)}` : 'picked'),
       rejection: () => (p.scope === 'kind' ? `no to a kind of item: ${short(p.kind_of, 80)}`
         : p.scope === 'rule' ? 'no, as a standing rule' : `no to this one item${p.rejected.length ? ` (${labels(p.rejected)})` : ''}, not to others like it`),
       rule: () => 'standing rule',
@@ -333,7 +343,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const compactLine = (p, line) => ({
     id: p.id, uri: p.uri, line, kind: p.kind, scope: p.scope, ...(p.kind_of ? { kind_of: p.kind_of } : {}), status: p.status,
     scene: p.scene, topics: p.topics, voice: p.voice, words: p.words, ...(p.decision ? { decision: p.decision } : {}),
-    level: p.level ?? 'work', ...(p.level && p.level !== 'work' ? { from: p.project } : {}), ...(p.identity ? { identity: p.identity } : {}), ...(p.outlet ? { outlet: p.outlet } : {}), ...(p.lock ? { lock: p.lock } : {}),
+    level: p.level ?? 'work', ...(p.level && p.level !== 'work' && p.project ? { from: p.project } : {}), ...(p.identity ? { identity: p.identity } : {}), ...(p.outlet ? { outlet: p.outlet } : {}), ...(p.lock ? { lock: p.lock } : {}),
   });
   const compact = (p) => compactLine(p, p.line ?? precedentLine(p));
   // A pushed precedent says when an override in this work or its outlet sets it aside here.
@@ -401,7 +411,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const work = scene ? null : scopeOf(store, calling.getStore());
     const mine = work?.project === project ? work : null;
     if (!project || (!scene && !mine && !topics?.length)) return undefined;
-    return told(project, store.standingFor({ project, scene: scene ?? mine?.scene ?? null, thread: mine?.thread ?? null, topics: topics ?? [], projects: seen })
+    return told(project, store.standingFor({ project, scene: scene ?? mine?.scene ?? null, thread: mine?.thread ?? null, topics: topics ?? [], projects: classSeen })
       .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)));
   }
   // Those rules as one answer carries them: { list, left }. Past STANDING_MOST the ones that apply least
@@ -427,11 +437,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (hit) return [...hit];
     const ownClasses = ['D', 'P'].filter((c) => seen(project, c));
     const own = ownClasses.length ? store.listPrecedents({ project, status: ['standing', 'open'], wideOnly: true, classes: ownClasses }) : [];
-    const above = store.standingFor({ project, scene: null, topics: [], projects: seen, otherOnly: true });
+    const above = store.standingFor({ project, scene: null, topics: [], projects: classSeen, otherOnly: true });
     const o = asides(project);
     const out = [];
     const pushCompact = (p) => {
-      if (!seen(p.project, p.class)) return;
+      if (!ruleSeen(p)) return;
+      p = fromElsewhere(p);
       const v = p.supersedes.length || p.superseded_by
         ? { ...p, supersedes: p.supersedes.length ? p.supersedes.filter(seenRuling) : p.supersedes, superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null }
         : p;
@@ -458,7 +469,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // which is a hash over them.
   const WORDS = { check_proposal: ['quote', 'said', 'why'], lift: ['why'], override: ['reason'], conflict: ['why'] };
   const filmOf = (r) => r.project ?? (/^q/.test(r.rule ?? '') ? checkRow(r.rule) : store.getPrecedent(r.rule))?.project ?? null;
-  const wordsSeen = (r) => seen(filmOf(r), r.class ?? 'D') && (!r.heard || allows('P'));
+  const wordsSeen = (r) => classSeen(filmOf(r), r.class ?? 'D') && (!r.heard || allows('P'));
   function worded(r) {
     if (!r || !WORDS[r.type] || wordsSeen(r)) return r;
     const out = { ...r, ...PRIVATE };
@@ -476,7 +487,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   };
   // A check made from, or with, a precedent this agent may not read keeps its id, its condition and its
   // clip, which the agent needs to comply; never the owner's words on it.
-  const checkShown = (c) => ((!c.text && !c.quote) || (seen(c.project, checkWordsClass(store.db, checkRow(c.id))) && (!c.heard || allows('P'))) ? c : wordless(c));
+  const checkShown = (c) => ((!c.text && !c.quote) || (classSeen(c.project ?? checkRow(c.id)?.project, checkWordsClass(store.db, checkRow(c.id))) && (!c.heard || allows('P'))) ? c : wordless(c));
+  // The checks of a film, and those placed above another that reach it, of which one that does not hear of that
+  // film is told what it measures and the words, never where it comes from.
+  const checksHeard = (project) => createChecks({ store }).list(project).filter((c) => hears(c.project) || store.hearsClip(c.asset)).map((c) => {
+    if (hears(c.project)) return c;
+    const { proposal: _p, said: _s, acts: _a, heard: _h, quote_verified: _q, confirmed: _c, superseded_by: _b, ...rest } = c;
+    return { ...rest, project: null, precedent: seenRuling(c.precedent) ? c.precedent : null, cites: (c.cites ?? []).filter(seenRuling) };
+  });
   // Where a work sits, each record labelled with its level, as an agent may see it.
   function levelsView(project) {
     const l = store.levelsOf(project);
@@ -487,7 +505,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const told = ({ overridden_here: _o, ...c }) => {
       const row = checkRow(c.id);
       const { text } = JSON.parse(row?.data ?? '{}');
-      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(text && seen(row.project, checkWordsClass(store.db, row)) ? { text } : {}), ...(set.has(c.id) ? { overridden_here: set.get(c.id) } : {}) };
+      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(text && classSeen(row.project, checkWordsClass(store.db, row)) ? { text } : {}), ...(set.has(c.id) ? { overridden_here: set.get(c.id) } : {}) };
     };
     return {
       ...l, overrides: l.overrides.map(({ rule }) => ({ ...set.get(rule), rule })), conflicts: l.conflicts.map(clashShown), lift_proposals: l.lift_proposals.map(worded), checks: l.checks.map(told), check_proposals: l.check_proposals.filter((p) => restsOn(store.db, project, p, (a) => store.holdsAct(project, a)).enough).map((p) => citing(project, worded(p))), open_setups: l.open_setups.filter(rangeShown),
@@ -569,7 +587,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // The line for what a read of a film leaves out for a switch of its owner's, or null. what: what the
   // read covers (not-searched.mjs). Without a film, what is kept back in any.
   function notShared(what, project = null) {
-    const films = project ? [project].filter((p) => store.getProject(p)) : store.listProjects().map((p) => p.id);
+    const films = project ? [project].filter((p) => hears(p) && store.getProject(p)) : store.listProjects().map((p) => p.id).filter(hears);
     const may = { speech: (p) => speechSeen(p, 'P'), joins: (p) => speechSeen(p, 'P'), records: (p) => seen(p, 'P'), faces: (p) => !project || store.settingOf(p, 'vision.faces') === true };
     return leftOutLine(what.filter((k) => films.some((p) => !may[k](p))), { project: !!project, because: unread(project) });
   }
@@ -771,7 +789,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   function vocabulary(bound = null) {
     const project = bound ?? writeScopeOf(store, calling.getStore())?.project ?? null;
     const v = store.vocabulary({ projects: (p, cls) => (!project || p === project) && seen(p, cls) });
-    const list = project ? store.listProjects().filter((p) => p.id === project) : store.listProjects();
+    const list = project ? store.listProjects().filter((p) => p.id === project) : store.listProjects().filter((p) => hears(p.id));
     const scenes = list.flatMap((p) => scenesOf(p.id).map((x) => ({ project: p.id, ...x })));
     return { ...v, scenes };
   }
@@ -890,7 +908,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       project, scene,
       precedents: [...live, ...replaced].map((p) => ({ ...p, source: located(p.source), counts: counts.get(p.id) ?? { pushed: 0, followed: 0, edited: 0, overridden: 0 } })),
       // Rules of other works lifted to a level that reaches this one: its outlet, identity, the person.
-      from_levels: store.standingFor({ project, scene: null, topics: [], projects: seen, otherOnly: true }).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)),
+      from_levels: store.standingFor({ project, scene: null, topics: [], projects: classSeen, otherOnly: true }).map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)),
       open_decisions: open.map((x) => lineOf.decision(x)),
       search: `find {"project": "${project}"${scene ? `, "scene": "${scene}"` : ''}, "phrasings": ["...", "..."], "topics": [...]}`,
     };
@@ -1032,13 +1050,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/concept\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, concept: found(viewOf.concept(m[1]), 'concept', m[1]) };
     if ((m = /^cut0:\/\/checks\/([^/]+)$/.exec(uri))) {
       store.needProject(m[1]);
-      return { uri, checks: createChecks({ store }).list(m[1]).map((c) => citing(m[1], checkShown(c))), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
+      return { uri, checks: checksHeard(m[1]).map((c) => citing(m[1], checkShown(c))), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
     }
     if (uri === 'cut0://identities') return { uri, identities: store.listIdentities() };
     if ((m = /^cut0:\/\/identity\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, ...found(identityShown(m[1]), 'identity', m[1]) };
     if ((m = /^cut0:\/\/outlet\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, outlet: found(store.getOutlet(m[1]), 'outlet', m[1]) };
     if ((m = /^cut0:\/\/levels\/([^/]+)$/.exec(uri))) { store.needProject(m[1]); return { uri, ...levelsView(m[1]) }; }
-    if (uri === 'cut0://skills') return { uri, skills: store.skills(), use: 'The person\'s skill with each concept: met, guided, unaided and explained. Learned means done unaided in a later work. There are no scores.' };
+    if (uri === 'cut0://skills') return { uri, skills: store.skills(hears), use: 'The person\'s skill with each concept: met, guided, unaided and explained. Learned means done unaided in a later work. There are no scores.' };
     if ((m = /^cut0:\/\/bible\/([a-z0-9-]{1,64})$/.exec(uri))) { found(store.getIdentity(m[1]), 'identity', m[1]); return { uri, mimeType: 'text/markdown', markdown: bibleOf(m[1]) }; }
     if ((m = /^cut0:\/\/fact\/(rf\d+)$/.exec(uri))) {
       const rf = store.getRangeFact(m[1]);
@@ -1658,5 +1676,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const on = scopeOf(store, calling.getStore());
     return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, lookedFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, lookedFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

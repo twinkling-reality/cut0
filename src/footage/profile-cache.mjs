@@ -20,6 +20,7 @@ import {
   deriveMotionFacts, deriveLoudnessFacts, deriveSpeechSilenceFacts, deriveSoundEventFacts,
   buildAudioEnvelope,
 } from './derived-audio.mjs';
+import { heardKey } from '../own-film.mjs';
 
 // Per-store, per-(project, visKey) incremental per-asset profile cache.
 // Invalidates individual assets ONLY when their observations, holds, or project person/place names
@@ -79,7 +80,7 @@ export function profileCacheStats(store, project, reader = OWNER_READER) {
   const isOwner = !!reader.owner;
   const visKey = isOwner
     ? 'O'
-    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}`;
+    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}${heardKey()}`;
   const slot = profileCache.get(store)?.get(`${project}\0${visKey}`);
   return slot ? { ...slot.stats, cached_assets: slot.perAsset.size } : null;
 }
@@ -88,7 +89,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const isOwner = !!reader.owner;
   const visKey = isOwner
     ? 'O'
-    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}`;
+    : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}${heardKey()}`;
   const key = `${project}\0${visKey}`;
   const facesEnabled = store.settingOf(project, 'vision.faces') === true;
   const wm = readProfileWatermarks(store, project, facesEnabled);

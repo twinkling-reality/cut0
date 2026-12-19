@@ -168,6 +168,14 @@ Every event has a class:
   another film never does.
 - **N**, never: file paths, file names and proxies never leave the Mac through the door.
 
+Before any class is asked, so is the film. A chat connected to a film hears of that film alone, whatever the class of the
+rest: the title, the records and the counts of another film are in no answer, and one it names is answered
+as one that does not exist, so it cannot find out that it is there. cut0 goes by the film the chat was connected to, not
+by its key, so a chat connected earlier is held to it as well. A chat made for no film hears of all of them;
+Settings says which each chat hears of, and [changes it](../how-to/connect-an-agent.md#what-a-chat-hears-of).
+A name a chat picks for a lane, a role or a word of the glossary is one for this Mac: one that is taken is refused as taken,
+without where.
+
 File paths, file names and held material never appear in anything an agent receives: a field that
 would carry one is replaced with `[withheld: path]`, and text an agent writes is refused if it looks
 like a path or a media file name. The place a file was taken (from its own metadata) is class N:

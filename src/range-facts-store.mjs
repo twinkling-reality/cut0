@@ -5,6 +5,7 @@ import { readRangeUri } from './time.mjs';
 import { STAYS } from './clips-out.mjs';
 import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
 import { ASSET_ID, CLASSES, round6, readTime, toRange, rangeUri } from './records.mjs';
+import { hearsOfClip } from './own-film.mjs';
 
 export const RANGE_FACT_KINDS = Object.freeze({
   owner: ['range_fact', 'range_fact_check'],
@@ -459,7 +460,7 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       if (checked) { where.push('checked = ?'); args.push(checked); }
       if (live) where.push('superseded_by IS NULL');
       if (overlap) { where.push('from_s <= ? AND to_s >= ?'); args.push(overlap[1], overlap[0]); }
-      return all(`SELECT * FROM ${project && includeCrossProject ? 'main.' : ''}range_facts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY asset, from_s, event LIMIT ?`, ...args, limit).map(rowOut);
+      return all(`SELECT * FROM ${project && includeCrossProject ? 'main.' : ''}range_facts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY asset, from_s, event LIMIT ?`, ...args, limit).filter((r) => hearsOfClip(r.project)).map(rowOut);
     },
   };
 }
@@ -521,7 +522,7 @@ export function activeGuidanceFactsByAsset(db, project, { canSee = () => true, i
         WHERE superseded_by IS NULL AND checked IN ('confirmed', 'measured') AND project = ?
         ORDER BY asset, from_s, event`).all(project);
   for (const r of rows) {
-    if (!canSee(r.class)) continue;
+    if (!canSee(r.class) || !hearsOfClip(r.project)) continue;
     if (isHeld(r.asset, r.from_s, r.to_s)) continue;
     const k = String(r.kind ?? '').trim();
     const isDead = DEAD_RANGE_KIND_RE.test(k);

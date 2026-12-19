@@ -86,7 +86,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     const where = p.scene && p.scene !== FILM ? `, for ${say.part(p.scene)}` : '';
     const wide = reachOf(p.level);
     switch (p.kind) {
-      case 'pick': return ['pick', `picked ${own(p.pick)}${on}${where}`];
+      case 'pick': return ['pick', p.pick ? `picked ${own(p.pick)}${on}${where}` : 'made a pick that holds for this film'];
       case 'rejection': return ['no', p.scope === 'item' ? `said no to ${p.rejected.length ? listed(p.rejected.slice(0, 3).map(own)) : 'one item'}${on}${where}` : p.scope === 'kind' ? `said no to a kind of thing, ${quoted(p.kind_of, MOST_TITLE)}${where}${wide}` : `said no, as a standing rule${where}${wide}`];
       case 'rule': return ['rule', `set a rule${where}${wide}`];
       case 'correction': return ['rule', `corrected something${on}${where}${wide}`];
@@ -145,15 +145,16 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       const here = e.project === project;
       switch (e.kind) {
         case 'precedent': {
-          const t = store.getPrecedent(e.ref);
-          if (!t || !reader.seen(t.project, t.class) || !['standing', 'open'].includes(t.status)) break;
-          if (!here && !((t.level ?? 'work') !== 'work' && reaches(db, project, { ...t, project: t.project }))) break;
+          const of = store.getPrecedent(e.ref);
+          if (!of || !reader.ruleSeen(of.project, of.class) || !['standing', 'open'].includes(of.status)) break;
+          if (!here && !((of.level ?? 'work') !== 'work' && reaches(db, project, { ...of, project: of.project }))) break;
+          const t = graph.asHeard(of);
           // One that takes back only what was never told says nothing.
           if (t.kind === 'reversal' && t.supersedes.every((id) => !knew(Number(id.slice(1))))) break;
           // The taking back of a drop is told as what holds again, by the ruling's own number and words.
           if (p.gives_back?.length) {
             for (const r of p.gives_back.map((id) => store.getPrecedent(id))) {
-              if (r?.status !== 'standing' || !reader.seen(r.project, r.class) || !mine(r.scene)) continue;
+              if (r?.status !== 'standing' || !graph.ruleSeen(r) || !mine(graph.asHeard(r).scene)) continue;
               add('rule', r.id, e.id, `${r.id}, ${at} brought back an earlier ruling: it holds again${reachOf(r.level)}.${wordsOf(r)}`);
               if (r.words) rulesTold.set(plain(r.words.text).toLowerCase(), e.id);
             }
@@ -174,7 +175,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
             const was = p.supersedes ? q.check.get(p.supersedes) : null;
             if (!was || !far(was) || !knew(was.event) || items.some((x) => x.ref === c.precedent)) break;
             const from = was.precedent ? store.getPrecedent(was.precedent) : null;
-            if (!from || reader.seen(from.project, from.class)) add('rule', was.id, e.id, `${was.id}, ${at} narrowed a rule: ${NO_LONGER}: ${plain(MEASURES[was.measure]?.says(parse(was.data)?.condition ?? {}) ?? was.measure)}.`);
+            if (!from || reader.ruleSeen(from.project, from.class)) add('rule', was.id, e.id, `${was.id}, ${at} narrowed a rule: ${NO_LONGER}: ${plain(MEASURES[was.measure]?.says(parse(was.data)?.condition ?? {}) ?? was.measure)}.`);
             break;
           }
           const d = { ...(parse(c.data) ?? {}), ...((parse(c.data) ?? {}).condition ?? {}) };
@@ -184,7 +185,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           // Dropped and brought back before this chat heard of either: nothing changed for it.
           if (gone ? !knew(c.event) || c.status === 'standing' : c.status !== 'standing') break;
           if (p.take_back && !knew(q.dropped.get(e.id, c.id)?.id ?? Infinity)) break;
-          const text = d.text && reader.seen(c.project, checkWordsClass(db, c)) ? saying(d.text) : '';
+          const text = d.text && reader.ruleSeen(c.project, checkWordsClass(db, c)) ? saying(d.text) : '';
           if (kept || locked) {
             if (!here || !mine(d.scene)) break;
             const span = kept ? say.clip({ asset: d.asset, in_s: d.in_s, out_s: d.out_s }) ?? 'a shot of a clip they hold back from agents' : null;
@@ -199,7 +200,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           }
           const says = plain(MEASURES[c.measure]?.says(d.condition ?? {}) ?? c.measure);
           const from = c.precedent ? store.getPrecedent(c.precedent) : null;
-          if (from && !reader.seen(from.project, from.class)) break;
+          if ((from && !reader.ruleSeen(from.project, from.class)) || (!here && !store.hearsClip(d.asset))) break;
           const beside = items.find((x) => !x.known && x.group === 'rule' && Math.abs(e.id - x.event) <= BESIDE && (gone ? / took back /.test(x.text) : true)
             && (gone || (from && x.ref === from.id) || (d.text && rulesTold.get(plain(d.text).toLowerCase()) === x.event)));
           // A rule in words and what measures it are one decision: told once. Measured after the rule was told,
@@ -210,7 +211,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
         }
         case 'lift': {
           const t = p.declined ? null : store.getPrecedent(p.precedent);
-          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || !knew(Number(t.id.slice(1)))) break;
+          if (!t || !reader.ruleSeen(t.project, t.class) || t.status !== 'standing' || !knew(Number(t.id.slice(1)))) break;
           // Moved more than once since the chat last heard: told once, from where it knew it to where it is now.
           const moves = q.lifts.all(t.id, after).filter((x) => !heard(x.event));
           if (moves.length && moves.at(-1).event !== e.id) break;
@@ -237,7 +238,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           const t = rule.startsWith('t') ? store.getPrecedent(rule) : null;
           const c = t ? null : q.check.get(rule);
           if ((t ?? c)?.status !== 'standing') break;
-          const words = t ? (reader.seen(t.project, t.class) ? wordsOf(t) : '') : reader.seen(c.project, checkWordsClass(db, c)) ? saying(parse(c.data)?.text) : '';
+          const words = t ? (reader.ruleSeen(t.project, t.class) ? wordsOf(t) : '') : reader.ruleSeen(c.project, checkWordsClass(db, c)) ? saying(parse(c.data)?.text) : '';
           add('rule', rule, e.id, `${rule}, ${at} no longer sets this rule aside in this film: it holds here again.${words}`);
           break;
         }

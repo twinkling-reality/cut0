@@ -58,9 +58,9 @@ export function createBrief({ store, graph, follows, news, carries, aside }) {
     // A rule taken as a check alone: cut0's own words for it, when no ruling above says it.
     const checks = store.checksFor(project).filter((c) => !c.overridden_here).map((c) => {
       const d = db.prepare('SELECT * FROM checks WHERE id = ?').get(c.id);
-      const text = d && reader.seen(d.project, checkWordsClass(db, d)) ? JSON.parse(d.data).text : undefined;
+      const text = d && reader.ruleSeen(d.project, checkWordsClass(db, d)) ? JSON.parse(d.data).text : undefined;
       const from = d?.precedent ? store.getPrecedent(d.precedent) : null;
-      if (from && (ids.has(from.id) || !reader.seen(from.project, from.class))) return null;
+      if (from && (ids.has(from.id) || !reader.ruleSeen(from.project, from.class))) return null;
       if (text && told.has(plain(text).toLowerCase())) return null;
       return `- ${c.id} (a rule cut0 measures): ${text ? quoted(text, RULING) : plain(MEASURES[c.measure]?.says(c.condition) ?? c.measure)}`;
     }).filter(Boolean);

@@ -11,7 +11,8 @@ import { ACT_KINDS } from '../src/act-records.mjs';
 const SRC = path.join(import.meta.dirname, '..', 'src');
 
 // { addresses(), calls(), missing }: missing holds the names no value is known for, once both were asked.
-export async function everyRead(d, film) {
+// films: the projects that are asked about. more: values for a name beside its own.
+export async function everyRead(d, film, { films = ['film', 'other'], more = {} } = {}) {
   // Every id there is, from every table and view with one. The view named comments holds nothing: it is
   // what stops an older cut0 (log-format.mjs).
   const { db } = d.store;
@@ -26,7 +27,7 @@ export async function everyRead(d, film) {
   const assets = [film.a, film.b, film.song, film.sequence, ...(film.more ?? [])];
   const on = ['true', 'false'];
   const VALUES = {
-    id: [...ids], project: ['film', 'other'], asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: versions, version: versions,
+    id: [...ids], project: films, asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: versions, version: versions,
     sequence: [film.sequence], song: [film.song], batch: like(/^bt\d+$/), identity: ['harbour'], role: ['music', 'story'], view: ['brief', 'precedents', 'decisions', 'glossary', 'bible'], rule: like(/^q\d+$/), before: ['1000000'],
     compare_to: [...versions, ...like(/^rt\d+$/)], reference: assets, clip: ['0', '1', ...assets], run: like(/^r\d+$/), run_a: film.runs, run_b: [...film.runs].reverse(), t: ['1'], at_s: ['0', '1'], from: ['0'], to: ['4'], from_s: ['0'], to_s: ['4'], start_s: ['0'], end_s: ['4'],
     max_s: ['3'], split_s: ['0.2'], duck_db: ['6'], target_shot_s: ['1'], window_s: ['1'], loudness_lu: ['1'], limit: ['50'], min_score: ['1'],
@@ -35,11 +36,12 @@ export async function everyRead(d, film) {
     // Words every private text holds beside its own, and the kinds and names that go with them.
     q: ['softly', 'loudly'], text: ['softly', 'loudly', 'what does it sound like, softly'], phrasings: [['softly', 'loudly']], speech_q: ['softly'], vlm_q: ['softly'], visual_q: ['softly'], seen: ['softly'], sound: ['softly'], topics: [['softly']],
     person: ['person-1'], speaker: ['speaker-1'], kind: ['payoff', 'mood', 'rule', 'pick', 'note', ...ACT_KINDS], label: ['softly'], source: ['owner', 'agent'], analyzer: ['fcp-library', 'speech'], layer: ['speech'], concept: ['j-cut'],
-    camera_motion: ['static'], framing: ['wide'], camera: ['any'], device: ['any'], not_seen: ['softly'], no_clipping: on, has_stutter: on, extractor: ['cut0.speech'], faces: on, place: ['softly', 'harbour'], day: ['2026-01-01'], sort: ['climax', 'time'], vlm_backend: ['local'], prefix: ['film'],
+    camera_motion: ['static'], framing: ['wide'], camera: ['any'], device: ['any'], not_seen: ['softly'], no_clipping: on, has_stutter: on, extractor: ['cut0.speech'], faces: on, place: ['softly', 'harbour'], day: ['2026-01-01'], sort: ['climax', 'time'], vlm_backend: ['local'], prefix: [films[0]],
     name: ['speech.text', 'fcp.name', 'fcp.placement'], predicate: ['mood', 'scene.role', 'scene.line', 'film.premise', 'owner.words'], status: ['open', 'answered', 'all', 'live'], author: ['owner', 'maker'], decision: like(/^d\d+$/), branch: like(/^b\d+$/),
     clips: [[{ asset: film.a, in: 0, out: 2, why: 'it opens calmly' }]], question: ['softly'], count: [1], every: [1],
     after: [0], model: ['any'], max_bytes: [1024 * 1024],
   };
+  for (const [name, values] of Object.entries(more)) VALUES[name] = [...(VALUES[name] ?? []), ...values];
   const rpc = async (method) => {
     const r = await request(`${d.api}/mcp`, { method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params: {} }, headers: { ...bearer(film.maker), 'mcp-protocol-version': '2025-06-18' } });
     return r.json.result;
@@ -83,7 +85,7 @@ export async function everyRead(d, film) {
       if (!f.endsWith('.mjs') || f.startsWith('ui')) continue;
       for (const m of fs.readFileSync(path.join(SRC, f), 'utf8').matchAll(/cut0:(?:\/\/|\\\/\\\/)(?:\(([a-z|-]+)\)|([a-z-]+))/g)) for (const k of (m[1] ?? m[2]).split('|')) if (k) kinds.add(k);
     }
-    for (const k of kinds) if (!listed.has(k)) for (const x of [...ids, 'film', 'other', 'person-1']) out.add(`cut0://${k}/${encodeURIComponent(x)}`);
+    for (const k of kinds) if (!listed.has(k)) for (const x of [...ids, ...films, 'person-1']) out.add(`cut0://${k}/${encodeURIComponent(x)}`);
     return [...out];
   }
   // Every call of every tool that only reads, once with each thing it takes.
@@ -92,7 +94,7 @@ export async function everyRead(d, film) {
     for (const t of lists.tools.filter((x) => x.annotations?.readOnlyHint && !['read', 'read_many', 'frame_lookup', 'preview'].includes(x.name))) {
       const props = Object.keys(t.inputSchema.properties ?? {});
       const needs = Object.fromEntries((t.inputSchema.required ?? []).map((k) => [k, valuesOf(k)[0]]));
-      const bases = [needs, ...(props.includes('project') ? [{ ...needs, project: 'film' }] : []), ...(props.includes('text') ? [{ ...needs, text: 'softly' }, { ...needs, text: 'softly', project: 'film' }] : [])];
+      const bases = [needs, ...(props.includes('project') ? [{ ...needs, project: films[0] }] : []), ...(props.includes('text') ? [{ ...needs, text: 'softly' }, { ...needs, text: 'softly', project: films[0] }] : [])];
       for (const base of bases) {
         out.push([t.name, base]);
         for (const k of props) for (const v of valuesOf(k, t.inputSchema.properties[k].enum)) out.push([t.name, { ...base, [k]: v }]);

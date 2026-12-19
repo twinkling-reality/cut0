@@ -531,7 +531,12 @@ test('cut0://continuity, brief, markdown.brief, MCP, bound tokens, scene-scoped 
   const badParam = await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://continuity/p1?bogus=1')}`, { headers: bearer(lane) });
   assert.equal(badParam.status, 422);
 
-  const crossBrief = await tool(d, scoped, 'brief', { project: 'p2' });
+  // Cross-project brief called by a lane scoped to p1/sc1 must NOT append /sc1 to p2 continuity URI! It hears of
+  // p2 since it was connected to that.
+  const two = (await request(`${d.api}/api/tokens`, { method: 'POST', headers: bearer(lead), body: { lane: 'lane-cont-two', scopes: ['read'], project: 'p2' } })).json.token;
+  assert.equal((await ownerPost(d, 'assign_work', { project: 'p1', lane: 'lane-cont-two', scene: sc1Id })).status, 201);
+  assert.equal((await tool(d, scoped, 'brief', { project: 'p2' })).status, 404);
+  const crossBrief = await tool(d, two, 'brief', { project: 'p2' });
   assert.equal(crossBrief.status, 200, crossBrief.text);
   assert.equal(crossBrief.json.continuity.uri, 'cut0://continuity/p2', 'cross-project brief must not append p1 scene id to p2 continuity URI');
 

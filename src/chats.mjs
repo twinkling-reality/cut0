@@ -2,6 +2,7 @@
 // has been heard from since it was connected, and whether its calls are refused because its key has
 // ended. The chat itself is only ever told to send its key, the same words whatever is wrong with it.
 //
+//   GET /api/board/chats?project=   { project, chats, everywhere, elsewhere, unknown_keys }
 //     chats         each chat that writes only in this film (the owner's connect, or cut0 connect
 //                   --project) and has a key that works, or whose ended key was refused since:
 //       connected   when its newest key was made
@@ -10,6 +11,8 @@
 //       refused     { times, first, last }: calls with a key of this chat that has ended, since it
 //                   was last connected or disconnected; null when there were none
 //       agents      how many agents with a working key it connected in turn, which end with it
+//       hears       the titles of the films it hears of (own-film.mjs), or null for all of them
+//     everywhere    the chats made for no film, which hear of all of them: the same of each
 //     elsewhere     the chats with a key that works that write only in another film: { lane, title,
 //                   role, film }, film its title
 //     unknown_keys  { times, last }: calls with a key cut0 never made, counted and nothing more
@@ -20,6 +23,7 @@
 import path from 'node:path';
 import { checkLane, checkProjectId } from './refusal.mjs';
 import { openRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
+import { createOwnFilm } from './own-film.mjs';
 import { writeScopeOf } from './scene-work.mjs';
 import { treesOf } from './trees.mjs';
 
@@ -95,33 +99,36 @@ export function createChats({ store, dataDir, log = () => {}, now = () => Date.n
 
   const lastCall = store.db.prepare('SELECT time FROM calls WHERE lane = ? ORDER BY id DESC LIMIT 1');
   const works = (t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= now());
+  const { filmsOf } = createOwnFilm({ store });
+  const titleOf = (film) => store.getProject(film)?.title ?? film;
   function view(project) {
     const keys = new Map();
     for (const t of store.tokens()) if (isChat(t.lane)) keys.set(t.lane, t);
     const trees = treesOf(store);
     const chats = [];
+    const everywhere = [];
     const elsewhere = [];
     for (const [lane, t] of keys) {
       const k = kept.get(lane);
       const live = works(t);
       // A lane that a chat connected ends with that chat, so it is told of as that chat's.
       if ((!live && !k?.refused) || trees.headOf(lane) !== lane) continue;
-      const film = writeScopeOf(store, lane)?.project ?? null;
-      if (!film) continue;
+      const films = filmsOf({ lane });
+      const film = writeScopeOf(store, lane)?.project ?? (films ? films[0] : null);
       // Calls refused before an older backup was put back, with a key that works again since.
       const since = store.lostSpan?.()?.to ?? null;
       const refused = k?.refused && !(live && since && k.refused.last <= since) ? { ...k.refused } : null;
       const work = store.workOfLane(lane);
       const named = { lane, title: work?.title ?? null, role: work && work.name !== lane ? work.name : null };
-      if (film !== project) { if (live) elsewhere.push({ ...named, film: store.getProject(film)?.title ?? film }); continue; }
+      if (film && film !== project) { if (live) elsewhere.push({ ...named, film: titleOf(film) }); continue; }
       const heard = [k?.heard, lastCall.get(lane)?.time].filter((x) => x && x >= t.time).sort().at(-1) ?? null;
-      chats.push({
-        ...named, connected: t.time, live, heard, refused,
+      (film ? chats : everywhere).push({
+        ...named, connected: t.time, live, heard, refused, hears: films && films.map(titleOf),
         agents: trees.under(lane).filter((l) => !trees.revoked(l)).length,
       });
     }
-    chats.sort((a, b) => b.connected.localeCompare(a.connected) || b.lane.localeCompare(a.lane, 'en', { numeric: true }));
-    return { project, chats, elsewhere, unknown_keys: { ...unknown } };
+    for (const list of [chats, everywhere]) list.sort((a, b) => b.connected.localeCompare(a.connected) || b.lane.localeCompare(a.lane, 'en', { numeric: true }));
+    return { project, chats, everywhere, elsewhere, unknown_keys: { ...unknown } };
   }
 
   return {

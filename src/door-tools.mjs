@@ -30,6 +30,7 @@ import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { FILM } from './scenes.mjs';
 import { ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
+import { heard, hears } from './own-film.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { outstanding } from './presence.mjs';
@@ -117,7 +118,7 @@ const doneOf = (list) => (Array.isArray(list) ? list.filter((x) => x?.state === 
 
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
-  graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
+  graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, loopTiming = {}, log = () => {},
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
@@ -338,8 +339,14 @@ export function createDoorTools({
   const lastFilm = store.db.prepare('SELECT project FROM calls WHERE lane = ? AND project IS NOT NULL AND status < 400 ORDER BY id DESC LIMIT 1');
   const lastPost = store.db.prepare('SELECT project FROM posts WHERE lane = ? ORDER BY event DESC LIMIT 1');
   // The film a lane is on: its token's, else its work's, else the one it called cut0 about last, else the
-  const filmOf = (ctx) => boundOf(ctx) ?? scopeOf(store, ctx.lane)?.project ?? store.workOfLane(ctx.lane)?.project ?? lastFilm.get(ctx.lane)?.project
-    ?? store.lastCheckpoint(ctx.lane)?.project ?? lastPost.get(ctx.lane)?.project ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
+  // one its last checkpoint or post names, else the only one there is. Of those it hears of alone.
+  const onlyFilm = () => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; };
+  const filmOf = (ctx) => {
+    const films = filmsOf(ctx);
+    const of = (film) => (film && (!films || films.includes(film)) ? film : null);
+    return boundOf(ctx) ?? of(scopeOf(store, ctx.lane)?.project) ?? of(store.workOfLane(ctx.lane)?.project) ?? of(lastFilm.get(ctx.lane)?.project)
+      ?? of(store.lastCheckpoint(ctx.lane)?.project) ?? of(lastPost.get(ctx.lane)?.project) ?? films?.[0] ?? onlyFilm();
+  };
   // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
   const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, keyDir, carries, log, timing: loopTiming });
   // What a chat with no hooks gives the person of what it has just made (agent-loop/hand-over.mjs).
@@ -374,9 +381,11 @@ export function createDoorTools({
   function readBare(uri, bound, rest = false) {
     checkAddress(uri, Object.keys(tools));
     gate.uri(uri, bound);
+    // The film it is answered for: a run's one, or the one of a chat's that the address is of.
+    const film = bound ?? gate.film(uri);
     let m;
-    if (uri === 'cut0://projects') return { uri, projects: store.listProjects().filter((p) => !bound || p.id === bound).map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
-    if (bound && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => x.id === placementOf(store.db, bound)?.identity) };
+    if (uri === 'cut0://projects') return { uri, projects: store.listProjects().filter((p) => hears(p.id)).map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
+    if (heard() && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => heard().some((film) => x.id === placementOf(store.db, film)?.identity)) };
     if ((m = /^cut0:\/\/project\/([^/?]+)(?:\?limit=(.*))?$/.exec(uri))) {
       const p = store.needProject(m[1]) && store.getProject(m[1]);
       if (m[2] && !/^[1-9]\d{0,6}$/.test(m[2])) throw new Refusal({ field: 'limit', fix: 'limit is a whole number, 1 or more.' });
@@ -390,7 +399,7 @@ export function createDoorTools({
     if ((m = /^cut0:\/\/asset\/([^/]+)$/.exec(uri))) {
       const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
-      const project = bound ?? store.assetPaths(a.id)[0]?.project;
+      const project = film ?? store.assetPaths(a.id)[0]?.project;
       const hold = heldOf(a.id);
       const copy = hold === true ? null : copyOf(store, project, a.id);
       const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
@@ -406,7 +415,7 @@ export function createDoorTools({
     if ((m = readRangeUri(uri))) {
       const a = ASSET_ID.test(m.asset) ? store.getAsset(m.asset) : null;
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m.asset}.` }, 404);
-      const project = bound ?? store.assetPaths(a.id)[0]?.project;
+      const project = film ?? store.assetPaths(a.id)[0]?.project;
       const s = parseSubject(m, { project, getAsset: () => a }, 'uri');
       const lo = seconds(s.about.in).toNumber();
       const hi = seconds(s.about.out).toNumber();
@@ -1116,7 +1125,7 @@ export function createDoorTools({
             resolvedProject = bound
               ?? ws?.project
               ?? store.workOfLane(ctx.lane)?.project
-              ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
+              ?? onlyFilm();
           }
           if (!resolvedProject) {
             throw new Refusal({ field: 'project', fix: 'give project alongside scene so cut0 knows which project that scene belongs to.' });
@@ -1163,19 +1172,21 @@ export function createDoorTools({
       sameLane(ctx, a);
       if (a.model !== undefined && !(typeof a.model === 'string' && a.model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model you run on, up to 120 characters.' });
       const lane = ctx.lane;
+      const films = filmsOf(ctx);
       const row = store.lane(lane);
       const { from: cursor, line: wentBack } = store.inboxPlace(lane, null, { tell: true });
-      const posts = store.listPosts({ lane }).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
+      const posts = store.listPosts({ lane }).filter((p) => hears(p.project)).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
       const box = store.inbox(lane, cursor);
       const inbox = inboxForAgent({ ...box, items: box.items.map(graph.inboxItem) });
       loop.read(lane, inbox.items);
       const open = posts.filter((p) => p.kind === 'decision' && p.status === 'open').length;
-      const claims = store.listClaims({ author: lane });
+      const claims = store.listClaims({ author: lane }).filter((c) => hears(c.project));
       const w = store.workOfLane(lane);
       const on = scopeOf(store, lane);
       const project = on?.project ?? w?.project ?? null;
       const work = { role: w?.name ?? null, title: w?.title ?? null, team_goal: w?.team?.title ?? null, project, scene: on?.scene ?? null, thread: on?.thread ?? null };
-      const checkpoint = store.lastCheckpoint(lane);
+      const last = store.lastCheckpoint(lane);
+      const checkpoint = last && !hears(last.project) ? null : last;
       const film = filmOf(ctx);
       const part = on?.scene ?? (() => { const aw = store.activeWorkOf?.(lane); return aw?.project === film ? aw?.scene ?? null : null; })();
       const keeps = film && store.getProject(film) ? { project: film, scene: part, ...keepsOf(store).countsFor(film, part) } : null;
@@ -1183,7 +1194,7 @@ export function createDoorTools({
       const asks = film && store.getProject(film) ? graph.openAsks(film, { lane, scene: part }) : [];
       const where = work.scene ? ` You write on scene ${work.scene} and the scenes inside it: call brief with project ${project} and scene ${work.scene} next.`
         : work.thread ? ` You write on the scenes thread ${work.thread} spans: read cut0://story/${project}, then call brief with project ${project} next.`
-          : project ? ` It is on project ${project}: call brief with project ${project} next.${writeScopeOf(store, lane) ? ` You write only in project ${project}; you read every project.` : ''}` : ' Read cut0://projects for the project ids, then call brief with yours.';
+          : project ? ` It is on project ${project}: call brief with project ${project} next.${writeScopeOf(store, lane) ? ` You write only in project ${project}${!films ? '; you read every project' : films.length > 1 ? `, and hear of ${films.join(' and ')} alone` : ', and hear of no other'}.` : ''}` : ' Read cut0://projects for the project ids, then call brief with yours.';
       const bound = `${work.title ? ` Your work: ${work.title}.` : ''}${where}`;
       const unshared = film ? graph.notShared(['records'], film) : null;
       return {

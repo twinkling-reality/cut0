@@ -1,5 +1,6 @@
 // What a technique is called and what it means: the editing techniques cut0 comes with
 // (concepts.json) and those added since, and how a name is told in what somebody writes.
+import { hearsMaker } from './own-film.mjs';
 import fs from 'node:fs';
 
 const CONCEPTS_FILE = new URL('./concepts.json', import.meta.url);
@@ -37,7 +38,7 @@ export function conceptLookup(store) {
       uri: `cut0://concept/${id}`,
     });
   }
-  for (const row of store.db.prepare('SELECT id, label, data FROM concepts').all()) {
+  for (const row of store.db.prepare('SELECT id, label, author, data FROM concepts').all().filter((x) => hearsMaker(store.db, x.author))) {
     let d;
     try { d = JSON.parse(row.data); } catch { d = {}; }
     byId.set(row.id, {
@@ -110,7 +111,7 @@ const ASKED = new Set(['add', 'use', 'try', 'put', 'make', 'do', 'want', 'need',
 export function techniquesNamed(text, { store = null } = {}) {
   if (typeof text !== 'string' || !text.trim()) return [];
   const all = new Map(staticConceptsMap());
-  if (store) for (const row of store.db.prepare('SELECT id, data FROM concepts').all()) { try { all.set(row.id, { ...all.get(row.id), ...JSON.parse(row.data), id: row.id }); } catch { /* one that cannot be read names nothing */ } }
+  if (store) for (const row of store.db.prepare('SELECT id, author, data FROM concepts').all().filter((x) => hearsMaker(store.db, x.author))) { try { all.set(row.id, { ...all.get(row.id), ...JSON.parse(row.data), id: row.id }); } catch { /* one that cannot be read names nothing */ } }
   const words = wordsIn(text);
   const taken = new Array(words.length).fill(false);
   const hits = [];

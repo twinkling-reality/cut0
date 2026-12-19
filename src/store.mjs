@@ -64,6 +64,7 @@ import {
   holdIndex, applyHold, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
 } from './store-chain.mjs';
 import { checkInParts, fillTables } from './store-parts.mjs';
+import { asTyped, heard } from './own-film.mjs';
 import { filesOf, holdsToAdd, mayHold } from './held-copies.mjs';
 
 export {
@@ -392,7 +393,7 @@ export function openStore(file, {
       about_asset: env.about?.asset ?? null,
       about_in: env.about?.in === undefined || env.about?.in === null ? null : String(env.about.in),
       about_out: env.about?.out === undefined || env.about?.out === null ? null : String(env.about.out),
-      derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(body),
+      derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(asTyped(body)),
     };
     // What rests on something private is private. The owner's has its class already, in what he signed.
     if (env.type !== 'owner') row.class = classFrom(db, { kind, project: row.project, type: env.type, ref, class: row.class, payload });
@@ -1561,6 +1562,7 @@ export function openStore(file, {
       const wRow = store.activeWorkOf?.(lane) ?? store.workOf?.(lane) ?? null;
       const workJoin = store.workOfLane?.(lane) ?? null;
       const workProject = wRow?.project ?? workJoin?.project ?? null;
+      const films = heard() ? JSON.stringify(heard()) : null;
       const workParts = JSON.stringify(workProject ? [...store.askPartsOf(workProject, lane)] : []);
       const rows = db.prepare(`WITH mine AS (SELECT id, json_extract(data, '$.option.decision') AS answers FROM branches WHERE author = ?),
         asked AS (SELECT id FROM decisions WHERE author = ? UNION SELECT answers FROM mine WHERE answers IS NOT NULL
@@ -1582,8 +1584,8 @@ export function openStore(file, {
             json_extract(e.payload, '$.lane') = ?
             OR (json_extract(e.payload, '$.lane') IS NULL AND ? IS NOT NULL AND json_extract(e.payload, '$.role') = ? AND (? IS NULL OR e.project = ?))
             OR (json_extract(e.payload, '$.lane') IS NULL AND json_extract(e.payload, '$.role') IS NULL AND e.project = ? AND json_extract(e.payload, '$.scene') IN (SELECT value FROM json_each(?)))
-          )))
-        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workProject, workParts, limit + 1);
+          ))) AND (? IS NULL OR e.project IS NULL OR e.project IN (SELECT value FROM json_each(?)))
+        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workProject, workParts, films, films, limit + 1);
       const more = rows.length > limit;
       const versionAt = db.prepare('SELECT label, scene, class FROM branches WHERE id = ?');
       const items = rows.slice(0, limit).map((r) => {
@@ -1889,9 +1891,10 @@ export function openStore(file, {
       const sum = store.jobSummary(project);
       return sum.progress;
     },
+    // project: one, a list of them, or none for all. So is jobSummary's.
     batchProgressSummary(project = null) {
-      const where = project ? 'WHERE b.project = ?' : '';
-      const args = project ? [project] : [];
+      const where = project ? 'WHERE b.project IN (SELECT value FROM json_each(?))' : '';
+      const args = project ? [JSON.stringify([project].flat())] : [];
       const batches = db.prepare(`SELECT id, status, started_at, ended_at, updated_at, reported_cost_usd FROM batches b ${where} ORDER BY event DESC LIMIT 50`).all(...args);
       if (!batches.length) {
         return { done: 0, total: 0, failed: 0, skipped: 0, active: 0, rate_per_min: null, eta_s: 0, cost_usd: 0, updated_at: null };
@@ -1947,16 +1950,18 @@ export function openStore(file, {
       };
     },
     jobSummary(project) {
+      const of = project ? [JSON.stringify([project].flat())] : [];
+      const IN = 'IN (SELECT value FROM json_each(?))';
       const rows = db.prepare(`SELECT kind, status, sum(n) AS n FROM (
-          SELECT kind, status, count(*) AS n FROM jobs ${project ? 'WHERE project = ?' : ''} GROUP BY kind, status
-          UNION ALL SELECT kind, status, n FROM jobs_trimmed ${project ? 'WHERE project = ?' : ''}) GROUP BY kind, status`).all(...(project ? [project, project] : []));
+          SELECT kind, status, count(*) AS n FROM jobs ${project ? `WHERE project ${IN}` : ''} GROUP BY kind, status
+          UNION ALL SELECT kind, status, n FROM jobs_trimmed ${project ? `WHERE project ${IN}` : ''}) GROUP BY kind, status`).all(...of, ...of);
       const byStatus = {};
       const byKind = {};
       for (const r of rows) {
         byStatus[r.status] = (byStatus[r.status] ?? 0) + r.n;
         (byKind[r.kind] ??= {})[r.status] = r.n;
       }
-      const runningRows = db.prepare(`SELECT * FROM jobs WHERE status = 'running' ${project ? 'AND project = ?' : ''}`).all(...(project ? [project] : []));
+      const runningRows = db.prepare(`SELECT * FROM jobs WHERE status = 'running' ${project ? `AND project ${IN}` : ''}`).all(...of);
       const runProgMap = new Map();
       if (runningRows.length) {
         const keys = runningRows.map((r) => String(r.id));
@@ -1969,16 +1974,16 @@ export function openStore(file, {
       const skipped = byStatus.skipped ?? 0;
       // A failed job is never counted as finished. One whose step was queued again since is not
       // counted at all: the newer run stands for it (by_status and by_kind still have both).
-      const past = !byStatus.failed ? 0 : db.prepare(`SELECT count(*) AS n FROM jobs j WHERE j.status = 'failed' ${project ? 'AND j.project = ?' : ''} AND EXISTS (SELECT 1 FROM jobs k
-        WHERE k.kind = j.kind AND k.ref IS j.ref AND k.project IS j.project AND k.id > j.id AND json_extract(k.data, '$.n') IS json_extract(j.data, '$.n'))`).get(...(project ? [project] : [])).n;
+      const past = !byStatus.failed ? 0 : db.prepare(`SELECT count(*) AS n FROM jobs j WHERE j.status = 'failed' ${project ? `AND j.project ${IN}` : ''} AND EXISTS (SELECT 1 FROM jobs k
+        WHERE k.kind = j.kind AND k.ref IS j.ref AND k.project IS j.project AND k.id > j.id AND json_extract(k.data, '$.n') IS json_extract(j.data, '$.n'))`).get(...of).n;
       const failed = (byStatus.failed ?? 0) - past;
       const total = Object.values(byStatus).reduce((a, b) => a + b, 0) - past;
       const finished = done + skipped;
       const ended = finished + failed;
       const idle = total === ended;
-      const costRow = db.prepare(`SELECT coalesce(sum(cost_usd), 0) AS c, max(updated_at) AS u FROM live_progress WHERE scope = 'job' ${project ? 'AND project = ?' : ''}`).get(...(project ? [project] : []));
+      const costRow = db.prepare(`SELECT coalesce(sum(cost_usd), 0) AS c, max(updated_at) AS u FROM live_progress WHERE scope = 'job' ${project ? `AND project ${IN}` : ''}`).get(...of);
       const lastJobRow = project
-        ? q.lastJob.get(project)
+        ? { time: [project].flat().map((x) => q.lastJob.get(x)?.time ?? null).filter(Boolean).sort().at(-1) ?? null }
         : db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs').get();
       let ratePerMin = null;
       let etaS = idle ? 0 : null;
@@ -1988,8 +1993,8 @@ export function openStore(file, {
         ratePerMin = Math.round(activeRates.reduce((a, b) => a + b, 0) * 100) / 100;
       } else if (!idle && ended > 0) {
         const cutoff = new Date(now() - 300000).toISOString();
-        const rec = db.prepare(`SELECT count(*) AS n, min(ended) AS first_end FROM jobs WHERE status IN ('done', 'failed', 'skipped') AND ended >= ? ${project ? 'AND project = ?' : ''}`)
-          .get(cutoff, ...(project ? [project] : []));
+        const rec = db.prepare(`SELECT count(*) AS n, min(ended) AS first_end FROM jobs WHERE status IN ('done', 'failed', 'skipped') AND ended >= ? ${project ? `AND project ${IN}` : ''}`)
+          .get(cutoff, ...of);
         if (rec?.n > 0 && rec.first_end) {
           const spanMs = Math.max(1000, now() - Date.parse(rec.first_end));
           ratePerMin = Math.round(((rec.n / spanMs) * 60000) * 100) / 100;
@@ -2155,7 +2160,7 @@ export function openStore(file, {
     versionShots: () => versionShotsOf(store),
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
-    skills: () => store.skills(),
+    skills: (of) => store.skills(of),
     laneModel: (lane) => store.activity?.laneModel?.(lane) ?? null,
     sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread, threadsOver: store.threadsOver,
   }));

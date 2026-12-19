@@ -17,6 +17,7 @@ import { createProjectContext, filmForReader, expandSegments } from './compare.m
 import { ZERO } from './scene-tree.mjs';
 import { forgettable } from './newest.mjs';
 import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
+import { heardKey } from './own-film.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const STATUS_FILTERS = new Set(['open', 'answered', 'all']);
@@ -322,7 +323,7 @@ function cachedNotes(store, project, reader) {
   }
   const visKey = reader.owner
     ? 'O'
-    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${shownKey(reader.shown)}`;
+    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${shownKey(reader.shown)}|${heardKey()}`;
   const key = `${project}\0${visKey}`;
   let data = slot.entries.get(key);
   if (!data) {

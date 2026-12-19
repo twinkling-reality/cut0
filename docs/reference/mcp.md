@@ -218,7 +218,7 @@ analyzers, continuity, problems, places, people-moments and a project gives that
 
 | Address | What it holds |
 | --- | --- |
-| `cut0://projects` | Every project. |
+| `cut0://projects` | The projects you hear of: yours, for a chat connected to one; every one, for a chat made for none. |
 | `cut0://project/<id>` | A project: assets (the edits and sounds first when the list is cut short; `?limit=` for that many), ingest progress, exports, open decisions. `ingest.scans` lists each folder scan that failed, found nothing or could not read something: `{job, status, line}`, with no folder named. `ingest.failures` lists the jobs that failed, one entry a [cause](../how-to/ingest-footage.md#see-what-failed-and-why): `{why, steps, clips?, line, fix?, ready?}`, with no file named, and `ingest.again` the command that tries them again. `ingest.failed` counts them; they are not in `ingest.finished`. |
 | `cut0://asset/<id>` | An asset: probe, observations, moments, claims. `copy` when it is another file of a recording cut0 already held ([The same clip in another file](../how-to/ingest-footage.md#the-same-clip-in-another-file)): `of`, `offset_s` (how much later it shows the same) and a `line`. |
 | `cut0://range/<asset>/<in>-<out>` | What was measured and claimed in a range of exact seconds: loudness, motion, held frames, sound, Vision, camera motion, shot framing, visual quality, moments, speech, claims, owner words, and per-layer analyzer/version provenance. |
@@ -265,7 +265,7 @@ analyzers, continuity, problems, places, people-moments and a project gives that
 | `cut0://identities`, `cut0://identity/<id>`, `cut0://outlet/<id>` | Identities (brands) and their outlets. |
 | `cut0://bible/<identity>` | An identity's bible as read-only Markdown. |
 | `cut0://skills` | What the owner has met, been guided through, done unaided and explained. |
-| `cut0://roles`, `cut0://role/<role>` | The agent roles cut0 knows, and one role's mark, works, pushed precedents and changed records. |
+| `cut0://roles`, `cut0://role/<role>` | The agent roles cut0 knows, and one role's mark (for one that hears of all films), works, pushed precedents and changed records. |
 | `cut0://arc/<id>`, `cut0://series/<id>`, `cut0://setup/<id>`, `cut0://payoff/<id>` | Story structure across works. |
 | `cut0://fact/<id>`, `cut0://override/<id>`, `cut0://reference/<id>`, `cut0://lift/<id>`, `cut0://conflict/<id>` | Platform facts (`f<n>`) and canonical range facts (`rf<n>`), overrides, references, lift proposals and conflicts. |
 | `cut0://md/<project>/brief`, `/precedents`, `/decisions`, `/bible`, `cut0://md/glossary` | Read-only Markdown views. |

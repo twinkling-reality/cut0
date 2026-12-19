@@ -211,7 +211,7 @@ test('private versions, asks and names stay his', async () => {
 test('a film an agent may not read stays shut: an agent on another film, and a run of one', async () => {
   const there = await m.bound('lane-orchard', OTHER);
   const r = await m.raw(there, `cut0://acts/${FILM}`);
-  assert.equal(r.status, 403, r.text);
+  assert.equal(r.status, 404, r.text);
   assert.doesNotMatch(r.text, /Opening|gull|kept/);
   assert.deepEqual((await m.acts('', { token: there, project: OTHER })).acts, [], 'its own film has nothing, and says nothing of this one');
   const run = m.d.store.mintToken(DAEMON, { lane: 'run-7001', scopes: ['read', 'propose'], budget: { project: OTHER, calls_per_minute: 600 } }).token;

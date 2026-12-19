@@ -26,6 +26,7 @@
 // part before scenes existed are read the same way, so the first record to name a part makes its
 // scene, sc<that event>, and a rebuild gives the same ids. No event is rewritten.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { asTyped } from './own-film.mjs';
 import { Refusal, isStr, singleLine } from './refusal.mjs';
 
 export const FILM = 'film';
@@ -75,10 +76,10 @@ export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'thre
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
 // normalised share a key; no two other names do, however long.
 export function sceneKey(s) {
-  return String(s ?? '').normalize('NFKC').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}\p{M}]+/gu, '-').replace(/^-+|-+$/g, '').normalize('NFC');
+  return String(asTyped(s) ?? '').normalize('NFKC').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}\p{M}]+/gu, '-').replace(/^-+|-+$/g, '').normalize('NFC');
 }
 // The one line a name is kept as.
-export const cleanName = (s, max = NAME_MAX) => singleLine(s, max);
+export const cleanName = (s, max = NAME_MAX) => singleLine(asTyped(s), max);
 // The key a scene is shown by: its id when its name is class P.
 const keyFor = (id, name, cls) => (cls === 'P' ? id : sceneKey(name) || id);
 const nameKey = (id, name) => sceneKey(name) || id;

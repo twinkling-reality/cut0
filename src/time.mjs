@@ -2,6 +2,7 @@
 // float once a time has been read, so every FCPXML time is a whole number of frames.
 
 import { Refusal } from './refusal.mjs';
+import { asTyped } from './own-film.mjs';
 
 const gcd = (a, b) => {
   a = a < 0n ? -a : a;
@@ -44,7 +45,7 @@ export class Q {
 // millionth, never as the binary number it is stored as. A string is a whole number ("90",
 // however long), a decimal ("1.5") or a fraction with a positive denominator ("1001/30000"), each
 // read exactly; anything else is refused. Q passes through.
-const NOT_A_TIME = (x) => new Refusal({ field: 'time', fix: `${JSON.stringify(String(x)).slice(0, 60)} is not a time: give seconds as a whole number ("90"), a decimal ("1.5") or a fraction ("1001/30000").` });
+const NOT_A_TIME = (x) => new Refusal({ field: 'time', fix: `${JSON.stringify(String(asTyped(x))).slice(0, 60)} is not a time: give seconds as a whole number ("90"), a decimal ("1.5") or a fraction ("1001/30000").` });
 export function seconds(x) {
   if (x instanceof Q) return x;
   if (typeof x === 'bigint') return new Q(x);

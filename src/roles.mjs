@@ -16,6 +16,7 @@
 // before. The owner can merge one role into another: the merge is its own record, and both
 // histories stay.
 import crypto from 'node:crypto';
+import { heard, hears, hearsOfWork } from './own-film.mjs';
 import { Refusal, singleLine } from './refusal.mjs';
 import { saidOfAChat } from './board/chat-words.js';
 import { lineFor } from './activity-lines.mjs';
@@ -217,7 +218,9 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
   const roleRow = (key) => (typeof key === 'string' && key ? qRoleRow.get(key) ?? null : null);
   const resolve = (key) => resolveKey(db, key);
   const mark = (r) => ({ shape: r.shape, colour: r.colour });
-  const brief = (r) => (r ? { role: r.key, name: r.name, mark: mark(r) } : null);
+  // It is picked by what the roles of all films have, so one that hears of some films alone is not told it.
+  const drawnAs = (r) => (heard() ? {} : { mark: mark(r) });
+  const brief = (r) => (r ? { role: r.key, name: r.name, ...drawnAs(r) } : null);
   const laneRole = (lane) => qLaneRole.get(lane)?.role ?? null;
   // Every role merged into this one, itself first.
   function groupOf(key) {
@@ -311,7 +314,8 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
         row = roleRow(key);
       }
       const last = get('SELECT * FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', lane);
-      const same = last && last.role === key && (last.title ?? null) === work && (last.team ?? null) === (teamOut?.id ?? null) && (last.project ?? null) === project;
+      const same = last && last.role === key && (last.title ?? null) === work && (last.team ?? null) === (teamOut?.id ?? null) && (last.project ?? null) === project
+        && (source !== 'mint' || last.source === 'mint');
       if (!same) {
         append({ ...daemon, project, ref: key, class: cls === 'P' ? 'P' : 'D' }, 'role_join', {
           role: key, name, lane, source, ...(by ? { by } : {}), ...(agent ? { agent: String(agent).slice(0, 128) } : {}), team: teamOut, title: work, at: when,
@@ -330,24 +334,27 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
   // what it is doing, when it was last seen and its recent titles. Newest first, running first.
   // film: for that film's brief. A job is known in every film; a chat of another film, and what any
   // chat there works on, are named in that film's brief alone.
-  function roleRoster({ film = null } = {}) {
+  function roleRoster({ film = null, lane: caller = null } = {}) {
     const t = now();
     const here = (j) => ofFilm(j, film);
-    const runningNow = running();
+    // A call that names no film is one of the film its lane was last put on.
+    const heardCall = (c) => hearsOfWork(c.project ?? (heard() ? qLaneJoinLast.get(c.lane)?.project : null));
+    const runningNow = running().filter(heardCall);
     const runningLanes = new Set(runningNow.map((r) => r.lane));
     const current = new Map(qCurrentLanes.all().map((r) => [r.lane, r.role]));
     const lastCall = new Map(qLastCalls.all().map((c) => [c.lane, c]));
     const agents = qRolesOpen.all().map((r) => {
       const group = groupOf(r.key);
       const qs = group.map(() => '?').join(', ');
-      const joins = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC`, ...group);
+      const joins = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC`, ...group).filter((j) => hearsOfWork(j.project) || j.lane === caller);
+      if (!joins.length) return null;
       // A chat given no role is known by its lane's name.
       if (!joins.some(here) && r.key === roleKey(joins[0]?.lane ?? '')) return null;
-      const lanes = [...current].filter(([, k]) => group.includes(k)).map(([l]) => l);
+      const lanes = [...current].filter(([l, k]) => group.includes(k) && (!heard() || joins.some((j) => j.lane === l))).map(([l]) => l);
       let last = null;
       for (const lane of lanes) {
         const c = lastCall.get(lane);
-        if (c && (!last || c.time > last.time)) last = c;
+        if (c && heardCall(c) && (!last || c.time > last.time)) last = c;
       }
       const seen = [joins[0]?.at ?? r.time, last?.time ?? ''].sort().at(-1);
       const going = runningNow.filter((x) => lanes.includes(x.lane)).sort((a, b) => String(b.since ?? '').localeCompare(String(a.since ?? '')));
@@ -370,8 +377,8 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
         }
       }
       return {
-        role: r.key, name: r.name, mark: mark(r), project: r.project, class: r.class,
-        also: group.slice(1).map((k) => roleRow(k)).map((x) => ({ role: x.key, name: x.name, project: x.project, class: x.class })),
+        role: r.key, name: r.name, ...drawnAs(r), project: hears(r.project) ? r.project : joins.at(-1).project, class: r.class,
+        also: group.slice(1).map((k) => roleRow(k)).filter((x) => hears(x.project)).map((x) => ({ role: x.key, name: x.name, project: x.project, class: x.class })),
         title: titled[0]?.title ?? null,
         state, doing: state === 'idle' ? null : going[0]?.line ?? (last ? lineOf(last) : null),
         team: joins[0]?.team ? { id: joins[0].team, title: teamTitle(joins[0].team) } : null,
@@ -389,7 +396,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
   // One role whole: its works (joins, newest first), the records its lanes changed and the
   // precedents pushed to them while they had the role, and its merges. A role that is merged into
   // another keeps its own history and names where it went; the one it went into has both.
-  function roleHistory(keyOrName, { limit = 50 } = {}) {
+  function roleHistory(keyOrName, { limit = 50, lane = null } = {}) {
     const key = roleKey(keyOrName);
     const row = roleRow(key);
     if (!row) return null;
@@ -397,7 +404,8 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     const group = canon === key ? groupOf(key) : [key];
     const qs = group.map(() => '?').join(', ');
     const n = Math.max(1, Math.min(500, Number.isInteger(limit) ? limit : 50));
-    const works = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC LIMIT ?`, ...group, n).map(workOut);
+    const works = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC LIMIT ?`, ...group, heard() ? -1 : n).filter((j) => hearsOfWork(j.project) || j.lane === lane).slice(0, n).map(workOut);
+    if (!works.length && heard()) return null;
     // The calls of each lane while it had this role: from its join to its next one. A lane's first
     // join also takes the calls it made before.
     const ownKindsSql = OWN_KINDS.map((k) => `'${k}'`).join(', ');
@@ -409,7 +417,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
             FROM role_joins r WHERE r.role IN (${qs})),
           c AS (SELECT DISTINCT c.id FROM calls c JOIN w ON c.lane = w.lane AND c.time >= w.since AND c.time < w.until),
           d AS (SELECT id FROM c UNION SELECT l.other AS id FROM call_links l JOIN c ON l.call = c.id)
-          SELECT x.id, x.time, x.lane, x.project FROM calls x JOIN d ON x.id = d.id ORDER BY x.id DESC`, ...group)
+          SELECT x.id, x.time, x.lane, x.project FROM calls x JOIN d ON x.id = d.id ORDER BY x.id DESC`, ...group).filter((c) => hearsOfWork(c.project))
       : [];
     const callMeta = new Map(callRows.map((c) => [c.id, c]));
     const touched = new Map();
@@ -496,7 +504,7 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
     }
     const canonRow = roleRow(canon);
     return {
-      role: row.key, name: row.name, mark: mark(row), project: row.project, class: row.class,
+      role: row.key, name: row.name, ...drawnAs(row), project: hears(row.project) ? row.project : works.at(-1).project, class: row.class,
       ...(canon !== key ? { merged_into: brief(canonRow) } : {}),
       also: group.slice(1).map((k) => brief(roleRow(k))),
       works, touched: [...touched.values()].slice(0, n), pushed: pushed.slice(0, n),
@@ -548,12 +556,13 @@ export function roleViews({ store, seen, precedent }) {
   // bound: a run's project. Its token sees what a role did in that work alone (bound.mjs): the
   // roster's recent titles, and its own role's earlier works, pushed precedents and changed records.
   const within = (bound) => (x) => !bound || x?.project === bound;
+  const drawn = (r) => (r.mark ? { mark: r.mark } : {});
   const knownOf = (roster, bound = null) => roster.agents.filter(shown).map((r) => ({
-    role: r.role, name: r.name, mark: r.mark, ...(r.also.some(shown) ? { also: r.also.filter(shown).map((a) => a.name) } : {}),
+    role: r.role, name: r.name, ...drawn(r), ...(r.also.some(shown) ? { also: r.also.filter(shown).map((a) => a.name) } : {}),
     works: r.works, recent: [...new Set(r.recent.filter(shown).filter(within(bound)).map((w) => w.title))].slice(0, 3), last_seen: r.last_seen,
   }));
   function history(key, { lane = null, limit = 50, bound = null, maxPushed = limit, standingById = null } = {}) {
-    const h = store.roleHistory(key, { limit });
+    const h = store.roleHistory(key, { limit, lane });
     if (!h || !shown(h)) return null;
     const pushed = [];
     for (const p of h.pushed) {
@@ -564,7 +573,7 @@ export function roleViews({ store, seen, precedent }) {
       if (pushed.length >= maxPushed) break;
     }
     return {
-      role: h.role, name: h.name, mark: h.mark, ...(h.merged_into ? { merged_into: h.merged_into } : {}),
+      role: h.role, name: h.name, ...drawn(h), ...(h.merged_into ? { merged_into: h.merged_into } : {}),
       works: h.works.filter(shown).filter(within(bound)).map((w) => ({
         time: w.time, lane: w.lane, ...(lane && w.lane === lane ? { you: true } : {}), source: w.source, title: w.title, team: w.team, ...(w.project ? { project: w.project } : {}),
       })),
@@ -577,11 +586,11 @@ export function roleViews({ store, seen, precedent }) {
     // what it did before (its earlier works, the precedents pushed to it, the records it changed).
     // film: the one briefed (roleRoster).
     brief(lane, bound = null, standingById = null, film = null) {
-      const known = knownOf(store.roleRoster({ film }), bound).slice(0, 30);
+      const known = knownOf(store.roleRoster({ film, lane }), bound).slice(0, 30);
       const mine = store.roleOfLane(lane);
       const h = mine ? history(mine.role, { lane, limit: 20, bound, maxPushed: 10, standingById }) : null;
       const you = mine && h ? {
-        role: mine.role, name: mine.name, mark: mine.mark,
+        role: mine.role, name: mine.name, ...drawn(mine),
         before: [...new Set(h.works.filter((w) => !w.you && w.title && ofFilm(w, film)).map((w) => w.title))].slice(0, 5),
         pushed: h.pushed.slice(0, 10), touched: h.touched.slice(0, 10),
       } : null;

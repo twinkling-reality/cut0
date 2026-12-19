@@ -257,7 +257,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   } = {}) {
     const allowedTypes = LAYER_TYPES[layer];
     if (!allowedTypes) {
-      throw new Error(`unknown analysis layer ${JSON.stringify(layer)}; use one of ${Object.keys(LAYER_TYPES).join(', ')}`);
+      throw new Refusal({ field: 'layer', fix: `unknown analysis layer ${JSON.stringify(layer)}; use one of ${Object.keys(LAYER_TYPES).join(', ')}` });
     }
     store.needProject(project);
     if ((layer === 'faces' || layer === 'faces-reid') && store.settingOf(project, 'vision.faces') !== true) {

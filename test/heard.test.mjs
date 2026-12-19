@@ -307,16 +307,16 @@ test('the agents of another film do not get the words, nor hear that there are a
   const there = await worker('heard-there', 'other');
   const brief = async (token) => (await tool(d, token, 'brief', { project: 'film' })).json;
   assert.ok((await brief(here)).heard.count > 0);
-  const told = await brief(there);
-  assert.deepEqual([told.heard, /typed/.test(told.roles.line)], [undefined, false]);
+  const told = await tool(d, there, 'brief', { project: 'film' });
+  assert.deepEqual([told.status, /typed|heard"/.test(told.text)], [404, false], 'that film is none to it');
   for (const r of [await readUri(there, 'cut0://heard/film'), await tool(d, there, 'read', { uri: 'cut0://heard/film' })]) {
-    assert.equal(r.status, 403, r.text);
-    assert.match(r.json.line, /read by the agents of that film alone/);
+    assert.equal(r.status, 404, r.text);
+    assert.match(r.json.line, /project "film" does not exist/);
     assert.ok(!r.text.includes('zebra'));
   }
   // Shared or not: what he typed to the agents of one film is not the other film's.
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: true })).status, 201);
-  assert.equal((await readUri(there, 'cut0://heard/film')).status, 403);
+  assert.equal((await readUri(there, 'cut0://heard/film')).status, 404);
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: false })).status, 201);
   const own = await readUri(here, 'cut0://heard/film');
   assert.ok(own.status === 200 && own.json.heard.some((x) => x.text?.startsWith('zebra')));

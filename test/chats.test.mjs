@@ -56,7 +56,7 @@ before(async () => {
 after(async () => { await d?.stop(); console.log = print; });
 
 test('a chat is not heard from until it calls with its key, and then at a time', async () => {
-  assert.deepEqual(await chatsOf(), { project: 'reel', chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } });
+  assert.deepEqual(await chatsOf(), { project: 'reel', chats: [], everywhere: [], elsewhere: [], unknown_keys: { times: 0, last: null } });
   const c = await connect();
   const fresh = await chat(c.lane);
   assert.deepEqual([fresh.live, fresh.heard, fresh.refused, fresh.title, fresh.role, fresh.agents], [true, null, null, null, null, 0]);
@@ -160,6 +160,36 @@ test('only a chat of the film is connected again, and as it was', async () => {
   assert.equal((await ownerPost(d, 'connect', { project: 'reel', lane: c.lane })).status, 403);
 });
 
+test('which films a chat hears of is said, and the owner changes it with the key it has', async () => {
+  const c = await connect({ title: 'One film' });
+  const minted = await request(`${d.api}/api/tokens`, { method: 'POST', headers: bearer(d.leadToken), body: { lane: 'helper-of-all', title: 'Every film', scopes: ['read', 'propose', 'post', 'export', 'tokens'] } });
+  assert.equal(minted.status, 201, minted.text);
+  keys.push(minted.json.token);
+  const its = (await request(`${d.api}/api/tokens`, { method: 'POST', headers: bearer(minted.json.token), body: { lane: 'helper-of-helper' } })).json.token;
+  keys.push(its);
+  const all = async (project) => (await chatsOf(project)).everywhere.map((x) => [x.lane, x.title, x.hears]);
+  const other = async (key) => { const r = await call(key, 'read', { uri: 'cut0://project/elsewhere' }); return !r.json.result.isError; };
+  const hears = (lane, project, a) => ownerPost(d, 'chat_hears', { lane, project, all: a });
+  assert.deepEqual([(await chat(c.lane)).hears, await all('reel'), await all('elsewhere')], [['Reel'], [['helper-of-all', 'Every film', null]], [['helper-of-all', 'Every film', null]]]);
+  assert.deepEqual([await other(c.key), await other(minted.json.token)], [false, true]);
+
+  // Each the other way round: the key goes on working, and where it may write goes with it.
+  for (const [lane, a] of [[c.lane, true], ['helper-of-all', false]]) assert.equal((await hears(lane, 'reel', a)).status, 201);
+  assert.deepEqual([(await chat('helper-of-all')).hears, (await chat('helper-of-all')).title, await all('elsewhere')], [['Reel'], 'Every film', [[c.lane, 'One film', null]]]);
+  assert.deepEqual([await other(c.key), await other(minted.json.token)], [true, false]);
+  assert.equal(await other(its), false, 'nor does an agent it connected hear of the others');
+  const writes = async (key) => !(await call(key, 'propose', { project: 'elsewhere', claims: [{ subject: 'project', predicate: 'mood', value: 'calm', confidence: 0.5 }] })).json.result.isError;
+  assert.deepEqual([await writes(c.key), await writes(minted.json.token)], [true, false]);
+
+  // Connected again, it stays as it was; a chat of one film is changed from that film alone, and only by the owner.
+  const again = await connect({ lane: c.lane, again: true });
+  assert.deepEqual([await other(again.key), (await all('reel')).map(([lane]) => lane)], [true, [c.lane]]);
+  assert.equal((await hears(c.lane, 'elsewhere', false)).status, 201);
+  for (const [lane, project, a, status] of [[c.lane, 'reel', true, 404], ['lead', 'reel', false, 404], ['nobody', 'reel', false, 404], [c.lane, 'elsewhere', 'yes', 422]]) assert.equal((await hears(lane, project, a)).status, status, `${lane} ${project}`);
+  assert.deepEqual([await other(again.key), (await chatsOf('elsewhere')).chats.map((x) => [x.lane, x.hears])], [true, [[c.lane, ['Elsewhere']]]]);
+  for (const lane of [c.lane, 'helper-of-all']) assert.equal((await disconnect(lane)).status, 201);
+});
+
 test('a chat whose key has ended is disconnected once more, and its refusals are told no more', async () => {
   const c = await connect();
   await disconnect(c.lane);
@@ -235,7 +265,7 @@ test('the most chats kept are the ones heard of last, a broken file is begun ane
       const c = createChats({ store, dataDir: data });
       assert.equal(c.refusedOf('lead'), null);
       assert.equal(c.refusedOf('made-1'), null);
-      assert.deepEqual(c.route('/api/board/chats', new URLSearchParams({ project: 'made-film' })), { project: 'made-film', chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } });
+      assert.deepEqual(c.route('/api/board/chats', new URLSearchParams({ project: 'made-film' })), { project: 'made-film', chats: [], everywhere: [], elsewhere: [], unknown_keys: { times: 0, last: null } });
       c.stop();
     }
     let at = Date.parse('2030-01-01T00:00:00.000Z');

@@ -14,6 +14,7 @@
 // not follow a rule records an override, its own record with the owner's reason, and the rule is
 // never edited. Platform facts are not taste: they cannot be overridden, and breaking one is
 // flagged. A conflict with no override is listed for the agent and the owner, never settled here.
+import { heard, hears } from './own-film.mjs';
 import { Refusal, isStr, isObj, unknownFields } from './refusal.mjs';
 import { parseSubject, readTime, round6 } from './records.mjs';
 import { STAYS } from './clips-out.mjs';
@@ -541,7 +542,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       if (!works.length || works.length > 50) c.fail('works', 'works lists the other works (project ids) where the owner made the same call: 1 to 50.');
       const here = at(p.project);
       works.forEach((w, i) => {
-        if (typeof w !== 'string' || !get('SELECT id FROM projects WHERE id = ?', w)) return c.fail(`works[${i}]`, `work ${JSON.stringify(w)} does not exist.`);
+        if (typeof w !== 'string' || !hears(w) || !get('SELECT id FROM projects WHERE id = ?', w)) return c.fail(`works[${i}]`, `work ${JSON.stringify(w)} does not exist.`);
         if (w === p.project) return c.fail(`works[${i}]`, `${w} is the precedent's own work: cite the other works where the call came up.`);
         const there = at(w);
         if (level === 'identity' && (!here || there?.identity !== here.identity)) return c.fail(`works[${i}]`, `${w} is not in the same identity as ${p.project}: an identity rule rests on works of that identity.`);
@@ -606,7 +607,17 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     if (row.kind === 'check_proposal') return { id: row.id, type: 'check_proposal', time: row.time, author: row.author, project: row.project, status: row.status, ...(row.by ? { by: row.by } : {}), ...(row.class === 'D' ? {} : { class: row.class }), ...rest };
     return { id: row.id, type: row.kind === 'lift_proposal' ? 'lift' : row.kind, uri: `cut0://${row.kind === 'lift_proposal' ? 'lift' : row.kind}/${row.id}`, time: row.time, author: row.author, ...(row.project ? { project: row.project } : {}), status: row.status, ...(row.by ? { by: row.by } : {}), class: row.class, ...rest };
   };
-  const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ${['setup', 'payoff'].includes(kind) ? `AND ${STAYS('level_records')}` : ''} ORDER BY event`, kind, ...args).map(recordOut);
+  // What is placed above its film reaches a film from another: an agent that does not hear of that other one
+  // (own-film.mjs) is told it without where it comes from, and nothing that is that film's own.
+  const ABOVE = ['reference', 'fact', 'arc', 'series'];
+  const hearsClip = (asset) => !asset || !heard() || heard().some((film) => !!assetIn(film, asset));
+  const asHeard = (r) => {
+    if (hears(r?.project) && (r?.project || hearsClip(r?.asset))) return r;
+    const { project: _p, asset: _a, range: _r, ...rest } = r;
+    return rest;
+  };
+  const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ${['setup', 'payoff'].includes(kind) ? `AND ${STAYS('level_records')}` : ''} ORDER BY event`, kind, ...args)
+    .filter((row) => hears(row.project) || (ABOVE.includes(kind) && row.level !== 'work')).map(recordOut).map(asHeard);
   const identityOut = (row) => (row ? { id: row.id, uri: `cut0://identity/${row.id}`, level: 'identity', title: row.title, ...(JSON.parse(row.data).about ? { about: JSON.parse(row.data).about } : {}), time: row.time } : null);
   const factsOf = (platform) => records('fact', "AND platform = ? AND status = 'standing'", platform);
   const outletOut = (row) => (row ? { id: row.id, uri: `cut0://outlet/${row.id}`, level: 'outlet', identity: row.identity, platform: row.platform, title: row.title, ...(JSON.parse(row.data).url ? { url: JSON.parse(row.data).url } : {}), facts: factsOf(row.platform) } : null);
@@ -616,9 +627,11 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     const o = overrides ?? overridesIn(project);
     // What the owner keeps (learning.mjs KEEP_MEASURES) is no rule to set against another.
     return all("SELECT * FROM checks WHERE status = 'standing' AND measure NOT IN ('shot.kept', 'part.locked') ORDER BY event").filter((q) => reaches(db, project, { level: q.level ?? 'work', project: q.project, identity: q.identity, outlet: q.outlet }))
-      .map((q) => {
-        const d = JSON.parse(q.data);
-        return { id: q.id, measure: q.measure, condition: d.condition, ...(d.asset ? { asset: d.asset } : {}), level: q.level ?? 'work', project: q.project, ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) };
+      .map((q) => ({ q, d: JSON.parse(q.data) }))
+      // One about a clip that only another film has measures nothing here.
+      .filter(({ q, d }) => hears(q.project) || hearsClip(d.asset))
+      .map(({ q, d }) => {
+        return { id: q.id, measure: q.measure, condition: d.condition, ...(d.asset ? { asset: d.asset } : {}), level: q.level ?? 'work', ...(hears(q.project) ? { project: q.project } : {}), ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) };
       });
   }
   // Standing overrides that apply in a work: its own, and its outlet's. Map of rule id to override.
@@ -705,13 +718,14 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     return {
       identity: identityOut(row),
       outlets: all('SELECT * FROM outlets WHERE identity = ? ORDER BY event', id).map(outletOut),
-      works: all('SELECT project FROM placements WHERE identity = ? ORDER BY event', id).map((r) => r.project),
+      works: all('SELECT project FROM placements WHERE identity = ? ORDER BY event', id).map((r) => r.project).filter(hears),
       arcs: records('arc', 'AND identity = ?', id),
       series: records('series', 'AND identity = ?', id),
       precedents: all("SELECT precedent FROM precedent_levels WHERE level = 'identity' AND identity = ? ORDER BY event", id).map((r) => r.precedent),
       outlet_precedents: all("SELECT l.precedent FROM precedent_levels l JOIN outlets o ON o.id = l.outlet WHERE l.level = 'outlet' AND o.identity = ? ORDER BY l.event", id).map((r) => r.precedent),
       person_precedents: all("SELECT precedent FROM precedent_levels WHERE level = 'person' ORDER BY event").map((r) => r.precedent),
-      checks: all("SELECT id FROM checks WHERE status = 'standing' AND ((level = 'identity' AND identity = ?) OR level = 'person') ORDER BY event", id).map((r) => r.id),
+      checks: all("SELECT id, project, data FROM checks WHERE status = 'standing' AND ((level = 'identity' AND identity = ?) OR level = 'person') ORDER BY event", id)
+        .filter((r) => hears(r.project) || hearsClip(JSON.parse(r.data).asset)).map((r) => r.id),
       setups: records('setup', 'AND identity = ?', id),
       payoffs: records('payoff', 'AND identity = ?', id),
       look_book: records('reference', "AND level = 'identity' AND identity = ? AND status = 'standing'", id),
@@ -725,10 +739,11 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
   // The person's skill with each concept met in a guide: met (a guide step with the technique,
   // per work), guided (done or stuck with help), unaided (done without help) and explained (the
   // owner's own words). Learned is only unaided in a later work than the first meeting. No scores.
-  function skills() {
+  // of: the films it is counted over.
+  function skills(of = () => true) {
     const steps = new Map();
     const met = new Map();
-    for (const g of all('SELECT id, event, time, project, data FROM guides ORDER BY event')) {
+    for (const g of all('SELECT id, event, time, project, data FROM guides ORDER BY event').filter((x) => of(x.project))) {
       for (const sg of JSON.parse(g.data).subgoals ?? []) {
         for (const s of sg.steps ?? []) {
           if (!s.technique) continue;
@@ -740,15 +755,15 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       }
     }
     const out = new Map();
-    const of = (t) => {
+    const skill = (t) => {
       if (!out.has(t)) out.set(t, { concept: t, met: [...(met.get(t)?.values() ?? [])], guided: [], unaided: [], explained: [] });
       return out.get(t);
     };
-    for (const t of met.keys()) of(t);
-    for (const p of all('SELECT * FROM practice ORDER BY event')) {
+    for (const t of met.keys()) skill(t);
+    for (const p of all('SELECT * FROM practice ORDER BY event').filter((x) => of(x.project))) {
       const t = steps.get(`${p.guide}:${p.step}`);
       if (!t) continue;
-      const s = of(t);
+      const s = skill(t);
       const first = s.met[0];
       const base = { work: p.project, time: p.time, guide: p.guide, step: p.step };
       if (p.state === 'done-unaided') s.unaided.push({ ...base, later_work: !!first && p.project !== first.work && p.event > first.event });
@@ -771,6 +786,10 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     levelDraft: (env, kind, input) => drafts[kind](env, input),
     addLevel,
     placementOf: (project) => at(project),
+    // Whether a rule placed above its film reaches another.
+    reachesFilm: (project, lv) => reaches(db, project, lv),
+    // Whether a clip is in a film the call hears of.
+    hearsClip,
     getIdentity: (id) => identityOut(identityRow(id)),
     listIdentities: () => all('SELECT * FROM identities ORDER BY event').map(identityOut),
     getOutlet: (id) => outletOut(outletRow(id)),

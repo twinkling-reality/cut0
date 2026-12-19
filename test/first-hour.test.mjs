@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { atTerminal, tmpDir, makeMedia, startTestDaemon, mint, tool, request, bearer, ROOT } from './helpers.mjs';
+import { execFile, spawn } from 'node:child_process';
+import { atTerminal, tmpDir, makeMedia, startTestDaemon, mint, tool, request, bearer, boardGet, ROOT } from './helpers.mjs';
 import {
   Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted,
 } from '../src/cli-said.mjs';
@@ -71,6 +71,10 @@ test('ingest finds cut0 and the key from the data folder alone, and says what it
   // The line that connects a chat names the port cut0 really is on.
   const c = await cut0(['connect', '--lane', 'lane-port', ...mine()]);
   assert.ok(c.stdout.includes(`http://127.0.0.1:${d.port}/mcp`));
+  // There is one film, so the chat is connected to that one, and that is said.
+  assert.match(c.stdout, /^Hears of: My film, the one film there is\.$/m);
+  const chats = (await boardGet(d, '/api/board/chats?project=my-film')).json;
+  assert.deepEqual([chats.chats.map((x) => [x.lane, x.hears]), chats.everywhere.some((x) => x.lane === 'lane-port')], [[['lane-port', ['My film']]], false]);
 });
 
 test('what failed is queued again the same way: cut0 and the key are found, and one line says what was done', async () => {

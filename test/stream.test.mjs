@@ -16,6 +16,7 @@ import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs'
 import { createStream, parseCursor } from '../src/stream.mjs';
 import { createScenePlans, proposeScene } from '../src/scene-plan.mjs';
 import { createThreads } from '../src/threads.mjs';
+import { within } from '../src/own-film.mjs';
 import { giveWork } from '../src/scene-work.mjs';
 
 // The messages of an event stream as the WHATWG parser reads them: each complete block's id, event,
@@ -356,6 +357,23 @@ test('the roster is made again on a slow timer, for a role going from active to 
     store.activity.addRunning(() => [{ lane: 'lane-a', tool: 'find', line: 'Searching', since: '2026-01-01T10:00:00.000Z' }]);
     await waitFor(() => state() === 'running', { everyMs: 5, timeoutMs: 10000 });
     assert.deepEqual(lastOf(out.messages(), 'running').json.running, [], 'the timer makes the roster again, not the calls in flight');
+  } finally { close(); }
+});
+
+test('what an agent that hears of one film alone sets off is told to the owner whole', async () => {
+  const { store, s, close } = hub();
+  try {
+    for (const [lane, project, role] of [['lane-a', 'meadow', 'Picks'], ['lane-b', 'harbour', 'Sound']]) {
+      store.createProject(DAEMON, { id: project, title: project });
+      store.joinRole({ role, lane, source: 'mint', by: 'owner', title: null, project });
+    }
+    const out = sink();
+    s.attach(out);
+    const before = out.messages().length;
+    within(['meadow'], () => store.joinRole({ role: 'Words', lane: 'lane-c', source: 'mint', by: 'lane-a', title: null, project: 'meadow' }));
+    const agents = () => lastOf(out.messages().slice(before), 'agents')?.json.agents;
+    await until(agents);
+    assert.deepEqual(agents().map((a) => [a.name, typeof a.mark?.shape]).sort(), [['Picks', 'number'], ['Sound', 'number'], ['Words', 'number']]);
   } finally { close(); }
 });
 

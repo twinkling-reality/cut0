@@ -22,6 +22,7 @@ import { leaveFine } from './fine.mjs';
 import { checkFlashFramesAndGaps, checkCameraClash, checkMidWordCut, checkClippedBeforePayoff, checkOutsideGroupFace } from './transitions.mjs';
 import { checkLoudnessJumps, checkUnduckedMusic, checkJoinLevelJump } from './loudness.mjs';
 import { checkBeatSync, checkWeakDropPick, checkSongFadeCut, checkSongMidPhraseCut, buildSongJoins } from './beat-sync.mjs';
+import { heardKey } from '../own-film.mjs';
 
 export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null, preloaded = null, asks = false } = {}) {
   if (!reader) throw new Error('continuityOf needs a reader');
@@ -45,7 +46,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       continuityFullCache.set(store, fullCacheSlot);
     }
     const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
-    const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${contShownKey(reader.shown)}`;
+    const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${contShownKey(reader.shown)}|${heardKey()}`;
     const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
     fullCacheKey = `${project}\n${scene ?? ''}\n${version ?? ''}\n${threshold}\n${visKey}\n${scopeKey}\n${allowKey}${asks ? '\nasks' : ''}`;
     const hit = fullCacheSlot.entries.get(fullCacheKey);
@@ -569,7 +570,7 @@ export function continuitySummary(store, project, { scene = null, reader, allowe
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
   const scopeKey = scope ? `${scope.project}|${scope.scene ?? ''}|${scope.thread ?? ''}` : '';
-  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${heardKey()}`;
   const allowKey = allowedScenes ? [...allowedScenes].sort().join(',') : '*';
   const key = `${project}\n${scene ?? ''}\n${visKey}\n${scopeKey}\n${allowKey}`;
   const hit = m.entries.get(key);
@@ -637,7 +638,7 @@ const storyChecksCache = forgettable();
 export function createStoryChecks(rawStore, readStore, project, { reader = OWNER_READER, film, branches = [] } = {}) {
   const isOwner = !!reader.owner;
   const head = rawStore.head().hash;
-  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${heardKey()}`;
   const cacheKey = `${project}\n${visKey}`;
   let byHead = storyChecksCache.get(rawStore);
   if (!byHead || byHead.head !== head) storyChecksCache.set(rawStore, (byHead = { head, entries: new Map() }));
@@ -758,7 +759,7 @@ export function versionChecksFor(store, project, versionRef, reader = OWNER_READ
   let m = versionChecksCache.get(store);
   if (!m || m.head !== head) versionChecksCache.set(store, (m = { head, entries: new Map(), readStore: dbReadStore(store) }));
   const isOwner = !!reader.owner;
-  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}`;
+  const visKey = isOwner ? 'O' : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${speechAllowed(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${heardKey()}`;
   const key = `${project}\n${versionRef}\n${visKey}`;
   if (m.entries.has(key)) return m.entries.get(key);
   let out = null;

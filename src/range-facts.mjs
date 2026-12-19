@@ -17,6 +17,7 @@ import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage
 import { vlmSearchText } from './vlm.mjs';
 import { cleanLabel, hasLabel, labelWays } from './footage/common.mjs';
 import { forgettable } from './newest.mjs';
+import { heardKey } from './own-film.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SOUND_EVENT_FLOOR = 0.35;
@@ -309,7 +310,7 @@ function cachedCorpus(store, project, reader, { bound = null, includeHistory = f
   }
   const visKey = reader.owner
     ? `O|h${includeHistory ? 1 : 0}`
-    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${bound ?? ''}|${shownKey(reader.shown)}|h${includeHistory ? 1 : 0}`;
+    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${bound ?? ''}|${shownKey(reader.shown)}|${heardKey()}|h${includeHistory ? 1 : 0}`;
   const key = `${project}\0${visKey}`;
   let list = slot.entries.get(key);
   if (!list) {

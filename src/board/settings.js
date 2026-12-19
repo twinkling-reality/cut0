@@ -73,7 +73,7 @@ const LAYERS = [
 // A part of up to WHOLE rows is shown whole; a longer one shows WINDOW of them and the count of the rest.
 const WHOLE = 8;
 const WINDOW = 7;
-const FACTS = 8;
+const FACTS = 9;
 const ACTIVE_MS = 10 * 60 * 1000;
 // How often the folders are read again while one is being read in, and the states it is that in
 // (ingest/owner.mjs folderProgress).
@@ -315,6 +315,8 @@ function shareOf(c) {
 //   change     { kind: 'choice', options: [[value, word]], now, op, again, numbers } for fixed choices
 //              (`switches`, each { name, now, op, again, sentence }, and `numbers`, each { name, text, word,
 //              op, again }, are more of the owner's among the row's facts, by the fact's label: an On and
+//              Off, or the two `options` a switch has in their place, and a whole number, that are switched
+//              and typed where they stand),
 //              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
 //              more than one On and Off (one without `op` is named with its sentence and cannot be
 //              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
@@ -638,7 +640,7 @@ function groupsOf() {
   const wfRows = wrongFirst(loose.slice().sort(byPath).map(wfRow));
   const lanes = S.d.lanes?.lanes;
   const now = Date.now();
-  const asChat = new Set((S.d.chats?.chats ?? []).map((c) => c.lane));
+  const asChat = new Set([...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].map((c) => c.lane));
   const elsewhere = chatsElsewhere(S);
   const titles = new Map((S.d.agents?.agents ?? []).filter((a) => a?.lane && typeof a.title === 'string' && a.title.trim()).map((a) => [a.lane, a.title.trim()]));
   const live = (lanes ?? []).filter((l) => !asChat.has(l.lane)).filter((l) => (l.tokens?.live ?? 0) > 0 || (l.last_call && now - Date.parse(l.last_call) < ACTIVE_MS))
@@ -814,7 +816,7 @@ function drawRows(lay, part, cur) {
 // has one, then On and Off of each of its switches that can be switched here, then each of its numbers.
 const picksOf = (c) => [
   ...(c.kind === 'switches' ? [] : c.options).map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })),
-  ...(c.switches ?? []).filter((sw) => sw.op).flatMap((sw) => ON_OFF.map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again, of: sw.name }))),
+  ...(c.switches ?? []).filter((sw) => sw.op).flatMap((sw) => (sw.options ?? ON_OFF).map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again, of: sw.name }))),
   ...(c.numbers ?? []).map((number) => ({ number, word: number.word })),
 ];
 // A choice as it is drawn: its number on a key cap and its word, the one it is on in ink.

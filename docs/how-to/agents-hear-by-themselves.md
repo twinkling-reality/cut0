@@ -141,7 +141,7 @@ that is open in Claude Code with this page's lines in its project.
 
 The number holds for the chat as a whole: open in two windows, a decision that wakes both takes two. Once
 it is used up, a decision is heard at the next turn. Disconnecting the chat ends this at once, and when you
-connect it again it is off until you turn it on.
+connect it again it is off until you turn it on. So it is for a chat you let hear of all films.
 
 ## Who has heard what
 

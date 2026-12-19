@@ -22,6 +22,7 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { MEASURES, RULES_ONLY, measurableIn } from './learning.mjs';
 import { reaches } from './levels.mjs';
+import { asTyped, hears } from './own-film.mjs';
 import { FILM } from './scenes.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { heardTexts } from './claude-code/heard.mjs';
@@ -213,10 +214,10 @@ function createRuleHistory({ store }) {
     let left = false;
     const leave = () => { left = true; return false; };
     const e = { seen: (cls) => reader.owner || (cls !== 'N' && !!reader.seen(project, cls ?? 'D')) || leave(), heard: () => reader.owner || !!reader.heard || leave(), shown: (asset, a, b) => reader.owner || !!reader.shown({ asset, in_s: num(a), out_s: num(b) }) || leave() };
-    const all = q.rules.all().filter((c) => reaches(db, project, c));
+    const all = q.rules.all().filter((c) => reaches(db, project, c) && (hears(c.project) || store.hearsClip(parse(c.data)?.asset)));
     const byNext = new Map(all.filter((c) => c.superseded_by).map((c) => [c.superseded_by, c]));
     const standing = all.filter((c) => c.status === 'standing' && MEASURES[c.measure] && c.measure !== 'export.duration');
-    if (rule !== null && !standing.some((c) => c.id === rule)) throw new Refusal({ field: 'rule', fix: `${JSON.stringify(String(rule).slice(0, 40))} is no standing rule that is measured here: give a check's id, as the whole list names it.` }, 404);
+    if (rule !== null && !standing.some((c) => c.id === rule)) throw new Refusal({ field: 'rule', fix: `${JSON.stringify(String(asTyped(rule)).slice(0, 40))} is no standing rule that is measured here: give a check's id, as the whole list names it.` }, 404);
     const rules = standing.map((c) => {
       const chain = chainOf(c, byNext);
       const said = { check: c.id, measure: c.measure, condition: parse(c.data)?.condition ?? {}, says: MEASURES[c.measure].says(parse(c.data)?.condition ?? {}), level: c.level ?? 'work', since: chain.at(-1).time };

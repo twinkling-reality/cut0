@@ -30,6 +30,7 @@ import { matchShots, changesOf, removedOf } from './work-folders/changes.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
 import { buildClipLabel, sureOf } from './clip-labels.mjs';
 import { canSeeClass, canSeeSpeech, cleanLabel, SOUND_EVENT_FLOOR, VISION_LABEL_FLOOR } from './footage/common.mjs';
+import { heardKey } from './own-film.mjs';
 
 export const ACTS_DEFAULT = 20;
 export const ACTS_MOST = 50;
@@ -93,7 +94,7 @@ function createActs({ store }) {
   function once(key, reader, project, f) {
     const head = store.head().hash;
     if (kept.head !== head || kept.by.size > 500) kept = { head, by: new Map() };
-    const k = `${reader.owner ? 'O' : [reader.seen(project, 'D'), reader.seen(project, 'P'), !!reader.speechSeen?.(project, 'P')].map(Number).join('')}\0${project}\0${key}`;
+    const k = `${reader.owner ? 'O' : [reader.seen(project, 'D'), reader.seen(project, 'P'), !!reader.speechSeen?.(project, 'P')].map(Number).join('') + heardKey()}\0${project}\0${key}`;
     if (!kept.by.has(k)) kept.by.set(k, f());
     return kept.by.get(k);
   }

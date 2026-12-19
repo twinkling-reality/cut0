@@ -10,6 +10,7 @@ import {
   LINK_RELATIONS, PRACTICE_STATES, FADES,
   sha, json, SLUG, REF, ISO, check, timeOn,
 } from './schema.mjs';
+import { hears, hearsMaker } from '../own-film.mjs';
 import { createPrecedentStore } from './precedents.mjs';
 import { createBranchStore } from './branches.mjs';
 
@@ -19,7 +20,11 @@ export function graphStore(ctx) {
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const assetOf = (project) => (id) => ctx.assetIn(project, id);
   const decisionRow = (id) => get('SELECT * FROM decisions WHERE id = ?', id);
-  const conceptRow = (id) => get('SELECT * FROM concepts WHERE id = ?', id);
+  // A word an agent added while it worked on a film is told to those who hear of that film (own-film.mjs).
+  const conceptAny = (id) => get('SELECT * FROM concepts WHERE id = ?', id);
+  const conceptHeard = (row) => hearsMaker(db, row.author);
+  const conceptRow = (id) => { const row = conceptAny(id); return row && conceptHeard(row) ? row : undefined; };
+  const conceptRows = () => all('SELECT * FROM concepts ORDER BY id').filter(conceptHeard);
   const conceptId = (v) => (typeof v === 'string' ? v.replace(/^cut0:\/\/concept\//, '') : v);
   // The scene a record names (scenes.mjs): { scene } of a live one, { scene_name } of one it makes.
   function sceneField(project, input, c) {
@@ -420,7 +425,7 @@ export function graphStore(ctx) {
   function conceptOut(row) {
     if (!row) return null;
     const c = JSON.parse(row.data);
-    const links = all('SELECT * FROM concept_links WHERE (concept = ? OR from_uri = ?) AND retracted_by IS NULL ORDER BY event', row.id, `cut0://concept/${row.id}`).map(linkOut);
+    const links = all('SELECT * FROM concept_links WHERE (concept = ? OR from_uri = ?) AND retracted_by IS NULL ORDER BY event', row.id, `cut0://concept/${row.id}`).filter((l) => hears(l.project)).map(linkOut);
     const inv = { broader: 'narrower', narrower: 'broader', related: 'related' };
     const broader = new Set(c.broader);
     const narrower = new Set();
@@ -431,7 +436,7 @@ export function graphStore(ctx) {
       const rel = l.to === row.id ? inv[l.relation] : l.relation;
       ({ broader, narrower, related })[rel]?.add(other);
     }
-    for (const r of all('SELECT id, data FROM concepts')) if (JSON.parse(r.data).broader?.includes(row.id)) narrower.add(r.id);
+    for (const r of conceptRows()) if (JSON.parse(r.data).broader?.includes(row.id)) narrower.add(r.id);
     return {
       id: row.id, uri: `cut0://concept/${row.id}`, time: row.time, author: row.author, ...c, digest: undefined,
       broader: [...broader], narrower: [...narrower], related: [...related],
@@ -443,7 +448,7 @@ export function graphStore(ctx) {
   }
   function stepOut(row) { return row && { id: row.id, uri: `cut0://step/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, ...JSON.parse(row.data) }; }
   // The concepts the owner has learned (levels.mjs skills), worked out once for each read of guides.
-  const learnedNow = () => new Set((ctx.skills?.() ?? []).filter((k) => k.learned).map((k) => k.concept));
+  const learnedNow = () => new Set((ctx.skills?.(hears) ?? []).filter((k) => k.learned).map((k) => k.concept));
   function guideOut(row, learned = learnedNow()) {
     if (!row) return null;
     const g = JSON.parse(row.data);
@@ -521,12 +526,13 @@ export function graphStore(ctx) {
     // The same content again is not written twice.
     putConcept(env, input) {
       const c = checkConcept(env, input);
-      const existing = conceptRow(c.id);
+      const existing = conceptAny(c.id);
       if (existing && existing.digest === c.digest) return { id: c.id, changed: false };
       return tx(() => {
-        const row = conceptRow(c.id);
+        const row = conceptAny(c.id);
         if (row && row.digest === c.digest) return { id: c.id, changed: false };
         if (row && row.author !== env.actor && env.type !== 'owner') {
+          if (!conceptHeard(row)) throw new Refusal({ field: 'id', fix: `the id ${c.id} is taken: give the concept another one.` }, 409);
           throw new Refusal({ field: 'id', fix: `concept ${c.id} is ${row.author}'s; you change only your own concepts. Link to it, or add a new concept with "broader": ["${c.id}"].` }, 403);
         }
         append({ ...env, project: null, ref: c.id, class: 'D' }, 'concept', c);
@@ -616,7 +622,7 @@ export function graphStore(ctx) {
     listReveals: (project) => all('SELECT * FROM reveals WHERE project = ? ORDER BY event', project)
       .map((r) => ({ event: r.event, time: r.time, choice: r.choice, options: JSON.parse(r.options), branches: JSON.parse(r.branches) })),
     getConcept: (id) => conceptOut(conceptRow(id)),
-    listConcepts: () => all('SELECT * FROM concepts ORDER BY id').map(conceptOut),
+    listConcepts: () => conceptRows().map(conceptOut),
     conceptDigest: (id) => conceptRow(id)?.digest ?? null,
     linksFrom: (uri) => all('SELECT * FROM concept_links WHERE from_uri = ? AND retracted_by IS NULL ORDER BY event', uri).map(linkOut),
     getStep: (id) => stepOut(get('SELECT * FROM steps WHERE id = ?', id)),
@@ -647,7 +653,7 @@ export function graphStore(ctx) {
         (JSON.parse(r.data).feeling ?? []).forEach((w) => feeling.add(w));
       }
       for (const r of all('SELECT project, class, data FROM decisions')) if (!projects || projects(r.project, r.class)) (JSON.parse(r.data).topics ?? []).forEach((t) => topics.add(t));
-      const concepts = all('SELECT data FROM concepts ORDER BY id').map((r) => JSON.parse(r.data)).map((c) => {
+      const concepts = conceptRows().map((r) => JSON.parse(r.data)).map((c) => {
         (c.feels_like ?? []).forEach((f) => feeling.add(f.word));
         return { id: c.id, label: c.prefLabel, aliases: c.altLabel, ...(c.feels_like?.length ? { feels_like: c.feels_like.map((f) => f.word) } : {}) };
       });

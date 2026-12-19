@@ -2,6 +2,7 @@
 // refuses what is not in it, each address's own reader checks its names against it, and a refusal says
 // what is taken and which of it was most likely meant.
 import { Refusal, nearestField } from './refusal.mjs';
+import { asTyped } from './own-film.mjs';
 
 const P = '<project>';
 const of = (kind, forms, takes = '') => ({ forms: forms.map((f) => `cut0://${kind}${f ? `/${f}` : ''}`), takes: takes.split(' ').filter(Boolean) });
@@ -93,7 +94,7 @@ export function onlyTakes(query, kind, also = []) {
     const there = near || PLAIN.has(k) ? [] : Object.keys(ADDRESSES).filter((x) => ADDRESSES[x].takes.includes(k)).slice(0, 3);
     return {
       field: k,
-      fix: `unknown query parameter ${JSON.stringify(k.slice(0, 60))} on ${kind}.${near ? ` Did you mean ${near}?` : ''} ${takes.length ? `It takes ${takes.join(', ')}.` : `It takes nothing after a ?: read ${formsOf(kind)}.`}${there.length ? ` ${k} is taken by ${listed(there.map((x) => ADDRESSES[x].forms[0]), 'and')}.` : ''}`,
+      fix: `unknown query parameter ${JSON.stringify(asTyped(k).slice(0, 60))} on ${kind}.${near ? ` Did you mean ${near}?` : ''} ${takes.length ? `It takes ${takes.join(', ')}.` : `It takes nothing after a ?: read ${formsOf(kind)}.`}${there.length ? ` ${k} is taken by ${listed(there.map((x) => ADDRESSES[x].forms[0]), 'and')}.` : ''}`,
     };
   }));
 }
@@ -110,7 +111,7 @@ export function checkAddress(uri, tools = []) {
   if (!Object.hasOwn(ADDRESSES, kind)) {
     const tool = tools.includes(kind) ? kind : null;
     const meant = tool ? null : KINDS_MEANT[kind.toLowerCase()] ?? nearestField(kind, Object.keys(ADDRESSES));
-    throw new Refusal({ field: 'uri', fix: `${uri.slice(0, 200)} is not a cut0 address this door knows.${tool ? ` ${tool} is a tool: call it.` : meant ? ` Did you mean ${ADDRESSES[meant].forms[0]}?` : ''} cut0://ask says which answers what. There are ${Object.keys(ADDRESSES).join(', ')}.` }, 404);
+    throw new Refusal({ field: 'uri', fix: `${asTyped(uri).slice(0, 200)} is not a cut0 address this door knows.${tool ? ` ${tool} is a tool: call it.` : meant ? ` Did you mean ${ADDRESSES[meant].forms[0]}?` : ''} cut0://ask says which answers what. There are ${Object.keys(ADDRESSES).join(', ')}.` }, 404);
   }
   const { forms, open } = ADDRESSES[kind];
   const sizes = forms.map((f) => f.slice(7).split('/').length - 1);

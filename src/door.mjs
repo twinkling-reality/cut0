@@ -27,6 +27,7 @@ import { checkNotSaid, checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
 import { createRulings } from './rulings.mjs';
 import { BOUND, boundGate } from './bound.mjs';
+import { createOwnFilm, shownAgain } from './own-film.mjs';
 import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
 import { withoutNames } from './named-clips.mjs';
@@ -139,7 +140,9 @@ export function createDoor({
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.
   const boundOf = (ctx) => (typeof ctx?.budget?.project === 'string' ? ctx.budget.project : null);
-  const gate = boundGate(store);
+  const gate = boundGate(store, { previewOf: (id) => { try { return previews?.named({ id }).project ?? null; } catch (e) { if (e instanceof Refusal) return null; throw e; } } });
+  // The films a call hears of, or null for all of them (own-film.mjs).
+  const { filmsOf } = createOwnFilm({ store });
   const BOUND_DEFAULT = ['find', 'brief', 'frame_lookup', 'preview'];
   // One turn at a time per lane, in the order asked (export_fcpxml, from call).
   const turns = new Map();
@@ -205,12 +208,14 @@ export function createDoor({
     }
     return [];
   }
-  function namedIn(a) {
+  // films: those the call hears of, or null for all; a record of another is nothing that is there.
+  function namedIn(a, films) {
     const out = [];
+    const there = (x) => !films || (x.asset ? films.some((f) => store.inProject(f, x.asset)) : x.project === null || films.includes(x.project));
     let seen = 0;
     const walk = (v, p, depth) => {
       if (++seen > 20000 || depth > 32) throw new Refusal({ field: p || 'arguments', fix: 'the arguments nest too deep, or hold too much, for cut0 to tell where they land.' }, 413);
-      if (typeof v === 'string') { if (v.length <= 600) out.push(...placeOfId(v, p || 'arguments')); return; }
+      if (typeof v === 'string') { if (v.length <= 600) out.push(...placeOfId(v, p || 'arguments').filter(there)); return; }
       if (Array.isArray(v)) { v.forEach((x, i) => walk(x, at(p, i), depth + 1)); return; }
       if (!v || typeof v !== 'object') return;
       for (const [k, x] of Object.entries(v)) {
@@ -227,13 +232,18 @@ export function createDoor({
   const left = store.db.prepare('SELECT 1 FROM main.clips_out o WHERE o.asset = ? AND NOT EXISTS (SELECT 1 FROM asset_paths p WHERE p.asset = o.asset) LIMIT 1');
   const leftOne = store.db.prepare('SELECT 1 FROM main.clips_out WHERE project = ? AND asset = ?');
   const leftWhere = store.db.prepare('SELECT project FROM main.clips_out WHERE asset = ?');
-  const copyLeft = (id, project) => (project ? [project] : leftWhere.all(id).map((r) => r.project)).map((p) => standsIn(store, p)(id)).find((x) => x !== id && store.heldOf(x) !== true) ?? null;
-  function stillIn(a) {
+  // Another file of the same clip that is in the film, or null: in one the call hears of.
+  const copyLeft = (id, project, films) => (project ? [project] : leftWhere.all(id).map((r) => r.project).filter((p) => !films || films.includes(p)))
+    .map((p) => standsIn(store, p)(id)).find((x) => x !== id && store.heldOf(x) !== true) ?? null;
+  function stillIn(a, films) {
     if (!anyClipOut.get()) return;
     const project = isStr(a?.project) ? a.project : null;
+    // For one that hears of some films alone, whether it left those. Another film is none (bound.mjs says so).
+    if (project && films && !films.includes(project)) return;
+    const gone = (asset) => (films ? films.some((f) => leftOne.get(f, asset)) && !films.some((f) => store.inProject(f, asset)) : left.get(asset));
     for (const x of namedIn(a)) {
-      if (!x.asset || !(project ? leftOne.get(project, x.asset) : left.get(x.asset))) continue;
-      const copy = copyLeft(x.asset, project);
+      if (!x.asset || !(project ? leftOne.get(project, x.asset) : gone(x.asset))) continue;
+      const copy = copyLeft(x.asset, project, films);
       throw new Refusal({ field: x.field, code: 'clip-out', fix: `${x.asset} is not in the film any more: the owner took the folder it came from out. ${copy ? `${copy} is another file of the same clip: work with that.` : 'Work with the clips that are in it.'}` }, 410);
     }
   }
@@ -268,7 +278,7 @@ export function createDoor({
     const of = b?.token ? store.tokenFor(b.token)?.lane : b?.lane;
     if (of === ctx.lane) return OWN;
     const w = isStr(of) ? writeScopeOf(store, of) : null;
-    return w ? [{ project: w.project, ...(w.scenes ? { scenes: [...w.scenes] } : {}), field: 'lane' }] : [{ unknown: `${isStr(of) ? of : 'that lane'} has no work inside yours`, field: 'lane' }];
+    return w && (filmsOf(ctx)?.includes(w.project) ?? true) ? [{ project: w.project, ...(w.scenes ? { scenes: [...w.scenes] } : {}), field: 'lane' }] : [{ unknown: `${isStr(of) ? of : 'that lane'} has no work inside yours`, field: 'lane' }];
   }
   const claimScenes = (a) => () => {
     if (!Array.isArray(a?.claims) || !isStr(a?.project)) return [];
@@ -346,7 +356,7 @@ export function createDoor({
     if (!w) return;
     const own = LANDS[key](a ?? {}, ctx, w);
     if (own === OWN) return;
-    const eager = [...own.filter((x) => typeof x !== 'function'), ...namedIn(a ?? {})];
+    const eager = [...own.filter((x) => typeof x !== 'function'), ...namedIn(a ?? {}, filmsOf(ctx))];
     checkPlaces(store, w, eager);
     for (const later of own.filter((x) => typeof x === 'function')) {
       const more = later();
@@ -457,7 +467,7 @@ export function createDoor({
       return fn();
     };
     let out;
-    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, run, ctx?.classes ?? null, boundOf(ctx))); } catch (e) { done(undefined, e); throw e; }
+    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, run, ctx?.classes ?? null, boundOf(ctx), filmsOf(ctx))); } catch (e) { done(undefined, e); throw e; }
     if (out && typeof out.then === 'function') return out.then((r) => { done(r, null); return r; }, (e) => { done(undefined, e); throw e; });
     done(out, null);
     return out;
@@ -465,7 +475,7 @@ export function createDoor({
 
   const { tools, readUri, loop } = createDoorTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
-    graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
+    graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
     exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, loopTiming, log,
   });
 
@@ -528,6 +538,16 @@ export function createDoor({
       return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}), ...(work ? { work: { project, ...work } } : {}) };
     });
   }
+  // The film a chat is on from here on, or null for none: what its newest mint says, said anew with the same
+  // key, role and title, for the owner (connect.mjs chat_hears). Work it was given in a film ends with it.
+  function putOn(lane, project) {
+    const was = store.workOfLane(lane);
+    return store.atomic(() => {
+      store.joinRole({ role: was?.name ?? lane, lane, source: 'mint', by: 'owner', team: was?.team ?? null, title: was?.title ?? null, project, ...(was ? { cls: was.class } : {}) });
+      const work = store.workOf(lane);
+      if ((work?.scene || work?.thread) && work.project !== project) giveWork(store, lane, work.project, {}, { by: 'owner' });
+    });
+  }
   function revokeTokens(ctx, { lane, token } = {}, { ownerEvent = null } = {}) {
     const who = writes(ctx, ownerEvent);
     need(ctx, 'tokens');
@@ -548,6 +568,12 @@ export function createDoor({
     });
   }
 
+  // A refusal with the ids as they were asked.
+  const asAsked = (e, swapped) => {
+    if (swapped?.size && e instanceof Refusal) { e.problems = shownAgain(e.problems, swapped); if (e.mend) e.mend = shownAgain(e.mend, swapped); }
+    return e;
+  };
+
   // What a token may call.
   const toolsFor = (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (t !== 'open_shown' || ctx.views === true) && !(boundOf(ctx) && BOUND.tools[t] === 'refused') && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t)));
 
@@ -557,7 +583,9 @@ export function createDoor({
     bases,
     call(name, ctx, args) {
       const bound = boundOf(ctx);
-      if (bound && BOUND_DEFAULT.includes(name) && (args === undefined || (args && typeof args === 'object' && !Array.isArray(args) && args.project === undefined))) args = { ...(args ?? {}), project: bound };
+      // A run works in one film, and a chat searches the one it was connected to, without naming it.
+      const film = bound && BOUND_DEFAULT.includes(name) ? bound : name === 'find' && filmsOf(ctx)?.length === 1 ? filmsOf(ctx)[0] : null;
+      if (film && (args === undefined || (args && typeof args === 'object' && !Array.isArray(args) && args.project === undefined))) args = { ...(args ?? {}), project: film };
       return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : name === 'listen' ? listenArgsForLog(args) : LOOP_TOOLS.includes(name) ? loopArgsForLog(args) : args, async () => {
         if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}.${whatTools(name, toolsFor(ctx).filter((t) => TOOLS.some((x) => x.name === t)))}` }, 404);
         gate.tool(name, boundOf(ctx));
@@ -566,20 +594,25 @@ export function createDoor({
         }
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
         noKeys(args);
-        stillIn(args);
+        stillIn(args, filmsOf(ctx));
         if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
+        // What is asked of a film this call does not hear of is asked of nothing (bound.mjs), and said so.
+        let swapped = null;
         try {
+          ({ args, swapped } = gate.asked(args));
           if (TOOL_KINDS[name] === 'write') landsOf(ctx, name, args ?? {});
           // scene is where a writing lane says it works: landsOf has read it.
           if (FIELDS[name]) { const bad = unknownFields(args, FIELDS[name], { what: name, skip: ['lane', 'part', ...(TOOL_KINDS[name] === 'write' ? ['scene'] : [])] }); if (bad.length) throw new Refusal(bad); }
           const run = () => tools[name](ctx, args ?? {});
-          return guard(await (name === 'export_fcpxml' ? inTurn(ctx?.lane ?? '', run) : run()));
+          const out = await (name === 'export_fcpxml' ? inTurn(ctx?.lane ?? '', run) : run());
+          return guard(swapped?.size ? shownAgain(out, swapped) : out);
         } catch (e) {
-          throw redact(tellMore(e, name, args));
+          throw redact(asAsked(tellMore(e, name, args), swapped));
         }
       });
     },
     boundOf,
+    filmsOf,
     gate,
     // The view show_footage draws in, for a token that may call it: { uri, mimeType, text, _meta }, or null.
     chatPage: (ctx) => (chatView && ctx?.scopes?.includes('read') && !boundOf(ctx) ? chatView.resource() : null),
@@ -590,20 +623,23 @@ export function createDoor({
       if (Array.isArray(ctx?.tools) && !ctx.tools.includes('read')) {
         throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; read is not allowed.` }, 403);
       }
+      let swapped = null;
       try {
-        stillIn({ uri });
+        ({ args: uri, swapped } = gate.asked(uri));
+        stillIn({ uri }, filmsOf(ctx));
         const res = readUri(uri, boundOf(ctx));
+        const told = (r) => guard(swapped?.size ? shownAgain(r, swapped) : r);
         if (res && typeof res.then === 'function') {
-          return res.then((r) => guard(r), (e) => { throw redact(e); });
+          return res.then(told, (e) => { throw redact(asAsked(e, swapped)); });
         }
-        return guard(res);
-      } catch (e) { throw redact(e); }
+        return told(res);
+      } catch (e) { throw redact(asAsked(e, swapped)); }
     }),
     track,
     route(ctx, method, p, body) {
       const kind = ROUTE_KINDS[`${method} ${p}`];
       if (!kind) throw new Refusal({ field: 'route', fix: `${method} ${p} is not a route of the agents' API.` }, 404);
-      stillIn(body ?? {});
+      stillIn(body ?? {}, filmsOf(ctx));
       if (kind === 'write') landsOf(ctx, `${method} ${p}`, body);
     },
     // open_shown only for a client that shows views, and a tool refused to a run's token never for one.
@@ -617,5 +653,6 @@ export function createDoor({
     // The owner's connect and disconnect: no call of the lead's, so none in the activity log.
     connect: (ctx, a, ownerEvent, { replace = false } = {}) => mintToken(ctx, a, { ownerEvent, replace }),
     disconnect: (ctx, a, ownerEvent) => revokeTokens(ctx, a, { ownerEvent }),
+    putOn,
   };
 }

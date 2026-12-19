@@ -28,6 +28,7 @@ import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr, didYouMean } from './refusal.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { sameText } from './own-keys.mjs';
+import { asTyped } from './own-film.mjs';
 import { ASSET_ID, round6, rangeUri, readTime } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore, readRangeUri } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath, jobSignalNow } from './media.mjs';
@@ -67,7 +68,7 @@ const MIB = 1024 * 1024;
 const COMMENT = 'cut0 preview: a small copy for the owner\'s board, which lists what it does not show';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // What an agent sent, as a refusal says it back: quoted, and only its start.
-const said = (v, n = 40) => JSON.stringify(String(v).slice(0, n));
+const said = (v, n = 40) => JSON.stringify(String(asTyped(v)).slice(0, n));
 const SIDE_HELP = 'a range: "cut0://range/<asset>/<in>-<out>" or {"asset", "in", "out"} (an asset or a sequence; add "run" for one read of a sequence), {"export", "in", "out"}, {"branch", "in", "out"} (a branch\'s ranges in order), {"decision", "option", "in", "out"} (the option\'s branch, or its media in order) or {"ranges": [...], "in", "out"} (ranges in order, as a scene plays them).';
 
 // The tool as MCP lists it.

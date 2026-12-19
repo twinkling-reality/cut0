@@ -259,20 +259,33 @@ const mintBody = (a) => ({
 // Connect an agent chat in one step: mint the lane's token, then print the one line that adds cut0
 // to Claude Code's own settings for the folder the line is run in (local scope: nothing is written
 // into that folder). With --json, the .mcp.json entry for other MCP clients. The token goes to this
+// terminal only. A chat connected with no --project hears of all films, which is said; where there is one
+// film alone it is connected to that one.
 async function connect(a) {
   a.lead = true;
   const { connectLine } = await import('../src/connect.mjs');
+  let hears = null;
+  if (typeof a.project !== 'string') {
+    const read = await send(a, 'GET', `/api/read?uri=${encodeURIComponent('cut0://projects')}`);
+    if (read.code) return read.code;
+    const films = read.out.projects ?? [];
+    if (films.length === 1) a.project = films[0].id;
+    hears = films.length === 1 ? `Hears of: ${films[0].title ?? films[0].id}, the one film there is.`
+      : 'Hears of: All films. For one alone, pick This film for it in cut0 (Settings, Connections), or connect it with --project <id>.';
+  }
   const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
   if (code) return code;
   if (!(await gotKey(a, out))) return 1;
   const url = `${a.api.replace(/\/+$/, '')}/mcp`;
   if (a.json) {
     console.log(JSON.stringify({ mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${out.token}` } } } }, null, 2));
+    if (hears) console.error(hears);
     return 0;
   }
   // The second half of the line turns the chat's hooks on, with a yes of its own (src/agent-loop/).
   const keyDir = await keysThere(a);
   console.log(connectLine(a.api, { lane: out.lane ?? a.lane, token: out.token, keyDir }));
+  if (hears) console.log(hears);
   console.log(`Paste it into a terminal in the agent chat's folder: it adds cut0 to Claude Code's own settings for that folder and writes nothing into it${keyDir ? ' until you say yes to what it shows next, which lets the chat hear cut0 by itself' : ''}.`);
   console.log('Then restart the chat, or open /mcp in it, and ask it to show you footage: a few clips come back with their times and reasons, to play in the chat or at one address, in place of a sheet of frames.');
   return 0;

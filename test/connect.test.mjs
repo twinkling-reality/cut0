@@ -111,6 +111,8 @@ test('connect --json prints the .mcp.json entry; options are those of token mint
   const res = await callTool(token, 'lane_resume');
   assert.equal(res.json.result.structuredContent.lane, 'other');
   assert.equal(res.json.result.structuredContent.work.role, 'Sound');
+  // With more than one film and no --project it hears of all of them, and that is said.
+  assert.match(r.stderr, /^Hears of: All films\. /);
   // A lane with a live token is refused as token mint refuses it, with the fix and exit 2.
   const again = await cli(['connect', '--lane', 'other', '--data', d.dataDir]);
   assert.equal(again.code, 2);
@@ -153,8 +155,10 @@ test('disconnect revokes the token and prints the claude mcp remove line', async
 });
 
 test('initialize tells a new chat what to call first, how to work and what a refusal means', async () => {
+  d.store.createProject(DAEMON, { id: 'elsewhere', title: 'Elsewhere' });
   const c = await cli(['connect', '--lane', 'fresh', '--data', d.dataDir]);
   const token = ADD.exec(c.stdout.split('\n')[0])[2];
+  assert.match(c.stdout.split('\n')[1], /^Hears of: All films\. /);
   const r = await initialize(token);
   const text = r.json.result.instructions;
   assert.match(text, /^First call lane_resume/);
@@ -168,7 +172,6 @@ test('initialize tells a new chat what to call first, how to work and what a ref
 });
 
 test('a lane minted with a project and no scene writes only in that project; one minted without a project writes anywhere', async () => {
-  d.store.createProject(DAEMON, { id: 'elsewhere', title: 'Elsewhere' });
   const claim = (project) => ({ project, claims: [{ subject: 'project', predicate: 'mood', value: 'calm', confidence: 0.5 }] });
   const bound = ADD.exec((await cli(['connect', '--lane', 'trip-only', '--project', 'reel', '--data', d.dataDir])).stdout.split('\n')[0])[2];
   const free = ADD.exec((await cli(['connect', '--lane', 'anywhere', '--data', d.dataDir])).stdout.split('\n')[0])[2];
@@ -177,13 +180,16 @@ test('a lane minted with a project and no scene writes only in that project; one
   assert.equal(home.json.result.isError, false, home.text);
   const away = await callTool(bound, 'propose', claim('elsewhere'));
   assert.equal(away.json.result.isError, true, away.text);
-  assert.match(away.json.result.content[0].text, /project reel/);
+  assert.match(away.json.result.content[0].text, /project "elsewhere" does not exist\. Projects: reel\.$/, 'nor does it hear that there is another');
   assert.equal(d.store.listClaims({ author: 'trip-only' }).filter((c) => c.project === 'elsewhere').length, 0);
   // The JSON API is the same door.
   const http = await request(`${d.api}/api/tools/board_post`, { method: 'POST', headers: bearer(bound), body: { project: 'elsewhere', kind: 'document', title: 'x', body: 'y', made: { how: 'written', basis: 'judged' } } });
-  assert.equal(http.status, 403, http.text);
-  const read = await callTool(bound, 'read', { uri: 'cut0://project/elsewhere' });
-  assert.equal(read.json.result.isError, false, read.text);
+  assert.equal(http.status, 404, http.text);
+  // It reads that film alone too; the one without a project reads all of them.
+  for (const [who, refused] of [[bound, true], [free, false]]) {
+    const read = await callTool(who, 'read', { uri: 'cut0://project/elsewhere' });
+    assert.equal(read.json.result.isError, refused, read.text);
+  }
   const out = (await callTool(bound, 'lane_resume')).json.result.structuredContent;
   assert.match(out.line, /You write only in project reel/);
 

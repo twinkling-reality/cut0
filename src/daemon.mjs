@@ -1148,14 +1148,15 @@ async function startOn(servers, opts, hold, say = () => {}) {
         }
         if (p === '/api/status' && req.method === 'GET') {
           if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
-          const { running, ...jobs } = store.jobSummary(bound ?? undefined);
-          const batchProgress = store.batchProgressSummary(bound ?? undefined);
+          const films = door.filmsOf(ctx); // null for all (own-film.mjs)
+          const { running, ...jobs } = store.jobSummary(films ?? undefined);
+          const batchProgress = store.batchProgressSummary(films ?? undefined);
           const { ok, events } = store.verifyChain({ incremental: true });
           return sendJson(res, 200, door.guard({
-            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, events, ...(ok ? {} : { line: store.logTrouble()?.line }) },
+            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, ...(films && !bound ? {} : { events }), ...(ok ? {} : { line: store.logTrouble()?.line }) },
             jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(j.live_progress ? { live_progress: j.live_progress } : {}) })) },
             progress: { jobs: jobs.progress, batches: batchProgress },
-            paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !bound || id === bound),
+            paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !films || films.includes(id)),
           }));
         }
         m = null;

@@ -16,6 +16,11 @@ const WAKE = 'Let my decisions wake it';
 const WAKE_LINE = 'When you pick, say no, set a rule or ask it something, it starts a turn by itself. Each turn costs, like one you start.';
 const WAKE_MOST = 'Most in a day';
 const LAST_TOLD = 'Last told';
+// The films whose titles, clips and records it is told: one, those it was given work in, or all.
+const HEARS_OF = 'Hears of';
+const ALL_FILMS = 'All films';
+const THIS_FILM = 'This film';
+const HEARS_OF_LINE = 'With This film, cut0 tells it nothing of your other films, not even that there are any.';
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 const isEnded = (c) => !!c.refused && !c.live;
@@ -31,7 +36,7 @@ export function chatsPart(S, { row, when, of, none }) {
   const toldOf = new Map((S.d.told?.chats ?? []).map((t) => [t.lane, t]));
   const took = (a, r) => showLine(S, a, r);
   const line = S.editing?.kind === 'line' ? S.editing : null;
-  const list = [...read.chats].sort((a, b) => wrongness(b) - wrongness(a));
+  const list = [...read.chats, ...(read.everywhere ?? [])].sort((a, b) => wrongness(b) - wrongness(a));
   const rows = list.map((c) => {
     const key = `chat:${c.lane}`;
     const refused = isEnded(c) ? [REFUSED, ENDED] : isOld(c) ? [OLD_REFUSED, OLD_KEY] : null;
@@ -51,6 +56,7 @@ export function chatsPart(S, { row, when, of, none }) {
       facts: [
         refused ? ['Refused', plural(c.refused.times, 'call')] : null, refused ? ['Last refused', when(c.refused.last)] : null, refused && c.heard ? ['Last heard', when(c.heard)] : null,
         ['Connected', when(c.connected)],
+        refused ? null : [HEARS_OF, c.hears ? c.hears.join(' and ') : ALL_FILMS],
         t && !refused ? [HEARS, hears ? 'Yes' : 'Not until you connect it again'] : null,
         wakes ? [WAKE, t.wakes ? 'On' : 'Off'] : null, wakes && t.wakes ? [WAKE_MOST, `${plural(t.most_a_day, 'turn')}, ${t.woken_today} today`] : null,
         t && !refused ? [LAST_TOLD, t.last_told ? when(t.last_told) : 'Nothing yet', !t.last_told] : null,
@@ -59,7 +65,7 @@ export function chatsPart(S, { row, when, of, none }) {
       change: {
         kind: 'choice', label: refused || (!c.heard && !wakes) ? 'Connect again' : 'Change', options: [['again', 'Connect again'], ['end', 'Disconnect']], now: null, again, took,
         op: (v) => (v === 'again' ? { op: 'connect', project: S.project, lane: c.lane, again: true } : { op: 'disconnect', lane: c.lane, ...(c.live ? {} : { refused: true }) }),
-        switches: wakes ? [{ name: WAKE, now: t.wakes, op: (on) => wakeOp(on, t.most_a_day), again: ['told'], sentence: WAKE_LINE }] : [],
+        switches: [...(c.live && !refused ? [{ name: HEARS_OF, options: [[true, THIS_FILM], [false, ALL_FILMS]], now: c.hears ? c.hears.length === 1 || null : false, op: (one) => ({ op: 'chat_hears', project: S.project, lane: c.lane, all: !one }), again: ['chats', 'told'], sentence: HEARS_OF_LINE }] : []), ...(wakes ? [{ name: WAKE, now: t.wakes, op: (on) => wakeOp(on, t.most_a_day), again: ['told'], sentence: WAKE_LINE }] : [])],
         numbers: wakes && t.wakes ? [{ name: WAKE_MOST, word: plural(t.most_a_day, 'turn'), text: String(t.most_a_day), max: 2, op: (v) => wakeOp(true, /^\d+$/.test(v) ? Number(v) : v), again: ['told'] }] : [],
         refused: (why) => `Not changed. ${why.replace(/\bmost_a_day\b/i, `"${WAKE_MOST}"`).replaceAll(c.lane, `"${name}"`)}`.trim(),
       },
@@ -102,14 +108,15 @@ export function followChats(S, { read, on, load, close, draw }) {
     const v = await read().catch(() => null);
     if (!v || over || S.busy || (S.editing && !line())) return;
     const minute = Math.floor(Date.now() / 60000);
-    if (minute === drawn && JSON.stringify(v.chats) === JSON.stringify(S.d.chats?.chats)) return;
+    const all = (x) => [...(x?.chats ?? []), ...(x?.everywhere ?? [])];
+    if (minute === drawn && JSON.stringify(all(v)) === JSON.stringify(all(S.d.chats))) return;
     drawn = minute;
-    const heard = new Set((S.d.chats?.chats ?? []).filter((c) => c.heard).map((c) => c.lane));
+    const heard = new Set(all(S.d.chats).filter((c) => c.heard).map((c) => c.lane));
     S.d.chats = v;
     const calls = (c) => c.live && c.heard;
-    if (line() && !S.editing.ended && v.chats.some((c) => c.lane === S.editing.lane && calls(c))) close();
+    if (line() && !S.editing.ended && all(v).some((c) => c.lane === S.editing.lane && calls(c))) close();
     if (!line()) draw();
-    load(['told', ...(v.chats.some((c) => calls(c) && !heard.has(c.lane)) ? ['lanes', 'agents'] : [])]);
+    load(['told', ...(all(v).some((c) => calls(c) && !heard.has(c.lane)) ? ['lanes', 'agents'] : [])]);
   };
   const timer = setInterval(look, FOLLOW_MS);
   const leave = () => { if (line()) { close(); draw(); } };

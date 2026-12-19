@@ -31,6 +31,7 @@ import { forgettable } from './newest.mjs';
 import { conceptLookup } from './technique-names.mjs';
 import { FOUND } from './techniques.mjs';
 import { shotsOfVersion } from './shots.mjs';
+import { heardKey } from './own-film.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MAX_CACHE = 128;
@@ -1402,7 +1403,7 @@ function getCachedExplain(store, project, opts) {
   }
   const visKey = reader.owner
     ? 'O'
-    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${fnId(reader.shown)}`;
+    : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${fnId(reader.shown)}|${heardKey()}`;
   const key = `${project}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}`;
   let entry = slot.entries.get(key);
   if (!entry) {
