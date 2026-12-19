@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cut0 style</title>
+<link rel="stylesheet" href="/board.css">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/style.js"></script>
+<main class="sheet">
+  <header class="row">
+    <p class="small">Style</p>
+    <div>
+      <h2>The board's type, greys, controls and marks, each in its states</h2>
+      <p class="quiet">Drawn only from the tokens in board.css; each value under its element is read from them.</p>
+    </div>
+  </header>
+
+  <section class="row">
+    <p class="small">Where he is</p>
+    <div class="stack">
+      <div class="pair"><div class="bar-demo" data-demo="bar"></div><p class="small">The page he is on: a bar in the colour of where he is, the chosen mark outside it; Q and E step along the row</p></div>
+      <div class="lists">
+        <figure><div class="grp-box" data-demo="live"></div><figcaption class="small">Open and chosen; Up and Down walk the rows</figcaption></figure>
+        <figure><div class="grp-box" data-demo="open"></div><figcaption class="small">Open, the chosen row elsewhere</figcaption></figure>
+        <figure><div class="grp-box" data-demo="closed"></div><figcaption class="small">All closed</figcaption></figure>
+        <figure><div class="grp-box short scroll-fade" data-demo="scrolled"></div><figcaption class="small">Longer than its box, scrolled</figcaption></figure>
+        <figure><div class="grp-box" data-demo="single"></div><figcaption class="small">One heading only</figcaption></figure>
+      </div>
+      <div class="pair"><div class="band-demo" data-demo="band"></div><p class="small">The chosen row in any list of words</p></div>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Type</p>
+    <div class="stack">
+      <div class="pair"><p>Keep the slow walk in. It is the first time we see the lake.</p><p class="small" data-token="--text-size --text-line --text-track"></p></div>
+      <div class="pair"><p class="named">Pacing</p><p class="small" data-token="--name-weight"></p></div>
+      <div class="pair"><p class="quiet">Searched the project memory for "slow walk"</p><p class="small">Secondary, <span data-token="--ink-2"></span></p></div>
+      <div class="pair"><p class="small">0:40.5 to 1:08.8</p><p class="small" data-token="--label-size --label-line"></p></div>
+      <div class="pair"><p class="small figures">0:11.1 and 0:00.0 take the same width</p><p class="small">Tabular figures on every time</p></div>
+      <div class="pair"><p class="face" data-token="--face"></p><p class="small">Face</p></div>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Greys</p>
+    <div class="swatches">
+      <figure><i class="swatch sw-page"></i><figcaption class="small">--page <span data-token="--page"></span></figcaption></figure>
+      <figure><i class="swatch sw-ink"></i><figcaption class="small">--ink <span data-token="--ink"></span></figcaption></figure>
+      <figure><i class="swatch sw-ink-2"></i><figcaption class="small">--ink-2 <span data-token="--ink-2"></span></figcaption></figure>
+      <figure><i class="swatch sw-ink-3"></i><figcaption class="small">--ink-3 <span data-token="--ink-3"></span></figcaption></figure>
+      <figure><i class="swatch sw-mute"></i><figcaption class="small">--mute <span data-token="--mute"></span></figcaption></figure>
+      <figure><i class="swatch sw-rule"></i><figcaption class="small">--rule <span data-token="--rule"></span></figcaption></figure>
+      <figure><i class="swatch sw-hair"></i><figcaption class="small">--hair <span data-token="--hair"></span></figcaption></figure>
+      <figure><i class="swatch sw-button"></i><figcaption class="small">--button <span data-token="--button"></span></figcaption></figure>
+      <figure><i class="swatch sw-well"></i><figcaption class="small">--well <span data-token="--well"></span></figcaption></figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Button</p>
+    <div class="states">
+      <figure><button type="button" class="push" tabindex="-1">Choose</button><figcaption class="small">Rest</figcaption></figure>
+      <figure><button type="button" class="push hover" tabindex="-1">Choose</button><figcaption class="small">Hover</figcaption></figure>
+      <figure><button type="button" class="push pressed" tabindex="-1">Choose</button><figcaption class="small">Pressed</figcaption></figure>
+      <figure><button type="button" class="push focused" tabindex="-1">Choose</button><figcaption class="small">Focus</figcaption></figure>
+      <figure><button type="button" class="push" disabled>Merge</button><figcaption class="small">Disabled</figcaption></figure>
+      <figure><p class="small" data-token="--control --round --quick"></p><figcaption class="small">Height, ends, change</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Field</p>
+    <div class="states fields">
+      <figure><input class="field" type="text" placeholder="Add a note" aria-label="Add a note, at rest" tabindex="-1"><figcaption class="small">Rest</figcaption></figure>
+      <figure><input class="field focused" type="text" placeholder="Add a note" aria-label="Add a note, focused" tabindex="-1"><figcaption class="small">Focus</figcaption></figure>
+      <figure><input class="field" type="text" value="Hold on the lake longer" aria-label="Add a note, typed" tabindex="-1"><figcaption class="small">Typed</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Selection</p>
+    <div class="states">
+      <figure><span class="tag small">Ferry</span><figcaption class="small">A name</figcaption></figure>
+      <figure><span class="tag selected small">Ferry</span><figcaption class="small">Selected</figcaption></figure>
+      <figure><span class="tag selected small"><span class="mark">P</span>Market<span class="dots"><i class="on"></i><i></i><i></i></span></span><figcaption class="small">Selected, with an agent and versions</figcaption></figure>
+      <figure><p class="who tag selected"><span class="named">You</span><span class="small">0:06.0</span></p><figcaption class="small">The version heard</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Agents</p>
+    <div class="states">
+      <figure><span class="mark">P</span><figcaption class="small">One letter</figcaption></figure>
+      <figure><span class="mark two">OP</span><figcaption class="small">Two</figcaption></figure>
+      <figure><span class="mark busy">M</span><figcaption class="small">Working</figcaption></figure>
+      <figure class="wide">
+        <div class="agent">
+          <p class="who"><span class="mark busy">P</span><span class="named">Pacing</span><span class="quiet">Reading the scene's notes</span></p>
+          <p class="call">Searched the project memory for "slow walk"</p>
+          <details class="call" open><summary>Read the notes on Ferry</summary><button type="button" class="link" tabindex="-1">Ferry</button></details>
+          <details class="call"><summary>Read the notes on Market</summary></details>
+        </div>
+        <figcaption class="small">An agent where it works: what it does now, each call one line, opened by its chevron</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Notes</p>
+    <div class="states">
+      <figure class="wide">
+        <div class="note"><p>Keep the slow walk in. It is the first time we see the lake.</p><p class="by">You</p></div>
+        <div class="note pending"><p>Hold on the lake longer</p><p class="by">You</p></div>
+        <figcaption class="small">A note and who wrote it; one being saved</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Picture</p>
+    <div class="states">
+      <figure><div class="picture stand-in"></div><figcaption class="small">On the page: no frame, radius or shadow</figcaption></figure>
+      <figure><div class="picture empty stand-in"><span>Making the preview</span></div><figcaption class="small">One that cannot play yet</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Clock row</p>
+    <div class="wide-block">
+      <div class="clock">
+        <span class="time">0:40.5</span>
+        <div class="ruler" aria-hidden="true"><div class="rule"></div><div class="tick at-1"></div><div class="tick at-2"></div><div class="tick faint at-3"></div><div class="playhead at-4"></div></div>
+        <div class="buttons"><button type="button" class="push" tabindex="-1">Split</button><button type="button" class="push" disabled>Merge</button><button type="button" class="push" tabindex="-1">Compare</button></div>
+      </div>
+      <p class="small">A moment as a tick, a suggested boundary fainter, the playhead in ink</p>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Strip</p>
+    <div class="wide-block">
+      <p class="section-name small">Middle</p>
+      <div class="strip">
+        <div class="tile"><div class="poster stand-in"></div><div class="label tag"><span class="name">The shore</span></div></div>
+        <div class="tile selected"><div class="poster stand-in"></div><div class="label tag"><span class="mark">P</span><span class="name">Market</span><span class="dots"><i class="on"></i><i></i></span></div></div>
+        <div class="tile"><div class="poster"></div><div class="label tag"><span class="name">Title</span></div></div>
+      </div>
+      <div class="lanes">
+        <div class="lane"><div class="label tag"><span class="mark">M</span><span>The music</span></div><div class="line"></div></div>
+        <div class="lane selected"><div class="label tag"><span>The pacing</span></div><div class="line"></div></div>
+      </div>
+      <p class="small">Tiles inside a hairline edge (a blank one stays in view), the selected one's name in ink; a thread's name over its line, selected in ink</p>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Versions</p>
+    <div class="states">
+      <figure>
+        <svg class="graph" width="80" height="14" viewBox="0 0 80 14" aria-hidden="true">
+          <path class="edge" d="M6 7 H66"></path>
+          <g class="node playing"><circle class="ring" cx="6" cy="7" r="6"></circle><circle class="dot" cx="6" cy="7" r="3.5"></circle></g>
+          <g class="node shown"><circle class="ring" cx="26" cy="7" r="6"></circle><circle class="dot" cx="26" cy="7" r="3.5"></circle></g>
+          <g class="node"><circle class="dot" cx="46" cy="7" r="3.5"></circle></g>
+          <g class="node"><circle class="dot" cx="66" cy="7" r="3.5"></circle></g>
+        </svg>
+        <figcaption class="small">Playing in ink, side by side ringed</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Space</p>
+    <div class="states">
+      <figure><i class="space sp-pair"></i><figcaption class="small">--pair <span data-token="--pair"></span></figcaption></figure>
+      <figure><i class="space sp-row"></i><figcaption class="small">--row <span data-token="--row"></span></figcaption></figure>
+      <figure><i class="space sp-gap"></i><figcaption class="small">--gap <span data-token="--gap"></span></figcaption></figure>
+      <figure><i class="space sp-block"></i><figcaption class="small">--block <span data-token="--block"></span></figcaption></figure>
+      <figure><i class="space sp-edge"></i><figcaption class="small">--edge <span data-token="--edge"></span></figcaption></figure>
+    </div>
+  </section>
+
+  <section class="row">
+    <p class="small">Motion</p>
+    <div class="stack">
+      <p>A button's fill: <span class="small" data-token="--quick"></span></p>
+      <p>A scene opening in place, and back: <span class="small" data-token="--move --ease"></span></p>
+      <p class="quiet">Nothing else moves. With Reduce motion on, none of it does.</p>
+    </div>
+  </section>
+</main>
+</html>

@@ -1,4 +1,5 @@
 // Made-up versions for the techniques cut0 finds by itself (src/techniques.mjs): a small way to write
+// a version down, and many of them drawn at random with what each really holds. All of it is made up.
 export const FPS = 25;
 export const F = 1 / FPS;
 

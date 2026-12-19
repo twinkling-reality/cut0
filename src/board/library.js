@@ -4,6 +4,7 @@
 // the commands as key caps bottom right. Same tokens (board.css), same squircles, same key caps.
 //
 //   left half    one search field (what is seen or said); under it the ways to narrow as plain
+//                text with counts, groups that fold; beside
 //                them the clips, six across, drawn only where they are in view
 //   right half   the chosen clip large at its own shape, its moments as one row of small pictures,
 //                then what was found in it as label and value rows

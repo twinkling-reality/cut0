@@ -12,12 +12,12 @@
 //
 // A lookup (cut0-extract lookup) compares the picture with every print, checks the closest clips
 // by decoding their frames around the best times, and refines the time frame by frame. The margin
-// to the next clip is the confidence: above 0.10 high, above 0.05 medium, else low (on 320
-// simulated and 65 real queries, a margin above 0.10 was right 214 of 218 and 21 of 22 times).
+// to the next clip is the confidence: above 0.10 high, above 0.05 medium, else low (tried on
+// cut-out and photographed pictures, a margin above 0.10 was right nearly every time).
 // Clips whose frame looks the same as the answer's (a copy, an excerpt, a take of the same view)
 // are duplicates: one media item, and the margin is taken to the next clip outside them. An answer
-// at a distance of 0.5 or more is never high: measured wrong answers reached 0.52 (phone photos)
-// and 0.60 to 0.83 (styled renders), and with duplicates grouped, a picture that is in no clip at
+// at a distance of 0.5 or more is never high: wrong answers lie there, most of all for a photo of a
+// screen or a picture drawn in another style, and with duplicates grouped, a picture that is in no clip at
 // all can stand clear of the rest of a small library.
 // Film time comes from the Final Cut connector's placements (fcp.use) of the clip at that time.
 //

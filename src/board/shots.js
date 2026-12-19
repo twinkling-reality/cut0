@@ -2,6 +2,7 @@
 // contact sheet: it plays, its shots stand in film order, and for the shot on screen it says what it
 // is and why it is there; for the version, what it does differently.
 //
+// On the frame every view but the film has (style.html), filled as Review
 // fills it (review.js; the boxes and the grid are its measures, the same numbers):
 //   left     the shared left list (groups.js): the film's parts as headings in film order, "Not
 //            placed" last, each part's versions under it, newest first (by the read's `time`), each with its count of

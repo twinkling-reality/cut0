@@ -1,4 +1,5 @@
 // Review: what cut0's checks found in the cut, and the notes on the film, opened over the board and
+// closed with Escape. On the three boxes every view but the film has (style.html;
 // the numbers are library.js layoutOf's): the ways to choose in plain text on the left, each with
 // its count; the chosen row's findings in the middle, a row each with a small picture of the film
 // there, its time and what was found, under the name of the part they are in; on the right the

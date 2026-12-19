@@ -1,3 +1,4 @@
+// The left list, one piece for every view (style.html). It draws what it is given and keeps nothing: the view holds which section is open, which
 // rows are chosen and where the keys are, and is told what a press or a key reached.
 //
 // What it is given:

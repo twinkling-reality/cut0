@@ -1,4 +1,7 @@
-
+/* Settings (settings.js) on the tokens of board.css and the parts of the design sheet
+   (style.html), with the Breakdown's own values (breakdown.css): the same
+   ground, greys, two type sizes, list rows 24 apart and key caps. Everything is placed by
+   settings.js in window pixels. */
 .settings { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .settings > * { position: absolute; }
 

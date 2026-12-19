@@ -1,5 +1,6 @@
 // Settings: the film's title and premise, what agents may read or change, how runs go, the folders of
 // shared frame (frame.js), on the three boxes every view but the film uses
+// (style.html), as the Breakdown places them:
 //
 //   left     the left list (groups.js): a heading for each group with the number of things in it; the
 //            open one's parts set in under it; a group of one part is its heading alone. A group and a

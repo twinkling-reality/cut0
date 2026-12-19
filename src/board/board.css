@@ -24,14 +24,16 @@
   --button: #ededed;
   /* A part with no still: a tone just off the ground. */
   --chapter-empty: #f0f1f1;
-  
+  /* The joining line: pale grey, between parts that do not both play. */
   --chapter-line: #d3d5d6;
-  
+  /* The film's line: the one colour on the screen, on the line between two parts that both play. */
   --film-line: #1e69fe;
-  
+  /* Where he is: the film's chosen line and tick, the current page's bar, the bar of an open
+     section. Never the colour of letters. Its tint (the same hue, pale) is the chosen row's band. */
   --here: var(--film-line);
   --here-tint: #ecf0f8;
-  
+  /* A fault: red-orange, 5.08:1 as words on the page. On words
+     only, always beside the word that says what is wrong; never a fill, a bar or a background. */
   --fault: #c2410c;
 
   /* Space, on a 4 px base */
@@ -89,7 +91,14 @@ main[data-asking] .frame-command[data-command="next"] .frame-label { color: inhe
 .frame-label { transition: color 200ms ease-out; }
 .frame-command { transition: transform 120ms ease-out; }
 .frame-command:hover .frame-key { background: var(--hair); }
-
+/* The row of views on the top line's right (frame.js viewsRow): the names as
+   the command row's words, 28 px apart, a key cap at each end. Each word is as wide as it is in the
+   strong weight (its own name drawn unseen in 600 under it), so the bar never moves a word. The one
+   he is in: letters in the page's colour, 600, on a square bar 22 high reaching 12 beyond the word,
+   in the colour of where he is, and outside the bar the chosen mark's four corners, 6 from it, arms
+   6, line 1 in ink. The bar and its marks are out of the row's flow, the row's own last two
+   children, placed on the word by its anchor. Under the pointer another word goes to the second
+   ink. */
 .frame-views { position: relative; isolation: isolate; anchor-scope: --frame-here; display: flex; align-items: center; gap: 28px; height: 22px; pointer-events: auto; }
 .frame-view { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
 .frame-view::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
@@ -139,7 +148,14 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .scroll-fade[data-scrolled] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32px); mask-image: linear-gradient(to bottom, transparent, #000 32px); }
 .scroll-fade[data-scrolled][data-more] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 
-
+/* The left list (groups.js). A section's heading is a strip 24 high across the
+   box with a 1 px rule under it: a bar 8 wide standing on the rule, 8, the heading in capitals, its
+   count at the right on the heading's first line. Every heading has its bar, so each reads as a
+   thing that opens: open, the bar in the colour of where he is and the letters in ink; closed, the
+   bar in the sign grey (--sign) and the letters in the second ink. The heading is the stronger line (13,
+   600), the rows the quieter ones (13, 400, second ink). Rows
+   start where the heading's letters start, 24 apart, no line between; the chosen row takes the band.
+   8 above each strip that has something above it. */
 .grp-list { display: flex; flex-direction: column; }
 .grp-strip, .grp-row { display: flex; align-items: center; width: 100%; margin: 0; padding: 0 8px 0 0; border: 0; background: none; font: inherit; text-align: left; flex: none; }
 .grp-strip { align-items: flex-start; min-height: 25px; padding-top: 3px; padding-bottom: 3px; border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; transition: background-color 120ms ease-out; }
@@ -149,14 +165,16 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .grp-strip:not(.still):hover { background: var(--chapter-empty); }
 .grp-bar { flex: none; align-self: stretch; width: 8px; margin: -3px 8px -3px 0; background: var(--sign); }
 .grp-strip.open .grp-bar.here { background: var(--here); }
-
+/* A heading that does not fit takes a second line, then dots; the strip grows to hold it and the
+   count stays on the first line (the film screen's rule for a part's name). */
 .grp-heading { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .grp-count { flex: none; margin-left: var(--gap); font-variant-numeric: tabular-nums; letter-spacing: var(--text-track); text-transform: none; color: var(--ink-3); }
 /* A heading's count keeps the label's size and weight, on the heading's line. */
 .grp-strip .grp-count { font-size: var(--label-size); font-weight: 400; }
 .grp-strip.open .grp-count { color: var(--ink); }
 .grp-row { align-items: flex-start; min-height: 24px; padding-top: 3px; padding-bottom: 3px; padding-left: 16px; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-2); cursor: pointer; }
-
+/* A row's words that do not fit take a second line, then dots, as a heading's do; its count stays
+   on the first line. */
 .grp-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .grp-row.pale .grp-text { color: var(--ink-3); }
 .grp-row.cur:not(.chosen-band) { background: var(--chapter-empty); }

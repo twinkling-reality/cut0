@@ -1,4 +1,5 @@
-
+/* Shots (shots.js) on the tokens of board.css and the one sheet (style.html):
+   Review's styles (review.css) under this view's own names, the left list shared (groups.js). Everything is placed by shots.js in window pixels. */
 .shots-view { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .shots-view > * { position: absolute; }
 

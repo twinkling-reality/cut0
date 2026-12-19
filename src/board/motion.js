@@ -1,3 +1,4 @@
+// Motion: only transform and opacity move
 // (a line's stroke draws on), under 300 ms for anything done often, springs with no bounce, every
 // move can be interrupted, none with Reduce motion. The arrows never start one; opening something
 // (play, the Library, the ask) may grow from its source even from a key.

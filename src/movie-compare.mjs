@@ -44,6 +44,7 @@ export const SOUND_WINDOW_S = 0.05;
 // Quieter than this is silence; both sides are clamped to it so two silences never differ.
 export const SILENCE_DB = -60;
 
+// ---------- Thresholds (each measured on made movies, see the test) ----------
 
 // Whole picture: mean absolute grey difference per cell (0 to 255). The same picture encoded again
 // (x264 crf 18 against crf 32) measures at most about 1.5; a different shot measures 20 and more.

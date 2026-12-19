@@ -297,7 +297,7 @@ export async function createDemo(opts = {}) {
         {
           name: 'Ending', role: 'payoff', line: 'Give the closing dusk frame room to settle.', current: END_V1,
           versions: [
-            { sequence: END_V1, label: 'Ending v1', state: 'superseded', direction: 'Linger on dusk tone to close', why: 'Gives the final frame time to settle.' },
+            { sequence: END_V1, label: 'Ending v1', state: 'superseded', direction: 'Hold on the dusk tone to close', why: 'Gives the final frame time to settle.' },
             { label: 'Ending v2', state: 'not built', planned_s: 3.5, held: 'closing title card', direction: 'Hold dusk frame for closing titles', why: 'Planned v2 closing awaits the title card.' },
           ],
         },

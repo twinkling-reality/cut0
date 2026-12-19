@@ -32,6 +32,7 @@ export function frameBar(el, fr, cmds, run) {
 }
 
 // The views, in the row's order: only those that are in and open (app.js sets them), and what opens
+// one: the names in
 // one row on the top line's right, the one he is in on a filled bar in the colour that marks where he
 // is, the chosen mark's four corners outside the bar; the others plain words; one key cap at each end
 // stepping to the neighbour (Q left, E right). Each word keeps the room it needs in the strong weight

@@ -27,6 +27,8 @@
 // First pass is cut0's own, with a direction and no shots. Ferry to the island plays its cut
 // (20 shots, some with what and why) and has a slower version (14 shots, mixed, one why of about 230
 // characters, one clip with a long name). The ridge walk plays its cut and has no versions. Market
+// morning has three: Smoke first, where every shot's what is a sentence or two (the reason
+// inside it) and no shot has a why or a join, as some agents write them;
 // Faces first, with two shots the daemon has no clip for (a rendered title, black); Stalls only, whose
 // shots read is refused. Night along the shore plays its cut and has one version, Late light,
 // whose 12 s movie runs 5 s before its three shots and 4 s after them. Going

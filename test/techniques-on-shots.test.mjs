@@ -1,5 +1,6 @@
 // The techniques cut0 finds in a version by itself (src/techniques.mjs): each rule on versions made to
 // hold the technique, on versions made to fool it, and on many drawn at random with the count of what
+// was named wrongly and what was missed. All of it is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { audible, findTechniques, differences, RULES } from '../src/techniques.mjs';
