@@ -83,6 +83,20 @@ test('what was told is taken back in words, also while older things are still to
   assert.match(await f.hear(c.token, 'turn_news', S), new RegExp(`took back ${newest}`));
 });
 
+test('what cut0 measures of a rule is told after the rule was, also while older things are still to be told', async () => {
+  const c = await f.chat();
+  const S = { session: 'one' };
+  await f.hear(c.token, 'session_brief', S);
+  await f.many(Array.from({ length: 20 }, (_, i) => ({ op: 'precedent', kind: 'rule', scene: 'whole film', scope: 'rule', text: `${'So the sea stays loud here. '.repeat(8)}Number ${i}.` })));
+  const text = 'Brisk at the quay';
+  const { ref } = await f.owned('precedent', { kind: 'rule', scene: 'whole film', scope: 'rule', text });
+  assert.match(await f.hear(c.token, 'turn_news', S), /Brisk at the quay/);
+  const check = (await f.owned('check', { measure: 'shot.length', max: 9, precedent: ref, text })).ref;
+  const next = await f.hear(c.token, 'turn_news', S);
+  assert.match(next, new RegExp(`- ${check}, \\d\\d:\\d\\d: the owner set a rule cut0 measures: [^]*9 s`));
+  assert.deepEqual((await decided(check)).heard.map((h) => h.lane), [c.lane]);
+});
+
 test('four tools that end at the same moment tell a rule once, and a chat\'s brief once', async () => {
   const c = await f.chat();
   const dir = await f.hooksOn(c);

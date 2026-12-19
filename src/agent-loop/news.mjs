@@ -146,8 +146,10 @@ export function createNews({ store, graph, carries }) {
           const says = plain(MEASURES[c.measure]?.says(d.condition ?? {}) ?? c.measure);
           const from = c.precedent ? store.getPrecedent(c.precedent) : null;
           if (from && !reader.seen(from.project, from.class)) break;
-          const beside = items.find((x) => x.group === 'rule' && Math.abs(e.id - x.event) <= BESIDE && (gone ? / took back /.test(x.text) : true)
+          const beside = items.find((x) => !x.known && x.group === 'rule' && Math.abs(e.id - x.event) <= BESIDE && (gone ? / took back /.test(x.text) : true)
             && (gone || (from && x.ref === from.id) || (d.text && rulesTold.get(plain(d.text).toLowerCase()) === x.event)));
+          // A rule in words and what measures it are one decision: told once. Measured after the rule was told,
+          // it is told by itself.
           if (beside) { beside.also.push({ ref: c.id, event: e.id }); if (!gone && !beside.text.toLowerCase().includes(`"${says.toLowerCase()}"`)) beside.text += ` cut0 measures it as: ${says}.`; break; }
           add('rule', c.id, e.id, gone ? `${c.id}, ${at} dropped a rule: ${says}.` : `${c.id}, ${at} set a rule cut0 measures${reachOf(c.level)}: ${says}.${text}`);
           break;
