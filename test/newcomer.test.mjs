@@ -212,7 +212,7 @@ test('the version he picks in the example stays, with its file and how it gets i
     for (let i = 0; i < 4 && !(await seen()).rows.includes('J-cut lead'); i++) await p.key('Right', 300);
     const { rows, cmds, all } = await seen();
     const row = (k) => rows[rows.indexOf(k) + 1];
-    assert.deepEqual([row('Version'), row('State'), row('Export')], ['J-cut lead', 'Picked, goes into the film through Final Cut Pro', 'J-cut lead']);
+    assert.deepEqual([row('Version'), row('State'), row('Export')], ['J-cut lead', 'Picked, goes into the film through Final Cut Pro', 'J-cut lead.fcpxml']);
     assert.ok(!cmds.includes('U Use this version'), cmds.join(', '));
     const file = await p.ev("const a = document.querySelector('.reading-export a'); const r = await fetch(a.href); return [r.status, (await r.text()).slice(0, 400)];");
     assert.equal(file[0], 200);
