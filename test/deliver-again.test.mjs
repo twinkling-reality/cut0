@@ -110,3 +110,23 @@ test('a part exported again, or gone, while the film file is made: that film fil
     assert.equal(again.film.parts.length, 3, 'asked again, it is made');
   }
 });
+
+test('a part exported again while the phone copy is made: that copy is not kept, the film file is', async () => {
+  const { parts, files } = await film('phoned', [{}, {}, {}]);
+  const other = await makePart(at('phoned-other.mp4'), { frames: 100, hue: 250 });
+  const file = files[parts[1].scene];
+  const out = path.join(d.dataDir, 'films', 'phoned');
+  let swapped = false;
+  // The film file stands in its place, and the first small part is about to be made.
+  asked = (to) => { if (!swapped && path.basename(to) === 'pieces' && fs.existsSync(out) && fs.readdirSync(out).includes('Film phoned.mp4')) { swapped = true; fs.copyFileSync(other, file); } };
+  assert.equal((await act(d, 'make', { project: 'phoned', files, phone_mb: 2 })).status, 202);
+  const v = await waitFor(async () => { const x = await stands(d, 'phoned'); return x.failed || x.phone ? x : null; });
+  asked = () => {};
+  assert.ok(swapped);
+  assert.equal(v.phone ?? null, null, 'no phone copy is left that mixes the two');
+  assert.match(v.failed, /^Part B was exported again while the phone copy was being made, so that copy was not kept\. The film file itself is made\.$/);
+  assert.equal(v.film.parts.length, 3);
+  assert.deepEqual(fs.readdirSync(out), ['Film phoned.mp4']);
+  const again = await makeIt(d, 'phoned', { files, phone_mb: 2 });
+  assert.equal(again.phone.of, again.film.id, 'asked again, both are made of the new file');
+});

@@ -476,6 +476,14 @@ export function createDeliver({
         continue;
       }
       if (frames !== film.frames) throw fail(`The phone copy has ${frames} frames and the film ${film.frames}, so it was not kept. The film file itself is made.`);
+      // Its pictures are read from a part's own file where that goes in as it is, its sound from the film: one
+      // exported again meanwhile would be new to see and old to hear.
+      const other = using.findIndex((p) => p.how === 'as it is' && !sameMark(p.mark, markOf(p.file)));
+      if (other >= 0) {
+        for (const f of [tmp, path.join(piecesDir(project), names[other])]) fs.rmSync(f, { force: true });
+        const { name, file: own } = using[other];
+        throw fail(`${markOf(own) ? `${name} was exported again` : `The file of ${name} went away`} while the phone copy was being made, so that copy was not kept. The film file itself is made.`);
+      }
       heldNow(project, a);
       for (const x of names) used.add(x);
       const file = await place(project, tmp, a.dir, 'mp4', ' phone');
