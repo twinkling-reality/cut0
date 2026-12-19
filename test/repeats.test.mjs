@@ -301,6 +301,9 @@ test('a moment that comes back on purpose is quiet: in a stretch its file lists 
   const v4 = await f.save('Opening', 'v4', cut(['boat', 1, 4], ['gull', 1, 3]));
   const m1 = await f.save('Market', 'v1', cut(['net', 1, 3], ['boat', 2, 5]));
   assert.deepEqual(await at(v4), [null]);
+  // A stretch they keep with no version named says nothing of where it may come back.
+  ok(await ownerPost(d, 'keep', { project: f.project, asset: C.lamp, in: 1, out: 3 }));
+  assert.deepEqual(await at(v4), [null]);
   ok(await ownerPost(d, 'keep', { project: f.project, version: v4, shot: 1 }));
   assert.deepEqual(await at(v4), [null], 'kept in one of them: it has to stay there, and may come back too much');
   ok(await ownerPost(d, 'keep', { project: f.project, version: m1, shot: 2, scene: f.S.Market }));

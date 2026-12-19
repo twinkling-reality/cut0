@@ -249,7 +249,7 @@ export function createCheckHelpers(store, project, ctx, reader) {
     if (uses.filter((u) => !u.it.meant).length < 2) return { by: 'version' };
     keptShots ??= db.prepare("SELECT id, data FROM checks WHERE project = ? AND status = 'standing' AND measure = 'shot.kept'").all(project).map((r) => {
       const c = JSON.parse(r.data);
-      return { id: r.id, clip: c.asset, from: c.condition?.in_s, to: c.condition?.out_s, scene: c.condition?.scene ?? store.getBranch(c.from?.version)?.scene ?? null };
+      return { id: r.id, clip: c.asset, from: c.condition?.in_s, to: c.condition?.out_s, scene: c.condition?.scene ?? (c.from?.version ? store.getBranch(c.from.version)?.scene : null) ?? null };
     });
     const keeps = (u) => keptShots.filter((k) => k.scene === u.it.scene && clipOf(k.clip) === u.clip && k.from < u.to && k.to > u.from).map((k) => k.id);
     const kept = uses.map(keeps);
