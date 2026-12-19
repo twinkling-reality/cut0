@@ -280,7 +280,7 @@ test('Explain enforces Class P privacy, aggregates scene concept_links and steps
 
     // Record a prior route so compare_to=<rt> shows added/removed parts cleanly.
     const rtRes = await ownerPost(d, 'prior_route', {
-      project: 'priv', action: 'add', name: 'Old Montage', dropped_at: '2026-12-16',
+      project: 'priv', action: 'add', name: 'Old Montage', dropped_at: '2026-03-16',
       why: 'Felt too generic.', pieces: [{ name: 'Old Cold Open', duration_s: 3 }],
     });
     assert.equal(rtRes.status, 201, rtRes.text);
