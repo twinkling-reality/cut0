@@ -220,7 +220,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const canSeeSpeech = speechAllowed(reader, project, 'P');
 
   // A clip and its copies are one clip.
-  const copies = copyIndexOf(store, project).canonicalOf;
+  const copies = preloaded?.copies ?? copyIndexOf(store, project).canonicalOf;
   const clipOf = (a) => copies.get(a) ?? a;
   const duplicate_footage = checkDuplicateFootage({ uses, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings });
   const { flash_frames, gaps } = checkFlashFramesAndGaps({ allItems, isOwner, timelineRate, ctx, sceneNameOf });
@@ -706,7 +706,8 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
   const visionFacesEnabled = readStore.settingOf(project, 'vision.faces') === true;
   const faceClusters = peopleOf(rawStore, project).seenBy(reader);
   const parts = filmParts(ctx, bulkFilm, { scenes: scope ? scope.scenes : null });
-  const preloaded = { ctx, film: bulkFilm, helpers, scope, parts, guidanceByAsset, visionFacesEnabled, faceClusters };
+  const copies = copyIndexOf(rawStore, project).canonicalOf;
+  const preloaded = { ctx, film: bulkFilm, helpers, scope, parts, copies, guidanceByAsset, visionFacesEnabled, faceClusters };
   const memo = new Map();
   const checker = {
     forVersion(versionRef) {
