@@ -114,7 +114,8 @@ export async function startProxy({ lookup, testHost = null, connect = net.connec
       const headers = { ...req.headers };
       for (const k of Object.keys(headers)) if (k.startsWith('proxy-')) delete headers[k];
       const out = http.request({ host: addr, port: t.port, method: req.method, path: `${t.u.pathname}${t.u.search}`, headers, setHost: false, createConnection: (o) => connect({ host: addr, port: t.port }) }, (r) => {
-        res.writeHead(r.statusCode ?? 502, r.headers);
+        // A site may answer with a status no answer may have; it gets the proxy's own instead.
+        try { res.writeHead(r.statusCode, r.headers); } catch { r.destroy(); if (!res.headersSent) res.writeHead(502); res.end(); return; }
         r.pipe(res);
       });
       out.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });

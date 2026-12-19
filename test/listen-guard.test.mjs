@@ -227,6 +227,24 @@ test('the proxy serves only the listen that holds its secret, on loopback, with 
   } finally { await proxy.close(); await other.close(); local.close(); }
 });
 
+test('a site that answers with a status no answer may have ends no process', async () => {
+  const crashes = [];
+  const onCrash = (e) => crashes.push(String(e?.message ?? e));
+  process.on('uncaughtException', onCrash);
+  const says = { '/000': 'HTTP/1.1 000 x', '/099': 'HTTP/1.1 099 x', '/999': 'HTTP/1.1 999 x', '/cut': 'HTTP/1.1 200 OK\r\nContent-Length: 500' };
+  const site = net.createServer((s) => { s.on('error', () => {}); s.once('data', (b) => { s.end(`${says[String(b).split(' ')[1]]}\r\n\r\nhalf`); }); });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  const at = `127.0.0.1:${site.address().port}`;
+  const proxy = await startProxy({ lookup: async () => [{ address: '93.184.215.14', family: 4 }], connect: loopbackOnly, testHost: at });
+  try {
+    for (const [p, want] of [['/000', 502], ['/099', 502], ['/999', 999], ['/cut', 200]]) {
+      assert.match(await viaProxy(proxy, `GET http://${at}${p} HTTP/1.1\r\nHost: ${at}\r\n\r\n`), new RegExp(`^HTTP/1\\.1 ${want} `), p);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(crashes, []);
+  } finally { process.off('uncaughtException', onCrash); await proxy.close(); site.close(); }
+});
+
 test('random and hostile bytes at the proxy end no process', async () => {
   const crashes = [];
   const onCrash = (e) => crashes.push(String(e?.message ?? e));

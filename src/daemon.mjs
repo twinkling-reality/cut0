@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
+import { sameText as same } from './own-keys.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
@@ -111,7 +112,6 @@ function writeSecret(file, text) {
   writeFileAtomic(file, text, { mode: 0o600, fsync: false });
 }
 const MEDIA_TTL_S = 3600;
-const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const BODY_LIMIT = 1024 * 1024;
 export { MAX_JSON_DEPTH, jsonDepthOver };
 // Tools whose call adds a record: answered 201 Created.
@@ -155,7 +155,10 @@ async function readJson(req) {
   const text = await readBody(req);
   if (!text.trim()) return {};
   if (jsonDepthOver(text)) throw new Refusal({ field: 'body', fix: `the JSON body is nested more than ${MAX_JSON_DEPTH} levels deep.` }, 400);
-  try { return JSON.parse(text); } catch { throw new Refusal({ field: 'body', fix: 'the body is not valid JSON.' }, 400); }
+  let body;
+  try { body = JSON.parse(text); } catch { throw new Refusal({ field: 'body', fix: 'the body is not valid JSON.' }, 400); }
+  if (body === null || typeof body !== 'object') throw new Refusal({ field: 'body', fix: 'the body is a JSON object, such as {"project": "my-film"}.' }, 400);
+  return body;
 }
 const refusalBody = (e) => ({ error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`.slice(0, 2000), problems: e.problems });
 

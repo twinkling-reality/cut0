@@ -27,6 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
+import { sameText } from './own-keys.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath } from './media.mjs';
@@ -799,8 +800,7 @@ export function createPreviews({
     const sig = url.searchParams.get('sig');
     const now = Math.floor(Date.now() / 1000);
     if (!Number.isSafeInteger(exp) || exp < now || exp > now + 2 * ttlSeconds || typeof sig !== 'string') return false;
-    const want = sigOf(url.pathname, exp);
-    return sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+    return sameText(sig, sigOf(url.pathname, exp));
   }
 
   // ---------- stills: the first picture a preview shows ----------

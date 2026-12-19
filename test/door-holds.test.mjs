@@ -183,6 +183,28 @@ test('a player and a board that leave in the middle of a clip or of the live str
   assert.equal((await boardGet(d, `/media/asset/${clip.id}/file`, { range: 'bytes=0-9' })).status, 206);
 });
 
+test('a session of other letters is no session, and a body that is no object is refused with the fix', async () => {
+  const odd = Buffer.from('\u00e9'.repeat(43), 'latin1').toString('latin1');
+  for (const headers of [{ ...asBoard(), 'x-cut0-session': odd }, { ...asBoard(), 'x-cut0-session': null, Cookie: `cut0_session_${d.port}=${odd}` }]) {
+    const r = await raw('127.0.0.1', lines('GET', '/api/session/status', headers));
+    assert.equal(status(r), 200, r);
+    assert.match(r, /"signed_in":false/);
+    assert.equal(status(await raw('127.0.0.1', lines('GET', '/api/board/state', headers))), 401);
+  }
+  const far = Math.floor(Date.now() / 1000) + 60;
+  for (const p of ['/media/asset/a0000000000000000/file', '/media/preview/v0000000000000000']) {
+    const r = await raw('127.0.0.1', lines('GET', `${p}?exp=${far}&sig=${encodeURIComponent('\u00e9'.repeat(43))}`, { ...asBoard(), 'x-cut0-session': null }));
+    assert.equal(status(r), 401, `${p}: ${r.slice(0, 80)}`);
+  }
+  for (const body of ['null', '5', '"x"', 'true']) {
+    for (const [p, headers] of [['/api/owner/begin', board(d)], ['/api/tokens', bearer(d.leadToken)], ['/api/import/board', bearer(d.leadToken)], ['/api/tools/find', bearer(d.leadToken)]]) {
+      const r = await request(`${d.api}${p}`, { method: 'POST', raw: Buffer.from(body), headers });
+      assert.equal(r.status, 400, `${p} ${body}: ${r.text}`);
+      assert.match(r.json.line, /JSON object/);
+    }
+  }
+});
+
 test('what the request listener itself cannot answer is a 500 and one line that holds nothing of the request', async () => {
   const own = await startTestDaemon('door-holds-own', { dataDir: tempDir('door-holds-own'), quiet: false, claudeProjects: path.join(dir, 'no-chats') });
   const kept = [];
