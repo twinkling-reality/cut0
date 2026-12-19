@@ -19,9 +19,10 @@ into a file or a pipe, so no log holds one.
 browser that is signed in to the board also sends it to a page of any other program it opens at
 `http://localhost:<another port>`, and to whatever answers on cut0's own port while cut0 is stopped. Such
 a program can act as the owner with it: with no passkey enrolled it can do all the owner can, and with one
-it can read the board, start runs and reveal reasons, though not write an owner action that needs the
-passkey. A page of another site cannot make the browser do it in the background (`SameSite=Strict`); the
-owner has to open that address. So enrol a passkey, open no `localhost` address of a program you do not
+it can read the board and do the few things that stay [session actions](#the-owners-passkey), though not
+write an owner action that needs the passkey. A page of another site cannot get the cookie sent in the
+background, from a frame or a picture (`SameSite=Strict`), but the browser has only to open that address
+in a tab, and a link or a page that sends the tab on is enough. So enrol a passkey, open no `localhost` address of a program you do not
 trust in the browser you use for cut0 (a container, a forwarded port, another user's program), or use a
 browser profile for cut0 alone. `POST /api/session/logout` with `{"rotate": true}`, sent from the board,
 makes every copy of the cookie worthless; the board has no button for it yet.
