@@ -93,7 +93,6 @@ export function createWorkFolders({
   // files: path -> { size, mtime, hash, id?, problem? }; previews: version id -> what plays.
   let state = { v: 1, files: {}, previews: {} };
   const marks = marksOf(db, 'work-folders');
-  let again = true;
   const began = now();
   let dirty = false;
   let ver = 0;
@@ -113,6 +112,9 @@ export function createWorkFolders({
   const tables = new Map();
   // Which of a version's rendered pieces are in its folder: id -> { key, found: [path or null] }.
   const pieceFiles = new Map();
+  // Every file is to be read once more: the state is not of this database. null: there is no state, so
+  // only when the log holds versions from files.
+  let again = null;
   // Stops a movie check that is running when cut0 stops.
   let stopper = new AbortController();
 
@@ -138,8 +140,11 @@ export function createWorkFolders({
     dirty = false;
   }
   // Before every file is read once more, as after an older backup was put in the place of the
+  // database. The chats that are followed are read first, for a while at most: their calls say who
+  // wrote a file. With nothing to read again, or no chat followed, nothing waits. What
   // was found on the movie of a version that the log does not hold is found again.
   function ready() {
+    again ??= versions.size > 0;
     if (!again) return true;
     if (places?.readUp?.() === false && now() - began < CHATS_FIRST_MS) return false;
     for (const [id, p] of Object.entries(state.previews)) {

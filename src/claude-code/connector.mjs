@@ -803,7 +803,7 @@ export function createClaudeCode({
     },
     // Whether the chats are read up to now, as far as they are read at all: the calls that say who
     // wrote a file are then kept.
-    readUp: () => !timer || caughtUp,
+    readUp: () => { if (!timer || caughtUp) return true; readSwitches(store.db, switches); return onFolders().length === 0; },
   };
 
   function status() {

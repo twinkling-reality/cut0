@@ -19,7 +19,7 @@ const S1 = 'aa11bb22-0000-4000-8000-000000000001';
 const S2 = 'cc33dd44-0000-4000-8000-000000000002';
 const jsonl = (...lines) => lines.map((l) => `${JSON.stringify(l)}\n`).join('');
 
-async function made(t, tag, more = {}) {
+async function made(t, tag, { first = false, ...more } = {}) {
   const dir = tempDir(`follow-${tag}`);
   const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats'), claudeCode: false, workFolders: false, fcpWatch: false, workFoldersSettleMs: 0, ...more };
   const w = { o, dir, work: path.join(dir, 'versions'), chat: path.join(dir, 'chats', CHAT, `${S1}.jsonl`) };
@@ -55,6 +55,7 @@ async function made(t, tag, more = {}) {
   await w.owner('scene', { project: 'harbour', action: 'add', name: 'pier' });
   await w.owner('work_folder', { project: 'harbour', folder: w.work, on: true });
   await w.owner('connector', { source: 'claude-code', folder: CHAT, on: true, project: 'harbour', heard: true });
+  if (first) return w;
   w.save('pier-v1');
   w.say(w.typed('open on the water'), w.use('toolu_1'), w.result('toolu_1'));
   await w.look();
@@ -550,6 +551,50 @@ test('1,000 version files are read again in a few seconds, and none is written t
   assert.equal(w.branches(), 1001);
   assert.ok(w.d.store.head().id - events < 10, `${w.d.store.head().id - events} events for one new version`);
   assert.ok(took < 30000, `${Math.round(took)} ms`);
+});
+
+test('a version file waits only for followed chats that are to be read again, and no longer than they take', async (t) => {
+  // The chats are on and not read yet: their timer is set, and no look of theirs comes by itself.
+  const on = { claudeCode: true, claudeCodeMs: 3600e3 };
+  const folders = async (w) => { w.d.workFolders.tick(); await w.d.workFolders.idle(); w.d.workFolders.tick(); await w.d.workFolders.idle(); return w.names(); };
+  // A new data folder, with a chat followed from the first minute.
+  const first = await made(t, 'first', { ...on, first: true });
+  first.save('pier-v1');
+  assert.deepEqual(await folders(first), ['pier-v1.json']);
+
+  // Put back, with the chats followed: both versions come once the chats are read, at the next look.
+  const w = await made(t, 'waits');
+  w.backup();
+  w.save('pier-v2');
+  await w.look();
+  await w.putBack();
+  await w.start(on);
+  w.save('pier-v3');
+  assert.deepEqual(await folders(w), ['pier-v1.json'], 'what the log holds');
+  w.d.claudeCode.tick();
+  assert.deepEqual(await folders(w), ['pier-v1.json', 'pier-v2.json', 'pier-v3.json']);
+  w.save('pier-v4');
+  assert.equal((await folders(w)).length, 4);
+
+  // The same with no chat followed any more: there is nothing to wait for.
+  const alone = await made(t, 'alone');
+  await alone.owner('connector', { source: 'claude-code', folder: CHAT, on: false, project: 'harbour' });
+  alone.backup();
+  alone.save('pier-v2');
+  await alone.look();
+  await alone.putBack();
+  await alone.start(on);
+  assert.deepEqual(await folders(alone), ['pier-v1.json', 'pier-v2.json']);
+
+  // The state file lost, and the log holds versions: as after a restore.
+  const lost = await made(t, 'lost');
+  await lost.d.stop();
+  fs.rmSync(path.join(lost.o.dataDir, 'work-folders', 'state.json'));
+  await lost.start(on);
+  lost.save('pier-v2');
+  assert.deepEqual(await folders(lost), ['pier-v1.json']);
+  lost.d.claudeCode.tick();
+  assert.deepEqual(await folders(lost), ['pier-v1.json', 'pier-v2.json']);
 });
 
 test('a Final Cut library read after the backup is read again', async (t) => {
