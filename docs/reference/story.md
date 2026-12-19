@@ -146,12 +146,13 @@ owner presses Space on it.
 
 - `about` on a decision, and `held_about` on an option that is a held version: the shots the question
   is about, as `{side, duration_s, preview}`.
-- An answer with a song has `song: {asset, song_in_s, at_s}`, and its `side` and `preview` are the
+- An answer with a song has `song: {asset, song_in_s, at_s, silent?}`, and its `side` and `preview` are the
   pictures with the song under them, starting at `at_s` on their own clock. The pictures are the
   answer's own (its version or `media`), else what the question is about, else the version it is asked
   of, else what the scene plays now; they are the same for every answer that names none. With no
   pictures at all the song plays alone, 30 s at most. The pictures keep their own sound.
-- `at` in the record places the song. Without it, `film_in` does where the scene's place in the film
+- `song.silent` says why the song is not heard: `on hold`, or `no file` when cut0 has none to play.
+- `at` in the record places the song, and is refused when the pictures have ended by then. Without it, `film_in` does where the scene's place in the film
   is known; with neither, the song starts with the pictures.
 - Pictures longer than a preview play from 3 s before the song comes in.
 - An option whose `media` is one range of a sound file is read as a song.

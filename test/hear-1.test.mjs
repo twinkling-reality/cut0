@@ -109,6 +109,15 @@ test('which song: the same pictures play with each, at a part and at a version t
     assert.equal((await p.seen()).question, 'The ferry one');
     const b = f.d.store.getBranch(f.walk);
     assert.deepEqual([b.held, b.hold_response.option], [null, 'ferry']);
+    // A song he holds is not heard: the answer says so before he judges it by ear.
+    taken(await f.propose({ version_states: [{ branch: f.walk, held: 'And with which one now?', held_options: songs }] }));
+    await f.own('hold', { asset: ids.slow, hold: true });
+    await p.wait(next);
+    await p.key('j', 900);
+    assert.deepEqual((await p.ev(ROW)).names, [['The slow one', 'Its song is on hold, not heard'], ['The ferry one', 'Song comes in at 0:12']]);
+    await p.shot('hear-7-held-song');
+    await f.own('release', { asset: ids.slow });
+    taken(await f.propose({ version_states: [{ branch: f.walk, held: null }] }));
     // A question about a shot: the shot stands in the row and plays.
     taken(await f.propose({ decisions: [{ scene: f.harbour, choice: 'harbour.hold', question: 'Is this shot held long enough?', about: [{ asset: ids.gate, in: 1, out: 7 }], options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Longer' }] }] }));
     await p.wait(next);

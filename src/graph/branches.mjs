@@ -11,7 +11,7 @@ import { json, OPTION_ID, check } from './schema.mjs';
 
 export function createBranchStore(ctx, h) {
   const { tx, append, needProject } = ctx;
-  const { get, all, assetOf, sceneField, plannedAfterField, mediaList, song, answerPlay, aboutList, sourceKey, liveDecision } = h;
+  const { get, all, assetOf, sceneField, plannedAfterField, mediaList, song, answerPlay, songsInside, aboutList, sourceKey, liveDecision } = h;
   const aboutOf = (project, list, field) => { const c = check(); const out = aboutList(project, list, field, c); c.done(); return out; };
 
   function checkBranch(env, project, input) {
@@ -193,6 +193,7 @@ export function createBranchStore(ctx, h) {
     }
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
+    songsInside(project, vState.held_options, { about: vState.held_about?.length ? vState.held_about : ranges }, 'held_options', c);
     c.done();
     const duration = ranges.length
       ? round6(ranges.reduce((s, r) => s + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0))
@@ -253,6 +254,11 @@ export function createBranchStore(ctx, h) {
     const assetExists = (id) => !!assetOf(project)(id);
     const hasMeta = Object.hasOwn(input, 'date') || Object.hasOwn(input, 'verdict') || Object.hasOwn(input, 'export');
     const fields = checkVersionState(input, '', { allowNull: true, requireOne: !hasMeta, branchExists, playOf: (o, f) => answerPlay(project, o, f), aboutOf: (x, f) => aboutOf(project, x, f), currentlyHeld: bs?.held != null });
+    if (fields.held_options) {
+      const s = check();
+      songsInside(project, fields.held_options, { about: fields.held_about ?? (fields.held ? null : JSON.parse(bs?.held_about ?? 'null')), branch: b.id }, 'held_options', s);
+      s.done();
+    }
     if (Object.hasOwn(input, 'date')) fields.date = checkVersionDate(input.date, 'date', { allowNull: true });
     if (Object.hasOwn(input, 'verdict')) fields.verdict = checkVersionVerdict(input.verdict, 'verdict', { allowNull: true });
     if (Object.hasOwn(input, 'export')) {

@@ -285,6 +285,7 @@ const clockWords = (t) => { const s = Math.round(t); return `${Math.floor(s / 60
 function playsWords(v, want) {
   if (want && want === v.preview?.id && v.preview.status !== 'ready') return 'Plays once it is made';
   if (v.preview?.status === 'failed') return 'Could not be made';
+  if (v.song?.silent) return v.song.silent === 'on hold' ? 'Its song is on hold, not heard' : 'Its song has no file, not heard';
   if (v.song) return v.song.at === null ? 'The song alone' : v.song.at > 0 ? `Song comes in at ${clockWords(v.song.at)}` : 'Song from the start';
   return typeof v.duration === 'number' ? lengthWords(v.duration) : '';
 }

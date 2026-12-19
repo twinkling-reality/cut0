@@ -201,7 +201,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // the question is about, and those pictures. The pictures are a version's, or what a scene plays now.
   const lengthOf = (list) => rangesVersion(readStore, list, { sequence: (id) => { const r = film.fc.read(id); return r ? { length: r.length, rate: film.fc.rateOf(id), size: null, items: [] } : null; } }).length;
   const plays = createQuestionPlays({
-    owner: !!reader.owner, assetOf, lengthOf, shown: reader.shown, heldIn,
+    owner: !!reader.owner, assetOf, lengthOf, shown: reader.shown, heldIn, silent: (id) => previews?.silent?.(id) ?? null,
     sideOf: (list, record) => { const one = timeline(list); return one ? { asset: one.asset, in: one.in.toString(), out: one.out.toString() } : record; },
     previewOf: (of) => previewOf({ project, recipe: 'range', of }),
   });

@@ -30,7 +30,8 @@ const less = (a, b) => a.cmp(b) < 0;
 //   song       { asset, song_in, film_in, at, out }, as a record keeps it
 // Pictures longer than a preview start LEAD_S before the song comes in.
 function songSide({ record, length, filmIn }, song) {
-  const named = at0(song.at);
+  // A start past the end of pictures that were cut shorter since is no start: the song plays from the first.
+  const named = song.at !== undefined && less(at0(song.at) ?? ZERO, length) ? at0(song.at) : null;
   const film = at0(song.film_in);
   const inFilm = named === null && film !== null && filmIn && less(ZERO, film) ? film.sub(filmIn) : null;
   const at = named ?? (inFilm && !less(inFilm, ZERO) && less(inFilm, length) ? inFilm : ZERO);
@@ -46,12 +47,26 @@ function songSide({ record, length, filmIn }, song) {
   return { side: { ...under, in: from.add(start).toString(), out: from.add(end).toString() }, length: end.sub(start), at };
 }
 
+// How long pictures a question names play, or null when one of them does not say: from their own in and out.
+export function lengthNamed(list, assetOf) {
+  let sum = ZERO;
+  for (const x of list ?? []) {
+    const r = rangeOf(x);
+    const a = r && assetOf(r.asset);
+    const end = a && a.type !== 'audio' ? r.out ?? fileLength(a) : null;
+    if (!end) return null;
+    sum = sum.add(end.sub(r.in ?? ZERO));
+  }
+  return list?.length ? sum : null;
+}
+
 // What questions play, for one reader of one story (story.mjs):
 //   lengthOf(list)      how long a list of ranges plays, as a Q
 //   sideOf(list, rec)   the side that shows a list kept on a record, whole
 //   previewOf(of)       the preview of a side, as the story gives one
 //   assetOf(id), shown(range), heldIn(list), owner
-export function createQuestionPlays({ owner, assetOf, lengthOf, sideOf, previewOf, shown, heldIn }) {
+//   silent(id)          why a song is not heard in a preview (previews.mjs), or null
+export function createQuestionPlays({ owner, assetOf, lengthOf, sideOf, previewOf, shown, heldIn, silent = () => null }) {
   // Ranges each with an in and an out: a file named without them plays whole.
   const whole = (list) => list.map((x) => rangeOf(x)).filter((r) => r && assetOf(r.asset)).map((r) => {
     const end = r.out ?? fileLength(assetOf(r.asset));
@@ -84,7 +99,8 @@ export function createQuestionPlays({ owner, assetOf, lengthOf, sideOf, previewO
       if (!song) return null;
       const held = !owner && !shown({ asset: song.asset, in_s: null, out_s: null });
       if (held) return o.song ? { song: HELD } : { song: HELD, side: HELD, preview: null };
-      const words = { song: { asset: song.asset, song_in_s: round6((at0(song.song_in) ?? ZERO).toNumber()) } };
+      const why = silent(song.asset);
+      const words = { song: { asset: song.asset, song_in_s: round6((at0(song.song_in) ?? ZERO).toNumber()), ...(why ? { silent: why } : {}) } };
       const p = (own?.list.length && !songOf(own.list) ? own : null) ?? under();
       if (p && !owner && heldIn(p.list)) return { ...words, side: HELD, preview: null };
       if (p) { const s = songSide(p, song); return out(s.side, s.length, { song: { ...words.song, at_s: round6(s.at.toNumber()) } }); }

@@ -117,7 +117,7 @@ function shotOf(x, made) {
   return preview ? { preview, duration: num(o.duration_s), several: list(obj(o.side)?.ranges).length > 1 } : null;
 }
 // The song an answer plays: where it starts under its pictures, in seconds, null for a song by itself.
-const songOf = (x) => { const o = obj(x); return o && str(o.asset) ? { at: num(o.at_s) } : null; };
+const songOf = (x) => { const o = obj(x); return o && str(o.asset) ? { at: num(o.at_s), silent: str(o.silent) } : null; };
 function verdictOf(v) {
   const o = obj(v);
   if (!o || o.withheld != null || !str(o.status)) return null;

@@ -16,7 +16,7 @@ export const alwaysTold = (p) => p.kind === 'rejection' || p.lock === 'locked';
 
 export function createPrecedentStore(ctx, h) {
   const { db, tx, append, needProject } = ctx;
-  const { get, all, decisionRow, sceneField, plannedAfterField, mediaList, song, aboutList, sourceKey, liveDecision } = h;
+  const { get, all, decisionRow, sceneField, plannedAfterField, mediaList, song, songsInside, aboutList, sourceKey, liveDecision } = h;
 
   function checkDecision(project, input) {
     const c = check();
@@ -84,6 +84,7 @@ export function createPrecedentStore(ctx, h) {
       if (!b || b.project !== project) c.fail('branch', `branch ${JSON.stringify(input.branch)} does not exist in project ${project}.`);
       else branch = b.id;
     }
+    songsInside(project, opts, { about, branch }, 'options', c);
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
     c.done();

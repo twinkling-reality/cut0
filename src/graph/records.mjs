@@ -4,6 +4,8 @@ import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, round6 } from '../reco
 import { FILM } from '../scenes.mjs';
 import { MOST_MEDIA_ITEMS } from '../limits.mjs';
 import { MOST_ABOUT } from '../question-fields.mjs';
+import { lengthNamed } from '../question-media.mjs';
+import { rangeOf } from '../preview-plan.mjs';
 import {
   LINK_RELATIONS, PRACTICE_STATES, FADES,
   sha, json, SLUG, REF, ISO, check, timeOn,
@@ -87,6 +89,20 @@ export function graphStore(ctx) {
     c.done();
     return { ...(media.length ? { media } : {}), ...(sg ? { song: sg } : {}) };
   }
+  // An answer's song starts while the pictures it plays under still play: the answer's own, else those
+  // the question is about, else the version it is asked of. A length nobody can tell refuses nothing.
+  function songsInside(project, options, { about = null, branch = null }, field, c) {
+    const asset = assetOf(project);
+    const versionLength = (id) => { const b = br.getBranch(id); return b?.ranges?.length && b.duration_s > 0 ? readTime(b.duration_s) : null; };
+    const under = () => (about?.length ? lengthNamed(about, asset) : branch ? versionLength(branch) : null);
+    for (const [i, o] of (options ?? []).entries()) {
+      const at = o?.song?.at ? readTime(o.song.at) : null;
+      if (!at) continue;
+      const own = o.media?.some((m) => { const a = asset(rangeOf(m)?.asset); return a && a.type !== 'audio'; });
+      const length = own ? lengthNamed(o.media, asset) : o.branch ? versionLength(o.branch) : under();
+      if (length && at.cmp(length) >= 0) c.fail(`${field}[${i}].song.at`, `the pictures it plays under are ${round6(length.toNumber())} s long, so a song starting at ${round6(at.toNumber())} s is never heard: at is seconds into those pictures.`);
+    }
+  }
   // What a question is about: a range, or a few, each an address.
   function aboutList(project, list, field, c) {
     if (list === undefined || list === null) return [];
@@ -107,7 +123,7 @@ export function graphStore(ctx) {
     return { ...row, data: JSON.parse(row.data) };
   };
 
-  const h = { get, all, assetOf, decisionRow, conceptRow, conceptId, sceneField, plannedAfterField, mediaList, song, answerPlay, aboutList, sourceKey, liveDecision };
+  const h = { get, all, assetOf, decisionRow, conceptRow, conceptId, sceneField, plannedAfterField, mediaList, song, answerPlay, songsInside, aboutList, sourceKey, liveDecision };
   const prec = createPrecedentStore(ctx, h);
   const br = createBranchStore(ctx, h);
 

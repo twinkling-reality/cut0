@@ -1184,7 +1184,10 @@ export function createPreviews({
   const prerenderExport = (project, exportId) => prerender({ project, recipe: 'range', of: { export: exportId } });
 
   return {
-    request, named, lookup, lookupStill, fileFor, prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
+    request, named, lookup, lookupStill, fileFor,
+    // Why a song is not heard in a preview: it is on hold, or cut0 has no file of it to play.
+    silent: (id) => (holdOf(id) === true ? 'on hold' : playable(id) ? null : 'no file'),
+    prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     version: () => stateVer,
     asIs(fn) { asIsOf = fn; },
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),

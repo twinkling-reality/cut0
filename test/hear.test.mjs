@@ -117,6 +117,7 @@ test('what he keeps private is held from an agent and silent in the preview', as
   const q = await asked(f.valley, 'Which one is kept?');
   const v = await f.make(q.options[0].preview.request);
   assert.ok(loud(v.file, TONES.slow, 1, 5) < SILENT, 'a song he holds is not heard in a preview');
+  assert.deepEqual(q.options.map((o) => o.song.silent ?? null), ['on hold', null], 'and the answer says so');
   await f.own('release', { asset: ids.slow });
   await f.own('hold', { asset: ids.gull, hold: true });
   a = await seen();
@@ -138,4 +139,24 @@ test('a field in the wrong place is refused with the right one', async () => {
   assert.match(refused(await hold({ held_options: [{ ...options[0], preview: 'x' }, options[1]] })), /An answer says what it plays with media/);
   assert.match(refused(await f.propose({ version_states: [{ branch: f.walk, held_about: [{ asset: ids.gate, in: 0, out: 2 }] }] })), /held_about goes with a held reason/);
   assert.equal(f.d.store.getBranch(f.walk).held, null);
+});
+
+test('a song that would start after its pictures end is refused, whatever the pictures are', async () => {
+  const { ids } = f;
+  const song = (at) => [{ id: 'a', label: 'A', song: { asset: ids.slow, at } }, { id: 'b', label: 'B' }];
+  const about = [{ asset: ids.gate, in: 1, out: 4 }, { asset: ids.path, in: 0, out: 3 }];
+  const ask = (more) => f.propose({ decisions: [{ scene: f.valley, choice: 'valley.late', question: 'Does it come in too late?', ...more }] });
+  const late = /options\[0\]\.song\.at.*the pictures it plays under are (6|20|2) s long/;
+  assert.match(refused(await ask({ about, options: song(6) })), late);
+  assert.match(refused(await ask({ branch: f.walk, options: song(500) })), late);
+  assert.match(refused(await ask({ about, options: [{ ...song(5)[0], media: [{ asset: ids.gate, in: 0, out: 2 }] }, song(0)[1]] })), late, 'its own pictures, not those of the question');
+  const state = (more) => f.propose({ version_states: [{ branch: f.walk, held: 'Too late?', ...more }] });
+  assert.match(refused(await state({ held_options: song(20) })), late);
+  assert.match(refused(await state({ held_about: about, held_options: song(6) })), late);
+  assert.match(refused(await f.propose({ branches: [{ scene: f.valley, label: 'New', rationale: 'made up', ranges: about, held: 'Too late?', held_options: song(7) }] })), late);
+  taken(await ask({ about, options: song(5.5) }));
+  taken(await state({ held_about: about, held_options: song(5.5) }));
+  taken(await f.propose({ version_states: [{ branch: f.walk, held: null }] }));
+  const q = () => asked(f.valley, 'Does it come in too late?');
+  assert.deepEqual((await q()).options[0].song, { asset: ids.slow, song_in_s: 0, at_s: 5.5 });
 });
