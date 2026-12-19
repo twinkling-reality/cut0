@@ -518,9 +518,10 @@ function groupsOf() {
 
   const agents = [['Who', 'This film\'s agents, and those with no film']];
   // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
+  // one that sends none stands between them. Last what they are told, so no other row takes more presses.
   const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
-    { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow()];
-  const runs = [...['run.route', 'run.provider'].map((n) => settingRow(n)), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick', 'presence.say'].map((n) => settingRow(n))];
+    { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow(), settingRow('presence.say')];
+  const runs = [...['run.route', 'run.provider'].map((n) => settingRow(n)), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n))];
 
   // Connections. The Claude Code folders, those followed first.
   const cc = S.d.cc;

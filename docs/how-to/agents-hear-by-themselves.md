@@ -41,7 +41,7 @@ The seconds in the brief are counted on your Mac, from what cut0 saw in each cli
 With a version it saved the chat also gets who and what stands out in it, in two lines at most, once for
 each state of it: somebody who is in much of the footage and nowhere in the film, one person far above the
 rest, a thing that comes back. They are counts, and no word on whether that is good. When nothing stands
-out nothing is said. To turn both off: Settings, Runs, "Tell agents who and what is in a version".
+out nothing is said. To turn both off: Settings, Permissions, "Tell agents who and what is in a version".
 
 What does not fit comes with the next answers, your rules, noes, picks and asks first. More than five shots
 you keep are one line: how many, in which parts, and the address that lists them.
