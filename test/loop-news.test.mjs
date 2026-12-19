@@ -144,6 +144,53 @@ test('a rule made to hold for fewer films is told as that, in its own film and w
   } finally { await m.d.stop(); }
 });
 
+test('a rule that holds again is told by its own number and words: one set aside no longer, and one brought back after a drop', async () => {
+  const m = await madeFilm('news-again', { follow: false });
+  try {
+    const c = await m.chat();
+    await m.hear(c.token, 'session_brief', S);
+    const told = async () => (await m.hear(c.token, 'turn_news', S)).replace(/\d\d:\d\d/g, 'now').split('\n').slice(1);
+    const idOf = async (text) => (await m.board(`/api/board/rules?project=${P}`)).rules.find((r) => r.text === text).id;
+    const crane = (await m.owned('rule', { text: 'Never a crane shot', level: 'person' })).ref;
+    await m.owned('rule', { text: 'Shots 4 s or shorter', level: 'person' });
+    const long = await idOf('Shots 4 s or shorter');
+    const measured = m.d.store.checksFor(P).at(-1).id;
+    await told();
+
+    for (const [rule, words] of [[crane, 'Never a crane shot'], [measured, 'Shots 4 s or shorter']]) {
+      const aside = (await m.owned('override', { rule, reason: 'this one may' })).ref;
+      assert.deepEqual(await told(), [`- ${rule}, now: the owner set this rule aside in this film. In their words: "this one may"`]);
+      await m.owned('override', { retire: aside });
+      assert.deepEqual(await told(), [`- ${rule}, now: the owner no longer sets this rule aside in this film: it holds here again. In their words: "${words}"`]);
+    }
+
+    for (const [rule, words] of [[crane, 'Never a crane shot'], [long, 'Shots 4 s or shorter']]) {
+      await m.owned('rule', { rule, drop: true });
+      assert.match((await told()).join(), new RegExp(`took back ${rule}`));
+      await m.owned('rule', { take_back: rule });
+      const back = await told();
+      assert.equal(back.length, 1, back.join('\n'));
+      assert.ok(back[0].startsWith(`- ${rule}, now: the owner brought back an earlier ruling: it holds again, for every film of theirs. In their words: "${words}"`), back[0]);
+    }
+
+    // A rule cut0 only measures, with no ruling behind it.
+    const only = (await m.owned('check', { measure: 'shot.length', min: 2, text: 'Nothing under 2 s' })).ref;
+    await told();
+    const id = await idOf('Nothing under 2 s');
+    await m.owned('rule', { rule: id, drop: true });
+    assert.match((await told()).join(), new RegExp(`^- ${only}, now: the owner dropped a rule: `));
+    await m.owned('rule', { take_back: id });
+    const back = await told();
+    assert.equal(back.length, 1, back.join('\n'));
+    assert.match(back[0], new RegExp(`^- ${only}, now: the owner brought back a rule: it holds again: .*In their words: "Nothing under 2 s"$`));
+
+    // Both before the chat asked: nothing changed for it.
+    await m.owned('override', { retire: (await m.owned('override', { rule: crane, reason: 'only today' })).ref });
+    for (const rule of [crane, id]) { await m.owned('rule', { rule, drop: true }); await m.owned('rule', { take_back: rule }); }
+    assert.deepEqual(await told(), []);
+  } finally { await m.d.stop(); }
+});
+
 test('a new session of the chat goes on from where the last one was, and starts with the brief', async () => {
   const no = (await f.owned('precedent', { kind: 'rejection', scene: 'whole film', scope: 'rule', text: 'no music under the bell' })).ref;
   const first = await turn(chat, { session: 'session-two' });

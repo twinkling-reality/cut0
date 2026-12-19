@@ -51,6 +51,8 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     claim: db.prepare('SELECT author, class FROM claims WHERE id = ?'),
     note: db.prepare('SELECT * FROM owner_words WHERE id = ?'),
     post: db.prepare('SELECT id, lane, title, kind, data FROM posts WHERE id = ?'),
+    record: db.prepare('SELECT * FROM level_records WHERE id = ?'),
+    dropped: db.prepare("SELECT id FROM events WHERE actor_type = 'owner' AND kind = 'check' AND id < ? AND json_extract(payload, '$.retire') = ? ORDER BY id DESC LIMIT 1"),
     lifts: db.prepare('SELECT event, from_level FROM lifts WHERE precedent = ? AND event > ? ORDER BY event'),
   };
 
@@ -146,6 +148,15 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           if (!here && !((t.level ?? 'work') !== 'work' && reaches(db, project, { ...t, project: t.project }))) break;
           // One that takes back only what was never told says nothing.
           if (t.kind === 'reversal' && t.supersedes.every((id) => !knew(Number(id.slice(1))))) break;
+          // The taking back of a drop is told as what holds again, by the ruling's own number and words.
+          if (p.gives_back?.length) {
+            for (const r of p.gives_back.map((id) => store.getPrecedent(id))) {
+              if (r?.status !== 'standing' || !reader.seen(r.project, r.class) || !mine(r.scene)) continue;
+              add('rule', r.id, e.id, `${r.id}, ${at} brought back an earlier ruling: it holds again${reachOf(r.level)}.${wordsOf(r)}`);
+              if (r.words) rulesTold.set(plain(r.words.text).toLowerCase(), e.id);
+            }
+            break;
+          }
           const [group, what] = ruling(t, say);
           if (!mine(t.scene) || (short && !['rule', 'no'].includes(group))) break;
           add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}`);
@@ -153,7 +164,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           break;
         }
         case 'check': {
-          const c = q.check.get(p.retire ?? e.ref);
+          const c = q.check.get(p.retire ?? p.take_back ?? e.ref);
           const far = (x) => reaches(db, project, { level: x.level, project: x.project, identity: x.identity, outlet: x.outlet });
           if (!c) break;
           if (!here && !far(c)) {
@@ -168,7 +179,9 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           const kept = c.measure === KEPT;
           const locked = c.measure === LOCKED;
           const gone = p.retire !== undefined;
-          if (gone ? !knew(c.event) : c.status !== 'standing') break;
+          // Dropped and brought back before this chat heard of either: nothing changed for it.
+          if (gone ? !knew(c.event) || c.status === 'standing' : c.status !== 'standing') break;
+          if (p.take_back && !knew(q.dropped.get(e.id, c.id)?.id ?? Infinity)) break;
           const text = d.text && reader.seen(c.project, checkWordsClass(db, c)) ? saying(d.text) : '';
           if (kept || locked) {
             if (!here || !mine(d.scene)) break;
@@ -190,7 +203,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           // A rule in words and what measures it are one decision: told once. Measured after the rule was told,
           // it is told by itself.
           if (beside) { beside.also.push({ ref: c.id, event: e.id }); if (!gone && !beside.text.toLowerCase().includes(`"${says.toLowerCase()}"`)) beside.text += ` cut0 measures it as: ${says}.`; break; }
-          add('rule', c.id, e.id, gone ? `${c.id}, ${at} dropped a rule: ${says}.` : `${c.id}, ${at} set a rule cut0 measures${reachOf(c.level)}: ${says}.${text}`);
+          add('rule', c.id, e.id, gone ? `${c.id}, ${at} dropped a rule: ${says}.` : p.take_back ? `${c.id}, ${at} brought back a rule: it holds again${reachOf(c.level)}: ${says}.${text}` : `${c.id}, ${at} set a rule cut0 measures${reachOf(c.level)}: ${says}.${text}`);
           break;
         }
         case 'lift': {
@@ -209,9 +222,23 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           add('rule', t.id, e.id, `${t.id}, ${at} ${did}.${wordsOf(t)}`);
           break;
         }
-        case 'override':
-          if (here && p.rule && p.retire === undefined) add('rule', p.rule, e.id, `${p.rule}, ${at} set this rule aside in this film.${reader.seen(project, cls) ? saying(p.reason) : ''}`);
+        case 'override': {
+          const r = here ? q.record.get(p.retire ?? e.ref) : null;
+          const rule = r?.target;
+          if (!rule) break;
+          if (p.retire === undefined) {
+            if (r.status === 'standing') add('rule', rule, e.id, `${rule}, ${at} set this rule aside in this film.${reader.seen(project, cls) ? saying(p.reason) : ''}`);
+            break;
+          }
+          // Set aside no longer: the rule itself, as long as it still stands.
+          if (!knew(r.event)) break;
+          const t = rule.startsWith('t') ? store.getPrecedent(rule) : null;
+          const c = t ? null : q.check.get(rule);
+          if ((t ?? c)?.status !== 'standing') break;
+          const words = t ? (reader.seen(t.project, t.class) ? wordsOf(t) : '') : reader.seen(c.project, checkWordsClass(db, c)) ? saying(parse(c.data)?.text) : '';
+          add('rule', rule, e.id, `${rule}, ${at} no longer sets this rule aside in this film: it holds here again.${words}`);
           break;
+        }
         case 'verdict':
           if (!here || short) break;
           if (/^b\d+$/.test(e.ref ?? '')) {
