@@ -155,6 +155,7 @@ export function createIngest({
     },
     kick() { wakeAll(); },
     running: scheduler.running,
+    stopHidden: scheduler.stopHidden,
     idle: scheduler.idle,
     stop: scheduler.stop,
     folder,

@@ -134,7 +134,9 @@ export const ASK_WIDE = 400;
 export const ASK_LEAST = 230;
 
 // The panel, kept across drawings so the field keeps its focus and its text. `about` is the name of
-export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null, cost = null }) {
+// its bottom edge at y + most, its top never above y. `commands`: those of the panel itself, under its field, where it stands far from
+// the corner (first.js).
+export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null, cost = null, commands = [] }) {
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
     const field = h('input', { class: 'field chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
@@ -161,17 +163,19 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
     panel = h('section', { class: 'chapter-ask', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
       h('div', { class: 'ask-head' }, h('span', { class: 'ask-head-name' }), h('span', { class: 'ask-head-place' })),
       h('p', { class: 'ask-mine' }), h('p', { class: 'ask-by' }), h('div', { class: 'ask-answer' }), h('div', { class: 'ask-choices' }), h('p', { class: 'ask-cost' }),
-      h('div', { class: 'ask-field-box' }, field, h('span', { class: 'ask-model' })));
+      h('div', { class: 'ask-field-box' }, field, h('span', { class: 'ask-model' })), h('div', { class: 'ask-choices ask-commands' }));
     top.append(panel);
   }
   const [name, placeAt, mine, by, answer, choices, paid, field, model] = ['.ask-head-name', '.ask-head-place', '.ask-mine', '.ask-by', '.ask-answer', '.ask-choices', '.ask-cost', '.chapter-ask-field', '.ask-model'].map((x) => panel.querySelector(x));
   const open = !!(st.ask.on && target && place);
   if (!open) {
+    // Closed, it holds no command: what is not seen is not there to be pressed or reached either.
+    const shut = () => { panel.style.display = 'none'; panel.querySelector('.ask-commands').replaceChildren(); };
     if (panel.dataset.open === '1' && !calm && panel.style.display !== 'none') {
       // Back into its bottom left corner.
       panel.dataset.open = '0';
-      panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 140, easing: 'cubic-bezier(0.4, 0, 1, 1)' }).finished.then(() => { if (panel.dataset.open !== '1') panel.style.display = 'none'; }, () => {});
-    } else if (panel.dataset.open !== '1' || calm) { panel.dataset.open = '0'; panel.style.display = 'none'; }
+      panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 140, easing: 'cubic-bezier(0.4, 0, 1, 1)' }).finished.then(() => { if (panel.dataset.open !== '1') shut(); }, () => {});
+    } else if (panel.dataset.open !== '1' || calm) { panel.dataset.open = '0'; shut(); }
     if (field.value) field.value = '';
     return panel;
   }
@@ -215,6 +219,9 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.name ? `Ask ${to.name}` : 'Ask the agents');
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : mode === 'version' ? makesIt(to) : '';
+  const own = panel.querySelector('.ask-commands');
+  own.replaceChildren(...commands.map((c) => commandButton(c, (id) => on.chapter(id))));
+  own.style.display = commands.length ? '' : 'none';
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';
   panel.style.display = '';
   panel.dataset.open = '1';

@@ -99,6 +99,11 @@ The key for runs of projects whose `run.route` is `"fireworks"` is best kept in 
 over the file; the daemon removes it from its environment once read, but the process listing shows
 it for as long as the daemon runs ([Runs](runs.md#route)).
 
+`CUT0_CHOOSER=0` in the daemon's environment keeps it from opening the Mac's own window for choosing a
+folder; the board then takes the folder's full path in a field. It is for a cut0 whose board is read on
+another screen than its Mac's. With the data folder in a temp folder, in the example film, or started by
+a test, no window opens either.
+
 `zsh scripts/dev.zsh start | stop | status` starts, stops or checks a daemon on port 4756 (or
 `CUT0_PORT`) with data in `../cut0-data` (or `CUT0_DATA`) and its log in `daemon.log` there.
 Extra arguments to `start` go to `cut0 serve`. In a terminal, `start` also prints the one-time link

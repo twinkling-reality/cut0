@@ -38,6 +38,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { sha256 } from './redact.mjs';
 import { keyIn, withoutKeys } from './own-keys.mjs';
 import { treesOf } from './trees.mjs';
+import { callLine } from './activity-lines.mjs';
 import { jsonBufLength, getPushedIds } from './media.mjs';
 import { diskFull, undo } from './sqlite-safe.mjs';
 
@@ -1166,7 +1167,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
         return {
           lane: p.lane, model: p.model, client: p.client, state: running.length ? 'running' : active ? 'active' : 'idle', active, running,
           ...(who ? { team: who.team, agent: who.agent ?? null } : {}),
-          last_call: last ? { id: last.id, time: last.time, tool: last.tool, project: last.project, status: last.status === 0 ? null : last.status, ms: last.ms, line: said?.line ?? json(last.refusal)?.problems?.[0]?.fix ?? null } : null,
+          last_call: last ? { id: last.id, time: last.time, tool: last.tool, project: last.project, status: last.status === 0 ? null : last.status, ms: last.ms, line: callLine({ ...last, args: json(last.args), result: said }) } : null,
           calls_last_hour: db.prepare('SELECT count(*) AS n FROM calls WHERE lane = ? AND time >= ?').get(p.lane, hourAgo).n,
           checkpoint: cp ? {
             event: cp.event, time: cp.time, done: cp.done, next: cp.next, open_questions: cp.open_questions,

@@ -50,10 +50,12 @@ const UNREAD_EXT = new Set(('.braw .r3d .ari .arx .crm .insv .insp .360 .vob .wm
 // (cut0's own data and keys), never through a link. Derived folders are skipped unless derived is
 // folder that cannot be read throws, so it is never taken for an empty one; one inside it goes into
 // closed with why ({ name, why }) and is left out. Media of a kind cut0 does not read goes into unread.
-export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [], unread = [] } = {}) {
+// stop: asked before each folder; once it is true the list is what was found by then.
+export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [], unread = [], stop = null } = {}) {
   const out = [];
   const named = namesOf(names);
   const walk = async (dir) => {
+    if (stop?.()) return;
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) {
       if (dir === folder) throw e;
@@ -212,7 +214,7 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
       store.jobProgress(job.id, p, note, detail);
     };
   };
-  const servedRoots = (project) => [...store.folders(project).map((f) => f.path), path.join(dataDir, 'store')];
+  const servedRoots = (project) => [...store.folders(project, { ever: true }).map((f) => f.path), path.join(dataDir, 'store')];
   const ownFile = (p, seen = new Map()) => {
     try {
       const dir = path.dirname(p);

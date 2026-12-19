@@ -148,7 +148,7 @@ function staleness(part, look, saved, another) {
 function fileHeld(store, file) {
   if (!store.hasHolds?.()) return false;
   if (store.holdOf(null, file)) return true;
-  return store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(file).some((r) => store.heldOf(r.asset));
+  return store.db.prepare('SELECT DISTINCT asset FROM main.asset_paths WHERE path = ?').all(file).some((r) => store.heldOf(r.asset));
 }
 
 const HOW = { own: 'let cut0 make it from the clips, with cuts and their own sound alone', anyway: 'go on with it as it is', without: 'go on without it' };

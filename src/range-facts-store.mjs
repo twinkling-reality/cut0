@@ -2,6 +2,7 @@
 // Zero fixed enum on kind or label: open-vocabulary facts attached to cut0://range/<asset>/<in>-<out>,
 // supporting measured, agent, and owner sources plus peer/critic/owner verification.
 import { readRangeUri } from './time.mjs';
+import { STAYS } from './clips-out.mjs';
 import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
 import { ASSET_ID, CLASSES, round6, readTime, toRange, rangeUri } from './records.mjs';
 
@@ -445,7 +446,9 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       const where = [];
       const args = [];
       if (project && includeCrossProject) {
-        where.push("(project = ? OR (class = 'D' AND checked IN ('confirmed', 'measured') AND asset IN (SELECT asset FROM asset_paths WHERE project = ?)))");
+        // What was said of a clip in another film is read here while the clip is in this one, whether
+        // or not it is out of that one.
+        where.push(`((project = ? AND ${STAYS('range_facts')}) OR (class = 'D' AND checked IN ('confirmed', 'measured') AND asset IN (SELECT asset FROM asset_paths WHERE project = ?)))`);
         args.push(project, project);
       } else if (project) {
         where.push('project = ?');
@@ -456,7 +459,7 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
       if (checked) { where.push('checked = ?'); args.push(checked); }
       if (live) where.push('superseded_by IS NULL');
       if (overlap) { where.push('from_s <= ? AND to_s >= ?'); args.push(overlap[1], overlap[0]); }
-      return all(`SELECT * FROM range_facts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY asset, from_s, event LIMIT ?`, ...args, limit).map(rowOut);
+      return all(`SELECT * FROM ${project && includeCrossProject ? 'main.' : ''}range_facts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY asset, from_s, event LIMIT ?`, ...args, limit).map(rowOut);
     },
   };
 }
@@ -469,7 +472,7 @@ export function applyRangeFacts({ db, index }, ev, p) {
     const analyzer = p.analyzer ?? ev.actor_tool ?? ev.actor ?? null;
     const analyzerVersion = p.analyzer_version ?? ev.actor_version ?? null;
     const runId = p.run_id ?? ev.run ?? null;
-    db.prepare(`INSERT INTO range_facts (
+    db.prepare(`INSERT INTO main.range_facts (
       id, event, time, project, author, actor_type, asset, subject, t_in, t_out, from_s, to_s,
       kind, label, value, raw, confidence, source, analyzer, analyzer_version, run_id,
       checked, checked_by, checked_by_type, checked_at, checked_note,
@@ -485,7 +488,7 @@ export function applyRangeFacts({ db, index }, ev, p) {
       p.note ?? null, p.supersedes ?? null, ev.class,
     );
     if (p.supersedes) {
-      db.prepare('UPDATE range_facts SET superseded_by = ? WHERE id = ?').run(ev.ref, p.supersedes);
+      db.prepare('UPDATE main.range_facts SET superseded_by = ? WHERE id = ?').run(ev.ref, p.supersedes);
     }
     // Index open-vocabulary kind, label, and note into FTS (never lyric text: lyric_line facts carry no raw lyrics).
     const parts = [p.kind.replace(/[_.-]+/g, ' '), p.label ?? '', p.note ?? ''];
@@ -494,7 +497,7 @@ export function applyRangeFacts({ db, index }, ev, p) {
     return true;
   }
   if (ev.kind === 'range_fact_check') {
-    db.prepare(`UPDATE range_facts SET checked = ?, checked_by = ?, checked_by_type = ?, checked_at = ?, checked_note = ? WHERE id = ?`)
+    db.prepare(`UPDATE main.range_facts SET checked = ?, checked_by = ?, checked_by_type = ?, checked_at = ?, checked_note = ? WHERE id = ?`)
       .run(p.checked, ev.actor, ev.actor_type, ev.time, p.note ?? null, p.fact);
     return true;
   }
@@ -509,9 +512,9 @@ export function activeGuidanceFactsByAsset(db, project, { canSee = () => true, i
   if (!hasTbl) return out;
   const rows = includeCrossProject
     ? db.prepare(`SELECT id, project, asset, from_s, to_s, kind, label, value, confidence, source, checked, class, note
-        FROM range_facts
+        FROM main.range_facts
         WHERE superseded_by IS NULL AND checked IN ('confirmed', 'measured')
-          AND (project = ? OR (class = 'D' AND asset IN (SELECT asset FROM asset_paths WHERE project = ?)))
+          AND ((project = ? AND ${STAYS('range_facts')}) OR (class = 'D' AND asset IN (SELECT asset FROM asset_paths WHERE project = ?)))
         ORDER BY asset, from_s, event`).all(project, project)
     : db.prepare(`SELECT id, project, asset, from_s, to_s, kind, label, value, confidence, source, checked, class, note
         FROM range_facts

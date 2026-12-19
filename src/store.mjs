@@ -33,7 +33,8 @@ import { eventList, createActivity } from './activity.mjs';
 import { keyIn, keyRefusal } from './own-keys.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { LATEST_WITH } from './moment-search.mjs';
-import { byRun, newestRuns } from './newest.mjs';
+import { forgetAll, newestRuns } from './newest.mjs';
+import { STAYS, anyOut, hide, moves, outAgain, rowsByRun, settle } from './clips-out.mjs';
 import { checkDraft, checkProposalDraft } from './learning.mjs';
 import { classFrom, eventClass } from './private-source.mjs';
 import { levelStore } from './levels.mjs';
@@ -142,13 +143,16 @@ export function openStore(file, {
     asset: db.prepare('SELECT * FROM assets WHERE id = ?'),
     assetPath: db.prepare('SELECT * FROM asset_paths WHERE project = ? AND path = ?'),
     inProject: db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND asset = ? LIMIT 1'),
-    pathsOf: db.prepare('SELECT path FROM asset_paths WHERE asset = ?'),
-    assetsAt: db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?'),
+    // A hold reaches a clip that is out of its film too (clips-out.mjs).
+    pathsOf: db.prepare('SELECT path FROM main.asset_paths WHERE asset = ?'),
+    assetsAt: db.prepare('SELECT DISTINCT asset FROM main.asset_paths WHERE path = ?'),
+    everAt: db.prepare('SELECT project, path, reference FROM main.asset_paths WHERE asset = ? ORDER BY event'),
     assetPaths: db.prepare('SELECT project, path, reference FROM asset_paths WHERE asset = ? ORDER BY event'),
     assetPathsIn: db.prepare('SELECT project, path, reference FROM asset_paths WHERE asset = ? AND project = ? ORDER BY event'),
     claim: db.prepare('SELECT * FROM claims WHERE id = ?'),
     observation: db.prepare('SELECT * FROM observations WHERE id = ?'),
     run: db.prepare('SELECT * FROM runs WHERE id = ?'),
+    runAtAll: db.prepare('SELECT * FROM main.runs WHERE id = ?'),
     postRow: db.prepare('SELECT * FROM posts WHERE id = ?'),
     postByKey: db.prepare('SELECT id FROM posts WHERE lane = ? AND key = ?'),
     mediaRows: db.prepare('SELECT n, data FROM media WHERE post = ? ORDER BY n'),
@@ -157,7 +161,7 @@ export function openStore(file, {
     laneRow: db.prepare('SELECT * FROM lanes WHERE name = ?'),
     hold: db.prepare('SELECT * FROM holds WHERE key = ?'),
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
-    job: db.prepare('SELECT * FROM jobs WHERE id = ?'),
+    job: db.prepare('SELECT * FROM main.jobs WHERE id = ?'),
     lastJob: db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs WHERE project = ?'),
     projectAssetCounts: db.prepare('SELECT a.type, count(DISTINCT a.id) AS n FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? GROUP BY a.type'),
     progGet: db.prepare('SELECT * FROM live_progress WHERE scope = ? AND key = ?'),
@@ -230,6 +234,15 @@ export function openStore(file, {
   // that fails, they are before the next write.
   let depth = 0;
   let moved = false;
+  // The films of this write in which clips may have left or come back (clips-out.mjs), worked out once
+  // at its end, as part of it.
+  const unsettled = new Set();
+  let resettled = false;
+  function settleNow() {
+    for (const project of unsettled) if (settle(db, project)) resettled = true;
+    unsettled.clear();
+    if (resettled) forgetAll(db);
+  }
   let reread = false;
   function readAgain() {
     reread = true;
@@ -283,12 +296,15 @@ export function openStore(file, {
     try {
       out = fn();
       if (!db.isTransaction) throw new Error(UNDONE);
+      settleNow();
       const tables = tablesNow();
       db.exec('COMMIT');
       if (ours) tablesAt = tables;
     } catch (e) {
       head = before;
       moved = false;
+      unsettled.clear();
+      if (resettled) forgetAll(db);
       try { readAgain(); } catch { /* before the next write */ }
       // The events that were rolled back were never written by the call.
       const seen = eventList();
@@ -299,6 +315,7 @@ export function openStore(file, {
       throw e;
     } finally {
       depth--;
+      resettled = false;
     }
     if (moved) keepHead();
     return out;
@@ -356,6 +373,7 @@ export function openStore(file, {
     head = { id, hash };
     moved = true;
     applyEvent(db, vq, row);
+    if (row.project && moves(kind, payload)) unsettled.add(row.project);
     authApply(row);
     eventList()?.push({ id, ref, kind, class: row.class, supersedes: typeof payload?.supersedes === 'string' ? payload.supersedes : null });
     if (watch) relays.after(watch);
@@ -628,7 +646,7 @@ export function openStore(file, {
       chain: { ok: true, events: res.events, head: res.head, keyed: res.keyed },
       // The tables that were not as the log says are put right; the others stay as they are.
       views() {
-        if (made) fillTables(db, res.fill, made, tx);
+        if (made) { fillTables(db, res.fill, made, tx); forgetAll(db); }
         made = null;
         viewsVerified = true;
         cachedViewDigestsHash = res.digestHash;
@@ -1041,10 +1059,11 @@ export function openStore(file, {
         return { added: !seen };
       });
     },
-    folders(project) {
-      return db.prepare('SELECT path, reference FROM folders WHERE project = ? ORDER BY event').all(project).map((f) => ({ path: f.path, reference: !!f.reference }));
+    // The folders of a film. ever: with those taken out of it, whose files a clip that stays is read from.
+    folders(project, { ever = false } = {}) {
+      return db.prepare(`SELECT path, reference FROM ${ever ? 'main.' : ''}folders WHERE project = ? ORDER BY event`).all(project).map((f) => ({ path: f.path, reference: !!f.reference }));
     },
-    allFolders() { return db.prepare('SELECT DISTINCT path FROM folders').all().map((r) => r.path); },
+    allFolders({ ever = true } = {}) { return db.prepare(`SELECT DISTINCT path FROM ${ever ? 'main.' : ''}folders`).all().map((r) => r.path); },
 
     // ---------- assets ----------
 
@@ -1066,8 +1085,9 @@ export function openStore(file, {
     assetHash(env, id, sha) { return tx(() => append({ ...env, ref: id, class: 'D', about: { asset: id } }, 'asset-hash', { sha256: sha })); },
     getAsset(id) { return assetOut(q.asset.get(id)); },
     inProject(project, id) { return !!q.inProject.get(project, id); },
-    assetPaths(id, project) {
-      return (project ? q.assetPathsIn.all(id, project) : q.assetPaths.all(id)).map((r) => ({ project: r.project, path: r.path, reference: !!r.reference }));
+    assetPaths(id, project, { ever = false } = {}) {
+      // ever: where its files were found in any film, also one it is out of.
+      return (ever ? q.everAt.all(id) : project ? q.assetPathsIn.all(id, project) : q.assetPaths.all(id)).map((r) => ({ project: r.project, path: r.path, reference: !!r.reference }));
     },
     assetFirstPaths(project) {
       const map = new Map();
@@ -1095,11 +1115,9 @@ export function openStore(file, {
       return db.prepare(`SELECT a.*, min(p.event) AS first FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE ${where.join(' AND ')}
         GROUP BY a.id ORDER BY first`).all(...args).map(assetOut);
     },
+    // Every path cut0 knows, also of what was taken out: they are withheld from agents (door-filter.mjs).
     allPaths() {
-      return [
-        ...db.prepare('SELECT path FROM asset_paths').all().map((r) => r.path),
-        ...db.prepare('SELECT DISTINCT path FROM folders').all().map((r) => r.path),
-      ];
+      return [...db.prepare('SELECT path FROM main.asset_paths').all().map((r) => r.path), ...store.allFolders()];
     },
 
     // ---------- holds, keyed by the file (content id and real path), never by post ----------
@@ -1190,7 +1208,7 @@ export function openStore(file, {
       return tx(() => append({ ...env, project, ref: (id) => `r${id}`, about: asset ? { asset } : undefined, class: 'D' }, 'run', { params })).ref;
     },
     observe(runId, items) {
-      const run = q.run.get(runId);
+      const run = q.runAtAll.get(runId);
       if (!run) throw new Error(`no run ${runId}`);
       const env = { actor: run.extractor, type: 'extractor', tool: run.tool, version: run.version, project: run.project, run: runId };
       return appendEvents(items.map((o) => ({
@@ -1229,15 +1247,16 @@ export function openStore(file, {
       if (run) { where.push('o.run = ?'); args.push(run); }
       if (overlap) { where.push('o.in_s < ? AND o.out_s > ?'); args.push(overlap[1], overlap[0]); }
       const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const byRuns = rowsByRun(db, 'o');
       let rows;
       if (latest) {
         const newest = db.prepare(`SELECT DISTINCT o.project, o.asset, o.name FROM observations o ${filter}`).all(...args)
           .map((k) => [k.project, k.asset, k.name, newestOf(k.project, k.asset, k.name)]).filter((k) => k[3]);
-        rows = newest.length ? db.prepare(`SELECT o.* FROM json_each(?) n CROSS JOIN observations o ${byRun(db)}
+        rows = newest.length ? db.prepare(`SELECT o.* FROM json_each(?) n CROSS JOIN ${byRuns.from}
           ON o.run = n.value ->> 3 AND o.asset IS n.value ->> 1 AND o.project = n.value ->> 0 AND o.name = n.value ->> 2
-          ${filter} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(JSON.stringify(newest), ...args, limit) : [];
+          WHERE ${[...where, byRuns.stays].join(' AND ')} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(JSON.stringify(newest), ...args, limit) : [];
       } else {
-        rows = db.prepare(`SELECT o.* FROM observations o ${run ? byRun(db) : ''} ${filter} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(...args, limit);
+        rows = db.prepare(`SELECT o.* FROM ${run ? `${byRuns.from} WHERE ${[...where, byRuns.stays].join(' AND ')}` : `observations o ${filter}`} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(...args, limit);
       }
       return rows.map((r) => observationOut(r, { full }));
     },
@@ -1660,7 +1679,8 @@ export function openStore(file, {
           const begins = i === a.length - 1 && t.length >= 3;
           return `(${[`"${t}"${begins ? '*' : ''}`, ...named(t, begins)].join(' OR ')})`;
         }).join(' AND ');
-      const where = [`${from} MATCH ?`];
+      // The words of a clip that is out of its film are not found; why a version was made still is.
+      const where = [`${from} MATCH ?`, ...(reasons ? [] : [STAYS('search')])];
       const args = [match];
       if (project) { where.push("(project = ? OR project = '')"); args.push(project); }
       if (types?.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
@@ -1675,10 +1695,10 @@ export function openStore(file, {
     // later: behind everything else (LATER_TIER). Asked for again in the usual way, it takes its usual place.
     enqueueJob({ project = null, ref = null, kind, after = [], data = {}, later = false }) {
       const live = kind === 'post-media' && Number.isInteger(data?.n)
-        ? db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND json_extract(data, '$.n') = ? AND status IN ('queued', 'running')").get(kind, ref, project, data.n)
-        : db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
+        ? db.prepare("SELECT id FROM main.jobs WHERE kind = ? AND ref IS ? AND project IS ? AND json_extract(data, '$.n') = ? AND status IN ('queued', 'running')").get(kind, ref, project, data.n)
+        : db.prepare("SELECT id FROM main.jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
       if (live) {
-        if (!later) db.prepare("UPDATE jobs SET tier = ? WHERE id = ? AND status = 'queued' AND tier >= ?").run(planOf(kind, data)[1], live.id, LATER_TIER);
+        if (!later) db.prepare("UPDATE main.jobs SET tier = ? WHERE id = ? AND status = 'queued' AND tier >= ?").run(planOf(kind, data)[1], live.id, LATER_TIER);
         return jobOut(q.job.get(live.id));
       }
       return tx(() => {
@@ -1686,7 +1706,7 @@ export function openStore(file, {
         const open = deps.filter((id) => !FINISHED.has(q.job.get(id)?.status ?? 'done'));
         const [resource, usual] = planOf(kind, data);
         const tier = later ? LATER_TIER : usual;
-        const r = db.prepare('INSERT INTO jobs (project, ref, kind, status, after, data, created, resource, tier, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        const r = db.prepare('INSERT INTO main.jobs (project, ref, kind, status, after, data, created, resource, tier, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(project, ref, kind, 'queued', JSON.stringify(deps), JSON.stringify(data), new Date().toISOString(), resource, tier, open.length);
         const id = Number(r.lastInsertRowid);
         const dep = db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)');
@@ -1707,11 +1727,11 @@ export function openStore(file, {
       return jobOut(best);
     },
     startJob(id) {
-      db.prepare("UPDATE jobs SET status = 'running', started = ?, attempts = attempts + 1, progress = 0 WHERE id = ?").run(new Date().toISOString(), id);
+      db.prepare("UPDATE main.jobs SET status = 'running', started = ?, attempts = attempts + 1, progress = 0 WHERE id = ?").run(new Date().toISOString(), id);
       return jobOut(q.job.get(id));
     },
     jobProgress(id, progress, note, detail = null) {
-      db.prepare('UPDATE jobs SET progress = ?, note = coalesce(?, note) WHERE id = ?').run(Math.max(0, Math.min(1, progress)), note ?? null, id);
+      db.prepare('UPDATE main.jobs SET progress = ?, note = coalesce(?, note) WHERE id = ?').run(Math.max(0, Math.min(1, progress)), note ?? null, id);
       if (detail && typeof detail === 'object') {
         const row = q.job.get(id);
         setProgress('job', String(id), { project: row?.project ?? null, ...(note ? { note } : {}), ...detail });
@@ -1725,7 +1745,7 @@ export function openStore(file, {
       const frac = typeof detail.progress === 'number' && Number.isFinite(detail.progress)
         ? Math.max(0, Math.min(1, detail.progress))
         : (p.total > 0 ? Math.max(0, Math.min(1, completed / p.total)) : row.progress);
-      db.prepare('UPDATE jobs SET progress = ?, note = coalesce(?, note) WHERE id = ?').run(frac, detail.note ?? null, id);
+      db.prepare('UPDATE main.jobs SET progress = ?, note = coalesce(?, note) WHERE id = ?').run(frac, detail.note ?? null, id);
       return p;
     },
     setProgress,
@@ -1760,10 +1780,10 @@ export function openStore(file, {
       const merged = data ? JSON.stringify({ ...JSON.parse(row.data), ...data }) : row.data;
       const out = tx(() => {
         const endedAt = new Date().toISOString();
-        db.prepare('UPDATE jobs SET status = ?, ended = ?, error = ?, note = coalesce(?, note), progress = ?, data = ? WHERE id = ?')
+        db.prepare('UPDATE main.jobs SET status = ?, ended = ?, error = ?, note = coalesce(?, note), progress = ?, data = ? WHERE id = ?')
           .run(status, endedAt, error, note, status === 'done' ? 1 : row.progress, merged, id);
         if (FINISHED.has(status)) {
-          db.prepare('UPDATE jobs SET waiting = waiting - 1 WHERE id IN (SELECT job FROM job_deps WHERE dep = ?)').run(id);
+          db.prepare('UPDATE main.jobs SET waiting = waiting - 1 WHERE id IN (SELECT job FROM job_deps WHERE dep = ?)').run(id);
           db.prepare('DELETE FROM job_deps WHERE dep = ?').run(id);
           q.progStopJob.run(endedAt, String(id));
         }
@@ -1779,23 +1799,23 @@ export function openStore(file, {
       try { data = JSON.parse(row.data); } catch {}
       const [resource, tier] = planOf(row.kind, data);
       // Why it failed goes with the error: what it ends as now is not held against the run before.
-      return db.prepare(`UPDATE jobs SET status = 'queued', error = NULL, data = json_remove(data, '$.why', '$.saw'), note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
+      return db.prepare(`UPDATE main.jobs SET status = 'queued', error = NULL, data = json_remove(data, '$.why', '$.saw'), note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
         WHERE id = ? AND status = 'failed'`).run(note ?? null, resource, tier, id).changes === 1;
     },
     waitOn(job, dep) {
       if (job === dep || FINISHED.has(q.job.get(dep)?.status ?? 'done') || q.job.get(job)?.status !== 'queued') return false;
       if (!db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)').run(job, dep).changes) return false;
-      db.prepare('UPDATE jobs SET waiting = waiting + 1 WHERE id = ?').run(job);
+      db.prepare('UPDATE main.jobs SET waiting = waiting + 1 WHERE id = ?').run(job);
       return true;
     },
     requeueRunning() {
-      const n = db.prepare("UPDATE jobs SET status = 'queued', note = 'restarted after the daemon stopped' WHERE status = 'running'").run().changes;
+      const n = db.prepare("UPDATE main.jobs SET status = 'queued', note = 'restarted after the daemon stopped' WHERE status = 'running'").run().changes;
       if (n) q.progRequeueJobs.run(new Date().toISOString());
       return n;
     },
     getJob(id) { return jobOut(q.job.get(id)); },
     jobFor(kind, ref, project) {
-      return jobOut(db.prepare('SELECT * FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? ORDER BY id DESC LIMIT 1').get(kind, ref, project ?? null));
+      return jobOut(db.prepare('SELECT * FROM main.jobs WHERE kind = ? AND ref IS ? AND project IS ? ORDER BY id DESC LIMIT 1').get(kind, ref, project ?? null));
     },
     listJobs({ project, ref, status, limit = 500 } = {}) {
       const where = [];
@@ -2010,7 +2030,7 @@ export function openStore(file, {
 
     snapshot() { return snapshotViews(db); },
     rebuild() {
-      tx(() => { vq = rebuildAllViews(db, q.allEvents, onStep); });
+      tx(() => { vq = rebuildAllViews(db, q.allEvents, onStep); hide(db); forgetAll(db); });
       viewsVerified = true;
     },
     viewDigests() { return computeViewDigests(db); },
@@ -2087,6 +2107,9 @@ export function openStore(file, {
     sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread, threadsOver: store.threadsOver,
   }));
   // The check that comes next fills them again (checksNext): checkInParts or rebuildViews.
-  if (stale && !checksNext) { store.rebuild(); stale = false; }
+  if (stale) { if (!checksNext) { store.rebuild(); stale = false; } }
+  // Clips that are out of a film: with nothing written since the last stop, only the views are missing.
+  else if (!fastPath && anyOut(db)) tx(() => { if (outAgain(db)) cachedViewDigestsHash = null; });
+  hide(db);
   return store;
 }

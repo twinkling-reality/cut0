@@ -585,7 +585,7 @@ test('the stream: event-stream headers, hello first, then each door call as it h
     const no = await tool(d, lane, 'find', { project: 'nowhere', text: 'quiet' });
     assert.equal(no.status, 404, no.text);
     const refused = await waitFor(() => kept(s.messages()).find((m) => m.event === 'call' && m.json.project === 'nowhere'));
-    assert.equal(refused.json.line, 'Searched the project memory for "quiet" (refused)');
+    assert.equal(refused.json.line, 'Searched the project memory for "quiet" (not allowed)');
     await waitFor(() => s.messages().some((m) => m.comment));
   } finally { shut(s); }
 });

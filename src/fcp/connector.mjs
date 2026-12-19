@@ -760,7 +760,7 @@ function readInChild(input, log, { maxStdoutBytes = MAX_CHILD_STDOUT, timeoutMs 
 async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [], ids = {}, playedUids = [], log = () => {} }) {
   const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
   const storeDir = path.join(dataDir, 'store');
-  const ownRoots = () => [...store.folders(project).map((f) => realOrNull(f.path)), realOrNull(storeDir)].filter(Boolean);
+  const ownRoots = () => [...store.folders(project, { ever: true }).map((f) => realOrNull(f.path)), realOrNull(storeDir)].filter(Boolean);
   let probeActor = null;
   let hashActor = null;
   let addedCount = 0;

@@ -54,6 +54,8 @@ export function kept(name, make, next, { also = () => '', say = (v) => v } = {})
       all.set(db, (of = {
         head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'), hashAt: db.prepare('SELECT hash FROM events WHERE id = ?'),
         kinds: db.prepare('SELECT DISTINCT kind FROM events WHERE id > ?'), films: new Map(),
+        // What is still written of a clip that is out (clips-out.mjs) is in no full read.
+        late: db.prepare('SELECT 1 FROM main.clips_out o JOIN events e ON e.project = o.project AND e.about_asset = o.asset WHERE o.project = ? AND e.id > ? LIMIT 1'),
       }));
     }
     const { id, hash } = of.head.get() ?? { id: 0, hash: null };
@@ -63,7 +65,7 @@ export function kept(name, make, next, { also = () => '', say = (v) => v } = {})
     of.films.delete(project);
     // Events that were undone, as after a failed write, leave their numbers to others: then it starts again.
     const on = was && was.beside === beside && was.id <= id && (was.id === 0 || of.hashAt.get(was.id)?.hash === was.hash)
-      && of.kinds.all(was.id).every((e) => KNOWN.has(e.kind));
+      && of.kinds.all(was.id).every((e) => KNOWN.has(e.kind)) && !of.late.get(project, was.id);
     const value = (on ? next(store, project, was.value, was.id) : null) ?? make(store, project);
     of.films.set(project, { id, hash, beside, value });
     return value;
@@ -85,6 +87,14 @@ export function forgettable() {
 }
 
 const plain = (key, v) => (v instanceof Map ? { map: [...v] } : v instanceof Set ? { set: [...v] } : v);
+
+// Everything kept of the films of this store is made again when it is next asked for, and what was made
+// from it: for when clips left a film, or are back in it, which no event says of itself.
+export function forgetAll(db) {
+  for (const t of things) t.films(db).clear();
+  turn++;
+  for (const empty of answers) empty();
+}
 
 // Each thing kept of the films of this store, held beside a full read. What is not the same is emptied, with
 // the answers made from it, and told: [{ what, project }]. One thing of one film at a time: between two of them others are answered.

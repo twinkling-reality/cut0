@@ -21,6 +21,7 @@ import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
+import { chooseFolder, nameOfFolder, lookIn, saidOf } from './choose-folder.js';
 import { readMovie, movieAct } from './movie.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
@@ -64,6 +65,12 @@ const st = {
   // While the film holds nothing: what its footage and its chats are (first.js), read again until
   // the folders are in; null before the first read.
   first: null,
+  // The folder he chose there, while it is looked at and added (busy), or one cut0 could not take, with
+  // why: { folder, name, line, fault, busy }.
+  chosen: null,
+  // The folder he just added, till he does anything else: { project, folder }; and the name the film has
+  // from one he took out again.
+  undo: null, outName: null,
 };
 
 // A part has a picture to come when its preview names one that did not fail.
@@ -236,17 +243,114 @@ async function readFirst() {
 const firstMinute = () => !!st.first && !st.film.root.children.length;
 // What waits there comes before the act, but for a suggested rule: nothing waits on that.
 const firstWaits = () => nextOf(st.waiting.filter((x) => x.kind !== 'rule' || !firstOf(st.first).act), { inHand: chosenOf(st)?.thing?.key ?? null, passed: st.chap.passed });
+// The one act of the state he is in: a folder chosen in the Mac's own window, the film in a sentence in the
+// one panel, or Settings where a chat is connected.
 function firstAct(act = null) {
   if (st.gone || st.ask.on || !firstMinute()) return;
+  if (st.chosen && !act) return chooseFootage();
   const first = { ...firstOf(st.first), ...(act ? { act } : {}) };
   if (first.act === 'connect') return goView('settings', 'connected');
   if (first.act === 'again') return tryAgain(first.path);
   if (!first.act) return;
+  if (first.act === 'add') return chooseFootage();
+  openFirst(first);
+}
+function openFirst(first) {
   // A folder that gave nothing is added again: its path is there already.
   Object.assign(st.ask, { on: true, mode: first.act, pick: null, line: null, text: first.act === 'add' ? first.path ?? '' : '', at: 0, to: 0 });
   draw();
   root.querySelector('.chapter-ask-field')?.focus();
   root.querySelector('.chapter-ask-field')?.select();
+}
+// The folder his footage is in. Choosing it is the yes: it is added at once, and its name and how many
+// clips are in it stand in the empty place meanwhile. One cut0 cannot take stands there with why, and the
+// place goes on asking. Cancelled, the screen is as it was. Where no window can open, the path is typed.
+async function chooseFootage() {
+  if (st.chosen?.busy) return;
+  let folder = null;
+  let name = null;
+  // With clips there by now, or a version, the words stand where the film's do.
+  const not = (line) => {
+    const place = folder && firstMinute() && !st.first.clips.length;
+    st.chosen = place ? { folder, name, line, fault: true } : null;
+    if (!place) st.said = line;
+    draw();
+  };
+  try {
+    const a = await chooseFolder(api);
+    if (!a || st.gone) return;
+    if (a.none) { if (!st.ask.on && firstMinute()) openFirst({ act: 'add', path: firstOf(st.first).path }); return; }
+    folder = a.folder;
+    name = nameOfFolder(folder);
+    st.said = '';
+    st.chosen = { folder, name, busy: true };
+    draw();
+    const look = await lookIn(api, folder, st.project);
+    st.chosen = { folder, name, line: look.line, fault: look.fault, busy: look.ready };
+    draw();
+    if (!look.ready) return;
+    const r = await addFolder(folder);
+    if (r.refused) return not(saidOf(r.refused));
+    st.chosen = null;
+    await showAdded(r.project);
+  } catch (e) {
+    if (gone(e)) return;
+    // Not added, and why.
+    not(e instanceof Refused ? saidOf(e.line) : 'cut0 could not be reached. Nothing was added.');
+  }
+}
+// The way back from a folder cut0 could not take to the screen as it was.
+function leaveChosen() {
+  if (st.chosen?.busy) return;
+  st.chosen = null;
+  draw();
+}
+async function showAdded(project) {
+  madeElsewhere = false;
+  if (project === st.project) { await reread(); draw(); } else await openFilm(project);
+}
+// A folder of footage added by the owner's own ingest (src/ingest/owner.mjs). The first folder makes the
+// film, named after the folder. { project }, or { refused } when it was taken and could not be started.
+async function addFolder(folder) {
+  const made = st.project ? null : filmFrom(folder, ((await api.read('/api/board/state')).projects ?? []).map((p) => p.id));
+  const project = st.project ?? made.id;
+  // A film that still has the name of a folder he took out again takes the new one's.
+  const named = made?.title ?? (st.outName && st.outName === st.title ? filmFrom(folder).title : null);
+  const add = (title) => api.act([{ op: 'ingest', project, folder, ...(made ? { title } : {}) }, ...(!made && title ? [{ op: 'project_title', project, title }] : [])]);
+  // A folder whose name cannot be a film's (one that reads as a file's) gives the film a plain one.
+  const r = await add(named).catch((e) => { if (named && e.problems?.some((p) => p.field === 'title')) return add(PLAIN_TITLE); throw e; });
+  if (r?.ingest?.refused) return { refused: r.ingest.refused };
+  if (!made && named) st.title = named;
+  st.undo = { project, folder };
+  return { project };
+}
+// Right after a folder is added it can be taken out again with one key, until he does anything else.
+const undoOf = () => (firstMinute() && st.undo?.project === st.project && st.first.folders.some((f) => f.path === st.undo.folder) ? st.undo : null);
+async function takeOut() {
+  const u = undoOf();
+  if (!u || st.opBusy) return;
+  st.opBusy = true;
+  st.undo = null;
+  st.said = '';
+  try {
+    await api.act([{ op: 'take_out', ...u }]);
+    st.outName = st.title;
+  } catch (e) {
+    if (gone(e)) return;
+    st.undo = u;
+    st.said = e instanceof Refused ? saidOf(e.line) : 'cut0 could not be reached. Nothing was changed.';
+  } finally { st.opBusy = false; }
+  await reread();
+  draw();
+}
+for (const what of ['keydown', 'click']) {
+  addEventListener(what, (ev) => {
+    if (!st.undo || ev.metaKey || ['Shift', 'Control', 'Alt', 'CapsLock'].includes(ev.key)) return;
+    if (what === 'click' ? ev.target.closest?.('[data-command="undo"]') : ev.key.toLowerCase() === 'z') return;
+    // Drawn once what he did is done, so that a button under the pointer is still there for it.
+    st.undo = null;
+    setTimeout(draw, 0);
+  }, true);
 }
 // A folder where something failed, tried again by the engine, which looks at the Mac and the files
 // first. What is wrong still stands there with its fix, so a refusal that says only that says less.
@@ -264,6 +368,7 @@ async function tryAgain(folder) {
   await reread();
   draw();
 }
+// Return in that panel; a refusal stands in it with what was typed.
 async function firstSend() {
   const mode = st.ask.mode;
   const text = mode === 'add' ? pathOf(st.ask.text) : st.ask.text.trim();
@@ -276,12 +381,9 @@ async function firstSend() {
     if (mode === 'premise') await api.act([{ op: 'project_premise', project, premise: text }]);
     else if (mode === 'ask') await api.act([{ op: 'ask_agent', project, text, lane: st.first.chats[0].lane }]);
     else {
-      const made = project ? null : filmFrom(text, ((await api.read('/api/board/state')).projects ?? []).map((p) => p.id));
-      const add = (title) => api.act([{ op: 'ingest', project: project ?? made.id, folder: text, ...(title ? { title } : {}) }]);
-      // A folder whose name cannot be a film's (one that reads as a file's) gives the film a plain one.
-      const r = await add(made?.title).catch((e) => { if (made && e.problems?.some((p) => p.field === 'title')) return add(PLAIN_TITLE); throw e; });
-      if (r?.ingest?.refused) return say1(r.ingest.refused);
-      project ??= made.id;
+      const r = await addFolder(text);
+      if (r.refused) return say1(r.refused);
+      project = r.project;
     }
   } catch (e) {
     if (gone(e)) { st.ask.busy = false; return; }
@@ -290,7 +392,7 @@ async function firstSend() {
   st.ask.busy = false;
   madeElsewhere = false;
   on.askCancel();
-  if (project === st.project) await reread(); else await openFilm(project);
+  await showAdded(project);
 }
 
 // The preview Play asked for is made when asked, and asked about again in a few seconds while it is
@@ -523,7 +625,7 @@ addEventListener('keydown', (ev) => {
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
   // Return on the one place of a film with nothing in it does its act.
   if (ev.key === 'Enter' && firstMinute() && !chosenOf(st)) { ev.preventDefault(); on.first(); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', p: 'post', P: 'post', c: 'change', C: 'change', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', p: 'post', P: 'post', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -581,7 +683,8 @@ function chapterDo(id) {
   if (id === 'agents') { if (st.ask.on) on.askCancel(); goView('agents'); return; }
   if (firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
   // Esc from a question of a film with nothing in it, back to its footage.
-  if (firstMinute() && id === 'escape') { goTo({}); draw(); return; }
+  if (id === 'undo') return takeOut();
+  if (firstMinute() && id === 'escape') { if (st.chosen) return leaveChosen(); goTo({}); draw(); return; }
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
@@ -695,7 +798,7 @@ async function answer(x, question, { send, done }) {
 function goNext(pointer = false) {
   if (st.gone || !st.read || st.ask.on) return;
   // A film with nothing in it and nothing waiting: the one act that comes next.
-  if (firstMinute() && !firstWaits()) { if (Object.values(VIEWS).some((v) => v.isOpen())) goView('film'); else on.first(); return; }
+  if (firstMinute() && (st.chosen || !firstWaits())) { if (Object.values(VIEWS).some((v) => v.isOpen())) goView('film'); else on.first(); return; }
   const there = !Object.values(VIEWS).some((v) => v.isOpen());
   const inHand = there ? chosenOf(st)?.thing?.key ?? null : null;
   if (inHand) st.chap.passed.add(inHand);
@@ -1143,7 +1246,7 @@ function live() {
     if (!st.project) {
       if (msg.event !== 'event') return;
       clearTimeout(opening);
-      opening = setTimeout(() => { if (st.project) return; if (st.ask.on) madeElsewhere = true; else openFilm().catch(() => {}); }, QUIET_MS);
+      opening = setTimeout(() => { if (st.project) return; if (st.ask.on || st.chosen?.busy) madeElsewhere = true; else { st.chosen = null; openFilm().catch(() => {}); } }, QUIET_MS);
       return;
     }
     st.agents?.message(msg);

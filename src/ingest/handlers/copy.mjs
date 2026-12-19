@@ -186,7 +186,7 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     const rows = store.db.prepare('SELECT t, model, dim, vec FROM visual_embeddings WHERE project = ? AND asset = ?').all(project, source.id);
     const mine = store.db.prepare('SELECT count(*) AS c FROM visual_embeddings WHERE project = ? AND asset = ?').get(project, asset.id).c;
     if (!rows.length || mine) return null;
-    const put = store.db.prepare('INSERT OR REPLACE INTO visual_embeddings (project, asset, t, model, dim, vec, created) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const put = store.db.prepare('INSERT OR REPLACE INTO main.visual_embeddings (project, asset, t, model, dim, vec, created) VALUES (?, ?, ?, ?, ?, ?, ?)');
     const now = new Date().toISOString();
     store.atomic(() => { for (const r of rows) put.run(project, asset.id, shift.at(r.t), r.model, r.dim, r.vec, now); });
     return { note: `${note} (${rows.length} pictures)`, data: { carried_from: source.id } };

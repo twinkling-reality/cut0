@@ -2,7 +2,8 @@
 import { Refusal, checkProjectId } from '../refusal.mjs';
 import { PRIVATE } from '../graph.mjs';
 import { round6 } from '../records.mjs';
-import { byRun, forgettable, newestRuns } from '../newest.mjs';
+import { forgettable, newestRuns } from '../newest.mjs';
+import { rowsByRun } from '../clips-out.mjs';
 import { overlaps } from '../holds.mjs';
 import { FILM, SCENE_ID } from '../scenes.mjs';
 import { ZERO, finalCut } from '../scene-tree.mjs';
@@ -663,7 +664,8 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
   for (const arr of byRunKey.values()) arr.reverse();
   const { db } = readStore;
   const newestRun = newestRuns(db);
-  const libraryRows = db.prepare(`SELECT * FROM observations ${byRun(db)} WHERE run = ? AND asset = ? AND project = ? ORDER BY event`);
+  const read = rowsByRun(db);
+  const libraryRows = db.prepare(`SELECT * FROM ${read.from} WHERE ${read.stays} AND run = ? AND asset = ? AND project = ? ORDER BY event`);
   const libraryReads = new Map();
   const ofLibrary = (asset, name, run) => {
     const at = run ?? newestRun(project, asset, name);

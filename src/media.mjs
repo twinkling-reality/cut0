@@ -310,7 +310,7 @@ export function probeOf(info) {
 export async function resolveAsset(store, real, id, { project = null } = {}) {
   const asset = store.getAsset(id);
   if (!asset) return { id, full: null };
-  const paths = store.assetPaths(id);
+  const paths = store.assetPaths(id, null, { ever: true });
   if (paths.some((p) => p.path === real && (!project || p.project === project))) return { id, full: asset.full_hash ?? null };
   const full = await fullHash(real);
   let known = asset.full_hash;

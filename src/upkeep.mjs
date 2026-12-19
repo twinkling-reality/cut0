@@ -75,7 +75,7 @@ export async function trimJobs(db, { now = () => new Date(), olderMs = JOBS_AFTE
     WHERE place > 1 AND alike > 1 AND status IN ('done', 'skipped') AND ended < ?
       AND NOT EXISTS (SELECT 1 FROM live_progress WHERE scope = 'job' AND key = CAST(id AS TEXT) AND cost_usd > 0) ORDER BY id`).all(before).map((r) => r.id);
   const count = db.prepare("INSERT INTO jobs_trimmed (project, kind, status, n) SELECT coalesce(project, ''), kind, status, 1 FROM jobs WHERE id = ? ON CONFLICT (project, kind, status) DO UPDATE SET n = n + 1");
-  const gone = db.prepare('DELETE FROM jobs WHERE id = ?');
+  const gone = db.prepare('DELETE FROM main.jobs WHERE id = ?');
   const progress = db.prepare("DELETE FROM live_progress WHERE scope = 'job' AND key = ?");
   let n = 0;
   while (n < ids.length && !stopped()) {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import {
   contentId, fullHash, inspect, makeProxy, makePoster, withHold, inputOf,
   probeOf, resolveAsset, remuxable, makeRemux, run, nicedCmd, metaOfTags,
-  soundInfoOf, decodableCodec, isNoDecoderError, inside,
+  soundInfoOf, decodableCodec, isNoDecoderError, inside, jobSignalNow,
 } from '../../media.mjs';
 import { extractorActor } from '../../store.mjs';
 import { defaultSiglipModelsDir, siglipLooks } from '../../visual-search.mjs';
@@ -92,6 +92,8 @@ export function createMediaHandlers(ctx) {
       left: left.slice(0, NAMES_MAX), kind_names: unread.slice(0, NAMES_MAX),
     });
     for (const [i, file] of files.entries()) {
+      // The folder was taken out of the film, or cut0 stops.
+      if (jobSignalNow()?.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
       // How many files were looked at, of how many: kept as the job's live progress too.
       report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`, { done: i, total: files.length });
       try {

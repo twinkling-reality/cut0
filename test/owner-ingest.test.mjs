@@ -283,17 +283,17 @@ test('a folder added twice says so and starts nothing twice', async () => {
   const before = [events(), jobs()];
   // Read in already, by the owner or by the lead, and typed in another letter case.
   const other = folders.first.replace('made-up-first', 'Made-Up-First');
-  if (fs.existsSync(other)) assert.deepEqual((await add({ project: 'made-film', folder: other })).json.problems, [{ field: 'folder', fix: FIX.added }]);
+  if (fs.existsSync(other)) assert.deepEqual((await add({ project: 'made-film', folder: other })).json.problems, [{ field: 'folder', code: 'in-film', fix: FIX.added }]);
   for (const project of ['made-film', 'lead-film']) {
     const r = await add({ project, folder: folders.first });
-    assert.deepEqual([r.status, r.json.problems], [409, [{ field: 'folder', fix: FIX.added }]]);
+    assert.deepEqual([r.status, r.json.problems], [409, [{ field: 'folder', code: 'in-film', fix: FIX.added }]]);
   }
   assert.equal(FIX.added, 'folder is in this project already: nothing was started again.');
   // Being read in now.
   await hold();
   ok(await add({ project: 'made-film', folder: folders.twice }));
   const now = await add({ project: 'made-film', folder: folders.twice });
-  assert.deepEqual([now.status, now.json.problems], [409, [{ field: 'folder', fix: FIX.reading }]]);
+  assert.deepEqual([now.status, now.json.problems], [409, [{ field: 'folder', code: 'in-film', fix: FIX.reading }]]);
   assert.equal(FIX.reading, 'folder is in this project already and is being read in now: nothing was started again.');
   assert.deepEqual([events(), jobs()], [before[0] + 2, before[1] + 1], 'one owner event, one folder, one scan');
   // Twice in one touch: neither is written.
@@ -309,7 +309,7 @@ test('a folder added twice says so and starts nothing twice', async () => {
   assert.deepEqual([one.status, two.status], [200, 200]);
   ok(await request(`http://127.0.0.1:${d.port}/api/owner/finish`, { method: 'POST', body: { challenge: one.json.challenge, events: one.json.events }, headers }));
   const late = await request(`http://127.0.0.1:${d.port}/api/owner/finish`, { method: 'POST', body: { challenge: two.json.challenge, events: two.json.events }, headers });
-  assert.deepEqual([late.status, late.json.problems], [409, [{ field: 'folder', fix: FIX.reading }]]);
+  assert.deepEqual([late.status, late.json.problems], [409, [{ field: 'folder', code: 'in-film', fix: FIX.reading }]]);
   assert.deepEqual([events(), jobs()], [before[0] + 4, before[1] + 2], 'the refused touches wrote nothing');
   assert.deepEqual(d.store.folders('made-film').map((f) => f.path), [folders.first, folders.second, folders.twice, folders.mixed]);
   level = 1;

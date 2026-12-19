@@ -50,6 +50,7 @@ export function createScheduler({
   let stopping = false;
   const wakers = new Set();
   const running = new Map();
+  const stops = new Map();
   const activeByResource = new Map(resources.map((r) => [r, 0]));
   const waiters = [];
   const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false };
@@ -235,7 +236,10 @@ export function createScheduler({
     // The media the owner waits to see runs at utility QoS, the analysis at background.
     const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
     const qos = withQos(level, qosNow);
-    const sig = stopController?.signal;
+    // Stopped with cut0, or by itself when its clip left the film (stopHidden).
+    const own = new AbortController();
+    stops.set(job.id, own);
+    const sig = stopController ? AbortSignal.any([stopController.signal, own.signal]) : own.signal;
     let status = 'done';
     let outData = null;
     let aborted = false;
@@ -252,7 +256,7 @@ export function createScheduler({
     } catch (e) {
       if (stopping || sig?.aborted || e?.name === 'AbortError') {
         aborted = true;
-        await room(() => store.db.prepare("UPDATE jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
+        await room(() => store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
       } else {
         status = 'failed';
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
@@ -261,6 +265,7 @@ export function createScheduler({
         await room(() => store.finishJob(job.id, 'failed', { error, data: { ...(e.data ?? {}), why, ...(saw ? { saw } : {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
       }
     } finally {
+      stops.delete(job.id);
       running.delete(job.id);
       activeByResource.set(resource, Math.max(0, (activeByResource.get(resource) ?? 1) - 1));
     }
@@ -294,6 +299,12 @@ export function createScheduler({
       }
     },
     running: () => [...running.values()],
+    // Work on a clip that is out of its film, or on a folder that was taken out (clips-out.mjs), is not
+    // among the jobs any more: what runs of it stops, and waits in the queue until it is back.
+    stopHidden() {
+      const seen = store.db.prepare('SELECT 1 FROM jobs WHERE id = ?');
+      for (const [id, own] of stops) if (!seen.get(id)) own.abort();
+    },
     idle() {
       if (quiet()) return Promise.resolve();
       return new Promise((r) => { waiters.push(r); wakeAll(); });

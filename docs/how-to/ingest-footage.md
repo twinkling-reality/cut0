@@ -7,13 +7,19 @@ the lead adds as added by the lead.
 
 ## Add a folder from the board
 
-With no film yet, or a film with no footage, press `J` (Add footage) on the film, type the full path
-of the folder and press Return. The first folder makes the film, which takes the folder's name;
-change it in Settings, under Film. The pictures arrive by themselves as the clips are read in.
+With no film yet, or a film with no footage, press `J` (Add footage) on the film and choose the folder in
+the Mac's own window. Choosing it adds it. The first folder makes the film, which takes the folder's
+name; change it in Settings, under Film. The pictures arrive by themselves as the clips are read in. A
+folder cut0 cannot use stands there by its name with why, and `J` chooses another. If it was the wrong
+one, `Z` takes it out again, as long as you have done nothing else.
 
 To add another folder to the film that is open: in Settings, under Footage, Folders, choose "Add
-footage" and press Return (or press A from any folder), type the full path of the folder and press
-Return again. Its row then says how far it is.
+footage" and press Return (or press A from any folder), and choose the folder. Its row then says how far
+it is.
+
+A window lost behind others comes back when you press the same key again. Where no window can open (no
+Mac, nobody signed in at its screen, cut0 started with `CUT0_CHOOSER=0`) a field takes the folder's full
+path instead.
 
 The screen sends the `ingest` action, confirmed like every owner action (with the passkey once one
 is enrolled):
@@ -27,7 +33,7 @@ is enrolled):
   each with what to give instead, whatever the path is typed as: folders are compared by what they are
   (the device and file number of the folder and of each one above it), not by how a path spells them.
   No refusal names a path.
-- The folder you say yes to is the one that is read in. If a link has put another folder in its place by
+- The folder you choose is the one that is read in. If a link has put another folder in its place by
   the time the action is finished, or by the time the scan starts, it is refused and nothing of it is read.
 - `title` names the project when this folder is its first; without it the project is named by its
   id. For a project that exists it is left out; `project_title` changes a title.
@@ -42,6 +48,24 @@ project it makes; the project and folder events cut0 writes after it name that e
 
 Folders marked as reference material, folders to skip and derived folders are options of the
 command line only.
+
+## Take a folder out again
+
+In Settings, under Footage, Folders, choose the folder and press `Z`. It says how many clips leave the
+film and how many stay, and Return takes the folder out. Only you can; no agent can.
+
+- The files stay where they are, and cut0 deletes nothing of its own either: its log gets one event more.
+- The folder's clips are in no answer from then on: not in the Library, the Breakdown or a search, and not
+  in what an agent reads. An agent that had a clip's id from before is told that it is not in the film any
+  more. What was running for them stops.
+- A clip that another folder of the film holds too stays. So does one a version uses, until that version is
+  dropped or replaced by a newer one; a shot you kept, and one you asked back, hold their clip as well.
+- The same folder added again has everything back: the clips, what was found in them, their labels and your
+  notes. Nothing is analysed twice; what had not finished goes on.
+- A film on another project that has the same clips keeps them.
+
+The screen sends `{"op": "take_out", "project": "demo", "folder": "/path/to/footage"}`, after
+`POST /api/owner/leaving` has said what would leave.
 
 ## Add a folder from the command line
 

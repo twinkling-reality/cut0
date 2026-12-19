@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { findOnnxPython } from './extract.mjs';
+import { keptTurn } from './newest.mjs';
 import { jobSignalNow, nicedCmd } from './media.mjs';
 
 export const SIGLIP2_MODEL = 'siglip2-so400m-patch14-384';
@@ -84,7 +85,7 @@ export function upsertVisualEmbeddings(store, project, asset, frames, { model = 
   if (!Array.isArray(frames) || !frames.length) return 0;
   const now = new Date().toISOString();
   const stmt = store.db.prepare(`
-    INSERT OR REPLACE INTO visual_embeddings (project, asset, t, model, dim, vec, created)
+    INSERT OR REPLACE INTO main.visual_embeddings (project, asset, t, model, dim, vec, created)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   let written = 0;
@@ -129,9 +130,10 @@ const indexCache = new WeakMap();
 
 function loadVisualIndex(store, project, model = SIGLIP2_MODEL) {
   const sigRow = store.db.prepare(
-    'SELECT COUNT(*) AS c, COALESCE(MAX(rowid), 0) AS m FROM visual_embeddings WHERE project = ? AND model = ?',
+    'SELECT COUNT(*) AS c, COALESCE(MAX(rowid), 0) AS m FROM main.visual_embeddings WHERE project = ? AND model = ?',
   ).get(project, model);
-  const sig = `${sigRow?.c ?? 0}:${sigRow?.m ?? 0}`;
+  // Clips that left the film, or are back in it, are another number of kept answers.
+  const sig = `${sigRow?.c ?? 0}:${sigRow?.m ?? 0}:${keptTurn()}`;
 
   let byProj = indexCache.get(store);
   if (!byProj) { byProj = new Map(); indexCache.set(store, byProj); }

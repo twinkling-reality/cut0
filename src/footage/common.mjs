@@ -1,6 +1,7 @@
 // Shared constants, span utilities, reader gates, and run metadata indexing for footage analysis.
 import { round6 } from '../records.mjs';
-import { byRun, kept } from '../newest.mjs';
+import { kept } from '../newest.mjs';
+import { rowsByRun } from '../clips-out.mjs';
 import { LABEL_WORDS, plainLabel, spaced } from '../board/label-words.js';
 
 export const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -221,12 +222,13 @@ function readRunsIndex(store, project) {
   const { byId, direct, batch } = ix;
   const batchRunIds = indexRuns(ix, store.db.prepare(`${RUNS} ORDER BY event ASC`).all(project));
   if (batchRunIds.length) {
+    const read = rowsByRun(store.db);
     let first = null;
-    const firstIn = (run, asset) => (first ??= store.db.prepare(`SELECT name, event FROM observations ${byRun(store.db)} WHERE run = ? AND asset = ? AND project = ? ORDER BY name, event LIMIT 1`)).get(run, asset, project);
+    const firstIn = (run, asset) => (first ??= store.db.prepare(`SELECT name, event FROM ${read.from} WHERE ${read.stays} AND run = ? AND asset = ? AND project = ? ORDER BY name, event LIMIT 1`)).get(run, asset, project);
     for (let i = 0; i < batchRunIds.length; i += 500) {
       const chunk = batchRunIds.slice(i, i + 500);
       const links = store.db.prepare(
-        `SELECT DISTINCT asset, run FROM observations ${byRun(store.db)} WHERE project = ? AND asset IS NOT NULL AND run IN (${chunk.map(() => '?').join(',')})`,
+        `SELECT DISTINCT asset, run FROM ${read.from} WHERE ${read.stays} AND project = ? AND asset IS NOT NULL AND run IN (${chunk.map(() => '?').join(',')})`,
       ).all(project, ...chunk);
       const clips = new Map();
       for (const l of links) {

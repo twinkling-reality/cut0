@@ -49,15 +49,19 @@ below is one of them.
 
 ## 4. Add your footage
 
-Press `J`, type or paste the full path of the folder your footage is in, and press Return. The first
-folder makes the film and gives it its name; Settings, Film, "Title" changes it.
+Press `J` and choose the folder your footage is in, in the Mac's own window. Choosing it adds it. The
+first folder makes the film and gives it its name; Settings, Film, "Title" changes it. The wrong folder?
+`Z` takes it out again right after, and Settings, Footage, Folders at any time.
+
+macOS may ask once whether the program cut0 was started from (Terminal, for example) may read the place
+the folder is in, such as Documents, Downloads or an external disk. Say yes, or cut0 cannot read it.
 
 The files stay where they are. cut0 makes a copy of each clip that a browser can play, then looks at
 what is seen, said and heard in it. The board says how far it is and shows the clips as they come. The
 first folder takes a little longer, as cut0 builds its footage reader.
 
 Press `L` to see the clips in the Library. To add more folders, go to Settings, Footage, Folders, "Add
-footage", and type the folder's full path.
+footage", and choose the folder there.
 
 From a terminal, the same is:
 

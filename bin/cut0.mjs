@@ -529,6 +529,7 @@ async function main(argv) {
           ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}),
           ...(a['max-runs'] !== undefined ? { maxRuns: Number(a['max-runs']) } : {}),
         },
+        chooser: { usual: true }, // folders are chosen in the Mac's own window (src/ingest/choose.mjs)
         ...(typeof a.separate === 'string' ? { listen: { separate: (await import('../src/listen.mjs')).separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') } } : {}),
       });
       const code = await runServe({ start, at, asked: typeof a.data === 'string' ? at.data : null, probe: probePort, service });

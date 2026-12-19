@@ -37,7 +37,7 @@ export function scanReaches(folder, file, { skip = [], names = [], derived = fal
 // Whether cut0 reads a file an agent names (real, its real path; id, its content id): anywhere in
 // a folder the owner named with --footage; in a project's folder, only at a path an asset already
 // has or where the folder's newest scan for a project goes. skip: cut0's own folders.
-export function agentMayRead(store, real, id, { folders = store.allFolders(), footage = [], skip = [] } = {}) {
+export function agentMayRead(store, real, id, { folders = store.allFolders({ ever: false }), footage = [], skip = [] } = {}) {
   if (inside(real, footage)) return true;
   if (id && store.assetPaths(id).some((p) => p.path === real)) return true;
   return folders.filter((f) => inside(real, [f])).some((f) => {

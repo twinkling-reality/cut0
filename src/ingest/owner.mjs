@@ -18,6 +18,9 @@
 // is refused and nothing is started twice, unless its last scan left something out (scanSaid): then it
 // is looked at again, and a clip that is in already is not read again.
 //
+// look: the same folder before that, its name and how many clips are in it (POST /api/owner/count-folder),
+// or the same refusal. It reads nothing in, writes nothing, and allows nothing: the act checks again.
+//
 // The same is checked again as the event is written and as the ingest starts: what is read in is the
 // folder the owner was shown and signed, never another one put in its place since.
 //
@@ -25,23 +28,31 @@
 // clips under it (folderProgress). The owner reads it per folder in /api/board/folders: a few
 // words for the folder's row, and apart from them why nothing moves now and what went wrong.
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Refusal, DAEMON, checkProjectId, unknownFields, singleLine, requestMeta } from '../refusal.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { CHANGED, folderPlace, stillAt } from './place.mjs';
 import { createFolderIngest, scanSaid } from './folder.mjs';
+import { OUT, leaving } from '../clips-out.mjs';
+import { listMedia } from './common.mjs';
 import { problemsOf } from './again.mjs';
 import { problemSaid } from './why.mjs';
 
 export const SOURCE = 'ingest';
+// Taking a folder out again, the owner's alone: { op: 'take_out', project, folder }, an event of the same
+// kind with a source of its own. Nothing is deleted: its clips leave the film but for those a version
+// uses (clips-out.mjs), what runs for them stops, and the same folder added again has them back as they
+// were, with nothing analysed twice. leaving: what it would do, for the question before it.
 const MAX_PATH = 1024;
 const LIVE = new Set(['queued', 'running']);
+const LOOK_MS = 3000;
 
 // What a refusal says. None carries a path.
 export const FIX = Object.freeze({
   absolute: 'folder is the absolute path of one folder of footage on this Mac, e.g. "/Volumes/Work/footage".',
   missing: 'there is no folder at that path on this Mac: give the absolute path of the folder the footage is in.',
-  wide: 'folder is the folder the footage is in, not a whole disk or your home folder.',
+  wide: 'that is a whole disk or your home folder: choose the folder in it that the footage is in.',
   own: 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the footage is in.',
   denied: 'folder cannot be opened: macOS did not let cut0 read it. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again.',
   closed: 'folder cannot be opened: its permissions do not let cut0 read it. Change them, then add the folder again.',
@@ -50,6 +61,7 @@ export const FIX = Object.freeze({
   reading: 'folder is in this project already and is being read in now: nothing was started again.',
   added: 'folder is in this project already: nothing was started again.',
   twice: 'folder is named twice: add it once.',
+  notIn: 'that folder is not in this film.',
 });
 
 // Said while ingest holds back for this Mac (its load or memory gate, which the status line names).
@@ -69,6 +81,20 @@ export function validateOwnerIngest(input, { keep = [], stat = fs.statSync, open
   if (extra.length) throw new Refusal(extra);
   const { project, folder, title } = input ?? {};
   checkProjectId(project, 'project');
+  const real = footageFolder(folder, { keep, stat, open });
+  let name = null;
+  if (title !== undefined) {
+    name = typeof title === 'string' ? singleLine(title, 200) : '';
+    if (!name) bad('title', FIX.title);
+    // The door refuses a title shaped like a path or a file name: said here, before anything is written.
+    checkShape(name, 'title');
+  }
+  return { source: SOURCE, project, folder: real, ...(name ? { title: name } : {}) };
+}
+
+// The one plain path of a folder cut0 reads footage from, or a refusal that says why it does not.
+function footageFolder(folder, { keep = [], stat = fs.statSync, open = openFolder } = {}) {
+  const bad = (field, fix, status) => { throw new Refusal({ field, fix }, status); };
   if (typeof folder !== 'string' || !folder || folder.length > MAX_PATH || folder.includes('\0') || !path.isAbsolute(folder)) bad('folder', FIX.absolute);
   const at = folderPlace(folder, { keep, stat });
   const { real } = at;
@@ -78,14 +104,7 @@ export function validateOwnerIngest(input, { keep = [], stat = fs.statSync, open
   if (at.own) bad('folder', FIX.own);
   const why = closedWhy(real, open);
   if (why) bad('folder', why, why === FIX.missing ? 404 : 403);
-  let name = null;
-  if (title !== undefined) {
-    name = typeof title === 'string' ? singleLine(title, 200) : '';
-    if (!name) bad('title', FIX.title);
-    // The door refuses a title shaped like a path or a file name: said here, before anything is written.
-    checkShape(name, 'title');
-  }
-  return { source: SOURCE, project, folder: real, ...(name ? { title: name } : {}) };
+  return real;
 }
 
 // Said of what is not finished, so never 100.
@@ -154,10 +173,27 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     if (!store.getProject(project) || !store.folders(project).some((f) => f.path === folder)) return;
     const scan = store.jobFor('scan', folder, project);
     if (!scan || scanSaid(scan).length) return;
-    throw new Refusal({ field: 'folder', fix: LIVE.has(scan.status) ? FIX.reading : FIX.added }, 409);
+    throw new Refusal({ field: 'folder', code: 'in-film', fix: LIVE.has(scan.status) ? FIX.reading : FIX.added }, 409);
   };
 
   const keep = [dataDir, keyDir];
+  // What is in a folder the owner chose, before he adds it: its name and how many clips reading it in
+  // would find (the same list: listMedia). Nothing is read in, written or kept, and nothing is named but
+  // the folder. more: it was looked at for LOOK_MS and there is more of it. A folder reading in would
+  // refuse is refused here, in the same words, and with a project also one that is in it already.
+  async function look(input) {
+    const extra = unknownFields(input ?? {}, ['folder', 'project'], { what: 'looking at a folder' });
+    if (extra.length) throw new Refusal(extra);
+    const folder = input?.folder;
+    // macOS may ask him here whether cut0 may read that place, and waits: nothing else of cut0 does.
+    if (typeof folder === 'string' && path.isAbsolute(folder) && !folder.includes('\0')) await fsp.readdir(folder).catch(() => {});
+    const real = footageFolder(folder, { keep });
+    if (typeof input.project === 'string') again(input.project, real);
+    const until = Date.now() + LOOK_MS;
+    let more = false;
+    const files = await listMedia(real, { skip: keep.filter(Boolean), stop: () => (more ||= Date.now() > until) });
+    return { name: path.basename(real), clips: files.length, ...(more ? { more } : {}) };
+  }
   // The folder the owner said yes to, looked at again: still at its path, and still one cut0 reads in.
   const same = (project, folder) => {
     if (fs.existsSync(folder) && !stillAt(folder)) throw new Refusal({ field: 'folder', fix: FIX.changed }, 409);
@@ -183,8 +219,30 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     };
   });
 
+  // The folder of the film that is meant, as it was added.
+  const inFilm = (input, what) => {
+    const extra = unknownFields(input ?? {}, ['project', 'folder'], { what });
+    if (extra.length) throw new Refusal(extra);
+    checkProjectId(input?.project, 'project');
+    store.needProject(input.project);
+    const given = typeof input.folder === 'string' && path.isAbsolute(input.folder) ? path.resolve(input.folder) : null;
+    const f = given && store.folders(input.project).find((x) => path.resolve(x.path) === given);
+    if (!f) throw new Refusal({ field: 'folder', fix: FIX.notIn }, 404);
+    return { project: input.project, folder: f.path };
+  };
+  store.ownerOp('take_out', (input, request) => {
+    const c = inFilm(input, 'taking a folder out');
+    return {
+      kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { source: OUT, folder: c.folder, request: requestMeta(request) },
+      // As it is written: not taken out by another window since.
+      check: () => { inFilm(c, 'taking a folder out'); },
+    };
+  });
+
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
+    look,
+    leaving: (input) => { const c = inFilm(input, 'asking what a folder would take with it'); return { name: path.basename(c.folder), ...leaving(store.db, c.project, c.folder) }; },
     progress: (project, folder) => folderProgress(store, project, folder, { wait: wait(), needs: ingest.needs }),
 
     // After an owner action is written: start the ingest of each folder in it, as `cut0 ingest`
@@ -196,6 +254,8 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
         if (ev?.kind !== 'connector') continue;
         let p = null;
         try { p = JSON.parse(ev.payload); } catch { continue; }
+        // What was started for the clips that left is stopped; what waits for them waits.
+        if (p?.source === OUT) { ingest.stopHidden(); continue; }
         if (p?.source !== SOURCE || typeof p.folder !== 'string') continue;
         try {
           same(ev.project, p.folder);

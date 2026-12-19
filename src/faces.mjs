@@ -15,6 +15,7 @@ import { onScreen, seenIn } from './on-screen.mjs';
 import { peopleOf } from './people.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { keptTurn } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const DEFAULT_END_S = 10;
@@ -78,7 +79,7 @@ function facesDomainWatermark(store, project, version) {
   const links = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?').get(project);
   const assets = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets').get();
   const meSetting = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const base = `${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${links.m}:${links.c}|${assets.m}:${assets.c}|${meSetting}`;
+  const base = `${keptTurn()}|${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${links.m}:${links.c}|${assets.m}:${assets.c}|${meSetting}`;
   if (!version) return base;
   return `${base}|${store.head?.()?.hash ?? ''}`;
 }

@@ -152,7 +152,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
         emitProgress(false);
         try {
           const asset = store.getAsset(aid);
-          if (!asset || asset.type !== 'video' || store.heldOf(asset.id) === true) {
+          if (!asset || asset.type !== 'video' || store.heldOf(asset.id) === true || !store.inProject(job.project, asset.id)) {
             skipped++;
           } else {
             const src = localFile(job.project, asset.id);

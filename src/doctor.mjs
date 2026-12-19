@@ -139,10 +139,12 @@ async function engineParts() {
 
 // The steps of ingest that failed for a need, by project and need, the newest run of each step and
 // read without changing anything. A log that cannot be read, or that keeps no reasons, has none to tell.
-async function failedFor(file, openToLook) {
+export async function failedFor(file, openToLook) {
   let db;
   try {
     db = await openToLook(file);
+    // What waits for a folder that was taken out is no trouble of a film's.
+    (await import('./clips-out.mjs')).hideIn(db);
     return db.prepare(`SELECT project, json_extract(data, '$.why') AS why, count(*) AS n, sum(kind = 'scan') AS scans FROM jobs
       WHERE status = 'failed' AND project IS NOT NULL AND json_extract(data, '$.why') IN (${STEP_NEEDS.map(() => '?').join(', ')})
       AND id IN (SELECT max(id) FROM jobs GROUP BY project, ref, kind) GROUP BY project, why ORDER BY project, why`).all(...STEP_NEEDS);

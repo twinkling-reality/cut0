@@ -659,6 +659,14 @@ export function createWorkFolders({
     } finally { busy = false; tell(); }
   }
 
+  // What the owner has switched since the last look. The board asks right after he switches one, before the
+  // next look: it is told of it then.
+  function switched() {
+    const before = switches.last;
+    readSwitches(db, switches);
+    if (switches.last !== before) ver++;
+  }
+
   // ---------- reads, for the owner's board ----------
 
   const shownTo = (v) => !v.branch || shownIn(store, v.project).branch(v.branch);
@@ -1460,6 +1468,7 @@ export function createWorkFolders({
       for (const k of q.keys()) if (k !== 'project') throw new Refusal({ field: k, fix: 'the work folders read takes project only.' });
       const project = q.get('project');
       if (project !== null) { checkProjectId(project, 'project'); store.needProject(project); }
+      switched();
       return view(project);
     },
     start() {

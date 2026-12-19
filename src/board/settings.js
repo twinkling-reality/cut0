@@ -31,11 +31,13 @@
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
 // again; A does what the row that adds one to a part does, from any row of it. Only the folders are read again by themselves while one is being read in (follow), and the
 import { h, modelName as modelOf } from './view.js';
+import { Refused } from './api.js';
 import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { chatsPart, chatsElsewhere, copyLine, followChats } from './chats.js';
+import { chooseFolder, nameOfFolder, lookIn, leavingWords, saidOf, IN_FILM } from './choose-folder.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
@@ -320,6 +322,7 @@ function shareOf(c) {
 //              nothing to choose; `op` makes the owner op (or `post` is the route that takes the act
 //              and its body), `again` names the reads it changes, `took` takes what the daemon
 //              answered, `refused` says a refusal in its own words
+//   out        the path of a folder of footage he can take out of the film with Z, asked before it
 //   layer      an analysed layer, which R queues again; `fresh` when it has no earlier results
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
@@ -466,7 +469,11 @@ const tryAgain = (x) => ({
   refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
 });
 
-const addRow = (key, name, op, again, how = { kind: 'text', label: 'Add', text: '', hint: 'Full path of the folder', max: 1024 }, facts = []) => ({ key, name, value: '', facts, change: { ...how, op, again } });
+// The row that adds one to a part: a folder chosen in the Mac's own window (choose-folder.js; `folder` is
+// what for), wherever folders are listed, its path typed where no window can open; `how` for what is
+// added otherwise (chats.js).
+const aFolder = (folder) => ({ kind: 'text', folder, label: 'Add', text: '', hint: 'Full path of the folder', max: 1024 });
+const addRow = (key, name, op, again, how, facts = []) => ({ key, name, value: '', facts, change: { ...how, op, again } });
 
 // What is wrong in a part stands first in it; and what is wrong with the first of them, in a word.
 const wrongFirst = (rows) => [...rows.filter((r) => r.fault), ...rows.filter((r) => !r.fault)];
@@ -519,8 +526,10 @@ function groupsOf() {
     value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : isIn(x), absent: !!x.ingest && !notIn(x) && !x.count,
     ...wrongIn(x),
     sentence: x.ingest?.waiting ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
+    // A folder that was added can be taken out again; one its clips only sit in goes with that.
+    out: x.ingest ? x.path : null,
   }));
-  const addFootage = addRow('folder-add', 'Add footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders']);
+  const addFootage = addRow('folder-add', 'Add footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders'], aFolder('footage'));
   const inv = S.d.analyzers?.analyzers ?? [];
   const layers = [];
   for (const [layer, word, types] of LAYERS) {
@@ -615,7 +624,7 @@ function groupsOf() {
     facts: [['Path', f.folder], f.on && f.since ? ['Since', dayOf(f.since)] : null, ...versionFacts(f)],
     change: { kind: 'choice', options: ON_OFF, now: !!f.on, op: folderOp({ folder: f.folder }), again: ['wf'] },
   });
-  const addFolder = addRow('wf-add', 'Add a folder', (t) => folderOp({ folder: t })(true), ['wf']);
+  const addFolder = addRow('wf-add', 'Add a folder', (t) => folderOp({ folder: t })(true), ['wf'], aFolder('versions'));
   const byPath = (a, b) => Number(!a.on) - Number(!b.on) || String(a.folder).localeCompare(String(b.folder));
   const ccRows = wrongFirst(ccAll.map(ccRow));
   const wfRows = wrongFirst(loose.slice().sort(byPath).map(wfRow));
@@ -820,6 +829,11 @@ function drawDetail(lay, r) {
     kids.push(h('p', { class: 'st-d-name', text: r.name }));
     if (e?.kind === 'choice') {
       kids.push(h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => choiceEl(i + 1, word, v === r.change.now))));
+    } else if (e?.kind === 'folder') {
+      kids.push(h('p', { class: 'st-d-value', text: e.name }));
+      if (e.line) kids.push(h('p', { class: `st-d-said${e.fault ? ' refused' : ''}`, text: e.line }));
+    } else if (e?.kind === 'out') {
+      kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }));
     } else if (e && e.kind !== 'switches' && !e.number) kids.push(S.field);
     else if ((!e || e.number) && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const said = S.said.get(r.key);
@@ -852,13 +866,17 @@ function commandsOf(r) {
     const n = picksOf(r.change).length;
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
+  if (e?.kind === 'folder') return e.busy ? [] : [{ id: 'save', keys: ['Return'], label: 'Choose another' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
+  if (e?.kind === 'out') return [{ id: 'save', keys: ['Return'], label: 'Take out' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
   if (r && !S.busy) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
     else if (r.change) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
-    if (S.last && r !== S.last) cmds.push({ id: 'add', keys: ['A'], label: S.last.name });
+    if (r.out) cmds.push({ id: 'out', keys: ['Z'], label: 'Take out' });
+    // Four at most: the row that adds one is in sight, and A still goes to it.
+    if (S.last && r !== S.last && cmds.length < 4) cmds.push({ id: 'add', keys: ['A'], label: S.last.name });
   }
   return cmds;
 }
@@ -867,6 +885,7 @@ function command(id) {
   if (id === 'save') return save();
   if (id === 'change') return change();
   if (id === 'add') return add();
+  if (id === 'out') return askOut();
   if (id === 'analyse') return analyse();
   if (id === 'groups') return stepPart(1, true);
   if (id === 'rows') return stepRow(1);
@@ -887,12 +906,13 @@ function onKey(ev) {
   const done = () => ev.preventDefault();
   // While a choice is open only its numbers and Esc do anything; while a line is, Return copies it.
   if (S.editing) {
-    if (/^[1-9]$/.test(k)) { done(); pick(Number(k)); } else if (k === 'Escape') { done(); stopEditing(); draw(); } else if (k === 'Enter') { done(); save(); }
+    if (/^[1-9]$/.test(k)) { done(); pick(Number(k)); } else if (k === 'Escape') { done(); if (!S.editing.busy) { stopEditing(); draw(); } } else if (k === 'Enter') { done(); save(); }
     return;
   }
   if (k === 'Escape') { done(); return closeSettings(); }
   if (k === 'r' || k === 'R') { done(); return analyse(); }
   if (k === 'a' || k === 'A') { done(); if (!ev.repeat) add(); return; }
+  if (k === 'z' || k === 'Z') { done(); if (!ev.repeat) askOut(); return; }
   if (k === 'ArrowUp') { done(); return stepPart(-1, !ev.repeat); }
   if (k === 'ArrowDown') { done(); return stepPart(1, !ev.repeat); }
   if (k === 'ArrowLeft') { done(); return stepRow(-1); }
@@ -952,12 +972,13 @@ function stopEditing() {
 
 // Return on the chosen setting: its choices, numbered, or the field with its value, on the right.
 // Nothing is sent yet.
-function change() {
+function change(typed = false) {
   const r = S.cur;
   if (!r?.change || S.busy || S.editing || S.start !== null) return;
   S.said.delete(r.key);
   const c = r.change;
   if (c.kind === 'act') return send(r, c.op?.(), c.again);
+  if (c.folder && !typed) return chooseOne(r, c);
   S.editing = { key: r.key, kind: c.kind };
   if (c.kind !== 'choice' && c.kind !== 'switches') {
     // What was typed and refused stands in the field again, so a long path is not typed twice.
@@ -967,6 +988,67 @@ function change() {
   // A folder's switches are read again as they open: the daemon learns a folder's path a while
   // after its chats are first read and says so nowhere else, so the third switch may be there now.
   if (c.kind === 'switches') load(['cc']);
+}
+
+// A folder to add: chosen in the Mac's own window, which is the yes, so it is sent at once, its name on the
+// right meanwhile (and how many clips are in it, when it is footage). One cut0 cannot take stands there with
+// why. Cancelled, nothing is changed and nothing is said.
+async function chooseOne(r, c) {
+  const me = S;
+  const here = () => S === me && S.cur?.key === r.key;
+  let e = null;
+  // Gone to another row meanwhile, the words wait at this one.
+  const not = (line) => {
+    if (S !== me) return;
+    if (here()) me.editing = { ...e, line, fault: true, busy: false };
+    else me.said.set(r.key, { line: `${e.name}: ${line}`, refused: true });
+    draw();
+  };
+  try {
+    const a = await chooseFolder(me.api, c.folder);
+    if (!a || !here() || S.editing || S.busy) return;
+    if (a.none) return change(true);
+    e = S.editing = { key: r.key, kind: 'folder', folder: a.folder, name: nameOfFolder(a.folder), busy: true };
+    S.said.delete(r.key);
+    draw();
+    if (c.folder === 'versions' && me.d.wf?.folders?.some((f) => f.on && f.folder === a.folder)) return not(IN_FILM);
+    if (c.folder === 'footage') {
+      const look = await lookIn(me.api, a.folder, me.project);
+      if (S !== me) return;
+      Object.assign(e, look, { busy: look.ready });
+      draw();
+      if (!look.ready) return;
+    }
+    const done = await me.api.act([c.op(a.folder)]);
+    if (done?.ingest?.refused) return not(saidOf(done.ingest.refused));
+    if (S !== me) return;
+    if (S.editing === e) stopEditing();
+    draw();
+    await load(c.again);
+  } catch (x) {
+    if (S !== me) return;
+    const why = x instanceof Refused ? saidOf(plain(x.line, me.project)) : 'cut0 could not be reached. Nothing was added.';
+    if (e) return not(why);
+    me.said.set(r.key, { line: why, refused: true });
+    draw();
+  }
+}
+
+// Z on a folder of footage: what would leave the film with it, said as the question; Return takes it out.
+async function askOut() {
+  const r = S.cur;
+  if (!r?.out || S.busy || S.editing) return;
+  const me = S;
+  S.said.delete(r.key);
+  try {
+    const a = await me.api.post('/api/owner/leaving', { project: me.project, folder: r.out });
+    if (S !== me || S.cur?.key !== r.key || S.busy || S.editing) return;
+    S.editing = { key: r.key, kind: 'out', question: leavingWords(a) };
+  } catch (x) {
+    if (S !== me) return;
+    S.said.set(r.key, { line: x instanceof Refused ? saidOf(plain(x.line, me.project)) : 'cut0 could not be reached. Nothing was changed.', refused: true });
+  }
+  draw();
 }
 
 function openField(text, { number, hint = null, max = 200, label }) {
@@ -996,7 +1078,13 @@ function save() {
   const r = S.cur;
   const e = S.editing;
   if (e?.kind === 'line') return copyLine(S.field);
+  if (e?.kind === 'out') { stopEditing(); return send(r, { op: 'take_out', project: S.project, folder: r.out }, ['folders', 'state', 'analyzers', 'coverage']); }
   if (!e || e.kind === 'choice' || e.kind === 'switches' || !r?.change) return;
+  if (e.kind === 'folder') {
+    if (e.busy) return;
+    stopEditing();
+    return chooseOne(r, r.change);
+  }
   const text = String(S.field?.value ?? '').trim();
   const c = e.number ? r.change.numbers.find((x) => x.name === e.number) : r.change;
   stopEditing();
@@ -1019,12 +1107,12 @@ async function send(r, op, again, typed = null) {
     const a = await (op ? me.api.act([op]) : me.api.post(...r.change.post));
     // A folder of footage that was taken and then could not be started: the daemon says why here.
     if (a?.ingest?.refused) throw Object.assign(new Error(), { line: a.ingest.refused });
-    if (S === me) r.change?.took?.(a, r);
+    if (S === me && op?.op !== 'take_out') r.change?.took?.(a, r);
   } catch (e) {
     if (S !== me) return;
     me.busy = null;
     const why = plain(e?.line ?? e?.message ?? '', me.project);
-    me.said.set(r.key, { line: r.change.refused?.(why, r) ?? `Not changed. ${why}`.trim(), refused: true });
+    me.said.set(r.key, { line: r.change?.refused?.(why, r) ?? `Not changed. ${why}`.trim(), refused: true });
     if (typed?.text && (typed.hint || e?.gone || !(e?.status < 500))) me.typed.set(typed.key, typed.text);
     draw();
     return;

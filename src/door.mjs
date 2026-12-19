@@ -220,6 +220,19 @@ export function createDoor({
     walk(a, '', 0);
     return out;
   }
+  // A clip that left every film it was in with the folder it came from (clips-out.mjs), named by the id an
+  // agent had of it before. One that is in another film still is found there.
+  const anyClipOut = store.db.prepare('SELECT 1 FROM main.clips_out LIMIT 1');
+  const left = store.db.prepare('SELECT 1 FROM main.clips_out o WHERE o.asset = ? AND NOT EXISTS (SELECT 1 FROM asset_paths p WHERE p.asset = o.asset) LIMIT 1');
+  const leftOne = store.db.prepare('SELECT 1 FROM main.clips_out WHERE project = ? AND asset = ?');
+  function stillIn(a) {
+    if (!anyClipOut.get()) return;
+    const project = isStr(a?.project) ? a.project : null;
+    for (const x of namedIn(a)) {
+      if (!x.asset || !(project ? leftOne.get(project, x.asset) : left.get(x.asset))) continue;
+      throw new Refusal({ field: x.field, code: 'clip-out', fix: `${x.asset} is not in the film any more: the owner took the folder it came from out. Work with the clips that are in it.` }, 410);
+    }
+  }
   const declaredScene = (a) => () => {
     const d = graph.declared(a);
     if (d.scene) return [{ project: a.project, scene: d.scene, field: 'scene' }];
@@ -548,6 +561,7 @@ export function createDoor({
         }
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
         noKeys(args);
+        stillIn(args);
         if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
         try {
           if (TOOL_KINDS[name] === 'write') landsOf(ctx, name, args ?? {});
@@ -572,6 +586,7 @@ export function createDoor({
         throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; read is not allowed.` }, 403);
       }
       try {
+        stillIn({ uri });
         const res = readUri(uri, boundOf(ctx));
         if (res && typeof res.then === 'function') {
           return res.then((r) => guard(r), (e) => { throw redact(e); });
@@ -583,6 +598,7 @@ export function createDoor({
     route(ctx, method, p, body) {
       const kind = ROUTE_KINDS[`${method} ${p}`];
       if (!kind) throw new Refusal({ field: 'route', fix: `${method} ${p} is not a route of the agents' API.` }, 404);
+      stillIn(body ?? {});
       if (kind === 'write') landsOf(ctx, `${method} ${p}`, body);
     },
     // open_shown only for a client that shows views, and a tool refused to a run's token never for one.

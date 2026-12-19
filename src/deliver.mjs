@@ -533,7 +533,7 @@ export function createDeliver({
     for (const p of a.parts) {
       const is = now.get(p.scene);
       const h = (is && is.version === p.version && is.held[0]) || heldShown(store, project, p.shows)[0];
-      const file = store.hasHolds?.() && (p.own ? p.own.clips.some((c) => store.holdOf(null, c.file) === true || store.holdOf(c.asset, c.file) === true) : store.holdOf(null, p.file) || store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(p.file).some((r) => store.heldOf(r.asset)));
+      const file = store.hasHolds?.() && (p.own ? p.own.clips.some((c) => store.holdOf(null, c.file) === true || store.holdOf(c.asset, c.file) === true) : store.holdOf(null, p.file) || store.db.prepare('SELECT DISTINCT asset FROM main.asset_paths WHERE path = ?').all(p.file).some((r) => store.heldOf(r.asset)));
       if (h || file) throw fail(h ? `${p.name} plays footage the owner holds back, from ${formatClock(h.from_s)} to ${formatClock(h.to_s)} of the part: no film file was made.` : `The owner holds back the file of ${p.name}: no film file was made.`);
     }
   }

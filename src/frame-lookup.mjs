@@ -187,7 +187,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
   const work = path.join(dataDir, 'work');
   const waiting = { owner: [], agents: [] };
   const inLine = new Map();
-  const folders = (project) => store.folders(project).map((f) => f.path);
+  const folders = (project, o) => store.folders(project, o).map((f) => f.path);
   let busy = false;
 
   // ---------- the ingest job ----------
@@ -374,7 +374,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
     const filmUses = film ? usesIn(project, assets.map((x) => x.id)) : new Map();
     const ofFilm = (u) => !film || u.value?.sequence === film.id;
     if (scope === 'film') assets = assets.filter((x) => (filmUses.get(x.id) ?? []).some(ofFilm));
-    const q = await queryOf(a.image, project, { roots: [...folders(project), ...footage], footage });
+    const q = await queryOf(a.image, project, { roots: [...folders(project, { ever: true }), ...footage], footage });
     // Each folder's real path is found once for the whole lookup.
     const seen = new Map();
     const source = (p, id) => sourceOf(p, id, seen);

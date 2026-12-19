@@ -85,8 +85,8 @@ export function createAgents(api, changed) {
   async function readLine(l) {
     if (!LANE_Q.test(l)) { a.lines.set(l, null); return; }
     const p = await api.read(`/api/board/activity?${new URLSearchParams({ lane: l, limit: '10' })}`).catch(() => null);
-    const c = (p?.items ?? []).find((x) => typeof x?.result?.line === 'string' && x.result.line.trim());
-    a.lines.set(l, c ? { line: c.result.line.trim(), time: c.time } : null);
+    const c = (p?.items ?? []).find((x) => typeof x?.line === 'string' && x.line.trim());
+    a.lines.set(l, c ? { line: c.line.trim(), time: c.time } : null);
   }
   async function lines(lanes) {
     if (!lanes.length) return;
@@ -98,7 +98,7 @@ export function createAgents(api, changed) {
     a.lastAt = a.loads;
     const p = await api.read('/api/board/activity/now').catch(() => null);
     if (!p) return;
-    a.last = new Map((p.lanes ?? []).filter((l) => l?.lane && !(l.last_call?.status >= 400) && words(l.last_call?.line)).map((l) => [l.lane, { line: words(l.last_call.line), time: l.last_call.time ?? null }]));
+    a.last = new Map((p.lanes ?? []).filter((l) => l?.lane && words(l.last_call?.line)).map((l) => [l.lane, { line: words(l.last_call.line), time: l.last_call.time ?? null }]));
     changed();
   }
   const said = (lane) => { const p = a.lines.get(lane); const q = a.last.get(lane); return (!p ? q : !q ? p : String(q.time) > String(p.time) ? q : p)?.line ?? null; };

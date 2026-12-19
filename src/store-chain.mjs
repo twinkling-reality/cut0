@@ -19,6 +19,7 @@ import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
 import { applyAssetLabels } from './clip-labels-store.mjs';
 import { COLS, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
+import { OUT, folderIn, folderOut, settleAll, show } from './clips-out.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
 const CHECKPOINT_VERSION = 1;
@@ -158,7 +159,7 @@ export function removeCheckpoint(cpFile) {
 }
 
 export function fastViewCommitment(db, headHash, prevHash) {
-  const counts = VIEW_TABLES.map((t) => [t, db.prepare(`SELECT count(*) AS n FROM ${t}`).get().n]);
+  const counts = VIEW_TABLES.map((t) => [t, db.prepare(`SELECT count(*) AS n FROM main.${t}`).get().n]);
   return sha256(JSON.stringify([prevHash ?? null, headHash, counts]));
 }
 
@@ -381,7 +382,7 @@ export function viewDigests(db, onStep = null) {
   const out = {};
   for (const [i, t] of VIEW_TABLES.entries()) {
     onStep?.('compare', i + 1, VIEW_TABLES.length);
-    out[t] = sumText(tableSum(db, t));
+    out[t] = sumText(tableSum(db, `main.${t}`));
   }
   return out;
 }
@@ -394,7 +395,7 @@ export function snapshotViews(db) {
       ? db.prepare('SELECT * FROM search ORDER BY ref, type, text').all()
       : t === 'moment_search'
         ? db.prepare('SELECT * FROM moment_search ORDER BY ref, kind, in_s, text').all()
-        : db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all();
+        : db.prepare(`SELECT * FROM main.${t} ORDER BY 1, 2`).all();
   }
   return JSON.parse(JSON.stringify(out));
 }
@@ -462,24 +463,24 @@ export function prepApply(db) {
     projectTitle: db.prepare('UPDATE projects SET title = ? WHERE id = ?'),
     projectPremise: db.prepare('UPDATE projects SET premise = ?, premise_by = ?, premise_by_type = ?, premise_at = ?, premise_class = ?, premise_event = ? WHERE id = ?'),
     setting: db.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)'),
-    folder: db.prepare('INSERT OR IGNORE INTO folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)'),
+    folder: db.prepare('INSERT OR IGNORE INTO main.folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)'),
     asset: db.prepare("INSERT OR IGNORE INTO assets (id, event, time, type, data, media) VALUES (?, ?, ?, ?, ?, '{}')"),
-    assetPath: db.prepare(`INSERT INTO asset_paths (project, path, asset, reference, event) VALUES (?, ?, ?, ?, ?)
+    assetPath: db.prepare(`INSERT INTO main.asset_paths (project, path, asset, reference, event) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (project, path) DO UPDATE SET asset = excluded.asset, reference = excluded.reference, event = excluded.event`),
     assetMedia: db.prepare('UPDATE assets SET media = ? WHERE id = ?'),
     assetHash: db.prepare('UPDATE assets SET full_hash = ? WHERE id = ?'),
-    assetTagPut: db.prepare('INSERT OR REPLACE INTO asset_tags (project, asset, tag, event, time) VALUES (?, ?, ?, ?, ?)'),
-    assetTagDel: db.prepare('DELETE FROM asset_tags WHERE project = ? AND asset = ? AND tag = ?'),
-    run: db.prepare('INSERT INTO runs (id, event, time, project, extractor, tool, version, params, asset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-    observation: db.prepare(`INSERT INTO observations (id, event, time, project, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value, derived_from)
+    assetTagPut: db.prepare('INSERT OR REPLACE INTO main.asset_tags (project, asset, tag, event, time) VALUES (?, ?, ?, ?, ?)'),
+    assetTagDel: db.prepare('DELETE FROM main.asset_tags WHERE project = ? AND asset = ? AND tag = ?'),
+    run: db.prepare('INSERT INTO main.runs (id, event, time, project, extractor, tool, version, params, asset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    observation: db.prepare(`INSERT INTO main.observations (id, event, time, project, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value, derived_from)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-    claim: db.prepare(`INSERT INTO claims (id, event, time, project, author, actor_type, tool, version, subject, asset, t_in, t_out, in_s, out_s,
+    claim: db.prepare(`INSERT INTO main.claims (id, event, time, project, author, actor_type, tool, version, subject, asset, t_in, t_out, in_s, out_s,
       predicate, value, confidence, basis, how, evidence, supersedes, class, status)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed')`),
-    claimSupersede: db.prepare('UPDATE claims SET superseded_by = ? WHERE id = ?'),
+    claimSupersede: db.prepare('UPDATE main.claims SET superseded_by = ? WHERE id = ?'),
     verdict: db.prepare('INSERT INTO verdicts (event, time, project, target, verdict, value, note) VALUES (?, ?, ?, ?, ?, ?, ?)'),
-    claimVerdict: db.prepare('UPDATE claims SET status = ?, verdict_event = ?, owner_value = ?, note = ? WHERE id = ?'),
-    claimRejectOthers: db.prepare(`UPDATE claims SET status = 'rejected', verdict_event = ?, owner_value = NULL, note = ? WHERE project = ? AND subject = ?
+    claimVerdict: db.prepare('UPDATE main.claims SET status = ?, verdict_event = ?, owner_value = ?, note = ? WHERE id = ?'),
+    claimRejectOthers: db.prepare(`UPDATE main.claims SET status = 'rejected', verdict_event = ?, owner_value = NULL, note = ? WHERE project = ? AND subject = ?
       AND predicate = ? AND id <> ? AND superseded_by IS NULL`),
     ownerWords: db.prepare(`INSERT INTO owner_words (id, event, time, project, author, subject, asset, t_in, t_out, in_s, out_s, text, context, post, class)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -503,7 +504,7 @@ export function prepApply(db) {
     fts: db.prepare('INSERT INTO search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)'),
     moment: db.prepare('INSERT INTO moment_search (text, kind, ref, project, asset, in_s, out_s, post, n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     assetGet: db.prepare('SELECT * FROM assets WHERE id = ?'),
-    claimGet: db.prepare('SELECT * FROM claims WHERE id = ?'),
+    claimGet: db.prepare('SELECT * FROM main.claims WHERE id = ?'),
     holdGet: db.prepare('SELECT * FROM holds WHERE key = ?'),
   };
 }
@@ -561,6 +562,10 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     case 'folder':
       vq.folder.run(ev.project, p.path, ev.id, makerOf(ev, p), p.reference ? 1 : 0);
+      folderIn(db, ev.project, p.path);
+      break;
+    case 'connector':
+      if (p.source === OUT) folderOut(db, ev.project, p.folder, ev.id);
       break;
     case 'asset':
       vq.asset.run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));
@@ -738,6 +743,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
 
 // Drop every view, create them again, replay the whole log, build secondary indexes, and return fresh vq.
 export function rebuildAllViews(db, allEventsStmt, onStep = null) {
+  show(db);
   for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
   db.exec(VIEWS);
   const vq = prepApply(db);
@@ -749,6 +755,7 @@ export function rebuildAllViews(db, allEventsStmt, onStep = null) {
   }
   for (const [id, time] of lastWorked) vq.touchProject.run(time, time, id);
   makeIndexes(db, onStep);
+  settleAll(db);
   return vq;
 }
 

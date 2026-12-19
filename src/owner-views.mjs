@@ -48,7 +48,8 @@ import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs
 import { folderProgress } from './ingest/owner.mjs';
 import { failedKinds } from './ingest/again.mjs';
 import { createStepLook, jobReason } from './ingest/why.mjs';
-import { byRun, fileLinks, found, keptTurn } from './newest.mjs';
+import { fileLinks, found, keptTurn } from './newest.mjs';
+import { rowsByRun } from './clips-out.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 
@@ -252,8 +253,9 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
     const uses = new Map();
     if (runs.length) {
-      const rows = db.prepare(`SELECT asset, json_extract(value, '$.sequence') AS seq, count(*) AS n FROM observations ${byRun(db)}
-        WHERE project = ? AND name = 'fcp.use' AND run IN (${runs.map(() => '?').join(',')}) GROUP BY asset, seq`).all(project, ...runs);
+      const { from, stays } = rowsByRun(db);
+      const rows = db.prepare(`SELECT asset, json_extract(value, '$.sequence') AS seq, count(*) AS n FROM ${from}
+        WHERE ${stays} AND project = ? AND name = 'fcp.use' AND run IN (${runs.map(() => '?').join(',')}) GROUP BY asset, seq`).all(project, ...runs);
       for (const r of rows) {
         if (!uses.has(r.asset)) uses.set(r.asset, { n: 0, sequences: [] });
         uses.get(r.asset).n += r.n;
@@ -474,7 +476,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const named = q.has('names') ? new Set(q.get('names').split(',')) : null;
     const detail = (n) => observations.find((o) => o.name === `meta.${n}`)?.value ?? null;
     const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
-    const library = runs.length ? db.prepare(`SELECT asset FROM observations ${byRun(db)} WHERE project = ? AND name = 'fcp.file' AND json_extract(value, '$.asset') = ?
+    const read = rowsByRun(db);
+    const library = runs.length ? db.prepare(`SELECT asset FROM ${read.from} WHERE ${read.stays} AND project = ? AND name = 'fcp.file' AND json_extract(value, '$.asset') = ?
       AND run IN (${runs.map(() => '?').join(',')})`).all(project, id, ...runs).map((r) => r.asset) : [];
     const posts = db.prepare("SELECT DISTINCT post FROM media WHERE json_extract(data, '$.asset') = ?").all(id).map((r) => store.getPost(r.post)).filter((p) => p && p.project === project)
       .map((p) => ({ id: p.id, kind: p.kind, title: p.title, lane: p.lane, status: p.status, time: p.time }));

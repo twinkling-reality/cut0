@@ -43,7 +43,7 @@ export function checkAssetLabelInput(input) {
 
 export function applyAssetLabels(db, ev, p) {
   if (ev.kind !== 'asset_label') return false;
-  db.prepare(`INSERT OR REPLACE INTO asset_labels (project, asset, label, class, by, time, event)
+  db.prepare(`INSERT OR REPLACE INTO main.asset_labels (project, asset, label, class, by, time, event)
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(ev.project, p.asset, p.label ?? null, ev.class, ev.actor, ev.time, ev.id);
   return true;

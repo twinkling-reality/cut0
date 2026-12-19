@@ -7,6 +7,7 @@
 // or frames that carry it, so a bark two seconds long in a long clip is found at its own time.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { terms } from './graph.mjs';
+import { STAYS } from './clips-out.mjs';
 import { anyOf } from './graph/schema.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { cleanLabel, namesSaid, stem, wordsIn } from './footage/common.mjs';
@@ -162,7 +163,7 @@ export function createMomentSearch({ store, card = (a) => a }) {
     const prefix = typed.length && /[\p{L}\p{N}]$/u.test(a.text.trim()) && typed.at(-1).length >= 3 ? typed.at(-1) : null;
     const match = words.map((t) => `"${t.replaceAll('"', '')}"${t === prefix ? '*' : ''}`).join(' OR ');
     const find = (query, kinds) => db.prepare(`SELECT rowid, kind, ref, asset, in_s, out_s, post, n, bm25(moment_search) AS score, highlight(moment_search, 0, ?, ?) AS marked
-      FROM moment_search WHERE moment_search MATCH ? AND project = ?${kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY score LIMIT ?`)
+      FROM moment_search WHERE moment_search MATCH ? AND project = ? AND ${STAYS('moment_search')}${kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY score LIMIT ?`)
       .all(OPEN, CLOSE, query, project, ...kinds, SCAN + 1);
     const rows = find(match, a.kinds);
     const capped = rows.length > SCAN;

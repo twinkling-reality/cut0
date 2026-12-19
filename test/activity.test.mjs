@@ -117,10 +117,15 @@ test('the owner reads it on the board: by lane, time and record, one call, now, 
   const me = now.json.lanes.find((l) => l.lane === 'lane-act');
   assert.deepEqual([me.active, me.last_call.tool, me.checkpoint.next, me.checkpoint.open_questions, me.model],
     [true, 'lane_checkpoint', 'propose pace notes', ['is the middle too long?'], 'model-from-resume']);
+  // Its last call is said in the same plain words as in the list, also one cut0 did not allow.
+  const line = async () => (await boardGet(d, '/api/board/activity/now')).json.lanes.find((l) => l.lane === 'lane-act').last_call.line;
+  assert.equal(await line(), 'Saved a checkpoint');
+  assert.ok((await tool(d, lane, 'token_mint', { lane: 'other' })).status >= 400);
+  assert.equal(await line(), 'Connected a chat (not allowed)');
   const lanes = await boardGet(d, '/api/board/lanes');
   assert.ok(lanes.json.lanes.some((l) => l.lane === 'lane-act') && lanes.json.lanes.some((l) => l.lane === 'lane-tmp'));
   const profile = await boardGet(d, '/api/board/lanes/lane-act');
-  assert.equal(profile.json.recent[0].tool, 'lane_checkpoint');
+  assert.equal(profile.json.recent[1].tool, 'lane_checkpoint');
   assert.equal((await boardGet(d, '/api/board/lanes/nobody-here')).status, 404);
   assert.equal((await calls('?since=yesterday')).status, 422);
   // Not for agents, and not without the owner session.

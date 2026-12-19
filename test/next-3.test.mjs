@@ -36,7 +36,8 @@ async function empty(chrome, name, size, more = {}) {
   const p = await openPage(chrome, d.bootstrap, { width: size[0], height: size[1], hash: '', pictures: false });
   const look = () => p.ev(LOOK);
   const until = (state, ms = 60000) => p.wait(`const b = document.querySelector('#board'); return ${state === 'film' ? "!document.querySelector('.plane.first') && !!document.querySelector('.chapter-name')" : `!!document.querySelector('.plane.first') && b.dataset.first === '${state}'`}`, ms);
-  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].at(-1)?.textContent === ${JSON.stringify(label)}`);
+  // Right after the footage was added the act that takes it out again stands beside the next step.
+  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === ${JSON.stringify(label)})`);
   await until('nothing');
   // The page is never loaded again: what is set on its window stays to the end.
   await p.ev('window.same = true; return true;');
@@ -65,7 +66,8 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       const [x, y] = place.edge;
       for (const type of ['mousePressed', 'mouseReleased']) await p.tab.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
       await p.wait("return document.querySelector('.chapter-ask')?.dataset.open === '1'");
-      assert.deepEqual([(await where()).act, (await look()).cmds], [null, ['Return Add', 'Esc Cancel']], `${at}: pressed, the place is quiet and the corner has the field's two`);
+      assert.deepEqual([(await where()).act, (await look()).cmds], [null, ['Return Add', 'Esc Cancel']], `${at}: pressed, the place is quiet and the field has its two keys`);
+      assert.equal(await p.ev("return document.querySelectorAll('.ask-commands .frame-command').length"), 2, `${at}: beside the field, not in the corner`);
       await p.key('Esc', 400);
       await p.key('j');
       assert.deepEqual([(await look()).panel.fields, (await look()).panel.focus, (await look()).panel.hint], [1, true, "The folder's full path"], `${at}: one field, the keys in it`);
@@ -86,7 +88,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       await p.key('Return');
       await until('wrong');
       const none = await look();
-      assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage'], 7], `${at}: the film is there, with its views, and the act again`);
+      assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage', 'Z Take out'], 7], `${at}: the film is there, with its views, the act again, and the folder can go`);
       assert.equal(await about(), 'Only notes', `${at}: the film's own name in its place`);
       assert.match(none.words.join(' '), /^No clips, stills or sound were found in the folder/);
       await p.key('j');
@@ -191,7 +193,7 @@ test('with ffmpeg missing the empty place tries the folder again, and goes on on
     await p.key('Return');
     await corner('Try again');
     const s = await look();
-    assert.deepEqual([s.cmds, s.pics, s.words.length], [['J Try again'], 0, 1]);
+    assert.deepEqual([s.cmds, s.pics, s.words.length], [['J Try again', 'Z Take out'], 0, 1]);
     assert.match(s.words[0], /^\d+ tasks failed: ffmpeg is missing\. Fix: brew install ffmpeg\.$/);
     await p.key('j');
     await p.wait("return document.querySelector('.first-said')?.textContent === 'Not tried.'");

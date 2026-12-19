@@ -16,6 +16,7 @@
 // flagged. A conflict with no override is listed for the agent and the owner, never settled here.
 import { Refusal, isStr, isObj, unknownFields } from './refusal.mjs';
 import { parseSubject, readTime, round6 } from './records.mjs';
+import { STAYS } from './clips-out.mjs';
 
 export const LEVELS = ['work', 'outlet', 'identity', 'person'];
 export const LOCKS = ['default', 'locked'];
@@ -605,7 +606,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     if (row.kind === 'check_proposal') return { id: row.id, type: 'check_proposal', time: row.time, author: row.author, project: row.project, status: row.status, ...(row.by ? { by: row.by } : {}), ...(row.class === 'D' ? {} : { class: row.class }), ...rest };
     return { id: row.id, type: row.kind === 'lift_proposal' ? 'lift' : row.kind, uri: `cut0://${row.kind === 'lift_proposal' ? 'lift' : row.kind}/${row.id}`, time: row.time, author: row.author, ...(row.project ? { project: row.project } : {}), status: row.status, ...(row.by ? { by: row.by } : {}), class: row.class, ...rest };
   };
-  const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ORDER BY event`, kind, ...args).map(recordOut);
+  const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ${['setup', 'payoff'].includes(kind) ? `AND ${STAYS('level_records')}` : ''} ORDER BY event`, kind, ...args).map(recordOut);
   const identityOut = (row) => (row ? { id: row.id, uri: `cut0://identity/${row.id}`, level: 'identity', title: row.title, ...(JSON.parse(row.data).about ? { about: JSON.parse(row.data).about } : {}), time: row.time } : null);
   const factsOf = (platform) => records('fact', "AND platform = ? AND status = 'standing'", platform);
   const outletOut = (row) => (row ? { id: row.id, uri: `cut0://outlet/${row.id}`, level: 'outlet', identity: row.identity, platform: row.platform, title: row.title, ...(JSON.parse(row.data).url ? { url: JSON.parse(row.data).url } : {}), facts: factsOf(row.platform) } : null);

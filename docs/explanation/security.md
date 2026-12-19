@@ -53,6 +53,15 @@ run), holding an auto-starting plan (`POST /api/owner/run/hold`), and revealing 
 (`reveal`). Agreeing to a plan (`run_go`, also with a higher limit), declining a waiting plan
 (`run_decline`), picking a version (`run_pick`), and asking again with a higher limit (`run_again`) write `run_decision` events to the log and require the passkey once enrolled.
 
+Three more write nothing: `POST /api/owner/choose-folder` opens the Mac's own window for choosing a folder
+and gives the page the path chosen, `POST /api/owner/count-folder` counts the clips in it, and
+`POST /api/owner/leaving` says what a folder taken out would take with it. Like every
+owner route they take the board page with the owner's session and no agent's key. What runs is `osascript`
+with fixed arguments, started without a shell; nothing a request holds is in it, and no key is handed on to
+it. The folder is added by the `ingest` action after that, which looks at the folder again, and taken out by
+`take_out`: both are owner events, so both ask for the passkey once one is enrolled, and no agent can do
+either. A clip that left with its folder is in no read of an agent, not even by an id it had before.
+
 ## What this does not cover
 
 - Until a passkey is enrolled, owner events record proof `"session"`, and any program that has the session

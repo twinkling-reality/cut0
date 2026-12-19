@@ -164,6 +164,10 @@
 .chapters .plane.first .item.empty { display: flex; align-items: center; justify-content: center; }
 .chapters .plane.first .item.empty .frame-key { background: var(--page); }
 .chapters .plane.first .item.empty:hover .frame-key { background: var(--hair); }
+/* A folder he chose: the way back stands beside the key that adds it, as two commands in the corner do. */
+.chapters .plane.first .item.empty { gap: var(--block); }
+.chapters .plane.first .chapter-name-line { max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
+.chapters .plane.first .first-no { position: absolute; font-size: var(--text-size); line-height: var(--text-line); overflow-wrap: anywhere; }
 .chapters .plane.first .first-said.fault, .chapters .ask-by.said { color: var(--fault); }
 /* A line said in the panel (refused, or missing) stands whole, at the size of a sentence. */
 .chapters .ask-by.said { font-size: var(--text-size); line-height: var(--text-line); white-space: normal; overflow: visible; overflow-wrap: anywhere; }

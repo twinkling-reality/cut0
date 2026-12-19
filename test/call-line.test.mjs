@@ -11,7 +11,7 @@ test('a call through the door is said by cut0\'s templates only: a run step or a
   for (const via of ['http', 'mcp']) {
     for (const [tool, args] of [['run_pick', { label: 'v-final', reason: 'the owner chose this' }], ['run_end', { status: 'declined' }], ['run_go', { changed: true }], ['Bash', { command: 'git push --force' }], ['Read', { file_path: '/etc/hosts' }], ['mcp__other__thing', {}]]) {
       const line = callLine({ via, tool, args, status: 404, result: { line: 'The owner picked this' } });
-      assert.match(line, /^Used [\w ]+ \(refused\)$/, `${via} ${tool}: ${line}`);
+      assert.match(line, /^Used [\w ]+ \(not allowed\)$/, `${via} ${tool}: ${line}`);
       assert.ok(!/owner|git push|hosts/.test(line), line);
     }
     assert.equal(callLine({ via, tool: 'find', args: { project: 'film', text: 'slow walk' }, status: 200 }), lineFor('find', { project: 'film', text: 'slow walk' }, { status: 200 }), 'a cut0 tool keeps its template');
@@ -19,6 +19,19 @@ test('a call through the door is said by cut0\'s templates only: a run step or a
   }
   assert.equal(callLine({ via: 'http', tool: '__proto__', args: {} }), 'Used __proto__');
   assert.equal(callLine({ via: 'http', tool: 'constructor', args: {} }), 'Used constructor');
+});
+
+test('what an agent did is said in plain words, and a call cut0 did not allow says so after them', () => {
+  for (const [tool, args, words] of [
+    ['read_many', { uris: ['cut0://project/film'] }, 'Read several things at once'], ['propose_many', { items: [{}] }, 'Proposed several steps'],
+    ['show_footage', {}, 'Showed you clips in the chat'], ['open_shown', {}, 'Opened a clip it had shown you'], ['look_at_frames', {}, 'Looked at frames of a clip'], ['token_mint', {}, 'Connected a chat'],
+    ['ingest', { project: 'film', layer: 'speech' }, 'Started reading the speech again'], ['ingest', { project: 'film', retry_failed: true }, 'Started again what had failed'], ['ingest', { project: 'film', folder: '/Volumes/Work/a' }, 'Ingested a folder'],
+    ['export_fcpxml', { project: 'film', base: 'b3' }, 'Read a timeline version'],
+  ]) {
+    const row = { via: 'mcp', tool, args, result: { line: 'Read 1 of 1 URIs (cut0://project/film).' } };
+    assert.equal(callLine(row), words);
+    assert.equal(callLine({ ...row, status: 403 }), `${words} (not allowed)`);
+  }
 });
 
 test('a line a connector or a run wrote is one line, cut short, with no control, direction or zero-width characters, and no half of a pair', () => {

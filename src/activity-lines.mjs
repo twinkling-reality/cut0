@@ -112,6 +112,8 @@ const BUILT_IN = {
 // cut0's own tools, through the door (the same names over MCP, the API and the CLI).
 const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', version_states: 'version_state', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread', prior_routes: 'prior_route' };
 const POSTED = { decision: 'a question', preview: 'a preview', comparison: 'a comparison', measurement: 'a measurement', recipe: 'a recipe', critique: 'a critique', design: 'a design', document: 'a document' };
+// The layers a clip is read in, as the sentence of a layer read again names each.
+const LAYER = { speech: 'speech', sound: 'sound', vision: 'pictures', faces: 'faces', motion: 'motion', loudness: 'loudness', music: 'beats', segment: 'moments', meta: 'camera and date', prints: 'frames' };
 const CUT0 = {
   find: (a) => {
     const said = quote(a.text) ?? quote(Array.isArray(a.phrasings) ? a.phrasings[0] : null);
@@ -125,11 +127,16 @@ const CUT0 = {
   board_inbox: () => 'Read its inbox',
   lane_checkpoint: () => 'Saved a checkpoint',
   lane_resume: () => 'Picked up where it left off',
-  ingest: () => 'Ingested a folder',
+  ingest: (a) => (a.layer !== undefined ? `Started reading the ${LAYER[a.layer] ?? 'footage'} again` : a.retry_failed !== undefined ? 'Started again what had failed' : 'Ingested a folder'),
+  read_many: () => 'Read several things at once',
+  propose_many: () => 'Proposed several steps',
+  show_footage: () => 'Showed you clips in the chat',
+  open_shown: () => 'Opened a clip it had shown you',
+  look_at_frames: () => 'Looked at frames of a clip',
   turn_news: (a) => (a.wait === true ? 'Was woken by a decision of the owner\'s' : 'Heard what the owner decided'),
   version_faults: () => 'Heard what is wrong with a version',
   session_brief: (a) => (a.helper === true ? 'A helper was given the short brief' : 'Was given the short brief'),
-  export_fcpxml: (a) => (a.base !== undefined && a.base !== null && a.base !== false && a.ranges === undefined && a.edits === undefined ? 'Listed a timeline from Final Cut'
+  export_fcpxml: (a) => (a.base !== undefined && a.base !== null && a.base !== false && a.ranges === undefined && a.edits === undefined ? 'Read a timeline version'
     : `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}`),
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
     : `Made a preview${{ range: ' of a clip', change: ' of a change', pair: ' of two clips side by side', grid: ' of options played together' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}`),
@@ -139,7 +146,7 @@ const CUT0 = {
     : `Asked to listen to a page on ${host(a.url)}${Number.isInteger(a.seconds) ? ` for ${a.seconds} s` : ''}`),
   film_parts: () => 'Grouped the film into scenes and versions',
   deliver: (a) => (a.action === 'status' ? 'Asked how the film file stands' : 'Asked for the film file'),
-  token_mint: () => 'Minted a token for an agent',
+  token_mint: () => 'Connected a chat',
   token_revoke: () => 'Revoked an agent\'s tokens',
   import_board: () => 'Imported an earlier board',
   import_fcp: () => 'Read a Final Cut library',
@@ -260,7 +267,7 @@ function ending({ status, kind, exit } = {}) {
   if (kind === 'off') return ' (ended while off)';
   if (Number.isInteger(exit)) return ` (exit ${exit})`;
   if (!status || status < 400) return '';
-  return status >= 500 ? ' (failed)' : ' (refused)';
+  return status >= 500 ? ' (failed)' : ' (not allowed)';
 }
 
 // The plain line for one call. tool: a built-in name, a cut0 tool, or mcp__<server>__<tool>.

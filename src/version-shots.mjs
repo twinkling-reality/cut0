@@ -20,6 +20,7 @@ import { Refusal } from './refusal.mjs';
 import { parseSubject, rangeUri, readTime, round6 } from './records.mjs';
 import { finalCut } from './final-cut.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { keptTurn } from './newest.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
 import { stemOf } from './work-folders/version-file.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
@@ -105,8 +106,8 @@ function createVersionShots(store) {
   const q = {
     hash: db.prepare('SELECT hash FROM events WHERE id = ?'),
     projects: db.prepare('SELECT id FROM projects'),
-    states: db.prepare('SELECT event, rowid AS at FROM observations WHERE project = ? AND name = ? AND asset IS NULL AND in_s IS NULL AND event > ?'),
-    state: db.prepare('SELECT event, time, project, value FROM observations WHERE rowid = ?'),
+    states: db.prepare('SELECT event, rowid AS at FROM main.observations WHERE project = ? AND name = ? AND asset IS NULL AND in_s IS NULL AND event > ?'),
+    state: db.prepare('SELECT event, time, project, value FROM main.observations WHERE rowid = ?'),
     since: db.prepare(`SELECT id, kind, CASE WHEN kind = 'observation' THEN json_extract(payload, '$.name') END AS name FROM events WHERE id > ? ORDER BY id`),
     event: db.prepare('SELECT time, project, payload FROM events WHERE id = ?'),
     payload: db.prepare('SELECT project, data FROM branches WHERE id = ?'),
@@ -166,7 +167,10 @@ function createVersionShots(store) {
   // Reads what the log has gained. A write that was undone leaves heads that are no longer in it:
   // they are dropped, and with a state taken after the last good one everything is read again.
   let taken = 0;
+  let turn = keptTurn();
   function sync() {
+    // Clips left the film, or are back in it.
+    if (turn !== keptTurn()) { moveAll(); turn = keptTurn(); }
     const head = store.head();
     if (heads.length && heads.at(-1).hash === head.hash) return;
     while (heads.length && q.hash.get(heads.at(-1).id)?.hash !== heads.at(-1).hash) { heads.pop(); moveAll(); }

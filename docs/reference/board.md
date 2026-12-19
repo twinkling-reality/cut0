@@ -193,9 +193,11 @@ there is a film, the top line says what cut0 is where the film's name will stand
 
 | What the reads say | What stands there | The act |
 | --- | --- | --- |
-| No film, or a film with no footage | One empty place | Add footage: the folder's full path, sent as `ingest`. The first folder makes the film, named after the folder |
+| No film, or a film with no footage | One empty place | Add footage: a folder chosen in the Mac's own window (`POST /api/owner/choose-folder`; in the Mac app, the app's) |
+| A folder chosen | Its name and its clips counted (`POST /api/owner/count-folder`), or why cut0 does not read it | None: choosing is the yes, and it is sent as `ingest` at once. One cut0 does not take: Add footage again. The first folder makes the film, named after the folder |
+| A folder added a moment ago | What the states below say | Beside theirs, `Z` Take out: the `take_out` action, with no question, until he does anything else |
 | A folder being looked through | How far it is | None |
-| A folder that gave nothing | What went wrong, in cut0's words | Add footage, with the same path to add again |
+| A folder that gave nothing | What went wrong, in cut0's words | Add footage |
 | A folder not read because ffmpeg or ffprobe is missing, or where what failed can work now | What is wrong and what fixes it | Try again: `POST /api/owner/try-again` for that folder. While nothing has changed it says "Not tried." |
 | Clips, and no chat connected | The clips' pictures, how far the rest is | Connect a chat, in Settings |
 | A chat connected, no premise | The chat, and when it was last heard from | Say what the film is: `project_premise` |

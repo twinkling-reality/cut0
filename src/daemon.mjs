@@ -28,6 +28,7 @@ import { COST_SETTING, DEFAULT_COST_MAX_USD, FREE_LINE, usd } from './run-cost.m
 import { createIngest } from './ingest.mjs';
 import { createDeliver } from './deliver.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
+import { chooserProgram, createChooser } from './ingest/choose.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
@@ -481,6 +482,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The owner's own ingest (ingest/owner.mjs): a folder of footage added from the board starts the
   // ingest the lead's `cut0 ingest` starts, kept as the owner's doing.
   const ownerIngest = createOwnerIngest({ store, ingest, dataDir: realData, keyDir: realKeys });
+  // The Mac's own window for choosing a folder (ingest/choose.mjs).
+  const chooser = createChooser({ program: chooserProgram({ named: opts.chooser?.command, usual: opts.chooser?.usual === true, dataDir: realData }), log });
   // Sleep assertion held only while runs or active batches opting into keep-awake are running.
   const keepAwake = createKeepAwake({ log, ...(opts.keepAwake ?? {}) });
   let runner = null;
@@ -676,7 +679,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     url: signed(`/media/asset/${a.id}/file`), poster: a.type === 'audio' ? null : signed(`/media/asset/${a.id}/poster`),
   };
   const remakeFor = (asset, { released = false } = {}) => {
-    for (const p of store.assetPaths(asset)) {
+    // A clip that is out of its film too: it is as held when it is back.
+    for (const p of store.assetPaths(asset, null, { ever: true })) {
       if (released) ingest.reanalyse(p.project, asset);
       else {
         ingest.remake('proxy', p.project, asset);
@@ -684,7 +688,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (['video', 'image'].includes(store.getAsset(asset)?.type)) ingest.remake('prints', p.project, asset);
         // A song or transcript is measured again with the held ranges silent; till then none of the older run is given out.
         if (store.jobFor('music', asset, p.project)) ingest.remake('music', p.project, asset);
-        if (store.jobFor('speech', asset, p.project) || store.db.prepare("SELECT 1 FROM runs WHERE project = ? AND asset = ? AND extractor = 'cut0.speech' LIMIT 1").get(p.project, asset)) {
+        if (store.jobFor('speech', asset, p.project) || store.db.prepare("SELECT 1 FROM main.runs WHERE project = ? AND asset = ? AND extractor = 'cut0.speech' LIMIT 1").get(p.project, asset)) {
           ingest.remake('speech', p.project, asset);
         }
       }
@@ -831,7 +835,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           const a = store.getAsset(m[1]);
           const where = a && store.assetPaths(a.id)[0];
           if (!where) return sendJson(res, 404, { error: 'no such asset' });
-          const roots = [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project).map((f) => f.path), ...footage];
+          const roots = [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project, { ever: true }).map((f) => f.path), ...footage];
           const item = relocateItem({ ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' }, roots);
           return await serveMedia(req, res, item, m[2] === 'poster' ? 'poster' : 'file', {
             hold: store.holdOf(a.id, where.path), roots, pathOf,
@@ -862,6 +866,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
         const what = p.slice('/api/owner/'.length);
         const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req)) ?? await deliver.owner(what, body);
         if (ran) return sendJson(res, ran.status, ran.body);
+        // A folder chosen in the Mac's own window, and what is in it before it is added: neither writes.
+        if (what === 'choose-folder') return await chooser.serve(res, body);
+        if (what === 'count-folder') return sendJson(res, 200, await ownerIngest.look(body));
+        // What would leave the film with a folder taken out: it changes nothing.
+        if (what === 'leaving') return sendJson(res, 200, ownerIngest.leaving(body));
         // What failed in a folder tried again, once what stopped it is put right (ingest/again.mjs).
         // It writes nothing of the owner's: only jobs that failed are queued.
         if (what === 'try-again') {
@@ -922,7 +931,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
             }
             if (ev.kind !== 'hold') continue;
             const assets = ev.payload?.asset ? [ev.payload.asset]
-              : store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
+              : store.db.prepare('SELECT DISTINCT asset FROM main.asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
@@ -1187,6 +1196,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let upkeep = null;
   const cleanup = async () => {
     stream.stop();
+    await chooser.stop();
     versionResults.stop();
     ownerRules.stop();
     backups?.stop();

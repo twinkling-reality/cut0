@@ -17,6 +17,7 @@ import os from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { BIG, VIEWS, VIEW_TABLES, makeIndexes } from './store-schema.mjs';
 import { addSum, digestsHash, sumText } from './store-chain.mjs';
+import { hide, settleAll, show } from './clips-out.mjs';
 
 // The events that measurements make, and how many events or rows are one part.
 export const PART_KINDS = ['run', 'observation'];
@@ -35,7 +36,7 @@ const partsOf = (total, size) => Array.from({ length: Math.ceil(total / size) },
 export async function checkInParts({ db, file, key, onStep = null, threads = threadsFor(), part = PART, from = PARTS_FROM, scratch = () => null, log = () => {} }) {
   const last = db.prepare('SELECT id, hash, schema FROM events ORDER BY id DESC LIMIT 1').get();
   if (!key || !last || last.id < from || db.prepare("SELECT 1 FROM events WHERE kind = 'chain' LIMIT 1").get()) return null;
-  const rows = Object.fromEntries(BIG.map((t) => [t, db.prepare(`SELECT rowid AS n FROM ${t} ORDER BY rowid DESC LIMIT 1`).get()?.n ?? 0]));
+  const rows = Object.fromEntries(BIG.map((t) => [t, db.prepare(`SELECT rowid AS n FROM main.${t} ORDER BY rowid DESC LIMIT 1`).get()?.n ?? 0]));
   const logParts = partsOf(last.id, part);
   const tableParts = BIG.flatMap((table) => partsOf(rows[table], part).map(([a, b]) => ({ do: 'table', table, a, b })));
   const jobs = [{ do: 'rest' }, ...logParts.map(([a, b]) => ({ do: 'log', a, b })), ...tableParts];
@@ -120,10 +121,14 @@ export function fillTables(db, fill, made, tx) {
   db.exec(`ATTACH '${made.replaceAll("'", "''")}' AS made`);
   try {
     tx(() => {
+      // The tables themselves, not the views in front of them (clips-out.mjs).
+      show(db);
       for (const t of fill) db.exec(`DROP TABLE main.${t}`);
       db.exec(VIEWS);
       for (const t of fill) db.exec(`INSERT INTO main.${t} SELECT * FROM made.${t}`);
       makeIndexes(db);
+      settleAll(db);
+      hide(db);
     });
   } finally { db.exec('DETACH made'); fs.rmSync(made, { force: true }); }
 }

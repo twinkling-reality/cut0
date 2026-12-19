@@ -60,8 +60,8 @@ Then your own footage:
 zsh scripts/dev.zsh start            # starts cut0 and prints the link that opens the board
 ```
 
-The board names the next act, and `J` does it: "Add footage" takes your folder's full
-path and makes the film from it, "Connect a chat" gives one line to paste where you run Claude Code,
+The board names the next act, and `J` does it: "Add footage" lets you choose your folder and
+makes the film from it, "Connect a chat" gives one line to paste where you run Claude Code,
 and "Ask for a first cut" asks that chat for one. `ingest` and `connect` do the first two from a
 terminal. If the film is in Final Cut Pro already, `import-fcp` reads its library, and the chat puts
 its projects in order.

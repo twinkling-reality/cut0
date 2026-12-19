@@ -37,7 +37,8 @@ async function film(chrome, name) {
   await p.type(media);
   await p.key('Return');
   await p.wait("return document.querySelector('#board')?.dataset.first === 'ready'", 60000);
-  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].at(-1)?.textContent === ${JSON.stringify(label)}`);
+  // Right after the footage was added the act that takes it out again stands beside it.
+  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === ${JSON.stringify(label)})`);
   const seen = () => p.ev(SEEN);
   const connect = async ({ byHand = false } = {}) => {
     if (byHand) await p.press('.frame-view[data-view="settings"]');
