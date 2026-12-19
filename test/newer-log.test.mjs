@@ -16,7 +16,7 @@ import { defaultKeyDir } from '../src/key-folder.mjs';
 
 // A copy of the engine with lines of it replaced: { daemon, store }, its own modules.
 async function engine(dir, changes) {
-  for (const f of ['src', 'native', 'skills', 'package.json']) fs.cpSync(path.join(ROOT, f), path.join(dir, f), { recursive: true });
+  for (const f of ['bin', 'src', 'native', 'skills', 'package.json']) fs.cpSync(path.join(ROOT, f), path.join(dir, f), { recursive: true });
   for (const [file, from, to] of changes) {
     const p = path.join(dir, 'src', file);
     const text = fs.readFileSync(p, 'utf8');

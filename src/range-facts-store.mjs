@@ -1,6 +1,7 @@
 // Canonical hash-chained range fact schema, validation, event projection, and store helpers.
 // Zero fixed enum on kind or label: open-vocabulary facts attached to cut0://range/<asset>/<in>-<out>,
 // supporting measured, agent, and owner sources plus peer/critic/owner verification.
+import { readRangeUri } from './time.mjs';
 import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
 import { ASSET_ID, CLASSES, round6, readTime, toRange, rangeUri } from './records.mjs';
 
@@ -175,11 +176,11 @@ export function rangeFactStore(db, { append, tx, needProject, getAsset, inProjec
 
     if (input.range !== undefined && input.range !== null) {
       if (typeof input.range === 'string') {
-        const m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/.exec(input.range.trim());
+        const m = readRangeUri(input.range.trim());
         if (!m) throw new Refusal({ field: 'range', fix: 'range is cut0://range/<asset>/<in>-<out> or {"asset", "from_s", "to_s"}.' });
-        assetId = assetId ?? m[1];
-        if (rawFrom === undefined) rawFrom = m[2];
-        if (rawTo === undefined) rawTo = m[3];
+        assetId = assetId ?? m.asset;
+        if (rawFrom === undefined) rawFrom = m.in;
+        if (rawTo === undefined) rawTo = m.out;
       } else if (typeof input.range === 'object' && !Array.isArray(input.range)) {
         assetId = assetId ?? input.range.asset;
         if (rawFrom === undefined) rawFrom = input.range.from_s !== undefined ? input.range.from_s : input.range.in;

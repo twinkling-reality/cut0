@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, unknownFields, didYouMean } from './refusal.mjs';
 import { keyRefusal } from './own-keys.mjs';
 import { validatePost } from './posts.mjs';
 import { contentId, inspect, withHold, inside, attachPushedIds } from './media.mjs';
@@ -20,7 +20,7 @@ import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
 import { FRAMING_FIELDS, checkFraming } from './fcpxml-framing.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
-import { seconds, readTv } from './time.mjs';
+import { seconds, readTv, readRangeUri } from './time.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { FILM } from './scenes.mjs';
@@ -29,6 +29,8 @@ import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { versionResultsOf } from './version-results.mjs';
+import { BUDGET, fitList, inboxForAgent, projectForAgent } from './read-budget.mjs';
+import { problemsAt } from './problems.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { checkShape } from './door-filter.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
@@ -262,12 +264,15 @@ export function createDoorTools({
     let m;
     if (uri === 'cut0://projects') return { uri, projects: store.listProjects().filter((p) => !bound || p.id === bound).map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
     if (bound && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => x.id === placementOf(store.db, bound)?.identity) };
-    if ((m = /^cut0:\/\/project\/([^/]+)$/.exec(uri))) {
+    if ((m = /^cut0:\/\/project\/([^/?]+)(?:\?limit=([1-9]\d{0,6}))?$/.exec(uri))) {
       const p = store.needProject(m[1]) && store.getProject(m[1]);
+      const limit = m[2] ? Number(m[2]) : null;
+      const fit = (res) => (!limit ? projectForAgent(res, { project: p.id })
+        : limit >= res.assets.length ? res : { ...res, assets: res.assets.slice(0, limit), assets_left_out: { count: res.assets.length - limit, read: `cut0://project/${p.id}?limit=<n>` } });
       // Something failed for a tool: the tools are looked at first, so that no tool that is here now
       // is said to be missing.
-      if (ingest?.waitsOnTool?.(p.id)) return ingest.look(p.id).then(() => projectView(uri, p));
-      return projectView(uri, p);
+      if (ingest?.waitsOnTool?.(p.id)) return ingest.look(p.id).then(() => fit(projectView(uri, p)));
+      return fit(projectView(uri, p));
     }
     if ((m = /^cut0:\/\/asset\/([^/]+)$/.exec(uri))) {
       const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
@@ -284,11 +289,11 @@ export function createDoorTools({
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),
       };
     }
-    if ((m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(uri))) {
-      const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
-      if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
+    if ((m = readRangeUri(uri))) {
+      const a = ASSET_ID.test(m.asset) ? store.getAsset(m.asset) : null;
+      if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m.asset}.` }, 404);
       const project = bound ?? store.assetPaths(a.id)[0]?.project;
-      const s = parseSubject({ asset: a.id, in: m[2], out: m[3] }, { project, getAsset: () => a }, 'uri');
+      const s = parseSubject(m, { project, getAsset: () => a }, 'uri');
       const lo = seconds(s.about.in).toNumber();
       const hi = seconds(s.about.out).toNumber();
       const hold = heldOf(a.id);
@@ -458,10 +463,15 @@ export function createDoorTools({
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
-      const out = (items, more = 0, left = null) => ({ count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: give limit (up to 100), or narrow the list, for the rest.` } : left ? { line: left } : {}), items, ...rulesIn(standing) });
+      const out = (found, past = 0, left = null) => {
+        const { items, items_left_out: cut } = fitList({ items: found, ...rulesIn(standing) }, 'items', BUDGET.find, null);
+        const more = past + (cut?.count ?? 0);
+        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.` } : left ? { line: left } : {}), items, ...rulesIn(standing) };
+      };
       if (phrasings.length) {
-        if (types && types.some((t) => !GRAPH_TYPES.includes(t))) throw new Refusal({ field: 'type', fix: `phrasings search story records: type is one of ${GRAPH_TYPES.join(', ')}, or left out for precedents, decisions and concepts.` });
-        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types, limit }), 0, a.project ? graph.leftOut(a.project, types ?? ['precedent', 'decision']) : null);
+        const searched = types ?? ['precedent', 'decision', 'observation', 'range_fact'];
+        if (types?.includes('asset')) throw new Refusal({ field: 'type', fix: 'phrasings search words, and an asset has none: leave type out, and the footage is found by what was seen, heard and said of it.' });
+        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types: types?.map((t) => (t === 'fact' ? 'range_fact' : t)), limit, footage: (h) => line(h, true) }), 0, a.project ? graph.leftOut(a.project, searched) : null);
       }
       if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
         if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });
@@ -645,8 +655,8 @@ export function createDoorTools({
         if (typeof sub === 'string') {
           let m = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(sub);
           if (m) checkHeldRef(m[1], null, null, field);
-          m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/.exec(sub);
-          if (m) checkHeldRef(m[1], m[2], m[3], field);
+          const r = readRangeUri(sub);
+          if (r) checkHeldRef(r.asset, r.in, r.out, field);
         } else if (sub && typeof sub === 'object' && !Array.isArray(sub) && sub.asset) {
           checkHeldRef(sub.asset, sub.in, sub.out, field);
         }
@@ -657,8 +667,8 @@ export function createDoorTools({
         let inVal = f?.from_s ?? f?.in ?? null;
         let outVal = f?.to_s ?? f?.out ?? null;
         if (typeof f?.range === 'string') {
-          const m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/.exec(f.range.trim());
-          if (m) { assetId = assetId ?? m[1]; inVal = inVal ?? m[2]; outVal = outVal ?? m[3]; }
+          const r = readRangeUri(f.range.trim());
+          if (r) { assetId = assetId ?? r.asset; inVal = inVal ?? r.in; outVal = outVal ?? r.out; }
         } else if (f?.range && typeof f.range === 'object') {
           assetId = assetId ?? f.range.asset;
           inVal = inVal ?? f.range.from_s ?? f.range.in;
@@ -825,8 +835,8 @@ export function createDoorTools({
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${open?.line ?? ''}`,
+        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${open?.line ?? ''}`,
       };
     },
 
@@ -918,9 +928,9 @@ export function createDoorTools({
       if (a.after !== undefined && !(Number.isInteger(a.after) && a.after >= 0)) throw new Refusal({ field: 'after', fix: 'after must be the "next" number from your last inbox read, or 0.' });
       const { from, line } = store.inboxPlace(ctx.lane, a.after, { tell: true });
       const box = store.inbox(ctx.lane, from);
-      const items = box.items.map(graph.inboxItem);
-      loop.read(ctx.lane, items);
-      return { ...box, items, ...(line ? { line } : {}) };
+      const out = inboxForAgent({ ...box, items: box.items.map(graph.inboxItem), ...(line ? { line } : {}) });
+      loop.read(ctx.lane, out.items);
+      return out;
     },
 
     lane_checkpoint(ctx, cp = {}) {
@@ -1006,7 +1016,7 @@ export function createDoorTools({
       const { from: cursor, line: wentBack } = store.inboxPlace(lane, null, { tell: true });
       const posts = store.listPosts({ lane }).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
       const box = store.inbox(lane, cursor);
-      const inbox = { ...box, items: box.items.map(graph.inboxItem) };
+      const inbox = inboxForAgent({ ...box, items: box.items.map(graph.inboxItem) });
       loop.read(lane, inbox.items);
       const open = posts.filter((p) => p.kind === 'decision' && p.status === 'open').length;
       const claims = store.listClaims({ author: lane });
@@ -1097,7 +1107,7 @@ export function createDoorTools({
         throw new Refusal([
           ...unknown.map((u) => ({
             field: u.field, code: 'unknown-field',
-            fix: `${u.k} is not ${u.of}. A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, with "audioStart" and "audioDuration" where its sound is cut apart from its picture, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
+            fix: `${u.k} is not ${u.of}.${didYouMean(u.k, u.field.startsWith('ranges[') ? RANGE_FIELDS : [...EXPORT_FIELDS, ...EXPORT_EXTRA_FIELDS, ...BASE_FIELDS, 'cut_list'])} A range is a claim id ("c12"), an observation id ("o40"), a range address ("cut0://range/<asset>/<in>-<out>") or {"asset", "in", "out"}, with "audioStart" and "audioDuration" where its sound is cut apart from its picture, and nothing more.${SPLIT_EDIT.test(u.k) ? ` ${SPLIT_EDIT_LINE}` : ''}`,
           })),
           ...badEdits,
         ]);
@@ -1315,8 +1325,8 @@ export function createDoorTools({
           about = rec.about;
           note = `cut0 ${r}`;
         } else {
-          const uriM = base && typeof r === 'string' ? /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(r) : null;
-          const explicit = uriM ? { asset: uriM[1], in: uriM[2], out: uriM[3] }
+          const uriM = base ? readRangeUri(r) : null;
+          const explicit = uriM ? uriM
             : (base && r && typeof r === 'object' && !Array.isArray(r) && (r.in !== undefined || r.out !== undefined) ? r : null);
           if (explicit) {
             const a0 = typeof explicit.asset === 'string' && ASSET_ID.test(explicit.asset) ? getAsset(explicit.asset) : null;

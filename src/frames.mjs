@@ -18,7 +18,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, didYouMean } from './refusal.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { ffmpeg, inputOf, withQos, withReadCheck } from './media.mjs';
@@ -125,7 +125,7 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
 
   async function look(ctx, a, reader) {
     const extra = Object.keys(a).find((k) => !Object.hasOwn(FRAMES_TOOL.inputSchema.properties, k));
-    if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: 'look_at_frames takes project, asset, in, out and one of count or every.' });
+    if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: `look_at_frames takes project, asset, in, out and one of count or every.${looksLikeFile(extra) ? '' : didYouMean(extra, Object.keys(FRAMES_TOOL.inputSchema.properties))}` });
     const project = checkProjectId(a.project, 'project');
     store.needProject(project);
     if (!isOn(project)) throw new Refusal({ field: FRAMES, fix: `still pictures for agents are off for this film, and only the owner can turn them on: cut0, ${FRAMES_AT}.` }, 403);

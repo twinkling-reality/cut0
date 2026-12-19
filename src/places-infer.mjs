@@ -10,6 +10,7 @@ import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { cellOf } from './footage/common.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const placesCache = forgettable();
@@ -18,7 +19,7 @@ const DEFAULT_MAX_GAP_S = 4 * 3600; // 4 hours chronological window
 const GENERIC_PLACE_RE = /^(?:unknown|indoor|indoors|outdoor|outdoors|interior|exterior|unspecified|unclear|dark|night|daytime|inside|outside|room|car|vehicle|road)$/i;
 
 export function parsePlacesQuery(q) {
-  const allowed = new Set(['project', 'asset', 'inferred_only', 'max_gap_s', 'limit']);
+  const allowed = new Set(['project', 'asset', 'place', 'inferred_only', 'max_gap_s', 'limit']);
   for (const k of q.keys()) {
     if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on places.` });
   }
@@ -38,7 +39,8 @@ export function parsePlacesQuery(q) {
     if (!/^\d{1,4}$/.test(rawLim) || Number(rawLim) < 1) throw new Refusal({ field: 'limit', fix: 'limit is 1 to 2000.' });
     limit = Math.min(2000, Number(rawLim));
   }
-  return { asset, inferredOnly, maxGapS, limit };
+  const place = q.get('place') ? String(q.get('place')).trim().slice(0, 200) : null;
+  return { asset, place, inferredOnly, maxGapS, limit };
 }
 
 function buildPlacesSnapshot(store, project, maxGapS, reader) {
@@ -105,7 +107,8 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
     const ms = takenRaw ? Date.parse(takenRaw) : NaN;
     const gps = gpsMap.get(a.id) ?? null;
     const cell = gps?.cell ?? (Number.isFinite(gps?.lat) && Number.isFinite(gps?.lon) ? `${Number(gps.lat).toFixed(2)},${Number(gps.lon).toFixed(2)}` : null);
-    const ownerPlace = cell ? rawPlaceMap.get(cell) : null;
+    // The person names a place by its tenth of a degree (presence-store.mjs), not by the finer cell shown here.
+    const ownerPlace = rawPlaceMap.get(cellOf(gps)) ?? null;
     const namedGpsLabel = ownerPlace && (isOwner || reader.seen?.(project, ownerPlace.class)) ? ownerPlace.name : null;
     const gpsLabel = namedGpsLabel ?? (isOwner && cell ? `geo:${cell}` : null);
     const rfLabel = rfPlaceMap.get(a.id) ?? null;
@@ -139,7 +142,8 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
   }
 
   // Build sorted GPS anchors first, and non-GPS verified/vlm anchors as fallback when GPS is absent.
-  const gpsAnchors = entries.filter((e) => e.has_gps && e.direct_place && e.ms !== null).sort((a, b) => a.ms - b.ms);
+  // A clip whose place this reader may not know is an anchor too: what lies near it is near no other place.
+  const gpsAnchors = entries.filter((e) => e.has_gps && e.ms !== null).sort((a, b) => a.ms - b.ms);
   const richAnchors = entries.filter((e) => !e.has_gps && (e.direct_source === 'range_fact' || e.direct_source === 'vlm_setting') && e.direct_place && e.ms !== null).sort((a, b) => a.ms - b.ms);
 
   const findNearest = (anchors, targetMs, selfAsset) => {
@@ -195,8 +199,8 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
       continue;
     }
     // Missing GPS: prefer inferring from nearby GPS-tagged clips in time!
-    const fromGps = findNearest(gpsAnchors, e.ms, e.asset);
-    if (fromGps) {
+    const fromGps = e.has_gps ? null : findNearest(gpsAnchors, e.ms, e.asset);
+    if (fromGps?.place) {
       results.push({
         asset: e.asset,
         taken: e.taken,
@@ -215,7 +219,7 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
       results.push({
         asset: e.asset,
         taken: e.taken,
-        has_gps: false,
+        has_gps: e.has_gps,
         place: e.direct_place,
         inferred: false,
         source: e.direct_source,
@@ -223,8 +227,10 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
       continue;
     }
     // Otherwise infer from nearby chronological non-GPS anchored clips!
-    const fromRich = findNearest(richAnchors, e.ms, e.asset);
-    if (fromRich) {
+    const fromRich = e.has_gps ? null : findNearest(richAnchors, e.ms, e.asset);
+    // This clip's own position, or the one nearest in time, is at a place this reader may not know.
+    const untold = e.has_gps || (fromGps && !(fromRich?.inferred_from.delta_s <= fromGps.inferred_from.delta_s));
+    if (fromRich && !untold) {
       results.push({
         asset: e.asset,
         taken: e.taken,
@@ -238,10 +244,10 @@ function buildPlacesSnapshot(store, project, maxGapS, reader) {
       results.push({
         asset: e.asset,
         taken: e.taken,
-        has_gps: false,
+        has_gps: e.has_gps,
         place: null,
         inferred: false,
-        source: 'none',
+        source: untold ? 'not_told' : 'none',
       });
     }
   }
@@ -264,11 +270,13 @@ export function projectPlaces(store, project, opts = {}, reader = OWNER_READER) 
   const snap = buildPlacesSnapshot(store, project, maxGapS, reader);
   let list = snap.results;
   if (opts.asset) list = list.filter((x) => x.asset === opts.asset);
+  if (opts.place) list = list.filter((x) => x.place?.toLowerCase() === opts.place.toLowerCase());
   if (opts.inferredOnly) list = list.filter((x) => x.inferred);
 
   const withGps = list.filter((x) => x.has_gps).length;
   const inferredCount = list.filter((x) => x.inferred).length;
   const visualDirect = list.filter((x) => !x.has_gps && !x.inferred && x.place).length;
+  const notTold = list.filter((x) => x.source === 'not_told').length;
   const unresolved = list.filter((x) => !x.place).length;
   const limit = opts.limit ?? 1000;
 
@@ -280,8 +288,9 @@ export function projectPlaces(store, project, opts = {}, reader = OWNER_READER) 
     inferred_count: inferredCount,
     visual_setting_count: visualDirect,
     unresolved_count: unresolved,
+    ...(notTold ? { not_told_count: notTold } : {}),
     places: list.slice(0, limit),
-    line: `Places for ${project}: ${list.length} clips (${withGps} with GPS, ${inferredCount} inferred from neighbors, ${visualDirect} from visual setting, ${unresolved} unresolved).`,
+    line: `Places for ${project}: ${list.length} clips (${withGps} with GPS, ${inferredCount} inferred from neighbors, ${visualDirect} from visual setting, ${unresolved} unresolved).${notTold ? ` ${notTold} of the unresolved were taken at or near a place the person has not named, or has not shared with agents: ask them for it.` : ''}`,
   };
 }
 

@@ -11,6 +11,7 @@ import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { facesOfFrame } from './face-box.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const speechMetaCache = forgettable();
@@ -186,10 +187,10 @@ function buildSpeechMetaSnapshot(store, project, reader) {
       for (const f of frames) {
         const ft = Number(f.t);
         if (!Number.isFinite(ft) || ft < ln.in_s - 0.75 || ft > ln.out_s + 0.75) continue;
-        const fboxes = Array.isArray(f.face_boxes) ? f.face_boxes : [];
+        const fboxes = facesOfFrame(f);
         for (const b of fboxes) {
-          const bh = Number(b.h) || 0;
-          const yaw = Number.isFinite(Number(b.yaw)) ? Math.abs(Number(b.yaw)) : 0.25;
+          const bh = b.h;
+          const yaw = b.yaw !== null ? Math.abs(b.yaw) : 0.25;
           if (bh >= 0.11 && yaw <= 0.45) {
             frontalFaceScore = Math.max(frontalFaceScore, Math.min(1, bh * 3.5) * (1 - yaw));
             hasCloseFace = true;
@@ -231,7 +232,8 @@ function buildSpeechMetaSnapshot(store, project, reader) {
       if (speechConf >= 0.65) score += 0.25;
       else if (speechConf >= 0.45) score += 0.10;
 
-      const delivery = score >= 0.55 ? 'to_camera' : 'background';
+      // Loud, clear speech with no face in the picture is not said to the camera.
+      const delivery = score >= 0.55 && frontalFaceScore > 0 ? 'to_camera' : 'background';
       const speaker = typeof ln.val?.speaker === 'string' && /^speaker-\d+$/i.test(ln.val.speaker) ? ln.val.speaker : null;
       const mentionsName = detectNameMentionLocal(ln.val?.text, knownNames, placeWords);
 

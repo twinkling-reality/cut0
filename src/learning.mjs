@@ -13,7 +13,7 @@
 //   replay       the owner's decisions in time order, each asked whether the precedents there
 //                before it would have found it (recall) and agreed with it.
 import { Refusal, isStr } from './refusal.mjs';
-import { seconds } from './time.mjs';
+import { seconds, readRangeUri } from './time.mjs';
 import { overlaps } from './holds.mjs';
 import { terms } from './graph.mjs';
 import { FILM } from './scenes.mjs';
@@ -473,8 +473,8 @@ export function createChecks({ store }) {
       const d = q.decisionData.get(id);
       for (const o of d ? JSON.parse(d.data).options ?? [] : []) {
         for (const uri of o.media ?? []) {
-          const m = /^cut0:\/\/range\/([^/]+)\/([^-]+)-(.+)$/.exec(uri);
-          if (m) out.push({ asset: m[1], in_s: secs(m[2]), out_s: secs(m[3]), ref: `${id}/${o.id}` });
+          const r = readRangeUri(uri);
+          if (r) out.push({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out), ref: `${id}/${o.id}` });
         }
       }
     }

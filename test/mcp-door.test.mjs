@@ -383,10 +383,12 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
 
   // MCP schemas advertise additionalProperties: false for every write tool and nested checked object.
   const list = (await mcp(d.leadToken, 'tools/list')).json.result.tools;
-  const byName = Object.fromEntries(list.map((t) => [t.name, t.inputSchema]));
   for (const name of ['propose', 'board_post', 'lane_checkpoint', 'relay', 'ingest', 'film_parts', 'export_fcpxml']) {
-    assert.equal(byName[name].additionalProperties, false, `${name} top-level additionalProperties`);
+    assert.equal(list.find((t) => t.name === name).inputSchema.additionalProperties, false, `${name} top-level additionalProperties`);
   }
+  // The list is short; the whole shape of each is at cut0://ask/<tool>/<field>.
+  const { TOOLS } = await import('../src/mcp.mjs');
+  const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t.inputSchema]));
   assert.equal(byName.propose.properties.claims.items.additionalProperties, false);
   assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[1].additionalProperties, false);
   assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[2].additionalProperties, false);

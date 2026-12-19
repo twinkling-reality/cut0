@@ -25,6 +25,21 @@ them (below).
 4. Read `cut0://vocabulary` once. It lists the owner's feeling words, the topic names, the scene
    names, and the editing concepts with their aliases. Use these words when you search.
 
+## What you can ask
+
+`cut0://ask` lists what cut0 can answer, by what you want to do. The three you need most:
+
+- **Find footage**: `cut0://moments/<project>?limit=10` gives the best moments no version uses yet,
+  `cut0://footage/<project>?seen=&sound=&vlm_q=` finds ranges by what is seen, heard and described,
+  and `find` searches by words.
+- **Check a version**: `cut0://problems/<project>/<version>` is everything wrong with it in one list,
+  what blocks first.
+- **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`
+  for the notes on the film.
+
+Long answers are kept short for you: what is left out is counted beside the address that has it.
+`limit=` gives that many entries whole.
+
 ## Leave what the owner keeps
 
 `brief` lists `kept_shots` (a clip and a range of it that must stay whole, in one part or anywhere in
@@ -67,7 +82,8 @@ each rule, version by version, and what he had to say twice.
 ## Search
 
 - `find` with `phrasings`: write the same question 3 to 5 ways in the owner's vocabulary, and add
-  `topics`. The union of the phrasings is searched. One phrasing often misses.
+  `topics`. The union of the phrasings is searched, in the records and in the
+  footage (one hit a clip). One phrasing often misses.
 - `find` with `text` needs every word to appear. Use it for names you know.
 - `find` with a `type` and no text lists records: `decision`, `precedent`, `branch`, `concept`,
   `step`, `guide`, `claim`, `observation`, `post`, `owner_words`, `asset`.

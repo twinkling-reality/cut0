@@ -1224,6 +1224,23 @@ export function createWorkFolders({
       const v = ofBranch(branch);
       return v && v.project === project ? { followed: countsOut(v) } : null;
     },
+    // What the check of a version's movie found in the movie itself: its silent and black stretches and
+    // its loudness, times and numbers alone, so an agent may read it. Null for a version not followed.
+    movieCheck(project, branch) {
+      const v = ofBranch(branch);
+      if (!v || v.project !== project) return null;
+      const p = state.previews[v.id];
+      if (p?.status !== 'ready') return { status: !p ? 'no movie' : p.status === 'failed' ? 'failed' : 'pending' };
+      const c = p.checks;
+      if (!c || c.status !== 'done') return { status: c?.status ?? 'pending' };
+      const of = (kind) => c.findings.filter((f) => f.kind === kind).map((f) => ({ from_s: f.at_s, to_s: f.to_s ?? f.at_s, duration_s: round6((f.to_s ?? f.at_s) - f.at_s) }));
+      return {
+        status: c.measured ? 'done' : 'failed', at: c.at ?? null, duration_s: c.duration_s ?? null, loudness: c.loudness ?? null,
+        silent_stretches: of('silent_stretch'), black_frames: of('black_frames'), ...(c.unsure?.length ? { unsure: c.unsure } : {}),
+      };
+    },
+    // The versions of a film that are followed, newest first, by their branch.
+    followedBranches: (project) => [...versions.values()].filter((v) => v.project === project && v.branch).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)).map((v) => v.branch),
     // For what an agent hears by itself (agent-loop/). Whether a folder of the film is followed.
     follows: (project) => [...switches.folders.values()].some((sw) => sw.on && sw.project === project),
     // The version in a file an agent saved a moment ago, read now and not at the next look: the same

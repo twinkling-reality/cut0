@@ -26,6 +26,25 @@ import { forgettable } from './newest.mjs';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const checksCache = forgettable();
 
+// What the follower of work folders kept of each version's movie (work-folders/follower.mjs), given
+// once by the door: an agent's read and the owner's both answer with it.
+const moviesOf = new WeakMap();
+export function followMovies(store, followed) { if (followed?.movieCheck) moviesOf.set(store, followed); }
+// How many versions with something found in their movie a read of the whole film names.
+const MAX_MOVIES = 12;
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// One line that says what was found and what was looked at: "passed" is said of a measured movie alone.
+function lineOf(n, of, movie, { unsure = [], cut = true } = {}) {
+  const found = n ? `${plural(n, 'export check finding')} on ${of}` : cut ? `0 findings in the cut of ${of}` : `The cut of ${of} could not be read`;
+  if (unsure.length) return `${n ? found : `Nothing was found on ${of}`}, but not everything could be measured: ${unsure.join('; ')}.`;
+  if (movie === 'done' && !n && !cut) return `0 findings in the movie of ${of}. Its cut could not be read.`;
+  if (movie === 'done') return n ? `${found}, its movie measured.` : `Export checks passed with 0 findings on ${of}: its movie was measured.`;
+  if (movie === 'pending') return `${found}. Its movie is still being checked: read again in a minute.`;
+  if (movie === 'failed') return `${found}. Its movie could not be measured, so silence and black in it are not known.`;
+  return `${found}. No movie of it was measured, so silence and black in it are not known.`;
+}
+
 export function formatClock(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   const m = Math.floor(s / 60);
@@ -494,9 +513,7 @@ export async function runExportChecks(store, project, { exportId = null, file = 
     black_frames: measured?.black_frames ?? [],
     total: findings.length,
     findings,
-    line: findings.length
-      ? `${findings.length} export check finding${findings.length === 1 ? '' : 's'} on ${exportId ?? targetVersion ?? project}.`
-      : `Export checks passed with 0 findings on ${exportId ?? targetVersion ?? project}.`,
+    line: lineOf(findings.length, exportId ?? targetVersion ?? project, measured ? 'done' : filePath ? 'failed' : null),
   };
 
   // Persist measured file report into observations if an export ID was provided and store is writable.
@@ -526,9 +543,10 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
   }
   store.needProject(project);
 
-  const { exportId = null, version = null, scene = null } = opts;
+  const { exportId = null } = opts;
   const head = store.head?.()?.hash ?? null;
-  const cacheKey = `${project}\0${exportId ?? ''}\0${version ?? ''}\0${scene ?? ''}\0${readerKey(reader, project)}`;
+  const movies = moviesOf.get(store) ?? null;
+  const cacheKey = `${project}\0${exportId ?? ''}\0${opts.version ?? ''}\0${opts.scene ?? ''}\0${readerKey(reader, project)}\0${movies?.version() ?? ''}`;
   if (head) {
     let entry = checksCache.get(store);
     if (!entry || entry.head !== head) {
@@ -554,7 +572,20 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
       } catch { /* ignore */ }
     }
   }
+  // An export with no measured movie is read by the version it was made from, never by the whole film.
+  const exp = exportId ? store.getExport?.(exportId) : null;
+  if (exportId && exp?.project !== project) {
+    throw new Refusal({ field: 'export', fix: `there is no export ${JSON.stringify(exportId)} in ${project}. For a version, read cut0://export-checks/${project}?version=<its id>.` }, 404);
+  }
+  const version = opts.version ?? exp?.branch ?? null;
+  const scene = opts.scene ?? exp?.scene ?? null;
+  const seenBranch = (id) => { const b = store.getBranch(id); return !!b && b.project === project && (isOwner || reader.seen?.(project, b.class) === true); };
+  if (version && /^b\d+$/.test(version) && !seenBranch(version)) {
+    throw new Refusal({ field: 'version', fix: `there is no version ${JSON.stringify(version)} in ${project} that you can read. cut0://story/${project} lists them.` }, 404);
+  }
 
+  // Instant timeline-based export check read (< 5 ms warm, zero ffmpeg subprocess on GET), with what
+  // was measured in the version's movie when it was saved.
   let cont = null;
   try {
     cont = continuityOf(store, project, {
@@ -576,29 +607,56 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
     }
   }
   let fadeSpeech = [];
+  let cutRead = true;
   if (version) {
     try {
       const res = resolveRef(ctx, film, version, 'version');
       fadeSpeech = detectFadeInSpeech(store, project, res.items ?? [], res.audioTracks ?? [], isOwner);
-    } catch { /* ignore */ }
+    } catch (e) {
+      // A version cut0 plays from its movie alone has no cut to read; a name nothing answers to is refused.
+      if (e instanceof Refusal && !store.getBranch(version)) throw e;
+      cutRead = false;
+    }
   }
+  const movie = version && movies && seenBranch(version) ? movies.movieCheck(project, version) : null;
+  const measured = movie?.status === 'done' ? movie : null;
   const musicEarly = detectMusicEarlyStop(cont, null, partsMeta);
-  const findings = buildPlainExportFindings({ cont, measured: null, fadeSpeech, musicEarly });
+  const findings = buildPlainExportFindings({ cont, measured, fadeSpeech, musicEarly });
 
+  // The whole film has no movie of its own: the versions whose movies were checked are named, those
+  // with something found first in line to be read.
+  let checked = null;
+  if (!version && !exportId && !scene && movies) {
+    const all = movies.followedBranches(project).filter(seenBranch).map((id) => ({ id, m: movies.movieCheck(project, id) })).filter((x) => x.m && x.m.status !== 'no movie');
+    const bad = all.map(({ id, m }) => ({ version: id, silent_stretches: m.silent_stretches?.length ?? 0, black_frames: m.black_frames?.length ?? 0 })).filter((x) => x.silent_stretches + x.black_frames > 0);
+    if (all.length) {
+      checked = {
+        measured: all.filter((x) => x.m.status === 'done').length, pending: all.filter((x) => x.m.status === 'pending').length, failed: all.filter((x) => x.m.status === 'failed').length,
+        with_findings: bad.length, versions: bad.slice(0, MAX_MOVIES), read: `cut0://export-checks/${project}?version=<version>`,
+      };
+    }
+  }
+
+  const of = exportId ?? version ?? project;
   const out = {
     project,
     export: exportId,
     version: version ?? FILM,
-    measured_file: false,
-    duration_s: round6(cursor),
-    loudness: { integrated_lufs: null, true_peak_dbtp: null, lra_lu: null, windows: [], per_part: partsMeta.map((p) => ({ part: p.name, from_s: round6(p.from_s), to_s: round6(p.to_s), mean_lufs: null })), per_section: [] },
-    silent_stretches: [],
-    black_frames: [],
+    measured_file: Boolean(measured),
+    duration_s: measured?.duration_s ?? round6(cursor),
+    loudness: {
+      integrated_lufs: measured?.loudness?.integrated_lufs ?? null, true_peak_dbtp: measured?.loudness?.true_peak_dbtp ?? null, lra_lu: measured?.loudness?.lra_lu ?? null,
+      windows: [], per_part: partsMeta.map((p) => ({ part: p.name, from_s: round6(p.from_s), to_s: round6(p.to_s), mean_lufs: null })), per_section: [],
+    },
+    silent_stretches: measured?.silent_stretches ?? [],
+    black_frames: measured?.black_frames ?? [],
+    ...(movie ? { movie: { status: movie.status, ...(movie.at ? { at: movie.at } : {}), ...(movie.unsure ? { unsure: movie.unsure } : {}) } } : {}),
+    ...(checked ? { movies: checked } : {}),
     total: findings.length,
     findings,
-    line: findings.length
-      ? `${findings.length} export check finding${findings.length === 1 ? '' : 's'} on ${exportId ?? version ?? project}.`
-      : `Export checks passed with 0 findings on ${exportId ?? version ?? project}.`,
+    line: checked
+      ? `${findings.length ? plural(findings.length, 'export check finding') : '0 findings'} in the cut of ${of}. Its versions' movies were checked one by one: ${checked.measured} measured, ${checked.with_findings} with silence or black${checked.with_findings ? ` (${checked.versions.map((x) => x.version).join(', ')})` : ''}.`
+      : lineOf(findings.length, of, movie?.status ?? null, { unsure: movie?.unsure, cut: cutRead }),
   };
   if (head) checksCache.get(store)?.byKey.set(cacheKey, out);
   return out;

@@ -18,6 +18,7 @@ import { copyIndexOf } from './copies.mjs';
 import { underHold } from './holds.mjs';
 import { rateFor } from './frame-rate.mjs';
 import { forgettable } from './newest.mjs';
+import { facesOfFrame, saliencyOfFrame } from './face-box.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const shotsCache = forgettable();
@@ -146,49 +147,35 @@ export function computeShotCrop(asset, srcIn, srcOut, sigs, hold, itemEffects = 
     return Number.isFinite(ft) && ft >= srcIn - 0.75 && ft <= srcOut + 0.75;
   });
 
-  const faceCentersY = [];
-  let minFaceTop = 1;
-  let maxFaceBot = 0;
-  const salCentersY = [];
-
-  for (const f of frames) {
-    const fboxes = Array.isArray(f.face_boxes) ? f.face_boxes : [];
-    for (const b of fboxes) {
-      const by = Number(b.y);
-      const bh = Number(b.h);
-      if (Number.isFinite(by) && Number.isFinite(bh)) {
-        const yTop = clamp(1 - (by + bh), 0, 1);
-        const yBot = clamp(1 - by, 0, 1);
-        faceCentersY.push((yTop + yBot) / 2);
-        if (yTop < minFaceTop) minFaceTop = yTop;
-        if (yBot > maxFaceBot) maxFaceBot = yBot;
-      }
-    }
-    if (f.saliency && Number.isFinite(Number(f.saliency.y)) && Number.isFinite(Number(f.saliency.h))) {
-      const syTop = clamp(1 - (Number(f.saliency.y) + Number(f.saliency.h)), 0, 1);
-      salCentersY.push(syTop + Number(f.saliency.h) / 2);
-    }
-  }
+  // Where the band sits (its centre, 0 is the top of the picture and 1 the bottom): what Final Cut was
+  // told, else the faces the picture step saw in the shot, else where the eye goes, else a little
+  // above the middle.
+  const faces = frames.flatMap(facesOfFrame).map((b) => ({ top: clamp(b.y, 0, 1), bottom: clamp(b.y + b.h, 0, 1) }));
+  const looks = frames.map(saliencyOfFrame).filter(Boolean).map((b) => clamp(b.y + b.h / 2, 0, 1));
+  const middle = (list) => list.sort((x, y) => x - y)[list.length >> 1];
+  const faceTop = Math.min(...faces.map((f) => f.top));
+  const faceBottom = Math.max(...faces.map((f) => f.bottom));
 
   let centerY = 0.40;
   let anchorSource = 'default_upper_mid';
   if (fcpTransform && Number.isFinite(Number(fcpTransform.pos_y))) {
     // FCP pos_y is % of frame height (+ moves image up -> band moves down, - moves image down -> band moves up)
-    centerY = clamp(0.5 + Number(fcpTransform.pos_y) / 1000, bandH / 2, 1 - bandH / 2);
+    centerY = 0.5 + Number(fcpTransform.pos_y) / 1000;
     anchorSource = 'fcp_transform';
-  } else if (faceCentersY.length) {
-    faceCentersY.sort((a, b) => a - b);
-    centerY = faceCentersY[faceCentersY.length >> 1];
+  } else if (faces.length) {
+    centerY = middle(faces.map((f) => (f.top + f.bottom) / 2));
+    // When every face of the shot fits in the band, none is cut off for the sake of the middle one.
+    if (faceBottom - faceTop <= bandH) centerY = clamp(centerY, faceBottom - bandH / 2, faceTop + bandH / 2);
     anchorSource = 'face_boxes';
-  } else if (salCentersY.length) {
-    salCentersY.sort((a, b) => a - b);
-    centerY = salCentersY[salCentersY.length >> 1];
+  } else if (looks.length) {
+    centerY = middle(looks);
     anchorSource = 'saliency';
   }
 
   const clampedCenter = round3(clamp(centerY, bandH / 2, 1 - bandH / 2));
   const boxY = round3(clamp(clampedCenter - bandH / 2, 0, 1 - bandH));
-  const facesInBand = !faceCentersY.length || (minFaceTop >= boxY - 0.03 && maxFaceBot <= boxY + bandH + 0.03);
+  // Null when no face was seen in the shot: nothing is known, so nothing is said to be right.
+  const facesInBand = faces.length ? faceTop >= boxY - 0.03 && faceBottom <= boxY + bandH + 0.03 : null;
 
   return {
     mode: 'fill_16x9_band',
@@ -200,6 +187,7 @@ export function computeShotCrop(asset, srcIn, srcOut, sigs, hold, itemEffects = 
     band_center_y: clampedCenter,
     band_height: bandH,
     anchor_source: anchorSource,
+    faces_seen: faces.length,
     faces_in_band: facesInBand,
     normalized_box: { x: 0, y: boxY, w: 1, h: bandH },
     ...(fcpTransform ? { transform: fcpTransform } : {}),

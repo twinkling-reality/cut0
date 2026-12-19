@@ -1,5 +1,5 @@
 // Analyzer inventory, non-destructive run-to-run diffing, and footage query parameter parsing/matching.
-import { Refusal, checkProjectId } from '../refusal.mjs';
+import { Refusal, checkProjectId, didYouMean } from '../refusal.mjs';
 import { ASSET_ID, round6, rangeUri } from '../records.mjs';
 import { underHold, mutedBy } from '../holds.mjs';
 import { scopeOf } from '../scene-work.mjs';
@@ -153,7 +153,7 @@ function diffFactSets(factsA, factsB) {
 export function parseAnalyzersQuery(q) {
   const allowed = new Set(['project', 'asset', 'layer', 'extractor', 'run_a', 'run_b', 'limit']);
   for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on analyzers.` });
+    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on analyzers.${didYouMean(k, allowed)} It takes ${[...allowed].join(', ')}.` });
   }
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !ASSET_ID.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
@@ -422,7 +422,7 @@ export function parseFootageQuery(q) {
     'min_duration_s', 'max_duration_s', 'window_s', 'diff_camera', 'include_inferred', 'sort', 'limit',
   ]);
   for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on footage.` });
+    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on footage.${didYouMean(k, allowed)} It takes ${[...allowed].join(', ')}.` });
   }
   const view = (q.get('view') || 'ranges').trim().toLowerCase();
   if (!FOOTAGE_VIEWS.has(view)) throw new Refusal({ field: 'view', fix: `view is one of ${[...FOOTAGE_VIEWS].join(', ')}.` });

@@ -28,7 +28,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Refusal, checkProjectId, isStr, singleLine } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, singleLine, didYouMean } from './refusal.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { seconds } from './time.mjs';
 import { sendJson } from './media.mjs';
@@ -271,8 +271,9 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
   // ---------- the tools ----------
 
   function show(ctx, a, reader) {
-    const extra = Object.keys(a).find((k) => !['project', 'clips', 'version', 'question'].includes(k));
-    if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: 'show_footage takes project and one of clips, version or question.' });
+    const fields = ['project', 'clips', 'version', 'question'];
+    const extra = Object.keys(a).find((k) => !fields.includes(k));
+    if (extra !== undefined) throw new Refusal({ field: looksLikeFile(extra) ? 'arguments' : extra.slice(0, 40), fix: `show_footage takes project and one of clips, version or question.${looksLikeFile(extra) ? '' : didYouMean(extra, fields)}` });
     const project = checkProjectId(a.project, 'project');
     store.needProject(project);
     const given = ['clips', 'version', 'question'].filter((k) => a[k] !== undefined);

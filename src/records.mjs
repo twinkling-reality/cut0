@@ -6,7 +6,7 @@
 // owner's alone. A claim's status comes from the owner's verdicts and from nothing else.
 import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
 import { pointedRight } from './question-fields.mjs';
-import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid } from './time.mjs';
+import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readRangeUri } from './time.mjs';
 
 // Events of schema 1 are chained with SHA-256; schema 2 with HMAC-SHA256 under the daemon's log key.
 export const SCHEMA_VERSION = 1;
@@ -49,6 +49,7 @@ const PREDICATE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,4}$/;
 const RECORD_ID = /^[cop]\d+$/;
 const MAX_VALUE = 64 * 1024;
 const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
+const DECIMAL = /^(\d{1,15}\.\d{1,20})s?$/;
 
 export const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
@@ -394,6 +395,9 @@ export function readTime(x) {
   // A number as large as an exact time may be (fifteen digits), no larger.
   if (typeof x === 'number') return Number.isFinite(x) && x >= 0 && x < 1e15 ? seconds(x) : null;
   if (typeof x === 'string') {
+    const decimal = DECIMAL.exec(x.trim());
+    // A decimal as text is the same time as the number itself.
+    if (decimal) return readTime(Number(decimal[1]));
     const m = TIME.exec(x.trim());
     if (m && (m[2] === undefined || BigInt(m[2]) !== 0n)) return new Q(BigInt(m[1]), BigInt(m[2] ?? 1));
   }
@@ -466,8 +470,8 @@ export function parseSubject(input, { project, getAsset, getScene = null, extraF
         return scene(decoded);
       }
     }
-    m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(input);
-    if (m) input = { asset: m[1], in: m[2], out: m[3] };
+    m = readRangeUri(input);
+    if (m) input = m;
     else throw new Refusal({ field, fix });
   }
   if (input && typeof input === 'object' && !Array.isArray(input)) {

@@ -60,7 +60,7 @@ test('a log that holds such an event with no format noted is given one at the ne
   const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys') };
   // A cut0 from between: it wrote such events, and no format.
   const clone = path.join(dir, 'clone');
-  for (const f of ['src', 'native', 'skills', 'package.json']) fs.cpSync(path.join(ROOT, f), path.join(clone, f), { recursive: true });
+  for (const f of ['bin', 'src', 'native', 'skills', 'package.json']) fs.cpSync(path.join(ROOT, f), path.join(clone, f), { recursive: true });
   const file = path.join(clone, 'src', 'store.mjs');
   const text = fs.readFileSync(file, 'utf8');
   const line = '    if (format > 1) noteFormat(db, append, { format });\n';

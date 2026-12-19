@@ -201,7 +201,8 @@ test('film_parts patch strict validation: mutual exclusion, unknownFields (422),
     const fp = list.find((t) => t.name === 'film_parts').inputSchema;
     assert.equal(fp.additionalProperties, false);
     assert.ok(fp.properties.patch, 'MCP schema exposes patch');
-    const variants = fp.properties.patch.items.anyOf;
+    const patch = await tool(d, d.leadToken, 'read', { uri: 'cut0://ask/film_parts/patch' });
+    const variants = patch.json.shape.items.anyOf;
     assert.equal(variants.length, 4, '4 patch op variants');
     for (const v of variants) {
       assert.equal(v.additionalProperties, false, `variant ${JSON.stringify(v.properties?.op)} additionalProperties`);

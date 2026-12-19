@@ -9,11 +9,12 @@
 // (standing, open, superseded, reversed); replaced ones come after what replaced them. Sources are
 // quoted by text and file; the line is found when the source is shown. The door's filters apply:
 // class P only when the owner turns on share.private for the project, nothing about held media.
+import { readRangeUri } from './time.mjs';
 import fs from 'node:fs';
 import { limitsRead } from './limits.mjs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Refusal, isStr, unknownFields } from './refusal.mjs';
+import { Refusal, isStr, unknownFields, didYouMean } from './refusal.mjs';
 import { readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
@@ -31,7 +32,7 @@ import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
 import { projectLedger, parseLedgerQuery } from './ledger.mjs';
 import { shotsOfVersion, parseShotsQuery } from './shots.mjs';
-import { readExportChecks, parseExportChecksQuery } from './export-checks.mjs';
+import { readExportChecks, parseExportChecksQuery, followMovies } from './export-checks.mjs';
 import { peoplePerMoment, parsePeopleMomentsQuery } from './people-moments.mjs';
 import { speechMetaOfProject, parseSpeechMetaQuery } from './speech-meta.mjs';
 import { projectFlagProposals, parseFlagsQuery } from './flag-proposals.mjs';
@@ -40,6 +41,11 @@ import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
 import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
+import { problemsOf, problemsForAgent, problemsAt } from './problems.mjs';
+import { askMap } from './ask-map.mjs';
+import { askTool } from './tool-list.mjs';
+import { TOOLS } from './mcp.mjs';
+import { BUDGET, storyForAgent, briefForAgent, footageForAgent, factsForAgent, analyzersForAgent, continuityForAgent, actsForAgent, learningForAgent, placesForAgent, presenceForAgent, peopleForAgent } from './read-budget.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { actsOf } from './acts.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
@@ -93,7 +99,8 @@ const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
 // How to work with cut0, for agents: the same file as skills/cut0/SKILL.md.
 export const SKILL_FILE = new URL('../skills/cut0/SKILL.md', import.meta.url);
-const RANGE_URI = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/;
+// Words that say nothing of what is looked for.
+const SMALL_WORDS = new Set('the and for with from that this are was were has have had not but you your our his her its their them they into onto over when where what which who how then than there here very just like some any all one out off about before after while make made does did can will would should'.split(' '));
 const ASSET_URI = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
 const short = (v, n = 120) => {
   const s = String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -107,9 +114,9 @@ const STANDING_MOST = 40;
 
 // What a media address is about: an asset, and seconds for a range.
 export function aboutOf(uri) {
-  let m = RANGE_URI.exec(uri ?? '');
-  if (m) return { asset: m[1], in_s: secs(m[2]), out_s: secs(m[3]) };
-  m = ASSET_URI.exec(uri ?? '');
+  const r = readRangeUri(uri);
+  if (r) return { asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) };
+  const m = ASSET_URI.exec(uri ?? '');
   return m ? { asset: m[1], in_s: null, out_s: null } : null;
 }
 
@@ -147,6 +154,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
 export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null }) {
+  followMovies(store, workFolders);
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   // The film a lane is given work in, or null for one given none (the lead's, or one it made for no
@@ -524,8 +532,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     return notSearched(what.filter((w) => !(w === 'speech' ? speechSeen : seen)(project, 'P')), { project: !!project, because: unread(project) });
   }
   // The union of one or more phrasings: precedents and decisions first, best first, then the other
-  // types asked for. Up to `limit` of each group.
-  function search({ text, phrasings = [], project, scene, topics, types, limit = 20 }) {
+  function search({ text, phrasings = [], project, scene, topics, types, limit = 20, footage = null }) {
     const all = [...(isStr(text) ? [text] : []), ...phrasings];
     const want = types?.length ? types.filter((t) => GRAPH_TYPES.includes(t)) : ['precedent', 'decision', 'concept'];
     const items = [];
@@ -536,6 +543,17 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const rest = want.filter((t) => t !== 'precedent' && t !== 'decision');
     if (rest.length) {
       items.push(...shownHits({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], any: true }, limit, line));
+    }
+    const found = types?.length ? types.filter((t) => !GRAPH_TYPES.includes(t)) : ['observation', 'range_fact'];
+    const words = [...new Set(all.join(' ').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].filter((w) => w.length > 2 && !SMALL_WORDS.has(w));
+    if (footage && project && found.length && words.length) {
+      const clips = new Set();
+      items.push(...shownHits({ text: words.join(' '), project, types: found, classes: ['D'].filter(allows), privateTypes: privateTypes(project), any: true }, limit, (h) => {
+        if (h.asset && clips.has(h.asset)) return null;
+        const l = footage(h);
+        if (l && h.asset) clips.add(h.asset);
+        return l;
+      }));
     }
     return items;
   }
@@ -650,7 +668,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return {
         ...head, label: item.label, scene: item.scene,
         broken: item.broken.map((x) => (shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s }) ? { ...x, replaced_by: x.replaced_by ? { shot: x.replaced_by.shot } : null } : { check: x.check, state: x.state, lost_s: x.lost_s, ...HELD })),
-        locked: item.locked, line: held ? 'This version loses a shot the owner keeps: broken lists it.' : item.line, read: `cut0://branch/${item.branch}`,
+        locked: item.locked, line: held ? 'This version loses a shot the owner keeps: broken lists it.' : item.line, read: `cut0://branch/${item.branch}`, all_problems: problemsAt(item.project, item.branch),
       };
     }
     if (item.type === 'verdict' && item.branch) {
@@ -784,10 +802,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       levels,
       verified_facts: verifiedFacts,
       continuity,
-      read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://acts/${project}`, `cut0://learning/${project}`, `cut0://facts/${project}`, `cut0://footage/${project}`, `cut0://analyzers/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
+      ...(versions.length ? { problems_read: problemsAt(project, '<version>') } : {}),
+      // Where to go on from here; everything else that can be asked is at cut0://ask.
+      read_next: ['cut0://ask', `cut0://story/${project}${scene ? `/${scene}` : ''}`, 'cut0://vocabulary', `cut0://moments/${project}?limit=10`, `cut0://footage/${project}`, `cut0://facts/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://acts/${project}`, `cut0://learning/${project}`, continuity.uri],
       line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow${rulesLeft ? ` (${rulesLeft.count} more not listed: read ${rulesLeft.uri})` : ''}, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}${turnedDown ? ` (${turnedDown} turned down by the owner)` : ''}.${keptLine}${openAsks.length ? ` The owner waits for ${openAsks.length} answer${openAsks.length === 1 ? '' : 's'}${openAsks.length >= 100 ? ' or more' : ''}: open_asks lists what he asked and how to answer.` : ''} ${levels.line}`,
     };
-    const res = guard(rawRes);
+    const res = guard(briefForAgent(rawRes));
     const jsonStr = JSON.stringify(res);
     const prefixBuf = Buffer.from(jsonStr.slice(0, -1));
     const pushedIds = [];
@@ -1030,14 +1050,19 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       }
       let loudnessLu;
       let version = null;
+      let limit = null;
       if (query) {
         for (const k of query.keys()) {
-          if (k !== 'loudness_lu' && k !== 'version') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://continuity: only loudness_lu and version are supported.` });
+          if (!['loudness_lu', 'version', 'limit'].includes(k)) throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://continuity: only loudness_lu, version and limit are supported.` });
+        }
+        if (query.has('limit')) {
+          limit = Number(query.get('limit'));
+          if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new Refusal({ field: 'limit', fix: 'limit is how many findings to give whole, 1 to 5000.' });
         }
         if (query.has('loudness_lu')) loudnessLu = checkLoudnessThreshold(query.get('loudness_lu'), 'loudness_lu');
         if (query.has('version')) version = query.get('version');
       }
-      return { uri, ...continuityOf(store, proj, { scene, ...(version ? { version } : {}), ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }) };
+      return continuityForAgent({ uri, ...(version ? { all_problems: problemsAt(proj, version) } : {}), ...continuityOf(store, proj, { scene, ...(version ? { version } : {}), ...(loudnessLu !== undefined ? { loudnessLu } : {}), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }) }, { project: proj, scene, version, limit });
     }
     if (uri.startsWith('cut0://moments/')) {
       const qIdx = uri.indexOf('?');
@@ -1105,7 +1130,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         expId = em[2] ? decodeURIComponent(em[2]) : null;
       } catch { throw new Refusal({ field: 'uri', fix: 'export-checks address is cut0://export-checks/<project>[/<export>].' }); }
       const pq = parseExportChecksQuery(query);
-      return { uri, ...readExportChecks(store, proj, { ...pq, exportId: expId ?? pq.exportId }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return { uri, ...(pq.version ? { all_problems: problemsAt(proj, pq.version) } : {}), ...readExportChecks(store, proj, { ...pq, exportId: expId ?? pq.exportId }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://people-moments/')) {
       const qIdx = uri.indexOf('?');
@@ -1115,7 +1140,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (!pm) throw new Refusal({ field: 'uri', fix: 'people-moments address is cut0://people-moments/<project>[?asset=&person=&strangers=true&me_alone=true&limit=].' });
       let proj;
       try { proj = decodeURIComponent(pm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'people-moments address is cut0://people-moments/<project>.' }); }
-      return { uri, ...peoplePerMoment(store, proj, parsePeopleMomentsQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      const people = { uri, ...peoplePerMoment(store, proj, parsePeopleMomentsQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return query.has('limit') ? people : peopleForAgent(people, { project: proj, query: query.toString() });
     }
     if (uri.startsWith('cut0://speech-meta/')) {
       const qIdx = uri.indexOf('?');
@@ -1142,10 +1168,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const plm = /^cut0:\/\/places\/([^/]+)$/.exec(baseUri);
-      if (!plm) throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>[?asset=&inferred_only=true&max_gap_s=].' });
+      if (!plm) throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>[?place=&asset=&inferred_only=true&max_gap_s=&limit=].' });
       let proj;
       try { proj = decodeURIComponent(plm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>.' }); }
-      return { uri, ...projectPlaces(store, proj, parsePlacesQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      const where = { uri, ...projectPlaces(store, proj, parsePlacesQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return query.has('limit') ? where : placesForAgent(where, { project: proj, query: query.toString() });
     }
     if (uri.startsWith('cut0://song-maps/')) {
       const qIdx = uri.indexOf('?');
@@ -1173,7 +1200,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ver = em[2] ? decodeURIComponent(em[2]) : null;
       } catch { throw new Refusal({ field: 'uri', fix: 'edit-table address is cut0://edit-table/<project>[/<version>].' }); }
       const pq = parseEditTableQuery(query);
-      return { uri, ...editTableOfVersion(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return { uri, ...(/^b\d+$/.test(ver ?? pq.version ?? '') ? { all_problems: problemsAt(proj, ver ?? pq.version) } : {}), ...editTableOfVersion(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
     }
     // What the owner typed in followed chats, unconfirmed (claude-code/heard.mjs). A run's token is
     // refused before this (bound.mjs); a token capped to class D sees each record withheld.
@@ -1198,7 +1225,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ver = tm[2] ? decodeURIComponent(tm[2]) : null;
       } catch { throw new Refusal({ field: 'uri', fix: 'taste address is cut0://taste/<project>[/<version>].' }); }
       const pq = parseTasteQuery(query);
-      return { uri, ...evaluateTasteRules(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return { uri, ...(/^b\d+$/.test(ver ?? pq.version ?? '') ? { all_problems: problemsAt(proj, ver ?? pq.version) } : {}), ...evaluateTasteRules(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://movie-compare/')) {
       const mm = /^cut0:\/\/movie-compare\/([^/?]+)\/([^/?]+)$/.exec(uri);
@@ -1215,7 +1242,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const lane = calling.getStore() ?? null;
       const sc = scopeOf(store, lane);
       if (sc && sc.project !== proj) throw new Refusal({ field: 'project', fix: `your work is in project ${sc.project}: read history inside that project.` }, 403);
-      return { uri, ...versionResultsOf(store).history(proj, part, { ...reader(), lane }) };
+      return { uri, all_problems: problemsAt(proj, '<version>'), ...versionResultsOf(store).history(proj, part, { ...reader(), lane }) };
     }
     // What the owner did on a film, as facts (acts.mjs). An agent whose work is in one film reads no other's.
     if (uri.startsWith('cut0://acts/')) {
@@ -1227,7 +1254,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       oneFilm(proj, 'what the owner did');
       store.needProject(proj);
       const acts = actsOf(store);
-      return { uri, ...acts.read(proj, reader(), acts.asked(new URLSearchParams(query), 'cut0://acts')) };
+      const asked = acts.asked(new URLSearchParams(query), 'cut0://acts');
+      const page = (more) => ({ uri, ...acts.read(proj, reader(), { ...asked, ...more }) });
+      return asked.limit ? page({}) : actsForAgent(page({}), (limit) => page({ limit }));
     }
     // Whether his rules are broken less often, and what he said more than once (rule-history.mjs).
     if (uri.startsWith('cut0://learning/')) {
@@ -1238,7 +1267,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (!proj) throw new Refusal({ field: 'uri', fix: 'learning address is cut0://learning/<project>[?rule=].' });
       oneFilm(proj, 'whether it gets better');
       const past = ruleHistoryOf(store);
-      return { uri, ...past.read(proj, { ...reader(), heard: !bound && allows('P') }, past.asked(new URLSearchParams(query), 'cut0://learning')) };
+      return learningForAgent({ uri, ...past.read(proj, { ...reader(), heard: !bound && allows('P') }, past.asked(new URLSearchParams(query), 'cut0://learning')) }, { project: proj });
     }
     if (uri.startsWith('cut0://readback/')) {
       const qIdx = uri.indexOf('?');
@@ -1292,6 +1321,15 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         }),
       };
     }
+    if (uri.startsWith('cut0://problems/')) {
+      const pm = /^cut0:\/\/problems\/([^/?]+)\/([^/?]+)(?:\?limit=(\d{1,4}))?$/.exec(uri);
+      if (!pm) throw new Refusal({ field: 'uri', fix: 'problems address is cut0://problems/<project>/<version>[?limit=<n>]: one version at a time, a branch id ("b12") from cut0://story/<project>.' });
+      let proj; let version;
+      try { proj = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { throw new Refusal({ field: 'uri', fix: 'problems address is cut0://problems/<project>/<version>.' }); }
+      const limit = pm[3] ? Math.max(1, Number(pm[3])) : null;
+      const all = problemsOf(store, proj, version, { limit, reader: { ...reader(), owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } });
+      return limit ? all : problemsForAgent(all, BUDGET.problems);
+    }
     if (uri.startsWith('cut0://critic/')) {
       const qIdx = uri.indexOf('?');
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
@@ -1309,7 +1347,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         if (k !== 'reference') throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://critic: only reference is supported.` });
       }
       return {
-        uri,
+        uri, all_problems: problemsAt(proj, version),
         ...reviewVersion(store, proj, version, {
           reference: query.get('reference') || null,
           reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null },
@@ -1361,14 +1399,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
           throw new Refusal({ field: 'uri', fix: `unknown query parameter ${JSON.stringify(k)} on cut0://presence: only version and scene are supported.` });
         }
       }
-      return {
+      return presenceForAgent({
         uri,
         ...presenceOfProject(store, proj, {
           version: ver,
           scene: query.get('scene') || null,
           reader: { owner: false, seen, shown, lane: calling.getStore() ?? null },
         }),
-      };
+      }, { project: proj });
     }
     if (uri.startsWith('cut0://assemble/')) {
       const qIdx = uri.indexOf('?');
@@ -1439,10 +1477,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
-      return {
-        uri,
-        ...queryRangeFacts(store, proj, parseFactsQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, leftOut }, { bound }),
-      };
+      const facts = { uri, ...queryRangeFacts(store, proj, parseFactsQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, leftOut }, { bound }) };
+      return query.has('limit') ? facts : factsForAgent(facts, { project: proj, query: query.toString() });
     }
     if (uri.startsWith('cut0://footage/')) {
       const qIdx = uri.indexOf('?');
@@ -1455,13 +1491,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://footage/<project>, not in the query string.' });
       const parsed = parseFootageQuery(query);
       const rdr = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread };
+      const fit = (res) => (query.has('limit') ? res : footageForAgent(res, { project: proj, query: query.toString() }));
       if (parsed.visual_q) {
-        return queryFootageAsync(store, proj, parsed, rdr, { bound, dataDir }).then((res) => ({ uri, ...res }));
+        return queryFootageAsync(store, proj, parsed, rdr, { bound, dataDir }).then((res) => fit({ uri, ...res }));
       }
-      return {
-        uri,
-        ...queryFootage(store, proj, parsed, rdr, { bound }),
-      };
+      return fit({ uri, ...queryFootage(store, proj, parsed, rdr, { bound }) });
     }
     if (uri.startsWith('cut0://analyzers/')) {
       const qIdx = uri.indexOf('?');
@@ -1472,10 +1506,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(am[1]); } catch { throw new Refusal({ field: 'uri', fix: 'analyzers address is cut0://analyzers/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://analyzers/<project>, not in the query string.' });
-      return {
-        uri,
-        ...analyzersOfProject(store, proj, parseAnalyzersQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
-      };
+      const inventory = { uri, ...analyzersOfProject(store, proj, parseAnalyzersQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }) };
+      return query.has('limit') || query.has('asset') ? inventory : analyzersForAgent(inventory, { project: proj });
     }
     if (uri.startsWith('cut0://explain/')) {
       const qIdx = uri.indexOf('?');
@@ -1522,7 +1554,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/story\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
       try { scene = m[2] ? decodeURIComponent(m[2]) : null; } catch { throw new Refusal({ field: 'uri', fix: 'the scene in cut0://story/<project>/<scene> is a scene id or key, e.g. "sc12" or "opening".' }); }
-      return { uri, ...storyOf(store, m[1], { previews, scene, followed: workFolders, reader: { seen, speechSeen, shown, lane: calling.getStore() ?? null } }) };
+      return { uri, ...storyForAgent(storyOf(store, m[1], { previews, scene, followed: workFolders, reader: { seen, speechSeen, shown, lane: calling.getStore() ?? null } })) };
     }
     if ((m = /^cut0:\/\/precedents\/([^/]+)(?:\/([^/]+))?$/.exec(uri))) {
       let scene = null;
@@ -1530,6 +1562,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return { uri, ...precedentsOf(m[1], scene) };
     }
     if (uri === 'cut0://md/glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };
+    if (uri === 'cut0://ask') return askMap();
+    if (uri.startsWith('cut0://ask/')) {
+      const m = /^cut0:\/\/ask\/([a-z_]{1,40})(?:\/([a-z_]{1,40}))?$/i.exec(uri);
+      const said = m && askTool(TOOLS, m[1], m[2] ?? null);
+      if (said) return said;
+      const t = m && TOOLS.find((x) => x.name === m[1]);
+      throw new Refusal({ field: 'uri', fix: t ? `${m[1]} has no field ${m[2]}.${didYouMean(m[2], Object.keys(t.inputSchema.properties))} Its fields: ${Object.keys(t.inputSchema.properties).join(', ')}.` : `ask about a tool: cut0://ask/<tool> or cut0://ask/<tool>/<field>. The tools: ${TOOLS.map((x) => x.name).filter((x) => x !== 'open_shown').join(', ')}.` }, 404);
+    }
     if (uri === 'cut0://skill') return { uri, mimeType: 'text/markdown', markdown: fs.readFileSync(SKILL_FILE, 'utf8') };
     if ((m = /^cut0:\/\/md\/([^/]+)\/([a-z]+)$/.exec(uri))) {
       if (!MD_VIEWS.includes(m[2])) throw new Refusal({ field: 'uri', fix: `the Markdown views are ${MD_VIEWS.map((v) => `cut0://md/<project>/${v}`).join(', ')}.` }, 404);

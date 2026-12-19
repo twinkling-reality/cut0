@@ -209,6 +209,7 @@ export function createOutputFilter({ store, dataDir, keyDir = null, footage = []
   function redact(e) {
     if (!(e instanceof Refusal)) return e;
     e.problems = e.problems.map((p) => ({ ...p, fix: scrub(p.fix) }));
+    if (e.mend) e.mend = scrub(e.mend);
     return e;
   }
 

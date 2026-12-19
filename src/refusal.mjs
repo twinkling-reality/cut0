@@ -63,6 +63,40 @@ export const requestMeta = (r = {}) => ({
   user_agent: r?.user_agent ?? null,
 });
 
+// What people and agents call a field that has another name here, when the name meant is one of allowed.
+const MEANT = { q: ['text'], query: ['text', 'q'], search: ['text', 'q'], words: ['text'], keyword: ['text'], phrase: ['phrasings'], phrases: ['phrasings'], queries: ['phrasings'], film: ['project'], version: ['branch'], clip: ['asset'], from: ['in', 'from_s'], to: ['out', 'to_s'], start: ['in', 'from_s'], end: ['out', 'to_s'], max: ['limit'], count: ['limit'], n: ['limit'], cursor: ['after'], since: ['after'], address: ['uri'], url: ['uri'], addresses: ['uris'], part: ['scene'], tags: ['topics'] };
+const plainName = (x) => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+// How many letters are to be added, left out, changed or swapped with the next to make a into b.
+function apart(a, b) {
+  const rows = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+  for (let i = 1; i <= a.length; i++) {
+    rows[i] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+    }
+  }
+  return rows[a.length][b.length];
+}
+export function nearestField(name, allowed) {
+  const list = [...allowed];
+  const k = plainName(name);
+  if (!k || k.length > 40) return null;
+  const same = list.find((x) => plainName(x) === k);
+  if (same) return same;
+  const meant = MEANT[k]?.find((x) => list.includes(x));
+  if (meant) return meant;
+  let best = null;
+  for (const x of list) {
+    const y = plainName(x);
+    const far = apart(k, y);
+    const near = far <= Math.max(1, Math.floor(Math.max(k.length, y.length) / 3)) && far < Math.min(k.length, y.length) ? far : (Math.min(k.length, y.length) >= 3 && (y.startsWith(k) || k.startsWith(y)) ? 3 : Infinity);
+    if (near < (best?.near ?? Infinity)) best = { x, near };
+  }
+  return best?.x ?? null;
+}
+export const didYouMean = (name, allowed) => { const x = nearestField(name, allowed); return x ? ` Did you mean ${x}?` : ''; };
+
 export function unknownFields(obj, allowed, { prefix = '', what = '', skip = [] } = {}) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
   const accept = new Set(allowed);
@@ -72,7 +106,7 @@ export function unknownFields(obj, allowed, { prefix = '', what = '', skip = [] 
   for (const k of Object.keys(obj)) {
     if (accept.has(k) || ignored.has(k)) continue;
     const field = prefix ? `${prefix}.${k}` : k;
-    out.push({ field, code: 'unknown-field', fix: `${k} is not a field of ${what || prefix || 'this object'}. Accepted fields: ${list}.` });
+    out.push({ field, code: 'unknown-field', fix: `${k} is not a field of ${what || prefix || 'this object'}.${didYouMean(k, accept)} Accepted fields: ${list}.` });
   }
   return out;
 }

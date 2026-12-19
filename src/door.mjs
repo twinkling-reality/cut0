@@ -8,7 +8,8 @@
 // what exists.
 import fs from 'node:fs';
 import path from 'node:path';
-import { Refusal, checkLane, isStr } from './refusal.mjs';
+import { Refusal, checkLane, isStr, unknownFields, didYouMean } from './refusal.mjs';
+import { askFor, strangers } from './tool-list.mjs';
 import { isKey, keyRefusal } from './own-keys.mjs';
 import { agentActor, DAEMON } from './store.mjs';
 import { ASSET_ID } from './records.mjs';
@@ -28,6 +29,7 @@ import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
 import { LOOP_TOOLS, loopArgsForLog } from './agent-loop/loop.mjs';
 import { SPLIT_EDIT_LINE, short, createDoorTools } from './door-tools.mjs';
+import { TOOLS } from './mcp.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 
 export { WITHHELD, looksLikeFile, SPLIT_EDIT_LINE, checkShape, DAEMON };
@@ -69,6 +71,32 @@ export const TOOL_SCOPES = {
 
 // Every tool, as a read or a write, and every route of the agents' API (daemon.mjs) the same way, a
 // tool route as the tool it carries: columns of the one table bound.mjs keeps (BOUND.writes).
+// The fields of each tool that does not check its own, as its schema lists them: one it does not know is
+// refused, never passed over, or a misspelt filter would answer with everything.
+const FIELDS = Object.fromEntries(TOOLS.filter((t) => ['find', 'brief', 'read', 'board_inbox', 'lane_resume', 'frame_lookup', 'listen'].includes(t.name)).map((t) => [t.name, Object.keys(t.inputSchema.properties ?? {})]));
+// A refused call is put right in one more: the refusal names every field no shape has, not the first
+// alone, says in one line what to rename or leave out and that nothing was written, and where the shape is.
+const ALL_OR_NONE = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'film_parts', 'relay']);
+function tellMore(e, name, args) {
+  if (!(e instanceof Refusal) || e.status !== 422) return e;
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) return e;
+  if (e.problems.some((p) => p.code === 'unknown-field')) {
+    const named = new Set(e.problems.map((p) => p.field));
+    const more = strangers(tool.inputSchema, args).filter((x) => !named.has(x.field) && x.name !== 'lane')
+      .map((x) => ({ field: x.field.slice(0, 120), code: 'unknown-field', fix: `${x.name.slice(0, 40)} is not a field here.${didYouMean(x.name, x.allowed)} Accepted fields: ${x.allowed.join(', ')}.` }));
+    e.problems = [...e.problems, ...more];
+  }
+  const meant = (p) => (p.code === 'unknown-field' ? /Did you mean (\w+)\?/.exec(p.fix)?.[1] : null);
+  // What is missing only because it stands under another name is put right by the renaming.
+  const renamed = new Set(e.problems.filter(meant).map((p) => p.field.replace(/\w+$/, meant(p))));
+  const some = [...new Set(e.problems.filter((p) => p.code === 'unknown-field' || !renamed.has(p.field))
+    .map((p) => (p.code !== 'unknown-field' ? `put ${p.field} right` : meant(p) ? `rename ${p.field} to ${meant(p)}` : `leave out ${p.field}`)))];
+  e.mend = (ALL_OR_NONE.has(name) ? 'Nothing was written. ' : '') + (e.problems.some((p) => p.code === 'unknown-field')
+    ? `Send it again whole, with this changed: ${some.slice(0, 8).join('; ')}${some.length > 8 ? `; and ${some.length - 8} more` : ''}` : 'Fix and call again');
+  e.ask = ['read', 'read_many'].includes(name) ? 'cut0://ask' : askFor(tool, e.problems[0].field);
+  return e;
+}
 export const TOOL_KINDS = Object.fromEntries(Object.keys(BOUND.tools).map((t) => [t, BOUND.writes.tools.includes(t) ? 'write' : 'read']));
 export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filter(([r, how]) => /^\w+ \/(?:api\/(?!owner|board|session)|mcp$)/.test(r) && how !== 'session')
   .map(([r, how]) => [r, BOUND.writes.routes.includes(r) ? 'write' : how === 'tool' || how === 'mcp' ? 'tool' : 'read']));
@@ -516,10 +544,12 @@ export function createDoor({
         if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
         try {
           if (TOOL_KINDS[name] === 'write') landsOf(ctx, name, args ?? {});
+          // scene is where a writing lane says it works: landsOf has read it.
+          if (FIELDS[name]) { const bad = unknownFields(args, FIELDS[name], { what: name, skip: ['lane', 'part', ...(TOOL_KINDS[name] === 'write' ? ['scene'] : [])] }); if (bad.length) throw new Refusal(bad); }
           const run = () => tools[name](ctx, args ?? {});
           return guard(await (name === 'export_fcpxml' ? inTurn(ctx?.lane ?? '', run) : run()));
         } catch (e) {
-          throw redact(e);
+          throw redact(tellMore(e, name, args));
         }
       });
     },

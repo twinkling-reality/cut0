@@ -178,7 +178,7 @@ async function readJson(req) {
   if (body === null || typeof body !== 'object') throw new Refusal({ field: 'body', fix: 'the body is a JSON object, such as {"project": "my-film"}.' }, 400);
   return body;
 }
-const refusalBody = (e) => ({ error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`.slice(0, 2000), problems: e.problems });
+const refusalBody = (e) => ({ error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`.slice(0, 2000), ...(e.mend ? { mend: e.mend } : {}), problems: e.problems, ...(e.ask ? { ask: e.ask } : {}) });
 
 const listenOn = (server, port, host) => new Promise((resolve, reject) => {
   server.once('error', reject);

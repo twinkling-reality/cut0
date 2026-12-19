@@ -17,6 +17,8 @@ import { LISTEN_TOOL } from './listen.mjs';
 import { DELIVER_TOOL } from './deliver.mjs';
 import { MEASURES } from './learning.mjs';
 import { WHYS } from './ingest/why.mjs';
+import { ASK_LINE } from './ask-map.mjs';
+import { shortTool } from './tool-list.mjs';
 import { FRAMES, FRAMES_TOOL, framesContent } from './frames.mjs';
 import { SHOW_TOOL, OPEN_TOOL, UI, VIEW_MIME, VIEW_URI, showLines, showsViews } from './chat-view.mjs';
 
@@ -40,6 +42,7 @@ export const INSTRUCTIONS = [
   'Before you work on a scene of the film, call brief with the scene and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
   'The same brief lists kept_shots (a clip and a range of it that must stay whole) and locked_parts (a part the owner wants left as it stands in one version): plan around both before you cut, and change one only when the owner asks you to.',
   'The owner\'s open questions are in open_asks, in brief and lane_resume, also one about a part nobody is working on: answer each by putting its id in answers_asks of a propose or a board_post.',
+  'What you can ask, by what you want to do, is at cut0://ask, and all that one tool takes at cut0://ask/<tool>; in the words of a tool {a*, b} is an object with a and b, and a is needed. To find footage: cut0://moments/<project>?limit=10 for the best moments not used yet, cut0://footage/<project> by what is seen and heard, find by words. To check a version: cut0://problems/<project>/<version>. To hear the owner: board_inbox, and cut0://notes/<project>.',
   'Find things with find (words, or several phrasings in the owner\'s words from cut0://vocabulary, plus topics) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
   'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
   'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
@@ -178,13 +181,13 @@ export const TOOLS = [
   {
     name: 'find', title: 'Find in the project memory',
     description: 'Search claims, observations (labels, speech, moments, held frames), owner words, board posts and story records (decisions, precedents, branches, concepts, steps, guides) by words, or list them by filters. '
-      + 'For the owner\'s precedents, send phrasings: the same question put 3 to 5 ways in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary); their union is searched. '
+      + 'For the owner\'s precedents, send phrasings: the same question put 3 to 5 ways in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary); their union is searched, in the records and, with project, in the footage: one hit a clip, by what was seen, heard and said of it. '
       + 'With scene or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read. When it covers words the owner has not shared with you, line says they were not searched.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
-        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'several ways of saying what you look for; a record needs to match only some of their words' },
+        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'several ways of saying what you look for; a record or a clip needs to match only some of their words' },
         project: { type: 'string' },
         ...declareProps,
         type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words', 'fact', 'range_fact', ...STORY_TYPES] },
@@ -207,25 +210,8 @@ export const TOOLS = [
   },
   {
     name: 'read', title: 'Read a cut0 address',
-    description: 'Read one cut0:// address: cut0://projects, cut0://project/<id> (assets, ingest progress, exports), cut0://asset/<id> (probe, observations, moments, claims), '
-      + 'cut0://range/<asset>/<in>-<out> (loudness, motion, held frames, sound, Vision, moments, speech, claims and owner words in that range), cut0://observation/<id> (the full series), '
-      + 'cut0://claim/<id> (with the owner\'s verdicts), cut0://post/<id>, cut0://run/<id>, cut0://export/<id>, '
-      + 'cut0://decision/<id>, cut0://precedent/<id>, cut0://branch/<id>, cut0://concept/<id>, cut0://step/<id>, cut0://guide/<id>, cut0://concepts, '
-      + 'cut0://precedents/<project> or cut0://precedents/<project>/<scene> (the owner\'s precedents, live first, with how often each was pushed, followed, edited and overridden), '
-      + 'cut0://story/<project> or cut0://story/<project>/<scene> (the film as a tree of scenes in film order, each with what it plays, its choices, their options, who made each and its preview, the threads across scenes and who works where; reasons withheld until the owner picks or looks first), '
-      + 'cut0://scene/<project>/<scene> (one scene\'s cut laid out as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to), '
-      + 'cut0://film/<project> (the Final Cut projects of the newest library read and the likely sections of the film), '
-      + 'cut0://compare/<project>/<a>/<b> (exact A/B diff between two branches, exports, scenes or sequences: clip adds, removals, reorders, exact trims, pacing, beat alignment and loudness deltas; held ranges withheld and blind-audition why gated), '
-      + 'cut0://continuity/<project> or cut0://continuity/<project>/<scene> (local craft and continuity checks: duplicate footage reuse, flash frames under 4 frames, gaps, audio loudness jumps and beat sync), '
-      + 'cut0://facts/<project> (unified time-ranged facts with raw measurements and analyzer provenance), '
-      + 'cut0://footage/<project> (single-query compound multi-layer footage search across seen labels, sounds, people, camera motion, framing, speech/silence, takes, beat cuts, and concepts), '
-      + 'cut0://analyzers/<project> (inventory of analyzers/versions and non-destructive run-to-run diff), '
-      + 'cut0://batches/<project> or cut0://batches/<project>/<batch> (durable batch status, shard fan-out progress shards_done/clips_done, active_runs, eta_s, reported_cost_usd), '
-      + 'cut0://checks/<project> (the owner\'s checks: measurable rules run on proposals and exports), cut0://vocabulary (words for find phrasings, no records), cut0://limits (how many ranges a version, an option and an export carry), '
-      + 'cut0://levels/<project> (the work\'s identity, outlet and person records, arcs, open setups, overrides and conflicts), cut0://identities, cut0://identity/<id>, cut0://outlet/<id>, cut0://bible/<identity>, cut0://skills, '
-      + 'cut0://roles (the agent roles known so far), cut0://role/<role> (one role\'s works, the precedents pushed to it and the records it changed), '
-      + 'cut0://arc/<id>, cut0://series/<id>, cut0://setup/<id>, cut0://payoff/<id>, cut0://fact/<id>, cut0://override/<id>, cut0://reference/<id>, cut0://lift/<id>, cut0://conflict/<id>, '
-      + 'and Markdown views cut0://md/<project>/brief, /precedents, /decisions, /bible and cut0://md/glossary.',
+    description: 'Read one cut0:// address. What each answers, by what you want to do, is at cut0://ask, and all that one tool takes at cut0://ask/<tool>. <p> is the project, <v> a version (branch id), <s> a scene or part. '
+      + `To ${ASK_LINE}.`,
     inputSchema: { type: 'object', properties: { uri: { type: 'string' } }, required: ['uri'], additionalProperties: false },
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
@@ -1163,6 +1149,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://readback/{project}/{version}', name: 'FCP readback comparison', description: 'Read-only comparison of what Final Cut stored (from library copies only) vs intended frames, speeds, and audio levels', mimeType: 'application/json' },
   { uriTemplate: 'cut0://resolve/{project}/{sequence}', name: 'resolve timecode', description: 'Resolve a timecode (?t=<seconds or HH:MM:SS:FF>) on a sequence, branch, export, scene or film to the exact clip, source range, project row, scene and version', mimeType: 'application/json' },
   { uriTemplate: 'cut0://references/{project}', name: 'reference metrics', description: 'Measured editing metrics for reference videos in a project (?asset=&version=): shot lengths, beat-cut share, song changes, opening and ending profiles, plus numeric comparison against a version', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://problems/{project}/{version}', name: 'what is wrong with a version', description: 'Every finding on one version in one list: what blocks first, then by time, each with its source (cut checks, movie, edit table, the owner\'s checks, locked parts and taste)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://critic/{project}/{version}', name: 'critic review', description: 'Critic stage review of a version against craft checks and project references (?reference=), returning pass/hold verdict, blocking and advisory findings, and hold reason', mimeType: 'application/json' },
   { uriTemplate: 'cut0://faces/{project}', name: 'unnamed face clusters', description: 'Opt-in local unnamed face clusters (?version=&end_s=) for checking whether everyone appears in a version and who is held at the end (off unless setting vision.faces is true)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://presence/{project}', name: 'screen time presence', description: 'Seconds on screen per person, place, and object across the film, each part, each version, and unused footage (optional ?version=&scene=)', mimeType: 'application/json' },
@@ -1189,6 +1176,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions, bible or glossary', mimeType: 'text/markdown' },
 ];
 export const FIXED = [
+  { uri: 'cut0://ask', name: 'what you can ask', description: 'What an agent can ask cut0, by what it wants to do: find footage, check a version, hear the owner', mimeType: 'application/json' },
   { uri: 'cut0://vocabulary', name: 'vocabulary', description: 'Feeling words, topic names, scene names, and concept names and aliases, for writing find phrasings. No records.', mimeType: 'application/json' },
   { uri: 'cut0://limits', name: 'limits', description: 'How many ranges a version and a decision option carry in propose, and how many ranges or edits one export carries', mimeType: 'application/json' },
   { uri: 'cut0://concepts', name: 'concepts', description: 'Every editing concept, by id', mimeType: 'application/json' },
@@ -1210,8 +1198,8 @@ function toolResult(structured) {
 function toolRefusal(e) {
   // What only the owner can turn on is nothing to fix and call again: it is told in one line.
   const text = e.problems.length === 1 && e.problems[0].field === FRAMES ? `Refused: ${e.problems[0].fix}`
-    : `Refused. Fix and call again:\n${e.problems.map((p) => `- ${p.field}: ${p.fix}`).join('\n')}`;
-  return { content: [{ type: 'text', text }], structuredContent: { error: 'refused', problems: e.problems }, isError: true };
+    : `Refused. ${e.mend ?? 'Fix and call again'}:\n${e.problems.map((p) => `- ${p.field}: ${p.fix}`).join('\n')}${e.ask ? `\nHow it is given: read ${e.ask}` : ''}`;
+  return { content: [{ type: 'text', text }], structuredContent: { error: 'refused', ...(e.mend ? { mend: e.mend } : {}), problems: e.problems, ...(e.ask ? { ask: e.ask } : {}) }, isError: true };
 }
 
 // What a tool gives back as the answer of tools/call. show_footage says it in plain lines, for a
@@ -1285,7 +1273,8 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
     case 'ping':
       return { result: {} };
     case 'tools/list':
-      return { result: { tools } };
+      // The short list; the whole text of each is at cut0://ask/<tool> (tool-list.mjs).
+      return { result: { tools: tools.map(shortTool) } };
     case 'tools/call': {
       const name = params.name;
       if (!tools.some((t) => t.name === name)) return { error: { code: -32602, message: `Unknown tool: ${name}. Tools for this token: ${tools.map((t) => t.name).join(', ')}.` } };

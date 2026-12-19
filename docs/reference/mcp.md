@@ -14,8 +14,10 @@ lane and scopes come from its bearer token. Replies are JSON only.
 The same tools are on the JSON API at `POST /api/tools/<name>`, with the same token. Write tools
 (`propose`, `board_post`, `lane_checkpoint`, `export_fcpxml`, `ingest`, `relay`, `film_parts`)
 refuse unknown fields with 422 (`code: "unknown-field"`), naming the unknown field and accepted
-fields, and set `additionalProperties: false` in their MCP input schemas. JSON bodies on `/mcp` are
-capped at 1 MiB and 64 levels of nesting (JSON-RPC `-32700` when deeper).
+fields, and set `additionalProperties: false` in their MCP input schemas. The refusal names every
+such field with the item it stands in (`branches[1].lable`), `mend` says in one line what to rename
+or leave out and that nothing was written, and `ask` is the address that says how the field is
+given: send the same call again whole, with that changed. JSON bodies on `/mcp` are capped at 1 MiB and 64 levels of nesting (JSON-RPC `-32700` when deeper).
 
 The `instructions` in the answer to `initialize` and `server/discover` tell an agent to call
 `lane_resume` first and `brief` for its project next, that it proposes and never edits the
@@ -130,7 +132,10 @@ scene, which the story shows as who works where. A version or a decision then na
 material they now hold. A later mint without a scene or a thread ends the work.
 
 `tools/list` shows a token only the tools its scopes allow. The tools of the read scope carry
-`readOnlyHint`. A refused call says which field to fix and how; a 429 means the lane's budget for
+`readOnlyHint`. Every chat pays for the list at every start, so it is kept short, under 8,000 tokens
+with the start text: what each tool is for, its fields, and the ones that are needed. The whole text
+of a tool is at `cut0://ask/<tool>`, and the exact shape of a field that holds more than a word at
+`cut0://ask/<tool>/<field>`, such as `cut0://ask/propose/branches`. A refused call says which field to fix and how; a 429 means the lane's budget for
 the minute or hour is spent.
 
 ### What a version breaks, told without asking
@@ -159,12 +164,16 @@ and numbers, with fewer than three acts that no earlier suggestion of that measu
 
 ## Addresses
 
+A long answer is kept to a budget for an agent: what is left out is counted under `<list>_left_out`
+(in the story, `options_left_out`) with the address that has it. `?limit=` on footage, facts,
+analyzers, continuity, problems, places, people-moments and a project gives that many entries whole. The owner's own reads are never cut.
+
 `read` takes these `cut0://` addresses. The common ones are also MCP resource templates.
 
 | Address | What it holds |
 | --- | --- |
 | `cut0://projects` | Every project. |
-| `cut0://project/<id>` | A project: assets, ingest progress, exports, open decisions. `ingest.scans` lists each folder scan that failed, found nothing or could not read something: `{job, status, line}`, with no folder named. `ingest.failures` lists the jobs that failed, one entry a [cause](../how-to/ingest-footage.md#see-what-failed-and-why): `{why, steps, clips?, line, fix?, ready?}`, with no file named, and `ingest.again` the command that tries them again. `ingest.failed` counts them; they are not in `ingest.finished`. |
+| `cut0://project/<id>` | A project: assets (the edits and sounds first when the list is cut short; `?limit=` for that many), ingest progress, exports, open decisions. `ingest.scans` lists each folder scan that failed, found nothing or could not read something: `{job, status, line}`, with no folder named. `ingest.failures` lists the jobs that failed, one entry a [cause](../how-to/ingest-footage.md#see-what-failed-and-why): `{why, steps, clips?, line, fix?, ready?}`, with no file named, and `ingest.again` the command that tries them again. `ingest.failed` counts them; they are not in `ingest.finished`. |
 | `cut0://asset/<id>` | An asset: probe, observations, moments, claims. |
 | `cut0://range/<asset>/<in>-<out>` | What was measured and claimed in a range of exact seconds: loudness, motion, held frames, sound, Vision, camera motion, shot framing, visual quality, moments, speech, claims, owner words, and per-layer analyzer/version provenance. |
 | `cut0://observation/<id>` | One observation with its full series. |
@@ -188,6 +197,7 @@ and numbers, with fewer than three acts that no earlier suggestion of that measu
 | `cut0://moments/<project>` | Action-peak moments ranked by climax score plus verified range facts (`?from=&to=&max_s=&in_film=&sort=&limit=`). Strictly filters held assets, partial holds, and `fcp.file` alias holds. |
 | `cut0://resolve/<project>/<ref>` | Resolves a timecode (`?t=<seconds or HH:MM:SS:FF>`) on a sequence, branch, export, scene, or `film` to the exact clip, source range, project row, scene, and version. |
 | `cut0://references/<project>` | Measured editing metrics for reference videos in the project (`?asset=&version=`): shot lengths, beat-cut share, song-change style, opening/ending profiles, and numeric comparison against `version`. |
+| `cut0://problems/<project>/<version>` | What is wrong with a version, in one list: what to put right first, then by time, each with its `source` (cut, movie, edit table, owner rule, kept shot, locked part, owner note, reference, taste). `checked` says which of them ran. `?limit=` gives that many. |
 | `cut0://critic/<project>/<version>` | Critic review of a version against craft checks (including `song_mid_phrase_cut`, `join_level_jump`, `clipped_before_payoff`, `clip_used_twice` parity, opt-in `outside_group_face`, and advisory `unanswered_owner_note`) and measured project references (`?reference=`), returning `verdict` (`"pass"` or `"hold"`), blocking/advisory counts, findings with canonical whole-film `pin`, `song_joins[]`, and hold reason. |
 | `cut0://faces/<project>` | Opt-in local unnamed face clusters (`?version=&end_s=`) for checking whether everyone appears in a version and who is held at the end (disabled unless project setting `vision.faces` is `true`). |
 | `cut0://presence/<project>`, `cut0://presence/<project>/<version>` | Seconds on screen per person, place, and object across the film, each part, each version, and unused footage (optional `?scene=&version=`). Enforces holds, Class P/N, token class caps, scene scope, and bound-token isolation. |
@@ -202,6 +212,8 @@ and numbers, with fewer than three acts that no earlier suggestion of that measu
 | `cut0://concept/<id>`, `cut0://concepts` | Editing concepts: definition, aliases, broader and related ones, Final Cut Pro steps, examples. |
 | `cut0://step/<id>`, `cut0://guide/<id>` | A step of the build log, a guide. |
 | `cut0://limits` | How many ranges a version and a decision option carry in `propose`, and how many ranges or edits one `export_fcpxml` carries (the numbers in [limits](limits.md)). |
+| `cut0://ask` | What an agent can ask, by what it wants to do: find footage, check a version, hear the owner. |
+| `cut0://ask/<tool>`, `cut0://ask/<tool>/<field>` | All a tool takes and what it does with it (`how`, `needed`, `fields`), and the whole `shape` of one field. |
 | `cut0://vocabulary` | The owner's feeling words, topic names, scene names, and concept names and aliases, for `find` phrasings. |
 | `cut0://levels/<project>` | Where a work sits: its identity, outlet and person records, arcs, series, open setups, checks, overrides and conflicts. |
 | `cut0://identities`, `cut0://identity/<id>`, `cut0://outlet/<id>` | Identities (brands) and their outlets. |
@@ -213,7 +225,8 @@ and numbers, with fewer than three acts that no earlier suggestion of that measu
 | `cut0://md/<project>/brief`, `/precedents`, `/decisions`, `/bible`, `cut0://md/glossary` | Read-only Markdown views. |
 | `cut0://skill` | How agents work with cut0 (the text of `skills/cut0/SKILL.md`). |
 
-Ranges are exact seconds on an asset's own timebase.
+Ranges are exact seconds on an asset's own timebase. The times in an address are whole, decimal or a
+fraction (`cut0://range/<asset>/1.5-5/2`), and every field that takes an address takes all three.
 A range read of a song also gives the beats, downbeats (a guess at the bar, to check before cutting on one), sections, phrases (`music.phrase`), clean entry points (`music.entry`), natural endings (`music.ending`), and music marks inside it.
 
 ## What an agent never receives

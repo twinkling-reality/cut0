@@ -6,6 +6,7 @@
 // An Agent run has two phases (plan -> wait -> make). Stream parsing and step accounting live in
 // runner-stream.mjs; provider inspection, managed-settings validation, and Fireworks route
 // isolation live in runner-route.mjs.
+import { rangeUrisIn } from './time.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,7 +68,6 @@ const TEAM_ID = /^team-[1-9]\d{0,8}$/;
 const ASK_THREAD_ID = /^(?!th\d+$)[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const VERSION_REF_ID = /^(?:b|x)\d{1,12}$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
-const RANGE_IN_TEXT = /cut0:\/\/range\/a[0-9a-f]{16}\/\d+(?:\/\d+)?s?-\d+(?:\/\d+)?s?/;
 const TOUCHED_MAX = 200;
 const HISTORY_TURNS_MAX = 12;
 const HISTORY_CHARS_MAX = 12000;
@@ -297,10 +297,10 @@ export function createRunner({
   const { onLine } = createStreamHandler({ store, door, q, key, note, kill, log, MODES, PHASES, getAsset });
 
   function clipOf(run, uri) {
-    const m = RANGE_IN_TEXT.exec(uri ?? '');
-    if (!m) return null;
+    const range = rangeUrisIn(uri)[0];
+    if (!range) return null;
     try {
-      const s = parseSubject(m[0], { project: run.project, getAsset: getAsset(run.project) }, 'clip');
+      const s = parseSubject(range.uri, { project: run.project, getAsset: getAsset(run.project) }, 'clip');
       return s.about?.in ? s.subject : null;
     } catch { return null; }
   }

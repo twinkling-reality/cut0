@@ -15,7 +15,7 @@
 // fade handles, and expanded compound, multicam and synchronized clips. Effects, titles,
 // generators, transitions, speed changes and unexpanded compound or reference clips are listed,
 // not drawn. Held media plays black and silent.
-import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readTv } from './time.mjs';
+import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readTv, readRangeUri } from './time.mjs';
 import { Refusal } from './refusal.mjs';
 import { ASSET_ID, readTime, round6 } from './records.mjs';
 import { fileLinks } from './newest.mjs';
@@ -64,9 +64,9 @@ function compareLane(a, b) {
 // "cut0://range/<asset>/<in>-<out>" or "cut0://asset/<asset>".
 export function parseRef(ref) {
   if (typeof ref !== 'string') return null;
-  let m = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)-(\d+(?:\/\d+)?)$/.exec(ref);
-  if (m) return { asset: m[1], in: seconds(m[2]), out: seconds(m[3]) };
-  m = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(ref);
+  const r = readRangeUri(ref);
+  if (r && /^a[0-9a-f]{16}$/.test(r.asset)) return { asset: r.asset, in: seconds(r.in), out: seconds(r.out) };
+  const m = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/.exec(ref);
   return m ? { asset: m[1], in: null, out: null } : null;
 }
 

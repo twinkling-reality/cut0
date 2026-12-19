@@ -16,12 +16,11 @@
 // names the run), or for good (kept as a reversal of the no). Agreeing to a plan never does.
 import { readTime, gridOf, snap } from './records.mjs';
 import { layout, mediaGrid } from './fcpxml.mjs';
-import { Q, readTv, isOnGrid, seconds, frameAtOrBefore, onGrid } from './time.mjs';
+import { Q, readTv, isOnGrid, seconds, frameAtOrBefore, onGrid, rangeUrisIn } from './time.mjs';
 import { ruledWhen, versionShotsOf } from './version-shots.mjs';
 
 const RULING_ID = /\bt[1-9]\d{0,11}\b/g;
 const ASSET_IN_TEXT = /\ba[0-9a-f]{16}\b/g;
-const RANGE_IN_TEXT = /cut0:\/\/range\/(a[0-9a-f]{16})\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?/g;
 const secs = (t) => (t === null || t === undefined ? null : typeof t === 'number' && Number.isFinite(t) ? t : readTime(t)?.toNumber() ?? null);
 // The most noes a plan lists; the rest are counted.
 export const PLAN_RULINGS_MAX = 20;
@@ -603,7 +602,7 @@ export function createRulings({ store, checks }) {
     const t = String(text ?? '');
     const ids = new Set(t.match(RULING_ID) ?? []);
     const assets = new Set(t.match(ASSET_IN_TEXT) ?? []);
-    const ranges = [...t.matchAll(RANGE_IN_TEXT)].map((m) => ({ asset: m[1], in_s: secs(m[2]), out_s: secs(m[3]) })).filter((r) => r.in_s !== null && r.out_s !== null);
+    const ranges = rangeUrisIn(t).map((r) => ({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) })).filter((r) => r.in_s !== null && r.out_s !== null);
     if (!ids.size && !assets.size && !ranges.length) return { list: [], more: 0 };
     const over = (a, b) => a.asset === b.asset && a.in_s < b.out_s && b.in_s < a.out_s;
     const found = [];

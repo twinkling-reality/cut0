@@ -62,6 +62,20 @@ export function seconds(x) {
   return new Q(neg ? -n : n, 1000000n);
 }
 
+// The address of a part of a clip, cut0://range/<asset>/<in>-<out>: seconds as a whole number, a decimal
+// or a fraction, each with or without an s. cut0 writes all three itself, so each place that is given an
+// address reads it here, and they all take the same ones. Gives { asset, in, out }, the times as they
+// stand without the s (readTime or seconds has their value), or null.
+const AT = '(\\d{1,15}(?:\\.\\d{1,20}|/\\d{1,15})?)s?';
+const RANGE_URI = new RegExp(`^cut0://range/([^/\\s]+)/${AT}-${AT}$`);
+export function readRangeUri(uri) {
+  const m = typeof uri === 'string' ? RANGE_URI.exec(uri) : null;
+  return m ? { asset: m[1], in: m[2], out: m[3] } : null;
+}
+// Every such address in a text, in its order, each with the words it stands as.
+export const rangeUrisIn = (text) => [...String(text ?? '').matchAll(new RegExp(`cut0://range/(a[0-9a-f]{16})/${AT}-${AT}`, 'g'))]
+  .map((m) => ({ uri: m[0], asset: m[1], in: m[2], out: m[3] }));
+
 // Camera rates by the name people use.
 export const RATES = {
   '23.976': new Q(24000n, 1001n), 24: new Q(24n), 25: new Q(25n), '29.97': new Q(30000n, 1001n), 30: new Q(30n),

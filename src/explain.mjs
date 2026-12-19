@@ -10,6 +10,7 @@
 //   GET /api/board/explain?project=<id>[&version=<ref>][&compare_to=<ref>][&clip=<item>]
 //   GET /api/board/explain/clip?project=<id>&clip=<item>[&version=<ref>]
 //   read("cut0://explain/<project>[/<version>][?compare_to=<ref>&clip=<item>]")
+import { readRangeUri } from './time.mjs';
 import fs from 'node:fs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { OWNER } from './store.mjs';
@@ -1311,11 +1312,11 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       if (!isOwner && !reader.seen(project, l.class)) continue;
       let hit = l.from_uri === uri || (assetUri && l.from_uri === assetUri);
       if (!hit && asset && l.from_uri.startsWith(`cut0://range/${asset}/`) && sIn !== null && sOut !== null) {
-        const rm = /^cut0:\/\/range\/[^/]+\/(\d+(?:\/\d+)?)s?-(\d+(?:\/\d+)?)s?$/.exec(l.from_uri);
+        const rm = readRangeUri(l.from_uri);
         if (rm) {
           const evalFrac = (s) => { const p = s.split('/'); return p.length === 2 ? Number(p[0]) / Number(p[1]) : Number(p[0]); };
-          const a0 = evalFrac(rm[1]);
-          const a1 = evalFrac(rm[2]);
+          const a0 = evalFrac(rm.in);
+          const a1 = evalFrac(rm.out);
           if (a0 < sOut && a1 > sIn) hit = true;
         }
       }

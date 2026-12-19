@@ -434,5 +434,11 @@ export function createVersionResults({ store }) {
     return undefined;
   }
 
-  return { measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
+  // What a version breaks now of the owner's rules and of what they keep, as this reader may see it, or
+  // null when that was not measured yet. Writes nothing. taste: said by the taste checks too.
+  function warnings(project, branch, reader) {
+    const r = latest(project, branch);
+    return r ? warningsOf([r], reader).map((w) => ({ ...w, ...(MEASURES[w.measure]?.taste ? { taste: true } : {}) })) : null;
+  }
+  return { warnings, measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
 }

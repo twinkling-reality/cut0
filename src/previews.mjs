@@ -25,11 +25,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Refusal, checkProjectId, isStr } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, didYouMean } from './refusal.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { sameText } from './own-keys.mjs';
 import { ASSET_ID, round6, rangeUri, readTime } from './records.mjs';
-import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
+import { seconds, onGrid, frameAtOrBefore, readRangeUri } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
@@ -374,9 +374,9 @@ export function createPreviews({
   function sideOf(project, input, field, max) {
     let o = input;
     if (typeof o === 'string') {
-      const m = /^cut0:\/\/range\/([^/]+)\/(\d+(?:\/\d+)?s?)-(\d+(?:\/\d+)?s?)$/.exec(o);
+      const m = readRangeUri(o);
       if (!m) throw new Refusal({ field, fix: `${field} is ${SIDE_HELP}` });
-      o = { asset: m[1], in: m[2].replace(/s$/, ''), out: m[3].replace(/s$/, '') };
+      o = m;
     }
     if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Refusal({ field, fix: `${field} is ${SIDE_HELP}` });
     let side;
@@ -440,9 +440,10 @@ export function createPreviews({
     checkProjectId(a.project, 'project');
     store.needProject(a.project);
     const project = a.project;
+    const fields = ['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'cells', 'sound', 'loop', 'fade', 'labels', 'id'];
+    const extra = Object.keys(a).find((k) => !fields.includes(k));
+    if (extra !== undefined) throw new Refusal({ field: extra.slice(0, 40), fix: `${extra.slice(0, 40)} is not an option of preview.${didYouMean(extra, fields)}` });
     if (!RECIPES.includes(a.recipe)) throw new Refusal({ field: 'recipe', fix: `recipe is one of ${RECIPES.join(', ')}.` });
-    const extra = Object.keys(a).filter((k) => !['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'cells', 'sound', 'loop', 'fade', 'labels', 'id'].includes(k));
-    if (extra.length) throw new Refusal({ field: extra[0].slice(0, 40), fix: `${extra[0].slice(0, 40)} is not an option of preview.` });
     for (const k of ['loop', 'fade']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
     const loop = a.loop === true;
     // Options only when set, so a request without them keeps its id.
