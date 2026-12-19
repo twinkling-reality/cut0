@@ -476,6 +476,7 @@ export function createExtractor({
     }
   }
 
+  // Persistent lazy Python batch worker for AuraFace 512-d ONNX (loads CoreML EP once for a whole library).
   let reidProc = null;
   let reidModelsDir = null;
   let reidBuf = '';
