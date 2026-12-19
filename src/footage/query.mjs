@@ -7,7 +7,7 @@ import { readerKey } from '../reader-key.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { vlmSearchText } from '../vlm.mjs';
 import {
-  encodeVisualQuery, searchVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable,
+  encodeVisualQuery, searchVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable, visualEmbeddingStats,
 } from '../visual-search.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, DEFAULT_LIMIT, MAX_LIMIT, MAX_CACHE,
@@ -15,15 +15,52 @@ import {
 } from './common.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
 import { detectTakeGroups, measureConceptLinks } from './multicam-sync.mjs';
-import { askedWords, describedIn, findWords, namesPeople, PEOPLE_COUNTS } from './described.mjs';
+import { askedWords, describedIn, findWords, isAsked, namesPeople, PEOPLE_COUNTS } from './described.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
+import { SHORT, shortMatch } from './short.mjs';
+import { NOTHING, coverageOf, heardLine, lookedLine, nextStep } from './looked.mjs';
 import { parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
 
 const queryFootageCache = forgettable();
 
-export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null } = {}) {
+// The facts an agent or the person stored of the film's clips, by clip, as this reader may have them.
+function storedFacts(store, project, reader) {
+  const by = new Map();
+  for (const rf of store.listRangeFacts({ project, includeCrossProject: true, limit: 10000 })) {
+    if (rf.checked === 'rejected' || rf.superseded_by) continue;
+    if (!canSeeClass(reader, project, rf.class)) continue;
+    let arr = by.get(rf.asset);
+    if (!arr) { arr = []; by.set(rf.asset, arr); }
+    arr.push(rf);
+  }
+  return by;
+}
+// What of the film's footage this reader could not look in: what is said, private records, people by their
+// faces, as not-searched.mjs names them.
+const keptBack = (reader, project, prof) => [...(canSeeSpeech(reader, project, 'P') ? [] : ['speech']), ...(canSeeClass(reader, project, 'P') ? [] : ['records']), ...(prof.facesEnabled ? [] : ['faces'])];
+const covered = (prof, descriptionsOf, asset = null) => coverageOf([...prof.clips.values()].filter((c) => !asset || c.asset.id === asset), (c) => descriptionsOf(c).some((x) => x.whole));
+const spoken = (prof, asset = null) => coverageOf([...prof.clips.values()].filter((c) => c.asset.type !== 'image' && (!asset || c.asset.id === asset)), () => false, ['speech']);
+const picturesFound = (store, project, dataDir) => !!dataDir && siglipAvailable(defaultSiglipModelsDir(dataDir)) && visualEmbeddingStats(store, project).frames > 0;
+
+// How much of the film there is to look through, for a search that goes another way through it: { looked, next }.
+// said: what the answer says elsewhere is left out of it. next: the one step that could still find it.
+export function footageLooked(store, project, reader, { asset = null, ways = 1, dataDir = null, said = [], speech = false } = {}) {
+  const prof = projectClipProfiles(store, project, reader);
+  const because = reader.unread?.(project) ?? null;
+  const off = keptBack(reader, project, prof);
+  if (speech) {
+    const shared = !off.includes('speech');
+    const heard = spoken(prof, asset);
+    return { looked: heardLine(heard, shared), next: nextStep(project, shared || because ? { ways: 1, coverage: heard } : { coverage: {}, speech: true }) };
+  }
+  const stored = storedFacts(store, project, reader);
+  const coverage = covered(prof, (c) => describedIn([...c.facts, ...(stored.get(c.asset.id) ?? [])]), asset);
+  return { looked: lookedLine(coverage, { off: off.filter((w) => !said.includes(w)), because }), next: nextStep(project, { ways, coverage, pictures: picturesFound(store, project, dataDir), speech: off.includes('speech') && !because }) };
+}
+
+export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null, dataDir = null } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -106,14 +143,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   // Gather stored range_facts for the project as well (so agent/owner shot descriptions, actions,
   // places, payoffs, dead_ranges are searchable in the EXACT same single query!).
-  const storedFactsByAsset = new Map();
-  for (const rf of store.listRangeFacts({ project, includeCrossProject: true, limit: 10000 })) {
-    if (rf.checked === 'rejected' || rf.superseded_by) continue;
-    if (!canSeeClass(reader, project, rf.class)) continue;
-    let arr = storedFactsByAsset.get(rf.asset);
-    if (!arr) { arr = []; storedFactsByAsset.set(rf.asset, arr); }
-    arr.push(rf);
-  }
+  const storedFactsByAsset = storedFacts(store, project, reader);
 
   // Optional concept filter pre-index
   let conceptRangesByAsset = null;
@@ -141,19 +171,39 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       matches: [],
       withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project',
       line: notSearched(['speech'], { because: reader.unread?.(project) ?? null }),
+      ...footageLooked(store, project, reader, { asset: opts.asset, speech: true }),
     };
   }
 
   // The words asked for, in the descriptions of the whole film, before any clip is left out for another
   // reason: how much a word says depends on how many shots are described with it.
-  const asked = opts.q ? askedWords(opts.q) : null;
+  // opts.ways: the same thing said in several ways (find). What was recognised, heard and, where it is shared,
+  // said is looked through with them too.
+  const asked = opts.q || opts.ways ? askedWords(opts.ways ? opts.ways.join(' ') : opts.q) : null;
+  const ways = opts.ways ? opts.ways.map((w) => askedWords(w).words.map((x) => x.stem)).filter((w) => w.length) : null;
   const facts = new Map();
   const factsOf = (c) => { const id = c.asset.id; if (!facts.has(id)) facts.set(id, [...c.facts, ...(storedFactsByAsset.get(id) ?? [])]); return facts.get(id); };
   const descriptionsOf = (c) => describedIn(factsOf(c), opts.vlm_backend ?? null);
-  const found = asked?.words.length ? findWords(asked.words, [...prof.clips.values()].map((c) => [c.asset.id, descriptionsOf(c)])) : null;
+  const textsOf = ways ? (c) => describedIn(factsOf(c), null, { all: true }) : descriptionsOf;
+  const found = asked?.words.length ? findWords(asked.words, [...prof.clips.values()].map((c) => [c.asset.id, textsOf(c)]), ways) : null;
   const people = opts.people?.length ? new Set(opts.people) : null;
   // The places this reader may know, by clip, as cut0://places gives them.
   const placesOf = opts.place ? new Map(projectPlaces(store, project, { limit: Infinity }, reader).places.filter((x) => x.place).map((x) => [x.asset, x])) : null;
+  // opts.short: each shot in one line (short.mjs), with the part of its description, or of what is said in
+  // it, that has what was asked for.
+  const askedFor = [...(asked?.words ?? []), ...vlmTokens, ...(opts.seen ?? []), ...speechTokens];
+  const fitsBy = (words, vlm, fa, fb, spoken) => {
+    const hit = words?.shots.find((x) => x.from_s < fb && x.to_s > fa)?.fact ?? vlm;
+    // A word that was said, or a thing that was recognised, is given as that, beside what the shot shows.
+    const kind = ways && { speech: 'said', vision_label: 'seen', sound_event: 'sound' }[hit?.kind];
+    if (kind) return { text: vlm?.raw?.shot_description, ...(kind === 'said' ? { said: hit.value.text } : { by: { [kind]: hit.label } }) };
+    const best = hit;
+    const text = best?.kind === 'vlm_shot' ? best.raw?.shot_description : best && [best.label, best.note].filter(Boolean).join(', ').replace(/_/g, ' ');
+    const has = (t) => askedFor.some((a) => String(t ?? '').split(' ').some((w) => isAsked(w, a)));
+    const said = speechTokens.length ? spoken.find((f) => f.kind === 'speech' && speechTokens.every((t) => String(f.value?.text ?? '').toLowerCase().includes(t)))?.value.text : null;
+    // Where the sentence has none of the words, they stand in the rest of what was written: the place, a sign.
+    return { text: best?.kind === 'vlm_shot' && askedFor.length && !said && !has(text) && has(vlmSearchText(best.raw)) ? vlmSearchText(best.raw) : text, said };
+  };
   // Clips that fit everything else and could not be looked through for one thing, each counted once.
   const apart = { not_described: 0, not_looked: 0, unsure: 0, time_unknown: 0, no_time_zone: 0 };
 
@@ -203,7 +253,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     }
 
     // Start with the full clip span [0, baseDur] and intersect every active time-ranged predicate!
-    let spans = [[0, round6(baseDur)]];
+    let spans = opts.within ? intersectSpanLists([[0, round6(baseDur)]], [opts.within]) : [[0, round6(baseDur)]];
 
     // 1. Person filter
     if (personWant) {
@@ -384,7 +434,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       if (time && /Z$/i.test(c.taken_time)) apart.no_time_zone += 1;
     }
     const words = found?.best.get(aid) ?? null;
-    if (found && !words) { if (pictured && !descriptionsOf(c).some((x) => x.whole)) apart.not_described += 1; continue; }
+    // Several ways, and no word in any of them to look for: nothing was asked, so nothing fits.
+    if (ways && !found) continue;
+    if (found && !words) { if (!ways && pictured && !descriptionsOf(c).some((x) => x.whole)) apart.not_described += 1; continue; }
     if (words) { spans = intersectSpanLists(spans, mergeSpans(words.shots.map((x) => [x.from_s, x.to_s]))); if (!spans.length) continue; }
     const counted = prof.counted.get(aid) ?? null;
     if (people || opts.faces === true || opts.faces === false) {
@@ -481,6 +533,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           held_frames: c.motion?.held_frames ?? 0,
         },
         analyzers: analyzersUsed,
+        _fits: opts.short ? fitsBy(words, vlmF, fa, fb, ovFacts) : null,
         _opening: openingScore,
         _aes: aes ?? -99,
         _mot: ydif ?? -99,
@@ -523,8 +576,15 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     }
   }
 
-  const lim = opts.limit ?? DEFAULT_LIMIT;
-  const outMatches = finalList.slice(0, lim).map(({ _opening, _aes, _mot, _lufs, _time, _vis, _rel, ...rest }) => ({
+  const coverage = covered(prof, descriptionsOf, opts.asset);
+  const because = reader.unread?.(project) ?? null;
+  const off = isOwner ? [] : keptBack(reader, project, prof);
+  // Every condition of the question that is not a word looked for.
+  const conditions = finalList.length ? [] : CONDITIONS.filter((k) => opts[k] !== null && opts[k] !== undefined && !(Array.isArray(opts[k]) && !opts[k].length));
+  const wordy = opts.q || opts.vlm_q || opts.speech_q || opts.seen?.length || opts.sound?.length;
+
+  const lim = opts.short ? Infinity : opts.limit ?? DEFAULT_LIMIT;
+  const outMatches = opts.short ? finalList.map((m) => shortMatch(m, { opts, asked: askedFor, ...m._fits })) : finalList.slice(0, lim).map(({ _fits, _opening, _aes, _mot, _lufs, _time, _vis, _rel, ...rest }) => ({
     ...rest,
     ...(sortMode === 'opening' ? { opening_score: _opening } : {}),
     ...(visualHits && _vis > -90 ? { visual_score: _vis } : {}),
@@ -540,6 +600,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     count: outMatches.length,
     ...(found ? { words: { shots_with: found.shots_with, ...(asked.words.length > 1 ? { clips_with_all: [...new Set(matches.map((m) => m.asset))].filter((id) => found.best.get(id).all).length } : {}), ...(Object.values(found.shots_with).includes(0) ? { common_here: found.common() } : {}) } } : {}),
     ...(Object.values(apart).some(Boolean) ? { counted_apart: Object.fromEntries(Object.entries(apart).filter(([, n]) => n)) } : {}),
+    ...(ways ? { close: [...new Set(matches.map((m) => m.asset))].filter((id) => found?.best.get(id).close).length } : {}),
+    looked: lookedLine(coverage, { because, off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
+    ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, pictures: !opts.visual_q && picturesFound(store, project, dataDir), speech: off.includes('speech') && !because })}` }),
+    ...(opts.short ? { short: SHORT } : {}),
     matches: outMatches,
     line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${asked?.nobody && !people ? ' Words do not count people: for shots with nobody in them add people=none.' : ''}${asked && !asked.words.length ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
   };
@@ -553,6 +617,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   return out;
 }
 
+const CONDITIONS = ['asset', 'in_film', 'device', 'day', 'from', 'to', 'no_clipping', 'has_stutter', 'analyzer', 'analyzer_version', 'place', 'person', 'not_seen', 'no_speech', 'has_speech', 'camera_motion', 'framing', 'exclude_utility',
+  'min_aesthetics', 'max_aesthetics', 'min_motion', 'max_motion', 'min_lufs', 'max_lufs', 'concept', 'vlm_backend', 'time_of_day', 'people', 'faces', 'min_duration_s', 'max_duration_s'];
+
 // What could not be looked through, in words: each with what to ask for it.
 const APART = {
   not_described: (n) => `${n} more ${n === 1 ? 'clip has' : 'clips have'} no description to look through: find them by what was seen, seen=<thing>.`,
@@ -565,7 +632,7 @@ const apartLine = (apart) => Object.entries(APART).filter(([k]) => apart[k]).map
 
 export async function queryFootageAsync(store, project, opts = {}, reader = OWNER_READER, { bound = null, dataDir = null, modelsDir = null, queryVec = null } = {}) {
   if (!opts.visual_q && !queryVec) {
-    return queryFootage(store, project, opts, reader, { bound });
+    return queryFootage(store, project, opts, reader, { bound, dataDir });
   }
   const t0 = performance.now();
   const models = modelsDir ?? defaultSiglipModelsDir(dataDir);
@@ -577,7 +644,7 @@ export async function queryFootageAsync(store, project, opts = {}, reader = OWNE
     asset: opts.asset ?? null,
     limit: opts.limit ?? DEFAULT_LIMIT,
   });
-  const res = queryFootage(store, project, opts, reader, { bound, visualHits });
+  const res = queryFootage(store, project, opts, reader, { bound, visualHits, dataDir });
   if (res.visual_search) {
     res.visual_search.encode_ms = round2(tEnc - t0);
     res.visual_search.search_ms = round2(performance.now() - tEnc);
@@ -593,7 +660,7 @@ export function createFootageViews({ store, dataDir = null }) {
         checkProjectId(project, 'project');
         const parsed = parseFootageQuery(q);
         if (parsed.visual_q) return queryFootageAsync(store, project, parsed, OWNER_READER, { dataDir });
-        return queryFootage(store, project, parsed, OWNER_READER);
+        return queryFootage(store, project, parsed, OWNER_READER, { dataDir });
       }
       if (p === '/api/board/analyzers') {
         const project = q.get('project');

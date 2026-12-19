@@ -20,14 +20,14 @@ after(async () => { await d?.stop(); });
 test('find with phrasings finds footage too, one hit a clip, beside the rules', async () => {
   const r = await tool(d, token, 'find', { project: 'film', phrasings: ['a ferry leaves', 'boat at a small dock', 'ferry pulling away'] });
   assert.equal(r.status, 200, r.text);
-  const seen = r.json.items.filter((i) => i.type === 'observation');
+  const seen = r.json.items.filter((i) => i.type === 'shot');
   assert.ok(seen.length > 0, `footage is found: ${JSON.stringify(r.json.items.map((i) => i.type))}`);
-  assert.ok(seen.filter((i) => /ferry|dock/.test(i.line)).length >= seen.length / 2, seen.map((i) => i.line).join('\n'));
-  const clips = seen.map((i) => / on (\S+)/.exec(i.line)?.[1]);
+  assert.ok(seen.filter((i) => /ferry|dock/.test(i.shows)).length >= seen.length / 2, seen.map((i) => i.shows).join('\n'));
+  const clips = seen.map((i) => i.asset);
   assert.equal(new Set(clips).size, clips.length, 'one hit a clip');
   const only = await tool(d, token, 'find', { project: 'film', type: 'observation', phrasings: ['ferry'] });
   assert.equal(only.status, 200, only.text);
-  assert.ok(only.json.items.length > 0 && only.json.items.every((i) => i.type === 'observation'));
+  assert.ok(only.json.items.length > 0 && only.json.items.every((i) => i.type === 'shot'));
   const rules = await tool(d, token, 'find', { project: 'film', type: 'precedent', phrasings: ['ferry'] });
   assert.ok(rules.json.items.every((i) => i.type === 'precedent'), 'a type keeps to itself');
 });

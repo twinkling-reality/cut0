@@ -185,13 +185,13 @@ export const TOOLS = [
   {
     name: 'find', title: 'Find in the project memory',
     description: 'Search claims, observations (labels, speech, moments, held frames), owner words, board posts and story records (decisions, precedents, branches, concepts, steps, guides) by words, or list them by filters. '
-      + 'For the owner\'s precedents, send phrasings: the same question put 3 to 5 ways in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary); their union is searched, in the records and, with project, in the footage: one hit a clip, by what was seen, heard and said of it. '
+      + 'With project and phrasings, the same thing said 3 to 5 ways (what it is called, what one sees, what one hears; for a rule, words from cut0://vocabulary), items are the shots that fit best, one a clip, whatever footage type is named, and records the story records; with the type of a story record it is the other way round, and the shots stand in shots. looked says how much of the footage was looked through and how much was not, and next what could still find it. '
       + 'With scene or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read. When it covers words the owner has not shared with you, line says they were not searched.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
-        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'several ways of saying what you look for; a record or a clip needs to match only some of their words' },
+        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'several ways of saying what you look for, by its name and by what one sees and hears; a shot or a record needs only some of the words' },
         project: { type: 'string' },
         ...declareProps,
         type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words', 'fact', 'range_fact', ...STORY_TYPES] },

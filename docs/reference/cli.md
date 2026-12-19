@@ -357,7 +357,7 @@ cut0 find <words> [--project <id>] [--type <type>] [--phrasing <text>]... [--sce
 
 The `find` tool. `--type` is one of `asset`, `claim`, `observation`, `post`, `owner_words`,
 `decision`, `precedent`, `branch`, `concept`, `step` and `guide`. Each `--phrasing` is one more way
-to ask the same question; their union is searched. `--scene` is a scene's id or key from
+to ask the same question; their union is searched, and with `--project` the shots that fit come first. `--scene` is a scene's id or key from
 `cut0://story/<project>`; a `--part` from before scenes is refused with the fix to send `--scene`.
 
 ## brief

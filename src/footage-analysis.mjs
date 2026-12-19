@@ -47,6 +47,7 @@ export {
 } from './footage/filters.mjs';
 
 export {
+  footageLooked,
   queryFootage,
   queryFootageAsync,
   createFootageViews,

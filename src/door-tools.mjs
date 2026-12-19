@@ -33,6 +33,8 @@ import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './read-budget.mjs';
 import { CEILING, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
+import { BEST, BESIDE, pageOf } from './footage/short.mjs';
+import { NOTHING } from './footage/looked.mjs';
 import { problemsAt } from './problems.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { checkShape } from './door-filter.mjs';
@@ -61,13 +63,16 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 // looks like a split edit (sound and picture cut apart), which a range gives as audioStart and audioDuration.
 // Why a post does not take a file, the same for every one it does not take: where it would be taken,
 // what the owner does for it, and the way that needs no post.
-export const NO_POST_FILE = 'a post takes a movie, a still or a sound only from a folder the owner added as footage of a film, and not from a folder of frames, proxies or renders inside it: give its absolute path there, or ask the owner to add its folder in cut0 (Settings, Footage, Add footage). The movie of a version needs no post: saved beside its version file in a followed folder, under the same name with -preview at the end, it plays with that version by itself.';
+export const NO_POST_FILE = 'a post takes a video, still or sound file only from a folder the owner added as footage of a film, and not from a folder of frames, proxies or renders inside it: give its absolute path there, or ask the owner to add its folder in cut0 (Settings, Footage, Add footage). The movie of a version needs no post: saved beside its version file in a followed folder, under the same name with -preview at the end, it plays with that version by itself.';
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
 const EXPORT_EXTRA_FIELDS = ['answers_notes'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
 const BASE_FIELDS = ['base', 'base_version', 'edits'];
 const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
 export const SPLIT_EDIT_LINE = 'A split edit (sound and picture cut at different times, as in a J-cut or an L-cut) is given on a range as audioStart (where its sound starts, seconds on the asset) and audioDuration (how long the sound runs), and no other way.';
+
+// What names a thing in the footage, not a record of the story.
+const FOOTAGE_TYPES = new Set(['asset', 'observation', 'fact', 'range_fact']);
 
 export const short = (v, n = 80) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
@@ -278,9 +283,9 @@ export function createDoorTools({
     // As much as a chat takes whole, unless it says how many it wants; or what was left out of an answer.
     const more = splitMore(uri);
     const at = more?.uri ?? uri;
-    const fit = (r) => { const said = saidFirst(at, bound, r); return more ? restOf(said, more) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
+    const fit = (r) => { const said = saidFirst(at, bound, r); return more ? restOf(said, { ...more, limit: more.limit ?? pageOf(at, more.path) }) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
     let res;
-    try { res = readBare(at, bound, !!more); } catch (e) { refused(e); }
+    try { res = readBare(at, bound, more ?? false); } catch (e) { refused(e); }
     return typeof res?.then === 'function' ? res.then(fit, refused) : fit(res);
   }
   function saidFirst(uri, bound, res) {
@@ -291,6 +296,7 @@ export function createDoorTools({
     const { uri: at, ...rest } = res;
     return { uri: at, not_shared: line, ...rest };
   }
+  // rest: with nothing left out, for the rest of a list; { limit } when that many of it were asked for.
   function readBare(uri, bound, rest = false) {
     checkAddress(uri, Object.keys(tools));
     gate.uri(uri, bound);
@@ -496,17 +502,39 @@ export function createDoorTools({
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
-      const asked = [a.text, ...phrasings].filter(Boolean).join(' ').trim();
+      const asked = isStr(a.text) ? a.text.trim() : '';
       const out = (found, past = 0, left = null) => {
-        const instead = !found.length && a.project && asked && (!types || types.some((t) => t === 'asset' || t === 'observation')) ? { instead: `Nothing here has the words. Ask the shots by what they are described as, each word for itself: cut0://footage/${a.project}?q=<your words>` } : {};
+        // Where the footage was searched too: how much of it there was to look through, and where to look next.
+        const there = a.project && asked && (!types || types.some((t) => FOOTAGE_TYPES.has(t))) ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'] }) : null;
+        const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : {};
         const { items, items_left_out: cut } = fitList({ items: found, ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const more = past + (cut?.count ?? 0);
-        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...instead, items, ...rulesIn(standing) };
+        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, items, ...rulesIn(standing) };
       };
       if (phrasings.length) {
-        const searched = types ?? ['precedent', 'decision', 'observation', 'range_fact'];
-        if (types?.includes('asset')) throw new Refusal({ field: 'type', fix: 'phrasings search words, and an asset has none: leave type out, and the footage is found by what was seen, heard and said of it.' });
-        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types: types?.map((t) => (t === 'fact' ? 'range_fact' : t)), limit, footage: (h) => line(h, true) }), 0, a.project ? graph.leftOut(a.project, searched) : graph.notShared(['records']));
+        // One thing said in several ways. What is asked for by its type, or the footage where no type or one of
+        // footage is named, is in items; the other of the two stands beside it under its own name.
+        const own = types?.filter((t) => !FOOTAGE_TYPES.has(t));
+        const records = graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types: own, limit, show: (h) => line(h, true) });
+        if (!a.project) {
+          const footage = { looked: 'No footage was searched: it is searched in one film at a time, so name a project.' };
+          return types && !own.length ? { count: 0, ...footage, items: [], records: records.slice(0, BESIDE.records) } : { ...out(records, 0, graph.notShared(['records'])), ...footage };
+        }
+        const time = (t) => (t === undefined || t === null ? NaN : Number(readTime(t)?.toNumber()));
+        const within = a.asset ? [time(a.in), time(a.out)] : [];
+        const shots = graph.shotsFor(a.project, asked ? [asked, ...phrasings] : phrasings, { asset: a.asset ?? null, within: within.length && within.every(Number.isFinite) ? within : null });
+        const typed = shots.matches.map((m) => ({ type: 'shot', ...m }));
+        if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, Math.min(shots.close, BESIDE.shots)) };
+        const { items, items_left_out: cut, ...beside } = fitList({ items: typed.slice(0, a.limit === undefined ? BEST : limit), records: records.slice(0, BESIDE.records), ...rulesIn(standing) }, 'items', BUDGET.find, null);
+        const { close, total_clips: all } = shots;
+        const some = `${plural(all - close, close ? 'more clip' : 'clip')} ${all - close === 1 ? 'has' : 'have'} a word or two of yours`;
+        const fit = !all ? NOTHING : !close ? `Nothing fits closely, which does not say that there is none: ${some}, best first.` : `${plural(close, 'clip')} ${close === 1 ? 'fits' : 'fit'}${all > close ? `, ${some}` : ''}, best first.`;
+        const rest = all > items.length ? ` ${items.length} given: ${cut ? 'more would be too long for one answer' : 'limit (up to 100) gives more'}.` : '';
+        const how = [...(items.length ? ['One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>.'] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
+        return {
+          count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${rest}`, looked: shots.looked,
+          ...(close ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: Math.max(2, phrasings.length) }).next }), items, ...(how ? { how } : {}), ...beside,
+        };
       }
       if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
         if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });

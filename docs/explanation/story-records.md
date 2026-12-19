@@ -300,7 +300,8 @@ lists 40. Past that it says how many it leaves out and where they all are (`stan
 `count`, `uri`, `line`); a no or a locked rule is never left out, however many there are. `brief` for
 the whole film and `cut0://precedents/<project>` list every one.
 
-`find` takes several phrasings of one question and searches their union,
+`find` takes several phrasings of one question and searches their union, in the footage and in the
+records (with the `type` of a record, that record first),
 and `cut0://vocabulary` lists the owner's words, topics, scene names and concept names to write
 them with.
 

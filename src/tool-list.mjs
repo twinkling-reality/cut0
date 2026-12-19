@@ -12,9 +12,9 @@ const SCENE = 'a scene id ("sc12") or key';
 const ASKS = 'owner ask ids ("k12") this answers';
 const SAY = {
   find: {
-    what: 'Search everything cut0 holds on a film by words (text), or by 3 to 5 phrasings of one question in the owner\'s words: their rules and decisions, then the footage, one hit a clip. Or list one type. Returns ids, a line each, and addresses for read.',
+    what: 'Ask a film for anything in your own words, said 3 to 5 ways (phrasings): the shots that fit best come first, with how much was looked through, and the owner\'s rules and decisions beside them; or list one type.',
     fields: {
-      text: 'every word must appear', phrasings: 'any of their words may match', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
+      text: 'a name you know: every word must appear', phrasings: 'what it is called, what one sees, what one hears', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
     },
   },
   read_many: { what: 'Read up to 50 cut0:// addresses in one call.', fields: {} },

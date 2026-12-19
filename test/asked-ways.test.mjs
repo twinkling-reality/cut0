@@ -1,0 +1,114 @@
+// An agent asks for footage in its own words, in several ways at once. It is answered with the shots, whatever
+// type it names, and told how much was looked through: nothing found is never told as nothing there.
+import assert from 'node:assert/strict';
+import test, { after, before } from 'node:test';
+import { CLIPS, SEVEN, asset, makeAskedFilm, nameOf } from './asked-made.mjs';
+import { mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
+import { DAEMON } from '../src/store.mjs';
+import { askedWords, findWords } from '../src/footage/described.mjs';
+import { lengthOf, nextStep } from '../src/footage/looked.mjs';
+
+let d; let token;
+const find = async (args) => { const r = await tool(d, token, 'find', { project: 'film', ...args }); assert.equal(r.status, 200, r.text); return r.json; };
+const share = async (value) => assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.speech', value })).status, 201);
+const names = (r) => r.items.map((x) => nameOf(x.asset));
+const READ = 'Looked through 8 clips (2 minutes): 7 described in words, 1 only by what was recognised in it. 1 more clip (40 seconds) is not read yet.';
+const FACES = 'Faces are not looked for: the owner has them off for this film (vision.faces).';
+
+before(async () => {
+  d = await startTestDaemon('asked-ways', { workFolders: false, claudeCode: false, fcpWatch: false });
+  makeAskedFilm(d.store);
+  d.store.createProject(DAEMON, { id: 'empty', title: 'Nothing in it' });
+  token = await mint(d, 'cutter', ['read']);
+});
+after(() => d?.stop());
+
+test('asked in several ways, the shots are answered first, whatever type is named, and records stand beside them', async () => {
+  for (const shared of [false, true]) {
+    await share(shared);
+    for (const [i, call] of SEVEN.slice(0, 5).entries()) {
+      const r = await find(call);
+      const said = `call ${i + 1}, speech ${shared ? '' : 'not '}shared`;
+      assert.ok(r.items.every((x) => x.type === 'shot'), said);
+      assert.deepEqual(names(r).slice(0, shared ? 3 : 2).sort(), shared ? ['bench', 'dunes', 'girl'] : ['dunes', 'girl'], said);
+      assert.equal(JSON.stringify(r).includes('the kite wants'), shared, said);
+      assert.equal(r.looked, `${READ} ${shared ? 'Private records are' : 'What people say and private records are'} not searched: the owner has not shared them for this film. ${FACES}`, said);
+      assert.match(r.line, /^\d clips? fits?(, \d more clips? ha(s|ve) a word or two of yours)?, best first\.$/, said);
+      assert.ok(r.records.length && r.records.every((x) => x.type !== 'shot'), said);
+      assert.ok(JSON.stringify(r).length <= 4000, said);
+    }
+  }
+  const bench = (await find(SEVEN[0])).items.find((x) => x.asset === asset('bench'));
+  assert.deepEqual([bench.from_s, bench.to_s, bench.said, bench.shows], [2, 6, CLIPS.bench.said, CLIPS.bench.text]);
+  // A record asked for by its type is in items, and the shots stand beside it.
+  const rules = await find({ ...SEVEN[0], type: 'concept' });
+  assert.ok(rules.items.length && rules.items.every((x) => x.type === 'concept'));
+  assert.ok(rules.shots.length && rules.shots.length <= 3 && rules.shots.every((x) => x.type === 'shot'));
+  assert.ok(rules.looked.startsWith(READ));
+});
+
+test('one clip and a stretch of it are kept to, and so is how many are wanted', async () => {
+  await share(true);
+  assert.deepEqual(names(await find({ ...SEVEN[0], asset: asset('bench') })), ['bench']);
+  const part = await find({ ...SEVEN[0], asset: asset('girl'), in: 4, out: 9 });
+  assert.deepEqual(part.items.map((x) => [x.from_s, x.to_s]), [[4, 9]]);
+  assert.match(part.looked, /^Looked through 1 clip \(20 seconds\), described in words\. Private/);
+  const one = await find({ ...SEVEN[0], limit: 1 });
+  assert.deepEqual([one.count, one.more > 0], [1, true]);
+  assert.match(one.line, / 1 given: limit \(up to 100\) gives more\.$/);
+});
+
+test('nothing found says how much was looked through, never that there is none, and one step that could find it', async () => {
+  await share(false);
+  for (const call of SEVEN.slice(5)) {
+    const r = await find(call);
+    assert.deepEqual([r.count, r.looked], [0, `${READ} ${FACES}`]);
+    assert.match(r.line, /^What people say .*not searched/);
+    assert.match(r.next, /^Nothing fits among what was looked through, which does not say that there is none\. Next: say it 3 to 5 ways, .*find \{"project": "film", "phrasings"/);
+  }
+  const none = await find({ phrasings: ['a submarine', 'periscope'] });
+  assert.deepEqual([none.count, none.items], [0, []]);
+  assert.equal(none.line, 'Nothing fits among what was looked through, which does not say that there is none.');
+  assert.match(none.next, /^Next: ask again when the clips that are left are read: cut0:\/\/project\/film/);
+  const far = await find({ phrasings: ['a submarine under an old pier at night'] });
+  assert.match(far.line, /^Nothing fits closely, which does not say that there is none: \d clips? ha(s|ve) a word or two of yours, best first\.$/);
+  assert.match(far.next, /^Next: /);
+  assert.deepEqual((await find({ phrasings: ['what is it like', 'and then'] })).items, [], 'no word to look for finds nothing, not everything');
+  // The address that searches the footage says the same, by the question it was asked.
+  const read = async (q, project = 'film') => (await tool(d, token, 'read', { uri: `cut0://footage/${project}${q}` })).json;
+  assert.match((await read('?q=submarine')).next, /Next: say it 3 to 5 ways/);
+  assert.match((await read('?q=string&people=two&day=2026-02-01')).next, /Next: ask again with one condition less \(day, people\)\.$/);
+  assert.equal((await read('?q=string')).looked, `${READ} ${FACES}`);
+  assert.equal((await read('?q=string')).next, undefined);
+  const said = await read('?speech_q=kite');
+  assert.deepEqual([said.line, said.looked], ['What people say is not searched: the owner has not shared it for this film.', 'None of the 9 clips (3 minutes) was looked through: the question is about what people say.']);
+  assert.match(said.next, /^Next: .*Ask the owner to share what is said/);
+  const heard = async (q) => (await tool(d, token, 'read', { uri: `cut0://speech/film?q=${q}` })).json;
+  assert.equal((await heard('kite')).looked, said.looked);
+  assert.equal((await heard('kite')).next.includes('the owner to share'), true);
+  await share(true);
+  assert.deepEqual([(await heard('kite')).looked, (await heard('kite')).next], ['Looked through what is said in 2 clips (37 seconds). What is said in 7 more (2 minutes) is not written down yet.', undefined]);
+  assert.match((await heard('periscope')).next, /^Nothing fits among .* Next: say it 3 to 5 ways/);
+  await share(false);
+  const facts = (await tool(d, token, 'read', { uri: 'cut0://facts/film?q=periscope' })).json;
+  assert.deepEqual([facts.looked, /^Nothing fits among/.test(facts.next)], [`${READ} ${FACES}`, true]);
+  assert.equal((await read('', 'empty')).looked, `This film has no clips yet. ${FACES}`);
+  const anywhere = await tool(d, token, 'find', SEVEN[3]);
+  assert.deepEqual([anywhere.json.items, anywhere.json.looked], [[], 'No footage was searched: it is searched in one film at a time, so name a project.']);
+});
+
+test('a rare word of a way fits closely and a common one does not, and the next step is one', () => {
+  const texts = (list) => list.map((text, i) => [`c${i}`, [{ from_s: 0, to_s: 1, text, stems: new Map(askedWords(text).words.map((w) => [w.stem, w.said])), fact: {} }]]);
+  const film = texts(['a kite on sand', ...Array.from({ length: 30 }, (_, i) => `a beach and sand ${i}`), ...Array.from({ length: 30 }, (_, i) => `a street ${i}`)]);
+  const ways = ['kite flying', 'a submarine near the beach'];
+  const { best } = findWords(askedWords(ways.join(' ')).words, film, ways.map((w) => askedWords(w).words.map((x) => x.stem)));
+  assert.equal(best.get('c0').close, true);
+  assert.equal(best.get('c1').close, false);
+  assert.ok(best.get('c0').score > best.get('c1').score);
+  assert.equal(best.get('c40'), undefined);
+  assert.deepEqual([0.6, 1, 59, 125, 3600, 9000].map(lengthOf), ['1 second', '1 second', '59 seconds', '2 minutes', '1 hour', '2.5 hours']);
+  const all = { unread: 0 };
+  assert.match(nextStep('film', { ways: 3, coverage: all, pictures: true, speech: true }), /visual_q=/);
+  assert.match(nextStep('film', { ways: 3, coverage: all, speech: true }), /share what is said/);
+  assert.match(nextStep('film', { ways: 3, coverage: all }), /view=clips&sort=time/);
+});

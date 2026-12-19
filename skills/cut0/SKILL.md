@@ -33,7 +33,8 @@ them (below).
   `q` the words they are described with, `people` how many are in them (`none`, `one`, `two`, `more`;
   `faces=true` for faces), `time_of_day` and `place`. Clips nobody described or counted people in are
   counted apart. `cut0://moments/<project>?limit=10` gives the best moments no version uses yet, and
-  `find` searches the records with the footage.
+  `find` searches the records with the footage. A search gives the 12 best shots in a line each; `limit=<n>`
+  gives that many with every measure.
 - **Check a version**: `cut0://problems/<project>/<version>` is everything wrong with it in one list,
   what blocks first.
 - **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`
@@ -84,9 +85,12 @@ each rule, version by version, and what he had to say twice.
 
 ## Search
 
-- `find` with `phrasings`: write the same question 3 to 5 ways in the owner's vocabulary, and add
-  `topics`. The union of the phrasings is searched, in the records and in the
-  footage (one hit a clip). One phrasing often misses.
+- `find` with `project` and `phrasings`: say the same thing 3 to 5 ways, what it is called, what one
+  sees, what one hears. `items` are the shots that fit best, one a clip, and `records` the owner's
+  rules and decisions. For a rule, write it in the owner's vocabulary and add `topics`.
+- Nothing found is not "there is none". `looked` says how much of the footage was looked through and
+  what was not: clips not read yet, words the owner has not shared. Take the step in `next` before you
+  tell the owner anything is missing.
 - `find` with `text` needs every word to appear. Use it for names you know.
 - `find` with a `type` and no text lists records: `decision`, `precedent`, `branch`, `concept`,
   `step`, `guide`, `claim`, `observation`, `post`, `owner_words`, `asset`.
@@ -155,7 +159,7 @@ that stays the same on every retry, so a retry never posts twice. To post a new 
 key and `supersedes`. Give the owner the `url` from the reply. Name the `scene` and `topics`, and
 the standing precedents come back with the reply.
 
-A post takes a movie, still or sound only from a folder the owner added as footage; a refusal says what
+A post takes a video, still or sound file only from a folder the owner added as footage; a refusal says what
 they can do. The movie of a version needs no post: saved beside its version file in a followed folder,
 under the same name with `-preview` at the end, it plays with that version by itself.
 

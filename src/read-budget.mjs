@@ -24,10 +24,12 @@ import { cutTo, restAt } from './read-parts.mjs';
 //   presence    how much of each person, place and thing is in the film, a part and a version, a line each
 //   people      the first moments with people, for a clip or a person that the agent names
 // Tokens are counted as bytes / 4, as everywhere in cut0. None is above 7,400: an answer of 30,000 characters
+// is the longest every chat takes whole (read-parts.mjs, which also holds every other read to it). footage is
+// what the best shots take in a line each (footage/short.mjs): an agent takes a few of them and asks again.
 // rest, below: the read is asked for the rest of a list, so nothing is left out; the entries have the same
 // form and order as in the read that was cut.
 export const BUDGET = Object.freeze({
-  story: 7400, brief: 7400, inbox: 5000, find: 6000, footage: 7400, facts: 7400, analyzers: 3000, continuity: 7400, problems: 5000,
+  story: 7400, brief: 7400, inbox: 5000, find: 6000, footage: 1250, facts: 7400, analyzers: 3000, continuity: 7400, problems: 5000,
   acts: 5000, learning: 5000, project: 4000, places: 4000, presence: 7400, people: 5000,
 });
 
@@ -146,26 +148,6 @@ export function briefForAgent(brief, { budget = BUDGET.brief } = {}) {
 export function inboxForAgent(box, { budget = BUDGET.inbox } = {}) {
   const { items_left_out: left, ...fit } = fitList(box, 'items', budget, null);
   return left ? { ...fit, next: fit.items.at(-1).event, more: true } : box;
-}
-
-
-const MAIN = { motion: 'ydif_mean', loudness: 'mean_lufs', visual_quality: 'aesthetics_mean', camera_motion: 'speed_mean' };
-function slimMatch(x) {
-  const m = {};
-  for (const [k, v] of Object.entries(x.measurements ?? {})) {
-    if (empty(v)) continue;
-    if (k === 'vlm') m.vlm = full({ shot_description: v.shot_description, action: v.action, framing: v.framing });
-    else if (k === 'speech_silence') continue;
-    else if (v && typeof v === 'object' && 'label' in v) m[k] = { label: v.label, ...(MAIN[k] && v[MAIN[k]] !== undefined ? { [MAIN[k]]: v[MAIN[k]] } : {}) };
-    else if (v !== false && v !== 0) m[k] = v;
-  }
-  const { analyzers: _a, subject, asset, from_s, to_s, duration_s, clip, ...rest } = x;
-  return { asset, subject, from_s, to_s, duration_s, ...(clip ? { clip: { device: clip.device ?? null, day: clip.day ?? null, in_film: clip.in_film } } : {}), ...full(rest), measurements: m };
-}
-export function footageForAgent(res, { project, query = '', rest = false, budget = rest ? Infinity : BUDGET.footage } = {}) {
-  if (!Array.isArray(res.matches) || (!rest && tokensOf(res) <= budget)) return res;
-  const more = `cut0://footage/${project}?${query ? `${query}&` : ''}limit=<1 to 500>`;
-  return fitList({ ...res, matches: res.matches.map(slimMatch), short: `Only each measure's word and main number is here. All of them: the range's own address (subject), or ${more}` }, 'matches', budget, more);
 }
 
 // ---------- facts, analyzers, continuity ----------

@@ -42,11 +42,13 @@ import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { firstOf } from './read-parts.mjs';
+import { BEST } from './footage/short.mjs';
+import { NOTHING } from './footage/looked.mjs';
 import { problemsOf, problemsForAgent, problemsAt } from './problems.mjs';
 import { askMap } from './ask-map.mjs';
 import { askTool } from './tool-list.mjs';
 import { TOOLS } from './mcp.mjs';
-import { BUDGET, storyForAgent, briefForAgent, footageForAgent, factsForAgent, analyzersForAgent, continuityForAgent, actsForAgent, learningForAgent, placesForAgent, presenceForAgent, peopleForAgent } from './read-budget.mjs';
+import { BUDGET, storyForAgent, briefForAgent, factsForAgent, analyzersForAgent, continuityForAgent, actsForAgent, learningForAgent, placesForAgent, presenceForAgent, peopleForAgent } from './read-budget.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { actsOf } from './acts.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
@@ -61,7 +63,7 @@ import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
-import { queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
+import { footageLooked, queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
@@ -568,7 +570,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     return leftOutLine(what.filter((k) => films.some((p) => !may[k](p))), { project: !!project, because: unread(project) });
   }
   // The union of one or more phrasings: precedents and decisions first, best first, then the other
-  function search({ text, phrasings = [], project, scene, topics, types, limit = 20, footage = null }) {
+  // types asked for. Up to `limit` of each group. show: how a hit that is no story record is shown.
+  function search({ text, phrasings = [], project, scene, topics, types, limit = 20, show = null }) {
     const all = [...(isStr(text) ? [text] : []), ...phrasings];
     const want = types?.length ? types.filter((t) => GRAPH_TYPES.includes(t)) : ['precedent', 'decision', 'concept'];
     const items = [];
@@ -580,19 +583,21 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (rest.length) {
       items.push(...shownHits({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], any: true }, limit, line));
     }
-    const found = types?.length ? types.filter((t) => !GRAPH_TYPES.includes(t)) : ['observation', 'range_fact'];
+    const found = (types ?? []).filter((t) => !GRAPH_TYPES.includes(t));
     const words = [...new Set(all.join(' ').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].filter((w) => w.length > 2 && !SMALL_WORDS.has(w));
-    if (footage && project && found.length && words.length) {
-      const clips = new Set();
-      items.push(...shownHits({ text: words.join(' '), project, types: found, classes: ['D'].filter(allows), privateTypes: privateTypes(project), any: true }, limit, (h) => {
-        if (h.asset && clips.has(h.asset)) return null;
-        const l = footage(h);
-        if (l && h.asset) clips.add(h.asset);
-        return l;
-      }));
+    if (show && project && found.length && words.length) {
+      items.push(...shownHits({ text: words.join(' '), project, types: found, classes: ['D'].filter(allows), privateTypes: privateTypes(project), any: true }, limit, show));
     }
     return items;
   }
+  // The footage of a film by one thing said in several ways: the best shot of each clip that has any of it, by
+  // what it is described as, and by what was recognised, heard and, where it is shared, said in it.
+  const footageReader = () => ({ owner: false, seen, speechSeen, shown, unread });
+  function shotsFor(project, ways, { asset = null, within = null } = {}) {
+    return queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), ways, view: 'clips', short: true, asset, within }, footageReader(), { dataDir });
+  }
+  const lookedFor = (project, opts) => footageLooked(store, project, footageReader(), { ...opts, dataDir });
+  const saysLooked = ({ uri, ...res }, found, { looked, next }) => ({ uri, looked, ...(found ? {} : { next: `${NOTHING} ${next}` }), ...res });
   function list(type, { project, scene, status, kind, decision, branch }) {
     const sc = scene ?? undefined;
     const rows = {
@@ -997,6 +1002,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   }
 
   // A story-record address as an object, or null when the address is not one of these. rest: nothing is
+  // left out, for the rest of a list (read-parts.mjs): { limit } when that many of it were asked for.
   function read(uri, bound = null, rest = false) {
     const role = roleView.read(uri, bound);
     if (role) return role;
@@ -1487,7 +1493,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
-      return listed('hits', query, parseSpeechQuery(query), (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
+      const spoken = listed('hits', query, parseSpeechQuery(query), (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
+      return query.get('q') ? saysLooked(spoken, spoken.hits?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
     }
     if (uri.startsWith('cut0://facts/')) {
       const qIdx = uri.indexOf('?');
@@ -1499,7 +1506,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'facts address is cut0://facts/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
       const facts = listed('facts', query, parseFactsQuery(query), (asked) => queryRangeFacts(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, leftOut }, { bound }));
-      return query.has('limit') ? facts : factsForAgent(facts, { project: proj, query: query.toString(), rest });
+      const given = query.has('limit') ? facts : factsForAgent(facts, { project: proj, query: query.toString(), rest });
+      return query.get('q') ? saysLooked(given, facts.facts.length, lookedFor(proj, { asset: query.get('asset'), said: ['speech', 'records'] })) : given;
     }
     if (uri.startsWith('cut0://footage/')) {
       const qIdx = uri.indexOf('?');
@@ -1512,12 +1520,15 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://footage/<project>, not in the query string.' });
       const parsed = parseFootageQuery(query);
       const rdr = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread };
-      const fit = (res) => (query.has('limit') ? res : footageForAgent(res, { project: proj, query: query.toString(), rest }));
-      if (parsed.visual_q) {
-        return queryFootageAsync(store, proj, parsed, rdr, { bound, dataDir }).then((res) => fit({ uri, ...res }));
-      }
+      // An agent that says how many it wants gets that many whole, any other the best in a line each.
       const key = { ranges: 'matches', clips: 'matches', people: 'people', takes: 'pairs' }[parsed.view];
-      return fit(key ? listed(key, query, parsed, (asked) => queryFootage(store, proj, asked, rdr, { bound })) : { uri, ...queryFootage(store, proj, parsed, rdr, { bound }) });
+      const short = key === 'matches' && !query.has('limit') && !(rest && rest.limit);
+      const best = (res) => (rest ? { uri, ...res } : firstOf({ uri, ...res }, 'matches', BEST));
+      if (parsed.visual_q) {
+        return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir }).then((res) => (short ? best(res) : { uri, ...res }));
+      }
+      if (short) return best(queryFootage(store, proj, { ...parsed, short }, rdr, { bound, dataDir }));
+      return key ? listed(key, query, parsed, (asked) => queryFootage(store, proj, asked, rdr, { bound, dataDir })) : { uri, ...queryFootage(store, proj, parsed, rdr, { bound, dataDir }) };
     }
     if (uri.startsWith('cut0://analyzers/')) {
       const qIdx = uri.indexOf('?');
@@ -1640,5 +1651,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const on = scopeOf(store, calling.getStore());
     return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, lookedFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

@@ -1,0 +1,56 @@
+// How much of a film a search of its footage looked through, and where to look next. "Nothing found" says
+// little on its own: a clip may not be read yet, or what is said may not be shared. Both lines are made from
+// the film, the owner's switches and the shape of the question, never from what is kept back.
+import { leftOutLine, notSearched } from '../not-searched.mjs';
+
+const LAYERS = ['vision', 'vlm', 'sound', 'speech', 'music'];
+const clipsOf = (n) => `${n} clip${n === 1 ? '' : 's'}`;
+export function lengthOf(s) {
+  const [n, unit] = s >= 3600 ? [Math.round(s / 360) / 10, 'hour'] : s >= 60 ? [Math.round(s / 60), 'minute'] : [Math.round(s), 'second'];
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
+// clips: as the film's profiles give them, so a clip that is held back is in no count. described: whether a
+export function coverageOf(clips, described, layers = LAYERS) {
+  const out = { read: 0, read_s: 0, described: 0, unread: 0, unread_s: 0 };
+  for (const c of clips) {
+    const s = c.asset.type === 'image' ? 0 : Number(c.asset.duration) || 0;
+    const told = described(c);
+    if (told || layers.some((l) => c.analyzers[l])) { out.read += 1; out.read_s += s; if (told) out.described += 1; } else { out.unread += 1; out.unread_s += s; }
+  }
+  return out;
+}
+
+// off: what the search covers and may not read, as not-searched.mjs names it, where no other line of the
+// answer says it.
+export function lookedLine(c, { off = [], because = null } = {}) {
+  const only = c.read - c.described;
+  const how = !c.described ? ', by what was recognised in them alone: none is described in words'
+    : only ? `: ${c.described} described in words, ${only} only by what was recognised in ${only === 1 ? 'it' : 'them'}` : c.read === 1 ? ', described in words' : ', each described in words';
+  const read = c.read ? `Looked through ${clipsOf(c.read)} (${lengthOf(c.read_s)})${how}.`
+    : c.unread ? 'Nothing was looked through.' : 'This film has no clips yet.';
+  const left = c.unread ? `${c.read ? `${c.unread} more` : c.unread} clip${c.unread === 1 ? '' : 's'} (${lengthOf(c.unread_s)}) ${c.unread === 1 ? 'is' : 'are'} not read yet.` : null;
+  return [read, left, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
+}
+
+// The same for a question about what people say alone. shared: whether this chat may read it.
+export function heardLine(c, shared) {
+  const all = c.read + c.unread;
+  if (!shared) return `None of the ${clipsOf(all)} (${lengthOf(c.read_s + c.unread_s)}) was looked through: the question is about what people say.`;
+  const left = c.unread ? ` What is said in ${c.unread} more (${lengthOf(c.unread_s)}) is not written down yet.` : '';
+  return `Looked through what is said in ${clipsOf(c.read)} (${lengthOf(c.read_s)}).${left}`;
+}
+
+export const NOTHING = 'Nothing fits among what was looked through, which does not say that there is none.';
+
+// The one step that could still find it. ways: in how many ways it was asked for; conditions: what else the
+// clip had to be; pictures: whether pictures can be searched by words here; speech: whether the owner could
+// share what is said with this chat.
+export function nextStep(project, { ways = 0, conditions = [], pictures = false, coverage, speech = false }) {
+  if (conditions.length) return `Next: ask again with one condition less (${conditions.join(', ')}).`;
+  if (ways === 1) return `Next: say it 3 to 5 ways, by what one sees and hears of it and not by its name alone: find {"project": "${project}", "phrasings": ["...", "..."]}.`;
+  if (pictures) return `Next: search the pictures themselves by what one sees: cut0://footage/${project}?visual_q=<words>.`;
+  if (coverage.unread) return `Next: ask again when the clips that are left are read: cut0://project/${project} says how far cut0 is.`;
+  if (speech) return 'Next: it may only be spoken of. Ask the owner to share what is said: in cut0, Settings, "Read what is said in the footage".';
+  return `Next: look through the clips in the order they were filmed: cut0://footage/${project}?view=clips&sort=time.`;
+}

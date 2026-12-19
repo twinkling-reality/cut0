@@ -291,10 +291,11 @@ async function markdownFiles(a) {
   const token = a.token ?? process.env.CUT0_LANE_TOKEN;
   const dir = path.resolve(a.out);
   fs.mkdirSync(dir, { recursive: true });
+  const read = (uri) => fetch(`${api}/api/read?uri=${encodeURIComponent(uri)}`, { redirect: 'error', headers: token ? { authorization: `Bearer ${token}` } : {} });
   for (const view of ['brief', 'precedents', 'decisions', 'glossary', 'bible']) {
     let res;
     try {
-      res = await fetch(`${api}/api/read?uri=${encodeURIComponent(`cut0://md/${a.project}/${view}`)}`, { redirect: 'error', headers: token ? { authorization: `Bearer ${token}` } : {} });
+      res = await read(`cut0://md/${a.project}/${view}`);
     } catch (e) {
       const { line, code } = noAnswer(api, e.cause?.code ?? e.message);
       console.error(line);
@@ -302,6 +303,13 @@ async function markdownFiles(a) {
     }
     const out = await res.json().catch(() => ({}));
     if (!res.ok) { console.error((res.status === 401 && keyLine(401, { from: token ? 'given' : null, api })) || (out.line ?? JSON.stringify(out))); return res.status >= 500 ? 1 : 2; }
+    // A long view comes in parts, each ending with where the next one is: the file is the whole of it.
+    for (let left = out.markdown_left_out; left;) {
+      const next = await read(left.read).then((r) => (r.ok ? r.json() : null), () => null);
+      if (typeof next?.markdown !== 'string') { console.error(`${view}.md was not read to its end, so it is not written. Run the same command again.`); return 1; }
+      out.markdown = `${out.markdown.slice(0, out.markdown.lastIndexOf('\n\n'))}\n${next.markdown}`;
+      left = next.markdown_left_out;
+    }
     const file = path.join(dir, `${view}.md`);
     if (fs.existsSync(file)) fs.chmodSync(file, 0o644);
     const tmp = `${file}.part-${process.pid}`;
