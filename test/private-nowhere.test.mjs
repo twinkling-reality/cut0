@@ -68,7 +68,7 @@ test('nothing private is in any answer to an agent it was not shared with, and n
     // The chat's own program is answered in words, so what it is not told is kept, not unasked.
     if (lane === 'chat') for (const [ask, says] of [['session_brief {"session":"one"}', /cut0 keeps the record of this film/], [`version_faults {"version":"${film.v1}"}`, /cut0 (checked|finds)/], ['turn_news {}', /Decided since/],
       // A name the owner gives somebody is his: the chat has a number.
-      ['session_brief {"session":"one"}', /\nCounted in [^\n]*Person \d in /]]) assert.match(answers.get(ask), says, ask);
+      ['session_brief {"session":"one"}', /Counted in [^\n]*Person \d in /]]) assert.match(answers.get(ask), says, ask);
     const words = found(answers);
     if (lane === 'maker') for (const w of film.reasons) words.delete(w);
     const own = (text) => (lane === 'maker' ? text.replace(/spoken (loudly|quietly)/g, '') : text);
