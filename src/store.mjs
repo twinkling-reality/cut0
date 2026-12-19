@@ -1810,7 +1810,8 @@ export function openStore(file, {
       if (out?.live_progress) notifyProgress({ scope: 'job', key: String(id), project: out.project ?? null, ...out.live_progress });
       return out;
     },
-    retryJob(id, note) {
+    // later: behind everything else, as in enqueueJob.
+    retryJob(id, note, { later = false } = {}) {
       const row = q.job.get(id);
       if (!row || row.status !== 'failed') return false;
       let data = null;
@@ -1818,7 +1819,7 @@ export function openStore(file, {
       const [resource, tier] = planOf(row.kind, data);
       // Why it failed goes with the error: what it ends as now is not held against the run before.
       return db.prepare(`UPDATE main.jobs SET status = 'queued', error = NULL, data = json_remove(data, '$.why', '$.saw'), note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
-        WHERE id = ? AND status = 'failed'`).run(note ?? null, resource, tier, id).changes === 1;
+        WHERE id = ? AND status = 'failed'`).run(note ?? null, resource, later ? LATER_TIER : tier, id).changes === 1;
     },
     waitOn(job, dep) {
       if (job === dep || FINISHED.has(q.job.get(dep)?.status ?? 'done') || q.job.get(job)?.status !== 'queued') return false;

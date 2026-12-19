@@ -147,6 +147,17 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return n;
   }
 
+  // Steps that failed only because an older cut0 ran on this data for a while and has no such step: taken up
+  // again by the cut0 that has it, behind all other work (LATER_TIER).
+  function takeUpUnknown(has) {
+    const rows = store.db.prepare("SELECT id, project, ref, kind FROM jobs WHERE status = 'failed' AND error = 'unknown job kind ' || kind ORDER BY id").all();
+    let n = 0;
+    store.atomic(() => {
+      for (const r of rows) if (has(r.kind) && store.jobFor(r.kind, r.ref, r.project)?.id === r.id && store.retryJob(r.id, 'queued again: an older cut0 did not know this step', { later: true })) n++;
+    });
+    return n;
+  }
+
   // Songs and transcripts whose newest run had other ranges silent than are held now: measure again.
   function remeasureHeard() {
     let n = 0;
@@ -367,6 +378,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillMusic,
     remeasureHeard,
     backfillCopies,
+    takeUpUnknown,
     backfillFaces,
     retryFailed,
     reanalyseLayer,

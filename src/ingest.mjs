@@ -163,6 +163,8 @@ export function createIngest({
       const hc = holdWithFiles(store);
       hc.forEach((id) => holdChanged(id));
       if (hc.length) log(`held ${hc.length} more ${hc.length === 1 ? 'file' : 'files'} of clips that are held back`);
+      const u = backfills.takeUpUnknown((kind) => Boolean(handlers[kind]));
+      if (u) log(`queued ${u} steps again that an older cut0 did not know, behind all other work`);
       const m = backfills.backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before`);
       const fp = backfills.backfillPrints();

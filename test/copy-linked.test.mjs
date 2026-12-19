@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir } from './helpers.mjs';
 import { record, write, remake } from './copy-made.mjs';
-import { openStore, DAEMON, OWNER } from '../src/store.mjs';
+import { openStore, DAEMON, OWNER, LATER_TIER } from '../src/store.mjs';
 import { createExtractor } from '../src/extract.mjs';
 import { createIngest } from '../src/ingest.mjs';
 import { contentId } from '../src/media.mjs';
@@ -180,6 +180,31 @@ test('a link that should not be: it is undone before anything is carried, and th
   assert.equal(copyIndexOf(m.store, 'film').group_count, 0);
   for (const name of ['sound.windows', 'vision.frames', 'segment.moment']) assert.equal(m.store.getRun(m.of(b, name)[0].run).params.carried_from, undefined, name);
   await m.close();
+});
+
+test('a look that an older cut0 could not take, as it had no such step, is taken at the next start', async () => {
+  const at = path.join(dir, 'held');
+  const first = await write(`${at}/a.mp4`, record({ scene: 7, take: 71, seconds: 6, camera: 'stand', people: 1 }));
+  const second = await remake(first, `${at}/b.mp4`, small);
+  const m = await film('older-data');
+  await m.takeIn(at);
+  const [a, b] = [await m.idOf(first), await m.idOf(second)];
+  await m.ingest.stop();
+  // What an older cut0 leaves when it runs on this data while looks wait, and a step that this one does not have either.
+  m.store.db.exec("DELETE FROM observations WHERE name = 'copy.of'; UPDATE jobs SET status = 'failed', error = 'unknown job kind twin' WHERE kind = 'twin'");
+  const strange = m.store.enqueueJob({ project: 'film', ref: a, kind: 'tomorrow' });
+  m.store.db.prepare("UPDATE jobs SET status = 'failed', error = 'unknown job kind tomorrow' WHERE id = ?").run(strange.id);
+  const again = createIngest({ store: m.store, extractor: measures(), dataDir: path.join(dir, 'older-data'), pollMs: 20, loadLimit: Infinity, pressure: async () => 1, log: (l) => m.log.push(l) });
+  f.ingest = again;
+  again.start();
+  const look = () => m.store.jobFor('twin', b, 'film');
+  assert.deepEqual([look().status, look().error, look().tier], ['queued', null, LATER_TIER], 'behind everything else');
+  await again.idle();
+  assert.equal(look().status, 'done');
+  assert.equal(copyIndexOf(m.store, 'film').canonicalOf.get(b), a);
+  assert.equal(m.store.getJob(strange.id).status, 'failed');
+  await again.stop();
+  m.store.close?.();
 });
 
 test('two clips taken in before cut0 looked for copies are looked at once, at the next start', async () => {
