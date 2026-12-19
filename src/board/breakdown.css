@@ -62,7 +62,8 @@
 
 /* The chosen one: large at its own shape; under or beside it its name, the label and value rows,
    then the film's parts, each with this one's time in it. */
-.breakdown .bd-words { display: flex; flex-direction: column; overflow: hidden; }
+/* Cut at its foot, with room over it: a name's field stands a little higher than the name. */
+.breakdown .bd-words { display: flex; flex-direction: column; clip-path: inset(-4px 0 0); }
 .breakdown .bd-name { flex: none; margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
 .breakdown .bd-name.bd-pale { font-weight: 400; color: var(--ink-3); }
 /* A person's best moments: the Library's row of moments, the one in hand with its line under it. */
@@ -81,4 +82,9 @@
 .breakdown .bd-parts dd { margin: 0; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Naming: the house field (the Library's search field) at the height of a row: the key cap grey,
    the hair grey while typing, a squircle of half its height, no border. */
-.breakdown .bd-rename { flex: none; width: 100%; margin: -3px 0; }
+.breakdown .bd-rename, .breakdown .bd-who { flex: none; width: 100%; margin: -3px 0; }
+
+.breakdown .bd-who { color: var(--ink-3); text-align: left; cursor: text; }
+.breakdown .bd-offers { display: flex; flex-wrap: wrap; gap: 2px var(--block); flex: none; margin: 8px 0 0; }
+.breakdown .bd-offers button { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); cursor: pointer; }
+.breakdown .bd-offers button:hover { color: var(--ink); }

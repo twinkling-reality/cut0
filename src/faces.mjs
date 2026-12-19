@@ -5,6 +5,7 @@
 //
 //   GET /api/board/faces?project=<id>[&version=<ref>][&end_s=<n>]   owner board read
 //   read("cut0://faces/<project>[?version=<ref>&end_s=<n>]")        agent door read
+// Who is in a clip, or a person, and where else they are: ?clip= or ?person= (where-else.mjs).
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
@@ -136,7 +137,7 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   const names = found.named(reader);
   const rawMe = String(store.settingOf(project, 'faces.me') ?? '').trim();
   const me = rawMe ? found.byKey(rawMe) ?? found.people.find((p) => p.id === rawMe) ?? null : null;
-  const clusters = found.seenBy(reader).map(({ name: _name, joined: _joined, tracks: _tracks, ...cl }) => {
+  const clusters = found.seenBy(reader).map(({ name: _name, joined: _joined, asked: _asked, tracks: _tracks, pieces: _pieces, ...cl }) => {
     const { sample, box } = isOwner ? sampleOf(store, project, cl) : { sample: null, box: null };
     return {
       ...cl,
@@ -156,17 +157,19 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
       const played = onScreen(tl.ctx, tl, { isOwner }).filter((x) => x.asset)
         .map((x) => ({ ...x, srcIn: x.from, srcOut: x.to, atS: x.at, endAtS: x.end, dur: x.end - x.at }));
 
-      const peopleInItem = (item) => {
-        const found = [];
-        for (const cl of clusters) {
-          const hit = item.way === 'some' ? cl.clips.some((c) => c.asset === item.asset && seenIn(c.ranges, item).length) : cl.appearances.some((ap) => {
-            if (ap.asset !== item.asset) return false;
-            return ap.t >= item.srcIn - TIME_MATCH_PAD_S && ap.t <= item.srcOut + TIME_MATCH_PAD_S;
-          });
-          if (hit) found.push(cl.id);
+      // When each person is seen in a clip, by clip, in the order the people are listed in.
+      const facesAt = new Map();
+      for (const cl of clusters) {
+        for (const ap of cl.appearances) {
+          if (!facesAt.has(ap.asset)) facesAt.set(ap.asset, new Map());
+          const people = facesAt.get(ap.asset);
+          if (!people.has(cl.id)) people.set(cl.id, []);
+          people.get(cl.id).push(ap.t);
         }
-        return found;
-      };
+      }
+      const peopleInItem = (item) => (item.way === 'some'
+        ? clusters.filter((cl) => cl.clips.some((c) => c.asset === item.asset && seenIn(c.ranges, item).length)).map((cl) => cl.id)
+        : [...(facesAt.get(item.asset) ?? [])].filter(([, at]) => at.some((t) => t >= item.srcIn - TIME_MATCH_PAD_S && t <= item.srcOut + TIME_MATCH_PAD_S)).map(([id]) => id));
 
       const appearancesInCut = {};
       const presentSet = new Set();

@@ -38,7 +38,7 @@
 // level is the work unless the owner names another (levels.mjs). Every lane that made an option
 // hears of it in its inbox (store.inbox). A run's versions are picked with run_pick.
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { attachJsonBuf, getJsonBuf } from './media.mjs';
+import { lazyJson } from './media.mjs';
 import { OWNER, requestMeta } from './store.mjs';
 import { MAX_COMPARED, RULING_STATUS, HELD, PRIVATE } from './graph.mjs';
 import { rangeOf, rangesVersion, exportVersion, MAX_RANGE_S, MAX_SIDE_S } from './preview-plan.mjs';
@@ -81,7 +81,9 @@ const storyShownKey = (fn) => {
 // scene: the scene the tree starts at (an id or a key); by default the film.
 // followed: what the work folders add (work-folders/follower.mjs), or null: for the owner the
 // version's movie and all the file says, for an agent counts only.
-export function storyOf(store, project, { previews = null, runner = null, scene = null, reader, followed = null } = {}) {
+// checks: whether what the checks find in each version is worked out too. It is the longest part of it by
+// far, so a reader that leaves it out of its answer does not wait for it.
+export function storyOf(store, project, { previews = null, runner = null, scene = null, reader, followed = null, checks: checked = true } = {}) {
   if (!reader) throw new Error('storyOf needs a reader');
   checkProjectId(project, 'project');
   store.needProject(project);
@@ -103,7 +105,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const visKey = reader.owner
       ? 'O'
       : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${typeof reader.speechSeen === 'function' ? (reader.speechSeen(project, 'P') ? 1 : 0) : ''}|${reader.lane ?? ''}|${storyShownKey(reader.shown)}`;
-    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed ? followed.version() : ''}`;
+    cacheKey = `${project}\0${scene ?? ''}\0${visKey}\0${previewKey}\0${runnerVer}\0${followed ? followed.version() : ''}\0${checked ? 1 : 0}`;
     const hit = cacheSlot.entries.get(cacheKey);
     if (hit && Date.now() < hit.minTokenExpiry) {
       const needsPreviewKick = scene !== null && reader.owner && hit.res.film?.preview && !['ready', 'none'].includes(hit.res.film.preview.status);
@@ -121,7 +123,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const picksById = new Map(picks.map((p) => [p.id, p]));
   const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
   const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
-  const storyChecks = createStoryChecks(store, readStore, project, { reader, film, branches });
+  const storyChecks = checked ? createStoryChecks(store, readStore, project, { reader, film, branches }) : { forVersion: () => null };
   const keepsView = keepsOf(store).viewFor(project, reader);
   let top = film.root;
   if (scene !== null) {
@@ -884,12 +886,10 @@ export function createStory({ store, previews, runner = null, followed = null })
   store.ownerOp('reveal', revealDraft);
   return {
     // The answer for one path, or undefined when the path is not this one.
-    route(p, q) {
+    route(p, q, { without = null } = {}) {
       if (p !== '/api/board/story') return undefined;
       if (q.has('part')) throw new Refusal({ field: 'part', fix: 'parts are scenes now: ask for &scene=<id or key> in place of &part=.' });
-      const res = storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER, followed });
-      if (!getJsonBuf(res)) attachJsonBuf(res, Buffer.from(JSON.stringify(res)));
-      return res;
+      return lazyJson(storyOf(store, q.get('project'), { previews, runner, scene: q.get('scene'), reader: OWNER_READER, followed, checks: !without?.has('checks') }));
     },
   };
 }

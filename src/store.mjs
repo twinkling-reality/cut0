@@ -43,7 +43,7 @@ import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import { noteStateStore } from './notes-store.mjs';
 import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput, checkPlaceNameInput } from './presence-store.mjs';
-import { joinedFaces, namedFace, partedFaces } from './people.mjs';
+import { joinedFaces, laterFaces, namedAlike, namedFace, partedFaces } from './people.mjs';
 import { clipLabelStore, checkAssetLabelInput } from './clip-labels-store.mjs';
 import { workFor } from './scene-work.mjs';
 import { formatOf, noteFormat } from './log-format.mjs';
@@ -59,6 +59,7 @@ import {
   verifyChain as verifyChainRows, viewDigests as computeViewDigests, snapshotViews,
   holdIndex, applyHold, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
 } from './store-chain.mjs';
+import { checkInParts, fillTables } from './store-parts.mjs';
 
 export {
   VERSION, SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS,
@@ -604,6 +605,35 @@ export function openStore(file, {
     return { ok: true, events: res.events, head: res.head, keyed: res.keyed, ...(res.since ? { since: res.since } : {}) };
   }
 
+  // The check of a start whose log is long, by several threads while this one goes on (store-parts.mjs):
+  // { chain, views } as verifyChain and rebuildViews say it, or null, when those are to be asked. Nothing
+  // may write meanwhile; if anything did, it is asked again in one pass.
+  let made = null;
+  async function checkParts(o = {}) {
+    if (!key || file === ':memory:') return null;
+    const others = writeCount.get().data_version;
+    const res = await checkInParts({ db, file, key, onStep, log, scratch: () => `${file}-made`, ...o });
+    if (closed) { if (res?.made) fs.rmSync(res.made, { force: true }); return null; }
+    made = res?.made ?? null;
+    if (!res || writeCount.get().data_version !== others || head.id !== res.events || head.hash !== res.head || tablesNow() !== tablesAt) return null;
+    broken = null;
+    verified = { id: res.events, hash: res.head, keyed: res.keyed };
+    initialDataVersion = others;
+    chainVerified = true;
+    return {
+      chain: { ok: true, events: res.events, head: res.head, keyed: res.keyed },
+      // The tables that were not as the log says are put right; the others stay as they are.
+      views() {
+        if (made) fillTables(db, res.fill, made, tx);
+        made = null;
+        viewsVerified = true;
+        cachedViewDigestsHash = res.digestHash;
+        cachedViewDigestsAt = head.hash;
+        return { changed: res.changed };
+      },
+    };
+  }
+
   // ---------- the owner's events: begin, then finish ----------
   //
   // Each owner action is built first, without writing: the events exactly as they will be stored
@@ -852,7 +882,13 @@ export function openStore(file, {
       checkProjectId(project, 'project');
       needProject(project);
       const { person, name, cls, face } = checkPersonNameInput(input);
+      // Asked who somebody is, and not now: cut0 does not ask of them again.
+      if (input.later === true) return linkOf(project, laterFaces(store, project, input), 'later', request);
       const known = namedFace(store, project, { person, face });
+      // A name somebody here has already: the same person, or two of one name. Only the owner knows.
+      const twin = known && name ? namedAlike(store, project, { person, face, name }) : null;
+      if (twin && input.same === true) return linkOf(project, joinedFaces(store, project, { person: twin, with: person, withFace: face }), 'join', request);
+      if (twin && input.same !== false) throw new Refusal({ field: 'same', fix: `${name} is somebody in this film already. If they are one person send "same": true, and if they are two of one name "same": false.` }, 409);
       return {
         kind: 'person_name', project, ref: known?.key ?? person, about: null, class: cls,
         payload: { person: known?.key ?? person, name, ...(known ? { faces: known.faces } : {}), request: requestMeta(request) },
@@ -945,6 +981,7 @@ export function openStore(file, {
     hasHolds: () => auth.holds.all.size > 0,
     hasPasskey: () => auth.passkey,
     verifyChain,
+    checkInParts: checkParts,
     keepTables,
     logTrouble: () => broken,
     head: () => ({ ...head }),
@@ -2001,6 +2038,7 @@ export function openStore(file, {
     atomic(fn) { return tx(fn); },
     close() {
       if (closed) return;
+      if (made) fs.rmSync(made, { force: true });
       try { store.activity?.flush?.(); } catch { /* db closing */ }
       if (headLate) keepHead();
       const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked && tablesNow() === tablesAt;

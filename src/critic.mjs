@@ -69,7 +69,7 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
 
   // Compare against project reference videos (when any exist).
   let refComparisons = [];
-  const hasRefs = reference || store.listAssets(project, { reference: true }).length > 0;
+  const hasRefs = reference || !!store.db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND reference = 1 LIMIT 1').get(project);
   if (hasRefs) {
     try {
       const refOut = projectReferences(store, project, { asset: reference || null, version: versionRef.trim(), reader });

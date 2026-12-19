@@ -127,7 +127,7 @@ function askShots() {
   if (!q || st.shots.has(q)) return;
   const was = st.shots;
   was.set(q, null);
-  api.read(`/api/board/shots?${q}`).then((r) => {
+  api.read(`/api/board/shots?${q}&without=shots`).then((r) => {
     const n = Number(r?.total_shots);
     if (st.shots !== was || !Number.isInteger(n) || n <= 0) return;
     was.set(q, n);
@@ -160,8 +160,9 @@ async function reread() {
   lastRead = Date.now();
   try {
     const [story, explain, asks, runs] = await Promise.all([
-      api.read(`/api/board/story?project=${encodeURIComponent(st.project)}`),
-      api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}`).catch(() => null),
+      // Without what the film does not show: each version's checks, each part's clips (board-slim.mjs).
+      api.read(`/api/board/story?project=${encodeURIComponent(st.project)}&without=checks`),
+      api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}&without=clips,alternatives`).catch(() => null),
       api.read(`/api/board/asks?project=${encodeURIComponent(st.project)}`).catch(() => null),
       api.read(`/api/board/runs?project=${encodeURIComponent(st.project)}&limit=100`).catch(() => null),
       readRule(),
@@ -205,7 +206,7 @@ async function readFirst() {
   const read = (path) => api.read(path).catch(() => null);
   const connected = st.read?.connected ?? [];
   const [state, folders, media, lanes] = await Promise.all([read(`/api/board/state?${q}`), read(`/api/board/folders?${q}`),
-    read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0' })}`), connected.length ? read('/api/board/lanes') : null]);
+    read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0', fields: 'id,poster,day,duration,width,height', without: 'facets,people' })}`), connected.length ? read('/api/board/lanes') : null]);
   if (st.project !== project) return;
   // cut0 did not answer: what was known stays.
   if (state) st.first = factsOf({ project, state, folders, media, connected, lanes, premise: st.explain?.film?.premise ?? null, asks: st.asks });

@@ -213,11 +213,11 @@ const styled = () => sheet('settings');
 
 // Every read at once; each draws when it comes. A read that fails says so in its own place.
 const READS = {
-  state: (p) => `/api/board/state?${new URLSearchParams({ project: p })}`,
-  explain: (p) => `/api/board/explain?${new URLSearchParams({ project: p })}`,
+  state: (p) => `/api/board/state?${new URLSearchParams({ project: p, without: '.assets,.claims,.posts,.queue' })}`,
+  explain: (p) => `/api/board/explain?${new URLSearchParams({ project: p, without: 'arc' })}`,
   film: (p) => `/api/board/film?${new URLSearchParams({ project: p })}`,
   folders: (p) => `/api/board/folders?${new URLSearchParams({ project: p })}`,
-  analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p })}`,
+  analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p, without: 'multi_run_assets' })}`,
   coverage: (p) => `/api/board/coverage?${new URLSearchParams({ project: p })}`,
   stills: (p) => `/api/board/stills-sent?${new URLSearchParams({ project: p })}`,
   frames: (p) => `/api/board/frames-sent?${new URLSearchParams({ project: p })}`,

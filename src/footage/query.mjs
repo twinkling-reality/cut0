@@ -487,7 +487,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const ovFacts = allFacts.filter(ov);
       const ovSeen = [...new Set(ovFacts.filter((f) => f.kind === 'vision_label').sort((x, y) => (y.confidence ?? 0) - (x.confidence ?? 0)).map((f) => f.label))].slice(0, 8);
       const ovSound = [...new Set(ovFacts.filter((f) => f.kind === 'sound_event').sort((x, y) => (y.confidence ?? 0) - (x.confidence ?? 0)).map((f) => f.label))].slice(0, 6);
-      const ovPeople = [...new Map(ovFacts.filter((f) => f.kind === 'face_appearance').map((f) => [f.raw?.person ?? f.label, { id: f.raw?.person ?? f.label, ...(f.raw?.name ? { name: f.raw.name } : {}) }])).values()];
+      const ovPeople = [...new Map(ovFacts.filter((f) => f.kind === 'face_appearance').map((f) => [f.raw?.person ?? f.label, { id: f.raw?.person ?? f.label, ...(f.raw?.name ? { name: f.raw.name } : {}), ...(f.raw?.likely ? { likely: true } : {}) }])).values()];
       const camF = ovFacts.find((f) => f.kind === 'camera_motion');
       const motF = ovFacts.find((f) => f.kind === 'motion_level');
       const loudF = ovFacts.find((f) => f.kind === 'loudness_level');

@@ -4,14 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { tmpDir } from './helpers.mjs';
-import { openStore, DAEMON, extractorActor } from '../src/store.mjs';
+import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { clusterFaceDetections, faceRules } from '../src/face-groups.mjs';
 import { peopleOf } from '../src/people.mjs';
 import { onScreen, onScreenOfList, seenIn } from '../src/on-screen.mjs';
 import { presenceOfProject } from '../src/presence.mjs';
 import { judge, madeFilm, madeShoot } from './people-made.mjs';
 
-const film = (name) => madeFilm(openStore, { DAEMON, extractorActor }, path.join(tmpDir(`people-${name}`), 'cut0.db'));
+const film = (name) => madeFilm(openStore, { DAEMON, agentActor, extractorActor }, path.join(tmpDir(`people-${name}`), 'cut0.db'));
 // Faces of eight numbers: near() is the same face read again, a little differently.
 const face = (...v) => { const x = [...v, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8); const n = Math.hypot(...x); return x.map((y) => y / n); };
 const ANN = face(1);
@@ -230,5 +230,67 @@ test('a photo has no seconds until it plays', () => {
   const f = film('photo');
   f.clip([[ANN]], { type: 'image', labels: [['dog']] });
   assert.deepEqual(presenceOfProject(f.store, 'film').unused.people, []);
+  f.store.close();
+});
+
+test('who is in the footage is worked out once, until a face comes in or the owner says who one is', () => {
+  const f = film('once');
+  const a = f.clip([[ANN], [ANN]]);
+  const first = peopleOf(f.store, 'film');
+  f.version('One', [[a, 0, 2]]);
+  assert.equal(peopleOf(f.store, 'film'), first, 'a version is no face');
+  f.do('name_person', { person: 'person-1', name: 'Ann' });
+  const named = peopleOf(f.store, 'film');
+  assert.notEqual(named, first);
+  f.clip([[BEN]]);
+  assert.equal(peopleOf(f.store, 'film').people.length, 2);
+  f.store.close();
+});
+
+// ---------- asked once who somebody is ----------
+
+test('the few seen most are asked for, each until it is named or put off; somebody seen little never is', () => {
+  const f = film('ask');
+  const many = (n, who) => Array.from({ length: n }, () => [who]);
+  const dan = face(0, 0, 0, 1);
+  const eve = face(0, 0, 0, 0, 1);
+  const [a, b] = [f.clip(many(50, ANN)), f.clip(many(40, BEN))];
+  f.clip(many(30, CAS));
+  f.clip(many(20, dan));
+  f.clip(many(15, eve));
+  const asked = () => presenceOfProject(f.store, 'film').who_is;
+  assert.deepEqual(asked(), ['person-1', 'person-2', 'person-3', 'person-4'], 'not the fifth');
+  f.do('name_person', { person: 'person-1', name: 'Ann' });
+  f.do('name_person', { person: 'person-2', later: true });
+  assert.deepEqual(asked(), ['person-3', 'person-4']);
+  f.clip(many(40, near(BEN)));
+  assert.deepEqual([whoIn(f, b)[0].id, asked()], ['person-1', ['person-3', 'person-4']]);
+  // What an agent reads says nothing of it.
+  assert.equal(presenceOfProject(f.store, 'film', { reader: other }).who_is, undefined);
+  assert.equal(whoIn(f, a)[0].name.name, 'Ann');
+  f.store.close();
+});
+
+test('a name is given to the face that was shown, also when the numbers moved meanwhile', () => {
+  const f = film('shown');
+  const a = f.clip([[ANN], [ANN], [ANN]]);
+  f.clip([[BEN], [BEN]]);
+  const shown = presenceOfProject(f.store, 'film').unused.people[0];
+  assert.equal(shown.id, 'person-1');
+  for (const i of [1, 2]) f.clip([[near(BEN, i / 20)], [BEN], [BEN]]);
+  f.do('name_person', { person: shown.id, face: shown.face, name: 'Ann' });
+  assert.deepEqual(called(f), { Ann: [a] });
+  f.store.close();
+});
+
+test('a name somebody has already is asked back once: the same person, or two of one name', () => {
+  const f = film('alike');
+  const [a, b, c] = [f.clip([[ANN], [ANN], [ANN]]), f.clip([[BEN], [BEN]]), f.clip([[CAS]])];
+  f.do('name_person', { person: 'person-1', name: 'Ann' });
+  assert.throws(() => f.do('name_person', { person: 'person-2', name: 'ann ' }), /somebody in this film already/);
+  f.do('name_person', { person: 'person-2', name: 'ann', same: true });
+  assert.deepEqual(called(f), { Ann: [a, b] });
+  f.do('name_person', { person: 'person-2', name: 'Ann', same: false });
+  assert.deepEqual(people(f).map((p) => [p.name?.name, p.assets]), [['Ann', [a, b]], ['Ann', [c]]]);
   f.store.close();
 });

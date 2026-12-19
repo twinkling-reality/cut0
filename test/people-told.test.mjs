@@ -63,6 +63,9 @@ test('a chat that starts: how much of everybody and everything is in the film as
   await f.owned('precedent', { kind: 'pick', branches: [slow, await f.save('market-v2', f.cut(['gull', 0, 6]))], pick: slow });
   assert.match(await brief(), /^Counted in the film as it is cut \(24 s\): Person 1 in 12 s, Person 2 in 12 s;/m);
   assert.deepEqual((await f.ask(chat.token, 'read', { uri: `cut0://presence/${P}` })).versions.filter((v) => v.in_film).map((v) => v.id), [id, slow]);
+  // Who is in a clip it knows, and where else they are, is one question.
+  assert.equal((await f.ask(chat.token, 'read', { uri: `cut0://faces/${P}?clip=gull.mov` })).line, 'Person 2: surely in 1 other clip (not in the film).');
+  assert.equal((await f.ask(chat.token, 'read', { uri: `cut0://faces/${P}?clip=${CLIPS.boat}&at_s=4` })).line, 'Person 1: surely in 1 other clip (in the film).');
   // A name is the owner's: an agent has the number.
   await f.owned('name_person', { person: 'person-1', name: 'Ann' });
   assert.match(await brief(), /: Person 1 in 12 s, Person 2 in 12 s;/);

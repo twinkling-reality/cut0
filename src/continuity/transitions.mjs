@@ -73,9 +73,12 @@ export function checkCameraClash({ activeItems, allAudio, isOwner, helpers, expo
     const t = projEdgeQ.toNumber();
     return transitionRangesBySeq.get(k).some(([a, b]) => t >= a - 0.1 && t <= b + 0.1);
   };
+  // Where a sound that is not music runs: told once, for every cut that asks.
+  let sounds = null;
   const hasAudioBridgeAt = (edgeQ, prev = null, next = null) => {
     const t = edgeQ.toNumber();
-    if (allAudio.some((tr) => !helpers.isMusicTrack(tr) && tr.at.toNumber() <= t - SPLIT_BRIDGE_MIN_S && tr.end.toNumber() >= t + SPLIT_BRIDGE_MIN_S)) return true;
+    sounds ??= allAudio.filter((tr) => !helpers.isMusicTrack(tr)).map((tr) => [tr.at.toNumber(), tr.end.toNumber()]);
+    if (sounds.some(([from, to]) => from <= t - SPLIT_BRIDGE_MIN_S && to >= t + SPLIT_BRIDGE_MIN_S)) return true;
     if (prev && typeof prev.splitTrailS === 'number' && prev.splitTrailS >= SPLIT_BRIDGE_MIN_S) return true;
     if (next && typeof next.splitLeadS === 'number' && next.splitLeadS >= SPLIT_BRIDGE_MIN_S) return true;
     return false;

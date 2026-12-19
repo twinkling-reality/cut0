@@ -239,6 +239,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
           seconds: c.seconds,
           appearances: c.appearances,
           ranges: c.ranges,
+          ...(c.likely ? { likely: true } : {}),
           ...(c.box_height_mean !== undefined ? { box_height_mean: c.box_height_mean } : {}),
         });
       }
@@ -634,6 +635,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
             ...(cp.name ? { name: cp.name } : {}),
             recurring: cp.recurring,
             appearances: cp.appearances,
+            ...(cp.likely ? { likely: true } : {}),
             ...(cp.box_height_mean !== undefined ? { box_height_mean: cp.box_height_mean } : {}),
           };
           assetFacts.push({

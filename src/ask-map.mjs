@@ -73,7 +73,7 @@ export const ASK = Object.freeze([
     ['cut0://facts/<p>?asset=', 'every time-ranged fact, measured or told'],
     ['cut0://speech-meta/<p>', 'when someone speaks, and to whom, without the words'],
     ['cut0://flags/<p>', 'number plates, signs, private talk, strangers: proposals'],
-    ['cut0://faces/<p>', 'unnamed faces, where the owner turned that on'],
+    ['cut0://faces/<p>?clip=', 'who is in a clip, and where else they are: surely, or only likely; ?person= for somebody known'],
     ['cut0://levels/<p>', 'the identity, outlet and person the work belongs to'],
   ] },
   { want: 'mend what was measured', ask: [

@@ -1,0 +1,54 @@
+// The checks' findings a check at a time, for Review: the whole read (/api/board/continuity) says every
+// finding of every check, and the same ones again under other names, which a screen of one check must not
+// wait for.
+//
+//   GET /api/board/findings?project=<id>                          the checks that ran, each with how many
+//                                                                 it found, and how the cuts sit on the beat
+//   GET /api/board/findings?project=<id>&check=<name>[&offset][&limit]   a page of one check's findings in
+//                                                                 the order of the film, as the whole read
+//                                                                 gives them; with the first page, where
+//                                                                 each of them all stands: its time in
+//                                                                 the film and its part
+import { Refusal } from './refusal.mjs';
+import { checksIn, partOf, placeOf } from './board/checks.js';
+
+const PAGE = 200;
+// What was sorted of a read, while the checks keep that read.
+const sorted = new WeakMap();
+
+export function findingsOf(c, q) {
+  if (!sorted.has(c)) sorted.set(c, checksIn(c));
+  const { by, ran } = sorted.get(c);
+  const check = q.get('check');
+  if (check === null) {
+    return {
+      project: c.project, checks: ran.map((k) => [k, by.get(k)?.length ?? 0]), ...(c.beat_sync ? { beat_sync: { total: c.beat_sync.total, aligned: c.beat_sync.aligned } } : {}),
+      // Whether the checks measured any cut or found anything at all.
+      any: !!(c.findings?.length || c.beat_sync?.total || c.gaps?.length || c.flash_frames?.length || c.counts?.total_issues),
+    };
+  }
+  const whole = (name, none, most) => {
+    const v = q.get(name);
+    if (v === null) return none;
+    if (!/^\d{1,7}$/.test(v) || Number(v) > most) throw new Refusal({ field: name, fix: `${name} is a whole number up to ${most}.` });
+    return Number(v);
+  };
+  const offset = whole('offset', 0, 1e6);
+  const limit = whole('limit', PAGE, PAGE);
+  const list = by.get(check) ?? [];
+  const parts = [];
+  const places = [];
+  if (!offset) {
+    const at = new Map();
+    for (const x of list) {
+      const p = partOf(x);
+      const key = p && `${p.id}\n${p.name}`;
+      if (p && !at.has(key)) { at.set(key, parts.length); parts.push(p); }
+      places.push([placeOf(x), p ? at.get(key) : -1]);
+    }
+  }
+  return { project: c.project, check, total: list.length, ...(offset ? {} : { parts, places }), findings: list.slice(offset, offset + limit) };
+}
+
+// read(q): the whole read, as the checks keep it.
+export const createFindingsViews = ({ read }) => ({ route: (p, q) => (p === '/api/board/findings' ? findingsOf(read(q), q) : undefined) });

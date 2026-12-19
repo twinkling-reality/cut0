@@ -227,6 +227,24 @@ export function filmForReader(ctx) {
   return film;
 }
 
+// The project and its film as they are now, for a check that only reads them: read once until the next
+// event and shared by every version that is checked. Only for the owner, whose view of it all is one.
+const filmsNow = new WeakMap();
+export function filmNow(store, project, reader) {
+  const head = reader.owner === true ? store.head?.()?.hash : null;
+  let now = head ? filmsNow.get(store) : null;
+  if (head && now?.head !== head) filmsNow.set(store, (now = { head, of: new Map() }));
+  let of = now?.of.get(reader);
+  if (now && !of) now.of.set(reader, (of = new Map()));
+  let at = of?.get(project);
+  if (!at) {
+    const ctx = createProjectContext(store, project, reader);
+    at = { ctx, film: filmForReader(ctx), helpers: null };
+    of?.set(project, at);
+  }
+  return at;
+}
+
 // ---------- Exact timeline expansion (shared with continuity.mjs) ----------
 
 function partOfUri(uri, o, from, to, retimed) {

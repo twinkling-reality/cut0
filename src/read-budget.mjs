@@ -231,7 +231,10 @@ const slimRow = (r) => ({ ...(r.person ? { person: r.person } : {}), ...(r.name 
 const slimPresence = (p) => ({ ...p, ...Object.fromEntries(['people', 'places', 'objects'].filter((k) => Array.isArray(p[k])).map((k) => [k, p[k].map(slimRow)])) });
 // Each version is in the read twice, in its part and in the list of all: an agent gets it once, the one
 // in the film and the newest first.
-export function presenceForAgent(res, { project, rest = false, budget = rest ? Infinity : BUDGET.presence } = {}) {
+export function presenceForAgent(all, { project, rest = false, budget = rest ? Infinity : BUDGET.presence } = {}) {
+  // One version asked for: that version, beside the one before it, and not the whole film around it.
+  const { film: _f, parts: _p, versions: _v, unused: _u, ...one } = all;
+  const res = all.version ? one : all;
   if (!Array.isArray(res.versions) || (!rest && tokensOf(res) <= budget)) return res;
   const { parts, versions, ...other } = res;
   const out = {

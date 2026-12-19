@@ -52,6 +52,7 @@ import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import { ROOT } from './helpers.mjs';
+import { mediaPart } from './stand-in-reads.mjs';
 // The engine's own comparison of two versions' shots (read only): what is new, the same, trimmed,
 // adjusted, moved and removed in the made-up versions below is what the engine would say of them.
 import { matchShots, changesOf, removedOf, steady } from '../src/work-folders/changes.mjs';
@@ -785,6 +786,8 @@ export async function serveShots({ story = madeStory(), shots = madeShots(), mov
       return json(keeper ? keeper.shots(answer) : answer);
     }
     if (p === '/api/board/media') {
+      const part = mediaPart(url.searchParams, PROJECT, media);
+      if (part) return json(part);
       const [limit, offset] = [Math.min(1000, Number(url.searchParams.get('limit') ?? 200)), Number(url.searchParams.get('offset') ?? 0)];
       return json({ project: PROJECT, total: media.length, matching: media.length, assets: media.slice(offset, offset + limit), facets: {} });
     }

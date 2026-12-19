@@ -90,6 +90,7 @@ import { shotsAsk, dayOf } from './chapters.js';
 import { renderAskPanel, ASK_WIDE } from './chapters-ask.js';
 import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, worstWords, hisCount, askFor, hearerOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
+import { clipLabels } from './clips.js';
 
 let R = null;
 export const shotsOpen = () => !!R;
@@ -270,7 +271,8 @@ export async function openShots({ api, project, title, version = null, part = nu
     fresh: 0,
     // The version's movie: its element by the preview's address, and whether it is on and paused.
     video: null, movie: null, raf: 0,
-    labels: null, listed: false,
+    // What the clips of the versions shown so far are called (readLabels).
+    labels: null,
     // What he keeps and has locked, and the shots he asked back that are still open, as last read;
     // the chats there are, read when one is asked for; the name of each lane the story gives one.
     keeps: { kept: [], locked: [] }, asks: [], lanes: null, names: new Map(), keptAsk: 0,
@@ -502,22 +504,11 @@ function sinceOf(s) {
   return { before, removed, counts, liked: { gone: lost.filter((x) => x.how === 'removed').length, changed: cut.length }, cut };
 }
 
-function readLabels() {
-  if (R.labels) return;
-  const me = R;
-  me.labels = new Map();
-  (async () => {
-    for (let got = 0; ;) {
-      const r = await me.api.read(`/api/board/media?${new URLSearchParams({ project: me.project, kind: 'video', limit: '1000', offset: String(got) })}`);
-      const assets = Array.isArray(r?.assets) ? r.assets : [];
-      if (R !== me) return;
-      for (const c of assets) me.labels.set(c.id, c.label_source && c.label_source !== 'filename' && plain(c.label) ? plain(c.label) : null);
-      got += assets.length;
-      me.listed = !assets.length || got >= (r.matching ?? 0);
-      draw();
-      if (me.listed) return;
-    }
-  })().catch(() => {});
+// The plain labels of the clips of the version in hand, as the Library says them, asked by the clips'
+// ids (clips.js); without them a shot names no clip.
+function readLabels(list) {
+  R.labels ??= clipLabels({ api: R.api, project: R.project, changed: ((me) => () => { if (R === me) draw(); })(R) });
+  R.labels.want(list.map((s) => s.clip));
 }
 
 // ---------- choosing ----------
@@ -895,9 +886,8 @@ function gapOf(s) {
 // clip the media read does not list is asked for its still wherever it stands. For a clip cut0
 // does not hold the daemon answers none at once and makes nothing.
 function wantUnlisted(list) {
-  if (!R.listed) return;
   for (const s of list) {
-    if (typeof s.clip !== 'string' || R.labels.has(s.clip)) continue;
+    if (typeof s.clip !== 'string' || !R.labels?.known(s.clip) || R.labels.listed(s.clip)) continue;
     const ask = askOf(s);
     if (ask) R.k.want(ask);
   }
@@ -1224,7 +1214,7 @@ function wordsOf(row) {
     why = told(s.why);
     kept = keptBack(s.why);
     if (!why && !kept) absent = s.missing ? plain(s.missing_line) : lost ? NOT_HELD : null;
-    const label = lost ? (why || kept ? NOT_HELD_FACT : null) : typeof s.clip === 'string' ? R.labels?.get(s.clip) ?? null : null;
+    const label = lost ? (why || kept ? NOT_HELD_FACT : null) : typeof s.clip === 'string' ? plain(R.labels?.get(s.clip)) : null;
     // A shot he liked that was cut: the engine lists it among the liked shots that are lost, with
     // the shot it is now.
     liked = likedWords(num(s.index) != null ? read.since?.cut.find((x) => x.now?.shot === s.index) : null);
@@ -1304,7 +1294,7 @@ function drawChosen(lay, H) {
   // The shot in hand: one of the film's, or a gone one.
   const g = R.goneAt >= 0 ? goneHere()[R.goneAt] ?? null : null;
   const s = g ?? (R.chosen >= 0 ? list[R.chosen] : null);
-  if (list.length) readLabels();
+  if (list.length) readLabels(list);
   P.words.replaceChildren(...wordsOf(row));
   // The movie stands in the large place while it is on, and for the version in hand when ready.
   const movie = !g && (R.movie || R.chosen < 0) ? videoOf(row) : null;

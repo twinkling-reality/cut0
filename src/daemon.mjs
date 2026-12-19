@@ -47,6 +47,7 @@ import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { createChats } from './chats.mjs';
+import { slimOf } from './board-slim.mjs';
 import { sendJson, attachJsonBuf, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
@@ -83,6 +84,7 @@ import { createResolve } from './resolve.mjs';
 import { createReferenceViews } from './reference-metrics.mjs';
 import { createCriticViews } from './critic.mjs';
 import { createFaceViews } from './faces.mjs';
+import { createWhereElseViews } from './where-else.mjs';
 import { createAssemble } from './assemble.mjs';
 import { createExplain } from './explain.mjs';
 import { createRangeFactViews } from './range-facts.mjs';
@@ -91,6 +93,8 @@ import { createSpeechViews } from './speech-search.mjs';
 import { alignLyricsLocal } from './lyrics-align.mjs';
 import { createNotesViews } from './notes.mjs';
 import { createPresenceViews } from './presence.mjs';
+import { createBreakdownViews } from './breakdown.mjs';
+import { createFindingsViews } from './findings.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createDoctorViews } from './doctor.mjs';
@@ -102,6 +106,7 @@ import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } f
 import { chainBreak } from './log-check.mjs';
 import { noteFormatAtStart } from './log-format.mjs';
 import { startMeter } from './start-progress.mjs';
+import { PARTS_FROM } from './store-parts.mjs';
 import { createKeptCheck, startUpkeep } from './upkeep.mjs';
 
 export { defaultKeyDir };
@@ -298,7 +303,8 @@ async function start(opts, hold, say = () => {}) {
       };
       const keyed = store.db.prepare('SELECT 1 FROM events WHERE schema >= 2 LIMIT 1').get();
       if (fresh && keyed) throw new Error(`cut0 will not start: the event log was chained with a key that is not in ${realKeys}.`);
-      chain = store.verifyChain();
+      const parts = await store.checkInParts({ from: opts.partsFrom ?? PARTS_FROM });
+      chain = parts?.chain ?? store.verifyChain();
       if (!chain.ok) stop(`the event log does not match its chain at event ${chain.bad}: ${chain.earlier ? `${chain.why}, outside the daemon; which one cannot be told` : 'it was changed outside the daemon'}. To see what can still be proven: ${command('lost-key', '--data', realData, ...(opts.keyDir ? ['--keys', realKeys] : []))}.`);
       const now = store.head();
       const kept = readHeadFile(headFile);
@@ -318,7 +324,7 @@ async function start(opts, hold, say = () => {}) {
       }
       writeHead(now);
       // Views are rebuilt from the log at every full start; a table that differs was changed outside the daemon.
-      views = store.rebuildViews();
+      views = parts?.views() ?? store.rebuildViews();
       if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
       if (opts.seed !== false) seedConcepts(store, { log });
     }
@@ -464,6 +470,7 @@ async function start(opts, hold, say = () => {}) {
   const firstCut = createFirstCut({ store });
   const compare = createCompare({ store });
   const continuity = createContinuity({ store });
+  const findings = createFindingsViews({ read: (q) => continuity.route('/api/board/continuity', q) });
   const moments = createMoments({ store });
   const coverageViews = createCoverageViews({ store });
   const stillsSentViews = createStillsSentViews({ store });
@@ -490,6 +497,7 @@ async function start(opts, hold, say = () => {}) {
   const references = createReferenceViews({ store });
   const critic = createCriticViews({ store });
   const faces = createFaceViews({ store });
+  const whereElse = createWhereElseViews({ store });
   const assemble = createAssemble({ store });
   const explain = createExplain({ store });
   const rangeFacts = createRangeFactViews({ store });
@@ -497,6 +505,7 @@ async function start(opts, hold, say = () => {}) {
   const speechSearch = createSpeechViews({ store });
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
+  const breakdownViews = createBreakdownViews({ store, clips: ownerViews.clips });
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
   const keptCheck = createKeptCheck({ store, dataDir: realData, log });
   const doctorOptions = () => ({
@@ -916,16 +925,19 @@ async function start(opts, hold, say = () => {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
+        // What a view leaves out of what it reads (board-slim.mjs).
+        const slim = slimOf(url.searchParams);
+        const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
         const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
-        if (followedView !== undefined) return sendJson(res, 200, followedView);
+        if (followedView !== undefined) return answer(followedView);
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
-        if (p === '/api/board/told') return sendJson(res, 200, loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
+        if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
         const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams);
-        if (rulesView !== undefined) return sendJson(res, 200, rulesView);
-        const view = deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
-        if (view !== undefined) return sendJson(res, 200, await view);
+        if (rulesView !== undefined) return answer(rulesView);
+        const view = deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
+        if (view !== undefined) return answer(await view);
         const project = url.searchParams.get('project') || undefined;
-        if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
+        if (p === '/api/board/passkeys') return answer(passkeys.view());
         if (p === '/api/board/state') {
           if (project) store.needProject(project);
           const bucket = Math.floor(Date.now() / 30000);
@@ -936,7 +948,7 @@ async function start(opts, hold, say = () => {}) {
           const stateKey = `${store.head().hash}|${js.n}:${js.m}:${js.t}:${js.r}:${js.d}:${js.f}|${ss.n}:${ss.e}:${ss.t}|${store.activity.lastId()}|${previews.version()}|${JSON.stringify(paused ?? null)}|${waitNote}|${bucket}`;
           const cacheSlot = project ?? '';
           const hit = stateCache.get(cacheSlot);
-          if (hit && hit.key === stateKey) return sendJson(res, 200, hit.body);
+          if (hit && hit.key === stateKey) return answer(hit.body);
           const projects = store.listProjects();
           let assets = [];
           if (project) {
@@ -956,7 +968,7 @@ async function start(opts, hold, say = () => {}) {
           attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
           if (stateCache.size >= 16) stateCache.clear();
           stateCache.set(cacheSlot, { key: stateKey, body });
-          return sendJson(res, 200, body);
+          return answer(body);
         }
         let m = /^\/api\/board\/post\/(p\d+)$/.exec(p);
         if (m) { const post = store.getPost(m[1]); return post ? sendJson(res, 200, present(post)) : sendJson(res, 404, { error: 'no such post' }); }

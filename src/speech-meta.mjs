@@ -4,6 +4,7 @@
 // `mentions_person_name`. ZERO transcript words or names ever leave this module.
 //
 //   GET /api/board/speech-meta?project=<id>[&asset=<aid>&delivery=to_camera|background&mentions_name=true&limit=200]
+//   GET /api/board/speech-meta?project=<id>&clips=1   only which clips have a line of each delivery
 //   read("cut0://speech-meta/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
@@ -294,6 +295,11 @@ export function createSpeechMetaViews({ store }) {
       if (p !== '/api/board/speech-meta') return undefined;
       const project = q.get('project');
       checkProjectId(project, 'project');
+      if (q.get('clips') === '1') {
+        const { lines } = speechMetaOfProject(store, project, { limit: Infinity }, OWNER_READER);
+        const of = (delivery) => [...new Set(lines.filter((x) => x.delivery === delivery).map((x) => x.asset))];
+        return { project, clips: { to_camera: of('to_camera'), background: of('background') } };
+      }
       return speechMetaOfProject(store, project, parseSpeechMetaQuery(q), OWNER_READER);
     },
   };

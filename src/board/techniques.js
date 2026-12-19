@@ -7,6 +7,7 @@ import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture } from './picture.js';
+import { clipsById } from './clips.js';
 import { createRules, isRule, versionName, NEW, QUIET_MS } from './rules.js';
 
 // The Breakdown's own numbers on the Library's boxes: four pictures across, fewer when one would be
@@ -40,7 +41,6 @@ const STRIP_GAP = 6;
 // in hand is among.
 const STRIP_SHOWN = 8;
 const STILLS_ASKED = 24;
-const MEDIA_PAGE = 1000;
 // The panel where a rule is answered or written: as wide as the film's. Under a shot and over it
 // the same space; a shot that would stand less high than this is left out.
 const PANEL_WIDE = 400;
@@ -66,7 +66,7 @@ export async function openTechniques({ api, project, title, rule = null, closed 
   if (T || !project) return;
   T = {
     api, project, title, closed,
-    concepts: null, skills: [], arc: [], rules: null, clips: new Map(), said: '',
+    concepts: null, skills: [], arc: [], rules: null, clips: new Map(), asked: new Set(), said: '',
     lists: [], list: null, open: 'found', section: null, back: null, chosen: 0, cell: 0, shot: 0, held: true, focus: 'tiles', play: null,
     // When a number key was last down.
     numbered: -Infinity,
@@ -84,16 +84,16 @@ export async function openTechniques({ api, project, title, rule = null, closed 
   const q = new URLSearchParams({ project }).toString();
   const soft = (p) => api.read(p).catch(() => null);
   // Drawn once, with everything read and the face loaded, so nothing jumps as a later read comes in.
-  const [concepts, skills, explain, clips] = await Promise.all([
-    api.read(`/api/board/concepts?${q}`).catch((e) => ({ failed: e })),
-    soft('/api/board/skills'), soft(`/api/board/explain?${q}`), clipsOf(api, project), me.rules.load(), document.fonts?.ready,
+  const found = api.read(`/api/board/concepts?${q}`).catch((e) => ({ failed: e }));
+  const [concepts, skills, explain] = await Promise.all([
+    found, soft('/api/board/skills'), soft(`/api/board/explain?${q}&without=clips,alternatives`),
+    found.then((r) => readClips(me, (Array.isArray(r?.concepts) ? r.concepts : []).flatMap(examplesOf).map((ex) => ex.asset))), me.rules.load(), document.fonts?.ready,
   ]);
   if (T !== me) return;
   if (concepts?.failed || !Array.isArray(concepts?.concepts)) me.said = `The techniques could not be read. ${concepts?.failed?.line ?? ''}`.trim();
   me.concepts = Array.isArray(concepts?.concepts) ? concepts.concepts : [];
   me.skills = Array.isArray(skills?.skills) ? skills.skills : [];
   me.arc = Array.isArray(explain?.film?.arc) ? explain.film.arc : [];
-  me.clips = clips;
   const sections = me.rules.sections();
   const first = sections.flatMap((s) => s.rows).find((r) => !r.skip)?.key ?? null;
   const asked = rule && ['s:', 'r:'].map((k) => k + rule).find((k) => me.rules.find(k));
@@ -121,16 +121,22 @@ export function techniquesChanged() { T?.rules.follow(); }
 
 const styled = () => sheet('techniques');
 
-async function clipsOf(api, project) {
-  const clips = new Map();
-  try {
-    for (;;) {
-      const r = await api.read(`/api/board/media?${new URLSearchParams({ project, limit: String(MEDIA_PAGE), offset: String(clips.size) })}`);
-      for (const c of r?.assets ?? []) clips.set(c.id, c);
-      if (!r?.assets?.length || clips.size >= (r.matching ?? r.total ?? 0)) break;
-    }
-  } catch { /* what was read stands */ }
-  return clips;
+// The clips the examples and the rules' shots are of, for their names and shapes and what plays, asked by
+// their ids, each once. What was read stands when a read fails; an example on a clip not read has no
+// name and a wide shape.
+async function readClips(me, ids) {
+  const want = ids.filter((id) => !me.asked.has(id));
+  for (const id of want) me.asked.add(id);
+  const got = await clipsById(me.api, me.project, want, 'type,width,height,duration,label,label_source,file_name,name,url').catch(() => new Map());
+  for (const id of want) me.clips.set(id, got.get(id) ?? null);
+}
+// Whether what is known of these clips is all that will be; those not asked yet are, and drawn when
+// they come.
+function clipsKnown(ids) {
+  const me = T;
+  if (ids.every((id) => me.clips.has(id))) return true;
+  if (ids.some((id) => !me.asked.has(id))) readClips(me, ids).then(() => { if (T === me) drawSoon(); });
+  return false;
 }
 
 // ---------- what is known ----------
@@ -200,10 +206,15 @@ const folded = (list) => !T.unfolded && !list.pictures && list.items.length > WH
 const kindFolded = (b) => !!b.title && b.items.length > KIND_SHOWN && !T.open_kinds.has(b.kind);
 const shownOf = (b) => (kindFolded(b) ? b.items.slice(0, KIND_SHOWN) : b.items);
 // The shots that break the chosen rule, or that the words in the panel would catch, as examples are
+// given: a clip and its range. Null while they or their clips are being read, unless others of the same
+// rule stand there. Before them those he acted on, where a suggestion rests on such. Each stands `under`
+// a label where it is not of the first kind shown.
 function shotsNow() {
   if (!isRule(T.open)) return null;
   const { acted, shots, lengths, would } = T.rules.evidence(T.open);
   if (!shots) return null;
+  if (!clipsKnown([...acted, ...shots].map((s) => s.clip))) return T.shotsOf === T.open ? T.shots : null;
+  T.shotsOf = T.open;
   // The same version can be there twice: as he picked it, and as its file is now. A shot kept in no
   // version has its clip's name alone.
   const key = (s) => (s.changed_since ? `${s.version}:now` : s.version ?? s.clip);

@@ -9,7 +9,7 @@ import { ZERO, finalCut } from '../scene-tree.mjs';
 import { scopeOf } from '../scene-work.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { seconds } from '../time.mjs';
-import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } from '../compare.mjs';
+import { createProjectContext, filmNow, filmParts, resolveRef, seenIn } from '../compare.mjs';
 import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
 import { peopleOf } from '../people.mjs';
 import {
@@ -50,9 +50,9 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     if (hit) return hit;
   }
 
-  const ctx = preloaded?.ctx ?? createProjectContext(store, project, reader);
-  const film = preloaded?.film ?? filmForReader(ctx);
-  const helpers = preloaded?.helpers ?? createCheckHelpers(store, project, ctx, reader);
+  const at = preloaded ?? filmNow(store, project, reader);
+  const { ctx, film } = at;
+  const helpers = at.helpers ??= createCheckHelpers(store, project, ctx, reader);
 
   let targetSceneId = null;
   let targetVersion = null;

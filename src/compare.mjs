@@ -21,12 +21,12 @@ import { shownIn } from './reasons.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
 import {
-  BEAT_TOL_FRAMES, qmin, qmax, round2, createProjectContext, filmForReader, expandSegments, seenIn, filmParts,
+  BEAT_TOL_FRAMES, qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts,
   loudnessOnSpan, clipLoudness, collectTimelineBeats, nearestTime, beatTolerance, resolveRef,
 } from './timeline-expand.mjs';
 
 export {
-  qmin, qmax, round2, createProjectContext, filmForReader, expandSegments, seenIn, filmParts,
+  qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts,
   loudnessOnSpan, clipLoudness, collectTimelineBeats, nearestTime, beatTolerance, resolveRef,
 };
 

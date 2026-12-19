@@ -1,6 +1,13 @@
+// What the numbers of a version say in words: how long somebody, a place or a thing is in it beside the
+// version before, and what stands out in it. Numbers alone, never whether that is good: that is for the
 // agent and the owner to think about.
 import { GENERIC_VISION } from './clip-labels.mjs';
 
+const MOST_PEOPLE = 6;
+const MOST_OTHER = 3;
+// Less than this, or than a fiftieth of the version, is not said to have changed.
+const LEAST_S = 1;
+const round2 = (x) => Math.round(x * 100) / 100;
 
 // "41 s", "6.5 s", "3 min 20 s".
 export function lasting(s) {
@@ -13,6 +20,47 @@ export const whoIs = (row) => row.name ?? (/^person-\d+$/.test(row.id) ? `Person
 // Words the picture reader has for nearly everything: true, and no news to anybody.
 const NO_NEWS = new Set([...GENERIC_VISION, 'clothing', 'land', 'liquid', 'material', 'wood_processed']);
 const news = (row) => !NO_NEWS.has(String(row.id).replaceAll('-', '_'));
+const called = (kind, row) => (kind === 'people' ? whoIs(row) : `"${row.label}"`);
+
+// How long somebody is seen, and how much of it is in clips where it is only likely that it is them, where
+// that is a fifth of it or more: a group of faces that took in somebody else is not told as one person.
+const seenFor = (r) => `${lasting(r.seconds)}${r.only_likely_s >= r.seconds / 5 ? ` (${r.only_likely_s >= r.seconds - 0.05 ? 'all' : lasting(r.only_likely_s)} of it only likely)` : ''}`;
+
+// Two versions side by side: { people, places, objects }, each [{ id, label, name?, seconds, was }] for
+// those whose time changed, the most first.
+export function changesOf(now, was) {
+  const least = Math.max(LEAST_S, Math.max(now.duration_s, was.duration_s) / 50);
+  return Object.fromEntries(['people', 'places', 'objects'].map((kind) => {
+    const before = new Map(was[kind].map((r) => [r.id, r]));
+    const here = new Set(now[kind].map((r) => r.id));
+    const rows = [...now[kind].map((r) => [r, r.seconds, before.get(r.id)?.seconds ?? 0]), ...was[kind].filter((r) => !here.has(r.id)).map((r) => [r, 0, r.seconds])];
+    return [kind, rows.filter(([, a, b]) => Math.abs(a - b) >= least || (!a !== !b && Math.abs(a - b) >= LEAST_S / 2))
+      .map(([r, seconds, b]) => ({ id: r.id, label: r.label, ...(r.name ? { name: r.name } : {}), seconds, was: b }))
+      .sort((x, y) => Math.abs(y.seconds - y.was) - Math.abs(x.seconds - x.was) || x.label.localeCompare(y.label))];
+  }));
+}
+
+// The same in plain sentences. footage: everybody in the footage, with their seconds in it, the most first.
+export function changeLines(now, was, changes, { footage = [] } = {}) {
+  const out = [];
+  const than = round2(now.duration_s - was.duration_s);
+  if (Math.abs(than) >= LEAST_S) out.push(`It runs ${lasting(now.duration_s)}, ${lasting(Math.abs(than))} ${than < 0 ? 'less' : 'more'}.`);
+  for (const [kind, most] of [['people', MOST_PEOPLE], ['places', MOST_OTHER], ['objects', MOST_OTHER]]) {
+    for (const r of changes[kind].filter(news).slice(0, most)) {
+      const who = called(kind, r);
+      const by = round2(r.seconds - r.was);
+      out.push(!r.was ? `${who} is in ${lasting(r.seconds)}, and was not in it before.`
+        : !r.seconds ? `${who} is not in it any more: ${lasting(r.was)} before.`
+          : `${who} is in ${lasting(r.seconds)}, ${lasting(Math.abs(by))} ${by < 0 ? 'less' : 'more'}.`);
+    }
+  }
+  const there = new Set([...now.people, ...was.people].map((r) => r.id));
+  for (const p of footage.filter((x) => !there.has(x.id)).slice(0, 2)) out.push(`${whoIs(p)} is not in it at all, and in ${lasting(p.seconds)} of the footage.`);
+  const [end, before] = [now.nobody_at_end_s, was.nobody_at_end_s];
+  if (end >= 3 && end < now.duration_s) out.push(`Nobody is seen in the last ${lasting(end)}${Math.abs(end - before) >= LEAST_S ? `, ${before >= LEAST_S ? `${lasting(before)} before` : 'which was not so before'}` : ', as before'}.`);
+  else if (before >= 3 && end < LEAST_S) out.push(`Somebody is seen to the end: nobody was in the last ${lasting(before)} before.`);
+  return out;
+}
 
 
 // How much of everybody, of the things and of the places is in it, in one line: the ways to say it, the
@@ -24,7 +72,7 @@ export function filmLines(now, project, safe = (x) => x, newest = null) {
   const unknown = now.not_known_s >= Math.max(1, now.duration_s / 20) ? `, of which cut0 cannot say it for ${lasting(now.not_known_s)}` : '';
   return MOST_SAID.map((most) => {
     const said = kinds.map(({ kind, one, many, rows }, i) => {
-      const shown = rows.slice(0, most[i]).map((r) => `${kind === 'people' ? safe(whoIs(r)) : `"${safe(r.label)}"`} in ${lasting(r.seconds)}`);
+      const shown = rows.slice(0, most[i]).map((r) => `${kind === 'people' ? safe(whoIs(r)) : `"${safe(r.label)}"`} in ${seenFor(r)}`);
       const left = rows.length - shown.length;
       return [...shown, ...(left ? [`${left} more ${left === 1 ? one : many}`] : [])].join(', ');
     }).filter(Boolean);
@@ -60,7 +108,7 @@ export function standsOut(now, footage, film, safe = (x) => x) {
   if (first && next && first.seconds >= FAR.share * now.duration_s && first.seconds >= FAR.times * next.seconds) {
     const total = now.people.reduce((n, p) => n + p.seconds, 0);
     const share = (footage.people.find((p) => p.id === first.id)?.seconds ?? 0) / (all || 1);
-    if (first.seconds / total >= FAR.than_footage * share) out.push({ key: `most ${first.id}`, text: `${who(first)} is in ${lasting(first.seconds)} of its ${lasting(now.duration_s)}; the next one, ${who(next)}, is in ${lasting(next.seconds)}.` });
+    if (first.seconds / total >= FAR.than_footage * share) out.push({ key: `most ${first.id}`, text: `${who(first)} is in ${seenFor(first)} of its ${lasting(now.duration_s)}; the next one, ${who(next)}, is in ${lasting(next.seconds)}.` });
   }
   const back = now.objects.filter(news).map((o) => {
     const at = [];

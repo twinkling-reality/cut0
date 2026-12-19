@@ -5,6 +5,8 @@
 //
 // A name of somebody whose face was found is kept with that face (people.mjs) under a key of its own:
 // the number of a person moves as footage comes in. `person_link` is what the owner said of two people
+// besides their names, with the faces he said it of: that they are one, or that they are not, or that he
+// was asked who somebody is and will not say now.
 import { Refusal, isStr, singleLine } from './refusal.mjs';
 
 export const PERSON_NAME_KINDS = Object.freeze({ owner: ['person_name', 'place_name', 'person_link'] });
@@ -44,7 +46,7 @@ const CELL_KEY = /^-?\d{1,3}\.\d,-?\d{1,3}\.\d$/;
 const NAME_MAX = 120;
 
 // The face somebody was shown by: { asset, t, box }, as a read gives it. Null when none is given.
-function checkFace(v) {
+export function checkFace(v) {
   if (v === undefined || v === null) return null;
   const bad = () => { throw new Refusal({ field: 'face', fix: 'face is the one you saw, as the read gave it: {"asset", "t", "box"?}.' }); };
   if (typeof v !== 'object' || Array.isArray(v) || !/^a[0-9a-f]{16}$/.test(v.asset) || !Number.isFinite(v.t) || v.t < 0) bad();
@@ -71,6 +73,7 @@ export function checkPersonNameInput(input) {
   if (cls !== 'P' && cls !== 'D') {
     throw new Refusal({ field: 'class', fix: 'class is "P" (private to owner unless share.private is on) or "D".' });
   }
+  for (const k of ['same', 'later']) if (input[k] !== undefined && typeof input[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
   return { person: rawPerson, name, cls, face: checkFace(input.face) };
 }
 
@@ -142,6 +145,7 @@ export function personNameStore({ db }) {
       for (const r of qByProject.all(project)) m.set(r.person, { ...r, faces: r.faces ? JSON.parse(r.faces) : null });
       return m;
     },
+    // What the owner said of who is who, oldest first: { event, act: 'join' | 'part' | 'later', faces, with?, out? }.
     personLinks: (project) => qLinks.all(project).map((r) => ({ event: r.event, ...JSON.parse(r.data) })),
     placeNames(project) {
       return qPlacesByProject.all(project).map((r) => ({

@@ -59,6 +59,7 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
+import { askedOf, whereElse } from './where-else.mjs';
 import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
@@ -1397,9 +1398,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const fm = /^cut0:\/\/faces\/([^/]+)$/.exec(baseUri);
-      if (!fm) throw new Refusal({ field: 'uri', fix: 'faces address is cut0://faces/<project>[?version=<ref>&end_s=<n>].' });
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'faces address is cut0://faces/<project>[?version=<ref>&end_s=<n>], or ?clip=<clip>[&at_s=<n>] or ?person=<person> for where else somebody is.' });
       let proj;
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'faces address is cut0://faces/<project>.' }); }
+      const elsewhere = query.has('clip') || query.has('person');
+      for (const k of elsewhere ? ['version', 'end_s'] : ['at_s']) if (query.has(k)) throw new Refusal({ field: k, fix: 'cut0://faces takes version and end_s, or clip (with at_s) or person: one of the two questions at a time.' });
+      if (elsewhere) return { uri, ...whereElse(store, proj, { ...askedOf(query), reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
       const rawEnd = query.get('end_s');
       let endS = 10;
       if (rawEnd !== null && rawEnd !== '') {

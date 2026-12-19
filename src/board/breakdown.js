@@ -15,8 +15,19 @@
 //            row of moments), label and value rows, then every part of the film in film order
 //            with its time in that part
 //
+// Reads, from this daemon only: /api/board/breakdown (src/breakdown.mjs: how many each list has, the
+// film's parts, a page of a list at a time, each one with the picture that shows it, and the chosen
+// person's moments), read as a list is opened and as it is scrolled, so that what is on the screen is
+// all that is waited for. Pictures from /api/board/stills. Acts: name_person, sent as the Library
+// sends it, with the face that was shown; part_person, for a moment that shows somebody else.
+//
+// Who somebody is is asked where their picture stands large, of the few in the most footage alone, and
+// of each only until there is a name or a "not now" (presence.mjs who_is).
 //
 // Reads a newer daemon also answers; one that is refused or missing leaves the view without what
+// it would have added, and says nothing: /api/board/song-maps (the songs the film plays, which its
+// joins between parts name, each with its length, its tempo and where it gives way to the next; their
+// names from the media read's sound files).
 import { h } from './view.js';
 import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
@@ -24,6 +35,7 @@ import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
+import { clipsById } from './clips.js';
 
 // The Library's own measures (library.js: layoutOf, the cells, the still asks), so the list, the
 // pictures and the large picture sit in its boxes. Four pictures across where it has five: a name
@@ -59,6 +71,7 @@ const span = (t) => {
   const m = Math.round(s / 60);
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 };
+const plural = (n, w) => `${n} ${w}${Number(n) === 1 ? '' : 's'}`;
 const percent = (share) => {
   const p = Math.round((Number(share) || 0) * 100);
   return p < 1 && share > 0 ? 'under 1 percent' : `${p} percent`;
@@ -67,9 +80,10 @@ const words = (s) => String(s ?? '').replace(/_/g, ' ').trim();
 // A moment in the film, as the Library writes one: 1:52.
 const clock = (t) => { const x = Math.max(0, Math.round(Number(t) || 0)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
 const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
-// A clip's shape, width over height, from the media read; 16 by 9 when it is not given.
-const shaped = (c) => c?.width > 0 && c?.height > 0;
-const shapeOf = (c) => (shaped(c) ? c.width / c.height : 16 / 9);
+// A clip's shape, width over height, from its width, height and length as the read gives them; 16 by 9
+// when it is not given.
+const shaped = (x) => x?.[0] > 0 && x?.[1] > 0;
+const shapeOf = (x) => (shaped(x) ? x[0] / x[1] : 16 / 9);
 // The two sides and the three kinds as the presence read names them, and as the screen says them.
 const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not in the film' }];
 const KINDS = [
@@ -86,8 +100,10 @@ export async function openBreakdown(a, b) {
   if (B || !project || !api) return;
   B = {
     api, project, title, closed, host,
-    presence: null, reading: true, said: '', byId: new Map(), seen: new Map(), picks: new Map(),
-    open: 'film:people', side: undefined, chosen: 0, renaming: null, keys: null, moments: new Map(), moment: -1, placed: null, placedBy: new Map(), songs: null,
+    // What is known of the film (counts, parts), and of each list read so far: how many it has, its
+    // members where they are read, and the pages asked for.
+    sum: null, known: new Map(), reading: true, said: '',
+    open: 'film:people', next: null, side: undefined, chosen: 0, renaming: null, moments: new Map(), moment: -1, songs: null,
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(), cells: new Map(),
   };
   const me = B;
@@ -98,10 +114,8 @@ export async function openBreakdown(a, b) {
   addEventListener('resize', draw);
   draw();
   // What a newer daemon adds is not waited for: it is drawn when it comes.
-  readKeys(me);
-  readPlaces(me);
   readSongs(me);
-  await Promise.all([readPresence(me), readClips(me)]);
+  await readAll(me);
   if (B !== me) return;
   me.reading = false;
   draw();
@@ -119,109 +133,65 @@ export function closeBreakdown() {
   was.closed();
 }
 
-async function readPresence(me) {
+const ask = (me, more = {}) => me.api.read(`/api/board/breakdown?${new URLSearchParams({ project: me.project, ...more })}`);
+// The counts and the parts, and the open list: what stands on the screen.
+async function readAll(me) {
   try {
-    me.presence = (await me.api.read(`/api/board/presence?${new URLSearchParams({ project: me.project })}`)) ?? null;
+    const open = me.open === 'film:songs' ? null : me.open;
+    const [sum] = await Promise.all([ask(me), open ? readPage(me, open, 0) : null]);
+    me.sum = sum ?? null;
     me.said = '';
   } catch (e) {
-    if (!me.presence) me.said = `The breakdown could not be read. ${e?.line ?? ''}`.trim();
+    if (!me.sum) me.said = `The breakdown could not be read. ${e?.line ?? ''}`.trim();
   }
 }
-async function readClips(me) {
-  const page = (offset) => me.api.read(`/api/board/media?${new URLSearchParams({ project: me.project, kind: 'video', limit: '1000', offset: String(offset) })}`);
-  try {
-    const first = await page(0);
-    let clips = first?.assets ?? [];
-    while (B === me && clips.length < (first?.matching ?? 0)) {
-      const next = await page(clips.length);
-      if (!next?.assets?.length) break;
-      clips = clips.concat(next.assets);
-    }
-    me.byId = new Map(clips.map((c) => [c.id, c]));
-    for (const c of clips) for (const s of c.seen ?? []) {
-      const k = words(s.label).toLowerCase();
-      const ranges = (s.ranges ?? []).filter(([x, y]) => y > x);
-      if (!k || !ranges.length) continue;
-      if (!me.seen.has(k)) me.seen.set(k, []);
-      me.seen.get(k).push({ clip: c, ranges });
-    }
-  } catch { /* drawn without them */ }
+// A page of a list, read once. Its members stand at their own places, so that one scrolled or stepped to
+// is in its place before those above it are read.
+const PAGE = 200;
+function readPage(me, key, page) {
+  if (!me.known.has(key)) me.known.set(key, { items: [], pictured: false, names: [], asked: new Map() });
+  const list = me.known.get(key);
+  if (list.asked.has(page)) return list.asked.get(page);
+  const read = ask(me, { list: key, offset: String(page * PAGE), limit: String(PAGE) }).then((r) => {
+    Object.assign(list, { pictured: r?.pictured === true, names: Array.isArray(r?.names) ? r.names : [] });
+    list.items.length = Math.max(0, Number(r?.total) || 0);
+    (r?.items ?? []).forEach((x, k) => { list.items[page * PAGE + k] = x; });
+  });
+  list.asked.set(page, read);
+  read.catch(() => list.asked.delete(page));
+  return read;
+}
+// What is in view and not read yet is read, and drawn when it comes.
+function wantPage(i) {
+  const me = B;
+  const key = me.open;
+  const list = me.known.get(key);
+  if (!list || list.asked.has(Math.floor(i / PAGE))) return;
+  readPage(me, key, Math.floor(i / PAGE)).then(() => { if (B === me) drawSoon(); }, () => {});
 }
 
-const sampleKey = (o) => (o?.sample_still?.of?.asset ? `${o.sample_still.of.asset}@${parseFloat(o.sample_still.of.in)}@${(o.sample_box ?? []).join(',')}` : null);
-async function readKeys(me) {
-  try {
-    const r = await me.api.read(`/api/board/faces?${new URLSearchParams({ project: me.project })}`);
-    me.keys = new Map((r?.clusters ?? []).filter((c) => c?.person_key && sampleKey(c)).map((c) => [sampleKey(c), c.person_key]));
-  } catch { return; }
-  if (B === me && !me.reading) drawSoon();
-}
+// The chosen person's moments, best first. Read once a person, when first chosen, by the picture that
+// shows who is meant; none until it has come, and none for good when it is refused.
+const sampleOf = (item) => (item.still ? `${item.still[0]}@${parseFloat(item.still[1])}@${(item.box ?? []).join(',')}` : null);
 function momentsOf(item) {
-  const key = B.keys?.get(sampleKey(item));
+  const key = sampleOf(item);
   if (!key) return null;
   if (!B.moments.has(key)) { B.moments.set(key, null); readMoments(B, key); }
   return B.moments.get(key);
 }
 async function readMoments(me, key) {
   try {
-    const r = await me.api.read(`/api/board/people-moments?${new URLSearchParams({ project: me.project, person: key, limit: '1000' })}`);
-    const list = (r?.moments ?? []).filter((m) => m?.asset && m.in_frame?.includes(key) && Number.isFinite(Number(m.peak_s))).sort((x, y) => (Number(y.score_5) || 0) - (Number(x.score_5) || 0));
-    const alone = (m) => (key === r.me_person_key ? m.me_alone === true : m.in_frame.length === 1 && (Number(m.max_people) || 0) <= 1);
-    me.moments.set(key, { list, alone: list.filter(alone).length, speaking: list.filter((m) => m.speaking?.includes(key)).length });
+    const r = await ask(me, { person: key });
+    if (!Array.isArray(r?.moments)) return;
+    me.moments.set(key, { list: r.moments.map(([asset, peak_s, ...shape]) => ({ asset, peak_s, shape })) });
   } catch { return; }
   if (B === me) drawSoon();
 }
 
-const placeWord = (s) => words(String(s ?? '').replace(/^geo:/, ''));
-const tenth = (cell) => {
-  const [la, lo] = String(cell ?? '').replace(/^geo:/, '').split(',').map((x) => (x.trim() ? Number(x) : NaN));
-  return Number.isFinite(la) && Number.isFinite(lo) ? `${la.toFixed(1)},${lo.toFixed(1)}` : null;
-};
-const samePlace = (g, o) => words(o.label).toLowerCase() === g.name.toLowerCase() || o.id === g.raw || (!!o.cell && o.cell === g.cell);
-async function readPlaces(me) {
-  try {
-    const r = await me.api.read(`/api/board/places?${new URLSearchParams({ project: me.project, limit: '2000' })}`);
-    const by = new Map();
-    for (const e of r?.places ?? []) {
-      if (!e?.asset || !placeWord(e.place)) continue;
-      const cell = tenth(e.cell ?? (String(e.place).startsWith('geo:') ? e.place : null));
-      const k = `${e.place}\u0000${cell ?? ''}`;
-      if (!by.has(k)) by.set(k, { name: placeWord(e.place), raw: e.place, cell, clips: [] });
-      by.get(k).clips.push(e);
-    }
-    me.placed = [...by.values()];
-    me.placedBy.clear();
-  } catch { return; }
-  if (B !== me || me.reading) return;
-  const id = chosenItem()?.id;
-  const i = listsOf().find((x) => x.key === me.open)?.items.findIndex((x) => x.id === id) ?? -1;
-  if (i >= 0) me.chosen = i;
-  drawSoon();
-}
-function placedOf(item) {
-  if (!B.placed) return [];
-  if (!B.placedBy.has(item.id)) B.placedBy.set(item.id, B.placed.filter((g) => samePlace(g, item)).flatMap((g) => g.clips));
-  return B.placedBy.get(item.id);
-}
 // Where a place's clips have it from: their own GPS, or the clips taken near them in time; each
 // with its count when the clips differ. Nothing for clips placed by what is seen in them.
-function fromOf(clips) {
-  const gps = clips.filter((e) => e.has_gps).length;
-  const near = clips.filter((e) => e.inferred).length;
-  return [gps && (gps === clips.length ? 'GPS' : `GPS ${gps}`), near && (near === clips.length ? 'nearby clips' : `nearby clips ${near}`)].filter(Boolean).join(', ');
-}
-function addedPlaces() {
-  const known = [...(B.presence.film?.places ?? []), ...(B.presence.unused?.places ?? [])];
-  const by = new Map();
-  for (const g of B.placed ?? []) {
-    if (known.some((o) => samePlace(g, o))) continue;
-    const k = g.name.toLowerCase();
-    if (!by.has(k)) by.set(k, { id: `place:${k}`, label: g.name, clips: [] });
-    by.get(k).clips.push(...g.clips);
-  }
-  return [...by.values()].filter((x) => !x.clips.some((e) => B.byId.get(e.asset)?.film)).map((x) => ({
-    id: x.id, label: x.label, added: true, assets: x.clips.length, share: 0, seconds: x.clips.reduce((sum, e) => sum + (Number(B.byId.get(e.asset)?.duration) || 0), 0),
-  }));
+function fromOf([all, gps, near] = [0, 0, 0]) {
+  return [gps && (gps === all ? 'GPS' : `GPS ${gps}`), near && (near === all ? 'nearby clips' : `nearby clips ${near}`)].filter(Boolean).join(', ');
 }
 
 // The songs in the film, in film order, from the song-maps read: each of its joins names the song
@@ -244,10 +214,9 @@ async function readSongs(me) {
     if (!by.size) return;
     const names = new Map();
     try {
-      const a = await me.api.read(`/api/board/media?${new URLSearchParams({ project: me.project, kind: 'audio', limit: '1000', offset: '0' })}`);
-      for (const c of a?.assets ?? []) {
+      for (const [id, c] of await clipsById(me.api, me.project, [...by.keys()], 'label,label_source,file_name,name')) {
         const own = c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' ? c.label.trim() : '';
-        names.set(c.id, own || String(c.file_name ?? c.name ?? '').replace(/\.[a-z0-9]{2,4}$/i, '').trim());
+        names.set(id, own || String(c.file_name ?? c.name ?? '').replace(/\.[a-z0-9]{2,4}$/i, '').trim());
       }
     } catch { /* named by their numbers */ }
     me.songs = [...by.values()].map((x, i) => Object.assign(x, { label: names.get(x.id) || `Song ${i + 1}` }));
@@ -264,54 +233,34 @@ function styled() {
 
 // ---------- the read, as the view uses it ----------
 
-function namesOf(p) {
-  const by = new Map();
-  for (const x of p?.named_people ?? []) if (x?.person && x.name) by.set(x.person, x.name);
-  for (const side of [p?.film, p?.unused, ...(p?.parts ?? [])]) for (const o of side?.people ?? []) if (o.named && o.name) by.set(o.id, o.name);
-  return by;
-}
-const nameOf = (kind, item) => (kind === 'people' ? B.names.get(item.id) ?? null : words(item.label) || item.id);
+const nameOf = (kind, item) => (kind === 'people' ? item.name ?? null : words(item.label) || item.id);
 
+// The six lists, each with how many it has and its members by time on screen, most first, where they are
+// read. After the film's places, its songs in film order, when the daemon names any.
 function listsOf() {
-  const p = B.presence;
-  if (!p) return [];
-  const lists = SIDES.flatMap(({ side }) => KINDS.map((k) => ({
-    key: `${side}:${k.kind}`, side, kind: k.kind, title: k.title, many: k.many,
-    items: (p[side]?.[k.kind] ?? []).concat(side === 'unused' && k.kind === 'places' ? addedPlaces() : []).sort((x, y) => (Number(y.seconds) || 0) - (Number(x.seconds) || 0)),
-  })));
-  if (B.songs?.length) lists.splice(KINDS.length, 0, { key: 'film:songs', side: 'film', kind: 'songs', title: 'Songs', many: 'songs', items: B.songs });
+  if (!B.sum) return [];
+  const lists = SIDES.flatMap(({ side }) => KINDS.map((k) => {
+    const key = `${side}:${k.kind}`;
+    const read = B.known.get(key);
+    return { key, side, kind: k.kind, title: k.title, many: k.many, count: Number(B.sum.counts?.[key]) || 0, items: read?.items ?? [], pictures: read?.pictured === true, names: read?.names ?? [] };
+  }));
+  if (B.songs?.length) lists.splice(KINDS.length, 0, { key: 'film:songs', side: 'film', kind: 'songs', title: 'Songs', many: 'songs', count: B.songs.length, items: B.songs, pictures: false, names: [] });
   return lists;
 }
 // One's time as its picture or its line says it: none when it is not known (a place only the
 // places read names, whose clips' lengths could not be read; a song with no length in its map).
 const timeOf = (item) => (item.seconds ? span(item.seconds) : '');
-function partsOf() {
-  return (B.presence?.parts ?? []).slice().sort((x, y) => (Number(x.film_in_s) || 0) - (Number(y.film_in_s) || 0)).map((pt, i) => ({
-    id: pt.id, name: words(pt.name) || `Part ${i + 1}`,
-    by: Object.fromEntries(KINDS.map((k) => [k.kind, new Map((pt[k.kind] ?? []).map((o) => [o.id, o]))])),
-  }));
-}
-function sameIn(side, kind, item) {
-  const list = B.presence?.[side]?.[kind] ?? [];
-  const word = words(item.label).toLowerCase();
-  return list.find((o) => o.id === item.id) ?? (kind === 'people' ? null : list.find((o) => words(o.label).toLowerCase() === word)) ?? null;
-}
 // What the middle says in place of a list with no members.
 function emptyOf(list) {
-  const p = B.presence;
-  if (!list || list.items.length) return null;
-  if (!SIDES.some(({ side }) => KINDS.some((k) => (p[side]?.[k.kind] ?? []).length))) return 'Nothing in this film has been analysed yet';
+  const p = B.sum;
+  if (!list || list.count) return null;
+  if (!p.any) return 'Nothing in this film has been analysed yet';
   if (list.kind === 'people' && p.vision_faces_enabled === false) return 'Faces are not analysed yet';
   return list.side === 'film' ? `No ${list.many} found in the film` : `No ${list.many} in the footage not used`;
 }
 
 // ---------- pictures ----------
 
-function secondsAsk(q) {
-  if (!q?.of || typeof q.of !== 'object') return q ?? null;
-  const num = (t) => (typeof t === 'string' && /^\d+(\.\d+)?s?$/.test(t.trim()) ? Number(t.trim().replace(/s$/, '')) : t);
-  return { ...q, of: { ...q.of, ...('in' in q.of ? { in: num(q.of.in) } : {}), ...('out' in q.of ? { out: num(q.of.out) } : {}) } };
-}
 // Half a second from t, kept inside the clip, as the Library asks a clip's still.
 function clipAsk(c, t) {
   const dur = Number(c?.duration);
@@ -324,42 +273,13 @@ function clipAsk(c, t) {
   }
   return { project: B.project, recipe: 'range', of: { asset: c.id, in: a, out: b } };
 }
-// The moment a thing or a place is seen, for its picture. In the film: the longest stretch of it
-// inside what the film plays. Not in the film: the longest stretch in a clip the film leaves out.
-// Else the longest stretch there is.
-function seenAt(side, word) {
-  const k = `${side}\u0000${word}`;
-  if (B.picks.has(k)) return B.picks.get(k);
-  let best = null;
-  for (const { clip, ranges } of B.seen.get(word) ?? []) {
-    const used = clip.film?.ranges ?? [];
-    for (const [x, y] of ranges) {
-      const own = side === 'film' ? used.map(([u, v]) => [Math.max(x, u), Math.min(y, v)]).filter(([u, v]) => v > u) : used.length ? [] : [[x, y]];
-      for (const [u, v] of own.length ? own : [[x, y]]) {
-        const m = { clip, t: (u + v) / 2, own: own.length > 0, len: v - u };
-        if (!best || (m.own && !best.own) || (m.own === best.own && m.len > best.len)) best = m;
-      }
-    }
-  }
-  B.picks.set(k, best);
-  return best;
-}
 // Where one's picture comes from: the still to ask, its key, its shape and, for a person, where
 // the face is in it (only with the clip's own shape, which the box is counted in). None when the
+// read gives no picture for it.
 function sourceOf(list, item) {
-  if (list.kind === 'songs') return null;
-  if (list.kind === 'people') {
-    const ask = secondsAsk(item.sample_still);
-    if (!ask?.of?.asset) return null;
-    const clip = B.byId.get(ask.of.asset);
-    return { key: `face:${item.id}`, ask, shape: shapeOf(clip), box: shaped(clip) ? boxOf(item.sample_box) : null };
-  }
-  const m = seenAt(list.side, words(item.label).toLowerCase()) ?? (list.kind === 'places' ? firstAt(item) : null);
-  return m ? { key: `clip:${m.clip.id}@${sec3(m.t)}`, ask: clipAsk(m.clip, m.t), shape: shapeOf(m.clip), box: null } : null;
-}
-function firstAt(item) {
-  const clip = placedOf(item).map((e) => B.byId.get(e.asset)).find(Boolean);
-  return clip ? { clip, t: Math.min(1, (Number(clip.duration) || 0) / 2) } : null;
+  if (item?.still) return { key: `face:${item.id}`, ask: { project: B.project, recipe: 'range', of: { asset: item.still[0], in: item.still[1], out: item.still[2] } }, shape: shapeOf(item.shape), box: shaped(item.shape) ? boxOf(item.box) : null };
+  if (item?.at) return { key: `clip:${item.at[0]}@${sec3(item.at[1])}`, ask: clipAsk({ id: item.at[0], duration: item.shape?.[2] }, item.at[1]), shape: shapeOf(item.shape), box: null };
+  return null;
 }
 
 // A still the daemon is making (pending) or has queued (waiting) is asked again AGAIN_MS later, one
@@ -469,7 +389,6 @@ function draw() {
   const lay = layoutOf(W, H);
   B.lay = lay;
   B.touched = new Set();
-  B.names = namesOf(B.presence);
   B.lists = B.reading ? [] : listsOf();
   const list = B.lists.find((x) => x.key === B.open) ?? null;
   B.list = list;
@@ -477,14 +396,13 @@ function draw() {
     B.chosen = clamp(B.chosen, 0, Math.max(0, list.items.length - 1));
     // Pictures when a member has one. Under them a line for the names only when one has a name
     // (as the Library's labels), two when a name is wider than a picture.
-    list.pictures = list.items.some((x) => sourceOf(list, x));
-    const names = list.items.map((x) => nameOf(list.kind, x)).filter(Boolean);
+    const names = [...new Set([...list.names, ...list.items.flatMap((x) => nameOf(list.kind, x) ?? [])])];
     list.nameLines = !names.length ? 0 : names.some((x) => widthOf(x) > lay.cw) ? 2 : 1;
   }
   const P = B.parts;
   // The film's name as on the film, then its length; BREAKDOWN is said once, in the row of views.
-  const film = B.presence?.film;
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: B.title ?? '' }), h('span', { class: 'bd-count', text: film ? span(film.duration_s) : '' })], viewsRow('breakdown'));
+  const long = B.sum?.duration_s;
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: B.title ?? '' }), h('span', { class: 'bd-count', text: long == null ? '' : span(long) })], viewsRow('breakdown'));
   drawLists(lay);
   Object.assign(P.grid.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px` });
   drawGrid();
@@ -498,7 +416,7 @@ function draw() {
 // one he opened.
 function groupsData() {
   const sections = SIDES.map(({ side, title }) => ({ key: side, heading: title, lists: B.lists.filter((x) => x.side === side) })).filter((x) => x.lists.length)
-    .map(({ key, heading, lists }) => ({ key, heading, count: lists.length, rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.items.length })) }));
+    .map(({ key, heading, lists }) => ({ key, heading, count: lists.length, rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.count })) }));
   return { sections, open: B.side === undefined ? B.list?.side ?? null : B.side, chosen: B.list?.key ?? null };
 }
 function pressGroups(next) {
@@ -517,6 +435,10 @@ function drawLists(lay) {
 }
 
 const NO_NAME = 'No name yet';
+const WHO = 'Who is this?';
+const OFFERED = 6;
+// A name in a command's few words.
+const shortly = (name) => (name.length > 20 ? `${name.slice(0, 18).trim()}...` : name);
 // A name's width as the page draws it under a picture: measured in a hidden label of the same style.
 const widths = new Map();
 function widthOf(text) {
@@ -578,13 +500,14 @@ function drawGrid() {
   for (const [i, item] of items.entries()) {
     const at = placeOf(i);
     if (at.y - 8 + rowH <= box.scrollTop || at.y - 8 >= box.scrollTop + box.clientHeight) continue;
+    if (!item) { wantPage(i); continue; }
     want.add(item.id);
     let el = B.cells.get(item.id);
     if (!el) {
       el = tiles
         ? h('div', { class: 'bd-cell', 'data-id': item.id }, h('div', { class: 'bd-pic' }), h('span', { class: 'bd-cell-words' }, h('span', { class: 'bd-cell-name' }), h('span', { class: 'bd-cell-time' })))
         : h('button', { class: 'bd-line hover-band', type: 'button', 'data-id': item.id }, h('span', { class: 'bd-row-text' }), h('span', { class: 'bd-row-count' }));
-      el.addEventListener('click', () => choose(B.list.items.findIndex((x) => x.id === item.id)));
+      el.addEventListener('click', () => choose(B.list.items.findIndex((x) => x?.id === item.id)));
       B.cells.set(item.id, el);
     }
     const name = nameOf(list.kind, item);
@@ -659,22 +582,24 @@ function drawChosen(lay, H) {
     return;
   }
   const { kind } = list;
-  const inFilm = kind === 'songs' ? null : list.side === 'film' ? item : sameIn('film', kind, item);
-  const notUsed = kind === 'songs' ? null : list.side === 'unused' ? item : sameIn('unused', kind, item);
+  const inFilm = item.film ?? null;
   const name = nameOf(kind, item);
   // A person's best moments; one of them in hand is the large picture in place of the face's frame.
   const mo = kind === 'people' ? momentsOf(item) : null;
   const n = mo?.list.length ?? 0;
   B.moment = clamp(B.moment, -1, n - 1);
-  const at = (m) => { const c = B.byId.get(m.asset) ?? { id: m.asset }; return { key: `clip:${m.asset}@${sec3(m.peak_s)}`, ask: clipAsk(c, m.peak_s), shape: shapeOf(c), box: null }; };
+  const at = (m) => ({ key: `clip:${m.asset}@${sec3(m.peak_s)}`, ask: clipAsk({ id: m.asset, duration: m.shape[2] }, m.peak_s), shape: shapeOf(m.shape), box: null });
   const src = B.moment >= 0 ? at(mo.list[B.moment]) : sourceOf(list, item);
   // An upright picture stands at most half the right box wide, the words beside it.
   const uph = src && src.shape < 1 ? Math.max(120, Math.min(0.68 * H, lay.bottom - lay.top, (0.5 * rw - 32) / src.shape)) : 0;
   const ww = uph ? rw - uph * src.shape - 32 : rw;
   // The words: the name, the moments, the label and value rows, then the film's parts. The field a
   // name is typed in is kept from one drawing to the next, so what is typed stays.
-  if (B.renaming?.id === item.id) B.renaming.el ??= h('input', { class: 'field in-row bd-rename', type: 'text', value: name ?? '', placeholder: 'Name', maxlength: '160', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' });
-  const kids = [B.renaming?.id === item.id ? B.renaming.el : h('p', { class: `bd-name${name ? '' : ' bd-pale'}`, text: name ?? NO_NAME })];
+  const asks = kind === 'people' && !name && item.who_is === true;
+  if (B.renaming?.id === item.id) B.renaming.el ??= h('input', { class: 'field in-row bd-rename', type: 'text', value: B.renaming.typed ?? name ?? '', placeholder: asks ? WHO : 'Name', maxlength: '160', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' });
+  const kids = [B.renaming?.id === item.id ? B.renaming.el : asks ? h('button', { class: 'field in-row bd-who', type: 'button', text: WHO, onclick: startName }) : h('p', { class: `bd-name${name ? '' : ' bd-pale'}`, text: name ?? NO_NAME })];
+  // Names he gave that are on nobody yet (people.mjs openNames): one press says it is them.
+  if (asks && !B.renaming?.alike && B.sum.names_open?.length) kids.push(h('div', { class: 'bd-offers', 'aria-label': 'Names you gave before' }, ...B.sum.names_open.slice(0, OFFERED).map((x) => h('button', { type: 'button', text: x, onclick: () => { startName(); B.renaming.typed = x; saveName(x); } }))));
   if (n) {
     // Eight at a time, the eight that hold the one in hand; each at its clip's shape, as high as
     // the Library's moments (40, or 56 when all are upright), less when they would not fit across.
@@ -702,24 +627,24 @@ function drawChosen(lay, H) {
     // How much is in the film; one not in the film says nothing here (the list it stands in says it).
     if (inFilm) row('film', 'In the film', `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
     // A place's clips are those the places read puts there, when it has any.
-    const placed = kind === 'places' ? placedOf(item) : [];
-    row('clips', 'Clips', String(placed.length || ((inFilm ?? notUsed).assets ?? 0)));
-    if (fromOf(placed)) row('from', 'From', fromOf(placed));
-    if (notUsed && timeOf(notUsed)) row('unused', 'Not used', timeOf(notUsed));
+    row('clips', 'Seen in', plural(item.clips, 'clip'));
+    if (fromOf(item.placed)) row('from', 'From', fromOf(item.placed));
+    if (item.unused) row('unused', 'Not used', span(item.unused));
+    // How often they are spoken of in what the film plays.
+    if (item.said) row('said', kind === 'people' ? 'Spoken of' : 'Said', `${item.said === 1 ? 'once' : `${item.said} times`} in the film`);
   }
-  if (n) row('moments', 'Moments', B.moment >= 0 ? `${B.moment + 1} of ${n}` : String(n));
-  if (mo?.alone) row('alone', 'Alone', String(mo.alone));
-  if (mo?.speaking) row('speaking', 'Speaking', String(mo.speaking));
+  if (B.moment >= 0) row('moments', 'Moment', `${B.moment + 1} of ${n}`);
   kids.push(dl);
   if (inFilm) {
-    const parts = partsOf();
+    const parts = B.sum.parts ?? [];
+    const seconds = new Map(inFilm.parts ?? []);
     kids.push(h('p', { class: 'bd-parts-title', text: 'Parts' }));
     if (!parts.length) kids.push(h('p', { class: 'bd-pale', 'data-empty': 'parts', text: 'The film has no parts yet' }));
     else {
       const pl = h('dl', { class: 'bd-parts' });
-      for (const pt of parts) {
-        const o = pt.by[kind].get(inFilm.id);
-        pl.append(h('dt', { class: o ? 'in' : '', 'data-part': pt.id, text: pt.name }), h('dd', { 'data-part': pt.id, text: o ? span(o.seconds) : '' }));
+      for (const [i, pt] of parts.entries()) {
+        const there = seconds.has(i);
+        pl.append(h('dt', { class: there ? 'in' : '', 'data-part': pt.id, text: words(pt.name) || `Part ${i + 1}` }), h('dd', { 'data-part': pt.id, text: there ? span(seconds.get(i)) : '' }));
       }
       kids.push(pl);
     }
@@ -773,8 +698,16 @@ function step(d) {
   if (n) choose(clamp(B.chosen + d, 0, n - 1));
 }
 // Another list opened in the middle, its first member chosen.
-function openList(key) {
-  if (key === B.open || !B.lists.some((x) => x.key === key)) return;
+async function openList(key) {
+  const me = B;
+  if (!me.lists.some((x) => x.key === key)) return;
+  me.next = key;
+  if (key === me.open) return;
+  // Opened with its members there, not before them; the last one asked for is the one that opens.
+  if (key !== 'film:songs') {
+    try { await readPage(me, key, 0); me.said = ''; } catch (e) { me.said = `The breakdown could not be read. ${e?.line ?? ''}`.trim(); }
+    if (B !== me || me.next !== key) return;
+  }
   B.open = key;
   B.chosen = 0;
   B.moment = -1;
@@ -795,7 +728,8 @@ function stepMoment(d) {
   draw();
 }
 function stepList(d) {
-  const to = groupsStep(groupsData(), d);
+  // From the one being opened, when the arrows are faster than its read.
+  const to = groupsStep({ ...groupsData(), chosen: B.next ?? B.open }, d);
   if (!to) return;
   B.side = to.open;
   openList(to.row);
@@ -807,39 +741,75 @@ const chosenPerson = () => (B.list?.kind === 'people' ? chosenItem() : null);
 function startName() {
   const p = chosenPerson();
   if (!p) return;
-  B.renaming = { id: p.id };
+  B.renaming = { id: p.id, face: p.face, name: p.name ?? null };
   draw();
 }
-async function saveName(text) {
+// same: the name is somebody's already, and he has said whether they are one person.
+async function saveName(text, same = null) {
   const r = B.renaming;
   if (!r) return;
   B.renaming = null;
   const next = text.trim() || null;
-  const me = B;
   draw();
-  try { await me.api.act([{ op: 'name_person', project: me.project, person: r.id, name: next }]); } catch (e) {
+  if (next === r.name && same === null) return;
+  await say({ op: 'name_person', person: r.id, ...(r.face ? { face: r.face } : {}), name: next, ...(same === null ? {} : { same }) }, (me, e) => {
+    if (me.renaming || chosenPerson()?.id !== r.id) return;
+    // The field is back with what he typed, while the person is still in hand.
+    me.renaming = r;
+    if (e?.problems?.[0]?.field === 'same') { r.alike = next; me.said = `${shortly(next)} is somebody in this film already.`; }
+  });
+}
+// Not now: they are not asked for again.
+function putOff() {
+  const p = chosenPerson();
+  if (p?.who_is) say({ op: 'name_person', person: p.id, ...(p.face ? { face: p.face } : {}), later: true });
+}
+// The moment in hand shows somebody else than the chosen person, who is seen in other clips too.
+const elsewhere = (p) => p.clips > 1 || !!p.unused;
+function partMoment() {
+  const p = chosenPerson();
+  const at = p && B.moment >= 0 ? momentsOf(p)?.list[B.moment] : null;
+  if (!at || !elsewhere(p)) return;
+  B.moment = -1;
+  say({ op: 'part_person', person: p.id, ...(p.face ? { face: p.face } : {}), asset: at.asset }, null, (me) => me.moments.clear());
+}
+// One act on the chosen person, and the lists read again after it.
+async function say({ op, ...act }, refused = null, done = null) {
+  const me = B;
+  try { await me.api.act([{ op, project: me.project, ...act }]); } catch (e) {
     if (B !== me) return;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
-    // The field is back with what he typed, while the person is still in hand.
-    if (!me.renaming && chosenPerson()?.id === r.id) me.renaming = r;
+    refused?.(me, e);
     draw();
     return;
   }
   if (B !== me) return;
+  done?.(me);
   me.said = '';
-  await readPresence(me);
+  // A name stands in every list: they are read again, the one in hand as far as it was read.
+  const open = me.known.get(me.open);
+  const pages = [...(open?.asked.keys() ?? [])];
+  const was = new Map(me.known);
+  me.known.clear();
+  if (open) me.known.set(me.open, { ...open, items: [...open.items], asked: new Map() });
+  await Promise.all([readAll(me), ...pages.filter((p) => p > 0).map((p) => readPage(me, me.open, p))]).catch(() => { me.known = was; });
   if (B === me) draw();
 }
 
 // ---------- commands and keys ----------
 
 function drawCommands(lay) {
-  const cmds = B.renaming
+  const p = chosenPerson();
+  const cmds = B.renaming?.alike
+    ? [{ id: 'same', keys: ['Return'], label: `The same ${shortly(B.renaming.alike)}` }, { id: 'other', keys: ['Shift', 'Return'], label: `Another ${shortly(B.renaming.alike)}` }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
+    : B.renaming
     ? [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
     : [
       B.lists.length && { id: 'lists', keys: ['↑', '↓'], label: 'Groups' },
       B.list?.items.length && { id: 'step', keys: ['←', '→'], label: B.list.title },
-      chosenPerson() && { id: 'name', keys: ['R'], label: 'Name' },
+      p && { id: 'name', keys: ['R'], label: 'Name' },
+      p?.who_is && !p.name && { id: 'later', keys: ['N'], label: 'Not now' },
+      p && B.moment >= 0 && elsewhere(p) && { id: 'part', keys: ['X'], label: p.name ? `Not ${shortly(p.name)}` : 'Somebody else' },
     ].filter(Boolean);
   frameBar(B.parts.commands, lay.fr, cmds, command);
 }
@@ -848,6 +818,9 @@ function command(id) {
   if (id === 'step') return step(1);
   if (id === 'name') return startName();
   if (id === 'save') return saveName(B.el.querySelector('.bd-rename')?.value ?? '');
+  if (id === 'same' || id === 'other') return saveName(B.renaming.alike, id === 'same');
+  if (id === 'later') return putOff();
+  if (id === 'part') return partMoment();
   if (id === 'back') return escape();
 }
 function escape() {
@@ -861,12 +834,19 @@ function onKey(ev) {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
   if (ev.target instanceof HTMLInputElement && ev.target.classList.contains('bd-rename')) {
-    if (k === 'Enter') { ev.preventDefault(); saveName(ev.target.value); } else if (k === 'Escape') { ev.preventDefault(); escape(); }
+    if (k === 'Enter') {
+      ev.preventDefault();
+      // Typed over since it was asked back: a name like any other.
+      const alike = B.renaming?.alike && ev.target.value.trim() === B.renaming.alike;
+      saveName(ev.target.value, alike ? !ev.shiftKey : null);
+    } else if (k === 'Escape') { ev.preventDefault(); escape(); }
     return;
   }
   const done = () => ev.preventDefault();
   if (k === 'Escape') { done(); return escape(); }
   if (k === 'r' || k === 'R') { done(); return startName(); }
+  if (k === 'n' || k === 'N') { done(); return putOff(); }
+  if (k === 'x' || k === 'X') { done(); return partMoment(); }
   if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); return stepMoment(k === 'ArrowLeft' ? -1 : 1); }
   if (k === 'ArrowUp') { done(); return stepList(-1); }
   if (k === 'ArrowDown') { done(); return stepList(1); }

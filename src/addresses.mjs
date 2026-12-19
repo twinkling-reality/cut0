@@ -16,7 +16,7 @@ const table = {
   'speech-meta': of('speech-meta', [P], 'asset delivery mentions_name limit'),
   'people-moments': of('people-moments', [P], 'asset person strangers me_alone limit'),
   places: of('places', [P], 'asset place inferred_only max_gap_s limit'),
-  faces: of('faces', [P], 'version end_s'),
+  faces: of('faces', [P], 'version end_s clip at_s person'),
   presence: of('presence', [P, `${P}/<version>`], 'version scene'),
   coverage: of('coverage', [P], 'prefix source missing_only layer'),
   copies: of('copies', [P], 'asset'),

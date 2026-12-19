@@ -17,6 +17,7 @@
 // position bar), one line under each (the time in the film, or a stretch of a clip), and the
 // sentence is said once, on the right. FLAGS is always so: its reasons are not shown.
 //
+// Reads, from this daemon only: /api/board/findings (the checks that ran, and one check's findings a
 // /api/board/story (the film's parts, for the frame of the film at a time), /api/board/stills (the pictures)
 // /api/board/export-checks, /api/board/taste, /api/board/flags (a kind's proposals a page at a time,
 // when its row is chosen), /api/board/media (the clips' labels, for the rows of FLAGS),
@@ -30,6 +31,8 @@ import { fadeHead } from './fade.js';
 import { normalize, frameAsk } from './model.js';
 import { previewOf } from './canvas.js';
 import { setPicture } from './picture.js';
+import { clipLabels } from './clips.js';
+import { partOf, placeOf } from './checks.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
@@ -167,8 +170,6 @@ const KINDS = {
     rows: (f) => [num(f.detail?.recurring_group_size) != null && ['Group', plural(f.detail.recurring_group_size, 'recurring face')]],
   },
 };
-const ALIAS = { clip_used_twice: 'duplicate_footage' };
-const NOT_CHECKS = new Set(['song_joins', 'findings', 'total_issues', 'clip_used_twice', 'meant_twice', 'pieces_not_known']);
 const cap = (s) => { const t = String(s ?? '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
 const reasonOf = (f) => f.detail?.reason ?? f.reason ?? (typeof f.message === 'string' ? /\(([^)]+)\)\.?$/.exec(f.message)?.[1] : null) ?? null;
 const sameShort = (r) => (/overlapping/.test(r ?? '') ? 'Same stretch of one clip' : /detected moment/.test(r ?? '') ? 'Both from one detected moment' : /repeated take/.test(r ?? '') ? 'A take repeated within 2 s' : /speech/.test(r ?? '') ? 'Same words within 3 s' : 'Two clips in a row, one moment');
@@ -255,38 +256,19 @@ function plainMessage(m) {
 
 // ---------- the reads, made into lines ----------
 
-function partOf(x) {
-  const p = x?.pin?.part;
-  if (p) return { id: p.id ?? null, name: p.name ?? null };
-  const r = x?.ranges?.[0] ?? x?.clips?.[0] ?? null;
-  const id = x?.scene ?? x?.to_scene ?? r?.scene ?? null;
-  const name = x?.scene_name ?? x?.to_scene_name ?? r?.scene_name ?? null;
-  return id || name ? { id, name } : null;
-}
-function placeOf(x) {
-  return num(x?.pin?.film_s) ?? num(x?.at_s) ?? num(x?.film_at_s) ?? num(x?.film_in_s) ?? num(x?.ranges?.[0]?.film_in_s) ?? null;
-}
 function findingOf(kind, x) {
   const k = KINDS[kind];
   const line = k ? k.line(x) : plainMessage(x.message) || words(kind);
   return { kind, film_s: placeOf(x), part: partOf(x), line, rows: k ? k.rows(x).filter((r) => r && r[1]) : [], raw: x };
 }
+// The checks that ran, from how many each found: those that found something the most first, and those
+// that found nothing. What one found is read when it is first shown (readCheck).
 function checksOf(c) {
-  const by = new Map();
-  const add = (kind, x) => { if (!by.has(kind)) by.set(kind, []); by.get(kind).push(findingOf(kind, x)); };
-  for (const f of c?.findings ?? []) add(ALIAS[f.check] ?? f.check, f);
-  for (const x of c?.beat_sync?.off_beat_cuts ?? []) add('off_beat_cuts', x);
-  if (!by.has('gaps')) for (const x of c?.gaps ?? []) add('gaps', x);
-  if (!by.has('flash_frames')) for (const x of c?.flash_frames ?? []) add('flash_frames', x);
-  if (c?.counts && !('join_level_jump' in c.counts) && !by.has('loudness_jumps')) for (const x of c?.loudness_jumps ?? []) add('loudness_jumps', x);
-  for (const list of by.values()) list.sort((a, b) => (a.film_s ?? 1e12) - (b.film_s ?? 1e12));
-  const ran = new Set(Object.keys(c?.counts ?? {}).map((k) => ALIAS[k] ?? k).filter((k) => !NOT_CHECKS.has(k)));
-  if ('join_level_jump' in (c?.counts ?? {})) ran.delete('loudness_jumps');
-  for (const k of by.keys()) ran.add(k);
+  const n = new Map(c?.checks ?? []);
   const order = Object.keys(KINDS);
   const rank = (k) => (order.includes(k) ? order.indexOf(k) : order.length);
-  const kinds = [...ran].sort((a, b) => (by.get(b)?.length ?? 0) - (by.get(a)?.length ?? 0) || rank(a) - rank(b) || a.localeCompare(b));
-  return { by, found: kinds.filter((k) => by.get(k)?.length), nothing: kinds.filter((k) => !by.get(k)?.length) };
+  const kinds = [...n.keys()].sort((a, b) => n.get(b) - n.get(a) || rank(a) - rank(b) || a.localeCompare(b));
+  return { n, by: new Map(), asked: new Map(), found: kinds.filter((k) => n.get(k)), nothing: kinds.filter((k) => !n.get(k)) };
 }
 // The order of the film; what has no place in it last, as it came.
 const inFilm = (a, b) => (a.film_s ?? 1e12) - (b.film_s ?? 1e12);
@@ -392,10 +374,10 @@ const MORE = [
   { key: 'export', title: 'Export', reads: [(project) => `/api/board/export-checks?${new URLSearchParams({ project })}`], of: exportOf },
   { key: 'taste', title: 'Taste', reads: [(project) => `/api/board/taste?${new URLSearchParams({ project })}`], of: tasteOf },
   { key: 'flags', title: 'Flags', reads: [(project) => `/api/board/flags?${new URLSearchParams({ project, limit: '1' })}`], of: flagsOf },
-  { key: 'cut', title: 'Final Cut', reads: [(project) => `/api/board/readback?${new URLSearchParams({ project })}`, (project) => `/api/board/edit-table?${new URLSearchParams({ project })}`], of: cutOf },
+  { key: 'cut', title: 'Final Cut', reads: [(project) => `/api/board/readback?${new URLSearchParams({ project })}`, (project) => `/api/board/edit-table?${new URLSearchParams({ project, fields: 'row,rec_in', without: '.columns' })}`], of: cutOf },
 ];
 // Nothing has run when the daemon measured no cut at all and found nothing.
-const nothingRan = (c) => !c || (!(c.findings?.length) && !(c.beat_sync?.total) && !(c.gaps?.length) && !(c.flash_frames?.length) && !(c.counts?.total_issues));
+const nothingRan = (c) => !c?.any;
 
 const STATE = (n) => (n.verified ? 'verified' : n.status === 'answered' ? 'answered' : 'open');
 const STATES = [['open', 'Open'], ['answered', 'Answered'], ['verified', 'Verified']];
@@ -416,7 +398,7 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
   if (R || !api || !project) return;
   R = {
     api, project, title, onGoto, closed,
-    cont: null, notes: null, said: '', checks: { by: new Map(), found: [], nothing: [] },
+    cont: null, notes: null, said: '', checks: checksOf(null),
     // What the reads under CHECKS found, by heading, each once its read has answered.
     more: new Map(),
     // The clips' plain labels by clip, for stretches of the footage: null until asked for.
@@ -438,7 +420,7 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
   // The parts, for their pictures: those the film screen holds, else read beside the checks and
   // the notes, and not waited for.
   if (film) me.film = film;
-  else api.read(`/api/board/story?${new URLSearchParams({ project })}`).then(normalize).catch(() => false).then((film) => { if (R === me) { me.film = film; relist(); draw(); } });
+  else api.read(`/api/board/story?${new URLSearchParams({ project, without: 'checks' })}`).then(normalize).catch(() => false).then((film) => { if (R === me) { me.film = film; relist(); draw(); } });
   // The reads under CHECKS, not waited for. One that is refused or missing (a daemon from before
   // these reads) leaves its heading out, and nothing is said.
   for (const s of MORE) {
@@ -456,7 +438,7 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
   }
   // The film's shots, not waited for either. Without them a picture is as exact as its own read
   // makes it.
-  api.read(`/api/board/shots?${new URLSearchParams({ project })}`).then((s) => {
+  api.read(`/api/board/shots?${new URLSearchParams({ project, fields: 'index,row,clip,film_in_s,film_out_s,source_in_s,source_out_s' })}`).then((s) => {
     const list = (Array.isArray(s?.shots) ? s.shots : []).filter((x) => typeof x?.clip === 'string' && [x.film_in_s, x.film_out_s, x.source_in_s, x.source_out_s].every((v) => num(v) != null));
     return list.length ? { list, byRow: new Map(list.map((x) => [String(x.row), x])) } : false;
   }, () => false).then((shots) => {
@@ -467,21 +449,48 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
     draw();
   });
   const [cont, notes] = await Promise.all([
-    api.read(`/api/board/continuity?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
+    api.read(`/api/board/findings?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
     api.read(`/api/board/notes?${new URLSearchParams({ project })}`).catch((e) => ({ failed: e?.line ?? '' })),
   ]);
   if (R !== me) return;
   me.cont = cont;
   me.notes = notes;
-  me.checks = cont?.failed === undefined ? checksOf(cont) : { by: new Map(), found: [], nothing: [] };
+  me.checks = checksOf(cont?.failed === undefined ? cont : null);
   // At rest: the open notes when there are any, else the check with the most findings. What he
   // pressed while these were read stays as he pressed it.
   const first = notes?.notes ?? [];
   const row = first.some((n) => STATE(n) === 'open') ? 'note:open' : me.checks.found.length ? `check:${me.checks.found[0]}` : first.length ? `note:${STATE(first[0])}` : null;
   if (!me.his) me.open = row?.startsWith('check:') ? 'checks' : 'notes';
   me.row ??= row;
+  // Its check's findings with it, so that its list is there when it is drawn.
+  if (me.row?.startsWith('check:')) await readCheck(me.row.slice(6));
+  if (R !== me) return;
   relist();
   draw();
+}
+// One check's findings, a page at a time: with the first page where every one of them stands, so that
+// the list is as long as it is from the start; the page a finding is on when it comes into view.
+const CHECK_PAGE = 100;
+function readCheck(kind, i = 0) {
+  const me = R;
+  const set = me.checks;
+  const offset = Math.floor(i / CHECK_PAGE) * CHECK_PAGE;
+  const key = `${kind} ${offset}`;
+  if (!set.asked.has(key)) {
+    set.asked.set(key, me.api.read(`/api/board/findings?${new URLSearchParams({ project: me.project, check: kind, offset: String(offset), limit: String(CHECK_PAGE) })}`).then((r) => {
+      if (!set.by.has(kind)) set.by.set(kind, (r?.places ?? []).map(([film_s, part]) => ({ kind, film_s, part: r.parts?.[part] ?? null, line: '', rows: [], raw: null })));
+      const list = set.by.get(kind);
+      (r?.findings ?? []).forEach((x, k) => { if (list[offset + k]) Object.assign(list[offset + k], findingOf(kind, x)); });
+    }, () => { if (!set.by.has(kind)) set.by.set(kind, []); }));
+  }
+  return set.asked.get(key);
+}
+// The finding in the row's place, read if it is not: drawn again when it has come.
+function wantFinding(i) {
+  const me = R;
+  const x = me.list[i];
+  if (!x || x.raw) return;
+  readCheck(x.kind, i).then(() => { if (R === me && me.list[i] === x && x.raw) { relist(); drawSoon(); } });
 }
 
 export function closeReview() {
@@ -523,7 +532,7 @@ function notesList() { return (R.notes?.notes ?? []).map(noteOf); }
 function rowsOf() {
   const notes = R.notes?.notes ?? [];
   const noteRows = STATES.map(([k, text]) => ({ key: `note:${k}`, group: 'notes', text, count: notes.filter((n) => STATE(n) === k).length }));
-  const checkRows = R.checks.found.map((k) => ({ key: `check:${k}`, group: 'checks', kind: k, text: KINDS[k]?.name ?? words(k), count: R.checks.by.get(k).length }));
+  const checkRows = R.checks.found.map((k) => ({ key: `check:${k}`, group: 'checks', kind: k, text: KINDS[k]?.name ?? words(k), count: R.checks.n.get(k) }));
   const more = new Map();
   for (const [g, set] of R.more) more.set(g, set.found.map((k) => ({ key: `${g}:${k}`, group: g, kind: k, text: set.names[k]?.name ?? words(k), count: set.n(k) })));
   return { noteRows, checkRows, more };
@@ -575,8 +584,11 @@ function relist() {
   if (row.startsWith('note:')) {
     const k = row.slice(5);
     R.list = notesList().filter((n) => STATE(n.raw) === k).sort((a, b) => (a.film_s ?? 1e12) - (b.film_s ?? 1e12));
-  } else if (row.startsWith('check:')) R.list = R.checks.by.get(row.slice(6)) ?? [];
-  else R.list = R.more.get(groupOf(row))?.by.get(row.slice(row.indexOf(':') + 1)) ?? [];
+  } else if (row.startsWith('check:')) {
+    const kind = row.slice(6);
+    R.list = R.checks.by.get(kind) ?? [];
+    if (!R.checks.by.has(kind)) { const me = R; readCheck(kind).then(() => { if (R === me && me.row === row) { relist(); draw(); } }); }
+  }  else R.list = R.more.get(groupOf(row))?.by.get(row.slice(row.indexOf(':') + 1)) ?? [];
   const at = was?.id ? R.list.findIndex((x) => x.id === was.id) : R.list.indexOf(was);
   R.chosen = at >= 0 ? at : clamp(R.chosen, 0, Math.max(0, R.list.length - 1));
   for (const el of R.els.values()) el.remove();
@@ -644,22 +656,12 @@ function readFlags(kind) {
 }
 // The kind of flag whose stretches the middle box shows.
 const flagKind = () => (R.row?.startsWith('flags:') && R.more.has('flags') ? R.row.slice(6) : null);
+// What the clips of the stretches in hand are called, as the Library says it, asked by the clips' ids
+// (clips.js); without it the right box says the stretch alone.
 function readLabels() {
-  if (R.labels) return;
   const me = R;
-  me.labels = new Map();
-  (async () => {
-    for (let got = 0; ;) {
-      const r = await me.api.read(`/api/board/media?${new URLSearchParams({ project: me.project, kind: 'video', limit: '1000', offset: String(got) })}`);
-      const assets = r?.assets ?? [];
-      if (R !== me || !assets.length) return;
-      for (const c of assets) me.labels.set(c.id, c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);
-      got += assets.length;
-      relist();
-      draw();
-      if (got >= (r.matching ?? 0)) return;
-    }
-  })().catch(() => {});
+  me.labels ??= clipLabels({ api: me.api, project: me.project, changed: () => { if (R === me) { relist(); draw(); } } });
+  me.labels.want(me.list.filter((x) => x.clip).map((x) => x.clip.asset));
 }
 const labelOf = (x) => R.labels?.get(x.clip.asset) ?? null;
 
@@ -705,6 +707,8 @@ function asksOf(x) {
 // what names no moment and no part. `wanted`: a still not there yet is put among those to ask for.
 function pictureOf(x, place, wanted = true) {
   if (!x) return null;
+  // A finding not read yet.
+  if (!x.raw) return { img: null };
   const own = ownAsk(x);
   if (!own && x.film_s == null && x.shot == null && !x.part?.id) return null;
   // Its exact picture may come through the shots, then through the film's parts: until each is read
@@ -719,7 +723,7 @@ function draw() {
   if (!R?.el) return;
   const lay = layoutOf(innerWidth, innerHeight);
   const P = R.parts;
-  const n = R.cont && R.cont.failed === undefined && !nothingRan(R.cont) ? R.checks.found.reduce((s, k) => s + R.checks.by.get(k).length, 0) : null;
+  const n = R.cont && R.cont.failed === undefined && !nothingRan(R.cont) ? R.checks.found.reduce((s, k) => s + R.checks.n.get(k), 0) : null;
   // The film's name as on the film, then one count as in every view: what the checks found (the
   // notes are counted in their rows on the left). REVIEW is said once, in the row of views.
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: R.title ?? '' }), h('span', { class: 'rv-count', text: n == null ? '' : plural(n, 'finding') })], viewsRow('review'));
@@ -792,8 +796,8 @@ function drawList(lay) {
   Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h}px` });
   space.style.height = `${R.linesH}px`;
   let empty = space.querySelector(':scope > .rv-list-empty');
-  if (R.cont !== null && !R.list.length) {
-    const row = R.row ?? '';
+  const row = R.row ?? '';
+  if (R.cont !== null && !R.list.length && !(row.startsWith('check:') && !R.checks.by.has(row.slice(6)))) {
     if (!empty) empty = space.appendChild(h('p', { class: 'rv-pale rv-list-empty', 'data-empty': 'list' }));
     empty.textContent = !row || (row.startsWith('note:') && !(R.notes?.notes ?? []).length) ? 'No notes.' : row.startsWith('note:') ? (row === 'note:open' ? 'No open notes.' : row === 'note:answered' ? 'No answered notes.' : 'No verified notes.')
       : nothingRan(R.cont) ? 'No checks have run on this film yet.' : 'Nothing found.';
@@ -813,7 +817,7 @@ function drawList(lay) {
     }
     // A row reaches 8 past its words on each side for its band (review.css); a part's name does not.
     Object.assign(el.style, { transform: `translateY(${l.y}px)`, width: `${lay.list.w + (l.part != null ? 0 : 16)}px` });
-    if (l.part == null) drawLine(el, l.i, l.y + l.h > top && l.y < end);
+    if (l.part == null) { wantFinding(l.i); drawLine(el, l.i, l.y + l.h > top && l.y < end); }
   });
   for (const [k, el] of R.els) if (!seen.has(k)) { el.remove(); R.els.delete(k); }
   fadeHead(box);
@@ -983,6 +987,7 @@ function chosen() { return R.list[R.chosen] ?? null; }
 // check looks for, or the finding's own where its read gives one), then its facts. A note: who wrote it and when on one line, its words under
 // that, then its facts.
 function wordsOf(x) {
+  if (!x.raw) return [];
   const rows = [];
   if (x.film_s != null) rows.push(['Where', time(x.film_s), 'where']);
   // A stretch of the footage: its clip by its label, when it has one, and from when to when.
@@ -1025,6 +1030,7 @@ function wordsOf(x) {
 function drawChosen(lay, H) {
   const P = R.parts;
   const x = chosen();
+  wantFinding(R.chosen);
   const rw = lay.right.r - lay.right.x;
   P.words.replaceChildren(...(x ? wordsOf(x) : []));
   const pic = pictureOf(x, 'large');

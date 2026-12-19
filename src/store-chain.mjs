@@ -26,7 +26,7 @@ const CHECKPOINT_DOMAIN = 'cut0.startup-checkpoint.v1';
 const CHECKPOINT_MAX_BYTES = 64 * 1024;
 const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
-const ROW_SUM = (1n << 120n) - 1n;
+export const ROW_SUM = (1n << 120n) - 1n;
 const MOMENT_OBS = new Set(['speech.text', 'segment.moment', 'music.section', 'music.mark', 'sound.windows', 'vision.frames']);
 
 export const sha256 = (s) => crypto.hash('sha256', s, 'hex');
@@ -358,25 +358,34 @@ export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = f
   return { ok: true, events: n, head: prev, keyed, verified: { id: n, hash: prev, keyed }, dvStart, ...(turn === null ? {} : { since: turn }) };
 }
 
-// An order-free digest of each view table: its row count and a sum of row hashes.
+// An order-free digest of each view table: its row count and a sum of row hashes. So it is the same of
+// parts of a table, added up (store-parts.mjs).
+export function rowSum(row) {
+  const buf = crypto.hash('sha256', JSON.stringify(row), 'buffer');
+  return (buf.readBigUInt64BE(0) << 56n) | (buf.readBigUInt64BE(8) >> 8n);
+}
+export function tableSum(db, table, where = '', ...args) {
+  let sum = 0n;
+  let n = 0;
+  const stmt = db.prepare(`SELECT * FROM ${table} ${where}`);
+  stmt.setReturnArrays(true);
+  for (const row of stmt.iterate(...args)) {
+    sum = (sum + rowSum(row)) & ROW_SUM;
+    n++;
+  }
+  return { n, sum };
+}
+export const addSum = (a, b) => ({ n: a.n + b.n, sum: (a.sum + b.sum) & ROW_SUM });
+export const sumText = ({ n, sum }) => `${n}:${sum.toString(16)}`;
 export function viewDigests(db, onStep = null) {
   const out = {};
   for (const [i, t] of VIEW_TABLES.entries()) {
     onStep?.('compare', i + 1, VIEW_TABLES.length);
-    let sum = 0n;
-    let n = 0;
-    const stmt = db.prepare(`SELECT * FROM ${t}`);
-    stmt.setReturnArrays(true);
-    for (const row of stmt.iterate()) {
-      const buf = crypto.hash('sha256', JSON.stringify(row), 'buffer');
-      const v = (buf.readBigUInt64BE(0) << 56n) | (buf.readBigUInt64BE(8) >> 8n);
-      sum = (sum + v) & ROW_SUM;
-      n++;
-    }
-    out[t] = `${n}:${sum.toString(16)}`;
+    out[t] = sumText(tableSum(db, t));
   }
   return out;
 }
+export const digestsHash = (of) => sha256(JSON.stringify(VIEW_TABLES.map((t) => [t, of[t]])));
 
 export function snapshotViews(db) {
   const out = {};
@@ -750,6 +759,6 @@ export function rebuildViews(db, rebuildFn, onStep = null) {
   const after = viewDigests(db, onStep);
   return {
     changed: VIEW_TABLES.filter((t) => before[t] !== after[t]),
-    digestHash: sha256(JSON.stringify(VIEW_TABLES.map((t) => [t, after[t]]))),
+    digestHash: digestsHash(after),
   };
 }

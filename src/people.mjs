@@ -3,10 +3,15 @@
 // The faces found on this Mac (faces.mjs) are grouped into people once for a project, so that "Person 3"
 // is the same person wherever it is said, to the owner and to an agent alike. Held footage is left out
 //
+// A group is not a fact. Of each clip in one cut0 says whether the person in it is so near to the rest of the
+// group, and so far from anybody else, that it is sure of them (sureTracks), or whether it is only likely,
+// so that a group which took in somebody else does not read as one person.
+//
 // Where his words and the grouping disagree his words win: two people he named differently, and two he
 // parted, are never one. A face that is no longer found takes its words with it: no name is better than
 // a wrong one.
 import crypto from 'node:crypto';
+import { checkFace } from './presence-store.mjs';
 import { Refusal } from './refusal.mjs';
 import { overlaps } from './holds.mjs';
 import { forgettable } from './newest.mjs';
@@ -25,6 +30,12 @@ const SAME_FACE_AWAY = 0.3;
 // How many faces stand for a person, the clearest of a clip each.
 const MOST_FACES = 6;
 const RANK_ID = /^person-\d+$/;
+const SURE = 0.76;
+const CLEAR_OF_NEXT = 0.85;
+// A group is taken for one person when this much of it is sure.
+const ONE_PERSON = 0.66;
+// Somebody who was in one clip alone and is nearly near enough may be the person too.
+const MAYBE = 1.1;
 
 const keyOfFace = (f, more = '') => `pk_${crypto.createHash('sha256').update(`${f.asset}:${Math.round((Number(f.t) || 0) * 10)}${more}`).digest('hex').slice(0, 10)}`;
 const middle = (box) => (Array.isArray(box) && box.length >= 4 ? [box[0] + box[2] / 2, box[1] + box[3] / 2] : null);
@@ -75,6 +86,7 @@ function facesFound(store, project, ctx, { extractor = null } = {}) {
 
 // ---------- what the owner said, laid over the grouping ----------
 
+// said: [{ event, act: 'name' | 'join' | 'part' | 'later', key, faces, row?, with?, out? }], in order.
 function arrangeBy(said, { threshold, canonical }) {
   return (groups) => {
     const list = groups.map((tracks) => ({ tracks: new Set(tracks), names: new Map() }));
@@ -107,12 +119,15 @@ function arrangeBy(said, { threshold, canonical }) {
       for (const t of theirs) apart.push([mine, t]);
       const out = new Set(theirs);
       const rest = [...g.tracks].filter((t) => t !== mine && !out.has(t));
+      // Of two he joined, whoever is like the one need not be like the other.
+      const middles = (list) => (g.pieces ?? [g.tracks]).map((piece) => list.filter((t) => piece.has(t))).filter((x) => x.length).map(centroidOf);
+      const nearest = (t, all) => Math.min(...all.map((m) => l2Distance(t.centroid, m)));
       let keep = [mine, ...rest];
       let gone = [...out];
       for (let round = 0; round < 5; round++) {
-        const [a, b] = [centroidOf(round ? keep : [mine, ...keep]), centroidOf(gone)];
+        const [a, b] = [middles(round ? keep : [mine, ...keep]), centroidOf(gone)];
         const [fa, fb] = [framesOf([mine]), framesOf(out)];
-        const to = rest.filter((t) => !clash(t, fb) && (clash(t, fa) || l2Distance(t.centroid, b) < l2Distance(t.centroid, a) - 0.01));
+        const to = rest.filter((t) => !clash(t, fb) && (clash(t, fa) || l2Distance(t.centroid, b) < nearest(t, a) - 0.01));
         const next = [...out, ...to];
         if (next.length === gone.length && next.every((t) => gone.includes(t))) break;
         gone = next;
@@ -145,11 +160,17 @@ function arrangeBy(said, { threshold, canonical }) {
         const [a, b] = [first(s.faces), first(s.with)];
         const [ga, gb] = [a && groupOf(a), b && groupOf(b)];
         if (!ga || !gb || ga === gb) continue;
+        // One person by his word, however little the two look alike: each is held beside its own.
+        ga.pieces = [ga, gb].flatMap((g) => g.pieces ?? [new Set(g.tracks)]);
         for (const t of gb.tracks) ga.tracks.add(t);
         for (const [k, n] of gb.names) if (!ga.names.size) ga.names.set(k, n);
         for (let i = apart.length - 1; i >= 0; i--) if (ga.tracks.has(apart[i][0]) && ga.tracks.has(apart[i][1])) apart.splice(i, 1);
         ga.joined = true;
+        ga.asked ||= gb.asked;
         list.splice(list.indexOf(gb), 1);
+      } else if (s.act === 'later') {
+        const track = first(s.faces);
+        if (track) groupOf(track).asked = true;
       } else if (s.act === 'part') {
         const mine = first(s.faces);
         const theirs = [...new Set((s.out ?? []).map(trackOf).filter((t) => t && t !== mine))];
@@ -161,15 +182,63 @@ function arrangeBy(said, { threshold, canonical }) {
     }
     return list.filter((g) => g.tracks.size).map((g) => {
       const named = [...g.names.values()].sort((a, b) => b.event - a.event)[0] ?? null;
-      return { tracks: [...g.tracks], said: { tracks: [...g.tracks], name: named?.row ?? null, key: named?.key ?? null, joined: !!g.joined } };
+      return { tracks: [...g.tracks], said: { tracks: [...g.tracks], name: named?.row ?? null, key: named?.key ?? null, joined: !!g.joined, pieces: g.pieces ?? null, asked: !!g.asked } };
     });
   };
+}
+
+// ---------- how sure it is ----------
+
+const dot = (a, b) => { let s = 0; for (let k = 0; k < a.length; k++) s += a[k] * b[k]; return s; };
+const apartBy = (cos) => Math.sqrt(Math.max(0, 2 - 2 * cos));
+
+// Of the tracks of one person, those that are surely of one and the same. from: the tracks it is asked of,
+// which are theirs by definition; without them it goes by what most of the group is like. others: the
+// middles of the other people.
+export function sureTracks(tracks, others, threshold, from = []) {
+  const next = new Map(tracks.map((t) => [t, null]));
+  const nextTo = (t) => { if (next.get(t) === null) next.set(t, others.reduce((least, m) => Math.min(least, apartBy(dot(t.centroid, m))), 2)); return next.get(t); };
+  const weight = (t) => Math.sqrt(t.items.length);
+  const grow = (start, always) => {
+    let core = new Set(start);
+    for (let round = 0; round < 6 && core.size; round++) {
+      const sum = new Float64Array(tracks[0].centroid.length);
+      for (const t of core) for (let k = 0; k < sum.length; k++) sum[k] += weight(t) * t.centroid[k];
+      const whole = dot(sum, sum);
+      const to = new Set(always);
+      for (const t of tracks) {
+        // Beside the rest of them, not beside itself.
+        const own = core.has(t) ? weight(t) : 0;
+        const p = dot(t.centroid, sum);
+        const rest = whole - 2 * own * p + own * own;
+        if (rest < 1e-6) continue;
+        const d = apartBy((p - own) / Math.sqrt(rest));
+        if (d <= SURE * threshold && d <= CLEAR_OF_NEXT * nextTo(t)) to.add(t);
+      }
+      const still = to.size === core.size && [...to].every((t) => core.has(t));
+      core = to;
+      if (still) break;
+    }
+    return core;
+  };
+  const group = grow(tracks, []);
+  if (!from.length) return group;
+  const mine = grow(from, from);
+  return group.size >= ONE_PERSON * tracks.length && from.every((t) => group.has(t)) ? new Set([...group, ...mine]) : mine;
+}
+
+// The clips of one person that are only likely theirs: those where most of the looks are of no sure track.
+// Somebody seen in one clip is who they are.
+function likelyClips(tracks, sure) {
+  const n = new Map();
+  for (const t of tracks) { const c = n.get(t.asset) ?? [0, 0]; c[sure.has(t) ? 0 : 1] += t.items.length; n.set(t.asset, c); }
+  return n.size < 2 ? new Set() : new Set([...n].filter(([, [yes, no]]) => no > yes).map(([asset]) => asset));
 }
 
 // ---------- the people of a project ----------
 
 const kept = forgettable();
-const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), seenBy: () => [], named: () => new Map(), byKey: () => null, at: () => null, since: 0 });
+const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), seenBy: () => [], named: () => new Map(), byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), at: () => null, since: 0 });
 
 function mark(store, project) {
   const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
@@ -189,7 +258,7 @@ function group(store, project, found, said, ctx) {
     let key = s.key ?? keyOfFace(best);
     if (taken.has(key)) key = keyOfFace(best, JSON.stringify(best.box ?? cl.id));
     taken.add(key);
-    return { ...cl, person_key: key, name: s.name, joined: s.joined, tracks: s.tracks };
+    return { ...cl, person_key: key, name: s.name, joined: s.joined, pieces: s.pieces, asked: s.asked, tracks: s.tracks };
   });
 }
 
@@ -207,6 +276,17 @@ export function peopleOf(store, project, { extractor = null } = {}) {
   const ctx = createProjectContext(store, project, { owner: true, seen: () => true, shown: () => true });
   const found = facesFound(store, project, ctx, { extractor });
   const people = group(store, project, found, saidOf(store, project), ctx);
+  const { threshold } = faceRules(found.source === FINER).how;
+  const middles = people.filter((p) => p.tracks.length > 1).map((p) => ({ p, at: centroidOf(p.tracks) }));
+  const othersOf = (p) => middles.filter((m) => m.p !== p).map((m) => m.at);
+  const sureOf = (p, from = []) => new Set((p.pieces ?? [p.tracks]).flatMap((piece) => {
+    const its = p.tracks.filter((t) => p.tracks === piece || piece.has(t));
+    return its.length > 1 ? [...sureTracks(its, othersOf(p), threshold, from.filter((t) => its.includes(t)))] : its;
+  }));
+  for (const p of people) {
+    const likely = likelyClips(p.tracks, sureOf(p));
+    for (const c of p.clips) if (likely.has(c.asset)) c.likely = true;
+  }
   let keys = null;
   const value = {
     enabled: true, source: found.source, rules: faceRules(found.source === FINER), people,
@@ -228,6 +308,18 @@ export function peopleOf(store, project, { extractor = null } = {}) {
       if (hit) return hit;
       if (!keys) { keys = new Map(); for (const p of people) for (const a of p.appearances) { const x = keyOfFace(a); keys.set(x, keys.has(x) ? null : p); } }
       return keys.get(key) ?? null;
+    },
+    // A person, asked by clips they are known to be in: the clips that are sure beside those and the ones that
+    // are only likely, the second also of somebody seen in one clip alone who may be them: { likely: Set,
+    // maybe: [person] }.
+    beside({ id }, clips) {
+      const p = people.find((x) => x.id === id);
+      const sure = sureOf(p, p.tracks.filter((t) => clips.includes(t.asset)));
+      const core = centroidOf(sure.size ? [...sure] : p.tracks);
+      const looks = new Set(p.tracks.flatMap((t) => t.items.map((x) => `${x.asset}:${x.t}`)));
+      const maybe = people.filter((q) => q !== p && q.tracks.length === 1 && !(q.name && p.name)
+        && apartBy(dot(q.tracks[0].centroid, core)) <= MAYBE * threshold && !q.tracks[0].items.some((x) => looks.has(`${x.asset}:${x.t}`)));
+      return { likely: likelyClips(p.tracks, sure), maybe };
     },
     at: (face) => people.find((p) => p.tracks.some((t) => t.asset === ctx.canonicalAsset(face.asset) && t.items.some((x) => isFace(x, face)))) ?? null,
   };
@@ -293,9 +385,10 @@ export function shownFace(person) {
 
 const NONE_YET = 'cut0 has found no such person in this film: read the people again, the numbers move when footage comes in.';
 function personOf(people, input, field) {
+  const face = checkFace(input?.[field === 'with' ? 'withFace' : 'face']);
   const raw = input?.[field];
   const id = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  const p = people.people.find((x) => x.id === id) ?? people.byKey(id);
+  const p = face ? people.at(face) : people.people.find((x) => x.id === id) ?? people.byKey(id);
   if (!p) throw new Refusal({ field, fix: NONE_YET }, 404);
   return p;
 }
@@ -311,6 +404,19 @@ export function namedFace(store, project, { person, face = null }) {
     return null;
   }
   return { key: p.name?.person ?? p.person_key, faces: facesFor(p) };
+}
+
+// The id of somebody else who has this name already, or null.
+export function namedAlike(store, project, { person, face, name }) {
+  const people = peopleOf(store, project);
+  const me = personOf(people, { person, face }, 'person');
+  const word = name.trim().toLowerCase();
+  return people.people.find((p) => p !== me && p.name?.name.trim().toLowerCase() === word)?.id ?? null;
+}
+
+export function laterFaces(store, project, input) {
+  const p = personOf(peopleOf(store, project), input, 'person');
+  return { key: p.person_key, faces: facesFor(p) };
 }
 
 export function joinedFaces(store, project, input) {

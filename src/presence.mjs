@@ -12,13 +12,14 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
 import { sampleOf } from './faces.mjs';
 import { onScreen, onScreenOfList, seenIn, withPieces } from './on-screen.mjs';
-import { namesFor, openNames, peopleOf } from './people.mjs';
+import { namesFor, openNames, peopleOf, shownFace } from './people.mjs';
 import { readerKey } from './reader-key.mjs';
 import { FILM } from './scenes.mjs';
 import { SUBJECT_LABELS } from './footage/common.mjs';
 import { ZERO } from './scene-tree.mjs';
-import { filmLines, standsOut } from './presence-words.mjs';
+import { changeLines, changesOf, filmLines, standsOut } from './presence-words.mjs';
 import { seenSpans, stepOf } from './seen-spans.mjs';
+import { maySpeech, spokenOf, SPOKEN_LEFT_OUT } from './spoken-of.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { forgettable } from './newest.mjs';
 
@@ -195,12 +196,14 @@ function buildAssetSignals(ctx) {
   for (const cl of people) {
     const name = visibleNames.get(cl.id)?.name ?? null;
     const { sample, box } = isOwner ? sampleOf(store, project, cl) : { sample: null, box: null };
+    // For the owner, the face a person is shown by: what he says of them is said of that face.
+    const face = isOwner ? shownFace(cl) : null;
     for (const c of cl.clips) {
       for (const span of open(c.asset, c.ranges)) {
         addInterval(ensure(c.asset).people, cl.id, {
           label: name ?? cl.id, name, named: !!name,
-          ...(sample ? { sample_still: sample } : {}), ...(box ? { sample_box: box } : {}),
-          sources: ['vision.faces'],
+          ...(sample ? { sample_still: sample } : {}), ...(box ? { sample_box: box } : {}), ...(face ? { face } : {}),
+          ...(c.likely ? { likely: true } : {}), sources: ['vision.faces'],
         }, span);
       }
     }
@@ -352,20 +355,23 @@ function buildAssetSignals(ctx) {
     sig.anyone = mergeIntervals([...sig.someone, ...[...sig.people.values()].flatMap((e) => e.merged)]);
   }
 
+  // Who is in how much of all the footage, what in how many of its clips, and the words they go by.
   const totals = new Map();
   const clipsWith = new Map();
+  const called = { people: new Map([...visibleNames].map(([id, row]) => [id, row.name])), things: new Map() };
   for (const [asset, sig] of signals) {
     const film = assetById.get(asset)?.type === 'video';
     for (const e of sig.people.values()) {
       const t = totals.get(e.id) ?? { id: e.id, label: e.label, name: e.name ?? null, seconds: 0 };
       if (film) t.seconds += sumIntervals(e.merged);
       totals.set(e.id, t);
+      if (e.named) called.people.set(e.id, e.name);
     }
-    for (const e of [...sig.objects.values(), ...sig.places.values()]) clipsWith.set(e.id, (clipsWith.get(e.id) ?? 0) + 1);
+    for (const e of [...sig.objects.values(), ...sig.places.values()]) { clipsWith.set(e.id, (clipsWith.get(e.id) ?? 0) + 1); if (!/^geo:/.test(e.id) && !/^-?\d/.test(e.label)) called.things.set(e.id, e.label); }
   }
   const footage = { people: [...totals.values()].map((t) => ({ ...t, seconds: round2(t.seconds) })).sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label)), things: clipsWith, clips: assets.filter((a) => a.type === 'video' || a.type === 'image').length };
 
-  return { assets, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats, footage };
+  return { assets, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats, footage, called, asked: new Set(people.filter((p) => p.asked).map((p) => p.id)) };
 }
 
 function makeAccumulator() {
@@ -397,7 +403,9 @@ function recordStretch(acc, x, sig) {
           ...(e.cell ? { cell: e.cell } : {}),
           ...(e.sample_still ? { sample_still: e.sample_still } : {}),
           ...(e.sample_box ? { sample_box: e.sample_box } : {}),
+          ...(e.face ? { face: e.face } : {}),
           intervals: [],
+          likely: [], // the stretches of clips where it is only likely that it is them
           clips: 0,
           assets: new Set(),
           sources: new Set(),
@@ -405,6 +413,7 @@ function recordStretch(acc, x, sig) {
         acc[kind].set(id, target);
       }
       target.intervals.push(...at);
+      if (e.likely) target.likely.push(...at);
       target.clips += 1;
       target.assets.add(x.asset);
       for (const s of e.sources) target.sources.add(s);
@@ -436,7 +445,9 @@ function finalizePresence(acc, durationS) {
         ...(e.cell ? { cell: e.cell } : {}),
         ...(e.sample_still ? { sample_still: e.sample_still } : {}),
         ...(e.sample_box ? { sample_box: e.sample_box } : {}),
+        ...(e.face ? { face: e.face } : {}),
         seconds,
+        ...(e.likely.length ? { only_likely_s: round2(sumIntervals(mergeIntervals(e.likely))) } : {}),
         share: durationS > 0 ? round3(Math.min(1, seconds / durationS)) : 0,
         clips: e.clips,
         assets: e.assets.size,
@@ -482,9 +493,10 @@ function playedBy(ctx, film, ref, scope) {
   if (file?.shots?.length) {
     const shots = plays.matched(file);
     const list = onScreenOfList(ctx, shots, plays.placeOf(file.project, shots, file.fps ?? null, file.fcp?.sequence ?? null));
-    return { res, ...list, stretches: withPieces(ctx, list.stretches, plays.shownBy(id)?.pieces ?? []), listed: true };
+    const stretches = withPieces(ctx, list.stretches, plays.shownBy(id)?.pieces ?? []);
+    return { res, ...list, stretches, listed: true, under: stretches };
   }
-  return { res, stretches: onScreen(ctx, res, { isOwner }), duration: res.duration.toNumber(), open: 0 };
+  return { res, stretches: onScreen(ctx, res, { isOwner }), get under() { return onScreen(ctx, res, { isOwner, under: true }); }, duration: res.duration.toNumber(), open: 0 };
 }
 const versionPresence = (played, signals) => {
   const acc = recordAll(played.stretches, signals);
@@ -524,7 +536,7 @@ function filmPlays(ctx, film, { newest = false, opsCounter = { count: 0 } } = {}
     const moved = (list_) => list_.map((x) => ({ ...x, at: x.at + at, end: x.end + at }));
     const seconds = exp ? exp.duration.toNumber() : list.duration;
     filmEnd = Math.max(filmEnd, at + seconds);
-    return { n, at, seconds, ...(branch ? { branch } : {}), stretches: file ? moved(file.stretches) : onScreen(ctx, exp, { isOwner }) };
+    return { n, at, seconds, ...(branch ? { branch } : {}), stretches: file ? moved(file.stretches) : onScreen(ctx, exp, { isOwner }), under: file ? moved(file.under) : onScreen(ctx, exp, { isOwner, under: true }) };
   });
   return { parts, seconds: filmEnd };
 }
@@ -534,6 +546,32 @@ function pickOf(ctx, n) {
   return /^b\d+$/.test(p?.pick?.id ?? '') ? p.pick.id : null;
 }
 const newestIn = (ctx, scene) => ctx.store.listBranches({ project: ctx.project, scene }).filter((b) => readable(ctx, b)).at(-1)?.id ?? null;
+
+// Who and what is said in what plays: for the owner always, for an agent where he shares what people say.
+function spokenIn(ctx, stretches, called) {
+  return maySpeech(ctx.reader, ctx.project) ? { spoken: spokenOf(ctx, stretches, called) } : { spoken_left_out: SPOKEN_LEFT_OUT };
+}
+
+// The version a version is held beside: the one it says it was made from, else the one before it in its part.
+function versionBefore(ctx, branch) {
+  const seen = (b) => b && b.project === ctx.project && (ctx.reader.owner || ctx.reader.seen(ctx.project, b.class));
+  const b = ctx.store.getBranch(branch);
+  if (!b) return null;
+  const from = b.parent ? ctx.store.getBranch(b.parent) : null;
+  if (seen(from) && from.scene === b.scene) return { b: from, why: 'made from it' };
+  const num = (x) => Number(x.id.slice(1));
+  const last = ctx.store.listBranches({ project: ctx.project, scene: b.scene }).filter((x) => seen(x) && num(x) < num(b)).sort((x, y) => num(y) - num(x))[0];
+  return last ? { b: last, why: 'the one before it in its part' } : null;
+}
+function besideBefore(ctx, film, scope, signals, footage, id, now) {
+  const before = versionBefore(ctx, id);
+  if (!before) return {};
+  let was;
+  try { was = versionPresence(playedBy(ctx, film, before.b.id, scope), signals); } catch (e) { if (e instanceof Refusal) return {}; throw e; }
+  if (!(was.duration_s > 0)) return {};
+  const changed = changesOf(now, was);
+  return { before: { version: before.b.id, label: before.b.label ?? null, why: before.why, duration_s: was.duration_s, nobody_at_end_s: was.nobody_at_end_s, ...changed, lines: changeLines(now, was, changed, { footage: footage.people }) } };
+}
 
 // What stands out in a version as it is now, for the agent that just saved it: at most two lines
 // [{ key, text }], from what is known already. Nothing when the owner turned it off.
@@ -570,9 +608,19 @@ export function filmSaid(store, project, reader = OWNER_READER, { safe = (x) => 
   return filmLines({ ...finalizePresence(acc, plays.seconds), ...nobodyIn(acc, plays.seconds) }, project, safe, none ? plays.parts.map((p) => p.branch) : null);
 }
 
+export function playedInFilm(store, project, reader = OWNER_READER) {
+  const ctx = createProjectContext(store, project, reader);
+  const out = new Map();
+  for (const x of filmPlays(ctx, filmForReader(ctx)).parts.flatMap((p) => p.stretches)) if (x.asset) out.set(x.asset, [...(out.get(x.asset) ?? []), x]);
+  return out;
+}
+
+const MOST_ASKED = 4;
+const LEAST_ASKED_S = 10;
 const presenceMemo = forgettable();
 
-export function presenceOfProject(store, project, { version = null, scene = null, reader = OWNER_READER } = {}) {
+// versions: false leaves every version's own presence out, which a view of the film does not show.
+export function presenceOfProject(store, project, { version = null, scene = null, reader = OWNER_READER, versions = true } = {}) {
   checkProjectId(project, 'project');
   store.needProject(project);
   const isOwner = !!reader.owner;
@@ -585,12 +633,12 @@ export function presenceOfProject(store, project, { version = null, scene = null
   if (!cache) { cache = { head: null, byKey: new Map() }; presenceMemo.set(store, cache); }
   const headHash = store.head().hash;
   if (cache.head !== headHash) { cache.head = headHash; cache.byKey.clear(); }
-  const key = `${project}\0${version ?? ''}\0${scene ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${reader.seen(project, 'P') ? '1' : '0'}`;
+  const key = `${project}\0${version ?? ''}\0${scene ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${reader.seen(project, 'P') ? '1' : '0'}\0${maySpeech(reader, project) ? '1' : '0'}\0${versions ? '1' : '0'}`;
   if (cache.byKey.has(key)) return cache.byKey.get(key);
 
   const ctx = createProjectContext(store, project, reader);
   const film = filmForReader(ctx);
-  const { assets, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats } = assetSignals(ctx);
+  const { assets, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats, footage, called, asked } = assetSignals(ctx);
 
   let requestedSceneId = null;
   if (scene) {
@@ -615,15 +663,17 @@ export function presenceOfProject(store, project, { version = null, scene = null
 
   // Evaluate film & parts, tracking every source interval used anywhere in the film.
   const filmAcc = makeAccumulator();
+  const filmUnder = [];
   const usedByAsset = new Map();
   const parts = [];
   const flatVersions = [];
   const plays = filmPlays(ctx, film);
   const filmDurationS = plays.seconds;
 
-  for (const { n, branch, at: startAt, seconds: partDur, stretches } of plays.parts) {
+  for (const { n, branch, at: startAt, seconds: partDur, stretches, under } of plays.parts) {
     const allowedForReader = isOwner || !scope || scope.scenes.has(n.id);
     if (allowedForReader) {
+      filmUnder.push(...under);
       const partAcc = recordAll(stretches.map((x) => ({ ...x, at: x.at - startAt, end: x.end - startAt })), signals);
       for (const x of stretches) {
         recordStretch(filmAcc, x, x.asset ? signals.get(x.asset) : null);
@@ -633,7 +683,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
       if (!requestedSceneId || requestedSceneId === FILM || requestedSceneId === n.id) {
         const partVersions = [];
         // An agent that asks for one version is given that one.
-        for (const br of version && !isOwner ? [] : branchesByScene.get(n.id) ?? []) {
+        for (const br of versions && (isOwner || !version) ? branchesByScene.get(n.id) ?? [] : []) {
           try {
             const played = playedBy(ctx, film, br.id, scope);
             const vOut = {
@@ -672,7 +722,9 @@ export function presenceOfProject(store, project, { version = null, scene = null
       label: res.label ?? version,
       scene: res.scene ?? null,
       ...versionPresence(played, signals),
+      ...spokenIn(ctx, played.under, called),
     };
+    if (/^b\d+$/.test(res.ref ?? version)) Object.assign(requestedVersion, besideBefore(ctx, film, scope, signals, footage, res.ref ?? version, requestedVersion));
   }
 
   // Unused footage breakdown: remaining intervals of every project video asset not played in the film.
@@ -702,7 +754,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
     }
   }
 
-  const filmPresence = { ...finalizePresence(filmAcc, filmDurationS), ...nobodyIn(filmAcc, filmDurationS) };
+  const filmPresence = { ...finalizePresence(filmAcc, filmDurationS), ...nobodyIn(filmAcc, filmDurationS), ...spokenIn(ctx, filmUnder, called) };
   const unusedPresence = { ...finalizePresence(unusedAcc, unusedTotalS), assets: unusedAssetCount };
   // Names he gave before cut0 kept whose face they were given to: on nobody, for him to give again.
   const names_open = isOwner ? openNames(store, project) : [];
@@ -715,9 +767,14 @@ export function presenceOfProject(store, project, { version = null, scene = null
       .map((c) => ({ cell: c.cell, lat: c.lat, lon: c.lon, assets: c.assets, seconds: round2(c.seconds), ...(c.sample_still ? { sample_still: c.sample_still } : {}) }))
     : [];
 
+  // The few who are in the most footage and have no name: the ones worth asking the owner for, until he
+  // gives one or says not now. Those after them are never asked for.
+  const nameless = isOwner ? footage.people.slice(0, MOST_ASKED).filter((p) => !p.name && p.seconds >= LEAST_ASKED_S && !asked.has(p.id)).map((p) => p.id) : [];
+
   const out = {
     project,
     vision_faces_enabled: facesEnabled,
+    ...(isOwner ? { who_is: nameless } : {}),
     named_people: namedPeople,
     ...(isOwner && names_open.length ? { names_open } : {}),
     named_places: namedPlaces,

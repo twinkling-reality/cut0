@@ -10,7 +10,7 @@ import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
+import { createProjectContext, filmNow, expandSegments, resolveRef } from './compare.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { readerKey } from './reader-key.mjs';
@@ -413,8 +413,7 @@ export function measureReferenceAsset(store, project, assetId, { reader = OWNER_
 export function measureVersionForReference(store, project, versionRef, { reader = OWNER_READER } = {}) {
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
-  const ctx = createProjectContext(store, project, reader);
-  const film = filmForReader(ctx);
+  const { ctx, film } = filmNow(store, project, reader);
   const opsCounter = { count: 0 };
 
   let items = [];

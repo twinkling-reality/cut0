@@ -43,7 +43,7 @@ import { filmUsesByAsset } from './moments.mjs';
 import { boardFind } from './board-find.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { keepsOf } from './keeps.mjs';
-import { attachJsonBuf } from './media.mjs';
+import { lazyJson } from './media.mjs';
 import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs';
 import { folderProgress } from './ingest/owner.mjs';
 import { failedKinds } from './ingest/again.mjs';
@@ -101,6 +101,23 @@ const inFolder = (filePath, dir) => {
   const parent = path.dirname(path.resolve(filePath));
   return parent === dir || parent.startsWith(dir === '/' ? '/' : `${dir}/`);
 };
+
+// The media read's short rows: how many at a time, and what each tells of its clip, as bits in this
+const INDEX_MOST = 10000;
+const INDEX_BITS = { 'speech.text': (row) => row.has.includes('speech.text'), 'sound.labels': (row) => row.has.includes('sound.labels'), 'meta.taken': (row) => row.has.includes('meta.taken'),
+  used: (row) => !!row.film?.uses?.length, labeled: (row) => !!row.label_source && row.label_source !== 'filename' && !!String(row.label ?? '').trim() };
+const IDS_MOST = 120;
+
+// Two shorter forms of the media read, for a view that must not wait on everything found in every clip:
+//   index=1   every clip in one short row, up to INDEX_MOST at a time: its id, its shape and its day
+//   ids=a,b   up to IDS_MOST clips by their ids, each as the whole read gives it, and no facets
+export function shortRows(rows) {
+  const bits = Object.values(INDEX_BITS);
+  const tables = { shapes: new Map(), days: new Map() };
+  const at = (table, key) => { if (!table.has(key)) table.set(key, table.size); return table.get(key); };
+  const clips = rows.map((row) => [row.asset.id, at(tables.shapes, `${row.asset.width ?? 0} ${row.asset.height ?? 0}`), at(tables.days, row.day ?? null), bits.reduce((sum, is, i) => sum + (is(row) ? 2 ** i : 0), 0)]);
+  return { bits: Object.keys(INDEX_BITS), shapes: [...tables.shapes.keys()].map((x) => x.split(' ').map(Number)), days: [...tables.days.keys()], clips };
+}
 
 // ingestWait(): why ingest waits now (its load or memory gate), or null. ingest: the daemon's, for what
 // failed and whether the tools it needs are here now (ingest/needs.mjs); none without one.
@@ -338,6 +355,36 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     return entry;
   }
 
+  // One clip as the media read gives it: everything found in it.
+  function clipOf(row, project) {
+    const soundStatus = row.asset.media?.sound_status ?? row.asset.sound_status ?? null;
+    const note = row.asset.media?.note ?? null;
+    return {
+      ...card(row.asset, project),
+      ...(soundStatus ? { sound_status: soundStatus } : {}),
+      ...(note ? { note } : {}),
+      file: row.file, name: row.name, label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
+      day: row.day, device: row.device, place: row.place, held: row.held,
+      uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
+      film: row.film, folder: row.folder, tags: row.tags,
+      seen: row.seen,
+      people: row.people,
+      motion: row.motion,
+      loudness: row.loudness,
+      sound: row.sound,
+      quality: row.quality,
+      vlm: row.vlm,
+      moments: row.moments,
+      analyzers: row.analyzers,
+    };
+  }
+
+  function idsOf(q) {
+    if (!q.has('ids')) return null;
+    const ids = q.get('ids').split(',');
+    if (ids.length > IDS_MOST || ids.some((x) => !/^a[0-9a-f]{16}$/.test(x))) throw new Refusal({ field: 'ids', fix: `ids is up to ${IDS_MOST} clip ids with commas between them.` });
+    return new Set(ids);
+  }
   function media(q) {
     const project = q.get('project');
     checkProjectId(project, 'project');
@@ -364,6 +411,18 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const limit = Math.min(1000, Math.max(1, Number(q.get('limit') ?? 200) || 200));
     const offset = Math.max(0, Number(q.get('offset') ?? 0) || 0);
     const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(f === 'seen' || f === 'camera_motion' || f === 'framing' ? String(v).toLowerCase() : v)));
+    const only = idsOf(q);
+    const hits = rows.filter((row) => keep(row, null) && (!only || only.has(row.asset.id))).sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
+    const kept = (body) => {
+      if (mediaRespCache.size >= 32) mediaRespCache.delete(mediaRespCache.keys().next().value);
+      mediaRespCache.set(respKey, body);
+      return body;
+    };
+    if (q.get('index') === '1') {
+      const far = Math.min(INDEX_MOST, Math.max(1, Number(q.get('limit') ?? INDEX_MOST) || INDEX_MOST));
+      return kept({ project, sources, total: rows.length, matching: hits.length, offset, limit: far, ...shortRows(hits.slice(offset, offset + far)) });
+    }
+    if (only) return { project, sources, total: rows.length, matching: hits.length, assets: hits.map((row) => clipOf(row, project)) };
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.
     const facets = {};
     const placeNames = store.placeNameMap?.(project) ?? new Map();
@@ -391,38 +450,13 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         return out;
       });
     }
-    const hits = rows.filter((row) => keep(row, null)).sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
     const body = {
       project, sources, total: rows.length, matching: hits.length, offset, limit, filters: Object.fromEntries(Object.entries(filters).map(([k, v]) => [k, [...v]])), facets,
       people,
       ...(faceClustering ? { face_clustering: faceClustering } : {}),
-      assets: hits.slice(offset, offset + limit).map((row) => {
-        const soundStatus = row.asset.media?.sound_status ?? row.asset.sound_status ?? null;
-        const note = row.asset.media?.note ?? null;
-        return {
-          ...card(row.asset, project),
-          ...(soundStatus ? { sound_status: soundStatus } : {}),
-          ...(note ? { note } : {}),
-          file: row.file, name: row.name, label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
-          day: row.day, device: row.device, place: row.place, held: row.held,
-          uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
-          film: row.film, folder: row.folder, tags: row.tags,
-          seen: row.seen,
-          people: row.people,
-          motion: row.motion,
-          loudness: row.loudness,
-          sound: row.sound,
-          quality: row.quality,
-          vlm: row.vlm,
-          moments: row.moments,
-          analyzers: row.analyzers,
-        };
-      }),
+      assets: hits.slice(offset, offset + limit).map((row) => clipOf(row, project)),
     };
-    attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
-    if (mediaRespCache.size >= 32) mediaRespCache.delete(mediaRespCache.keys().next().value);
-    mediaRespCache.set(respKey, body);
-    return body;
+    return kept(lazyJson(body));
   }
 
   // One asset with everything found in it and every note on it.
@@ -436,6 +470,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const at = `cut0://asset/${id}`;
     const inRange = `cut0://range/${id}/`;
     const observations = store.listObservations({ project, asset: id, full: true, limit: 5000 });
+    // names=a,b: only the observations of these names are in the answer.
+    const named = q.has('names') ? new Set(q.get('names').split(',')) : null;
     const detail = (n) => observations.find((o) => o.name === `meta.${n}`)?.value ?? null;
     const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
     const library = runs.length ? db.prepare(`SELECT asset FROM observations ${byRun(db)} WHERE project = ? AND name = 'fcp.file' AND json_extract(value, '$.asset') = ?
@@ -487,7 +523,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         analyzers: prof.analyzers,
       } : null,
       analyzer_history: runHistory,
-      observations,
+      observations: named ? observations.filter((o) => named.has(o.name)) : observations,
       claims: store.listClaims({ project, asset: id }),
       owner_words: store.listOwnerWords({ project, asset: id }),
       steps: db.prepare("SELECT id, time, author, data FROM steps WHERE project = ? AND (json_extract(data, '$.about.asset') = ? OR instr(data, ?) > 0 OR instr(data, ?) > 0) ORDER BY event")
@@ -504,6 +540,12 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   }
 
   return {
+    // Every video clip of a project as the media read has it, the same list while nothing in it changes.
+    clips(project) {
+      const entry = mediaData(project, 'files');
+      entry.videos ??= entry.rows.filter((row) => row.kind === 'video').map((row) => ({ id: row.asset.id, width: row.asset.width ?? null, height: row.asset.height ?? null, duration: row.asset.duration ?? null, film: row.film, seen: row.seen }));
+      return entry.videos;
+    },
     // The answer for one path, or undefined when the path is not one of these.
     route(p, q) {
       if (p === '/api/board/activity') { const l = store.activity.list(activityQuery(q)); return { ...l, items: l.items.map((c) => boardCall(store, c)) }; }

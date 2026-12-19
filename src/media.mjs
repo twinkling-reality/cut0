@@ -1100,6 +1100,10 @@ export function attachJsonBuf(obj, buf) {
   }
   return obj;
 }
+// An answer its read keeps and gives again as it is: its bytes are made when it is first sent, and
+// not at all where only a part of it ever is (board-slim.mjs).
+const keptJson = new WeakSet();
+export function lazyJson(obj) { keptJson.add(obj); return obj; }
 export function getJsonBuf(obj) {
   return obj && typeof obj === 'object' ? (preSerializedJson.get(obj) ?? null) : null;
 }
@@ -1130,6 +1134,7 @@ export function sendJson(res, status, body, headers = {}) {
     return;
   }
   const data = cached ?? Buffer.from(JSON.stringify(body));
+  if (!cached && body && typeof body === 'object' && keptJson.has(body)) attachJsonBuf(body, data);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': data.length, 'cache-control': 'no-store', ...headers });
   res.end(data);
 }

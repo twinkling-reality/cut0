@@ -62,7 +62,8 @@ function stretch(it, at, end, ctx, isOwner) {
 
 // The stretches of a timeline as expandSegments and resolveRef give it: what lies on its own line, less
 // what is laid over it, and what is laid over it, less what lies above that.
-export function onScreen(ctx, { items, overlays = [] }, { isOwner = false } = {}) {
+// under: also what lies under another clip, whose sound may well be heard.
+export function onScreen(ctx, { items, overlays = [] }, { isOwner = false, under = false } = {}) {
   const reads = new Map();
   const adjustedOf = (o) => {
     const k = `${o.sequence}\0${o.run}`;
@@ -74,7 +75,7 @@ export function onScreen(ctx, { items, overlays = [] }, { isOwner = false } = {}
   const out = [];
   const lay = (it, at, end, lane) => {
     let left = [[at, end]];
-    for (const x of over) if (x.hides && x.lane > lane && x.o !== it) left = without(left, [x.at, x.end]);
+    for (const x of over) if (!under && x.hides && x.lane > lane && x.o !== it) left = without(left, [x.at, x.end]);
     for (const [a, b] of left) out.push(stretch(it, a, b, ctx, isOwner));
   };
   for (const it of items) {

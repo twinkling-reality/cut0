@@ -572,7 +572,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
   const getMeasuredRefs = () => {
     if (measuredRefs !== null) return measuredRefs;
     try {
-      measuredRefs = store.listAssets(project, { reference: true }).length
+      measuredRefs = store.db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND reference = 1 LIMIT 1').get(project)
         ? projectReferences(store, project, { reader })
         : { references: [] };
     } catch {

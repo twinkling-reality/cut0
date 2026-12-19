@@ -28,7 +28,7 @@ export async function everyRead(d, film) {
   const VALUES = {
     id: [...ids], project: ['film', 'other'], asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: versions, version: versions,
     sequence: [film.sequence], song: [film.song], batch: like(/^bt\d+$/), identity: ['harbour'], role: ['music', 'story'], view: ['brief', 'precedents', 'decisions', 'glossary', 'bible'], rule: like(/^q\d+$/), before: ['1000000'],
-    compare_to: [...versions, ...like(/^rt\d+$/)], reference: assets, clip: ['0', '1'], run: like(/^r\d+$/), run_a: film.runs, run_b: [...film.runs].reverse(), t: ['1'], from: ['0'], to: ['4'], from_s: ['0'], to_s: ['4'], start_s: ['0'], end_s: ['4'],
+    compare_to: [...versions, ...like(/^rt\d+$/)], reference: assets, clip: ['0', '1', ...assets], run: like(/^r\d+$/), run_a: film.runs, run_b: [...film.runs].reverse(), t: ['1'], at_s: ['0', '1'], from: ['0'], to: ['4'], from_s: ['0'], to_s: ['4'], start_s: ['0'], end_s: ['4'],
     max_s: ['3'], split_s: ['0.2'], duck_db: ['6'], target_shot_s: ['1'], window_s: ['1'], loudness_lu: ['1'], limit: ['50'], min_score: ['1'],
     in_film: on, missing_only: on, speech_aware: on, split_edits: on, duck_music: on, include_measured: on, include_history: on, checked: on, compare: on, no_speech: on, clipping: on, stutter: on, shot_change: on,
     min_aesthetics: ['0'], min_lufs: ['-60'], max_lufs: ['0'], min_motion: ['0'], max_motion: ['1'],
