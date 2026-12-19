@@ -930,7 +930,8 @@ test('a run\'s token is blind outside its project: find, read, /api/read and MCP
   const tok = runToken('seen', 1);
   // The same address with an id that does not exist: the answer must not tell the two apart.
   const nosuch = (uri) => uri.replace(/unseen/g, 'nosuch').replace(/a[0-9a-f]{16}/, 'a00000000000000aa').replace(/\/([a-z])\d+$/, '/$1999999');
-  const same = (text, uri) => text.split(uri).join('<uri>');
+  // The answer names what was asked, and nothing else in it may differ.
+  const same = (text, uri) => text.split(uri).join('<uri>').replaceAll(new RegExp(`\\b${uri.split('/')[3]}\\b`, 'g'), '<id>');
   for (const uri of uris) {
     assert.equal((await tool(d, d.leadToken, 'read', { uri })).status, 200, `the lead reads ${uri}`);
     const viaTool = await tool(d, tok, 'read', { uri });
