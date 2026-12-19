@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Refusal } from './refusal.mjs';
 import { startDaemon } from './daemon.mjs';
+import { probePort, whichOn } from './doctor-probes.mjs';
 import { extractorActor } from './store.mjs';
 import { recordsOf, sequenceAssetId, EXTRACTOR, TOOL } from './fcp/connector.mjs';
 
@@ -20,6 +21,20 @@ const DEMO_AGENT = path.join(HERE, 'demo-agent.mjs');
 
 export const DEMO_DEFAULT_PORT = 4810;
 export const FORBIDDEN_DEMO_PORTS = Object.freeze([4756, 4777, 4793]);
+
+// The port a demo is served on: the one asked for, refused when something is on it, or with none
+// asked for the first free one from the default on, so a second demo opens beside the first.
+export async function demoPort(asked, probe = probePort) {
+  const free = async (port) => (await probe(port)).state === 'free';
+  if (asked !== undefined) {
+    if (asked > 0 && asked <= 65535 && !FORBIDDEN_DEMO_PORTS.includes(asked) && !(await free(asked))) {
+      throw new Refusal({ field: 'port', fix: `port ${asked} is taken: pick another, or leave --port out and the demo finds a free one.` }, 409);
+    }
+    return asked;
+  }
+  for (let port = DEMO_DEFAULT_PORT; port < DEMO_DEFAULT_PORT + 50; port++) if (!FORBIDDEN_DEMO_PORTS.includes(port) && await free(port)) return port;
+  throw new Refusal({ field: 'port', fix: `every port from ${DEMO_DEFAULT_PORT} to ${DEMO_DEFAULT_PORT + 49} is taken: give one with --port.` }, 409);
+}
 
 const ff = (args) => execFileP('nice', ['-n', '10', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...args], { maxBuffer: 1 << 24 });
 
@@ -142,6 +157,11 @@ export async function createDemo(opts = {}) {
   if (FORBIDDEN_DEMO_PORTS.includes(port)) {
     throw new Refusal({ field: 'port', fix: `port ${port} is reserved: pick another port (default ${DEMO_DEFAULT_PORT}).` });
   }
+  // Looked for before any folder is made, so a demo that cannot be made leaves nothing behind.
+  const which = opts.which ?? whichOn;
+  if (!(await which('ffmpeg')) || !(await which('ffprobe'))) {
+    throw new Refusal({ field: 'ffmpeg', fix: 'ffmpeg and ffprobe make the example film, and they are not on your PATH: brew install ffmpeg, then run this again.' }, 409);
+  }
 
   let dataDir;
   let createdDataDir = false;
@@ -184,6 +204,7 @@ export async function createDemo(opts = {}) {
   const project = opts.project ?? 'demo-film';
   const title = opts.title ?? 'Harbor Morning (Demo)';
 
+  opts.begin?.();
   await generateClips(footageDir);
 
   const daemon = await startDaemon({

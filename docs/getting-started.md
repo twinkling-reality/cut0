@@ -1,13 +1,12 @@
 # Getting started
 
-This tutorial starts cut0 on your Mac, opens the owner's board, ingests a folder of footage and
-connects a Claude Code chat as an agent.
+This tutorial checks your Mac, opens an example film, and then goes from a folder of your own footage
+to a film on the board.
 
 You need macOS 26 with Xcode or the Command Line Tools, Node.js 24 or later, and `ffmpeg` and
-`ffprobe` on your `PATH`. Some features need more (face matching and visual search need Python, for
-one); the first step lists what this Mac has and lacks.
+`ffprobe` on your `PATH`. The first step says what is missing.
 
-## 1. Check this Mac and start the daemon
+## 1. Check this Mac
 
 ```sh
 git clone https://github.com/twinkling-reality/cut0.git
@@ -16,51 +15,57 @@ node bin/cut0.mjs doctor
 ```
 
 `doctor` lists what cut0 needs, what is there, and the exact step that fixes each thing that is
-not. It changes nothing. When it says that nothing stops cut0 from starting, start it:
+not. It changes nothing. Much of the list is for features you may never use: go on when it says that
+nothing stops cut0 from starting. Every command below is run in this folder.
+
+## 2. Look at an example film
+
+```sh
+node bin/cut0.mjs demo
+```
+
+This makes a small film out of test pictures and tones, in a folder of its own, and prints a link that
+works once. Open it: the film's scenes go left to right, with the versions of each and the agents that
+made them (see [The board](reference/board.md)). Ctrl-C stops it. If this is all you came for, you can
+stop here.
+
+## 3. Start your own cut0
 
 ```sh
 zsh scripts/dev.zsh start
 ```
 
-The daemon listens on `http://localhost:4756` and keeps its data in `../cut0-data`, next to the
-clone. At first start it mints the lead's token into `../cut0-data/lead.token`. `zsh
-scripts/dev.zsh status` says whether it is up, and `zsh scripts/dev.zsh stop` stops it.
+It prints the link that opens your board, which works once. The browser then stays signed in for 30
+days, through reloads and restarts. For another browser, or if the link was used, `node bin/cut0.mjs
+board-link` prints a fresh one.
 
-## 2. Open the board
+cut0 runs on `http://localhost:4756` until `zsh scripts/dev.zsh stop`, and keeps its data in
+`../cut0-data`, next to the clone. If something else is on that port, start it on another one, with
+`CUT0_PORT=4757` before the command; the commands below find it by themselves.
 
-```sh
-node bin/cut0.mjs board-link
-```
+The board says there is no film yet. That is right: the next steps make one.
 
-This prints a one-time link. Open it in your browser. The page trades the link's code for the
-owner's session, which it keeps in memory only, and shows your film: its scenes left to right, the
-threads under them and the agents working on them (see [The board](reference/board.md)). A reload
-needs a fresh link: run `board-link` again.
-
-## 3. Ingest a folder
-
-Ingest needs the lead's token:
+## 4. Add your footage
 
 ```sh
-export CUT0_LANE_TOKEN="$(cat ../cut0-data/lead.token)"
-node bin/cut0.mjs ingest --project demo --folder /path/to/footage --title "Demo"
-node bin/cut0.mjs status --project demo
+node bin/cut0.mjs ingest --project my-film --title "My film" --folder /path/to/footage
 ```
 
-Each media file becomes an asset. Proxies come first, then the analysis. `status` shows the
-project's assets, how far ingest is, its exports and open decisions. The first ingest also builds
-the Swift extractor from source.
+This makes the film `my-film`, finds the clips, stills and sound in the folder and says how many it
+found. The files stay where they are. cut0 then goes on by itself: first a copy of each clip that a
+browser can play, then what is seen, said and heard in it. The first folder takes a little longer,
+as cut0 builds its footage reader.
 
-## 4. Connect an agent chat
+Reload the board and press L to see the clips in the Library. To add more folders, go from there to
+Settings, Footage, "Add footage", and type the folder's full path; or run the same command again.
 
-Every agent works as a lane, and the lane comes from its token. One command mints the token and
-prints the line that connects a Claude Code chat:
+## 5. Connect a chat
 
 ```sh
-node bin/cut0.mjs connect --lane editor --title "The demo film" --project demo
+node bin/cut0.mjs connect --lane editor --project my-film
 ```
 
-It prints one line like this, with the token in place of `<token>`:
+It prints one line like this, with a token in place of `<token>`:
 
 ```sh
 claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --header "Authorization: Bearer <token>"
@@ -68,26 +73,43 @@ claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --h
 
 Paste it into a terminal in the folder where you run Claude Code. It adds cut0 to Claude Code's own
 settings for that folder; nothing is written into the folder. Restart the chat, or open `/mcp` in
-it, to see cut0. The token is printed once, on your terminal; cut0 keeps only its hash.
+it, to see cut0. The token is shown this once; cut0 keeps only its hash.
 
-The chat needs no telling: cut0 tells it to call `lane_resume` first, which names its work and
-project, then `brief` for that project. Ask it to `find` something in the footage. It gets
+The chat needs no telling how: cut0 tells it which film it works on and what it may do. It gets
 measurements, ids and `cut0://` addresses, never your files or their paths.
 
-## 5. Try the command line as the lane
+## 6. Get a film
+
+The film screen stays empty until the film has a scene with a version in it. A version comes in one
+of two ways.
+
+**From the chat.** Ask it for one, for example:
+
+> Look through my footage in cut0 and propose a first version of an opening scene, with the clips in
+> order and why you chose them.
+
+Its version appears on the open board as a scene, with no reload, and you say yes or no to it there.
+
+**From Final Cut Pro**, when the film is there already:
 
 ```sh
-export CUT0_LANE_TOKEN=cut0_...      # a lane token (cut0 token mint prints one)
-node bin/cut0.mjs find held frame --project demo
-node bin/cut0.mjs brief --project demo
-node bin/cut0.mjs read cut0://project/demo
+node bin/cut0.mjs import-fcp --project my-film --library "My Library"
 ```
+
+This reads the newest automatic backup of that library, never the library itself. Reading it shows
+nothing on the board yet, as cut0 does not guess which of its projects make the film. Ask the chat
+you connected:
+
+> Read the Final Cut projects of this film in cut0 and group the ones that make it into its parts, in
+> order.
 
 ## Next
 
-- [Check what this Mac needs](how-to/check-your-mac.md) says what each feature needs.
-- [Start cut0 at login](how-to/start-at-login.md) keeps it running without a terminal.
+- [Ingest footage](how-to/ingest-footage.md) says how to leave folders out and follow the work.
 - [Connect an agent](how-to/connect-an-agent.md) explains scopes, budgets and roles.
+- [Read a Final Cut library](how-to/final-cut-library.md) follows a library as you work on it.
+- [Start cut0 at login](how-to/start-at-login.md) keeps it running without a terminal.
+- [Check what this Mac needs](how-to/check-your-mac.md) says what each feature needs.
 - [Enrol and manage passkeys](how-to/passkeys.md) makes every owner action need your passkey.
 - [How cut0 works](explanation/architecture.md) explains the log, the records and who may write
   what.

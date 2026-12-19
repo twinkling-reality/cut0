@@ -7,11 +7,13 @@ node bin/cut0.mjs <command> [options]
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
 Every command but `serve`, `demo`, `doctor`, `service`, `board-link`, `passkeys` and `listen-check`
-talks to the daemon at `--api` (by default `http://127.0.0.1:4756`, or `CUT0_API`) with the token in
-`CUT0_LANE_TOKEN` or `--token`.
-`token`, `connect`, `disconnect`, `backup`, `import-board` and `import-fcp` use the lead's token from
-`<data>/lead.token` when no token is given. `--data` defaults to `cut0-data` next to the
-repository. `--json` prints the daemon's reply as JSON.
+talks to the daemon at `--api` or `CUT0_API`, with the token in `CUT0_LANE_TOKEN` or `--token`.
+With no address given it goes to the port the cut0 of the data folder last started on, else to
+`http://127.0.0.1:4756`.
+`token`, `connect`, `disconnect`, `ingest`, `status`, `backup`, `import-board` and `import-fcp` use
+the lead's token from `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data`
+next to the repository, and `--keys` names its key folder when it is not the default one. `--json`
+prints the daemon's reply as JSON.
 
 ## Exit codes
 
@@ -21,9 +23,13 @@ repository. `--json` prints the daemon's reply as JSON.
 | 2 | Refused: the message says what to fix. |
 | 1 | The daemon could not be reached, or failed. For `doctor`: something stops cut0 from starting. |
 
+What you can put right is said in one line with the step that does it. A trace is printed only for a
+fault in cut0 itself.
+
 ## serve
 
-Starts the daemon.
+Starts the daemon. It does not start, and says why, when its port is taken or when a cut0 already runs
+on the same data folder, on any port: two would write one log.
 
 | Option | Meaning |
 | --- | --- |
@@ -54,12 +60,13 @@ it for as long as the daemon runs ([Runs](runs.md#route)).
 
 `zsh scripts/dev.zsh start | stop | status` starts, stops or checks a daemon on port 4756 (or
 `CUT0_PORT`) with data in `../cut0-data` (or `CUT0_DATA`) and its log in `daemon.log` there.
-Extra arguments to `start` go to `cut0 serve`.
+Extra arguments to `start` go to `cut0 serve`. In a terminal, `start` also prints the one-time link
+that opens the board; into a file or a pipe it does not, as that link signs in as the owner.
 
 ## demo
 
 ```sh
-cut0 demo [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
+cut0 demo [--port <n>] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
 ```
 
 Creates a synthetic film (generated with `ffmpeg` test patterns and tones, zero real footage) in a
@@ -68,7 +75,8 @@ carrying one-line directions and craft steps, threads spanning scenes, one compl
 (with a sub-agent, craft concepts, exact film ranges and two versions to choose from), and one
 Agent run actively working. Prints the board link and serves until interrupted; `--no-serve` builds
 the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the compiled Swift
-extractor across repeated fresh demo runs without recompiling. Refuses reserved ports (`4756`,
+extractor across repeated fresh demo runs without recompiling. Without `--port` it takes the first free
+port from 4810 on. Refuses a port that is taken, reserved ports (`4756`,
 `4777`, `4793`) and refuses existing non-empty `--data`, `<data>-keys` (or `--keys`) or
 `<data>-footage` folders with exit code 2.
 
@@ -160,7 +168,8 @@ System Audio Recording for the app that runs it. Nothing is kept. See
 cut0 board-link [--data <dir>] [--keys <dir>]
 ```
 
-Prints the current unused one-time link that opens the board.
+Prints the current unused one-time link that opens the board. When cut0 is not running it prints no
+link, as the last one opens nothing, and says how to start it (exit code 1).
 
 ## passkeys verify
 
@@ -235,9 +244,11 @@ cut0 ingest --project <id> --folder <dir> [--title <text>] [--reference] [--skip
 cut0 ingest --project <id> --retry-failed [all]
 ```
 
-Lead only. The owner adds a folder from the board with the `ingest` owner action, which starts the
-same ingest. A folder that cannot be read fails, with why in `cut0 status --project <id>`. See
-[Ingest footage](../how-to/ingest-footage.md).
+Looks through the folder, adds it, waits up to a minute for its scan and says how many files the
+project holds. A folder with nothing cut0 reads in it, or one that cannot be opened, is refused before
+anything is made; exit code 2 too when none of its files could be read. `--json` prints the daemon's
+reply at once, without waiting. Lead only. The owner adds a folder from the board with the
+`ingest` owner action, which starts the same ingest. See [Ingest footage](../how-to/ingest-footage.md).
 
 ## status
 

@@ -37,12 +37,16 @@ command line only.
 
 ## Add a folder from the command line
 
-The lead's ingest needs the lead's token, from the data folder's `lead.token`.
+The command takes the lead's token from the data folder's `lead.token` by itself, when
+`CUT0_LANE_TOKEN` is not set.
 
 ```sh
-export CUT0_LANE_TOKEN="$(cat ../cut0-data/lead.token)"
 node bin/cut0.mjs ingest --project demo --folder /path/to/footage --title "Demo"
 ```
+
+The command looks through the folder first: one with no video, still or sound file in it, or one that
+cannot be opened, is refused and nothing is made. It then waits for the scan and says how many files
+the project holds. A scan that takes over a minute goes on by itself.
 
 Each media file in the folder becomes an asset of the project. Ingest runs as background jobs:
 first a proxy for every file a browser cannot play as it is, then the analysis. See
@@ -113,5 +117,6 @@ These are options of `cut0 serve`:
 
 ## Hold a file
 
-The owner holds a file, or a range of it, from the board. A held file is not analysed, and
-nothing about it reaches an agent. See [The owner, agents and privacy](../explanation/security.md#holds).
+A hold is the owner's: the `hold` action on a file or a range of it, and `release` to end it
+([Owner actions](../reference/owner-actions.md)). The board has no control for either yet. A held file
+is not analysed, and nothing about it reaches an agent. See [The owner, agents and privacy](../explanation/security.md#holds).

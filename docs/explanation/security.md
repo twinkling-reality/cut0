@@ -6,9 +6,10 @@ so.
 
 ## The owner's session
 
-At each start the daemon makes a new owner session secret (32 random bytes) and a one-time link to
-the board. Opening the link trades the code for the secret; the board page keeps it in memory and
-sends it with every board and owner request. Requests without it get 401, and media URLs on the
+At its first start the daemon makes the owner's session secret (32 random bytes) and keeps it in the
+key folder, and at each start it makes a one-time link to the board. Opening the link trades the code
+for the secret: a cookie no page script can read keeps that browser signed in for 30 days, through
+reloads and restarts. Board and owner requests without the secret get 401, and media URLs on the
 board are signed with it, each for an hour.
 
 Owner actions take two requests. The first (`POST /api/owner/begin`) returns the events the action

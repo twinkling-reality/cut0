@@ -22,6 +22,7 @@ import { parsePlist, MAX_PLIST_BYTES } from './plist.mjs';
 import { PyDate } from './py.mjs';
 import { snapshot, listBundle, copyLibrary, removeCopy } from './copy.mjs';
 import { readRegularNoFollow } from '../io-safe.mjs';
+import { Refusal } from '../refusal.mjs';
 
 export const DEFAULT_ROOT = path.join(os.homedir(), 'Movies', 'Final Cut Backups.localized');
 const NAME_RE = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})_([A-Z]{2,5})\.fcpbundle$/;
@@ -59,6 +60,9 @@ export function describeBackup(dir) {
   };
 }
 
+// What a person does when there is no backup to read.
+const NO_BACKUP = 'Final Cut Pro makes one about every 15 minutes while a library is being changed. To read the library itself, name it: --bundle <path to the .fcpbundle>.';
+
 export function listBackups(root = DEFAULT_ROOT, library = null) {
   const libs = library ? [library] : fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name);
   const out = [];
@@ -86,9 +90,14 @@ export async function pickNewestBackup(opts = {}) {
   const started = now();
   const attempts = [];
   for (let round = 1; round <= (opts.rounds ?? 3); round++) {
-    const all = listBackups(root, opts.library || null);
+    let all;
+    try { all = listBackups(root, opts.library || null); } catch (e) {
+      if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') throw new Refusal({ field: 'backups', fix: `there is no folder of Final Cut backups where cut0 looked. ${NO_BACKUP}` }, 404);
+      if (e?.code === 'EPERM' || e?.code === 'EACCES') throw new Refusal({ field: 'backups', fix: 'cut0 may not read the folder of Final Cut backups. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then run this again.' }, 403);
+      throw e;
+    }
     const finished = all.filter((b) => b.finished);
-    if (!finished.length) throw new Error('no finished automatic backup found');
+    if (!finished.length) throw new Refusal({ field: 'backups', fix: `there is no finished automatic backup${opts.library ? ' of that library' : ''}. ${NO_BACKUP}` }, 404);
     // with no library named, take the library whose newest finished backup is newest overall
     const cand = finished[0];
     log(`round ${round}: newest finished backup ${cand.bundle} (backupDate ${cand.backupDate}), ${all.length} backups listed`);

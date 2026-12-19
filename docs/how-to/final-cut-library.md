@@ -14,6 +14,10 @@ This copies the databases of the newest finished automatic backup of that librar
 folder, reads the copy, and writes what it found to the project. Backups are read from
 `~/Movies/Final Cut Backups.localized` unless `--backups-root <dir>` names another folder.
 
+The read alone puts no film on the board: cut0 does not guess which projects make it. Ask a connected
+chat to group them into the film's parts, in order (the `film_parts` tool), or send the owner's
+`film` action ([Owner actions](../reference/owner-actions.md)).
+
 ## Read a library bundle or a copy
 
 ```sh

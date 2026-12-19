@@ -33,8 +33,9 @@ deeper).
 
 ## The owner's session
 
-At each start the daemon makes a new owner session secret (32 random bytes) and a one-time code,
-and prints a link to the board with the code. `cut0 board-link` prints the current unused link.
+At its first start the daemon makes the owner's session secret (32 random bytes) and keeps it in the key
+folder. At each start it makes a one-time code and prints a link to the board with it. `cut0 board-link`
+prints the current unused link.
 
 | Route | What it does |
 | --- | --- |

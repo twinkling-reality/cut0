@@ -1,9 +1,9 @@
 // The daemon: one local server for the board (http://localhost:<port>/), the owner's routes
 // (/api/owner/), the media server (/media/, board only), the agents' API (/api/tools/, /api/read)
 // and MCP (/mcp). Agents authenticate with a bearer token minted per lane. The board is the
-// owner's browser on the daemon's own origin, holding a session secret made at each launch: the
-// page gets it once, from a one-time link the daemon prints, keeps it in memory and sends it with
-// every board, media and owner request. Without it those requests get 401.
+// owner's browser on the daemon's own origin, holding a session secret made at the first start and
+// kept in the key folder: the browser trades the code of a one-time link the daemon prints for it, as
+// a cookie kept for 30 days. Without it board, media and owner requests get 401.
 //
 // The key folder (outside the data folder, mode 700) holds the session secret, the HMAC key of the
 // log's chain and the log's last head. At start the chain is checked under the key, the head is

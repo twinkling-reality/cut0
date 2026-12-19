@@ -3,12 +3,20 @@
 // CUT0_LANE_TOKEN (or --token); the lead's token is in the data folder's lead.token.
 // Exit codes: 0 done, 2 refused (the reply says what to fix), 1 could not reach the daemon or failed.
 // doctor: 0 when nothing stops cut0 from starting, 1 when something does.
+// What a person caused or can fix is one plain line with the step that fixes it (src/cli-said.mjs); a
+// fault in cut0 keeps its trace.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const COMMANDS = ['serve', 'demo', 'doctor', 'service', 'listen-check', 'backup', 'import-board', 'import-fcp', 'board-link', 'passkeys', 'token', 'connect', 'disconnect', 'ingest',
+  'status', 'find', 'brief', 'read', 'md', 'propose', 'post', 'inbox', 'checkpoint', 'resume', 'export', 'relay', 'help'];
 const USAGE = `usage: cut0 <command> [options]
+
+  New here: cut0 doctor says what this Mac needs, cut0 demo opens an example film, and
+  docs/getting-started.md goes from your own footage to a film.
 
   serve      [--port 4756] [--data <dir>] [--keys <dir>] [--footage <dir>]... [--notes <dir>]...
              [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
@@ -65,9 +73,10 @@ const USAGE = `usage: cut0 <command> [options]
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
 
-  Every command but serve, demo, doctor, service, board-link, passkeys and listen-check talks to the daemon at --api (default
-  http://127.0.0.1:4756) with the token in CUT0_LANE_TOKEN or --token. token uses the lead's
-  token from --data <dir>/lead.token when no --token is given; ingest needs the lead's token.
+  Every command but serve, demo, doctor, service, board-link, passkeys and listen-check talks to the daemon at --api (by
+  default on the port the cut0 of --data <dir> last started on, else http://127.0.0.1:4756) with the token in
+  CUT0_LANE_TOKEN or --token. token, connect, disconnect, ingest, status, backup, import-board and import-fcp use
+  the lead's token from --data <dir>/lead.token when neither is given.
   The key folder (--keys) holds the log key, the log head, the startup checkpoint and the owner session; by default it
   is in ~/Library/Application Support/cut0. --verify-full bypasses the startup checkpoint and checks the whole chain and views.
   --accept-log starts even when the log does not match its chain or head, and says so in the log.`;
@@ -88,16 +97,39 @@ function parse(argv) {
 
 const defaultData = () => path.resolve(HERE, '..', '..', 'cut0-data');
 
-const apiOf = (a) => a.api ?? process.env.CUT0_API ?? 'http://127.0.0.1:4756';
+const dataOf = (a) => path.resolve(a.data ?? defaultData());
+
+async function keysOf(a) {
+  if (typeof a.keys === 'string') return path.resolve(a.keys);
+  const { defaultKeyDir } = await import('../src/daemon.mjs');
+  try { return defaultKeyDir(fs.realpathSync(dataOf(a))); } catch { return null; }
+}
+
+async function apiOf(a) {
+  if (typeof a.api === 'string') return a.api;
+  if (!process.env.CUT0_API) {
+    const keys = await keysOf(a);
+    const port = keys && lastPort(keys);
+    if (port) return `http://127.0.0.1:${port}`;
+  }
+  return process.env.CUT0_API || 'http://127.0.0.1:4756';
+}
+
+// What the daemon is asked with: { token, from }, from 'given', 'lead' or null.
+function keyOf(a) {
+  const given = a.token ?? process.env.CUT0_LANE_TOKEN;
+  if (given) return { token: given, from: 'given' };
+  if (a.lead) {
+    const f = path.join(dataOf(a), 'lead.token');
+    if (fs.existsSync(f)) return { token: fs.readFileSync(f, 'utf8').trim(), from: 'lead' };
+  }
+  return { token: null, from: null };
+}
 
 // One request to the daemon. Returns { code } on failure (said on stderr), or { code: 0, out }.
 async function send(a, method, route, body) {
-  const api = apiOf(a);
-  let token = a.token ?? process.env.CUT0_LANE_TOKEN;
-  if (!token && a.lead) {
-    const f = path.join(path.resolve(a.data ?? defaultData()), 'lead.token');
-    if (fs.existsSync(f)) token = fs.readFileSync(f, 'utf8').trim();
-  }
+  const api = a.api = await apiOf(a);
+  const { token, from } = keyOf(a);
   let res;
   try {
     res = await fetch(api + route, {
@@ -105,12 +137,14 @@ async function send(a, method, route, body) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
-    console.error(`cannot reach the cut0 daemon at ${api}: ${e.cause?.code ?? e.message}. Start it with: cut0 serve`);
-    return { code: 1 };
+    const { line, code } = noAnswer(api, e.cause?.code ?? e.message, { data: typeof a.data === 'string' ? dataOf(a) : null });
+    console.error(line);
+    return { code };
   }
   const out = await res.json().catch(() => ({}));
   if (!res.ok) {
-    console.error(out.line ?? JSON.stringify(out));
+    const key = keyLine(res.status, { from, lead: a.lead === true, data: dataOf(a), api });
+    console.error([...(key && res.status === 401 ? [] : [out.line ?? JSON.stringify(out)]), ...(key ? [key] : [])].join(' '));
     return { code: res.status >= 500 ? 1 : 2 };
   }
   return { code: 0, out };
@@ -138,12 +172,12 @@ async function connect(a) {
   const { claudeAdd } = await import('../src/connect.mjs');
   const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
   if (code) return code;
-  const url = `${apiOf(a).replace(/\/+$/, '')}/mcp`;
+  const url = `${a.api.replace(/\/+$/, '')}/mcp`;
   if (a.json) {
     console.log(JSON.stringify({ mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${out.token}` } } } }, null, 2));
     return 0;
   }
-  console.log(claudeAdd(apiOf(a), out.token));
+  console.log(claudeAdd(a.api, out.token));
   console.log('Paste it into a terminal in the agent chat\'s folder: it adds cut0 to Claude Code\'s own settings for that folder and writes nothing into it.');
   console.log('Then restart the chat, or open /mcp in it, to see cut0.');
   return 0;
@@ -159,7 +193,11 @@ async function disconnect(a) {
   return 0;
 }
 
-const readFileJson = (f) => JSON.parse(fs.readFileSync(path.resolve(f), 'utf8'));
+const readFileJson = (f) => {
+  if (typeof f !== 'string') throw new Said('This command needs --file <a JSON file>.');
+  const text = fs.readFileSync(path.resolve(f), 'utf8');
+  try { return JSON.parse(text); } catch (e) { throw new Said(`${f} is not valid JSON: ${e.message}. Correct it, then run this again.`); }
+};
 // The scene a find or a brief is for. A --part left from before scenes is sent as it is, so the
 // daemon refuses it with the fix.
 const scenePart = (a) => ({ ...(typeof a.scene === 'string' ? { scene: a.scene } : {}), ...(a.part !== undefined ? { part: a.part } : {}) });
@@ -168,7 +206,7 @@ const scenePart = (a) => ({ ...(typeof a.scene === 'string' ? { scene: a.scene }
 // (mode 444) and is replaced whole on every run: edits to it change nothing in cut0.
 async function markdownFiles(a) {
   if (typeof a.project !== 'string' || typeof a.out !== 'string') { console.error('md needs --project <id> and --out <dir>'); return 2; }
-  const api = a.api ?? process.env.CUT0_API ?? 'http://127.0.0.1:4756';
+  const api = await apiOf(a);
   const token = a.token ?? process.env.CUT0_LANE_TOKEN;
   const dir = path.resolve(a.out);
   fs.mkdirSync(dir, { recursive: true });
@@ -177,11 +215,12 @@ async function markdownFiles(a) {
     try {
       res = await fetch(`${api}/api/read?uri=${encodeURIComponent(`cut0://md/${a.project}/${view}`)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     } catch (e) {
-      console.error(`cannot reach the cut0 daemon at ${api}: ${e.cause?.code ?? e.message}. Start it with: cut0 serve`);
-      return 1;
+      const { line, code } = noAnswer(api, e.cause?.code ?? e.message);
+      console.error(line);
+      return code;
     }
     const out = await res.json().catch(() => ({}));
-    if (!res.ok) { console.error(out.line ?? JSON.stringify(out)); return res.status >= 500 ? 1 : 2; }
+    if (!res.ok) { console.error((res.status === 401 && keyLine(401, { from: token ? 'given' : null, api })) || (out.line ?? JSON.stringify(out))); return res.status >= 500 ? 1 : 2; }
     const file = path.join(dir, `${view}.md`);
     if (fs.existsSync(file)) fs.chmodSync(file, 0o644);
     const tmp = `${file}.part-${process.pid}`;
@@ -222,7 +261,8 @@ async function listenCheck(a) {
   const { listen, createListenTool, separateCommand } = await import('../src/listen.mjs');
   const seconds = Number(a.seconds ?? 10);
   const source = typeof a.url === 'string' ? { url: a.url, start_s: Number(a.start ?? 0), ...(typeof a.browser === 'string' ? { browser: a.browser } : {}) } : typeof a.app === 'string' ? { bundle: a.app } : a.pid ? { pid: Number(a.pid) } : null;
-  if (!source || !Number.isFinite(seconds)) { console.error(USAGE); return 2; }
+  if (!source) { console.error('listen-check needs what to listen to: --url <page>, --app <bundle id> or --pid <pid>.'); return 2; }
+  if (!Number.isFinite(seconds)) { console.error(`--seconds ${a.seconds} is not a number: give how long to listen, for example --seconds 10.`); return 2; }
   const bin = await createListenTool({ log: (l) => console.error(l) })();
   const separate = typeof a.separate === 'string' ? separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') : null;
   const r = await listen({ capture: [bin], separate, source, seconds, log: (l) => console.error(l), onEvent: (e) => { if (e.line) console.error(e.line); } }).done;
@@ -297,16 +337,55 @@ async function service(a, rest) {
   return r.code;
 }
 
+// One address read with the key the command already used, or null when it cannot be read.
+const asLead = (a, uri) => fetch(`${a.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: { authorization: `Bearer ${keyOf(a).token}` } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+// Add a folder of footage as the lead, and say what was found in it once the scan is through.
+async function ingest(a) {
+  a.lead = true;
+  if (typeof a.project !== 'string') throw new Said('ingest needs a project to put the footage in: --project my-film. A name cut0 does not have yet makes a new one.');
+  try { (await import('../src/refusal.mjs')).checkProjectId(a.project); } catch {
+    throw new Said(`"${a.project}" cannot be a project's id: use lowercase letters, digits and dashes, for example --project my-film --title "My film".`);
+  }
+  const route = '/api/tools/ingest';
+  if (a['retry-failed'] !== undefined) return call(a, 'POST', route, { project: a.project, retry_failed: a['retry-failed'] === 'all' ? 'all' : true });
+  const { folderLine, scanLines } = await import('../src/cli-ingest.mjs');
+  const names = typeof a.skip === 'string' ? a.skip.split(',').filter(Boolean) : [];
+  const own = [dataOf(a), await keysOf(a)].flatMap((p) => { try { return p ? [fs.realpathSync(p)] : []; } catch { return []; } });
+  const wrong = await folderLine(a.folder, { names, derived: a.derived === true, skip: own });
+  if (wrong) throw new Said(wrong);
+  const { code, out } = await send(a, 'POST', route, {
+    project: a.project, folder: path.resolve(a.folder), title: a.title, reference: !!a.reference, ...(names.length ? { skip: names } : {}), ...(a.derived === true ? { derived: true } : {}),
+  });
+  if (code) return code;
+  if (a.json) { console.log(JSON.stringify(out)); return 0; }
+  console.log(String(out.line).replace(/ Progress: read\("[^"]*"\)\.$/, ''));
+  const read = () => asLead(a, `cut0://project/${a.project}`);
+  const said = await scanLines({ read, project: a.project, job: out.job, created: out.created === true, say: (l) => console.log(l) });
+  for (const l of said.out) console.log(l);
+  for (const l of said.err) console.error(l);
+  return said.code;
+}
+
+const notStarted = (line) => new Promise(() => { process.stderr.write(`${line}\n`, () => process.exit(2)); });
+
 async function main(argv) {
   const a = parse(argv);
   const [cmd, ...rest] = a._;
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
+  const old = cmd === undefined || cmd === 'help' || cmd === 'doctor' ? null : nodeLine();
+  const bad = old ?? bareOption(a);
+  if (bad) { console.error(bad); return 2; }
   switch (cmd) {
     case 'serve': {
-      if (a.cache === true) { console.error('--cache needs a folder path.'); return 2; }
-      const { startDaemon } = await import('../src/daemon.mjs');
+      const port = badOptions(a, []);
+      if (port) { console.error(port); return 2; }
+      const { startDaemon, DEFAULT_PORT } = await import('../src/daemon.mjs');
+      const at = { port: a.port !== undefined ? Number(a.port) : DEFAULT_PORT, dataDir: dataOf(a) };
+      const stop = await beforeStart({ ...at, keyDir: await keysOf(a), probe: (await import('../src/doctor-probes.mjs')).probePort, data: typeof a.data === 'string' ? at.dataDir : null });
+      if (stop) return notStarted(stop);
       const d = await startDaemon({
-        port: a.port ? Number(a.port) : undefined, dataDir: a.data ?? defaultData(), footage: a.footage, notes: a.notes,
+        port: at.port, dataDir: at.dataDir, footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
         verifyFull: a['verify-full'] === true,
         backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
@@ -321,6 +400,11 @@ async function main(argv) {
           ...(a['max-runs'] !== undefined ? { maxRuns: Number(a['max-runs']) } : {}),
         },
         ...(typeof a.separate === 'string' ? { listen: { separate: (await import('../src/listen.mjs')).separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') } } : {}),
+      }).catch(async (e) => {
+        const check = async () => (await import('../src/doctor.mjs')).runDoctor({ dataDir: at.dataDir, port: at.port, only: 'start', ...(typeof a.keys === 'string' ? { keyDir: a.keys } : {}) });
+        const why = await whyNotStarted(e, { port: at.port, data: at.dataDir, named: [a.keys, a.board, a.backups, a.cache], check });
+        if (!why) throw e;
+        return notStarted(why);
       });
       const quit = async () => { await d.stop(); process.exit(0); };
       // Ctrl-C, a stop, or the terminal closing: listens end first, page before tap.
@@ -330,12 +414,14 @@ async function main(argv) {
       return null;
     }
     case 'demo': {
-      if (a.cache === true) { console.error('Refused: --cache needs a folder path.'); return 2; }
-      const { createDemo, DEMO_DEFAULT_PORT } = await import('../src/demo.mjs');
+      const port = badOptions(a, []);
+      if (port) { console.error(port); return 2; }
+      const { createDemo, demoPort } = await import('../src/demo.mjs');
       let demo;
       try {
         demo = await createDemo({
-          port: a.port !== undefined ? Number(a.port) : DEMO_DEFAULT_PORT,
+          port: await demoPort(a.port !== undefined ? Number(a.port) : undefined),
+          begin: () => console.log('Making an example film out of test pictures and tones. It takes under a minute.'),
           dataDir: typeof a.data === 'string' ? a.data : undefined,
           keyDir: typeof a.keys === 'string' ? a.keys : undefined,
           boardDir: typeof a.board === 'string' ? a.board : undefined,
@@ -343,21 +429,19 @@ async function main(argv) {
           quiet: true,
         });
       } catch (e) {
-        if (e?.name === 'Refusal') {
-          console.error(`Refused: ${e.problems.map((p) => p.fix).join(' ')}`);
-          return 2;
-        }
-        throw e;
+        const said = plainError(e, { named: [a.data, a.keys, a.board, a.cache] });
+        if (!said) throw e;
+        return notStarted(said.line);
       }
       if (a['no-serve'] === true) {
         console.log(`Demo ready in ${demo.dataDir} (project ${demo.project}, completed ${demo.runs.completed}, live ${demo.runs.live}).`);
         await demo.stop();
         return 0;
       }
-      console.log(`cut0 demo serving ${demo.project} at ${demo.url}`);
-      console.log(`Board link: ${demo.boardLink}`);
-      console.log(`Data folder: ${demo.dataDir}`);
-      console.log(`Runs: completed ${demo.runs.completed}, live ${demo.runs.live}`);
+      console.log('The example film is ready. Open it in your browser with this link, which works once:');
+      console.log(`  ${demo.boardLink}`);
+      console.log('Nothing in it is real footage, and your own cut0 is not touched. Ctrl-C stops it.');
+      console.log(`Its files are in ${demo.dataDir} and the two folders beside it, -keys and -footage: delete them when you are done.`);
       let stopping = false;
       const quit = async () => {
         if (stopping) return;
@@ -379,10 +463,15 @@ async function main(argv) {
       const source = a.bundle ? { bundle: abs(a.bundle) } : a.copy ? { copy: abs(a.copy) }
         : { backups: { ...(a['backups-root'] ? { root: abs(a['backups-root']) } : {}), ...(a.library ? { library: a.library } : {}) } };
       if (a.watch) {
-        if (!source.backups) throw new Error('--watch reads the automatic backups: use --library and --backups-root, not --bundle or --copy');
+        if (!source.backups) throw new Said('--watch reads the automatic backups: use --library and --backups-root, not --bundle or --copy.');
         return call(a, 'POST', '/api/import/fcp/watch', { project: a.project, ...source, on: !a.off });
       }
-      return call(a, 'POST', '/api/import/fcp', { project: a.project, ...source });
+      const code = await call(a, 'POST', '/api/import/fcp', { project: a.project, ...source });
+      if (code || a.json) return code;
+      // A read shows nothing on the board until somebody says which of its projects make the film.
+      const film = await asLead(a, `cut0://film/${a.project}`);
+      if (film?.projects?.length && film.chosen?.length === 0) console.log('The board shows no film from it yet. Ask the connected chat to group the Final Cut projects that make the film into its parts, in order.');
+      return code;
     }
     case 'backup':
       a.lead = true;
@@ -397,6 +486,12 @@ async function main(argv) {
       }
       const f = path.join(keys, 'board-link');
       if (!fs.existsSync(f)) { console.error('no board link yet: start cut0 serve, which writes one'); return 2; }
+      // A link is only good while the cut0 that wrote it runs: the next start writes another.
+      const port = lastPort(keys);
+      if (port && (await (await import('../src/doctor-probes.mjs')).probePort(port)).state === 'free') {
+        console.error(`cut0 is not running, so its last link opens nothing. Start it: ${startStep({ port, data: typeof a.data === 'string' ? dataOf(a) : null })}, then run this again.`);
+        return 1;
+      }
       console.log(fs.readFileSync(f, 'utf8').trim());
       return 0;
     }
@@ -408,16 +503,14 @@ async function main(argv) {
       a.lead = true;
       if (rest[0] === 'mint') return call(a, 'POST', '/api/tokens', mintBody(a));
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
-      break;
+      console.error('Say which: cut0 token mint --lane <name>, or cut0 token revoke --lane <name>.');
+      return 2;
     case 'connect': return connect(a);
     case 'disconnect': return disconnect(a);
-    case 'ingest':
-      if (a['retry-failed'] !== undefined) return tool('ingest', { project: a.project, retry_failed: a['retry-failed'] === 'all' ? 'all' : true });
-      return tool('ingest', {
-      project: a.project, folder: a.folder && path.resolve(a.folder), title: a.title, reference: !!a.reference,
-      ...(typeof a.skip === 'string' ? { skip: a.skip.split(',').filter(Boolean) } : {}), ...(a.derived === true ? { derived: true } : {}),
-    });
-    case 'status': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(a.project ? `cut0://project/${a.project}` : 'cut0://projects')}`);
+    case 'ingest': return ingest(a);
+    case 'status':
+      a.lead = true;
+      return call(a, 'GET', `/api/read?uri=${encodeURIComponent(a.project ? `cut0://project/${a.project}` : 'cut0://projects')}`);
     case 'find': return tool('find', {
       text: rest.join(' ') || undefined, project: a.project, type: a.type, ...(a.phrasing.length ? { phrasings: a.phrasing } : {}),
       ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}),
@@ -434,9 +527,20 @@ async function main(argv) {
     case 'relay': return tool('relay', { post: a.post, text: a.text, ...(a.option ? { option: a.option } : {}), chat_time: a['chat-time'] ?? new Date().toISOString() });
     default: break;
   }
+  if (cmd !== undefined && cmd !== 'help') { console.error(unknownCommand(cmd, COMMANDS)); return 2; }
   console.error(USAGE);
-  return cmd === undefined || cmd === 'help' ? 0 : 2;
+  return 0;
 }
 
-const code = await main(process.argv.slice(2));
-if (code !== null) process.exitCode = code;
+const argv = process.argv.slice(2);
+try {
+  const code = await main(argv);
+  if (code !== null) process.exitCode = code;
+} catch (e) {
+  const a = parse(argv);
+  const named = ['file', 'out', 'data', 'keys', 'board', 'backups', 'cache', 'bundle', 'copy'].map((k) => a[k]).filter((v) => typeof v === 'string');
+  const said = plainError(e, { named, data: typeof a.data === 'boolean' ? null : dataOf(a) });
+  if (!said) throw e;
+  console.error(said.line);
+  process.exitCode = said.code;
+}

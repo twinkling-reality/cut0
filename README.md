@@ -42,25 +42,34 @@ footage, frames or file paths.
 - Node.js 24 or later. cut0 uses only Node's built-in modules: there is nothing to install.
 - `ffmpeg` and `ffprobe` on your `PATH`.
 
-`node bin/cut0.mjs doctor` lists what this Mac has and lacks, with the step that fixes each.
-
 ## Quick start
+
+See what this Mac still needs, then open an example film:
 
 ```sh
 git clone https://github.com/twinkling-reality/cut0.git
 cd cut0
-zsh scripts/dev.zsh start            # http://localhost:4756, data in ../cut0-data
-node bin/cut0.mjs board-link         # the one-time link that opens the board
-CUT0_LANE_TOKEN="$(cat ../cut0-data/lead.token)" \
-  node bin/cut0.mjs ingest --project demo --folder /path/to/footage
-node bin/cut0.mjs token mint --lane editor   # a token for an agent
+node bin/cut0.mjs doctor             # what is there, what is missing, and the step that fixes it
+node bin/cut0.mjs demo               # makes an example film and prints the link that opens it
 ```
 
-The [tutorial](docs/getting-started.md) walks through these steps and connects Claude Code.
+Then your own footage:
+
+```sh
+zsh scripts/dev.zsh start            # starts cut0 and prints the link that opens the board
+node bin/cut0.mjs ingest --project my-film --title "My film" --folder /path/to/footage
+node bin/cut0.mjs connect --lane editor --project my-film     # prints the line that connects a chat
+```
+
+Paste that line where you run Claude Code and ask the chat for a first version. The film screen
+stays empty until there is one; press L on it to see your clips. If the film is in Final Cut Pro
+already, `import-fcp` reads its library, and the chat puts its projects in order.
+
+The [tutorial](docs/getting-started.md) goes through each step.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): from a clone to an agent reading your footage.
+- [Getting started](docs/getting-started.md): from a clone to a film on the board.
 - [How-to guides](docs/README.md#how-to-guides): connect an agent, ingest footage, enrol a
   passkey, back up and restore, read a Final Cut library, and more.
 - [Reference](docs/README.md#reference): the command line, MCP tools and addresses, the HTTP

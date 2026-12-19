@@ -5,8 +5,8 @@ a design.
 
 ## Tutorial
 
-- [Getting started](getting-started.md): start the daemon, open the board, ingest a folder and let
-  Claude Code read it.
+- [Getting started](getting-started.md): check this Mac, open an example film, then go from a folder of
+  your own footage to a film on the board.
 
 ## How-to guides
 
