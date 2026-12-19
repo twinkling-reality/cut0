@@ -251,6 +251,28 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const isDir = (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
   const there = isDir(dataDir);
   if (there) { fs.chmodSync(dataDir, 0o700); await hold(fs.realpathSync(dataDir)); }
+  let at = null;
+  let port = null;
+  const listen = async () => {
+    servers.push(await listenOn(http.createServer(), opts.port ?? DEFAULT_PORT, '127.0.0.1'));
+    ({ port } = servers[0].address());
+    try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
+  };
+  // A start that reads a long log says so on its port meanwhile (starting-page.mjs). A short one is over
+  // before anybody would ask. From APART_BYTES on it is said from before the log is looked at, and by a
+  // process of its own: making an index, or the tables again, keeps this one busy for longer than
+  // anybody would wait for an answer.
+  let starting = null;
+  const answerEarly = async () => {
+    await listen();
+    // Each question on a connection of its own: who answers the next one may be another.
+    const page = { port, files: fileURLToPath(new URL('./board', import.meta.url)), headers: { ...SECURITY_HEADERS, connection: 'close' } };
+    starting = startingAnswer({ at: () => at, ...page });
+    for (const s of servers) s.on('request', starting);
+    return page;
+  };
+  const bytes = ['', '-wal'].reduce((n, x) => n + (fs.statSync(path.join(dataDir, 'cut0.db') + x, { throwIfNoEntry: false })?.size ?? 0), 0);
+  if (bytes >= (opts.apartBytes ?? APART_BYTES)) servers.apart = await startingApart(servers, await answerEarly());
   const ofKeys = opts.keyDir ? path.resolve(opts.keyDir) : keyDirOf(realOf(dataDir), { root: opts.keysRoot });
   if (isDir(ofKeys)) await hold(ofKeys, { keys: true });
   const keys = keysForStart(opts);
@@ -289,30 +311,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let versionResults = null;
   // How far it is while it reads all of the log (start-progress.mjs); nothing once it is up.
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
-  let at = null;
   let loop = null;
-  let port = null;
-  const listen = async () => {
-    servers.push(await listenOn(http.createServer(), opts.port ?? DEFAULT_PORT, '127.0.0.1'));
-    ({ port } = servers[0].address());
-    try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
-  };
-  // A start that reads a long log says so on its port meanwhile (starting-page.mjs). A short one is over
-  // process of its own: making an index, or the tables again, keeps this one busy for longer than
-  // anybody would wait for an answer.
-  let starting = null;
-  const answerEarly = async () => {
-    await listen();
-    // Each question on a connection of its own: who answers the next one may be another.
-    const page = { port, files: boardDir ?? fileURLToPath(new URL('./board', import.meta.url)), headers: { ...SECURITY_HEADERS, connection: 'close' } };
-    starting = startingAnswer({ at: () => at, ...page });
-    for (const s of servers) s.on('request', starting);
-    return page;
-  };
-  const dbFile = path.join(realData, 'cut0.db');
-  const bytes = ['', '-wal'].reduce((n, x) => n + (fs.statSync(dbFile + x, { throwIfNoEntry: false })?.size ?? 0), 0);
-  if (bytes >= (opts.apartBytes ?? APART_BYTES)) servers.apart = await startingApart(servers, await answerEarly());
-  const store = openStore(dbFile, {
+  const store = openStore(path.join(realData, 'cut0.db'), {
     onStep: (...a) => { at = a; meter?.step(...a); servers.apart?.at(a); },
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,

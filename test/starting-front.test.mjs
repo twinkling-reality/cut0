@@ -8,11 +8,13 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { execFileSync, fork, spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { world, freePort, isUp, sleep, unlink, CLI, HERE } from './service-made.mjs';
 import { waitFor, ROOT } from './helpers.mjs';
 import { SERVICE_ENV } from '../src/cli-said.mjs';
 import { alive } from '../src/folder-lock.mjs';
 import { probePort } from '../src/doctor-probes.mjs';
+import { readAhead } from '../src/read-ahead.mjs';
 import { startingApart } from '../src/starting-page.mjs';
 import { Worker } from 'node:worker_threads';
 
@@ -158,6 +160,39 @@ test('a stop right after the first answer of the board is a stop, also when some
     sock.destroy();
     await none(`round ${n}`);
   }
+});
+
+// After an update all of a long log is looked through before it is opened, which can take longest of all.
+test('the port answers from before the log is looked at, and a start that is refused then leaves nobody', async () => {
+  const { w, port } = await used('front-look');
+  const done = w.at('looked');
+  const c = begin(w, port, { ms: 0, more: { LOOK_MS: '1200', LOOK_DONE: done } });
+  await waitFor(async () => c.over() || fs.existsSync(done) || await asks(port) === 503, { timeoutMs: 20000, everyMs: 5 });
+  assert.equal(fs.existsSync(done), false, 'it answers while it looks');
+  await up(c, port, 'and then');
+  assert.equal(await w.stop(c), 0);
+  const db = new DatabaseSync(path.join(w.data, 'cut0.db'));
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) db.exec(`DROP TRIGGER ${name}`);
+  db.exec("UPDATE events SET kind = 'made_later' WHERE id = (SELECT max(id) FROM events)");
+  db.close();
+  fs.rmSync(path.join(w.keys, 'checkpoint.json'), { force: true });
+  const refused = begin(w, port);
+  assert.equal(await refused.ended, 2, refused.said());
+  assert.match(refused.said(), /made_later/);
+  await none('refused');
+  assert.equal((await probePort(port)).state, 'free');
+});
+
+test('a database is read ahead with what stands beside it, when it is large enough for that to matter', () => {
+  const w = world('front-ahead');
+  made.push(w);
+  const { dir } = w;
+  const file = path.join(dir, 'made.db');
+  fs.writeFileSync(file, Buffer.alloc(3 * 2 ** 20));
+  fs.writeFileSync(`${file}-wal`, Buffer.alloc(2 ** 20 + 5));
+  assert.equal(readAhead(file, { from: 2 ** 20, piece: 700000 }), 4 * 2 ** 20 + 5);
+  assert.equal(readAhead(file), 0);
+  assert.equal(readAhead(path.join(dir, 'not-there.db'), { from: 0 }), 0);
 });
 
 test('should the line to cut0 stay open after it is gone, the second process sees that its parent is another', async () => {

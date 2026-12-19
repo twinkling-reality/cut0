@@ -23,6 +23,7 @@ import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { CHECKPOINT_FILE, readCheckpoint, readHeadFile } from './store-chain.mjs';
 import { quoted } from './doctor-probes.mjs';
 import { fileThere, hashAt, keyMade, logEnds, newerLog, turnHolds } from './log-check.mjs';
+import { readAhead } from './read-ahead.mjs';
 
 export const KEY_FILE = 'log.key';
 export const HEAD_FILE = 'head.json';
@@ -231,7 +232,10 @@ function writtenLater(dataDir, dir) {
   const file = path.join(dataDir, DB_NAME);
   const key = ownKey(dir);
   const seen = key ? readCheckpoint(path.join(dir, CHECKPOINT_FILE), key) : null;
-  return newerLog(file, { after: seen && hashAt(file, seen.last_event_id) === seen.last_event_hash ? seen.last_event_id : 0 });
+  const after = seen && hashAt(file, seen.last_event_id) === seen.last_event_hash ? seen.last_event_id : 0;
+  // A log that goes on past that is looked through as a whole: here, or by the checks that come next.
+  if (endsOf(dataDir)?.last.id !== after) readAhead(file);
+  return newerLog(file, { after });
 }
 
 // The one call startDaemon makes before anything else, with its own options: the key folder of this

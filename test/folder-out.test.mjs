@@ -238,7 +238,8 @@ test('a program that opens the database by itself has the rule too, or reads the
   const root = path.dirname(path.dirname(new URL(import.meta.url).pathname));
   const files = ['src', 'bin'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).filter((f) => /\.(mjs|py|swift)$/.test(f)).map((f) => path.join(d, f)));
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const opens = files.filter((f) => /new DatabaseSync\(|sqlite3\.connect|openToLook\(|openToRead\(/.test(text(f)));
+  // One in memory has no clips.
+  const opens = files.filter((f) => /new DatabaseSync\((?!':memory:'\))|sqlite3\.connect|openToLook\(|openToRead\(/.test(text(f)));
   assert.ok(opens.includes('src/store.mjs') && opens.includes('src/doctor.mjs'), opens.join(', '));
   const reads = new RegExp(`(FROM|JOIN) +(main\\.)?(${[...Object.keys(HIDDEN), ...Object.keys(KEEPS_ALL), 'folders'].filter((t) => t !== 'events').join('|')})\\b`);
   // The library of Final Cut Pro has tables of its own; the store itself is the one that has the rule.
