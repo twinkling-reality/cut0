@@ -1,6 +1,7 @@
 // What cut0 answers while a start reads all of a long log (store-parts.mjs): to everything the same one
 // line, that it is still starting and how far it is, and nothing of what it holds. The board's address
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { startingSays } from './start-progress.mjs';
@@ -42,6 +43,7 @@ export function startingAnswer({ at, files, headers, port }) {
 // has the servers listening here again, end() is for a start that came to nothing.
 const WAIT_MS = 3000;
 const TELL_MS = 250;
+const LAST_MS = 250;
 export async function startingApart(servers, page) {
   const child = fork(new URL('./starting-front.mjs', import.meta.url), [String(process.pid)], { cwd: '/', execArgv: [], env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const gone = new Promise((resolve) => { child.on('exit', resolve); child.on('error', resolve); });
@@ -66,7 +68,10 @@ export async function startingApart(servers, page) {
   if (awake) for (const s of servers) child.send({ page }, s, () => {});
   if (!awake || !(await opens)) { child.kill('SIGKILL'); await ends(); return null; }
   const places = servers.map((s) => s.address());
-  for (const s of servers) s.close();
+  // Whoever this one took until now is answered by it, and not cut off as a close of http's own would.
+  let late = null;
+  await Promise.race([Promise.all(servers.map((s) => new Promise((resolve) => net.Server.prototype.close.call(s, resolve)))), new Promise((resolve) => { late = setTimeout(resolve, LAST_MS); })]);
+  clearTimeout(late);
   let told = -Infinity;
   return {
     at(now) {
@@ -77,7 +82,8 @@ export async function startingApart(servers, page) {
     },
     async back() {
       const doors = [];
-      const given = hears(servers.length, (m, door) => { if (door) doors[m.back] = door; });
+      // From the moment it is back here somebody may come in by it.
+      const given = hears(servers.length, (m, door) => { if (door) (doors[m.back] = door).on('connection', (sock) => servers[m.back].emit('connection', sock)); });
       if (child.connected) child.send({ back: true }, () => {});
       const all = await given;
       if (!all) child.kill('SIGKILL');

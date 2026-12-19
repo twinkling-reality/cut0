@@ -4,6 +4,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { execFileSync, fork, spawn } from 'node:child_process';
 import { world, freePort, isUp, sleep, unlink, CLI, HERE } from './service-made.mjs';
@@ -11,6 +13,8 @@ import { waitFor, ROOT } from './helpers.mjs';
 import { SERVICE_ENV } from '../src/cli-said.mjs';
 import { alive } from '../src/folder-lock.mjs';
 import { probePort } from '../src/doctor-probes.mjs';
+import { startingApart } from '../src/starting-page.mjs';
+import { Worker } from 'node:worker_threads';
 
 const FRONT = path.join(HERE, 'src', 'starting-front.mjs');
 const LONG = path.join(ROOT, 'test', 'fixtures', 'long-log.mjs');
@@ -145,7 +149,52 @@ test('the second process gone, for whatever reason: cut0 comes up on its port al
 
 test('should the line to cut0 stay open after it is gone, the second process sees that its parent is another', async () => {
   const c = fork(FRONT, ['1'], { env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-  const t = Date.now();
-  await new Promise((r) => c.once('exit', r));
-  assert.ok(Date.now() - t < 3000);
+  const late = setTimeout(() => c.kill('SIGKILL'), 5000);
+  const how = await new Promise((r) => c.once('exit', (code, sig) => r(code ?? sig)));
+  clearTimeout(late);
+  assert.equal(how, 0);
+});
+
+// The two servers of a cut0 in this process, and what the second one is told to answer.
+async function both(t) {
+  const servers = [];
+  const at = ['127.0.0.1', '::1'];
+  let port = 0;
+  for (const host of at) { const s = http.createServer((req, res) => { res.setHeader('connection', 'close'); res.end('here'); }); await new Promise((r) => s.listen(port, host, r)); ({ port } = s.address()); servers.push(s); }
+  t.after(() => { for (const s of servers) { s.close(); s.closeAllConnections(); } });
+  return { servers, port, page: { port, files: '/', headers: { connection: 'close' } } };
+}
+
+test('whoever came in before the second process had the port is answered, however late the question comes', async (t) => {
+  const { servers, port, page } = await both(t);
+  const came = new Promise((r) => servers[0].once('connection', r));
+  const sock = net.connect(port, '127.0.0.1');
+  let said = '';
+  sock.on('data', (x) => { said += x; });
+  const over = new Promise((r) => { sock.on('close', r); sock.on('error', r); });
+  await came;
+  const apart = await startingApart(servers, page);
+  t.after(() => apart.end());
+  if (!sock.destroyed) sock.write(`GET / HTTP/1.1\r\nhost: localhost:${port}\r\n\r\n`);
+  await over;
+  assert.match(said, /^HTTP\/1\.1 200 [\s\S]*here/);
+  await apart.back();
+});
+
+test('the port goes to the second process and back again and again while it is asked without a pause, and nobody is refused', { timeout: 60000 }, async (t) => {
+  const { servers, port, page } = await both(t);
+  const asker = new Worker(`const { parentPort, workerData: port } = require('node:worker_threads');
+    const http = require('node:http');
+    const said = {}; let over = false; parentPort.on('message', () => { over = true; });
+    const ask = (host) => new Promise((ok) => { http.get({ host, port, path: '/', agent: false, headers: { host: 'localhost:' + port } }, (r) => { r.resume(); r.on('end', () => ok(r.statusCode)); r.on('error', (e) => ok(e.code)); }).on('error', (e) => ok(e.code)); });
+    Promise.all(Array.from({ length: 8 }, async (_, i) => { while (!over) { const s = await ask(i % 2 ? '127.0.0.1' : '::1'); said[s] = (said[s] ?? 0) + 1; } })).then(() => parentPort.postMessage(said));
+    parentPort.postMessage('asks');`, { eval: true, workerData: port });
+  t.after(() => asker.terminate());
+  await new Promise((r) => asker.once('message', r));
+  let apart = null;
+  t.after(() => apart.end());
+  for (let n = 0; n < 12; n++) { apart = await startingApart(servers, page); await sleep(30); await apart.back(); await sleep(10); }
+  asker.postMessage('over');
+  const said = await new Promise((r) => asker.once('message', r));
+  assert.deepEqual(Object.keys(said).sort(), ['200', '503'], JSON.stringify(said));
 });

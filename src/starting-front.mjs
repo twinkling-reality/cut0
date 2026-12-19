@@ -14,7 +14,7 @@ const shut = () => { for (const d of doors.splice(0)) d.close(); };
 const end = () => { if (!open.size) process.exit(0); };
 process.on('message', (m, door) => {
   if (m.page) {
-    const web = http.createServer(startingAnswer({ at: () => at, ...m.page, headers: { ...m.page.headers, connection: 'close' } }));
+    const web = http.createServer(startingAnswer({ at: () => at, ...m.page }));
     doors.push(door);
     door.on('connection', (sock) => { open.add(sock); sock.on('close', () => { open.delete(sock); if (over) end(); }); web.emit('connection', sock); });
     process.send('open');

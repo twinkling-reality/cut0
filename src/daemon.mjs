@@ -302,7 +302,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let starting = null;
   const answerEarly = async () => {
     await listen();
-    const page = { port, files: boardDir ?? fileURLToPath(new URL('./board', import.meta.url)), headers: SECURITY_HEADERS };
+    // Each question on a connection of its own: who answers the next one may be another.
+    const page = { port, files: boardDir ?? fileURLToPath(new URL('./board', import.meta.url)), headers: { ...SECURITY_HEADERS, connection: 'close' } };
     starting = startingAnswer({ at: () => at, ...page });
     for (const s of servers) s.on('request', starting);
     return page;
