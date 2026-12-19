@@ -1,4 +1,5 @@
 // The small panel while a run of cut0's own works (src/board/chapters-ask.js, app.js), in headless
+// Chrome on a stand-in daemon with a made-up film. On the valley, a run asked of
 // cut0's own agent is working: the line under his says who works and for how long, and in the
 // answer's place ONE pale line says its newest step (GET /api/board/runs/<run>), replaced in place
 // when a newer step comes; in the choices' place "1 STOP", drawn as a command. 1 sends run/stop once

@@ -847,7 +847,7 @@ func facesCommand(_ args: [String]) async throws {
 
 // ---------- what a file says about itself ----------
 
-// EXIF "2026:12:03 14:22:05" and "+13:00" to "2026-12-03T14:22:05+13:00".
+// EXIF "2025:06:03 14:22:05" and "+02:00" to "2025-06-03T14:22:05+02:00".
 func exifTime(_ s: String, _ offset: String?) -> String? {
     let p = s.split(separator: " ")
     guard p.count == 2 else { return nil }

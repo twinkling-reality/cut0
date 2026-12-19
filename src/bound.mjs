@@ -41,6 +41,7 @@ export const BOUND = Object.freeze({
     story: 'own', precedents: 'own', md: 'own',
     // The film's Final Cut projects and likely sections, and one scene laid out: by project.
     film: 'own', scene: 'own',
+    // Version A/B diff, local craft continuity checks, ranked moments, timecode resolution, reference metrics, critic stage, opt-in local faces, beat-locked rough-cut assembly, glass-box explanation, unified range facts, speech search, open-until-answered notes, compound footage queries, analyzer provenance/comparison, and the editorial reads: by project.
     compare: 'own', continuity: 'own', moments: 'own', resolve: 'own', references: 'own', critic: 'own', problems: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
     coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', history: 'own', acts: 'own', learning: 'own', readback: 'own', 'movie-compare': 'own', batches: 'own',
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',

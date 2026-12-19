@@ -44,6 +44,7 @@ const numOrNull = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
+// Parse a TSV edit table string into structured edit-table rows.
 export function parseEditTableTsv(tsvText, { part = 'PART' } = {}) {
   const lines = String(tsvText ?? '').split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
   if (!lines.length) return { part, rows: [], parse_errors: ['empty edit table'] };

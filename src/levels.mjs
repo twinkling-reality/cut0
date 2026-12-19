@@ -1,7 +1,7 @@
 // Levels: where a record applies.
 //
 //   person    the owner, across everything he makes: his skills, his swipe file, rules for all
-//   identity  one brand (a channel, a gym brand, a company): its arc, series, look book and rules
+//   identity  one brand (a channel, a boat club, a company): its arc, series, look book and rules
 //   outlet    one place an identity publishes (a YouTube channel, an Instagram account, a site),
 //             with the platform's facts, each with its source and date
 //   work      one video or post: a cut0 project, with its media, setups, payoffs and lookbook

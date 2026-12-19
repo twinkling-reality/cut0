@@ -175,6 +175,7 @@ test('a story read runs as many statements for 60 versions and decisions as for 
     try { storyOf(s, 'demo', { reader: OWNER_READER }); } finally { s.db.prepare = prepare; }
     return n;
   };
+  count(); // the first read of a store also prepares, once, what all its reads share
   add(3);
   const few = count();
   add(27);
@@ -415,7 +416,7 @@ test('remove counts the notes a scene holds from scenes a change ended, and only
 test('each scene change is refused, with the fix, when it would lose material, go too deep, or name what is not there', () => {
   const { s, alpha, detail, beta, gamma, quiet } = changing('scenes-refusals');
   const no = (input, re, status) => assert.throws(() => change(s, input), refusal(re, status), JSON.stringify(input));
-  no({ action: 'cut' }, /action is one of add, rename, role, split, divide, merge, boundary, order, nest, unnest, remove/);
+  no({ action: 'cut' }, /action is one of add, rename, role, line, planned_after, split, divide, merge, boundary, order, nest, unnest, remove/);
   no({ action: 'split' }, /add scene: a scene's id/);
   no({ action: 'split', scene: 'Omega', at_s: 1 }, /no scene named "Omega" in project demo/, 404);
   no({ action: 'split', scene: 'sc999999', at_s: 1 }, /no scene sc999999/, 404);
@@ -482,6 +483,8 @@ test('each scene change is refused, with the fix, when it would lose material, g
 
 test('an agent proposes scene changes with a reason; nothing changes until the owner accepts, and one the film moved past is refused with what changed', () => {
   const { s, alpha, beta, gamma, quiet } = changing('scenes-proposals');
+  // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+  { const o = s.ownerBegin([{ op: 'setting', project: 'demo', name: 'reasons.before_pick', value: false }]); s.ownerFinish({ challenge: o.challenge, events: o.events }); }
   const other = agentActor('lane-b', { tool: 'test-model' });
   const before = plays(s);
   const sp1 = proposeScene(s, lane, 'demo', { action: 'split', scene: 'beta', at_s: 2, reason: 'two beats in the room' }).id;
@@ -640,8 +643,8 @@ test('scene role: owner op and scene.role claims, 1 to 3 arbitrary words, owner 
   assert.equal(find(a1).role.text, 'cold open');
   assert.equal(find(a1).role.by.lane, 'lane-a');
   assert.equal(typeof find(a1).role.time, 'string');
-  const [c2] = s.propose(other, 'demo', [{ subject: { scene: 'final-beat' }, predicate: 'scene.role', value: 'quiet coda' }]);
-  assert.equal(find(a2).role.text, 'quiet coda');
+  const [c2] = s.propose(other, 'demo', [{ subject: { scene: 'final-beat' }, predicate: 'scene.role', value: 'last word' }]);
+  assert.equal(find(a2).role.text, 'last word');
   assert.equal(find(a2).role.by.lane, 'lane-b');
 
   // Owner accepts/edits agent claim: promotes to owner precedence, later agent claim cannot override.
@@ -768,4 +771,146 @@ test('thread kind: song, clip sound, voice, look on add and kind action, author 
   assert.equal(reopened.getThread(tNone).kind, null);
   assert.equal(reopened.verifyChain().ok, true);
   reopened.close();
+});
+
+test('scene line: owner action, scene add, scene.line claims, owner clear lock, class P withholding, old-DB upgrade, rebuild', () => {
+  const dir = tmpDir('scene-line');
+  const dbFile = path.join(dir, 'cut0.db');
+  const s = openStore(dbFile);
+  s.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createScenePlans({ store: s });
+  const other = agentActor('lane-b', { tool: 'test-model' });
+  const a1 = `sc${change(s, { action: 'add', name: 'Intro Beat' }).id}`;
+  const a2 = `sc${change(s, { action: 'add', name: 'Final Beat', line: 'The last tray comes out of the oven.' }).id}`;
+  const read = (reader = OWNER_READER) => storyOf(s, 'demo', { reader });
+  const find = (id, reader = OWNER_READER) => read(reader).film.children.find((x) => x.id === id);
+  const agent = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
+
+  assert.equal(find(a1).line, null);
+  assert.equal(find(a2).line.text, 'The last tray comes out of the oven.');
+  assert.deepEqual(find(a2).line.by, { owner: true });
+
+  // Validation: 1 to 300 chars, single line (control chars / newlines collapsed to spaces, trimmed).
+  for (const bad of ['', '   ', '\n\t\r', 'x'.repeat(301), 42, true, {}]) {
+    assert.throws(() => change(s, { action: 'line', scene: a1, line: bad }), refusal(/line/), JSON.stringify(bad));
+    assert.throws(() => s.propose(lane, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.line', value: bad }]), refusal(/value/), JSON.stringify(bad));
+  }
+  assert.throws(() => s.propose(lane, 'demo', [{ subject: 'project', predicate: 'scene.line', value: 'Why here' }]), refusal(/scene\.line/));
+
+  // Newlines and tabs collapse cleanly to single spaces.
+  const [c1] = s.propose(lane, 'demo', [{ subject: `cut0://scene/demo/${a1}`, predicate: 'scene.line', value: '  The oven\n\tis   lit  ' }]);
+  assert.equal(find(a1).line.text, 'The oven is lit');
+  assert.equal(find(a1).line.by.lane, 'lane-a');
+
+  // Newer agent claim updates proposed line; owner edit verdict takes precedence.
+  const [c2] = s.propose(other, 'demo', [{ subject: { scene: 'intro-beat' }, predicate: 'scene.line', value: 'The flour goes up in the light.' }]);
+  assert.equal(find(a1).line.text, 'The flour goes up in the light.');
+  assert.equal(find(a1).line.by.lane, 'lane-b');
+  owner(s, { op: 'verdict', target: c1, verdict: 'edit', value: 'Owner edited why line.' });
+  assert.equal(find(a1).line.text, 'Owner edited why line.');
+  assert.deepEqual(find(a1).line.by, { owner: true });
+  // Edit verdict also validates 1..300 chars.
+  assert.throws(() => owner(s, { op: 'verdict', target: c2, verdict: 'edit', value: 'a'.repeat(301) }), refusal(/value/));
+
+  // Owner scene action 'line' takes precedence over later agent claims.
+  change(s, { action: 'line', scene: a1, line: 'Sets the whole tone before the band enters.' });
+  assert.equal(find(a1).line.text, 'Sets the whole tone before the band enters.');
+  assert.deepEqual(find(a1).line.by, { owner: true });
+  s.propose(other, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.line', value: 'Agent tries after owner' }]);
+  assert.equal(find(a1).line.text, 'Sets the whole tone before the band enters.');
+
+  // Class P line is withheld from agents without share.private, visible to owner.
+  change(s, { action: 'line', scene: a1, line: 'Private beat note about a person.', class: 'P' });
+  assert.equal(find(a1, OWNER_READER).line.text, 'Private beat note about a person.');
+  const hidden = find(a1, agent).line;
+  assert.equal(hidden.text, undefined);
+  assert.match(hidden.withheld, /^class P:/);
+  assert.deepEqual(hidden.by, { owner: true });
+  assert.equal(typeof hidden.time, 'string');
+
+  // Owner clears line with null: authoritative over both earlier AND later un-verdicted agent claims!
+  change(s, { action: 'line', scene: a1, line: null });
+  assert.equal(find(a1).line, null);
+  const [postClear] = s.propose(other, 'demo', [{ subject: { scene: a1 }, predicate: 'scene.line', value: 'Should not override clear' }]);
+  assert.equal(find(a1).line, null, 'agent claim after owner clear must not override line: null');
+  // Owner can still set line later by verdicting that claim or by a later owner scene line action.
+  owner(s, { op: 'verdict', target: postClear, verdict: 'accept' });
+  assert.equal(find(a1).line.text, 'Should not override clear');
+  assert.deepEqual(find(a1).line.by, { owner: true });
+  change(s, { action: 'line', scene: a1, line: 'Restored owner line.' });
+  assert.equal(find(a1).line.text, 'Restored owner line.');
+
+  // Rebuild and verifyChain.
+  const snap = s.snapshot();
+  assert.deepEqual(s.rebuildViews().changed, []);
+  assert.deepEqual(s.snapshot(), snap);
+  assert.equal(s.verifyChain().ok, true);
+  s.close();
+
+  // Older DB missing line column on scenes upgrades cleanly on openStore.
+  const raw = new DatabaseSync(dbFile);
+  raw.exec('DROP TABLE scenes');
+  raw.exec("CREATE TABLE scenes (project TEXT NOT NULL, id TEXT NOT NULL, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, parent TEXT, position INTEGER, name TEXT NOT NULL, key TEXT NOT NULL, name_key TEXT NOT NULL, class TEXT NOT NULL, status TEXT NOT NULL, cut TEXT, made TEXT NOT NULL, ended TEXT, carried TEXT NOT NULL DEFAULT '[]', came_from TEXT NOT NULL DEFAULT '[]', role TEXT, role_class TEXT, role_by TEXT, role_time TEXT, role_event INTEGER, PRIMARY KEY (project, id))");
+  raw.close();
+  const reopened = openStore(dbFile);
+  assert.equal(reopened.sceneRow('demo', a1).line, 'Restored owner line.');
+  assert.equal(reopened.sceneRow('demo', a2).line, 'The last tray comes out of the oven.');
+  assert.equal(reopened.verifyChain().ok, true);
+  reopened.close();
+});
+
+test('splitting a scene keeps agents\' versions readable in earlier on both whole-film and child-scene reads', () => {
+  const s = fresh('split-versions');
+  createScenePlans({ store: s });
+  createStory({ store: s });
+  const change = (body) => owner(s, { op: 'scene', project: 'demo', ...body });
+  // Scene S with two solo versions (one picked), a decision, and an owner note; plus an unrelated scene U.
+  const b1 = branch(s, 'Harbor', 'steady', 0, 12);
+  const b2 = branch(s, 'Harbor', 'tighter', 2, 10);
+  const S = s.getBranch(b1).scene;
+  const d1 = s.addDecision(lane, 'demo', { choice: 'harbor.open', scene: S, question: 'Which open?', options: [{ id: 'A', label: 'a', media: [{ asset: ID, in: 0, out: 6 }] }, { id: 'B', label: 'b', media: [{ asset: ID, in: 4, out: 10 }] }] }).id;
+  s.addPrecedent(OWNER, 'demo', { kind: 'note', scene: S, text: 'hold the boat sound' });
+  owner(s, { op: 'story_pick', project: 'demo', choice: `versions:${S}`, option: b1 });
+  // Unrelated scene U also gets split so we prove child-scene reads only carry their own ended ancestors.
+  const bu1 = branch(s, 'Other', 'other-v1', 12, 18);
+  const U = s.getBranch(bu1).scene;
+  const bu2 = branch(s, U, 'other-v2', 13, 19);
+  owner(s, { op: 'precedent', project: 'demo', kind: 'pick', branches: [bu1, bu2], pick: bu1 });
+  change({ action: 'split', scene: U, at_s: 3, names: ['Other A', 'Other B'] });
+
+  // Owner splits S into [S1, S2], then splits S1 into [S1a, S1b].
+  change({ action: 'split', scene: S, at_s: 6, names: ['Harbor Early', 'Harbor Late'] });
+  const S1 = s.sceneFor('demo', 'harbor-early').id;
+  const S2 = s.sceneFor('demo', 'harbor-late').id;
+  change({ action: 'split', scene: S1, at_s: 3, names: ['Harbor Arrival', 'Harbor Dock'] });
+  const S1a = s.sceneFor('demo', 'harbor-arrival').id;
+  const S1b = s.sceneFor('demo', 'harbor-dock').id;
+
+  // Whole-film read: S is in earlier with BOTH its decision and its versions choice, never crashes.
+  const whole = storyOf(s, 'demo', { reader: OWNER_READER });
+  const earlierS = whole.earlier.find((e) => e.id === S);
+  assert.ok(earlierS, 'ended scene S is in whole-film earlier');
+  assert.deepEqual(earlierS.ended.into, [S1, S2]);
+  assert.deepEqual(earlierS.choices.map((c) => c.id).sort(), [d1, `versions:${S}`].sort());
+  assert.deepEqual(earlierS.choices.find((c) => c.id === `versions:${S}`).options.map((o) => o.id), [b1, b2]);
+
+  // Single-scene read of chained split child S1a: earlier includes BOTH S and S1, NOT unrelated U!
+  const readS1a = storyOf(s, 'demo', { scene: S1a, reader: OWNER_READER });
+  assert.deepEqual(readS1a.earlier.map((e) => e.id).sort(), [S, S1].sort(), 'child-scene read preserves ended ancestors S and S1');
+  const fromS = readS1a.earlier.find((e) => e.id === S);
+  assert.deepEqual(fromS.choices.map((c) => c.id).sort(), [d1, `versions:${S}`].sort(), 'agents\' versions on S remain visible when reading split child S1a');
+  assert.ok(readS1a.film.notes.some((n) => n.text === 'hold the boat sound' && n.from === S));
+
+  // Single-scene read of S2: earlier includes S (with its versions) and NOT S1 or U.
+  const readS2 = storyOf(s, 'demo', { scene: S2, reader: OWNER_READER });
+  assert.deepEqual(readS2.earlier.map((e) => e.id), [S]);
+  assert.deepEqual(readS2.earlier[0].choices.map((c) => c.id).sort(), [d1, `versions:${S}`].sort());
+
+  // Picking a choice from ended scene S refuses cleanly with 409 naming where its material went.
+  assert.throws(() => owner(s, { op: 'story_pick', project: 'demo', choice: d1, option: 'A' }), refusal(new RegExp(`${S}.*split.*${S1}, ${S2}`), 409));
+  // Split children play the exact carried ranges of b1 cleanly (3s + 3s + 6s = 12s).
+  assert.equal(readS1a.film.duration_s, 3);
+  assert.equal(storyOf(s, 'demo', { scene: S1b, reader: OWNER_READER }).film.duration_s, 3);
+  assert.equal(readS2.film.duration_s, 6);
+  s.close();
 });

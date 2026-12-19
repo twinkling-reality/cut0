@@ -6,12 +6,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, board, boardGet, request, waitFor, BIN_DIR } from './helpers.mjs';
-import { createDemo, FORBIDDEN_DEMO_PORTS } from '../src/demo.mjs';
+import { createDemo, demoPort, FORBIDDEN_DEMO_PORTS } from '../src/demo.mjs';
 
 test('createDemo refuses reserved ports and non-empty data folders without touching existing files', async () => {
   for (const port of FORBIDDEN_DEMO_PORTS) {
     await assert.rejects(() => createDemo({ port }), (e) => e.name === 'Refusal' && /reserved/.test(e.message));
   }
+  // cut0's own default port is the only one: any other free port can be asked for.
+  assert.deepEqual(FORBIDDEN_DEMO_PORTS, [4756]);
+  assert.equal(await demoPort(4777, async () => ({ state: 'free' })), 4777);
   const existing = tmpDir('demo-nonempty');
   const sentinel = path.join(existing, 'keep.txt');
   fs.writeFileSync(sentinel, 'do-not-touch');

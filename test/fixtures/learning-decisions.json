@@ -3,8 +3,8 @@
   "decisions": [
     { "kind": "rule", "topics": ["pace"], "text": "keep the pace slow in the opening" },
     { "kind": "pick", "topics": ["pace"], "question": "how fast should the opening cut be?", "pick": "slow", "text": "slow, let the opening breathe" },
-    { "kind": "rejection", "topics": ["song"], "question": "which song under the beach?", "text": "no drama soundtrack songs" },
-    { "kind": "rejection", "topics": ["song"], "question": "this song for the drive?", "text": "not another drama song" },
+    { "kind": "rejection", "topics": ["song"], "question": "which song under the beach?", "text": "no brass band songs" },
+    { "kind": "rejection", "topics": ["song"], "question": "this song for the drive?", "text": "not another brass song" },
     { "kind": "reversal", "topics": ["pace"], "supersedes": [1], "text": "faster after all, the opening pace drags" },
     { "kind": "pick", "topics": ["titles"], "scene": "Ending", "question": "which title style?", "pick": "white", "text": "white titles, small" },
     { "kind": "note", "scene": "Ending", "question": "the ending titles again?", "text": "same as before" },

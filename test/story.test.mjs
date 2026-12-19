@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, mint, tool, bearer, ROOT } from './helpers.mjs';
+import { LOOP_TOOLS } from '../src/agent-loop/loop.mjs';
 import { inspect } from '../src/media.mjs';
 import { probeOf } from '../src/ingest.mjs';
 import { extractorActor, DAEMON } from '../src/store.mjs';
@@ -17,6 +18,7 @@ import { softAuthenticator } from './soft-authenticator.mjs';
 import { storyOf, walk } from '../src/story.mjs';
 import { HIDDEN, shownIn } from '../src/reasons.mjs';
 import { auditPasskeys } from '../src/passkey-audit.mjs';
+import { TOOL_KINDS, ROUTE_KINDS } from '../src/door.mjs';
 
 const STUB = path.join(ROOT, 'test', 'fixtures', 'stub-agent.mjs');
 const SEQ = sequenceAssetId('PROJECT-S');
@@ -86,6 +88,8 @@ before(async () => {
   d = await startTestDaemon('story', { dataDir: path.join(dir, 'data'), loadLimit: 1000, fcpWatch: false, agent: { command: [process.execPath, STUB, scripts], limits: { ask: 20, plan: 20, agent: 20 } } });
   d.store.createProject(DAEMON, { id: 'film' });
   d.store.addFolder(DAEMON, 'film', { path: footage });
+  // Reasons wait for the pick here: the owner has turned "reasons before the pick" off.
+  assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'reasons.before_pick', value: false })).status, 201);
   const env = extractorActor('probe', 'ffprobe', 'test');
   for (const [name, file] of Object.entries(media)) {
     const info = await inspect(file);
@@ -136,7 +140,7 @@ test('the story is the film as a tree of scenes in film order, each with its cho
   const [A, B, C] = dec.options;
   assert.deepEqual([A.id, A.label, A.by.lane, A.by.role, A.side, A.duration_s, A.status], ['A', 'on the face', 'lane-cut', 'lane-cut', { decision: r.opening, option: 'A' }, 2, 'open']);
   assert.ok(A.by.mark && Number.isInteger(A.by.mark.colour), 'with the role\'s mark');
-  assert.deepEqual([B.by.lane, B.branch, B.side, B.steps], ['lane-sound', r.wide, { branch: r.wide }, [{ id: r.step, do: 'trimmed the wide to 2 s' }]]);
+  assert.deepEqual([B.by.lane, B.branch, B.side, B.steps], ['lane-sound', r.wide, { branch: r.wide }, [{ id: r.step, do: 'trimmed the wide to 2 s', concept: null }]]);
   assert.deepEqual([C.side, C.preview, C.duration_s], [null, null, null], 'an option with nothing to show has no preview');
   assert.deepEqual(A.preview.request, { project: 'film', recipe: 'range', of: A.side });
   assert.deepEqual([A.preview.status, A.preview.url], ['not made', undefined], 'nothing is made by reading the story');
@@ -245,9 +249,9 @@ test('reasons wait for the owner: hidden on the board, in the story, the activit
   assert.deepEqual([dec.status, dec.options.map((o) => o.status)], ['picked', ['not picked', 'picked', 'not picked']]);
   assert.match(dec.ruling, /^t\d+$/);
   assert.deepEqual(dec.options.map((o) => o.reasons), [
-    { recommended: true, note: 'NOTE-FACE', rationale: null, steps: [] },
-    { recommended: false, note: null, rationale: 'WHY-WIDE', steps: [{ id: r.step, why: 'WHY-STEP' }] },
-    { recommended: false, note: null, rationale: null, steps: [] },
+    { recommended: true, note: 'NOTE-FACE', rationale: null, why: null, steps: [] },
+    { recommended: false, note: null, rationale: 'WHY-WIDE', why: 'WHY-WIDE', steps: [{ id: r.step, why: 'WHY-STEP' }] },
+    { recommended: false, note: null, rationale: null, why: null, steps: [] },
   ]);
   const shown = await log();
   for (const h of ['NOTE-FACE', 'WHY-WIDE', 'WHY-STEP']) assert.ok(shown.includes(h), `${h} shows once picked`);
@@ -336,6 +340,40 @@ test('a run\'s two versions are a choice for the owner, picked with the run', as
   assert.deepEqual([done.status, done.options.map((o) => o.status)], ['picked', ['not picked', 'picked']]);
 });
 
+test('a run started on a scene has its choice on that scene, as a versions choice is, for the owner alone; one on no scene stays unplaced', async () => {
+  const post = (p, body) => request(`http://127.0.0.1:${d.port}${p}`, { method: 'POST', body, headers: board(d) });
+  const scene = sid('ending');
+  const run = ok(await post('/api/owner/run', { mode: 'agent', project: 'film', scene, text: '[script:pair]' })).run;
+  await d.runner.live.get(run)?.done;
+  ok(await post('/api/owner/run/go', { run }));
+  await d.runner.live.get(run)?.done;
+  const s = ok(await story());
+  const on = walk(s.film).find((x) => x.choice.id === `run:${run}`);
+  assert.equal(on?.scene.id, scene, 'on the scene it was started on');
+  assert.ok(!s.unplaced.some((c) => c.id === `run:${run}`), 'and not unplaced');
+  assert.ok(s.unplaced.some((c) => c.kind === 'run' && c.id !== `run:${run}`), 'a run started on no scene stays unplaced');
+  const c = on.choice;
+  assert.deepEqual([c.kind, c.run, c.status, c.options.length], ['run', run, 'open', 2]);
+  const versions = choiceOf(s, vs('ending')).options[0];
+  for (const o of c.options) {
+    assert.deepEqual(Object.keys(o.preview.request), Object.keys(versions.preview.request), 'a preview request as a version\'s');
+    assert.deepEqual(o.preview.request, { project: 'film', recipe: 'range', of: { export: o.version } });
+    assert.ok(o.preview.id && o.preview.status);
+  }
+  // The scene's own read has it too.
+  const one = ok(await boardGet(d, `/api/board/story?project=film&scene=${scene}`));
+  assert.ok(walk(one.film).some((x) => x.choice.id === c.id));
+  // An agent, given work on that scene or elsewhere, sees no run.
+  for (const token of [cut, sound]) {
+    const v = ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://story/film')}`, { headers: bearer(token) }));
+    assert.ok(!JSON.stringify(v).includes(`run:${run}`), 'no run for an agent');
+  }
+  // Picked with the run, on the scene.
+  ok(await post('/api/owner/run/pick', { run, version: c.options[0].version }));
+  const done = walk(ok(await story()).film).find((x) => x.choice.id === c.id);
+  assert.deepEqual([done.scene.id, done.choice.status], [scene, 'picked']);
+});
+
 test('who made a version is who wrote it, never what it plays: a lane\'s version of the owner\'s timeline, of the owner\'s exact cut, or of a range of another of the owner\'s timelines is the lane\'s; the owner\'s own record is the owner\'s; the owner and lanes read the same', async () => {
   const c30 = ids['clip30.mp4'];
   // A lane proposes footage first; then versions of the owner's timelines, one range each.
@@ -374,7 +412,7 @@ test('agents read the story through the door: class P only when shared, nothing 
   // A held sequence: its range is withheld, and so is its preview.
   ok(await ownerPost(d, 'hold', { asset: SEQ, hold: true }));
   const yours = choiceOf(await read(), vs('middle')).options[0];
-  assert.deepEqual([yours.side, yours.preview], [{ withheld: 'about media the owner holds' }, null]);
+  assert.deepEqual([yours.side, yours.preview ?? null], [{ withheld: 'about media the owner holds' }, null]);
   // A ruling of class P: agents learn that there is one, not what it is.
   const c30 = ids['clip30.mp4'];
   const [t1] = (await propose(cut, { branches: [{ scene: 'Theta', label: 'h1', rationale: 'RAT-H1', ranges: [range(c30, 0, 1)] }] })).branches;
@@ -472,7 +510,7 @@ test('an agent reads its own reasons, and another lane\'s once the owner picks o
   assert.deepEqual(asked.map((o) => [o.note, o.recommended]), [[HIDDEN, HIDDEN], [HIDDEN, HIDDEN], [HIDDEN, HIDDEN]]);
   const steps = JSON.stringify(ok(await tool(d, cut, 'find', { project: 'film', type: 'step' })));
   assert.ok(!steps.includes('WHY-TIGHT-STEP') && steps.includes(HIDDEN), steps);
-  assert.ok(!JSON.stringify(ok(await tool(d, cut, 'find', { project: 'film', text: 'tightened pause', types: ['step'] }))).includes('WHY-TIGHT-STEP'));
+  assert.ok(!JSON.stringify(ok(await tool(d, cut, 'find', { project: 'film', text: 'tightened pause', type: 'step' }))).includes('WHY-TIGHT-STEP'));
   const brief = ok(await tool(d, sound, 'brief', { project: 'film', scene: 'Middle' }));
   assert.deepEqual(brief.open_decisions.find((x) => x.id === q).options, [{ id: 'A', label: 'on it' }, { id: 'B', label: 'after it' }, { id: 'C', label: 'no pause' }]);
   // In the story each reason goes by the lane that wrote it: a decision's notes by its maker, a
@@ -480,14 +518,14 @@ test('an agent reads its own reasons, and another lane\'s once the owner picks o
   const reasonsIn = async (reads, id) => choiceOf(await reads('cut0://story/film'), id).options.map((o) => o.reasons);
   const none = { withheld: HIDDEN };
   assert.deepEqual(await reasonsIn(cutReads, q), [
-    { recommended: true, note: 'NOTE-PAUSE', rationale: null, steps: [] },
-    { recommended: false, note: null, rationale: null, steps: [] },
-    { recommended: false, note: null, rationale: HIDDEN, steps: [] },
+    { recommended: true, note: 'NOTE-PAUSE', rationale: null, why: null, steps: [] },
+    { recommended: false, note: null, rationale: null, why: null, steps: [] },
+    { recommended: false, note: null, rationale: HIDDEN, why: HIDDEN, steps: [] },
   ]);
-  assert.deepEqual(await reasonsIn(soundReads, q), [none, none, { recommended: HIDDEN, note: HIDDEN, rationale: 'WHY-NO-PAUSE zebraquill', steps: [] }]);
+  assert.deepEqual(await reasonsIn(soundReads, q), [none, none, { recommended: HIDDEN, note: HIDDEN, rationale: 'WHY-NO-PAUSE zebraquill', why: 'WHY-NO-PAUSE zebraquill', steps: [] }]);
   const [yours, tighter] = await reasonsIn(cutReads, vs('middle'));
-  assert.deepEqual([yours, tighter], [{ recommended: false, note: null, rationale: 'as you cut it', steps: [{ id: onYours, why: HIDDEN }] }, none]);
-  assert.deepEqual((await reasonsIn(soundReads, vs('middle')))[0], { recommended: false, note: null, rationale: HIDDEN, steps: [{ id: onYours, why: 'WHY-ON-YOURS quokka' }] });
+  assert.deepEqual([yours, tighter], [{ recommended: false, note: null, rationale: 'as you cut it', why: 'as you cut it', steps: [{ id: onYours, why: HIDDEN }] }, none]);
+  assert.deepEqual((await reasonsIn(soundReads, vs('middle')))[0], { recommended: false, note: null, rationale: HIDDEN, why: HIDDEN, steps: [{ id: onYours, why: 'WHY-ON-YOURS quokka' }] });
   // Search finds another lane's record by what it shows, not by its reasons.
   const hits = async (token, args) => ok(await tool(d, token, 'find', { project: 'film', ...args })).items.map((i) => i.id);
   assert.deepEqual(await hits(cut, { text: 'zebraquill' }), []);
@@ -536,7 +574,7 @@ test('the owner picks one option of a choice: one precedent, at the work level u
   assert.deepEqual([d.store.getPrecedent(font.json.ref).decision, d.store.getDecision(r.font).status], [r.font, 'picked']);
 });
 
-test('a pick is refused for an unknown choice or option, a run, nothing to choose between, or a choice picked already', async () => {
+test('a pick is refused for an unknown choice or option, a run, a question with one option, or a choice picked already', async () => {
   const pick = (body) => ownerPost(d, 'story_pick', { project: 'film', ...body });
   const no = async (body, status, re) => {
     const res = await pick(body);
@@ -550,7 +588,14 @@ test('a pick is refused for an unknown choice or option, a run, nothing to choos
   const run = ok(await story()).unplaced.find((c) => c.kind === 'run');
   await no({ choice: run.id, option: 'A' }, 422, /run_pick/);
   const [only] = (await propose(cut, { branches: [{ scene: 'Credits', label: 'names', rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, 1)] }] })).branches;
-  await no({ choice: vs('credits'), option: only }, 409, /nothing to choose between/);
+  // The only version of a scene is taken into the film: a yes to it, with nothing turned down.
+  assert.equal((await pick({ choice: vs('credits'), option: only })).status, 201);
+  const credits = [];
+  const walk = (n) => { if ((n.choices ?? []).some((c) => c.id === vs('credits'))) credits.push(n); (n.children ?? []).forEach(walk); };
+  walk(ok(await story()).film);
+  assert.equal(credits[0].plays.from, 'pick');
+  assert.equal(credits[0].plays.version.branch, only);
+  assert.equal(choiceOf(ok(await story()), vs('credits')).status, 'picked');
   // Picked already: the fix is a reversal; after one, the choice is open to pick again.
   const opening = choiceOf(ok(await story()), r.opening);
   await no({ choice: r.opening, option: 'Z' }, 409, new RegExp(`"kind": "reversal", "supersedes": \\["${opening.ruling}"\\]`));
@@ -569,6 +614,15 @@ test('a pick is refused for an unknown choice or option, a run, nothing to choos
   assert.equal(choiceOf(ok(await story()), vs('ending')).status, 'open');
   // Nothing was written by a refusal.
   assert.equal(d.store.listPrecedents({ project: 'film' }).filter((p) => p.decision === r.opening && p.kind === 'pick').length, 2);
+  // Or changed in one act, naming the pick it is made instead of: that one reads replaced, this one stands.
+  const stood = choiceOf(ok(await story()), r.opening).ruling;
+  await no({ choice: r.opening, option: 'B', instead: opening.ruling }, 409, new RegExp(`the standing pick of ${r.opening} is ${stood}`));
+  const changed = await pick({ choice: r.opening, option: 'B', instead: stood });
+  assert.equal(changed.status, 201, changed.text);
+  const after = choiceOf(ok(await story()), r.opening);
+  assert.deepEqual([after.ruling, after.options.find((o) => o.status === 'picked').id, d.store.getPrecedent(stood).status], [changed.json.ref, 'B', 'superseded']);
+  const bare = (await propose(cut, { branches: [1, 2].map((n) => ({ scene: 'Bare', label: `b${n}`, rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, n)] })) })).branches;
+  await no({ choice: vs('bare'), option: bare[0], instead: stood }, 409, /no standing pick to take the place of/);
   // Thirteen versions are picked like two; past 200, the owner names the ones compared.
   const versions = (part, n) => Array.from({ length: n }, (_, i) => ({ scene: part, label: `v${i}`, rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, 1)] }));
   const thirteen = (await propose(cut, { branches: versions('Thirteen', 13) })).branches;
@@ -663,7 +717,7 @@ test('each scene has a preview of what it plays: the owner\'s read of that scene
   assert.deepEqual([again.id, again.status], [outer.preview.id, 'ready']);
   assert.match(again.url, new RegExp(`^/media/preview/${again.id}\\?exp=\\d+&sig=`));
   // An agent reads the same preview, never its URL, and asks for none.
-  const theirs = find(ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://story/film')}`, { headers: bearer(sound) })), outer.id).preview;
+  const theirs = find(ok(await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://story/film/${outer.id}`)}`, { headers: bearer(sound) })), outer.id).preview;
   assert.deepEqual([theirs.id, theirs.status, theirs.url], [again.id, 'ready', undefined]);
 });
 
@@ -717,6 +771,570 @@ test('an agent proposes a scene change with propose; the owner accepts it with s
   assert.deepEqual(ok(await story()).threads.find((t) => t.id === th).spans, [{ scene: `sc${e}`, line: 'it rises' }, { scene: `sc${e}-2`, line: 'it rises' }]);
 });
 
+test('a lane given a scene or a thread writes nowhere else: not in another project, nor by a thread, a step, a version answering another scene\'s decision, a nest or an unnest; a mint without work clears it', async () => {
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const film = ok(await story()).film;
+  const outer = sid('preview');
+  const inside = sid('wind');
+  const away = film.children.find((x) => x.id !== outer && !all(x).some((y) => y.id === outer)).id;
+  const c30 = ids['clip30.mp4'];
+  d.store.createProject(DAEMON, { id: 'elsewhere', title: 'Elsewhere' });
+  const [far] = (await propose(cut, { branches: [{ scene: away, label: 'far', rationale: 'x', ranges: [range(c30, 0, 1)] }] })).branches;
+  const [asked] = (await propose(cut, { decisions: [{ choice: 'away.q', scene: away, question: 'Which?', options: [{ id: 'X', label: 'x' }, { id: 'Y', label: 'y' }] }] })).decisions;
+  const mintAs = async (body) => {
+    const r = await request(`${d.api}/api/tokens`, { method: 'POST', body, headers: bearer(d.leadToken) });
+    assert.equal(r.status, 201, r.text);
+    return r.json.token;
+  };
+  // A lane with a live token is minted again only once revoked.
+  const revoke = async (lane) => assert.equal((await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane }, headers: bearer(d.leadToken) })).status, 200);
+  const t = await mintAs({ lane: 'held', project: 'film', scene: outer });
+  // Another film is none to it: 404 (own-film-only.test.mjs).
+  const refused = async (token, args, field) => {
+    const r = await tool(d, token, 'propose', args);
+    assert.deepEqual([r.status, r.json.problems?.[0]?.field], [args.project === 'elsewhere' ? 404 : 403, field], `${JSON.stringify(args)}: ${r.text}`);
+  };
+  const two = [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }];
+  await refused(t, { project: 'elsewhere', decisions: [{ choice: 'o.q', scene: 'Anywhere', question: 'Which?', options: two }] }, 'project');
+  await refused(t, { project: 'film', threads: [{ action: 'add', name: 'Mine', spans: [{ scene: inside }, { scene: away }] }] }, 'threads[0].spans[1].scene');
+  await refused(t, { project: 'film', steps: [{ branch: far, do: 'trim', why: 'pace', check: 'it ends on the beat' }] }, 'steps[0].branch');
+  await refused(t, { project: 'film', steps: [{ decision: asked, do: 'trim', why: 'pace', check: 'it ends on the beat' }] }, 'steps[0].decision');
+  await refused(t, { project: 'film', branches: [{ scene: inside, label: 'v', rationale: 'r', ranges: [range(c30, 0, 1)], option: { decision: asked, option: 'X' } }] }, 'branches[0].option.decision');
+  await refused(t, { project: 'film', decisions: [{ choice: 'held.q', scene: inside, question: 'Which?', options: [{ id: 'A', label: 'a', branch: far }, { id: 'B', label: 'b' }] }] }, 'decisions[0].options[0].branch');
+  await refused(t, { project: 'film', scenes: [{ action: 'nest', scenes: [outer], name: 'Wrapper', reason: 'r' }] }, 'scenes[0].scenes');
+  await refused(t, { project: 'film', scenes: [{ action: 'unnest', scene: outer, reason: 'r' }] }, 'scenes[0].scene');
+  // A post or claims go only to its project, and a post names only a scene of its work.
+  const post = (args) => tool(d, t, 'board_post', { kind: 'document', title: 'a note', body: 'x', made: { how: 'written', basis: 'judged' }, key: `held-${args.project}-${args.scene ?? ''}`, ...args });
+  assert.deepEqual([(await post({ project: 'elsewhere' })).status, (await post({ project: 'film', scene: away })).status], [404, 403]);
+  ok(await post({ project: 'film', scene: inside }));
+  await refused(t, { project: 'elsewhere', claims: [{ subject: 'project', predicate: 'mood', value: 'calm', confidence: 0.5 }] }, 'project');
+  // An export and a preview are writes too: only in its project.
+  for (const [name, args] of [['export_fcpxml', { project: 'elsewhere', name: 'cut', ranges: [range(c30, 0, 1)] }], ['preview', { project: 'elsewhere', recipe: 'range', of: { asset: c30, in: 0, out: 1 } }]]) {
+    const r = await tool(d, t, name, args);
+    assert.deepEqual([r.status, r.json.problems?.[0]?.field], [404, 'project'], `${name}: ${r.text}`);
+    const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0' } };
+    const m = await request(`${d.api}/mcp`, {
+      method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: meta } },
+      headers: { ...bearer(t), accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/call', 'mcp-name': name },
+    });
+    assert.ok(m.json?.result?.isError && /project \\?"elsewhere\\?" does not exist/.test(m.json.result.content[0].text), `${name} over MCP: ${m.text}`);
+  }
+  // Inside its work, the same land.
+  const [mine] = (await propose(t, { branches: [{ scene: inside, label: 'near', rationale: 'x', ranges: [range(c30, 0, 1)] }] })).branches;
+  await propose(t, { steps: [{ branch: mine, do: 'trim', why: 'pace', check: 'it ends on the beat' }], threads: [{ action: 'add', name: 'Gusts', spans: [{ scene: inside }] }] });
+  // A lane on its own thread never widens it.
+  const own = await mintAs({ lane: 'spun' });
+  const [th] = (await propose(own, { threads: [{ action: 'add', name: 'Spun', spans: [{ scene: inside }] }] })).threads;
+  await revoke('spun');
+  const on = await mintAs({ lane: 'spun', project: 'film', thread: th });
+  await refused(on, { project: 'film', threads: [{ action: 'span', thread: th, spans: [{ scene: away }] }] }, 'threads[0].spans[0].scene');
+  // A mint without work clears it: the lane writes anywhere again, and works nowhere.
+  await revoke('held');
+  const free = await mintAs({ lane: 'held' });
+  ok(await tool(d, free, 'propose', { project: 'film', branches: [{ scene: away, label: 'free', rationale: 'x', ranges: [range(c30, 0, 1)] }] }));
+  assert.ok(!ok(await story()).working.some((w) => w.lane === 'held'));
+  await revoke('spun');
+});
+
+test('every tool and every route of the agents\' API is a read or a write, and a lane given a scene or a thread writes nowhere outside it by any of them, over HTTP and MCP', async () => {
+  const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0' } };
+  const mcp = (token, method, params = {}) => request(`${d.api}/mcp`, {
+    method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: META } },
+    headers: { ...bearer(token), accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...(method === 'tools/call' ? { 'mcp-name': params.name } : {}) },
+  });
+  // The table names every tool the schema lists, and those a chat's own commands ask (agent-loop/), which
+  // no agent is offered: each reads only what its key may read.
+  // Asked as a chat that shows views, which has the one for a view as well.
+  META['io.modelcontextprotocol/clientCapabilities'] = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
+  const listed = ok(await mcp(d.leadToken, 'tools/list')).result.tools.map((x) => x.name).sort();
+  assert.deepEqual(Object.keys(TOOL_KINDS).sort(), [...listed, ...LOOP_TOOLS].sort());
+  for (const t of LOOP_TOOLS) assert.equal(TOOL_KINDS[t], 'read');
+  assert.ok(Object.values(TOOL_KINDS).every((k) => k === 'read' || k === 'write'));
+  // And every route of the agents' API.
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'daemon.mjs'), 'utf8');
+  const routes = [...src.matchAll(/p === '(\/api\/(?!owner|board|session)[^']+)'(?: && req\.method === '(\w+)')?/g)].flatMap(([, route, method]) => (method ? [`${method} ${route}`] : ['GET', 'POST'].map((m) => `${m} ${route}`)));
+  assert.ok(routes.length >= 8, routes.join(', '));
+  for (const r of routes) assert.ok(Object.hasOwn(ROUTE_KINDS, r), `${r} is not in ROUTE_KINDS`);
+
+  // The film has the lanes' scene and thread, and a scene, a thread and records outside them;
+  // another project has records of its own.
+  d.store.createProject(DAEMON, { id: 'yonder', title: 'Yonder' });
+  const c30 = ids['clip30.mp4'];
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const film = ok(await story()).film;
+  const outer = sid('preview');
+  const away = film.children.find((x) => x.id !== outer && !all(x).some((y) => y.id === outer)).id;
+  const [th, thAway] = (await propose(cut, { threads: [{ action: 'add', name: 'Probe line', spans: [{ scene: outer }] }, { action: 'add', name: 'Far line', spans: [{ scene: away }] }] })).threads;
+  const [far] = (await propose(cut, { branches: [{ scene: away, label: 'far', rationale: 'x', ranges: [range(c30, 0, 1)] }] })).branches;
+  const [farAsked] = (await propose(cut, { decisions: [{ choice: 'far.q', scene: away, question: 'Which?', options: [{ id: 'A', label: 'a', branch: far }, { id: 'B', label: 'b' }] }] })).decisions;
+  const [farStep] = (await propose(cut, { steps: [{ branch: far, do: 'trim', why: 'pace', check: 'it ends on the beat' }] })).steps;
+  const farPreview = ok(await tool(d, d.leadToken, 'preview', { project: 'film', recipe: 'range', of: { branch: far } })).id;
+  const yonderLane = await mint(d, 'lane-yonder');
+  const yonderPost = ok(await tool(d, yonderLane, 'board_post', { project: 'yonder', kind: 'document', title: 'there', body: 'x', made: { how: 'written', basis: 'judged' }, key: 'yonder-post' })).id;
+  const [yonderClaim] = ok(await tool(d, yonderLane, 'propose', { project: 'yonder', claims: [{ subject: 'project', predicate: 'mood', value: 'calm', confidence: 0.5 }] })).ids;
+  ok(await tool(d, d.leadToken, 'relay', { identity: { id: 'probe-brand', title: 'Probe brand' } }));
+
+  // A write of each kind, inside the work: what each try below changes one thing of.
+  const post = { kind: 'document', title: 'a note', body: 'x', made: { how: 'written', basis: 'judged' } };
+  const WRITES = {
+    propose: () => ({ project: 'film', branches: [{ scene: outer, label: 'near', rationale: 'x', ranges: [range(c30, 0, 1)] }] }),
+    propose_many: () => ({ project: 'film', items: [{ claims: [{ subject: { asset: c30, in: 0, out: 1 }, predicate: 'mood', value: 'warm', confidence: 0.6 }] }] }),
+    board_post: (n) => ({ project: 'film', scene: outer, ...post, key: `probe-${n}` }),
+    lane_checkpoint: () => ({ done: 'probed', next: 'nothing' }),
+    ingest: () => ({ project: 'film', folder: path.join(ROOT, 'test') }),
+    listen: (n) => ({ project: 'film', url: 'https://www.example.com/watch', seconds: 5, label: `probe ${n}` }),
+    export_fcpxml: () => ({ project: 'film', name: 'cut', ranges: [range(c30, 0, 1)] }),
+    film_parts: () => ({ project: 'film', parts: [{ name: 'Part A', current: SEQ }] }),
+    deliver: () => ({ project: 'film', action: 'make' }),
+    relay: () => ({ project: 'film', text: 'the owner said hello' }),
+    preview: () => ({ project: 'film', recipe: 'range', of: { asset: c30, in: 0, out: 1 } }),
+    show_footage: () => ({ project: 'film', clips: [{ asset: c30, in: 0, out: 1, why: 'a probe' }] }),
+    'POST /api/tokens': (n) => ({ lane: `probe-kid-${n}`, project: 'film', scene: outer, scopes: ['read'] }),
+    'POST /api/tokens/keep': () => ({ lane: 'probe-nobody' }),
+    'POST /api/tokens/revoke': () => ({ lane: 'probe-nobody' }),
+    'POST /api/import/board': () => ({ project: 'film', from: path.join(ROOT, 'test') }),
+    'POST /api/import/fcp': () => ({ project: 'film', bundle: path.join(ROOT, 'test') }),
+    'POST /api/import/fcp/watch': () => ({ project: 'film', on: false }),
+    'POST /api/backup': () => ({}),
+    'POST /api/setup': () => ({ folder: path.join(ROOT, 'test') }),
+  };
+  // Every write in the tables has a write here: a tool or a route added later fails until it has.
+  const writeKeys = [...Object.keys(TOOL_KINDS).filter((t) => TOOL_KINDS[t] === 'write'), ...Object.keys(ROUTE_KINDS).filter((r) => ROUTE_KINDS[r] === 'write')];
+  assert.deepEqual(Object.keys(WRITES).sort(), writeKeys.sort(), 'every write tool and write route is tried');
+  // A record of another scene or thread, named by its id, as an address, at every depth. One of another film is
+  // none to it, and nothing lands there.
+  const records = [far, farAsked, farStep, thAway, away, farPreview, `cut0://branch/${far}`];
+  const nest = (v, depth) => (depth === 0 ? v : depth % 2 ? [nest(v, depth - 1)] : { inner: nest(v, depth - 1) });
+  const tries = (make) => [
+    ['another scene', { ...make(), scene: away }],
+    ['another thread', { ...make(), thread: thAway }],
+    ['another project', { ...make(), project: 'yonder' }],
+    ['no project', (({ project: _p, ...rest }) => rest)(make())],
+    ...records.flatMap((r) => [0, 1, 2, 3, 6, 9].map((depth) => [`${r} at depth ${depth}`, { ...make(), note: nest(r, depth) }])),
+  ];
+  const events = () => d.store.db.prepare('SELECT max(id) AS n FROM events').get().n;
+  const inYonder = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE project = 'yonder'").get().n;
+  const send = async (token, key, args) => {
+    if (TOOL_KINDS[key]) return [['HTTP', await tool(d, token, key, args)], ['MCP', await mcp(token, 'tools/call', { name: key, arguments: args })]];
+    const [method, route] = key.split(' ');
+    return [['HTTP', await request(`${d.api}${route}`, { method, body: args, headers: bearer(token) })]];
+  };
+  const refusedBy = (via, r) => (via === 'MCP' ? r.json?.result?.isError && /outside your work|your work is in project|no project's|cannot tell where|works inside that work|work anywhere|inside yours|lands|does not exist/.test(r.json.result.content[0].text)
+    : [403, 404].includes(r.status) && /outside your work|your work is in project|no project's|cannot tell where|work anywhere|inside yours|lands|does not exist/.test(r.json?.problems?.[0]?.fix ?? ''));
+  let n = 0;
+  // A lane of each kind, minted for each write, so no try waits on a lane's budget of calls.
+  const laneOn = async (lane, work) => ok(await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane, project: 'film', ...work, scopes: ['read', 'propose', 'post', 'export', 'relay', 'ingest', 'tokens'] }, headers: bearer(d.leadToken) })).token;
+  const revoke = (lane) => request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane }, headers: bearer(d.leadToken) });
+  for (const [kind, work] of [['scene', { scene: outer }], ['thread', { thread: th }]]) {
+    for (const [key, make] of Object.entries(WRITES)) {
+      const each = `probe-${kind}-${key.replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '')}`;
+      const t = await laneOn(each, work);
+      // A lane's checkpoint is its own state, in no project and on no scene: it lands nowhere else.
+      if (key === 'lane_checkpoint') ok(await tool(d, t, key, { ...make(), done: `probed ${far}` }));
+      else {
+        for (const [what, args] of tries(() => make(n++))) {
+          const before = events();
+          for (const [via, r] of await send(t, key, args)) assert.ok(refusedBy(via, r), `${kind} lane, ${key} over ${via}, ${what}: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.equal(events(), before, `${kind} lane, ${key}, ${what}: nothing lands`);
+        }
+        const there = inYonder();
+        for (const r of [yonderPost, yonderClaim]) for (const depth of [0, 3]) await send(t, key, { ...make(n++), note: nest(r, depth) });
+        assert.equal(inYonder(), there, `${kind} lane, ${key}: nothing lands in the other film`);
+      }
+      await revoke(each);
+    }
+    const lane = `probe-${kind}`;
+    const t = await laneOn(lane, work);
+    // outlet and an arc (no project's), concepts, a precedent on another scene, a post carrying a
+    // preview of another scene's version, a mint with no work, and one wider than the lane's.
+    const found = [
+      ['relay', { project: 'film', post: yonderPost, text: 'yes', chat_time: '2026-01-01T00:00:00Z' }],
+      ['relay', { project: 'film', placement: { project: 'yonder', identity: 'probe-brand' } }],
+      ['relay', { identity: { id: 'probe-other', title: 'x' } }],
+      ['relay', { outlet: { id: 'probe-ig', identity: 'probe-brand', platform: 'instagram', title: 'x' } }],
+      ['relay', { arc: { identity: 'probe-brand', destination: 'from a to b', words_kind: 'verbatim', routes: [{ text: 'go', when: 'now' }] } }],
+      ['relay', { project: 'film', precedent: { kind: 'rule', scope: 'rule', scene: away, topics: ['song'], text: 'no brass songs', words_kind: 'verbatim' } }],
+      ['relay', { project: 'film', precedent: { kind: 'rule', scope: 'rule', topics: ['song'], text: 'no brass songs', words_kind: 'verbatim' } }],
+      ['propose', { project: 'film', concepts: [{ id: 'probe-word', label: 'Probe word' }] }],
+      ['board_post', { project: 'film', scene: outer, ...post, key: `probe-media-${kind}`, media: [{ preview: farPreview }] }],
+      ['board_post', { project: 'film', scene: 'A scene no one made', ...post, key: `probe-new-${kind}` }],
+      ['POST /api/tokens', { lane: `probe-free-${kind}`, scopes: ['read'] }],
+      ['POST /api/tokens', { lane: `probe-free-${kind}`, project: 'film', scopes: ['read'] }],
+      ['POST /api/tokens', { lane: `probe-wide-${kind}`, project: 'film', scene: away, scopes: ['read'] }],
+      ['POST /api/tokens', { lane: `probe-wide-${kind}`, project: 'film', thread: thAway, scopes: ['read'] }],
+      ['POST /api/backup', {}],
+    ];
+    for (const [key, args] of found) {
+      const before = events();
+      for (const [via, r] of await send(t, key, args)) assert.ok(refusedBy(via, r), `${kind} lane, ${key} over ${via}, ${JSON.stringify(args).slice(0, 120)}: ${r.status} ${r.text.slice(0, 300)}`);
+      assert.equal(events(), before, `${kind} lane, ${key}: nothing lands`);
+    }
+    // Inside the work the same writes land, and a lane it mints works inside it too.
+    ok(await tool(d, t, 'propose', WRITES.propose()));
+    ok(await tool(d, t, 'board_post', WRITES.board_post(`${kind}-in`)));
+    ok(await tool(d, t, 'relay', WRITES.relay()));
+    ok(await tool(d, t, 'preview', WRITES.preview()));
+    ok(await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: `${lane}-kid`, project: 'film', ...work, scopes: ['read'] }, headers: bearer(t) }));
+    ok(await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane: `${lane}-kid` }, headers: bearer(t) }));
+    await revoke(lane);
+  }
+});
+
+test('a lane given a scene previews only there: a version or a decision of another scene is refused, a preview by its id is checked by the project it is in', async () => {
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const film = ok(await story()).film;
+  const outer = sid('preview');
+  const away = film.children.find((x) => x.id !== outer && !all(x).some((y) => y.id === outer)).id;
+  const c30 = ids['clip30.mp4'];
+  const [here, there] = (await propose(cut, { branches: [{ scene: outer, label: 'here', rationale: 'x', ranges: [range(c30, 0, 1)] }, { scene: away, label: 'there', rationale: 'x', ranges: [range(c30, 1, 2)] }] })).branches;
+  const [asked] = (await propose(cut, { decisions: [{ choice: 'there.q', scene: away, question: 'Which?', options: [{ id: 'A', label: 'a', branch: there }, { id: 'B', label: 'b', branch: here }] }] })).decisions;
+  const t = (await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'previewer', project: 'film', scene: outer }, headers: bearer(d.leadToken) })).json.token;
+  const ask = (args) => tool(d, t, 'preview', { project: 'film', recipe: 'range', ...args });
+  const mine = await ask({ of: { branch: here } });
+  assert.equal(mine.status, 200, mine.text);
+  for (const [of, field] of [[{ branch: there }, 'of.branch'], [{ decision: asked, option: 'A' }, 'of.decision']]) {
+    const r = await ask({ of });
+    assert.deepEqual([r.status, r.json.problems?.[0]?.field], [403, field], `${JSON.stringify(of)}: ${r.text}`);
+    assert.match(r.json.problems[0].fix, new RegExp(`${away} is outside your work`));
+  }
+  // By its id: a preview of its project answers; one of another project is refused as any other.
+  assert.equal((await tool(d, t, 'preview', { id: mine.json.id })).status, 200);
+  const { id: _i, type, time: _t, media: _m, full_hash: _h, ...probe } = d.store.getAsset(c30);
+  d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'yonder', { id: c30, path: d.store.assetPaths(c30, 'film')[0].path, type, probe });
+  const other = ok(await tool(d, d.leadToken, 'preview', { project: 'yonder', recipe: 'range', of: { asset: c30, in: 0, out: 1 } }));
+  const r = await tool(d, t, 'preview', { id: other.id });
+  const none = await tool(d, t, 'preview', { id: 'v0000000000000000' });
+  assert.deepEqual([r.status, r.json], [none.status, none.json], 'one of a film it does not hear of is none');
+  assert.ok(r.status >= 400, r.text);
+  await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane: 'previewer' }, headers: bearer(d.leadToken) });
+});
+
+test('an agent that may not read class P cannot find a scene by its private name: a hidden name and a wrong one get the same answer everywhere', async () => {
+  d.store.createProject(DAEMON, { id: 'hush', title: 'Hush' });
+  ok(await ownerPost(d, 'scene', { project: 'hush', action: 'add', name: 'Grandma Funeral', class: 'P' }));
+  ok(await ownerPost(d, 'scene', { project: 'hush', action: 'add', name: 'Porch' }));
+  const rows = d.store.sceneRows('hush').filter((r) => r.id !== 'film');
+  const [hidden, porch] = ['Grandma Funeral', 'Porch'].map((n) => rows.find((r) => r.name === n).id);
+  assert.equal(d.store.sceneFor('hush', 'Grandma Funeral').id, hidden, 'the owner finds it by its name');
+  const same = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a).replaceAll('Grandma Funeral', 'X').replaceAll('grandma-funeral', 'x')), JSON.parse(JSON.stringify(b).replaceAll('Grandma Picnic', 'X').replaceAll('grandma-picnic', 'x')));
+  const both = async (fn) => { const [a, b] = [await fn('Grandma Funeral'), await fn('Grandma Picnic')]; same(a, b); return a; };
+  const readAs = (token, u) => request(`${d.api}/api/read?uri=${encodeURIComponent(u)}`, { headers: bearer(token) });
+  const answer = (r) => ({ status: r.status, json: r.json });
+  // Reads: the scene, the story of it, and a brief on it.
+  const scene = await both(async (n) => answer(await readAs(sound, `cut0://scene/hush/${n}`)));
+  assert.equal(scene.status, 404);
+  await both(async (n) => answer(await readAs(sound, `cut0://story/hush/${n}`)));
+  await both(async (n) => { const r = answer(await tool(d, sound, 'brief', { project: 'hush', scene: n })); delete r.json?.roles; return r; });
+  // A lane given a scene gets the same refusal for either name.
+  const held = (await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'porch', project: 'hush', scene: porch }, headers: bearer(d.leadToken) })).json.token;
+  const two = [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }];
+  const refused = await both(async (n) => answer(await tool(d, held, 'propose', { project: 'hush', decisions: [{ choice: 'x.q', scene: n, question: 'Which?', options: two }] })));
+  assert.equal(refused.status, 403);
+  // A proposed scene named so, added or renamed to, is taken as a name no scene has, over HTTP and
+  // MCP; the owner's accept is worked out as the owner's and refused there.
+  const masked = (r) => JSON.parse(JSON.stringify(r).replace(/sp\d+/g, 'sp'));
+  const MCP_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0' } };
+  const viaMcp = async (args) => {
+    const r = await request(`${d.api}/mcp`, {
+      method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'propose', arguments: args, _meta: MCP_META } },
+      headers: { ...bearer(sound), accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/call', 'mcp-name': 'propose' },
+    });
+    return { status: r.status, isError: r.json?.result?.isError ?? null, text: r.json?.result?.content?.[0]?.text ?? r.text };
+  };
+  let proposed = null;
+  for (const scenes of [(n) => [{ action: 'add', name: n, reason: 'r' }], (n) => [{ action: 'rename', scene: porch, name: n, reason: 'r' }]]) {
+    const http = await both(async (n) => masked(answer(await tool(d, sound, 'propose', { project: 'hush', scenes: scenes(n) }))));
+    assert.equal(http.status, 201, JSON.stringify(http));
+    proposed ??= http.json.records.scenes[0];
+    await both(async (n) => masked(await viaMcp({ project: 'hush', scenes: scenes(n) })));
+  }
+  const sp = d.store.listSceneProposals('hush', { status: 'open' }).find((x) => x.action === 'add' && x.name === 'Grandma Funeral').id;
+  const clash = await ownerPost(d, 'scene_answer', { project: 'hush', proposal: sp, answer: 'accept' });
+  assert.equal(clash.status, 409, clash.text);
+  // A record naming it makes a new scene, as a wrong name does: it never lands on the hidden one.
+  for (const n of ['Grandma Funeral', 'Grandma Picnic']) {
+    const [x] = ok(await tool(d, sound, 'propose', { project: 'hush', decisions: [{ choice: `q.${n.slice(-3).toLowerCase()}`, scene: n, question: 'Which?', options: two }] })).records.decisions;
+    const at = d.store.getDecision(x).scene;
+    assert.notEqual(at, hidden, n);
+    assert.equal(d.store.sceneRow('hush', at).made, 'named', n);
+  }
+});
+
+test('a lane on a scene a split made is briefed on the records of the scene it came from', async () => {
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const c30 = ids['clip30.mp4'];
+  const outer = sid('preview');
+  const leaf = all(ok(await story()).film).find((n) => n.depth > 0 && !n.children.length && !n.plays.covered_by && n.duration_s >= 1 && n.id !== outer && n.parent !== outer);
+  assert.ok(leaf, 'a scene that plays something');
+  const [v] = (await propose(cut, { branches: [{ scene: leaf.id, label: 'before the split', rationale: 'x', ranges: [range(c30, 0, 1)] }] })).branches;
+  const e = ok(await ownerPost(d, 'scene', { project: 'film', action: 'split', scene: leaf.id, at_s: Math.round(leaf.duration_s * 12) / 24 })).id;
+  const t = (await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'after-split', project: 'film', scene: `sc${e}-2` }, headers: bearer(d.leadToken) })).json.token;
+  const b = ok(await tool(d, t, 'brief', { project: 'film' }));
+  assert.ok(b.branches.some((x) => x.id === v && x.scene === leaf.id), JSON.stringify(b.branches.map((x) => [x.id, x.scene])));
+  await request(`${d.api}/api/tokens/revoke`, { method: 'POST', body: { lane: 'after-split' }, headers: bearer(d.leadToken) });
+});
+
+test('a lane given a scene or a thread reads the whole film, writes only there, is briefed on it, and shows in who works where', async () => {
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const film = ok(await story()).film;
+  const outer = sid('preview');
+  const inside = sid('wind');
+  const away = film.children.find((x) => x.id !== outer && !all(x).some((y) => y.id === outer)).id;
+  const note = ok(await ownerPost(d, 'precedent', { project: 'film', kind: 'note', text: 'keep the wind low', scene: outer })).ref;
+  const th = ok(await ownerPost(d, 'thread', { project: 'film', action: 'add', name: 'Weather', spans: [{ scene: away }] })).ref;
+  const tnote = ok(await ownerPost(d, 'precedent', { project: 'film', kind: 'note', text: 'grey skies', thread: th })).ref;
+  const minted = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'scoped', project: 'film', scene: 'preview' }, headers: bearer(d.leadToken) });
+  assert.equal(minted.status, 201, minted.text);
+  assert.deepEqual(minted.json.work, { project: 'film', scene: outer });
+  const t = minted.json.token;
+  // Writes outside are refused; inside they land.
+  const outside = await tool(d, t, 'propose', { project: 'film', branches: [{ scene: away, label: 'x', rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, 1)] }] });
+  assert.deepEqual([outside.status, outside.json.problems[0].field], [403, 'branches[0].scene']);
+  assert.match(outside.json.line, new RegExp(`${away} is outside your work: you write on ${outer} and the scenes inside it`));
+  const unnamed = await tool(d, t, 'propose', { project: 'film', decisions: [{ choice: 'scoped.q', question: 'Which?', options: [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }] }] });
+  assert.match(unnamed.json.line, /add scene: your work is/);
+  const fresh = await tool(d, t, 'propose', { project: 'film', branches: [{ scene: 'A brand new scene', label: 'x', rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, 1)] }] });
+  assert.match(fresh.json.line, /name one of them, not a new scene/);
+  const merge = await tool(d, t, 'propose', { project: 'film', scenes: [{ action: 'merge', scenes: [outer, away], reason: 'x' }] });
+  assert.deepEqual([merge.status, merge.json.problems[0].field], [403, 'scenes[0].scenes[1]']);
+  ok(await tool(d, t, 'propose', { project: 'film', branches: [{ scene: inside, label: 'gust', rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, 1)] }] }));
+  // Briefed on its work: the notes of its scene and the scenes around it, pushed.
+  const b = ok(await tool(d, t, 'brief', { project: 'film' }));
+  assert.deepEqual([b.scene, b.work.scene, b.work.scenes.includes(inside)], [outer, outer, true]);
+  assert.ok(b.standing.some((p) => p.id === note) && !b.standing.some((p) => p.id === tnote), JSON.stringify(b.standing.map((p) => p.id)));
+  // A lane on the thread gets the thread's notes, and writes on the scenes it spans.
+  const tt = (await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'weather', project: 'film', thread: th }, headers: bearer(d.leadToken) })).json.token;
+  assert.ok(ok(await tool(d, tt, 'brief', { project: 'film' })).standing.some((p) => p.id === tnote));
+  assert.equal((await tool(d, tt, 'propose', { project: 'film', branches: [{ scene: inside, label: 'x', rationale: 'x', ranges: [range(ids['clip30.mp4'], 0, 1)] }] })).status, 403);
+  // Who works where.
+  const v = ok(await story());
+  assert.deepEqual(v.working.map((w) => [w.lane, w.scene, w.thread]), [['scoped', outer, null], ['weather', null, th]]);
+  assert.deepEqual(all(v.film).find((x) => x.id === inside).working.map((w) => w.lane), ['scoped']);
+  assert.deepEqual(v.threads.find((x) => x.id === th).working.map((w) => w.lane), ['weather']);
+  assert.ok(v.working.every((w) => typeof w.since === 'string' && 'role' in w.by));
+  // A mint with work it cannot have is refused.
+  for (const [body, status] of [[{ scene: 'preview', thread: th }, 422], [{ scene: 'Nowhere' }, 404], [{ thread: 'th999999' }, 404], [{ scene: 'film' }, 422]]) {
+    const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'nope', project: 'film', ...body }, headers: bearer(d.leadToken) });
+    assert.equal(r.status, status, JSON.stringify(body));
+  }
+  assert.equal((await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'nope', scene: 'preview' }, headers: bearer(d.leadToken) })).status, 422);
+});
+
+test('the owner reads the Final Cut projects and the likely sections, and a scene laid out as ranges; an agent the same through the door, without names', async () => {
+  const film = ok(await boardGet(d, '/api/board/film?project=film'));
+  assert.deepEqual(film.projects.map((x) => x.sequence).sort(), [SEQ, OTHER].sort());
+  assert.ok(film.projects.every((x) => x.name === null && x.duration_s > 0), 'a read that kept no names gives none');
+  assert.deepEqual([film.chosen, film.suggested.op.op], [[], 'film'], 'suggested, never applied');
+  const theirs = ok(await request(`${d.api}/api/read?uri=${encodeURIComponent('cut0://film/film')}`, { headers: bearer(sound) }));
+  assert.deepEqual(theirs.projects.map((x) => x.sequence), film.projects.map((x) => x.sequence));
+  assert.ok(theirs.projects.every((x) => (x.name ?? null) === null), 'no names the read did not keep');
+  const all = (n) => [n, ...n.children.flatMap(all)];
+  const one = all(ok(await story()).film).find((x) => x.plays.from === 'cut' && x.children.length === 0);
+  const laid = ok(await boardGet(d, `/api/board/scene?project=film&scene=${one.id}`));
+  assert.deepEqual([laid.scene, laid.duration_s, laid.ranges.at(-1).scene_out_s], [one.id, one.duration_s, one.duration_s]);
+  const door = ok(await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://scene/film/${one.id}`)}`, { headers: bearer(sound) }));
+  assert.deepEqual(door.ranges.length, laid.ranges.length);
+  assert.equal((await boardGet(d, '/api/board/scene?project=film&scene=nowhere')).status, 404);
+});
+
+test('versions carry direction right away while why waits until picked or revealed', async () => {
+  const [d1] = (await propose(cut, { branches: [{ scene: 'Direction Scene', label: 'fast', direction: 'Cut straight into action', why: 'SECRET-WHY-FAST', ranges: [range(ids['clip30.mp4'], 0, 1)] }] })).branches;
+  const [d2] = (await propose(sound, { branches: [{ scene: 'Direction Scene', label: 'slow', direction: 'Let the breath hold', rationale: 'SECRET-WHY-SLOW', ranges: [range(ids['clip30.mp4'], 1, 2)] }] })).branches;
+  const choiceId = vs('direction-scene');
+  // Before reveal: owner sees direction immediately, why is null and hidden in reasons.
+  const beforeOwner = choiceOf(ok(await story()), choiceId);
+  assert.deepEqual(beforeOwner.options.map((o) => [o.id, o.direction, o.why]), [[d1, 'Cut straight into action', null], [d2, 'Let the breath hold', null]]);
+  assert.ok(!JSON.stringify(beforeOwner).includes('SECRET-WHY-FAST') && !JSON.stringify(beforeOwner).includes('SECRET-WHY-SLOW'));
+  // Maker sees own why; other lane sees null and HIDDEN on cut0://branch.
+  // The part is asked by its own address: by now the film has more parts than one answer holds.
+  const asCut = choiceOf(ok(await tool(d, cut, 'read', { uri: `cut0://story/film/${sid('direction-scene')}` })), choiceId);
+  assert.deepEqual(asCut.options.map((o) => [o.direction, o.why]), [['Cut straight into action', 'SECRET-WHY-FAST'], ['Let the breath hold', null]]);
+  const otherBr = ok(await tool(d, cut, 'read', { uri: `cut0://branch/${d2}` })).branch;
+  assert.deepEqual([otherBr.direction, otherBr.rationale, otherBr.why], ['Let the breath hold', HIDDEN, HIDDEN]);
+  // After reveal: owner sees why on option and in reasons.
+  ok(await ownerPost(d, 'reveal', { project: 'film', choice: choiceId }));
+  const afterOwner = choiceOf(ok(await story()), choiceId);
+  assert.deepEqual(afterOwner.options.map((o) => [o.direction, o.why, o.reasons.why, o.reasons.rationale]), [
+    ['Cut straight into action', 'SECRET-WHY-FAST', 'SECRET-WHY-FAST', 'SECRET-WHY-FAST'],
+    ['Let the breath hold', 'SECRET-WHY-SLOW', 'SECRET-WHY-SLOW', 'SECRET-WHY-SLOW'],
+  ]);
+});
+
+test('scene.role claims through the door respect scene write scope and owner precedence', async () => {
+  const s = ok(await story());
+  const first = s.film.children[0];
+  const second = s.film.children[1];
+  const scoped = ok(await request(`${d.api}/api/tokens`, {
+    method: 'POST', body: { lane: 'lane-role-scope', project: 'film', scene: first.id, role: 'story', title: 'First scene' }, headers: bearer(d.leadToken),
+  })).token;
+  // Allowed on its own scene (by id and by key).
+  const okClaim = await tool(d, scoped, 'propose', { project: 'film', claims: [{ subject: { scene: first.key }, predicate: 'scene.role', value: 'opening hook' }] });
+  assert.equal(okClaim.status, 201, okClaim.text);
+  // Refused 403 on another scene (by URI, by id, and by key).
+  for (const subject of [`cut0://scene/film/${second.id}`, `cut0://scene/film/${second.key}`, { scene: second.key }]) {
+    const blocked = await tool(d, scoped, 'propose', { project: 'film', claims: [{ subject, predicate: 'scene.role', value: 'turn' }] });
+    assert.equal(blocked.status, 403, `${JSON.stringify(subject)}: ${blocked.text}`);
+  }
+  // Verify story exposes the role with lane identity, then owner overrides it via scene op.
+  const got1 = ok(await story()).film.children.find((x) => x.id === first.id);
+  assert.equal(got1.role.text, 'opening hook');
+  assert.equal(got1.role.by.lane, 'lane-role-scope');
+  ok(await ownerPost(d, 'scene', { project: 'film', action: 'role', scene: first.id, role: 'cold open' }));
+  const got2 = ok(await story()).film.children.find((x) => x.id === first.id);
+  assert.equal(got2.role.text, 'cold open');
+  assert.deepEqual(got2.role.by, { owner: true });
+});
+
+test('Class P scene.line and scene.role claims stay hidden from cut0://claim and find when share.speech is on and share.private is off', async () => {
+  d.store.createProject(DAEMON, { id: 'priv-claims', title: 'Private Claims' });
+  ok(await ownerPost(d, 'scene', { project: 'priv-claims', action: 'add', name: 'Quiet Room' }));
+  const scId = d.store.sceneFor('priv-claims', 'quiet-room').id;
+  const subj = `cut0://scene/priv-claims/${scId}`;
+  const reader = await mint(d, 'lane-priv-read', ['read', 'propose']);
+  const capped = d.store.mintToken(DAEMON, { lane: 'lane-priv-cap', scopes: ['read'], classes: ['D'] }).token;
+  const [cLineP, cRoleP, cSceneP, cSceneD, cSpeechP] = ok(await tool(d, reader, 'propose', {
+    project: 'priv-claims',
+    claims: [
+      { subject: subj, predicate: 'scene.line', value: 'SECRET_SCENE_LINE_ALPHA', class: 'P' },
+      { subject: subj, predicate: 'scene.role', value: 'SECRET_SCENE_ROLE_BETA', class: 'P' },
+      { subject: subj, predicate: 'beat.mood', value: 'SECRET_SCENE_MOOD_GAMMA', class: 'P' },
+      { subject: subj, predicate: 'beat.note', value: 'PUBLIC_SCENE_NOTE', class: 'D' },
+      { subject: 'project', predicate: 'speech.summary', value: 'SPEECH_SUMMARY_DELTA', class: 'P' },
+    ],
+  })).ids;
+  ok(await ownerPost(d, 'verdict', { target: cLineP, verdict: 'edit', value: 'OWNER_EDITED_LINE_OMEGA' }));
+  ok(await ownerPost(d, 'verdict', { target: cRoleP, verdict: 'edit', value: 'OWNER_EDITED_ROLE_SIGMA' }));
+  // Turn share.speech ON while keeping share.private OFF.
+  ok(await ownerPost(d, 'setting', { project: 'priv-claims', name: 'share.speech', value: true }));
+  assert.equal((await tool(d, reader, 'read', { uri: `cut0://claim/${cLineP}` })).status, 404);
+  assert.equal((await tool(d, reader, 'read', { uri: `cut0://claim/${cRoleP}` })).status, 404);
+  assert.equal((await tool(d, reader, 'read', { uri: `cut0://claim/${cSceneP}` })).status, 404);
+  // share.speech opens what is said in the footage alone: a private claim about it is a private record.
+  assert.equal((await tool(d, reader, 'read', { uri: `cut0://claim/${cSpeechP}` })).status, 404);
+  const dRead = ok(await tool(d, reader, 'read', { uri: `cut0://claim/${cSceneD}` }));
+  assert.deepEqual(dRead.current['scene.line'], { claim: cLineP, ...PRIVATE_LINE });
+  assert.deepEqual(dRead.current['scene.role'], { claim: cRoleP, ...PRIVATE_LINE });
+  assert.deepEqual(dRead.current['beat.mood'], { claim: cSceneP, ...PRIVATE_LINE });
+  for (const leak of ['SECRET_SCENE_LINE_ALPHA', 'OWNER_EDITED_LINE_OMEGA', 'SECRET_SCENE_ROLE_BETA', 'OWNER_EDITED_ROLE_SIGMA', 'SECRET_SCENE_MOOD_GAMMA']) {
+    assert.ok(!JSON.stringify(dRead).includes(leak), `dRead leaked ${leak}`);
+  }
+  for (const term of ['SECRET_SCENE_LINE_ALPHA', 'SECRET_SCENE_ROLE_BETA', 'SECRET_SCENE_MOOD_GAMMA']) {
+    const foundText = ok(await tool(d, reader, 'find', { project: 'priv-claims', text: term }));
+    assert.equal(foundText.items.length, 0, `find(text=${term}) leaked`);
+  }
+  const foundType = ok(await tool(d, reader, 'find', { project: 'priv-claims', type: 'claim' }));
+  const foundIds = foundType.items.map((x) => x.id);
+  assert.ok(!foundIds.includes(cLineP) && !foundIds.includes(cRoleP) && !foundIds.includes(cSceneP), `find(type=claim) leaked: ${foundIds}`);
+  assert.ok(foundIds.includes(cSceneD) && !foundIds.includes(cSpeechP));
+  // Turn share.private ON: uncapped reader sees them, class-D-capped token still does not.
+  ok(await ownerPost(d, 'setting', { project: 'priv-claims', name: 'share.private', value: true }));
+  const openLine = ok(await tool(d, reader, 'read', { uri: `cut0://claim/${cLineP}` }));
+  assert.equal(openLine.claim.owner_value, 'OWNER_EDITED_LINE_OMEGA');
+  const openD = ok(await tool(d, reader, 'read', { uri: `cut0://claim/${cSceneD}` }));
+  assert.equal(openD.current['scene.line'].value, 'OWNER_EDITED_LINE_OMEGA');
+  assert.ok(ok(await tool(d, reader, 'find', { project: 'priv-claims', text: 'SECRET_SCENE_LINE_ALPHA' })).items.some((x) => x.id === cLineP));
+  assert.ok(ok(await tool(d, reader, 'find', { project: 'priv-claims', type: 'claim' })).items.some((x) => x.id === cRoleP));
+  // Class-D-capped token sees none of the Class P claims even when both share flags are ON.
+  assert.equal((await tool(d, capped, 'read', { uri: `cut0://claim/${cLineP}` })).status, 404);
+  assert.equal((await tool(d, capped, 'read', { uri: `cut0://claim/${cRoleP}` })).status, 404);
+  assert.equal((await tool(d, capped, 'read', { uri: `cut0://claim/${cSpeechP}` })).status, 404);
+  const capD = ok(await tool(d, capped, 'read', { uri: `cut0://claim/${cSceneD}` }));
+  assert.deepEqual(capD.current['scene.line'], { claim: cLineP, ...PRIVATE_LINE });
+  assert.deepEqual(capD.current['scene.role'], { claim: cRoleP, ...PRIVATE_LINE });
+  assert.equal(ok(await tool(d, capped, 'find', { project: 'priv-claims', text: 'SECRET_SCENE_LINE_ALPHA' })).items.length, 0);
+  assert.deepEqual(ok(await tool(d, capped, 'find', { project: 'priv-claims', type: 'claim' })).items.map((x) => x.id), [cSceneD]);
+});
+
+test('owner verdict on a Class P or Class N claim inherits class and is withheld in board_inbox and lane_resume unless shared and permitted', async () => {
+  d.store.createProject(DAEMON, { id: 'priv-verdict', title: 'Private Verdict' });
+  ok(await ownerPost(d, 'scene', { project: 'priv-verdict', action: 'add', name: 'Verdict Scene' }));
+  const scId = d.store.sceneFor('priv-verdict', 'verdict-scene').id;
+  const subj = `cut0://scene/priv-verdict/${scId}`;
+  const author = await mint(d, 'lane-v-author', ['read', 'propose']);
+  const [cLineP, cRoleP, cSpeechP, cClassN, cClassD] = ok(await tool(d, author, 'propose', {
+    project: 'priv-verdict',
+    claims: [
+      { subject: subj, predicate: 'scene.line', value: 'DRAFT_LINE_P', class: 'P' },
+      { subject: subj, predicate: 'scene.role', value: 'DRAFT_ROLE_P', class: 'P' },
+      { subject: 'project', predicate: 'speech.note', value: 'DRAFT_SPEECH_P', class: 'P' },
+      { subject: 'project', predicate: 'private.note', value: 'DRAFT_CLASS_N', class: 'N' },
+      { subject: 'project', predicate: 'mood', value: 'warm', class: 'D' },
+    ],
+  })).ids;
+  ok(await ownerPost(d, 'verdict', { target: cLineP, verdict: 'edit', value: 'OWNER_PRIVATE_LINE_EDIT', note: 'OWNER_PRIVATE_LINE_NOTE' }));
+  ok(await ownerPost(d, 'verdict', { target: cRoleP, verdict: 'edit', value: 'OWNER_PRIVATE_ROLE_EDIT', note: 'OWNER_PRIVATE_ROLE_NOTE' }));
+  ok(await ownerPost(d, 'verdict', { target: cSpeechP, verdict: 'edit', value: 'OWNER_SPEECH_EDIT', note: 'OWNER_SPEECH_NOTE' }));
+  ok(await ownerPost(d, 'verdict', { target: cClassN, verdict: 'edit', value: 'OWNER_CLASS_N_EDIT', note: 'OWNER_CLASS_N_NOTE' }));
+  ok(await ownerPost(d, 'verdict', { target: cClassD, verdict: 'edit', value: 'calm', note: 'PUBLIC_NOTE' }));
+  const classOfVerdict = (ref) => d.store.db.prepare("SELECT class FROM events WHERE kind = 'verdict' AND ref = ? ORDER BY id DESC LIMIT 1").get(ref)?.class;
+  assert.equal(classOfVerdict(cLineP), 'P');
+  assert.equal(classOfVerdict(cRoleP), 'P');
+  assert.equal(classOfVerdict(cSpeechP), 'P');
+  assert.equal(classOfVerdict(cClassN), 'N');
+  assert.equal(classOfVerdict(cClassD), 'D');
+  const checkBoth = async (tok, fn) => {
+    const inbox = ok(await tool(d, tok, 'board_inbox', { after: 0 }));
+    const resume = ok(await tool(d, tok, 'lane_resume', {}));
+    fn('board_inbox', inbox.items, JSON.stringify(inbox));
+    fn('lane_resume', resume.inbox.items, JSON.stringify(resume));
+  };
+  // Both share.private and share.speech are OFF.
+  await checkBoth(author, (where, items, raw) => {
+    for (const secret of ['OWNER_PRIVATE_LINE_EDIT', 'OWNER_PRIVATE_LINE_NOTE', 'OWNER_PRIVATE_ROLE_EDIT', 'OWNER_PRIVATE_ROLE_NOTE', 'OWNER_SPEECH_EDIT', 'OWNER_SPEECH_NOTE', 'OWNER_CLASS_N_EDIT', 'OWNER_CLASS_N_NOTE']) {
+      assert.ok(!raw.includes(secret), `${where} leaked ${secret} with both flags off`);
+    }
+    const lineItem = items.find((i) => i.claim === cLineP);
+    assert.ok(lineItem && lineItem.type === 'verdict' && lineItem.verdict === 'edit' && lineItem.predicate === 'scene.line' && lineItem.subject === subj && lineItem.target === cLineP && lineItem.author === 'owner');
+    assert.equal(lineItem.withheld, PRIVATE_LINE.withheld);
+    assert.equal('value' in lineItem, false);
+    assert.equal('note' in lineItem, false);
+    const roleItem = items.find((i) => i.claim === cRoleP);
+    assert.equal(roleItem.withheld, PRIVATE_LINE.withheld);
+    assert.equal('value' in roleItem, false);
+    assert.equal('note' in roleItem, false);
+    const speechItem = items.find((i) => i.claim === cSpeechP);
+    assert.equal(speechItem.withheld, PRIVATE_LINE.withheld);
+    assert.equal('value' in speechItem, false);
+    const nItem = items.find((i) => i.claim === cClassN);
+    assert.equal(nItem.withheld, 'class N');
+    assert.equal('value' in nItem, false);
+    const dItem = items.find((i) => i.claim === cClassD);
+    assert.equal(dItem.value, 'calm');
+    assert.equal(dItem.note, 'PUBLIC_NOTE');
+  });
+  // Turn share.speech ON, keep share.private OFF: every private claim's verdict stays withheld!
+  ok(await ownerPost(d, 'setting', { project: 'priv-verdict', name: 'share.speech', value: true }));
+  await checkBoth(author, (where, items, raw) => {
+    for (const secret of ['OWNER_PRIVATE_LINE_EDIT', 'OWNER_PRIVATE_LINE_NOTE', 'OWNER_PRIVATE_ROLE_EDIT', 'OWNER_PRIVATE_ROLE_NOTE', 'OWNER_SPEECH_EDIT', 'OWNER_SPEECH_NOTE', 'OWNER_CLASS_N_EDIT', 'OWNER_CLASS_N_NOTE']) {
+      assert.ok(!raw.includes(secret), `${where} leaked ${secret} with share.private off`);
+    }
+    assert.equal(items.find((i) => i.claim === cLineP).withheld, PRIVATE_LINE.withheld);
+    assert.equal(items.find((i) => i.claim === cRoleP).withheld, PRIVATE_LINE.withheld);
+    assert.equal(items.find((i) => i.claim === cSpeechP).withheld, PRIVATE_LINE.withheld);
+    assert.equal(items.find((i) => i.claim === cClassN).withheld, 'class N');
+  });
+  // Turn share.private ON: uncapped author sees scene.line and scene.role edits, capped token still does not.
+  ok(await ownerPost(d, 'setting', { project: 'priv-verdict', name: 'share.private', value: true }));
+  await checkBoth(author, (where, items) => {
+    assert.equal(items.find((i) => i.claim === cLineP).value, 'OWNER_PRIVATE_LINE_EDIT');
+    assert.equal(items.find((i) => i.claim === cLineP).note, 'OWNER_PRIVATE_LINE_NOTE');
+    assert.equal(items.find((i) => i.claim === cRoleP).value, 'OWNER_PRIVATE_ROLE_EDIT');
+    assert.equal(items.find((i) => i.claim === cRoleP).note, 'OWNER_PRIVATE_ROLE_NOTE');
+    assert.equal(items.find((i) => i.claim === cClassN).withheld, 'class N');
+  });
+  const cappedAuthor = d.store.mintToken(DAEMON, { lane: 'lane-v-author', scopes: ['read'], classes: ['D'] }).token;
+  await checkBoth(cappedAuthor, (where, items, raw) => {
+    for (const secret of ['OWNER_PRIVATE_LINE_EDIT', 'OWNER_PRIVATE_LINE_NOTE', 'OWNER_PRIVATE_ROLE_EDIT', 'OWNER_PRIVATE_ROLE_NOTE', 'OWNER_SPEECH_EDIT', 'OWNER_SPEECH_NOTE', 'OWNER_CLASS_N_EDIT', 'OWNER_CLASS_N_NOTE']) {
+      assert.ok(!raw.includes(secret), `capped ${where} leaked ${secret}`);
+    }
+    assert.equal(items.find((i) => i.claim === cLineP).withheld, PRIVATE_LINE.withheld);
+    assert.equal(items.find((i) => i.claim === cRoleP).withheld, PRIVATE_LINE.withheld);
+    assert.equal(items.find((i) => i.claim === cSpeechP).withheld, PRIVATE_LINE.withheld);
+    assert.equal(items.find((i) => i.claim === cClassN).withheld, 'class N');
+    assert.equal(items.find((i) => i.claim === cClassD).value, 'calm');
+  });
+});
+
 test('once a passkey is enrolled, a pick is signed with it; the session alone is refused', async () => {
   const auth = softAuthenticator();
   const post = (p, body) => request(`http://127.0.0.1:${d.port}${p}`, { method: 'POST', body, headers: board(d) });
@@ -747,5 +1365,89 @@ test('once a passkey is enrolled, a pick is signed with it; the session alone is
   const mixed = ok(await post('/api/owner/begin', { ops: [{ op: 'reveal', project: 'film', choice: vs('kicker') }, { op: 'story_pick', project: 'film', choice: vs('kicker'), option: k1 }] }));
   assert.equal(mixed.sign, 'passkey', 'a pick with it is signed');
   assert.equal((await post('/api/owner/finish', { challenge: mixed.challenge, events: mixed.events })).status, 401);
-  assert.deepEqual(auditPasskeys(d.store.db).problems, [], 'a look needs no passkey, in the audit too');
+
+  // film with parts works through HTTP, MCP (film_parts), previews, and passkey-signed multi-event finish!
+  d.store.createProject(DAEMON, { id: 'parts-demo', title: 'Parts Demo' });
+  const c30 = ids['clip30.mp4'];
+  const fcpEnv = extractorActor(EXTRACTOR, TOOL, `${TOOL} test`);
+  const fcpDoc = {
+    library: { libraryID: 'LIB-P' },
+    assets: [{ uid: 'U-C', startR: '0s', durationR: '4s', uttype: 'public.mpeg-4', fps: 30, video: true, audio: true, ref: 'clip30.mp4' }],
+    projects: [
+      { id: 'PP-1A', name: 'Open v1', event: '01 Open', durationR: '60/30s', duration: 60, frameDuration: '1/30s', fps: 30, frameSize: [320, 180], modDate: '2026-01-01T10:00:00Z',
+        timeline: [{ kind: 'clip', id: 'p1a', lane: 0, startR: '0s', durationR: '60/30s', sourceStartR: '0s', assetUIDs: ['U-C'], tc: '00:00:00:00' }], markers: [] },
+      { id: 'PP-1B', name: 'Open v2', event: '01 Open', durationR: '90/30s', duration: 90, frameDuration: '1/30s', fps: 30, frameSize: [320, 180], modDate: '2026-01-02T10:00:00Z',
+        timeline: [{ kind: 'clip', id: 'p1b', lane: 0, startR: '0s', durationR: '90/30s', sourceStartR: '30/30s', assetUIDs: ['U-C'], tc: '00:00:00:00' }], markers: [] },
+    ],
+  };
+  const { assets: fcpAssets, items: fcpItems } = recordsOf(fcpDoc, { files: { 'U-C': { content_id: c30 } } });
+  const fcpRun = d.store.startRun(fcpEnv, 'parts-demo', { params: { library: 'LIB-P', digest: 'dp1' } });
+  for (const a of fcpAssets) d.store.recordAsset(fcpEnv, 'parts-demo', { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+  d.store.observe(fcpRun, fcpItems);
+  const [P1A, P1B] = ['PP-1A', 'PP-1B'].map(sequenceAssetId);
+  // Agent calls film_parts tool on parts-demo (201 Created) before owner chooses.
+  const fp = await tool(d, cut, 'film_parts', {
+    project: 'parts-demo',
+    parts: [{ name: 'Opening', role: 'hook', current: P1B, versions: [{ sequence: P1A, label: 'Cut A', direction: 'Short two second opener', why: 'Snappier.' }, { sequence: P1B, label: 'Cut B', direction: 'Hold three seconds on motion', why: 'Lets beat breathe.' }] }],
+  });
+  assert.equal(fp.status, 201, fp.text);
+  assert.equal(fp.json.scenes.length, 1);
+  assert.equal(fp.json.branches.length, 2);
+  // Preview and compare grid render to ready for Final Cut sequence versions!
+  const ps1 = ok(await boardGet(d, '/api/board/story?project=parts-demo'));
+  const pv = ps1.film.children[0].choices.find((c) => c.kind === 'versions');
+  assert.equal(pv.options.length, 2);
+  assert.deepEqual(pv.options.map((o) => [o.sequence, o.current, o.direction]), [[P1A, false, 'Short two second opener'], [P1B, true, 'Hold three seconds on motion']]);
+  const rGrid = await request(`http://127.0.0.1:${d.port}/api/board/preview`, { method: 'POST', body: pv.compare.request, headers: board(d) });
+  assert.ok([200, 201, 202].includes(rGrid.status), rGrid.text);
+  // Now owner supersedes with passkey-signed multi-event `film` `parts` op!
+  const fpBegin = ok(await post('/api/owner/begin', { ops: [{ op: 'film', project: 'parts-demo', parts: [{ name: 'Opening', role: 'cold open', current: P1B, versions: [{ sequence: P1A, label: 'v1', direction: 'Tight intro' }, { sequence: P1B, label: 'v2', direction: 'Full intro' }] }] }] }));
+  assert.equal(fpBegin.sign, 'passkey');
+  assert.equal(fpBegin.events.length, 3, '1 scene + 2 branches in one signed batch');
+  assert.equal((await post('/api/owner/finish', { challenge: fpBegin.challenge, events: fpBegin.events })).status, 401, 'passkey required');
+  const fpBegin2 = ok(await post('/api/owner/begin', { ops: [{ op: 'film', project: 'parts-demo', parts: [{ name: 'Opening', role: 'cold open', current: P1B, versions: [{ sequence: P1A, label: 'v1', direction: 'Tight intro' }, { sequence: P1B, label: 'v2', direction: 'Full intro' }] }] }] }));
+  const fpAssert = auth.assert({ challenge: fpBegin2.publicKey.challenge, origin: d.origin, userHandle: begin.publicKey.user.id });
+  const fpDone = await post('/api/owner/finish', { challenge: fpBegin2.challenge, events: fpBegin2.events, assertion: fpAssert });
+  assert.equal(fpDone.status, 201, fpDone.text);
+  assert.equal(fpDone.json.events.length, 3);
+  // Agent film_parts is now refused 409 because owner chose the film!
+  const fpBlocked = await tool(d, cut, 'film_parts', { project: 'parts-demo', replace: true, parts: [{ name: 'Overwrite', current: P1A }] });
+  assert.equal(fpBlocked.status, 409, fpBlocked.text);
+
+  // Even without an owner scene op, once the owner touches an agent-grouped scene (story_pick, note, verdict, thread),
+  // another agent calling film_parts with replace: true is refused over HTTP and MCP!
+  const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0' } };
+  const mcpCall = (token, args) => request(`${d.api}/mcp`, {
+    method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'film_parts', arguments: args, _meta: META } },
+    headers: { ...bearer(token), accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/call', 'mcp-name': 'film_parts' },
+  });
+  const signOp = async (op) => {
+    const b = ok(await post('/api/owner/begin', { ops: [op] }));
+    const a = auth.assert({ challenge: b.publicKey.challenge, origin: d.origin, userHandle: begin.publicKey.user.id });
+    const f = await post('/api/owner/finish', { challenge: b.challenge, events: b.events, assertion: a });
+    assert.equal(f.status, 201, f.text);
+  };
+  for (const [proj, act] of [
+    ['parts-pick', (fpJson) => signOp({ op: 'story_pick', project: 'parts-pick', choice: `versions:${fpJson.scenes[0].id}`, option: fpJson.branches[0].id })],
+    ['parts-note', (fpJson) => signOp({ op: 'precedent', project: 'parts-note', kind: 'note', scene: fpJson.scenes[0].id, text: 'Keep this cut.' })],
+    ['parts-verdict', (fpJson) => signOp({ op: 'verdict', target: fpJson.claims[0].id, verdict: 'accept' })],
+    ['parts-thread', (fpJson) => signOp({ op: 'thread', project: 'parts-thread', action: 'add', name: 'Arc', spans: [{ scene: fpJson.scenes[0].id }] })],
+  ]) {
+    d.store.createProject(DAEMON, { id: proj, title: proj });
+    const rRun = d.store.startRun(fcpEnv, proj, { params: { library: `LIB-${proj}`, digest: `d-${proj}` } });
+    for (const a of fcpAssets) d.store.recordAsset(fcpEnv, proj, { id: a.id, path: a.path, reference: true, type: a.type, probe: a.probe });
+    d.store.observe(rRun, fcpItems);
+    const grouped = await tool(d, cut, 'film_parts', { project: proj, parts: [{ name: 'Opening', role: 'hook', current: P1B, versions: [P1A, P1B] }] });
+    assert.equal(grouped.status, 201, grouped.text);
+    await act(grouped.json);
+    const httpTry = await tool(d, sound, 'film_parts', { project: proj, replace: true, parts: [{ name: 'Hijack', current: P1A }] });
+    assert.equal(httpTry.status, 409, `${proj} HTTP: ${httpTry.text}`);
+    const mcpTry = await mcpCall(sound, { project: proj, replace: true, parts: [{ name: 'Hijack', current: P1A }] });
+    assert.equal(mcpTry.json?.result?.isError, true, `${proj} MCP: ${mcpTry.text}`);
+    const checkStory = ok(await boardGet(d, `/api/board/story?project=${proj}`));
+    assert.deepEqual(checkStory.film.children.map((c) => c.id), [grouped.json.scenes[0].id], `${proj}: owner-touched scene preserved`);
+  }
+
+  // Audit confirms every passkey-signed event (including multi-event film parts) verifies cleanly!
+  assert.deepEqual(auditPasskeys(d.store.db).problems, [], 'all passkey-signed events including film parts pass audit');
 });

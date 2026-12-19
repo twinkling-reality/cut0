@@ -11,10 +11,12 @@ import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/sto
 import { recordsOf, sequenceAssetId, mediaAssetId, EXTRACTOR, TOOL } from '../src/fcp/connector.mjs';
 import { storyOf, createStory } from '../src/story.mjs';
 import { createScenePlans, planFilmParts } from '../src/scene-plan.mjs';
+import { createThreads } from '../src/threads.mjs';
 import { filmChoices, sceneRanges } from '../src/first-cut.mjs';
 import { filmOf } from '../src/scene-tree.mjs';
 import { seconds } from '../src/time.mjs';
 import { createPreviews } from '../src/previews.mjs';
+import { keepsOf } from '../src/keeps.mjs';
 
 const OWNER_READER = { owner: true, seen: () => true, shown: () => true };
 const AGENT = { owner: false, seen: (_p, c) => c !== 'P', shown: () => true, lane: 'lane-a' };
@@ -180,6 +182,18 @@ test('suggested boundaries rest on gaps, chapters, transitions and song sections
     [`sc${d}-2`, 4.5045, [[{ item: 'c1', offset_s: 2.5025 }, { item: 'c2', offset_s: 0 }]]],
     [`sc${d}-3`, 15.015, [[{ item: 'c2', offset_s: 0 }, 'end']]]]);
   assert.deepEqual(now.children[2].suggested[0].op, { op: 'scene', project: 'demo', action: 'split', scene: `sc${d}-3`, at_s: 3.001 }, 'inside a section, a split, at the song section');
+  s.close();
+});
+
+test('a shot the owner keeps is in the film when a part with no version plays it in its cut', () => {
+  const s = fresh('first-cut-keeps');
+  const keeps = keepsOf(s);
+  const keep = (from, to) => owner(s, { op: 'keep', project: 'demo', asset: mediaAssetId('U-B'), in: from, out: to }).ref;
+  const [used, never] = [keep(5, 5.2), keep(350, 352)];
+  const inFilm = () => Object.fromEntries(keeps.viewFor('demo').reaching().kept_shots.map((k) => [k.id, k.in_film]));
+  assert.deepEqual(inFilm(), { [used]: null, [never]: null }, 'nothing is laid out yet');
+  owner(s, { op: 'film', project: 'demo', sequences: [MID, INTRO] });
+  assert.deepEqual(inFilm(), { [used]: true, [never]: false });
   s.close();
 });
 
@@ -684,11 +698,13 @@ test('agent film_parts groups parts before owner arranges scenes, is refused onc
   assert.deepEqual(tree(s, OWNER_READER).film.children.map((c) => c.name), ['Redo']);
 
   // Owner film op cleanly supersedes agent-only film_parts without needing replace: true!
-  const b = s.ownerBegin([{ op: 'film', project: 'demo', parts: [{ name: 'Owner Intro', role: 'hook', current: INTRO, versions: [OLD, INTRO] }] }]);
+  const b = s.ownerBegin([{ op: 'film', project: 'demo', parts: [{ name: 'Owner Intro', role: 'hook', line: 'Opens on the promise.', current: INTRO, versions: [OLD, INTRO] }] }]);
   s.ownerFinish({ challenge: b.challenge, events: b.events });
   const st2 = tree(s, OWNER_READER);
   assert.deepEqual(st2.film.children.map((c) => c.name), ['Owner Intro']);
   assert.deepEqual(st2.film.children[0].role.by, { owner: true });
+  assert.equal(st2.film.children[0].line.text, 'Opens on the promise.');
+  assert.deepEqual(st2.film.children[0].line.by, { owner: true });
 
   // Once the owner has arranged scenes, agent film_parts is refused by both planner and relays guard!
   assert.throws(() => planFilmParts(s, 'demo', { replace: true, parts: [{ name: 'Hijack', current: END }] }, { owner: false }), refusal(/owner has already arranged/, 409));
@@ -699,4 +715,111 @@ test('agent film_parts groups parts before owner arranges scenes, is refused onc
   s.rebuild();
   assert.deepEqual(s.snapshot(), snap);
   s.close();
+});
+
+test('agent film_parts with replace: true is refused once owner touches agent-grouped scenes via pick, precedent, verdict, owner_words, or thread', () => {
+  const other = agentActor('lane-b', { tool: 'test-model' });
+  const cases = [
+    ['story_pick', (s, res) => owner(s, { op: 'story_pick', project: 'demo', choice: `versions:${res.scenes[0].id}`, option: res.branches[0].id })],
+    ['standing note', (s, res) => owner(s, { op: 'precedent', project: 'demo', kind: 'note', scene: res.scenes[0].id, text: 'Keep the opening crisp.' })],
+    ['standing rejection', (s, res) => owner(s, { op: 'precedent', project: 'demo', kind: 'rejection', scope: 'item', scene: res.scenes[0].id, text: 'No fade here.' })],
+    ['scene.role verdict', (s, res) => owner(s, { op: 'verdict', target: res.claims[0].id, verdict: 'accept' })],
+    ['scene.line verdict', (s, res) => owner(s, { op: 'verdict', target: res.claims.find((c) => c.line).id, verdict: 'accept' })],
+    ['owner_words on scene', (s, res) => owner(s, { op: 'words', project: 'demo', about: `cut0://scene/demo/${res.scenes[0].id}`, text: 'This opening lands well.' })],
+    ['owner thread spanning scene', (s, res) => owner(s, { op: 'thread', project: 'demo', action: 'add', name: 'Part One', spans: [{ scene: res.scenes[0].id, line: 'starts here' }] })],
+  ];
+  for (const [label, touch] of cases) {
+    const s = fresh(`first-cut-lock-${label.replace(/[^a-z0-9]+/g, '-')}`);
+    createThreads({ store: s });
+    const first = planFilmParts(s, 'demo', {
+      parts: [{ name: 'Opening', role: 'hook', line: 'Why the film opens in the dark.', current: INTRO, versions: [OLD, INTRO] }],
+    }, { owner: false });
+    const res = s.addFilmParts(lane, 'demo', first);
+    // Build a replacement plan BEFORE the owner touches the scene so we can also test relayGuard directly.
+    const replacePlan = planFilmParts(s, 'demo', {
+      replace: true,
+      parts: [{ name: 'Wiped', current: END }],
+    }, { owner: false });
+    // Now the owner exercises authority on the agent-grouped scene without running a scene op.
+    touch(s, res);
+    // Both planFilmParts (409) and relayGuard (via addFilmParts) must refuse replacement!
+    assert.throws(
+      () => planFilmParts(s, 'demo', { replace: true, parts: [{ name: 'Wiped', current: END }] }, { owner: false }),
+      refusal(/owner/, 409),
+      `${label}: planFilmParts must refuse replace: true`,
+    );
+    assert.throws(
+      () => s.addFilmParts(other, 'demo', replacePlan),
+      refusal(/set by the owner/),
+      `${label}: relayGuard must refuse direct film_parts append`,
+    );
+    // The owner's scene stays intact.
+    assert.deepEqual(tree(s, OWNER_READER).film.children.map((c) => c.id), [res.scenes[0].id], `${label}: scene untouched`);
+    s.close();
+  }
+});
+
+test('legacy film sequences mode respects filmEvents, planFilmParts refuses invalid v.class without label, and story suggested_op deduplicates and caps at 199', () => {
+  // 1) Legacy film sequences mode checks filmEvents consistently for unbuilt (current: null) parts.
+  const s = fresh('first-cut-legacy-film-events');
+  owner(s, {
+    op: 'film',
+    project: 'demo',
+    parts: [{ name: 'Planned opening', current: null, versions: [{ label: 'v1', state: 'not built' }] }],
+  });
+  assert.throws(
+    () => owner(s, { op: 'film', project: 'demo', sequences: [INTRO] }),
+    refusal(/chosen already/, 409),
+  );
+  owner(s, { op: 'film', project: 'demo', replace: true, sequences: [INTRO] });
+  const afterReplace = tree(s, OWNER_READER).film.children;
+  assert.equal(afterReplace.length, 1, 'old unbuilt film part was ended rather than kept alongside');
+  assert.equal(afterReplace[0].cut.pieces[0].sequence, INTRO);
+  s.close();
+
+  // 2) planFilmParts refuses invalid v.class (e.g. "N") with 422 even when v.label is omitted.
+  const s2 = fresh('first-cut-vclass-nolabel');
+  assert.throws(
+    () => planFilmParts(s2, 'demo', {
+      parts: [{ name: 'Opening', current: INTRO, versions: [{ sequence: INTRO, class: 'N' }] }],
+    }, { owner: true }),
+    refusal(/class/, 422),
+  );
+  s2.close();
+
+  // 3) suggested_op deduplicates same-frame boundaries and caps at MAX_SCENES - 1 (199).
+  const s3 = openStore(path.join(tmpDir('first-cut-suggested-op-cap'), 'cut0.db'));
+  s3.createProject(DAEMON, { id: 'demo', title: 'Demo' });
+  createStory({ store: s3, previews: null });
+  createScenePlans({ store: s3 });
+  const manyClip = { kind: 'clip', id: 'c1', lane: 0, startR: '0s', durationR: '600s', sourceStartR: '0s', assetUIDs: ['U1'], tc: '00:00:00:00' };
+  const markers = [
+    // Near-0 boundary snapping to frame 0 (must be skipped)
+    { id: 'ch-zero', kind: 'chapter', tR: '1/2400s' },
+    // Two sub-frame boundaries snapping to the SAME frame (1s at 25fps -> frame 25)
+    { id: 'ch-dup-a', kind: 'chapter', tR: '1s' },
+    { id: 'ch-dup-b', kind: 'chapter', tR: '1001/1000s' },
+    // 220 more distinct chapter markers at 2s..221s (exceeding MAX_SCENES - 1 = 199)
+    ...Array.from({ length: 220 }, (_, i) => ({ id: `ch-${i}`, kind: 'chapter', tR: `${i + 2}s` })),
+  ];
+  const doc = {
+    library: { libraryID: 'LIB-CAP' },
+    assets: [{ uid: 'U1', startR: '0s', durationR: '600s', uttype: 'public.quicktime-movie', fps: 25, video: true, audio: true, ref: 'long.mov' }],
+    projects: [{
+      id: 'P-MANY', name: 'Many', event: 'Main', durationR: '600s', duration: 15000, frameDuration: '1/25s', fps: 25, frameSize: [320, 180], modDate: '2026-10-01T10:00:00Z',
+      timeline: [manyClip], markers,
+    }],
+  };
+  read(s3, doc, 1);
+  owner(s3, { op: 'film', project: 'demo', sequences: [sequenceAssetId('P-MANY')] });
+  const [sec] = tree(s3, OWNER_READER).film.children;
+  assert.ok(sec.suggested.length > 200, `expected >200 raw suggestions, got ${sec.suggested.length}`);
+  assert.ok(sec.suggested_op, 'suggested_op should be present');
+  assert.equal(sec.suggested_op.at_s.length, 199, 'suggested_op capped at MAX_SCENES - 1');
+  assert.equal(sec.suggested_op.at_s[0], '1', 'near-0 boundary skipped and duplicate frame deduplicated');
+  assert.equal(sec.suggested_op.at_s[1], '2', 'second boundary is frame at 2s, not duplicate of 1s');
+  // Applying suggested_op directly must succeed cleanly in one owner act!
+  owner(s3, sec.suggested_op);
+  assert.equal(tree(s3, OWNER_READER).film.children[0].children.length, 200);
+  s3.close();
 });

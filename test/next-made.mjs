@@ -1,4 +1,5 @@
 // A made-up film of ten parts with things waiting for the owner, for the next thing (test/next-*.test.mjs
+// and the pictures of it). Every name and word is made up. The counts: 0, 1, 7 and 20
 // waiting, answers of 80 letters, a question of 600, names on two lines, three agents asking at once,
 // one of them stopped.
 import { exact, prose, shapeFilmOf, NAMES } from './canvas-clean-real.mjs';

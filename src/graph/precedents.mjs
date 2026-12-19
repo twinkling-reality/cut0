@@ -161,7 +161,7 @@ export function createPrecedentStore(ctx, h) {
     const scope = c.oneOf(input.scope, 'scope', REACH, { dflt: kind === 'rule' ? 'rule' : 'item' });
     if (kind === 'rule' && scope !== 'rule') c.fail('scope', 'a rule has scope "rule". For a no to one thing use kind "rejection" with scope "item".');
     const kindOf = c.text(input.kind_of, 'kind_of', { max: 300 });
-    if (scope === 'kind' && !kindOf) c.fail('kind_of', 'a no to a kind of item says which kind, in the owner\'s terms, e.g. "drama soundtrack songs".');
+    if (scope === 'kind' && !kindOf) c.fail('kind_of', 'a no to a kind of item says which kind, in the owner\'s terms, e.g. "brass band songs".');
     let text = c.text(input.text, 'text', { max: 8000 });
     if (relayed && !text) c.fail('text', 'add text: the owner\'s words. A relayed precedent always carries them.');
     let wordsKind = c.oneOf(input.words_kind, 'words_kind', WORDS_KINDS);

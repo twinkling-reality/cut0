@@ -30,9 +30,9 @@ before(async () => {
   files.mov = path.join(folder, 'camera.mov');
   await ff('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=30:duration=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
     '-movflags', 'use_metadata_tags', '-metadata', 'com.apple.quicktime.make=TestMake', '-metadata', 'com.apple.quicktime.model=Test Camera 1',
-    '-metadata', 'com.apple.quicktime.location.ISO6709=+12.3456-045.6789+010.000/', '-metadata', 'com.apple.quicktime.creationdate=2025-03-01T10:20:30+1300', files.mov]);
+    '-metadata', 'com.apple.quicktime.location.ISO6709=+12.3456-045.6789+010.000/', '-metadata', 'com.apple.quicktime.creationdate=2025-03-01T10:20:30+0530', files.mov]);
   files.jpg = path.join(folder, 'photo.jpg');
-  fs.writeFileSync(files.jpg, withExif(fs.readFileSync(made['still.jpg']), { make: 'ExifMake', model: 'Exif Camera', taken: '2025:03:02 08:00:00', offset: '+13:00', lat: -10.5, lon: 20.2, alt: 3 }));
+  fs.writeFileSync(files.jpg, withExif(fs.readFileSync(made['still.jpg']), { make: 'ExifMake', model: 'Exif Camera', taken: '2025:03:02 08:00:00', offset: '+05:30', lat: -10.5, lon: 20.2, alt: 3 }));
   files.mp4 = path.join(folder, 'plain.mp4');
   fs.copyFileSync(made['clip30.mp4'], files.mp4);
   files.wav = path.join(folder, 'tone.wav');
@@ -55,7 +55,7 @@ test('what a file says about itself, from ffprobe tags and from ImageIO', async 
   assert.deepEqual(metaOfTags({ location: '+01.5000-002.2500/', encoder: 'x' }).place, { lat: 1.5, lon: -2.25 });
   assert.equal(iso6709('+95.0+010.0/'), null, 'a latitude past the pole is no place');
   const still = await d.extractor.meta(files.jpg);
-  assert.deepEqual(still, { make: 'ExifMake', model: 'Exif Camera', taken: '2025-03-02T08:00:00+13:00', place: { lat: -10.5, lon: 20.2, alt: 3 } });
+  assert.deepEqual(still, { make: 'ExifMake', model: 'Exif Camera', taken: '2025-03-02T08:00:00+05:30', place: { lat: -10.5, lon: 20.2, alt: 3 } });
   const meta = d.store.listJobs({ project: 'views' }).filter((j) => j.kind === 'meta');
   assert.equal(meta.length, 4);
   assert.ok(meta.every((j) => j.status === 'done' && j.resource === 'light'), JSON.stringify(meta));
@@ -125,7 +125,7 @@ test('the place stays with the owner; agents do not get the media views', async 
 test('files ingested before the details job get theirs when the ingest starts', async () => {
   await d.ingest.stop();
   const extra = path.join(dir, 'Footage', 'later.jpg');
-  fs.writeFileSync(extra, withExif(fs.readFileSync(files.jpg).subarray(0), { make: 'LaterMake', model: 'Later Camera', taken: '2025:03:03 09:00:00', offset: '+13:00', lat: 1, lon: 2, alt: 0 }));
+  fs.writeFileSync(extra, withExif(fs.readFileSync(files.jpg).subarray(0), { make: 'LaterMake', model: 'Later Camera', taken: '2025:03:03 09:00:00', offset: '+05:30', lat: 1, lon: 2, alt: 0 }));
   const id = (await contentId(extra)).id;
   d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'views', { id, path: fs.realpathSync(extra), type: 'image', probe: { width: 320, height: 180 } });
   d.ingest.start();

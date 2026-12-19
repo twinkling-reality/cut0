@@ -26,7 +26,7 @@ const RUNS = 'demo-runs.json';
 
 export const DEMO_DEFAULT_PORT = 4810;
 const CHATS = 'claude-projects';
-export const FORBIDDEN_DEMO_PORTS = Object.freeze([4756, 4777, 4793]);
+export const FORBIDDEN_DEMO_PORTS = Object.freeze([4756]);
 
 // The port a demo is served on: the one asked for, refused when something is on it, or with none
 // asked for the first free one from the default on, so a second demo opens beside the first.

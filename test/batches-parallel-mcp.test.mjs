@@ -1,3 +1,4 @@
+// DAG-parallel batch dispatch, per-scene and per-asset-shard write-lock isolation,
 // ceiling enforcement under parallel completions, clip-shard fan-out + reduce + cut0://batches/<project>,
 // and batch MCP tools read_many and propose_many.
 import { test } from 'node:test';

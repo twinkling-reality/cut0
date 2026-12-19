@@ -24,7 +24,16 @@ const PLATE_RE = /\b(?:license\s*plate|licence\s*plate|number\s*plate|registrati
 const PLATE_OCR_RE = /\b[A-Z]{2,3}[\s-]?\d{2,4}\b/;
 const FOOD_VISION_RE = /\b(?:food|meal|dish|breakfast|lunch|dinner|pizza|burger|sushi|noodle|ramen|dessert|cake|coffee|drink|beverage|restaurant|cafe|bakery|cuisine|plate|bowl|steak|pasta|salad|sandwich|seafood|ice_cream)\b/i;
 const FOOD_VLM_RE = /\b(?:food|meal|dinner|breakfast|lunch|eating|plate of|bowl of|dish|burger|pizza|sushi|ramen|dessert|restaurant|cafe table|coffee cup|menu)\b/i;
-const PRIVATE_TALK_RE = /\b(?:pulled over|speeding ticket|cop|police)\b/i;
+// Words that often stand in talk nobody meant for a film: health, work, money, the law, family, what
+// opens an account or a door, and what somebody asks to keep quiet.
+const PRIVATE_TALK_RE = new RegExp(`\\b(?:${[
+  'doctor|hospital|diagnos(?:is|ed)|test results|prescription|medication|therapist|therapy|pregnant|surgery',
+  'got fired|laid off|quit my job|my boss|job interview|salary|pay rise|rent|mortgage|in debt|loan|how much did',
+  'police|cops?|arrested|lawyer|court date|in court|fined|parking ticket|speeding ticket|pulled over|insurance claim',
+  'divorced?|custody|broke up|breaking up|funeral',
+  'passport|credit card|bank account|password|pin number|door code|social security|booking confirmation|flight number|room number|address is|phone number|email is',
+  "texted me|don'?t tell|keep it secret|between us|off the record|private",
+].join('|')})\\b`, 'i');
 const STRANGER_VLM_RE = /\b(?:driver|guide|staff|employee|waiter|waitress|cashier|tourists|passersby|bystanders|crowd of strangers|other visitors)\b/i;
 
 export function parseFlagsQuery(q) {

@@ -46,31 +46,31 @@ after(async () => { await d?.stop(); });
 
 test('identities, outlets and placements are the owner\'s, or relayed from his words', async () => {
   await owned('identity', { id: 'life', title: 'Life channel', about: 'the owner\'s own life' });
-  const gym = await relay({ identity: { id: 'gym', title: 'Gym brand' } });
-  assert.equal(gym.status, 201, gym.text);
+  const boats = await relay({ identity: { id: 'boats', title: 'Boat club' } });
+  assert.equal(boats.status, 201, boats.text);
   assert.equal((await tool(d, lane, 'relay', { identity: { id: 'other', title: 'x' } })).status, 403, 'a lane does not relay');
   await owned('outlet', { id: 'life-yt', identity: 'life', platform: 'youtube', title: 'Life on YouTube' });
-  assert.equal((await relay({ outlet: { id: 'gym-ig', identity: 'gym', platform: 'instagram', title: 'Gym on Instagram' } })).status, 201);
+  assert.equal((await relay({ outlet: { id: 'boats-ig', identity: 'boats', platform: 'instagram', title: 'Boats on Instagram' } })).status, 201);
   assert.equal((await ownerPost(d, 'outlet', { id: 'x', identity: 'nope', platform: 'site', title: 'x' })).status, 422);
-  assert.equal((await ownerPost(d, 'outlet', { id: 'life-yt', identity: 'gym', platform: 'youtube', title: 'moved' })).status, 422, 'an outlet belongs to one identity');
+  assert.equal((await ownerPost(d, 'outlet', { id: 'life-yt', identity: 'boats', platform: 'youtube', title: 'moved' })).status, 422, 'an outlet belongs to one identity');
   await owned('place', { project: 'w1', identity: 'life', outlet: 'life-yt' });
   await owned('place', { project: 'w2', identity: 'life', outlet: 'life-yt' });
-  assert.equal((await ownerPost(d, 'place', { project: 'g1', identity: 'life', outlet: 'gym-ig' })).status, 422, 'the outlet of another identity');
-  assert.equal((await relay({ placement: { project: 'g1', identity: 'gym', outlet: 'gym-ig' } })).status, 201);
+  assert.equal((await ownerPost(d, 'place', { project: 'g1', identity: 'life', outlet: 'boats-ig' })).status, 422, 'the outlet of another identity');
+  assert.equal((await relay({ placement: { project: 'g1', identity: 'boats', outlet: 'boats-ig' } })).status, 201);
   const all = await read('cut0://identities');
-  assert.deepEqual(all.json.identities.map((i) => [i.id, i.level]), [['life', 'identity'], ['gym', 'identity']]);
+  assert.deepEqual(all.json.identities.map((i) => [i.id, i.level]), [['life', 'identity'], ['boats', 'identity']]);
   const w2 = (await brief('w2')).levels;
   assert.deepEqual([w2.work, w2.identity.id, w2.outlet.id, w2.outlet.platform], [{ id: 'w2', level: 'work' }, 'life', 'life-yt', 'youtube']);
   assert.match((await brief('u1')).levels.line, /in no identity yet/);
 });
 
 test('a precedent stays in its work until the owner lifts it; a lane proposes a lift citing the works', async () => {
-  const bad = await relay({ project: 'w1', precedent: { kind: 'rule', scope: 'rule', topics: ['song'], text: 'no drama songs', words_kind: 'verbatim', level: 'identity' } });
+  const bad = await relay({ project: 'w1', precedent: { kind: 'rule', scope: 'rule', topics: ['song'], text: 'no brass songs', words_kind: 'verbatim', level: 'identity' } });
   assert.equal(bad.status, 422);
   assert.match(bad.text, /only the owner records a precedent above its work/);
-  t.song = await owned('precedent', { project: 'w1', kind: 'rule', topics: ['song'], text: 'no drama songs' });
+  t.song = await owned('precedent', { project: 'w1', kind: 'rule', topics: ['song'], text: 'no brass songs' });
   assert.ok(!(await brief('w2', { topics: ['song'] })).standing.some((p) => p.id === t.song), 'a work precedent does not reach another work');
-  t.song2 = await owned('precedent', { project: 'w2', kind: 'rule', topics: ['song'], text: 'no drama songs here either' });
+  t.song2 = await owned('precedent', { project: 'w2', kind: 'rule', topics: ['song'], text: 'no brass songs here either' });
   const other = await tool(d, lane, 'propose', { project: 'w1', lifts: [{ precedent: t.song, level: 'identity', works: ['g1'], why: 'it came up again' }] });
   assert.equal(other.status, 422, 'a work of another identity');
   const asked = await tool(d, lane, 'propose', { project: 'w1', lifts: [{ precedent: t.song, level: 'identity', works: ['w2'], precedents: [t.song2], why: 'the owner said it in both works' }] });
@@ -105,12 +105,12 @@ test('an override is its own record with the owner\'s reason; a locked rule need
   const locked = await relay({ override: { project: 'w2', rule: t.song, reason: 'it is a parody' } });
   assert.equal(locked.status, 422);
   assert.match(locked.text, /locked: only the owner overrides it/);
-  const v = await owned('override', { project: 'w2', rule: t.song, reason: 'this one is a drama parody' });
+  const v = await owned('override', { project: 'w2', rule: t.song, reason: 'this one is a brass parody' });
   const w2 = (await brief('w2', { topics: ['song'] })).standing.find((p) => p.id === t.song);
-  assert.deepEqual(w2.overridden_here, { id: v, level: 'work', reason: 'this one is a drama parody' });
+  assert.deepEqual(w2.overridden_here, { id: v, level: 'work', reason: 'this one is a brass parody' });
   assert.equal(w2.status, 'standing', 'the rule itself is unchanged');
   assert.equal((await brief('w1', { topics: ['song'] })).standing.find((p) => p.id === t.song).overridden_here, undefined);
-  const edit = await ownerPost(d, 'precedent', { project: 'w2', kind: 'rule', topics: ['song'], text: 'drama is fine', supersedes: [t.song] });
+  const edit = await ownerPost(d, 'precedent', { project: 'w2', kind: 'rule', topics: ['song'], text: 'brass is fine', supersedes: [t.song] });
   assert.equal(edit.status, 422, 'a work does not replace an identity rule');
   t.grade = await owned('precedent', { project: 'w1', kind: 'rule', topics: ['look'], text: 'a warm grade', level: 'identity' });
   assert.equal((await relay({ override: { project: 'w2', rule: t.grade, reason: 'a cold night shoot' } })).status, 201, 'a default rule is overridden from chat');
@@ -134,7 +134,7 @@ test('platform facts carry a source and a date; an export that breaks one is fla
   const broke = x.json.checks.failed.find((c) => c.check === f);
   assert.equal(broke.fact, true);
   assert.match(broke.words, /^the export is 2\.5 s; the longest allowed is 2 s \(it breaks the platform fact f\d+: "A short is at most 2 seconds long\.", https:\/\/example\.com\/help\/shorts, as of 2026-10-01\)$/);
-  assert.equal((await tool(d, lane, 'export_fcpxml', { project: 'g1', name: 'gym cut', ranges: [{ asset, in: 0, out: 2.5 }] })).json.checks, undefined, 'another platform');
+  assert.equal((await tool(d, lane, 'export_fcpxml', { project: 'g1', name: 'boat cut', ranges: [{ asset, in: 0, out: 2.5 }] })).json.checks, undefined, 'another platform');
   q.long = await owned('check', { project: 'w2', measure: 'export.duration', min: 3, precedent: t.song2 });
   const c = (await boardGet(d, '/api/board/levels?project=w2')).json.conflicts.find((x) => x.type === 'fact');
   assert.deepEqual(c.between, [q.long, f]);

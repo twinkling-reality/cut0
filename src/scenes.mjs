@@ -23,6 +23,7 @@
 //
 // A decision, branch or precedent names its scene. One that names a scene no live scene has (by
 // id, or by its name's key) makes it: an empty scene under the film, after the others, read inside
+// the scene whose key its own extends ("intro-the-first-light" inside "intro"). Records that named a
 // part before scenes existed are read the same way, so the first record to name a part makes its
 // scene, sc<that event>, and a rebuild gives the same ids. No event is rewritten.
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -72,6 +73,7 @@ CREATE INDEX IF NOT EXISTS scene_work_lane ON scene_work (lane, event);
 `;
 export const SCENE_TABLES = ['scenes', 'scene_changes', 'scene_proposals', 'threads', 'prior_routes', 'scene_work'];
 
+// A scene's name as a key: "Intro: the first light" becomes "intro-the-first-light". The key is the
 // whole name, in any script: letters, digits and the marks of a script are kept, the accents of the
 // Latin alphabet are dropped and every other run becomes one "-". Names that are the same text once
 // normalised share a key; no two other names do, however long.

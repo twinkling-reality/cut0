@@ -124,9 +124,8 @@ Agent run actively working. Prints the board link (into a file or a pipe, the co
 serves until interrupted; `--no-serve` builds
 the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the built
 footage reader across repeated fresh demo runs without building it again. Without `--port` it takes the first free
-port from 4810 on. Refuses a port that is taken, reserved ports (`4756`,
-`4777`, `4793`) and refuses existing non-empty `--data`, `<data>-keys` (or `--keys`) or
-`<data>-footage` folders with exit code 2.
+port from 4810 on. Refuses a port that is taken, cut0's own default port (`4756`), and existing
+non-empty `--data`, `<data>-keys` (or `--keys`) or `<data>-footage` folders, with exit code 2.
 
 ## doctor
 

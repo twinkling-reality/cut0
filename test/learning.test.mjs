@@ -133,7 +133,7 @@ test('counters: pushed with an answer, followed when the owner accepts, edited a
 
 test('three precedents that agree are offered as a rule, or a check when they name a measure; confirmed, the offer goes', async () => {
   const songs = [];
-  for (const text of ['not this drama song', 'no drama songs here', 'drop the drama track']) songs.push(await owned('precedent', { project: P, kind: 'rejection', topics: ['song'], text }));
+  for (const text of ['not this brass song', 'no brass songs here', 'drop the brass track']) songs.push(await owned('precedent', { project: P, kind: 'rejection', topics: ['song'], text }));
   const mixes = [];
   for (const text of ['the mix sits at -16 LUFS', 'louder, about -16 LUFS', 'match the others, -16 LUFS']) mixes.push(await owned('precedent', { project: P, kind: 'note', topics: ['mix'], text }));
   const s = await boardGet(d, `/api/board/suggestions?project=${P}`);
@@ -144,7 +144,7 @@ test('three precedents that agree are offered as a rule, or a check when they na
   assert.deepEqual({ ...by['note:mix'].check, cites: undefined }, { op: 'check', project: P, measure: 'loudness.integrated', target: -16, tolerance: 1, precedent: mixes[2], cites: undefined });
   assert.equal((await request(`${d.api}/api/board/suggestions?project=${P}`, { headers: bearer(lane) })).status, 403, 'offered to the owner only');
   const { op: _r, ...rule } = by['rejection:song'].rule;
-  await owned('precedent', { ...rule, text: 'no drama songs, anywhere' });
+  await owned('precedent', { ...rule, text: 'no brass songs, anywhere' });
   const { op: _c, ...check } = by['note:mix'].check;
   await owned('check', check);
   const left = (await boardGet(d, `/api/board/suggestions?project=${P}`)).json.suggestions.map((x) => x.key);

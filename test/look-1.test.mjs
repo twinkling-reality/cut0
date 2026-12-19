@@ -1,3 +1,5 @@
+// Where he is, and a section that looks like a section (src/board/style.html),
+// on the style page in headless Chrome with made-up data, at 1380 by
 // 800 and 1100 by 700. The page bar: the word he is on in the page's colour, 600, on a square bar 22
 // high reaching 12 beyond it in the colour of where he is, the chosen mark's four corners 6 outside,
 // and no word moving whichever page is current; the bar never over a neighbour. The left list
@@ -177,6 +179,7 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
         assert.equal(s.rule, `1px ${RULE}`, `${size}: the ${s.key} strip's line in the rule's grey`);
         assert.deepEqual([Math.round(s.r.l), Math.round(s.r.w)], [0, Math.round(live.w)], `${size}: the ${s.key} strip across the box`);
         assert.equal(Math.round(s.textAt), 16, `${size}: the ${s.key} heading's letters 16 in`);
+        // The heading is the stronger line, the rows the quieter ones.
         assert.deepEqual([s.size, s.weight, s.caps], ['13px', '600', 'uppercase'], `${size}: the ${s.key} heading in the text size, 600, capitals`);
         assert.ok(Math.abs(s.count.right - (live.w - 8)) < 0.6, `${size}: the ${s.key} count at the right`);
         if (s.open) {
@@ -184,6 +187,7 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
           assert.deepEqual([Math.round(s.bar.r.l), Math.round(s.bar.r.w), Math.round(s.bar.r.h), Math.round(s.bar.r.b)], [0, 8, 24, Math.round(s.r.b - 1)], `${size}: the bar 8 by 24 at the left, standing on the line`);
           assert.equal(s.cursor, 'default', `${size}: the open strip holding the chosen row is not something to press`);
         } else {
+          // Every heading has its bar, so it reads as a thing that opens.
           assert.deepEqual([s.colour, s.count.colour, s.bar.shown, s.bar.fill], [INK2, INK3, true, SIGN], `${size}: a closed strip in the second ink on the sign grey bar`);
           assert.equal(s.cursor, 'pointer', `${size}: a closed strip is a button`);
         }
@@ -292,6 +296,7 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
       const band = await p.ev("return [...document.querySelectorAll('[data-demo=band] > p')].map((e) => { const s = getComputedStyle(e); return [e.classList.contains('chosen-band'), s.backgroundColor, s.fontWeight, s.color]; });");
       assert.deepEqual(band.filter((x) => x[0]).map((x) => x.slice(1)), [[TINT, '600', INK]], `${size}: the band on any list of words`);
 
+      // One meaning for the blue: on this page nothing but the parts named here carries it or its tint.
       const blue = await p.ev(`const out = []; for (const e of document.querySelectorAll('body *')) { const s = getComputedStyle(e);
         for (const [k, v] of [['fill', s.backgroundColor], ['text', s.color], ['edge', s.borderTopColor], ['edge', s.borderBottomColor], ['outline', s.outlineStyle !== 'none' ? s.outlineColor : '']]) if (v === '${BLUE}' || v === '${TINT}') out.push(k + ' ' + v + ' on ' + e.className); }
         return [...new Set(out)];`);
@@ -308,7 +313,7 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
 
 // The same, in the style sheets themselves: --here and --here-tint are used by those parts only, and
 // no sheet names the blue or its tint by value but board.css's own tokens.
-test('the blue and its tint are named only where the sheet says', () => {
+test('the blue and its tint are named only on the parts that mark where he is', () => {
   const dir = path.join(ROOT, 'src', 'board');
   const uses = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) {

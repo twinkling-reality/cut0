@@ -8,6 +8,7 @@
 //   6. music that stops early after a join (music dropping out prematurely after a part join)
 //
 // Emits ONE deduplicated `findings[]` list with NO doubles and ONE plain sentence per finding
+// (times formatted as 1:24, zero raw clip IDs or LUFS jargon).
 //
 //   GET /api/board/export-checks?project=<id>[&export=<id>&version=<ref>]   owner board read
 //   read("cut0://export-checks/<project>[/<export>]")                       agent door read

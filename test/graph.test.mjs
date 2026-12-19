@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { tmpDir } from './helpers.mjs';
 import { openStore, OWNER, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
-import { partKey, conceptsFromGlossary } from '../src/graph.mjs';
+import { conceptsFromGlossary } from '../src/graph.mjs';
 
 const lane = agentActor('lane-a', { tool: 'test-model' });
 const other = agentActor('lane-b');
@@ -15,6 +15,8 @@ const SONG = 'a00000000000000aa';
 const video = { type: 'video', width: 320, height: 180, duration: 10.01, rate: '30000/1001', fps: 29.97, sound: { codec: 'aac', channels: 1, rate: 48000 } };
 const audio = { type: 'audio', duration: 180, sound: { codec: 'pcm_s16le', channels: 2, rate: 48000 } };
 const refusal = (re) => (e) => e.name === 'Refusal' && re.test(e.message);
+// The key of the scene a record is on.
+const keyOf = (s, id) => s.sceneRow('demo', id)?.key ?? null;
 
 function fresh(name) {
   const file = path.join(tmpDir(name), 'cut0.db');
@@ -27,7 +29,7 @@ function fresh(name) {
   return s;
 }
 const decision = (over = {}) => ({
-  choice: 'opening.background', part: 'Intro: the opening', topics: ['look', 'colour'], question: 'Which background for the opening?',
+  choice: 'opening.background', scene: 'Intro: the opening', topics: ['look', 'colour'], question: 'Which background for the opening?',
   options: [{ id: 'A', label: 'warm blue hour', recommended: true, media: [{ asset: ID, in: 0, out: 2 }] }, { id: 'B', label: 'afterglow' }], ...over,
 });
 
@@ -38,7 +40,7 @@ test('a decision needs a choice key and two options; a new one with the same cho
   const d1 = s.addDecision(lane, 'demo', decision()).id;
   const got = s.getDecision(d1);
   assert.equal(got.status, 'open');
-  assert.equal(got.part, partKey('Intro: the opening'));
+  assert.deepEqual([keyOf(s, got.scene), s.sceneRow('demo', got.scene).name], ['intro-the-opening', 'Intro: the opening'], 'naming a scene no scene has makes it');
   assert.equal(got.options[0].choice, 'opening.background');
   assert.match(got.options[0].media[0], /^cut0:\/\/range\/a0123456789abcdef\//);
   const d2 = s.addDecision(other, 'demo', decision({ question: 'Which background, now with a third?', options: [...decision().options, { id: 'C', label: 'night' }] })).id;
@@ -67,7 +69,7 @@ test('precedents are the owner\'s voice; relayed ones carry the words and say if
   assert.deepEqual(p.rejected, [{ id: 'B', label: 'afterglow', reason: 'too orange' }]);
   assert.equal(p.scope, 'item');
   assert.equal(p.said_at, '2026-01-31T16:34:00Z');
-  assert.equal(p.part, partKey('Intro: the opening'), 'part and topics come from the decision');
+  assert.equal(keyOf(s, p.scene), 'intro-the-opening', 'scene and topics come from the decision');
   assert.deepEqual(p.topics, ['look', 'colour']);
   assert.equal(s.getDecision(d).status, 'relayed', 'a relayed pick waits for the owner to confirm or correct it');
   // The owner changes the pick: the newer ruling supersedes the older.
@@ -82,47 +84,59 @@ test('precedents are the owner\'s voice; relayed ones carry the words and say if
 
 test('a no keeps its scope: only the owner widens it; a reversal ranks below what replaced it', () => {
   const s = fresh('scope');
-  const no = s.addPrecedent(relayed, 'demo', { kind: 'rejection', part: 'Intro: the song', topics: ['song'], question: 'Use "Song X" for the intro?', pick: undefined, rejected: [{ option: 'Song X', reason: 'too sad' }], text: 'not that one, too sad', words_kind: 'verbatim' }).id;
+  const no = s.addPrecedent(relayed, 'demo', { kind: 'rejection', scene: 'Intro: the song', topics: ['song'], question: 'Use "Song X" for the intro?', pick: undefined, rejected: [{ option: 'Song X', reason: 'too sad' }], text: 'not that one, too sad', words_kind: 'verbatim' }).id;
   assert.equal(s.getPrecedent(no).scope, 'item');
-  assert.throws(() => s.addPrecedent(relayed, 'demo', { kind: 'rule', topics: ['song'], text: 'no sad songs ever', words_kind: 'verbatim', supersedes: [no] }), refusal(/only the owner, on the board, widens/));
+  assert.throws(() => s.addPrecedent(relayed, 'demo', { kind: 'rule', topics: ['song'], text: 'no sad songs ever', words_kind: 'verbatim', supersedes: [no] }), refusal(/a relay only makes things stricter: the owner lifts it on the board/));
   assert.throws(() => s.addPrecedent(relayed, 'demo', { kind: 'rejection', scope: 'kind', text: 'no', words_kind: 'verbatim' }), refusal(/kind_of/));
-  const rule = s.addPrecedent(OWNER, 'demo', { kind: 'rule', part: 'whole film', topics: ['song'], text: 'no drama soundtrack songs', supersedes: [no] }).id;
+  const rule = s.addPrecedent(OWNER, 'demo', { kind: 'rule', scene: 'whole film', topics: ['song'], text: 'no brass band songs', supersedes: [no] }).id;
   assert.equal(s.getPrecedent(rule).scope, 'rule');
   assert.equal(s.getPrecedent(no).status, 'superseded');
-  const rev = s.addPrecedent(relayed, 'demo', { kind: 'reversal', topics: ['song'], text: 'ok drama songs are fine for the ending', words_kind: 'verbatim', supersedes: [rule], scope: 'rule' }).id;
+  // A relayed record never reverses the owner's own: the owner does.
+  assert.throws(() => s.addPrecedent(relayed, 'demo', { kind: 'reversal', topics: ['song'], text: 'ok brass songs are fine for the ending', words_kind: 'verbatim', supersedes: [rule], scope: 'rule' }), refusal(/only the owner replaces or reverses it/));
+  const rev = s.addPrecedent(OWNER, 'demo', { kind: 'reversal', topics: ['song'], text: 'ok brass songs are fine for the ending', supersedes: [rule], scope: 'rule' }).id;
   assert.equal(s.getPrecedent(rule).status, 'reversed');
   assert.throws(() => s.addPrecedent(relayed, 'demo', { kind: 'reversal', text: 'x', words_kind: 'verbatim' }), refusal(/names the precedent it reverses/));
   // Search: an OR of the words, with what was replaced after what replaced it.
-  const hits = s.searchPrecedents({ phrasings: ['drama songs'], classes: ['D'] });
+  const hits = s.searchPrecedents({ phrasings: ['brass songs'], classes: ['D'] });
   assert.deepEqual(hits.map((h) => h.id), [rev, rule, no]);
   assert.deepEqual(hits.map((h) => h.status), ['standing', 'reversed', 'superseded']);
   // Porter stemming: "song" finds "songs".
   assert.ok(s.searchPrecedents({ phrasings: ['song'] }).some((h) => h.id === rev));
   // Union of phrasings, kept to precedents that share a topic.
-  assert.equal(s.searchPrecedents({ phrasings: ['tearful track', 'drama'], topics: ['pace'] }).length, 0);
-  assert.ok(s.searchPrecedents({ phrasings: ['tearful track', 'drama'], topics: ['song'] }).length >= 1);
+  assert.equal(s.searchPrecedents({ phrasings: ['tearful track', 'brass'], topics: ['pace'] }).length, 0);
+  assert.ok(s.searchPrecedents({ phrasings: ['tearful track', 'brass'], topics: ['song'] }).length >= 1);
   s.close();
 });
 
-test('standing precedents are pushed by part and topic without a search', () => {
+test('standing precedents are pushed by scene and topic without a search', () => {
   const s = fresh('standing');
   const d = s.addDecision(lane, 'demo', decision()).id;
   const pick = s.addPrecedent(OWNER, 'demo', { kind: 'pick', decision: d, pick: 'A' }).id;
-  const rule = s.addPrecedent(OWNER, 'demo', { kind: 'rule', part: 'whole film', topics: ['people'], text: 'never put names on faces' }).id;
-  const elsewhere = s.addPrecedent(OWNER, 'demo', { kind: 'pick', part: 'Ending', topics: ['song'], question: 'Ending song?', pick: 'the slow one', text: 'the slow one' }).id;
+  const rule = s.addPrecedent(OWNER, 'demo', { kind: 'rule', scene: 'whole film', topics: ['people'], text: 'never put names on faces' }).id;
+  const elsewhere = s.addPrecedent(OWNER, 'demo', { kind: 'pick', scene: 'Ending', topics: ['song'], question: 'Ending song?', pick: 'the slow one', text: 'the slow one' }).id;
   const ids = (xs) => xs.map((x) => x.id);
-  assert.deepEqual(ids(s.standingFor({ project: 'demo', part: partKey('Intro'), topics: [] })), [rule, pick], 'the part and whole-film precedents, rules first');
-  assert.ok(!ids(s.standingFor({ project: 'demo', part: 'intro', topics: ['look'] })).includes(elsewhere));
-  assert.ok(ids(s.standingFor({ project: 'demo', part: 'ending', topics: [] })).includes(elsewhere));
+  const intro = s.getDecision(d).scene;
+  const ending = s.getPrecedent(elsewhere).scene;
+  assert.equal(s.getPrecedent(rule).scene, 'film', '"whole film" is the film');
+  assert.deepEqual(ids(s.standingFor({ project: 'demo', scene: intro, topics: [] })), [pick, rule], 'the scene\'s precedents, then the whole film\'s');
+  assert.ok(!ids(s.standingFor({ project: 'demo', scene: intro, topics: ['look'] })).includes(elsewhere));
+  assert.ok(ids(s.standingFor({ project: 'demo', scene: ending, topics: [] })).includes(elsewhere));
+  // A scene inside another reaches its precedents, and they reach it; a sibling does not.
+  const inner = s.addPrecedent(OWNER, 'demo', { kind: 'note', scene: 'Intro: the opening, the first shot', text: 'hold the first shot' }).id;
+  const innerScene = s.getPrecedent(inner).scene;
+  assert.equal(s.sceneRow('demo', innerScene).parent, intro, 'a name that extends a scene\'s key is read inside it');
+  assert.ok(ids(s.standingFor({ project: 'demo', scene: innerScene, topics: [] })).includes(pick));
+  assert.ok(ids(s.standingFor({ project: 'demo', scene: intro, topics: [] })).includes(inner));
+  assert.ok(!ids(s.standingFor({ project: 'demo', scene: ending, topics: [] })).includes(inner));
   s.close();
 });
 
-test('branches are versions of a part: ordered ranges on each asset\'s grid, a parent, a rationale and song in-points', () => {
+test('branches are versions of a scene: ordered ranges on each asset\'s grid, a parent, a rationale and song in-points', () => {
   const s = fresh('branches');
-  assert.throws(() => s.addBranch(lane, 'demo', { part: 'Opening', label: 'v1', ranges: [{ asset: ID, in: 0, out: 2 }] }), refusal(/rationale/));
-  const b1 = s.addBranch(lane, 'demo', { part: 'Opening', label: 'v1', rationale: 'first cut', ranges: [{ asset: ID, in: 0.01, out: 2 }, `cut0://range/${ID}/3-4`] }).id;
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'v1', ranges: [{ asset: ID, in: 0, out: 2 }] }), refusal(/rationale/));
+  const b1 = s.addBranch(lane, 'demo', { scene: 'Opening', label: 'v1', rationale: 'first cut', ranges: [{ asset: ID, in: 0.01, out: 2 }, `cut0://range/${ID}/3-4`] }).id;
   const b2 = s.addBranch(lane, 'demo', {
-    part: 'Opening', label: 'v2', parent: b1, rationale: 'ends on the downbeat', ranges: [{ asset: ID, in: 0, out: 2.5 }],
+    scene: 'Opening', label: 'v2', parent: b1, rationale: 'ends on the downbeat', ranges: [{ asset: ID, in: 0, out: 2.5 }],
     song: { asset: SONG, song_in: 12.5, film_in: 0 },
   }).id;
   const v1 = s.getBranch(b1);
@@ -133,17 +147,19 @@ test('branches are versions of a part: ordered ranges on each asset\'s grid, a p
   assert.equal(v2.parent, b1);
   assert.equal(v2.song.song_in, '25/2');
   assert.equal(v2.song.song_in_s, 12.5);
-  assert.throws(() => s.addBranch(lane, 'demo', { part: 'Opening', label: 'v3', rationale: 'x', ranges: [{ asset: ID, in: 0, out: 2 }], song: { asset: SONG, song_in: 999 } }), refusal(/past the end/));
-  assert.throws(() => s.addBranch(lane, 'demo', { part: 'Opening', label: 'v3', rationale: 'x', ranges: ['project'] }), refusal(/ranges/));
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'v3', rationale: 'x', ranges: [{ asset: ID, in: 0, out: 2 }], song: { asset: SONG, song_in: 999 } }), refusal(/past the end/));
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'v3', rationale: 'x', ranges: ['project'] }), refusal(/ranges/));
   const d = s.addDecision(lane, 'demo', decision({ choice: 'opening.cut', options: [{ id: 'v1', label: 'first', branch: b1 }, { id: 'v2', label: 'second', branch: b2 }] })).id;
   assert.equal(s.getDecision(d).options[1].branch, b2);
-  assert.deepEqual(s.listBranches({ project: 'demo', part: 'opening' }).map((b) => b.id), [b1, b2]);
+  assert.deepEqual(s.listBranches({ project: 'demo', scene: s.getBranch(b1).scene }).map((b) => b.id), [b1, b2]);
+  assert.throws(() => s.addBranch(lane, 'demo', { label: 'v3', rationale: 'x', ranges: [{ asset: ID, in: 0, out: 2 }] }), refusal(/add scene/));
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'sc999', label: 'v3', rationale: 'x', ranges: [{ asset: ID, in: 0, out: 2 }] }), refusal(/no scene sc999/));
   s.close();
 });
 
-test('a pick among versions of a part names the branches compared, without a decision; a newer one on the part supersedes it', () => {
+test('a pick among versions of a scene names the branches compared, without a decision; a newer one on the scene supersedes it', () => {
   const s = fresh('versions');
-  const branch = (who, part, label, at) => s.addBranch(who, 'demo', { part, label, rationale: `why ${label}`, ranges: [{ asset: ID, in: at, out: at + 1 }] }).id;
+  const branch = (who, scene, label, at) => s.addBranch(who, 'demo', { scene, label, rationale: `why ${label}`, ranges: [{ asset: ID, in: at, out: at + 1 }] }).id;
   const b1 = branch(lane, 'Intro: the opening', 'warm', 0);
   const b2 = branch(other, 'Intro: the opening', 'cool', 2);
   const b3 = branch(other, 'Ending', 'last', 4);
@@ -152,19 +168,20 @@ test('a pick among versions of a part names the branches compared, without a dec
   no({ branches: [b1], pick: b1 }, /branches: branches lists at least two versions/);
   no({ branches: [b1, b1], pick: b1 }, /is listed twice/);
   no({ branches: [b1, 'b999999'], pick: b1 }, /"b999999" is not a branch of project demo/);
-  no({ branches: [b1, b3], pick: b1 }, /versions of one part/);
+  no({ branches: [b1, b3], pick: b1 }, /versions of one scene/);
   no({ branches: [b1, b2], pick: b3 }, new RegExp(`pick is one of ${b1}, ${b2}, the versions compared`));
   no({ branches: [b1, b2], pick: b1, rejected: [{ option: b3 }] }, new RegExp(`option is one of ${b1}, ${b2}`));
   no({ branches: [b1, b2], pick: b1, decision: d }, /give decision or branches, not both/);
-  no({ branches: [b1, b2], pick: b1, part: 'Ending' }, /the branches are versions of intro-the-opening/);
+  no({ branches: [b1, b2], pick: b1, scene: 'Ending' }, new RegExp(`the branches are versions of ${s.getBranch(b1).scene}`));
   const t1 = s.addPrecedent(OWNER, 'demo', { kind: 'pick', branches: [b1, b2], pick: b2, rejected: [{ option: b1, reason: 'too warm' }] }, { sec_fetch_site: 'same-origin' }).id;
   const p = s.getPrecedent(t1);
-  assert.deepEqual([p.kind, p.decision, p.part, p.part_label, p.scope, p.status], ['pick', null, partKey('Intro: the opening'), 'Intro: the opening', 'item', 'standing']);
+  assert.deepEqual([p.kind, p.decision, keyOf(s, p.scene), p.scope, p.status], ['pick', null, 'intro-the-opening', 'item', 'standing']);
   assert.deepEqual(p.branches, [b1, b2]);
   assert.deepEqual(p.pick, { id: b2, label: 'cool' });
   assert.deepEqual(p.options, [{ id: b1, label: 'warm' }, { id: b2, label: 'cool' }]);
   assert.deepEqual(p.rejected, [{ id: b1, label: 'warm', reason: 'too warm' }]);
   assert.deepEqual(s.searchPrecedents({ phrasings: ['cool'], project: 'demo' }).map((x) => x.id), [t1], 'found by the label of the version picked');
+  // A ruling on another scene's versions, or on a decision, leaves it standing; a newer one on these versions does not.
   const b4 = branch(lane, 'Ending', 'first', 5);
   s.addPrecedent(OWNER, 'demo', { kind: 'pick', branches: [b3, b4], pick: b4 });
   s.addPrecedent(OWNER, 'demo', { kind: 'pick', decision: d, pick: 'A' });
@@ -314,7 +331,7 @@ test('story views rebuild from the log; an older database gets this version\'s t
   const s = fresh('rebuild');
   const d = s.addDecision(lane, 'demo', decision()).id;
   s.addPrecedent(relayed, 'demo', { kind: 'pick', decision: d, pick: 'A', text: 'A', words_kind: 'verbatim' });
-  s.addBranch(lane, 'demo', { part: 'Opening', label: 'v1', rationale: 'r', ranges: [{ asset: ID, in: 0, out: 1 }] });
+  s.addBranch(lane, 'demo', { scene: 'Opening', label: 'v1', rationale: 'r', ranges: [{ asset: ID, in: 0, out: 1 }] });
   s.putConcept(DAEMON, { id: 'fade', prefLabel: 'Fade', definition: 'To or from black.' });
   const before = s.snapshot();
   s.rebuild();
@@ -328,4 +345,39 @@ test('story views rebuild from the log; an older database gets this version\'s t
   const s2 = openStore(s.file);
   assert.equal(s2.addPrecedent(relayed, 'demo', { kind: 'note', text: 'still fine', words_kind: 'verbatim' }).duplicate, false);
   s2.close();
+});
+
+test('branch direction validates 1 to 8 single-line words and why stays backward-compatible with rationale', () => {
+  const s = fresh('branch-direction');
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'bad1', direction: '', rationale: 'r', ranges: [{ asset: ID, in: 0, out: 1 }] }), refusal(/direction/));
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'bad2', direction: 'two\nlines', rationale: 'r', ranges: [{ asset: ID, in: 0, out: 1 }] }), refusal(/direction/));
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'bad3', direction: 'one two three four five six seven eight nine', rationale: 'r', ranges: [{ asset: ID, in: 0, out: 1 }] }), refusal(/direction/));
+  assert.throws(() => s.addBranch(lane, 'demo', { scene: 'Opening', label: 'bad4', direction: 'a'.repeat(121), rationale: 'r', ranges: [{ asset: ID, in: 0, out: 1 }] }), refusal(/direction/));
+  const b1 = s.addBranch(lane, 'demo', { scene: 'Opening', label: 'tight', direction: '  Start   right   on the beat  ', why: 'Drops the dead air.', ranges: [{ asset: ID, in: 0, out: 1 }] }).id;
+  const v1 = s.getBranch(b1);
+  assert.equal(v1.direction, 'Start right on the beat');
+  assert.equal(v1.why, 'Drops the dead air.');
+  assert.equal(v1.rationale, 'Drops the dead air.');
+  const b2 = s.addBranch(lane, 'demo', { scene: 'Opening', label: 'both', direction: 'Hold wider frame longer', rationale: 'Longer rationale text', why: 'Short why text', ranges: [{ asset: ID, in: 0, out: 2 }] }).id;
+  const v2 = s.getBranch(b2);
+  assert.equal(v2.direction, 'Hold wider frame longer');
+  assert.equal(v2.rationale, 'Longer rationale text');
+  assert.equal(v2.why, 'Short why text');
+  s.rebuild();
+  assert.equal(s.getBranch(b1).direction, 'Start right on the beat');
+  assert.equal(s.getBranch(b1).why, 'Drops the dead air.');
+  s.close();
+});
+
+test('step film_range validates exact rational bounds and survives rebuild', () => {
+  const s = fresh('step-film-range');
+  s.putConcept(DAEMON, { id: 'j-cut', prefLabel: 'J-cut', definition: 'Sound leads picture.' });
+  for (const bad of ['0-2', [], { in: -1, out: 2 }, { in: 3, out: 2 }, { in: 2, out: 2 }, { in: 'nope', out: 2 }]) {
+    assert.throws(() => s.addStep(lane, 'demo', { do: 'lead audio', why: 'pace', check: 'hear breath first', technique: 'j-cut', film_range: bad }), refusal(/film_range/));
+  }
+  const sid = s.addStep(lane, 'demo', { do: 'lead audio', why: 'pace', check: 'hear breath first', technique: 'j-cut', film_range: { in: '1001/30000', out: '3003/1000' } }).id;
+  assert.deepEqual(s.getStep(sid).film_range, { in: '1001/30000', out: '3003/1000', in_s: 0.033367, out_s: 3.003 });
+  s.rebuild();
+  assert.deepEqual(s.getStep(sid).film_range, { in: '1001/30000', out: '3003/1000', in_s: 0.033367, out_s: 3.003 });
+  s.close();
 });
