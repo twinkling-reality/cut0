@@ -28,9 +28,12 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
   const add = (p) => {
     const at = p.at_s === null || p.at_s === undefined || !Number.isFinite(Number(p.at_s)) ? null : round2(p.at_s);
     const one = ONE_FAULT[p.check] && at !== null ? `${ONE_FAULT[p.check]}\0${Math.round(at * 10)}` : null;
-    if (one && (told.get(one) ?? p.source) !== p.source) return;
-    if (one) told.set(one, p.source);
-    found.push({ blocking: !!p.blocking, source: p.source, check: p.check, ...(at === null ? {} : { at_s: at }), says: String(p.says ?? p.check), ...(p.clips?.length ? { clips: p.clips } : {}), ...(p.id ? { id: p.id } : {}) });
+    const before = one ? told.get(one) : null;
+    // Told by the first that says it, unless only the later one says that it has to be mended.
+    if (before && before.source !== p.source && (found[before.n].blocking || !p.blocking)) return;
+    const n = before && before.source !== p.source ? before.n : found.length;
+    if (one) told.set(one, { source: p.source, n });
+    found.splice(n, n === found.length ? 0 : 1, { blocking: !!p.blocking, source: p.source, check: p.check, ...(at === null ? {} : { at_s: at }), says: String(p.says ?? p.check), ...(p.clips?.length ? { clips: p.clips } : {}), ...(p.id ? { id: p.id } : {}) });
   };
 
   // The cut, the reference videos and the open notes. An unknown version is refused here.
