@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tool } from './helpers.mjs';
-import { madeFilm, claudeCode, ok, P } from './loop-made.mjs';
+import { madeFilm, claudeCode, ok, CLIPS, P } from './loop-made.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -71,6 +71,39 @@ test('more than one answer holds: the rest comes with the next ones, each once, 
   assert.equal(seen.length, 451, `${seen.length} in ${turns} turns`);
   assert.equal(new Set(seen).size, 451);
   assert.deepEqual((await decided(last)).heard.map((h) => h.lane), [c.lane]);
+});
+
+test('many kept shots are one line with their number and where they stand, and a rule behind them comes first and wakes a chat', async () => {
+  const c = await f.chat();
+  const S = { session: 'one' };
+  await f.hear(c.token, 'session_brief', S);
+  const clips = Object.values(CLIPS);
+  const keep = (n, length, more = {}) => Array.from({ length: n }, (_, i) => ({ op: 'keep', asset: clips[i % clips.length], in: i / 100, out: i / 100 + length, ...more }));
+  await f.many([...keep(450, 2), ...keep(50, 3, { scene: f.S.Opening })]);
+  await rule('Never the blue boat');
+  const text = await f.hear(c.token, 'turn_news', S);
+  const lines = text.split('\n').filter((l) => l.startsWith('- '));
+  assert.equal(lines.length, 2, text.slice(0, 1500));
+  assert.match(lines[0], /Never the blue boat/);
+  assert.match(lines[1], new RegExp(`^- q\\d+, \\d\\d:\\d\\d: the owner keeps 500 shots, whole: 450 anywhere in the film and 50 in part ${f.S.Opening}, named "Opening"\\. Each is at cut0://acts/${P}\\?kind=kept_shot\\.$`));
+  assert.equal(await f.hear(c.token, 'turn_news', S), '', 'all of them are told');
+  const kept = f.d.store.db.prepare("SELECT id FROM checks WHERE measure = 'shot.kept' ORDER BY event DESC LIMIT 1 OFFSET 30").get().id;
+  assert.deepEqual((await decided(kept)).heard.map((h) => h.lane), [c.lane]);
+  // A few are still told each by itself, and those let go are no kept shots.
+  await f.many([...keep(3, 4), { op: 'keep', let_go: kept }]);
+  assert.equal((await f.hear(c.token, 'turn_news', S)).split('\n').filter((l) => /^- q\d+, .*(keeps a shot|let go of a kept shot): /.test(l)).length, 4);
+
+  // In the brief of a new window: the ones it has no room to name are told too.
+  await f.many(keep(40, 6));
+  const last = f.d.store.db.prepare("SELECT id FROM checks WHERE measure = 'shot.kept' ORDER BY event DESC LIMIT 40").all().at(-1).id;
+  assert.match(await f.hear(c.token, 'session_brief', { session: 'two' }), /the owner keeps 4\d shots, whole/);
+  assert.deepEqual((await decided(last)).heard.map((h) => h.lane), [c.lane]);
+
+  // The same while it waits to be woken.
+  await f.many(keep(500, 5));
+  await f.owned('chat_wakes', { lane: c.lane, on: true });
+  await rule('Nor the green one');
+  assert.match((await waits(c, 'one')).text, /^[^\n]*\n- [^\n]*Nor the green one[^]*keeps 540 shots/);
 });
 
 test('what was told is taken back in words, also while older things are still to be told', async () => {

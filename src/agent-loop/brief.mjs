@@ -120,7 +120,7 @@ export function createBrief({ store, graph, follows, news, carries }) {
     }
     // What was decided since the chat last heard, and not said above, then the picks before that.
     const have = new Set(told.map((x) => x.ref));
-    const late = fresh.filter((x) => !have.has(x.ref));
+    const late = fresh.filter((x) => (x.many ? [x, ...x.also].some((y) => !have.has(y.ref)) : !have.has(x.ref)));
     const shown = within(late.map((x) => `- ${x.text}`), share.news);
     const now = new Set(late.slice(0, shown.length).map((x) => x.ref));
     const picks = q.pick.all(project).filter((x) => !scope?.scenes || scope.scenes.has(x.scene)).map((x) => store.getPrecedent(x.id)).filter((x) => x && reader.seen(project, x.class) && versionPicked(x.pick) && !now.has(x.id));

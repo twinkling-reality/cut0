@@ -35,6 +35,9 @@ key ends, so paste the new line in its folder and restart it.
 | its turn ends | the same, and whether the preview movie is missing | 1.5 s |
 | a helper of it starts or ends | the helper gets your rules and what has to stay, and hears of its own versions; the chat hears what the helper left | 3 s, 1.5 s |
 
+What does not fit comes with the next answers, your rules, noes, picks and asks first. More than five shots
+you keep are one line: how many, in which parts, and the address that lists them.
+
 Nothing new is no words at all. cut0 stopped is the same, at once. After a cut0 that was too slow to
 answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
 2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one

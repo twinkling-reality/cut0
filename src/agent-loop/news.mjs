@@ -17,6 +17,9 @@ import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mj
 // The most decisions one look gathers, and the most reports: the next look goes on from there.
 const MOST_READ = 400;
 const MOST_REPORTS = 50;
+// The most kept shots told each by itself: more are one line, and the parts it names.
+const MOST_KEEPS = 5;
+const MOST_IN = 4;
 // A rule's words and the check that measures it are written side by side in one press.
 const BESIDE = 8;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -92,6 +95,8 @@ export function createNews({ store, graph, carries }) {
   // Everything decided in (after, upto] that concerns the lane on this film: { items, read }, each item
   // { ref, event, from, also, group, text }, the ones that matter most first. from: the first event it is
   // holds. heard: whether this agent was told of an event after its place, which is then left out. short:
+  // for a helper, only what holds for whatever it makes (rules, noes, shots to keep, locked parts). An item
+  // with many: true stands for many kept shots, all named in also.
   function since({ project, lane, after, upto, scope = null, scene = null, short = false, heard = () => false }) {
     const reader = graph.reader();
     const say = names(project, reader);
@@ -103,6 +108,8 @@ export function createNews({ store, graph, carries }) {
     const mine = (id) => !near || !id || id === FILM || near.has(id);
     let fresh = 0;
     const add = (group, ref, event, text, from = event) => { const known = heard(event); if (!known) fresh++; items.push({ group, ref, event, from, also: [], known, text }); };
+    const placed = (id) => (id ? `in ${say.part(id)}` : 'anywhere in the film');
+    const shots = { kept: [], gone: [] }; // the kept shots to tell, and those let go
     const rulesTold = new Map(); // a rule's words: the event that wrote them
     let openAsks = null;
 
@@ -139,8 +146,13 @@ export function createNews({ store, graph, carries }) {
           if (kept || locked) {
             if (!here || !mine(d.scene)) break;
             const span = kept ? say.clip({ asset: d.asset, in_s: d.in_s, out_s: d.out_s }) ?? 'a shot of a clip they hold back from agents' : null;
-            if (kept) add('keep', c.id, e.id, gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${d.scene ? `in ${say.part(d.scene)}` : 'anywhere in the film'}.${text}`);
-            else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`);
+            // A shot kept never fills the look: however many there are, what comes after them is read.
+            if (kept) {
+              const known = heard(e.id);
+              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${placed(d.scene)}.${text}` };
+              items.push(one);
+              if (!known) (gone ? shots.gone : shots.kept).push({ one, time: e.time, scene: d.scene ?? null });
+            } else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`);
             break;
           }
           const says = plain(MEASURES[c.measure]?.says(d.condition ?? {}) ?? c.measure);
@@ -229,6 +241,22 @@ export function createNews({ store, graph, carries }) {
       add('verdict', e.ref, e.id, `${clock(e.time)}: the owner looked at ${plural(confirmed + rejected, 'claim')} of yours${rejected ? ` and turned down ${rejected}` : ''}.`, counts.claimsFrom);
     }
     if (counts.partsAt) add('other', project, counts.partsAt.id, `${clock(counts.partsAt.time)}: the owner changed the parts of the film${counts.parts > 1 ? ` ${counts.parts} times` : ''}: cut0://story/${project} has them as they are.`, counts.partsFrom);
+
+    // Many kept shots are one line: their number and where they stand. All of them are told with it.
+    for (const [list, did] of [[shots.kept, 'keeps'], [shots.gone, 'let go of']]) {
+      if (list.length <= MOST_KEEPS) continue;
+      const { one: newest, time } = list.at(-1);
+      const of = new Map();
+      for (const x of list) of.set(x.scene, (of.get(x.scene) ?? 0) + 1);
+      const parts = [...of].sort((a, b) => b[1] - a[1]);
+      const more = parts.slice(MOST_IN);
+      const where = listed([...parts.slice(0, MOST_IN).map(([id, n]) => `${n} ${placed(id)}`), ...(more.length ? [`${more.reduce((n, x) => n + x[1], 0)} in ${plural(more.length, 'other part')}`] : [])]);
+      const told = new Set(list.map((x) => x.one));
+      items.splice(0, items.length, ...items.filter((x) => !told.has(x)), {
+        ...newest, many: true, from: list[0].one.event, also: list.slice(0, -1).map(({ one }) => ({ ref: one.ref, event: one.event })),
+        text: `${newest.ref}, ${clock(time)}: the owner ${did} ${list.length} ${did === 'keeps' ? 'shots, whole' : 'kept shots'}: ${where}.${did === 'keeps' ? ` Each is at cut0://acts/${project}?kind=kept_shot.` : ''}`,
+      });
+    }
 
     // What agents reported the owner said, never as the owner's own act.
     const some = (rows) => { if (rows.length > MOST_REPORTS) { rows.pop(); read = rows.at(-1).event; } return rows; };
