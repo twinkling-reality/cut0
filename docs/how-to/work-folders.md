@@ -179,7 +179,8 @@ Fields cut0 does not know the meaning of (`cols`, among others) are left out and
   moves there, and the new part goes when nothing is left in it; it stays if you have said anything on it.
 - **Old files.** In a film that has parts, a file last saved more than a day before cut0 first read it
   makes none: the version is listed in the story's `unplaced` list with its name, until a part of that
-  name exists or the file is saved again. The same holds once a film has 40 parts made like this.
+  name exists or the file is saved again. The same holds once a film has 40 parts made like this. A
+  connected chat that saved it hears so once, at the save or as its turn ends, with the parts the film has.
 - **Who made it.** The Claude Code session that wrote the file, when you follow that session too
   ([Follow Claude Code sessions](claude-code-sessions.md)) and its write was kept: its lane,
   `claude-code:<session>`. Otherwise the work folder itself, `work-folder-<n>`.

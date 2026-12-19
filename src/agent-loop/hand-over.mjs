@@ -15,7 +15,7 @@ const count = (n) => WORDS[n] ?? String(n);
 const first = (t) => t[0].toUpperCase() + t.slice(1);
 const NOT_YET = new Set(['building', 'not built', 'superseded']);
 
-export function createHandOver({ store, follows = null, told, origin, carries = () => false }) {
+export function createHandOver({ store, graph, follows = null, told, origin, carries = () => false }) {
   const { plain, quoted } = safeWords(carries);
   // A version cut0 cannot play from its own clips is there to be looked at once its movie is beside its file:
   // while cut0 still reads that movie, the page says so and then plays it.
@@ -27,15 +27,17 @@ export function createHandOver({ store, follows = null, told, origin, carries = 
     posts: db.prepare("SELECT id, event FROM posts WHERE project = ? AND lane = ? AND event > ? AND kind = 'decision' AND superseded_by IS NULL ORDER BY event DESC LIMIT 50"),
     held: db.prepare('SELECT branch, held_time FROM branch_states WHERE project = ? AND held IS NOT NULL AND held_by = ?'),
     at: db.prepare('SELECT time FROM events WHERE id = ?'),
-    scene: db.prepare('SELECT name, author FROM scenes WHERE project = ? AND id = ?'),
+    scene: db.prepare('SELECT name, author, class FROM scenes WHERE project = ? AND id = ?'),
     others: db.prepare("SELECT id FROM scenes WHERE project = ? AND id <> ? AND status = 'live'"),
     inPart: db.prepare('SELECT id, parent FROM branches WHERE project = ? AND scene = ?'),
   };
+  // A part by its name: as it stands when the owner gave it, else in quotes, cut short. Null for a name the
+  // chat may not read, and one that cannot be said.
   function partName(project, scene) {
     if (!scene || scene === FILM) return 'the film';
     const s = q.scene.get(project, scene);
-    const name = s ? plain(s.name) : '';
-    if (!name || name.startsWith('[')) return 'a part';
+    const name = s && graph.reader().seen(project, s.class) ? plain(s.name) : '';
+    if (!name || name.startsWith('[')) return null;
     return s.author === 'owner' && [...name].length <= MOST_TITLE ? name : quoted(s.name, MOST_TITLE);
   }
 
@@ -74,17 +76,21 @@ export function createHandOver({ store, follows = null, told, origin, carries = 
   }
 
   // "Three versions of Opening are ready to compare", "Two versions of Opening and one of Market are ready
+  // to look at, and one question needs your answer". A part made for them is "the new part", and
+  // one with no name to say is left out of it.
   function sentence(project, things) {
     const parts = new Map();
     const versions = things.filter((x) => x.kind === 'version');
     for (const x of versions) parts.set(x.scene, (parts.get(x.scene) ?? 0) + 1);
-    const nameOf = (scene) => `${isNew(project, scene, versions.map((x) => x.ref)) ? 'the new part ' : ''}${partName(project, scene)}`;
+    const nameOf = (scene) => { const name = partName(project, scene); return name && isNew(project, scene, versions.map((x) => x.ref)) ? `the new part ${name}` : name; };
     const asks = things.filter((x) => x.kind === 'question').length;
     const total = things.length - asks;
     const said = [];
     if (parts.size) {
-      const of = [...parts].map(([scene, n], i) => `${count(n)}${i ? '' : ` version${n === 1 ? '' : 's'}`} of ${nameOf(scene)}`);
-      const one = total === 1 && `a new version of ${nameOf([...parts.keys()][0])}`;
+      const names = [...parts.keys()].map(nameOf);
+      const of = [...parts].map(([scene, n], i) => `${count(n)}${i ? '' : ` version${n === 1 ? '' : 's'}`} of ${names[i] ?? (i ? 'another part' : 'a part')}`);
+      const only = names.length === 1 && (total === 1 ? 'a new version' : `${count(total)} versions`);
+      const one = only && `${only}${names[0] ? ` of ${names[0]}` : ''}`;
       said.push(`${one || listed(of.length > 4 ? [...of.slice(0, 3), `${count(of.length - 3)} more parts`] : of)} ${total === 1 ? 'is ready to look at' : parts.size === 1 ? 'are ready to compare' : 'are ready to look at'}`);
     }
     if (asks) said.push(`${count(asks)} question${asks === 1 ? ' needs' : 's need'} your answer`);

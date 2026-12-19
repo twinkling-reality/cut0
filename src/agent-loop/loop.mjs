@@ -69,7 +69,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const aside = createAside(log);
   const faults = createFaults({ store, graph, follows, news, carries, aside });
   const brief = createBrief({ store, graph, follows, news, carries, aside });
-  const hands = createHandOver({ store, follows, told, origin, carries });
+  const hands = createHandOver({ store, graph, follows, told, origin, carries });
   const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
   const outside = AsyncLocalStorage.snapshot();
@@ -350,6 +350,9 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const wrong = looked.filter((x) => x?.problem).map((x) => `cut0 cannot use the version in that file: ${plain(x.problem)}.`);
       if (looked.some((x) => x && !x.problem && !x.version)) wrong.push(faults.unplaced(w.project));
       const named = [...new Set(looked.map((x) => x?.version).filter(Boolean))];
+      // A file that names no part of the film is said once: at its save, else as the turn ends.
+      const toldOfThem = (list) => { for (const x of list) told.looked(w.lane, w.agent, x.id, x.state, []); };
+      const partless = looked.map((x) => x?.waits).filter(Boolean);
       const join = (...texts) => texts.filter(Boolean).join('\n');
 
       if (!a.at) {
@@ -366,7 +369,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const b = briefOf(w);
         const own = apart(w, named);
         const c = checked(w, named, { gave, taken: own.text });
-        return answer(w, join(b.text, ...wrong, own.text, c.text), () => { b.heard(); c.heard(); own.heard(); }, [BRIEF, ...c.gave]);
+        return answer(w, join(b.text, ...wrong, own.text, c.text), () => { b.heard(); toldOfThem(partless); c.heard(); own.heard(); }, [BRIEF, ...c.gave]);
       }
       if (a.at !== 'step') {
         works(w, a.cwd, named);
@@ -374,10 +377,13 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         if (a.at === 'end') turns.delete(w.lane);
         const files = saved(w, a.cwd);
         const own = apart(w, files.map((v) => v.branch));
-        const c = checked(w, newestOf(files), { end: true, taken: own.text });
+        const lost = (follows?.waitingSince?.(w.project, w.began, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, x.state).anyone);
+        const waits = lost.length ? faults.unplaced(w.project, lost.length) : '';
+        const c = checked(w, newestOf(files), { end: true, taken: join(own.text, waits) });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
-        const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!c.text }) : null;
-        return own.text || c.text || given ? answer(w, join(own.text, c.text, given?.text), () => { own.heard(); c.heard(); given?.heard(); }) : QUIET;
+        const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!(c.text || waits) }) : null;
+        const out = join(own.text, c.text, waits, given?.text);
+        return out ? answer(w, out, () => { own.heard(); c.heard(); toldOfThem(lost); given?.heard(); }) : QUIET;
       }
       works(w, a.cwd, named);
       const since = mine(w, follows?.changedSince?.(w.project, w.saves, a.cwd) ?? []);
@@ -394,7 +400,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       // The brief says it all: the step that was handed it tells it.
       const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });
       const out = join(...wrong, stands.text, c.text, n?.text);
-      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); c.heard(); stands.heard(); };
+      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); toldOfThem(partless); c.heard(); stands.heard(); };
       if (out) return answer(w, out, heard, [...c.gave, ...(n?.gave ?? [])]);
       if (n || saves > w.saves) store.atomic(heard);
       return QUIET;

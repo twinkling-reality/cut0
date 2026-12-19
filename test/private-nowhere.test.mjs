@@ -8,6 +8,7 @@ import path from 'node:path';
 import { test, before, after } from 'node:test';
 import { everyRead, given } from './every-read.mjs';
 import { mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
+import { CLIPS, P, madeFilm } from './loop-made.mjs';
 import { makePrivateFilm, PRIVATE } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
@@ -114,3 +115,56 @@ for (const [words, others] of [[true, true], [true, false], [false, true]]) {
     assert.deepEqual(wrong, {});
   });
 }
+
+// What a chat hears by itself is put together from records, each with a name in it. The same three names,
+// with something new about each: as it saves, as its turn ends, and as a chat starts.
+test('the private name of a part, of a version and of another film is in nothing a chat hears by itself', { timeout: 120000 }, async () => {
+  const f = await madeFilm('private-names', { parts: ['Opening', 'Market'] });
+  try {
+    const chat = await f.chat();
+    const one = { session: 'names-1' };
+    const said = [];
+    const hear = async (at, what, args = {}, who = one) => { const t = await f.hear(chat.token, what, { ...who, ...args }); said.push([at, t]); return t; };
+    await hear('a start, all open', 'session_brief');
+
+    // The part: open as the chat saved to it, then named anew for the owner alone, and locked.
+    const v1 = await f.save('opening-v1', f.cut(['boat', 0, 4], ['gull', 1, 4]));
+    assert.match(await hear('the end, all open', 'version_faults', { at: 'end' }), /A new version of Opening is ready to look at/);
+    await f.owned('scene', { action: 'rename', scene: f.S.Opening, name: 'Quokkagate', class: 'P' });
+    await f.owned('lock', { version: v1 });
+    // The version: another agent's, its title for the owner alone, with a shot they keep and their verdict.
+    const maker = await f.lane('maker');
+    const hidden = (await f.ask(maker, 'propose', { project: P, branches: [{ scene: f.S.Market, label: 'Quokkacut', rationale: 'made up', ranges: [{ asset: CLIPS.net, in: 0, out: 4 }], class: 'P' }] })).records.branches[0];
+    await f.owned('keep', { version: hidden, shot: 1 });
+    await f.owned('verdict', { target: hidden, verdict: 'accept' });
+    // The other film: a rule of it that holds for every film of theirs.
+    f.d.store.createProject(DAEMON, { id: 'other', title: 'Quokkafilm' });
+    await f.owned('rule', { project: 'other', text: 'No shot under half a second', level: 'person' });
+
+    const news = await hear('the next message', 'turn_news');
+    assert.match(news, /No shot under half a second/);
+    assert.match(news, new RegExp(`locked .*${f.S.Opening}|${f.S.Opening}.* locked`));
+    const save = await hear('a save', 'version_faults', { at: 'step', files: [f.write('opening-v1', f.cut(['net', 1, 3], ['gull', 1, 4]))] });
+    assert.match(save, new RegExp(`part ${f.S.Opening}, is locked as it stands in ${v1}`));
+    // The line for the person has no name, and the same address.
+    assert.match(await hear('the end', 'version_faults', { at: 'end' }), new RegExp(`\\nA new version is ready to look at: http://localhost:\\d+/#/see/${v1}$`));
+    const start = await hear('a start', 'session_brief', {}, { session: 'names-2' });
+    assert.match(start, new RegExp(`\\(locked\\): part ${f.S.Opening}, as it stands in ${v1}`));
+    assert.match(start, /keep this shot whole/);
+
+    // A file that names the part by its id, which the chat was told: the version's title is every agent's to read.
+    const byId = [f.write('gate-v2', f.cut(['boat', 0, 4], ['gull', 1, 4], ['rope', 1, 3, { why: '' }]), { part: f.S.Opening, version: 'v2' })];
+    assert.match(await hear('a save by the id of the part', 'version_faults', { at: 'step', files: byId }), new RegExp(`an agent's title: "v2", part ${f.S.Opening}\\)`));
+    const two = (await f.ask(chat.token, 'propose', { project: P, branches: ['Opening', 'Market'].map((n) => ({ scene: f.S[n], label: `made for ${n}`, rationale: 'made up', ranges: [{ asset: CLIPS.lamp, in: 0, out: 3 }] })) })).for_person.line;
+    said.push(['the answer of propose', two]);
+    assert.match(two, /^(?:Two|Three|Four) versions of a part and one of Market are ready to look at|^One version of a part and one of Market are ready to look at/);
+    for (const uri of [`cut0://story/${P}`, `cut0://md/${P}/brief`, `cut0://branch/${f.branch('gate-v2')}`]) said.push([uri, JSON.stringify(await f.ask(chat.token, 'read', { uri }))]);
+    assert.deepEqual(report(found(said)), []);
+
+    // Shared, the part has its name again.
+    await share(f.d, P, true, true);
+    f.write('opening-v1', f.cut(['net', 1, 3], ['gull', 1, 5]));
+    await hear('shared', 'version_faults', { at: 'step', files: [f.file('opening-v1')] });
+    assert.match(await hear('the end, shared', 'version_faults', { at: 'end' }), /of Quokkagate/);
+  } finally { await f.d.stop(); }
+});

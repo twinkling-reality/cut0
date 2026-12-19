@@ -209,6 +209,8 @@ export function createWorkFolders({
 
   // ---------- matching, on the owner's side ----------
 
+  // Whether a folder holds another one, or is inside it; any folder does where none is asked for.
+  const near = (folder, under) => !under || folder === under || folder.startsWith(under + path.sep) || under.startsWith(folder + path.sep);
   // The part of the version an agent made of this file, when the file itself names no part of the film.
   function madeOf(project, id) {
     const made = db.prepare('SELECT scene FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${id}`);
@@ -251,6 +253,8 @@ export function createWorkFolders({
   function branchFor(project, id, v, shots, scene, tie, by, { source = id, left = null } = {}) {
     const seen = db.prepare('SELECT id FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${source}`);
     if (seen) return store.getBranch(seen.id);
+    // Its title is read by every agent of the film, so a part's name the owner keeps private is not in it.
+    const title = scene.id && store.sceneRow(project, scene.id)?.class === 'P' ? v.version : `${scene.name} ${v.version}`;
     const env = { actor: by, type: 'agent', ...TOOL };
     // Tied to a Final Cut project, the version plays as that project (as a part made from the
     // library read does); else as its shots when cut0 has every clip; else it has nothing to play
@@ -265,7 +269,7 @@ export function createWorkFolders({
       const ranges = tries[i];
       try {
         d = store.branchDraft(env, project, {
-          scene: scene.id ?? scene.name, label: safeText(`${scene.name} ${v.version}`).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
+          scene: scene.id ?? scene.name, label: safeText(title).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
           state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || now.duration_s === null ? {} : { duration_s: now.duration_s }),
           ...(after ? { parent: after.branch } : {}), source: { system: SOURCE, id: source },
         }, { newPart: !scene.id, left });
@@ -1298,6 +1302,8 @@ export function createWorkFolders({
     follows: (project) => [...switches.folders.values()].some((sw) => sw.on && sw.project === project),
     // The version in a file an agent saved a moment ago, read now and not at the next look: the same
     // reading, under the same switch, of the same files a look reads, and an old one that waits for a part
+    // has one made for it. { version, problem, waits }: the version's id in the film (null while it waits
+    // for a part, and then waits, as waitingSince gives it), or why the file cannot be used;
     // null for a file that holds no version, and for one in no followed folder of the film.
     look(project, file) {
       if (stopping || busy || typeof file !== 'string' || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.json') return null;
@@ -1323,7 +1329,7 @@ export function createWorkFolders({
       const f = state.files[real];
       const v = f?.id ? versions.get(f.id) : null;
       if (f?.problem) return { version: null, problem: f.problem };
-      return v && v.hash === f.hash ? { version: v.branch ?? null, problem: null } : null;
+      return v && v.hash === f.hash ? { version: v.branch ?? null, problem: null, ...(v.branch ? {} : { waits: { id: v.id, state: v.turned } }) } : null;
     },
     // Every followed folder looked at now, for an agent whose turn is ending.
     lookAgain() { if (!stopping && !busy) tick(true); },
@@ -1347,10 +1353,12 @@ export function createWorkFolders({
     // The versions of the film whose files say another thing since an event of the log, the oldest first.
     // under: only those in a folder that holds this one, or is inside it.
     changedSince(project, event, under = null) {
-      const near = (folder) => !under || folder === under || folder.startsWith(under + path.sep) || under.startsWith(folder + path.sep);
-      return [...versions.values()].filter((v) => v.project === project && v.branch && v.turned > event && near(v.folder)).sort((a, b) => a.turned - b.turned)
+      return [...versions.values()].filter((v) => v.project === project && v.branch && v.turned > event && near(v.folder, under)).sort((a, b) => a.turned - b.turned)
         .map((v) => ({ branch: v.branch, state: v.turned, time: v.time, by: v.by ?? null }));
     },
+    // Those that wait since then because their files name no part of the film: { id, state }.
+    waitingSince: (project, event, under = null) => [...versions.values()]
+      .filter((v) => v.project === project && !v.branch && v.turned > event && near(v.folder, under) && parts.partOf(project, v.part).none).map((v) => ({ id: v.id, state: v.turned })),
     // What cut0 has to say of a version's file: numbers of shots alone, never a word of the file.
     said(project, branch) {
       const v = ofBranch(branch);

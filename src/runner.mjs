@@ -1018,11 +1018,19 @@ export function createRunner({
     }
   }
 
+  // What a run may read, as the door decides it for the run's key.
+  const readerOf = (project, provider) => {
+    const allowP = store.settingsOf(project)['share.private'] === true && provider?.route !== 'fireworks';
+    return { owner: false, seen: (_p, cls) => cls === 'D' || (cls === 'P' && allowP), speechSeen: () => false, shown: () => false };
+  };
+  // The version a run is about: by its id alone where the owner keeps it private, with no title and no direction.
+  const versionOf = (r) => {
+    const b = store.getBranch(r.branch?.id ?? r.branch ?? '');
+    return !b || readerOf(r.project, r.provider).seen(r.project, b.class) ? {} : { branch: b.id };
+  };
   const openNotesFor = (project, work, provider) => {
     try {
-      const sharePrivate = store.settingsOf(project)['share.private'] === true;
-      const allowP = sharePrivate && provider?.route !== 'fireworks';
-      const reader = { owner: false, seen: (_p, cls) => cls === 'D' || (cls === 'P' && allowP), speechSeen: () => false, shown: () => false };
+      const reader = readerOf(project, provider);
       return briefOpenNotes(store, project, { scene: work?.scene ?? null, reader, limit: 20 })
         .map((n) => ({ ...n, text: door.scrub(String(n.text ?? '')) }));
     } catch {
@@ -1069,7 +1077,7 @@ export function createRunner({
       limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(againOf ? { again_of: againOf } : {}),
     }, { cls: 'P', model: r.model });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
-    spawnAgent(run, args, promptFor({ ...r, askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider) }));
+    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider) }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     const paid = paidOf(r.provider, r.limitUsd);
     return {
@@ -1300,7 +1308,7 @@ export function createRunner({
       run: id, project: startRow.project, by: 'auto', auto: true, changed: false, plan, versions, versions_by: 'plan', versions_max: ceiling, exports,
       provider: r.provider, flags: shown, expires: run.expires, limit_usd: r.limitUsd,
     }, { cls: 'P' });
-    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
+    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', auto: true, line: `Auto-started the change in ${id}.` };
   }
 
@@ -1331,7 +1339,7 @@ export function createRunner({
       provider: r.provider, flags: shown, expires: run.expires, limit_usd: r.limitUsd,
     }, { cls: 'P' });
     if (changed) join(r, id, r.team, titleOf(plan));
-    spawnAgent(run, args, promptFor({ ...r, phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
+    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
   }
 

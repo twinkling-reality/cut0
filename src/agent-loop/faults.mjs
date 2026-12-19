@@ -176,14 +176,17 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     return names.length ? listed(names.length > 8 ? [...names.slice(0, 8), `${names.length - 8} more (cut0://story/${project})`] : names) : '';
   }
   // A file that holds a version whose part is not one of the film's, and that got none made for it: the
-  function unplaced(project) {
+  // names that are. saved: how many such files its script saved, where no step named them.
+  function unplaced(project, saved = 0) {
     const names = ownNames(project);
-    return `The file holds a version, but the part it names is not a part of this film, so it is not in the film yet.${names ? ` Its parts are named ${names}.` : ''}`;
+    const says = saved > 1 ? `${saved} files you saved hold versions, but the parts they name are not parts of this film, so they are not in the film yet.`
+      : `${saved ? 'A file you saved' : 'The file'} holds a version, but the part it names is not a part of this film, so it is not in the film yet.`;
+    return `${says}${names ? ` Its parts are named ${names}.` : ''}`;
   }
   // Those of these versions that stand in a part made for them, beside the parts the film has: where they
   // are shown, and how they get into another. Null where nothing is to be said. part: the parts it is about.
   function apart(project, branches) {
-    const at = [...new Set(branches.map((b) => store.getBranch(b)?.scene))].map((id) => id && store.sceneRow(project, id)).filter((r) => r?.status === 'live' && store.sceneForFiles(project, r.id));
+    const at = [...new Set(branches.map((b) => store.getBranch(b)?.scene))].map((id) => id && store.sceneRow(project, id)).filter((r) => r?.status === 'live' && graph.reader().seen(project, r.class) && store.sceneForFiles(project, r.id));
     const names = at.length ? ownNames(project) : '';
     return names ? {
       parts: at.map((r) => r.id),

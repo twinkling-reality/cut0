@@ -100,6 +100,25 @@ test('the files it could not use, the part it does not know, and one it may not 
   assert.equal((await tool(f.d, chat.token, 'version_faults', { files: Array(9).fill('/a.json') })).status, 422);
 });
 
+test('a script brings in old files that name no part of the film: none is made for them, and that is said as the turn ends, once, with the parts it has', async () => {
+  const who = { session: 'cccccccc-3' };
+  await f.hear(chat.token, 'session_brief', who);
+  const days = (n) => new Date(Date.now() - n * 24 * 3600000);
+  const old = (n, to) => fs.utimesSync(f.write(n, f.cut(['boat', 0, to])), days(2), days(2));
+  for (const n of ['jetty-v1', 'pier-v1']) old(n, 3);
+  assert.equal(await step({}, who), '', 'no step names them');
+  assert.equal(await end(who), '2 files you saved hold versions, but the parts they name are not parts of this film, so they are not in the film yet. Its parts are named "Opening", "Market", "Evening", "Night" and "Dawn".');
+  assert.equal(await end(who), '');
+  old('pier-v1', 2);
+  assert.match(await end(who), /^A file you saved holds a version, but the part it names is not a part of this film/);
+  old('quay-v1', 3);
+  const named = await step({ files: [f.file('quay-v1')] }, who);
+  assert.match(named, /^No part of the film can take the version by the name in your file, so cut0 shows it in a new one, "quay"/);
+  assert.doesNotMatch(await end(who), /not a part of this film/);
+  for (const n of ['jetty-v1', 'pier-v1', 'quay-v1']) fs.rmSync(f.file(n));
+  await f.look();
+});
+
 test('each helper hears of what it saved, its parent of what it left, another chat of nothing of theirs', async () => {
   const one = { ...S, helper: 'h-one' };
   const two = { ...S, helper: 'h-two' };

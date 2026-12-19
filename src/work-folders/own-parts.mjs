@@ -29,7 +29,7 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
     const key = asKey(part);
     const hits = rows.filter((r) => r.id === part.trim() || nameKey(r.name) === said || nameKey(r.key) === said || (key && asKey(r.name) === key));
     if (hits.length > 1) return { why: `more than one part of this film is named "${part}"` };
-    if (!hits.length) return { why: `no part of this film is named "${part}"` };
+    if (!hits.length) return { none: true, why: `no part of this film is named "${part}"` };
     if (holds(rows, hits[0])) return { why: `the part of this film named "${part}" is made of other parts` };
     return { id: hits[0].id, name: hits[0].name };
   }
