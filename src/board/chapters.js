@@ -14,12 +14,12 @@ import { hearerOf } from './kept.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
-const NAME = { under: 12, line: 14, lines: 2, count: 18, slot: 72, stub: 62 };
+const NAME = { under: 12, line: 14, lines: 2, count: 18, slot: 72, stub: 62, apart: 14 };
 // A length as the Breakdown says it: seconds, minutes and seconds, hours and minutes.
 const lengthWords = (t) => { const x = Math.max(0, Number(t) || 0); if (x > 0 && x < 0.5) return 'under 1 s'; const s = Math.round(x); if (s < 60) return `${s} s`; if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; const m = Math.round(s / 60); return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 const STUB = { at: 0.3, most: 40, corner: 12 };
 const LOWER = { fork: 20, top: 40, pad: 14, slot: 96, most: 0.25, under: 8, labels: 32, words: 160, least: 72, smallest: 48, clear: 24, keysGap: 16 };
-const WORDS = { column: 440, beside: 48, asked: 440 };
+const WORDS = { column: 440, beside: 48, asked: 440, least: 320 };
 const MARK = { out: 6 };
 const EMPTY = { node: null, preview: null };
 
@@ -400,23 +400,26 @@ function drawMap(map, st, ch) {
   const held = ch?.part && !ch.down ? boxes.get(ch.key) : null;
   placeMark(mark, held, ch?.key);
   const words = [];
+  const next = nextOf(st.waiting ?? [], { inHand: ch?.thing?.key ?? null, passed: st.chap.passed });
+  const some = row.parts.some((x) => inFilm(x.node));
   row.items.forEach((r, i) => {
     const b = boxes.get(r.key);
     if (!seen(b)) return;
     const node = row.parts[i].node;
     const chosen = !!ch && ch.index === i;
     const n = versionsOf(node).list.length;
-    const tick = inFilm(node) && r.others > 0;
     const trunk = chosen && r.others > 0;
     const edge = row.band.right - b.x;
     const whole = Math.max(0, Math.min(edge, trunk ? stubX(b, r.slot * k, gap) - b.x - 6 : r.slot * k + gap - 8));
-    const room = Math.max(0, whole - (tick ? 14 : 0));
+    const room = Math.max(0, whole - (trunk || i === row.items.length - 1 ? 0 : NAME.apart));
     const lines = nameLines(node.name, room, chosen ? 600 : 400);
     const name = h('div', { class: `chapter-name${inFilm(node) ? '' : ' out'}${chosen ? ' chosen' : ''}`, 'data-part': String(i) },
-      h('span', { class: 'chapter-name-text' }, ...lines.map((t, j) => h('span', { class: 'chapter-name-line' }, t, ...(tick && j === lines.length - 1 ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])))));
-    Object.assign(name.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under}px`, width: `${room + (tick ? 14 : 0)}px` });
+      h('span', { class: 'chapter-name-text' }, ...lines.map((t) => h('span', { class: 'chapter-name-line', text: t }))));
+    Object.assign(name.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under}px`, width: `${room}px` });
     words.push(name);
-    const said = countLines(st, row.parts, node, whole, 2);
+    const here = next?.part === node.id ? next : chosen ? (st.waiting ?? []).find((x) => x.part === node.id && !x.stale) ?? null : null;
+    const waits = here && !stillPlays(here) ? here : null;
+    const said = countLines(node, waits, some, whole, 2);
     if (said.length) {
       const count = h('div', { class: 'chapter-count', 'data-part': String(i) }, ...said.flatMap((t, j) => [j ? ' ' : null, h('span', { class: 'chapter-count-line' }, ...waitingInk(t, said.waits))]));
       Object.assign(count.style, { left: `${b.x}px`, top: `${b.y + b.h + NAME.under + NAME.lines * NAME.line + 4}px`, width: `${whole}px` });
@@ -531,10 +534,16 @@ export function renderChapters(root, st, on) {
   const tallest = () => Math.max(LOWER.least, ASK_LEAST, ...[column, asked].filter(Boolean).map((x) => x.scrollHeight));
   const teaser = column?.querySelector('.reading-context:not(.open, .whole)') ?? null;
   const tooTall = !!teaser && !!ch.list.length && tallest() > band.lowEnd - st.row.vt - LOWER.smallest - LOWER.under - LOWER.labels - LOWER.clear;
-  if (tooTall) teaser.style.display = 'none';
-  const need = (st.chap.why || ch?.done) && st.wordsNeed != null ? st.wordsNeed : tallest();
-  st.wordsNeed = need;
-  const vrow = versionsRow(st, ch, W);
+  if (tooTall) { teaser.style.display = 'none'; if (teaser.previousElementSibling) teaser.previousElementSibling.style.marginBottom = '0'; }
+  const measured = () => { st.wordsNeed = (st.chap.why || ch?.done) && st.wordsNeed != null ? st.wordsNeed : tallest(); return st.wordsNeed; };
+  let need = measured();
+  let vrow = versionsRow(st, ch, W);
+  const spots = wordsAt(st, ch, boxes, vrow, { x: band.left, w: colW, asked: askedW, words: () => wordsWide(column) });
+  if (column) Object.assign(column.style, { left: `${spots.x}px`, width: `${spots.w}px` });
+  if (asked) {
+    Object.assign(asked.style, { left: `${spots.beside}px`, width: `${spots.wide}px` });
+    if (spots.wide !== askedW) { need = measured(); vrow = versionsRow(st, ch, W); }
+  }
   const lower = top.querySelector(':scope > .chapter-versions') ?? top.appendChild(h('div', { class: 'chapter-versions' }));
   const kids = [];
   const keep = new Set();
@@ -626,12 +635,40 @@ export function renderChapters(root, st, on) {
   fixed.replaceChildren(topLine, bar);
   const askBottom = band.keysTop - LOWER.keysGap;
   const askTop = Math.min(wordsTop, namesBottom(top) ?? wordsTop);
-  const spot = ch ? { x: band.left + colW + WORDS.beside, y: askTop, w: Math.min(ASK_WIDE, band.right - band.left - colW - WORDS.beside), most: askBottom - askTop } : null;
+  const spot = ch ? { x: spots.left ? spots.beside + spots.wide - Math.min(ASK_WIDE, spots.wide) : spots.beside, y: askTop, w: Math.min(ASK_WIDE, spots.wide), most: askBottom - askTop } : null;
   const ask = renderAskPanel(top, st, on, wordsFor(st, ch) ?? askTarget(st, ch), askPlace(st, ch, spot, calm));
   if (asked && st.ask.on) asked.style.visibility = 'hidden';
   const fork = top.querySelector(':scope > svg.chapter-fork');
   if (fork) fork.style.visibility = playing ? 'hidden' : '';
   for (const el of [...top.children]) if (![world, fixed, lower, fork, ask, column, asked, large].includes(el) && !el.classList.contains('chapter-leaving')) el.remove();
+}
+
+function wordsWide(column) {
+  if (!column) return 0;
+  const { left } = column.getBoundingClientRect();
+  const range = document.createRange();
+  const walk = document.createTreeWalker(column, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('.reading-said') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+  let wide = 0;
+  while (walk.nextNode()) { range.selectNodeContents(walk.currentNode); for (const r of range.getClientRects()) wide = Math.max(wide, r.right - left); }
+  return Math.ceil(wide) + 1;
+}
+
+function wordsAt(st, ch, boxes, vrow, rest) {
+  const { left, right } = st.row.band;
+  const still = { x: rest.x, w: rest.w, beside: rest.x + rest.w + WORDS.beside, wide: rest.asked, left: false };
+  if (ch?.done) return st.wordsAt?.W === innerWidth ? st.wordsAt.spots : still;
+  st.wordsAt = null;
+  if (!ch?.thing || ch.thing.act === 'read') return still;
+  const about = ch.thing.of?.about;
+  const pic = vrow.length ? vrow.find((r) => (ch.down ? r.key === ch.key : !!about && r.v.branch === about)) ?? vrow[0] : boxes.get(ch.key);
+  if (!pic) return still;
+  const x = Math.max(left, Math.min(pic.x, right - Math.min(rest.w, rest.words())));
+  const w = Math.min(rest.w, right - x);
+  const after = Math.min(rest.asked, right - x - w - WORDS.beside);
+  const before = Math.min(rest.asked, x - WORDS.beside - left);
+  const spots = after >= WORDS.least || after >= before ? { x, w, beside: x + w + WORDS.beside, wide: after, left: false } : { x, w, beside: x - WORDS.beside - before, wide: before, left: true };
+  st.wordsAt = { W: innerWidth, spots };
+  return spots;
 }
 
 export function receiversOf(st, ch) {
@@ -708,24 +745,21 @@ export function stateOf(v, node) {
 
 const WAITS = { kept: 'kept shot gone', short: 'kept shot shorter', lock: 'not as locked', plan: 'plan waiting', pick: 'choice waiting', change: 'change waiting', question: 'question waiting', confirm: 'answer to confirm' };
 const waitsAs = (x) => (x.act === 'confirm' ? 'confirm' : x.kind === 'hold' || x.kind === 'post' ? 'question' : x.kind === 'kept' && x.of.items.every((k) => k.state === 'shortened') ? 'short' : x.kind);
-const piecesOf = (st, parts, node) => {
-  const v = versionsOf(node);
-  const first = (st.waiting ?? []).find((x) => x.part === node.id && !x.stale) ?? null;
-  return { versions: v.others.length ? plural(v.list.length, 'version') : null, waits: first ? [WAITS[waitsAs(first)]] : [] };
-};
+const stillPlays = (x) => (x.kind === 'kept' || x.kind === 'lock') && x.of.items.every((k) => k.film === true);
 const sentence = (list) => { const t = list.filter(Boolean).join(', '); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
-function countLines(st, parts, node, room, most) {
-  const p = piecesOf(st, parts, node);
+function countLines(node, waits, some, room, most) {
+  const v = versionsOf(node);
+  const pale = [v.others.length ? plural(v.list.length, 'version') : null, some && !inFilm(node) ? 'not in the film' : null].filter(Boolean);
+  const ink = waits ? [WAITS[waitsAs(waits)]] : [];
   const wrap = (t) => {
     const out = [];
     for (const w of t.split(' ').filter(Boolean)) { const next = out.length ? `${out.at(-1)} ${w}` : w; if (out.length && countWidth(next) <= room) out[out.length - 1] = next; else out.push(w); }
     return out;
   };
-  let lines = wrap(sentence([p.versions, ...p.waits]));
-  const only = lines.length > most && p.versions && p.waits.length;
-  if (only) lines = wrap(sentence(p.waits));
+  let lines = wrap(sentence([...pale, ...ink]));
+  while (lines.length > most && pale.length + ink.length > 1) { pale.shift(); lines = wrap(sentence([...pale, ...ink])); }
   const out = lines.length > most ? [...lines.slice(0, most - 1), lines.slice(most - 1).join(' ')] : lines;
-  out.waits = p.waits.length ? { left: !only && p.versions ? p.versions.split(' ').length : 0 } : null;
+  out.waits = ink.length ? { left: pale.join(' ').split(' ').filter(Boolean).length } : null;
   return out;
 }
 function waitingInk(line, waits) {

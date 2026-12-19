@@ -39,9 +39,14 @@ off the scene) is never sent.
 
 While something waits for the owner, the last place of the command row names the next one: `J`, the
 act and the part's name, for example "Answer Harbour". It never shows a number and nothing opens by
-itself. `J`, or a press on it, goes there from any view. The question stands bottom left, with who
-asks and when over it and the answers on 1, 2, 3. After an answer nothing moves: the answer stands
-where the question was, and the corner names the next thing.
+itself. `J`, or a press on it, goes there from any view. The question stands under the picture of the
+version it is about, else of the version the part plays: its left edge on the picture's, or as near as
+the right margin lets it. Who asks and when stand over it, the answers under it on 1, 2, 3. After an
+answer nothing moves: the answer stands where the question was, and the corner names the next thing.
+
+The line under a part's name says what waits there ("question waiting") only for the part the owner is
+on and the one the corner names. The rest stand in the Agents view, under "Waiting for you". The same
+line says "Not in the film" of a part that plays nothing, while other parts are in the film.
 
 | What waits | The read that gives it | What an answer sends |
 | --- | --- | --- |
@@ -61,7 +66,9 @@ where the question was, and the corner names the next thing.
 What an agent has stopped for (a held version, a run at its plan or its pick) comes first, then the
 oldest, then what a new version broke, then a suggested rule, since nothing waits on one. A version is
 offered once: its kept shots first, its lock when they are settled. It is not offered while a shot it
-lost is asked back, nor after the owner gave it a verdict or chose it. A question asked before the version now
+lost is asked back, nor after the owner gave it a verdict or chose it. A version he chose plays
+as he chose it when its file is saved again, so its own line says "A kept shot is gone" only when the
+film lost the shot (`in_film` in `/api/board/keeps`), and nothing when cut0 cannot tell. A question asked before the version now
 in the film, or about a version since replaced, is read at its part and not offered. A question with
 no asker or no time on record is not shown. Other posts are read at their part (`P`) and take a
 `comment`. The link an agent gets for a post (`/#/p/<id>`) opens the film at it. The Agents view

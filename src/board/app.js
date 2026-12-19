@@ -3,7 +3,7 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal } from './model.js';
-import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost } from './next.js';
+import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt } from './chapters.js';
@@ -127,6 +127,7 @@ function setRead(read) {
   st.read = read;
   if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
+  asTheFilmPlays(st.film, read, st.keeps);
   st.shots = new Map();
   rowOut();
 }

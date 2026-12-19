@@ -43,46 +43,54 @@ cut0 runs on `http://localhost:4756` until `zsh scripts/dev.zsh stop`, and keeps
 `../cut0-data`, next to the clone. If something else is on that port, start it on another one, with
 `CUT0_PORT=4757` before the command; the commands below find it by themselves.
 
-The board says there is no film yet. That is right: the next steps make one.
+The board has one empty place, "Your footage", and names the next act bottom right: `J`, "Add
+footage". Until there is a film on it, the board goes on naming the next act there, and each step
+below is one of them.
 
 ## 4. Add your footage
+
+Press `J`, type or paste the full path of the folder your footage is in, and press Return. The first
+folder makes the film and gives it its name; Settings, Film, "Title" changes it.
+
+The files stay where they are. cut0 makes a copy of each clip that a browser can play, then looks at
+what is seen, said and heard in it. The board says how far it is and shows the clips as they come. The
+first folder takes a little longer, as cut0 builds its footage reader.
+
+Press `L` to see the clips in the Library. To add more folders, go to Settings, Footage, Folders, "Add
+footage", and type the folder's full path.
+
+From a terminal, the same is:
 
 ```sh
 node bin/cut0.mjs ingest --project my-film --title "My film" --folder /path/to/footage
 ```
 
-This makes the film `my-film`, finds the clips, stills and sound in the folder and says how many it
-found. The files stay where they are. cut0 then goes on by itself: first a copy of each clip that a
-browser can play, then what is seen, said and heard in it. The first folder takes a little longer,
-as cut0 builds its footage reader.
-
-Reload the board and press L to see the clips in the Library. To add more folders, go from there to
-Settings, Footage, Folders, "Add footage", and type the folder's full path; or run the same command
-again.
+`my-film` is the film's id, which other commands ask for. `node bin/cut0.mjs status` lists the id of
+each film, those made on the board too.
 
 ## 5. Connect a chat
 
-```sh
-node bin/cut0.mjs connect --lane editor --project my-film
-```
-
-It prints one line like this, with a token in place of `<token>`:
+The board now says "Connect a chat". Press `J`, which opens Settings there, and then Return. cut0 shows
+one line like this, with a token in place of `<token>`:
 
 ```sh
 claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --header "Authorization: Bearer <token>"
 ```
 
-Paste it into a terminal in the folder where you run Claude Code. It adds cut0 to Claude Code's own
-settings for that folder; nothing is written into the folder. Restart the chat, or open `/mcp` in
-it, to see cut0. The token is shown this once; cut0 keeps only its hash.
+Press Return again to copy it, and paste it into a terminal in the folder where you run Claude Code.
+It adds cut0 to Claude Code's own settings for that folder; nothing is written into the folder.
+Restart the chat, or open `/mcp` in it, to see cut0. The token is shown this once; cut0 keeps only its
+hash.
+
+From a terminal, `node bin/cut0.mjs connect --lane editor --project my-film` prints the same line.
 
 The chat needs no telling how: cut0 tells it which film it works on and what it may do. It gets
 measurements, ids and `cut0://` addresses, never your files or their paths.
 
 ## 6. Get a film
 
-The film screen stays empty until the film has a scene with a version in it. A version comes in one
-of two ways.
+The board shows your clips until the film has a scene with a version in it. A version comes in one of
+two ways.
 
 **From the chat.** Ask it for one, for example:
 
@@ -90,6 +98,10 @@ of two ways.
 > order and why you chose them.
 
 Its version appears on the open board as a scene, with no reload, and you say yes or no to it there.
+
+You can ask on the board too: `J` there says "Say what the film is", one sentence that every chat on
+the film can read, and then "Ask for a first cut". The chat finds what you asked the next time it looks
+in cut0.
 
 **From Final Cut Pro**, when the film is there already:
 

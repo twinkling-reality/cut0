@@ -14,7 +14,7 @@
 //
 // Nothing here draws or sends.
 import { currentOf } from './model.js';
-import { askFor } from './kept.js';
+import { askFor, brokeWords } from './kept.js';
 
 // The name in the corner, at most this many letters, cut after a whole word.
 export const NAME_MOST = 22;
@@ -51,13 +51,29 @@ export function sceneOfPost(film, parts, post) {
   return t == null ? null : parts.find((p) => t >= p.node.in && t < p.node.out)?.id ?? null;
 }
 
+const list = (x) => (Array.isArray(x) ? x : []);
+// The line of what a version broke (kept.js) goes by its file. A version he picked and whose file
+// changed since plays in the film as he picked it (the part's `plays`), so under that one the film's own
+// word decides (/api/board/keeps: in_film): a shot the film still plays is not called gone, nor one cut0
+// cannot tell of.
+export function asTheFilmPlays(film, read, keeps) {
+  const lost = new Set([...list(keeps?.kept_shots), ...list(keeps?.locked_parts)].filter((k) => k.in_film === false).map((k) => k.id));
+  const walk = (n) => {
+    const b = n?.plays?.changed_since?.plays === 'as picked' ? n.plays.version?.branch : null;
+    const v = b && film.byId.get(n.id)?.versions.find((x) => x.branch === b);
+    const k = v?.broke && list(n.choices).flatMap((c) => list(c.options)).find((o) => o.branch === b)?.keeps;
+    if (k) v.broke = brokeWords({ broken: list(k.broken).filter((x) => lost.has(x?.check)), locked: list(k.locked).filter((x) => lost.has(x?.check)) }, b);
+    for (const c of list(n?.children)) walk(c);
+  };
+  walk(read?.film);
+}
+
 // What the newest versions broke of what he keeps and locked, one entry a version, its kept shots before
 // its lock: which versions, as the engine says it (/api/board/keeps: broken_in, changed_in), and how,
 // from the version in the film's read (its `keeps`). Left out: a shot he asked back that is still open,
 // and the lock of that version with it, since an agent is to make the next one; the version a part is
 // locked as; and a version of his own, or one he chose or gave a verdict on already.
 export function brokenBy({ film, keeps = null, read = null, asks = [] }) {
-  const list = (x) => (Array.isArray(x) ? x : []);
   const how = new Map();
   const walk = (n) => { for (const c of list(n?.choices)) for (const o of list(c?.options)) if (o?.keeps) how.set(o.branch ?? o.id, o.keeps); for (const c of list(n?.children)) walk(c); };
   if (list(keeps?.kept_shots).length || list(keeps?.locked_parts).length) walk(read?.film); else return [];
@@ -72,8 +88,8 @@ export function brokenBy({ film, keeps = null, read = null, asks = [] }) {
       const entry = (kind, id) => list(how.get(b)?.[kind]).find((x) => x?.check === id) ?? {};
       const lost = list(keeps.kept_shots).filter((k) => list(k.broken_in).includes(b));
       const asked = new Set(lost.filter((k) => askFor(asks, { clip: k.clip, source_in_s: k.in_s, source_out_s: k.out_s }, scene)));
-      const kept = lost.filter((k) => !asked.has(k)).map((k) => ({ ...entry('broken', k.id), id: k.id, what: k.what, text: k.text }));
-      const locks = list(keeps.locked_parts).filter((l) => list(l.changed_in).includes(b) && l.version !== b).map((l) => ({ ...entry('locked', l.id), id: l.id, scene: l.scene, as: l.version_label, text: l.text }));
+      const kept = lost.filter((k) => !asked.has(k)).map((k) => ({ ...entry('broken', k.id), id: k.id, what: k.what, text: k.text, film: k.in_film ?? null }));
+      const locks = list(keeps.locked_parts).filter((l) => list(l.changed_in).includes(b) && l.version !== b).map((l) => ({ ...entry('locked', l.id), id: l.id, scene: l.scene, as: l.version_label, text: l.text, film: l.in_film ?? null }));
       const one = { branch: b, scene, who: v.writer, time: v.time };
       if (kept.length) out.push({ kind: 'kept', ...one, items: kept, locks });
       else if (locks.length && !asked.size) out.push({ kind: 'lock', ...one, items: locks, locks });

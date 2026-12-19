@@ -58,13 +58,13 @@ Then your own footage:
 
 ```sh
 zsh scripts/dev.zsh start            # starts cut0 and prints the link that opens the board
-node bin/cut0.mjs ingest --project my-film --title "My film" --folder /path/to/footage
-node bin/cut0.mjs connect --lane editor --project my-film     # prints the line that connects a chat
 ```
 
-Paste that line where you run Claude Code and ask the chat for a first version. The film screen
-stays empty until there is one; press L on it to see your clips. If the film is in Final Cut Pro
-already, `import-fcp` reads its library, and the chat puts its projects in order.
+The board names the next act bottom right, and `J` does it: "Add footage" takes your folder's full
+path and makes the film from it, "Connect a chat" gives one line to paste where you run Claude Code,
+and "Ask for a first cut" asks that chat for one. `ingest` and `connect` do the first two from a
+terminal. If the film is in Final Cut Pro already, `import-fcp` reads its library, and the chat puts
+its projects in order.
 
 The [tutorial](docs/getting-started.md) goes through each step.
 

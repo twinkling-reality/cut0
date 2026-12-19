@@ -144,3 +144,66 @@ test('with the pointer alone, two kept shots gone: let go in one act; an ask of 
     await p.close();
   } finally { await chrome.close(); await f.d.stop(); }
 });
+
+const SAID = `return { versions: Object.fromEntries([...document.querySelectorAll('.version-label')].map((e) => [e.querySelector('.version-label-text').textContent.replace(/ ✓$/, ''), e.querySelector('.version-state').textContent])),
+  part: document.querySelector('.chapter-count[data-part="0"]')?.textContent ?? null, corner: document.querySelector('.chapter-fixed .frame-command[data-command="next"] .frame-label')?.textContent ?? null };`;
+
+test('a version he picked plays in the film as he picked it: a kept shot only its file lost since is not called gone', { skip, timeout: 180000 }, async () => {
+  const chrome = await launchChrome();
+  const dir = tmpDir('next-picked');
+  const work = path.join(dir, 'versions');
+  fs.mkdirSync(work);
+  const d = await startTestDaemon('next-picked', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats'), claudeCode: false, fcpWatch: false, workFolders: false, workFoldersSettleMs: 0 });
+  try {
+    d.store.createProject(DAEMON, { id: 'trip', title: 'A made-up trip' });
+    const probe = extractorActor('probe', 'ffprobe', 'test');
+    const clips = { gull: clip(1), boat: clip(2), net: clip(3), rope: clip(4) };
+    for (const [name, id] of Object.entries(clips)) d.store.recordAsset(probe, 'trip', { id, path: `/made/up/${name}.mov`, type: 'video', probe: { duration: 30, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
+    const own = async (op, body) => ok(await ownerPost(d, op, { project: 'trip', ...body }));
+    for (const part of ['Harbour', 'Ridge walk']) await own('scene', { action: 'add', name: part });
+    await own('work_folder', { folder: work, on: true });
+    // A version is a file of the folder, three seconds of each clip it names.
+    const save = async (name, ...names) => {
+      fs.writeFileSync(path.join(work, `${name}.json`), JSON.stringify({ fps: 25, shots: names.map((n, i) => ({ num: String(i + 1), rec: [i * 75, (i + 1) * 75], media: `${n}.mov`, in: 2, out: 5, what: `the ${n}`, why: 'made up' })) }));
+      d.workFolders.tick(); await d.workFolders.idle(); d.workFolders.tick();
+      return d.workFolders.status().versions.find((v) => v.file === `${name}.json`).branch;
+    };
+    const harbour = ok(await boardGet(d, '/api/board/story?project=trip')).film.children[0].id;
+    const keep = async () => ok(await boardGet(d, '/api/board/keeps?project=trip')).kept_shots.map((k) => [k.broken_in, k.in_film])[0];
+
+    await save('harbour-v0', 'net');
+    const one = await save('harbour-v1', 'boat', 'gull', 'net');
+    await own('story_pick', { choice: `versions:${harbour}`, option: one });
+    await own('keep', { version: one, shot: 2 });
+    const two = await save('harbour-v2', 'gull', 'boat', 'rope');
+    const p = await open(chrome, d);
+    await p.wait("return document.querySelectorAll('.version-label').length === 3");
+    const quiet = { versions: { 'Harbour v1': 'In the film', 'Harbour v0': 'Not in the film', 'Harbour v2': 'Not in the film' }, part: '3 versions', corner: null };
+    assert.deepEqual(await p.ev(SAID), quiet, 'both hold it: nothing is said');
+
+    // The file of the one he picked loses the shot. The film still plays it.
+    await save('harbour-v1', 'boat', 'net');
+    assert.deepEqual(await keep(), [[], true], 'the engine: the film has it');
+    await pause(1500);
+    assert.deepEqual(await p.ev(SAID), quiet, 'nothing is gone from the film, and the screen says nothing');
+    await p.shot('kept-5-picked');
+
+    // The version that is not in the film loses it too: that is said of that version, and not of the part.
+    await save('harbour-v2', 'boat', 'rope');
+    assert.deepEqual(await keep(), [[two], true]);
+    await corner(p, 'Look at Harbour');
+    assert.deepEqual(await p.ev(SAID), { ...quiet, versions: { ...quiet.versions, 'Harbour v2': 'A kept shot is gone' }, corner: 'Look at Harbour' });
+    await p.key('j', 700);
+    assert.match((await p.seen()).question, /^A kept shot is gone: /, 'read at that version');
+    assert.equal(await p.ev("return document.querySelector('.version-label.chosen .version-label-text').textContent"), 'Harbour v2');
+    await p.shot('kept-6-other');
+
+    // He picks the first again, as its file is now: the film lost the shot, and it is said.
+    await own('story_pick', { choice: `versions:${harbour}`, option: one });
+    assert.deepEqual(await keep(), [[one, two], false]);
+    await save('harbour-v0', 'net', 'rope');
+    await p.wait(`return (() => { ${SAID} })().versions['Harbour v1'] === 'A kept shot is gone'`);
+    assert.deepEqual(p.errors, []);
+    await p.close();
+  } finally { await chrome.close(); await d.stop(); }
+});
