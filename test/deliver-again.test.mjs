@@ -10,7 +10,8 @@ import { makePart, startFilms, makeFilm, pickVersion, act, stands, finished, mak
 let d;
 let dir;
 let room = 1e12;
-before(async () => { dir = tmpDir('deliver-again'); d = await startFilms('deliver-again', { deliver: { free: () => room, waitMs: 50 } }); });
+let asked = () => {};
+before(async () => { dir = tmpDir('deliver-again'); d = await startFilms('deliver-again', { deliver: { free: (to) => { asked(to); return room; }, waitMs: 50 } }); });
 after(async () => { await d?.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 const at = (name) => path.join(dir, name);
 const film = async (project, list) => {
@@ -77,10 +78,35 @@ test('a film file cut short by a restart is made after it, from what was kept', 
   await d.stop();
   fs.writeFileSync(state, JSON.stringify({ ...s, tmp: [left] }));
   room = 1e12;
-  d = await startFilms('deliver-again', { dataDir, deliver: { free: () => room, waitMs: 50 } });
+  d = await startFilms('deliver-again', { dataDir, deliver: { free: (to) => { asked(to); return room; }, waitMs: 50 } });
   const v = await finished(d, 'restart');
   assert.equal(v.status, 'made', v.line);
   assert.deepEqual(fs.readdirSync(folder), ['Film restart.mp4']);
   assert.equal((await pictureMarks(v.film.file)).length, 200);
   assert.equal((await stands(d, 'again')).status, 'made', 'the films made before are still known');
+});
+
+test('a part exported again, or gone, while the film file is made: that film file is not kept, and the part is named', async () => {
+  // Where the film goes, room is asked for twice before the parts are put together: for the sound, then for the film.
+  let steps = 0;
+  for (const [project, then, says] of [
+    ['swapped', (file, other) => fs.copyFileSync(other, file), /^Part B was exported again while the film file was being made, so it was not kept/],
+    ['lost', (file) => fs.rmSync(file), /^The file of Part B went away while the film file was being made/],
+  ]) {
+    const { parts, files } = await film(project, [{}, {}, {}]);
+    const other = await makePart(at(`${project}-other.mp4`), { frames: 100, hue: 250 });
+    const file = files[parts[1].scene];
+    const whole = fs.readFileSync(file);
+    steps = 0;
+    asked = (to) => { if (path.basename(to) !== 'pieces' && ++steps === 2) then(file, other); };
+    const r = await act(d, 'make', { project, files });
+    assert.equal(r.status, 202, r.text);
+    const v = await waitFor(async () => { const x = await stands(d, project); return x.failed ? x : null; });
+    assert.match(v.failed, says);
+    assert.equal(v.film ?? null, null, 'no film file is left that mixes the two');
+    asked = () => {};
+    fs.writeFileSync(file, whole);
+    const again = await makeIt(d, project, { files });
+    assert.equal(again.film.parts.length, 3, 'asked again, it is made');
+  }
 });

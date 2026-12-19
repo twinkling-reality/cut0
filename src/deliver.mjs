@@ -209,7 +209,9 @@ export function createDeliver({
       if (own.signal.aborted) return { status: 'skipped', note: 'stopped: nothing was changed' };
       // Why there is no film file is said where the person asks for one, not among what went wrong with footage.
       if (!e.said) log(`deliver: ${job.project}: ${scrub(e.stderr || e.message)}`);
-      const line = e.said ?? (e.missing ? `${e.missing} is not on this Mac, and cut0 needs it to make a film file: run cut0 doctor.` : `The film file could not be made: ${scrub(String(e.stderr || e.message).split('\n').filter(Boolean).at(-1) ?? 'no reason given')}`);
+      // A file that went away on the way is told by its part's name, not in the words of the tool that missed it.
+      const gone = e.said ? null : read(job.project).ask?.parts?.find((p) => !markOf(p.file));
+      const line = e.said ?? (gone ? `The file of ${gone.name} went away while the film file was being made: ask for it again.` : e.missing ? `${e.missing} is not on this Mac, and cut0 needs it to make a film file: run cut0 doctor.` : `The film file could not be made: ${scrub(String(e.stderr || e.message).split('\n').filter(Boolean).at(-1) ?? 'no reason given')}`);
       return { status: 'skipped', note: line, data: { failed: line, ...(e.said ? { said: true } : {}) } };
     } finally {
       stops.delete(job.project);
@@ -366,6 +368,12 @@ export function createDeliver({
         return tmp;
       });
       fs.rmSync(sound, { force: true });
+      // A part exported again meanwhile would stand there with its new pictures and its old sound.
+      const other = using.find((p) => !sameMark(p.mark, markOf(p.file)));
+      if (other) {
+        fs.rmSync(whole, { force: true });
+        throw fail(markOf(other.file) ? `${other.name} was exported again while the film file was being made, so it was not kept: ask for it again.` : `The file of ${other.name} went away while the film file was being made: ask for it again.`);
+      }
 
       // 5. the film looked at again
       for (const [i, p] of using.entries()) {
