@@ -101,7 +101,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     me.byId = new Map(clips.map((c) => [c.id, c]));
     // Another file of a clip is found by its own id and shown as the clip.
     for (const c of clips) for (const id of other.get(c.id) ?? []) me.byId.set(id, c);
-    me.total = first?.total ?? clips.length;
+    me.total = clips.length;
     refilter();
     // The first clips drawn are drawn whole.
     me.lay = layoutOf(innerWidth, innerHeight);
