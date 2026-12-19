@@ -4,6 +4,7 @@
 //
 // fills it (review.js; the boxes and the grid are its measures, the same numbers):
 //   left     the shared left list (groups.js): the film's parts as headings in film order, "Not
+//            placed" last, each part's versions under it, newest first (by the read's `time`), each with its count of
 //            shots; the version in the film marked with the film's colour; one part open at a time
 //   middle   the chosen version's shots as pictures in film order, one line under each (its time
 //            in the film), the chosen mark, the fade at the foot and, once scrolled, at the head
@@ -12,6 +13,10 @@
 //            large, what it is, which of how many, why it is there, its facts
 // It is a place inside the film (opened by Return on a version or a part there), so FILM is the
 // current page in the row of views while it is open.
+// While the movie plays, the shot on screen is the one marked and read; pressing a shot moves the
+// movie to it. Where each shot is in the movie is what the read says for a version picked up from
+// a work folder (movie_in_s and movie_out_s on each shot, start_s and preview_from_s on the read),
+// else worked out from each shot's film_in_s and film_out_s and the start of its part.
 //
 // Reads, from this daemon only: /api/board/story (the parts, their versions and previews; given by
 // the film screen when it opens this), /api/board/shots (a version's shots, asked as the film screen
@@ -19,6 +24,8 @@
 // labels, for a shot's Clip). Read when the read gives them and never required: a shot's what, why,
 // join and method (the shots read of a version picked up from a work folder gives them: work-folders/
 // follower.mjs shots); and on such a version in the story read, under its `followed` (follower.mjs
+// story.option): its own line as its file gives it now, the version it came after or was only
+// compared with (`before`, and its `by`), and when its file last changed. A version of cut0's own has no line and no version before: it says
 // which way it takes the part (`direction`) and why it was made (`reasons`). A read that is refused
 // leaves its place as it was.
 //
@@ -28,6 +35,28 @@
 // the reason stands, pale, as a missing piece does (as its Clip fact where the shot has a reason),
 // and the top line says how many of the whole version's shots are not in cut0, in the daemon's own
 // words, once for all of them. Such a shot is played only by the version's own movie.
+//
+// A shot the read gives no time for (a version picked up from a work folder times its shots by
+// adding up their lengths, and stops at the first whose length its file does not give) is shown
+// all the same: such shots stand after the timed ones, in the file's order, as tiles like any
+// other, with the pale words "No time" where a tile says its time. So what is shown is what the
+// top line counts. A version with such a shot has no length the read can give, and none is said.
+// Such a shot has no known place in the movie: taking it in hand stops the movie.
+//
+// What changed against the version before, for a version picked up from a work folder that has one
+// (its shots read says so: follower.mjs sinceOut, and a `change` on each shot; changes.mjs for
+// what each means). The shots that are gone stand first in the grid, as pictures like any other,
+// the ones he liked first, the word "Gone" where a tile says its time, in one row at most: when
+// more are gone than a row holds, the row's last place says how many more, and a press on that, or
+// a step of the keys past the last one shown, unfolds them all until he leaves the version. One
+// hair line, then the film's own shots on a new row. With no shot in hand Right takes the film's
+// first shot and Left the first gone shot, so each is one press away (move).
+// The top line and the version's facts count
+// what is gone, new and changed (every shot the engine calls trimmed, adjusted or moved), only
+// says what it was and, on the small line under that, since which version it is gone; then why it
+// was there, where it stood and how long. A shot of the film in hand says its change in the exact word. What he
+// version of cut0's own, one with no version before, and one where nothing changed are as they
+// always were.
 import { h } from './view.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -70,8 +99,18 @@ const span = (t) => {
 };
 const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 const NO_REASON = 'No reason recorded';
+// Where a tile says its time, for a shot the read gives no time for.
+const NO_TIME = 'No time';
+// A shot the read places in the film: both of its times, the end not before the start.
+const timedShot = (x) => num(x?.film_in_s) != null && num(x?.film_out_s) != null && x.film_out_s >= x.film_in_s;
+// What the engine gives in place of a line or a reason it keeps back until the owner picks
+// (src/reasons.mjs HIDDEN): not the version's or the shot's words. Where one is kept back the
+// page says so, pale, in the film screen's words for it (chapters.js); "No reason recorded" is
+// said only where there truly is none.
 const HIDDEN = 'hidden until you pick';
+const KEPT_BACK = 'Hidden until picked';
 const told = (s) => { const t = plain(s); return t === HIDDEN ? null : t; };
+const keptBack = (s) => plain(s) === HIDDEN;
 // The daemon's words for a still it cannot give because cut0 does not hold the clip (the top line
 // counts such shots in those words), and what the page says of one such shot: in its picture's
 // name and where its reason stands, or as its Clip fact.
@@ -83,25 +122,53 @@ const NOT_HELD_FACT = 'Not in cut0';
 // version above within 8 ms, six runs timed): that scroll landed 2 to 12 ms after the change. 100 ms
 // is a pick from that: room for a slow frame, and shorter than any second move by hand.
 const CARRY_MS = 100;
+// Between the last row of gone shots and the film's first row, beyond the rows' own gap: with it
+// the hair line stands one gap under the gone shots' words and one gap over the film's pictures.
+const SPLIT = GAP;
+// The counts against the version before, in the order they are said: its name in the counts kept
+const CHANGES = [['gone', 'Gone', true], ['new', 'New'], ['changed', 'Changed']];
+// Who recorded that he liked a shot, as the engine says it (version-file.mjs likedOf writes
+// reported_by "agent" and no other value: the engine has none for the owner's own record).
+const NOTED = { agent: 'Noted by an agent' };
 
 // ---------- the film's parts and versions ----------
+
+// The engine's key for a name (work-folders/version-file.mjs nameKey): case, spaces and dashes aside.
+const nameKey = (s) => String(s ?? '').toLowerCase().replace(/[\s\-\u2010-\u2015]+/g, '');
+function offFront(label, part) {
+  const k = nameKey(part);
+  if (!k) return null;
+  for (let i = 1; i < label.length; i++) {
+    if (!/[\s\-\u2010-\u2015]/.test(label[i]) || nameKey(label.slice(0, i)) !== k) continue;
+    return label.slice(i).replace(/^[\s\-\u2010-\u2015]+/, '') || null;
+  }
+  return null;
+}
+const ownName = (v, node, x) => (x?.followed ? x.bare ?? offFront(v.label, node.name) ?? v.label : v.label);
 
 // What the story read says of a version the daemon picked up from a work folder, which the film
 // screen does not keep, by the version's id and branch. It stands under the version's `followed`
 // (follower.mjs story.option), never on the version itself: its own line as its file gives it now,
 // the version it came after (`before`: that version's branch and its id in the folder, and the name
 // its file gave it), and when its file last changed.
+// The version before, as a read names it (follower.mjs sinceOut `before`): its branch and its id
+// in the folder, and the name its file gave it. Its row here when the film has it, and its name:
+// as it is named here, else as its file named it. `order`: the version's file named no version
+// before, and the engine compared it with the one it read just before it (`by` is "order").
+const beforeOf = (b) => (b && typeof b === 'object' ? { keys: [b.branch, b.id].filter((k) => typeof k === 'string' && k), name: plain(b.version), order: b.by === 'order' } : null);
+const beforeRow = (b) => (b ? R.parts.flatMap((p) => p.rows).find((r) => b.keys.includes(r.v.branch) || b.keys.includes(r.v.id)) ?? null : null);
+const beforeName = (b) => (b ? beforeRow(b)?.name ?? b.name : null);
 function extrasOf(read) {
   const by = new Map();
   const walk = (n) => {
     for (const c of Array.isArray(n?.choices) ? n.choices : []) {
       for (const o of Array.isArray(c?.options) ? c.options : []) {
         const f = o?.followed && typeof o.followed === 'object' ? o.followed : null;
-        const b = f?.before && typeof f.before === 'object' ? f.before : null;
-        const x = {
-          followed: !!o?.followed, line: told(f?.line), saved: typeof f?.changed === 'string' && f.changed ? f.changed : null,
-          before: b ? { keys: [b.branch, b.id].filter((k) => typeof k === 'string' && k), name: plain(b.version) } : null,
-        };
+        // `kept`: its line (a version of cut0's own: its reasons) is kept back until he picks.
+        // `time`: when the version was made, which the read gives on every version.
+        // `by`: who made it, as the page names them: the role's name of the lane that made it,
+        // else no one (story.mjs byOf: lane, role, name). A lane's own name is never shown: it
+        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: plain(o?.by?.name), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
         for (const k of [o?.id, o?.branch, o?.version]) if (typeof k === 'string') by.set(k, x);
       }
     }
@@ -110,10 +177,14 @@ function extrasOf(read) {
   walk(read?.film);
   return by;
 }
+// Versions newest first: by `time`, which the story read gives on every version (the date an agent
+// may give a version is on some only, and is not used for the order); two of one time, and any
+// with none, in the read's order backwards (the read lists them oldest first).
+const whenOf = (t) => { const at = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isFinite(at) ? at : -Infinity; };
+const newestFirst = (list, time) => list.map((v, i) => ({ v, i, at: whenOf(time(v)) })).sort((a, b) => (b.at > a.at) - (b.at < a.at) || b.i - a.i).map((x) => x.v);
 function versionsOf(node) {
   const now = node.versions.filter((v) => v.now);
-  const rest = node.versions.filter((v) => !v.now).map((v, i) => ({ v, i }))
-    .sort((a, b) => String(b.v.date ?? '').localeCompare(String(a.v.date ?? '')) || b.i - a.i).map((x) => x.v);
+  const rest = newestFirst(node.versions.filter((v) => !v.now), (v) => (R.extras.get(v.id) ?? R.extras.get(v.branch))?.time);
   const list = [...now, ...rest];
   if (!list.length && inFilm(node)) list.push({ id: `${node.id}:now`, label: 'As it plays', branch: `${node.id}:now`, owner: true, now: true, preview: node.preview, state: null, plays: true });
   return list;
@@ -122,18 +193,23 @@ function versionsOf(node) {
 const filmed = (node, v) => inFilm(node) && (v === currentOf(node) || v.plays === true);
 // The film's parts, then "Not placed": the versions the daemon picked up from a work folder whose
 // part matched no part of the film (the story read's unplaced, kind followed), one row each by the
+// name the file gave, newest first as under a part, so nothing an agent made is out of sight. Such
+// a version stands under no part's name and keeps its whole name, the part its file names in front.
 const NOT_PLACED = 'Not placed';
 function partsOf(film, read) {
   const parts = (film?.root?.children ?? []).map((node) => ({
     node,
-    rows: versionsOf(node).map((v) => ({ key: `${node.id}\u0000${v.id}`, node, v, ask: shotsAsk({ project: R.project }, { version: v, part: { id: node.id } }), film: filmed(node, v) })),
+    rows: versionsOf(node).map((v) => ({ key: `${node.id}\u0000${v.id}`, node, v, name: ownName(v, node, R.extras.get(v.id) ?? R.extras.get(v.branch)), ask: shotsAsk({ project: R.project }, { version: v, part: { id: node.id } }), film: filmed(node, v) })),
   }));
-  const loose = (Array.isArray(read?.unplaced) ? read.unplaced : []).filter((u) => u?.kind === 'followed' && typeof u.id === 'string' && plain(u.name));
+  const loose = newestFirst((Array.isArray(read?.unplaced) ? read.unplaced : []).filter((u) => u?.kind === 'followed' && typeof u.id === 'string' && plain(u.name)), (u) => u.time);
   if (loose.length) {
     const node = { id: 'not-placed', name: NOT_PLACED, in: 0, unplaced: true };
     parts.push({ node, rows: loose.map((u) => ({
-      key: `${node.id}\u0000${u.id}`, node, film: false, ask: new URLSearchParams({ project: R.project, version: u.id }).toString(),
-      v: { id: u.id, branch: u.id, label: plain(u.name), part: plain(u.part), writer: plain(u.by?.lane), date: u.time ?? null, preview: u.preview ?? null, followed: true },
+      key: `${node.id}\u0000${u.id}`, node, film: false, name: plain(u.name), ask: new URLSearchParams({ project: R.project, version: u.id }).toString(),
+      // `line`: the engine's own sentence on why it is not placed, when the read gives one.
+      // Who made it is not said: for a version not placed the read names a lane at most, and a
+      // lane's own name is never shown.
+      v: { id: u.id, branch: u.id, label: plain(u.name), part: plain(u.part), line: plain(u.line), date: u.time ?? null, preview: u.preview ?? null, followed: true },
     })) });
   }
   return parts;
@@ -151,9 +227,13 @@ export async function openShots({ api, project, title, version = null, part = nu
   if (R || !api || !project) return;
   R = {
     api, project, title, closed, film: null, extras: new Map(), parts: [], open: null, unfolded: null, key: null,
+    // Whether the gone shots of the version in hand all stand in the grid, more than one row of them.
+    goneOpen: false,
     // Each version's shots by its ask: null while asked, false when the read refuses, else the list.
     reads: new Map(),
-    chosen: -1, els: new Map(), tl: null, rows: [],
+    // The shot in hand in the middle box, -1 for the version itself; the gone shot in hand, -1
+    // for none. Never both.
+    chosen: -1, goneAt: -1, els: new Map(), tl: null, rows: [],
     // When the version in hand was newly chosen, while nothing has moved its grid since; else 0.
     fresh: 0,
     // The version's movie: its element by the preview's address, and whether it is on and paused.
@@ -229,17 +309,28 @@ function build() {
 
 // ---------- the shots read ----------
 
+// A version's shots, read once by its ask: the ones with a place in the film in film order, then
+// the ones the read gives no time for, in the order the read lists them (the file's). Its count
+// and its length as the read says them; where it says no length, the length of its shots when
+// every one has a time, else none: it is not known.
 function readShots(ask) {
   if (!ask || R.reads.has(ask)) return;
   R.reads.set(ask, null);
   const me = R;
   me.api.read(`/api/board/shots?${ask}`).then((s) => {
-    const list = (Array.isArray(s?.shots) ? s.shots : []).filter((x) => num(x?.film_in_s) != null && num(x?.film_out_s) != null && x.film_out_s >= x.film_in_s)
-      .sort((a, b) => a.film_in_s - b.film_in_s || (num(a.index) ?? 0) - (num(b.index) ?? 0));
+    const all = (Array.isArray(s?.shots) ? s.shots : []).filter((x) => x && typeof x === 'object');
+    const timed = all.filter(timedShot).sort((a, b) => a.film_in_s - b.film_in_s || (num(a.index) ?? 0) - (num(b.index) ?? 0));
+    const list = [...timed, ...all.filter((x) => !timedShot(x))];
     const total = num(s?.total_shots) ?? list.length;
-    const dur = num(s?.duration_s) ?? (list.length ? list.at(-1).film_out_s - list[0].film_in_s : 0);
-    const fine = list.some((x, i) => i && time(x.film_in_s) === time(list[i - 1].film_in_s));
-    return { list, total: Math.max(total, list.length), dur, fine };
+    const dur = num(s?.duration_s) ?? (timed.length < list.length ? null : timed.length ? timed.at(-1).film_out_s - timed[0].film_in_s : 0);
+    const fine = timed.some((x, i) => i && time(x.film_in_s) === time(timed[i - 1].film_in_s));
+    // One frame of the version in seconds, when the read gives its rate: two lengths no further
+    // apart are the same length, as the engine reads two ranges (changes.mjs).
+    const frame = num(s?.fps) > 0 ? 1 / s.fps : 0;
+    // Where the version's first shot stands in its part and how far into the part its movie
+    // begins, when the read says (a version picked up from a work folder, placed by its frames).
+    const start = num(s?.start_s);
+    return { list, total: Math.max(total, list.length), dur, fine, frame, start, from: num(s?.preview_from_s) ?? 0, since: sinceOf(s) };
   }, () => false).then((x) => {
     if (R !== me) return;
     me.reads.set(ask, x);
@@ -248,6 +339,60 @@ function readShots(ask) {
 }
 const readOf = (row) => (row?.ask ? R.reads.get(row.ask) ?? null : null);
 const shotsHere = () => readOf(here())?.list ?? [];
+const goneHere = () => readOf(here())?.since?.gone ?? [];
+
+// What an agent's file reports the owner said he liked about a shot (follower.mjs likedOut: said,
+// when or where he said it, quote, his own words, when the file gives them, and reported_by, who
+// recorded it). As the page writes it: his own words in quotation marks, else the reporter's
+// sentence as it is; and who noted it, where the engine says. null with no such report.
+function likedWords(l) {
+  if (!l || typeof l !== 'object') return null;
+  const quote = plain(l.quote);
+  const text = quote ? (/^["\u201c]/.test(quote) ? quote : `"${quote}"`) : plain(l.said);
+  return text ? { text, own: !!quote, by: NOTED[l.reported_by] ?? null } : null;
+}
+const likedOf = (s) => likedWords(s?.liked)?.text ?? null;
+// How much longer (above 0) or shorter (under 0) a shot uses its clip than the shot it was in the
+// version before, from the two source ranges the read gives; 0 where they are the same length or
+// one is not known.
+function lengthChange(x, frame) {
+  const [a, b, wa, wb] = [x?.source_in_s, x?.source_out_s, x?.was?.source_in_s, x?.was?.source_out_s].map(num);
+  if (a == null || b == null || wa == null || wb == null) return 0;
+  const d = (b - a) - (wb - wa);
+  return Math.abs(d) <= frame + 1e-6 ? 0 : d;
+}
+// A shot's change against the version before in a plain word, or null for none. The engine says
+// new, trimmed (its range in the clip is not the one it had), adjusted (the same range, shown
+// another way: its speed, size, framing or the join out of it) or moved (changes.mjs). A trimmed
+// shot is Shorter or Longer by its two lengths; one as long as it was (another moment of the clip)
+// and an adjusted one are Changed. A moved shot whose range or showing changed too says both.
+function changeOf(x, frame) {
+  const how = () => { const d = lengthChange(x, frame); return d < 0 ? 'shorter' : d > 0 ? 'longer' : 'changed'; };
+  if (x?.change === 'new') return 'New';
+  if (x?.change === 'trimmed') { const w = how(); return w[0].toUpperCase() + w.slice(1); }
+  if (x?.change === 'adjusted') return 'Changed';
+  if (x?.change === 'moved') return x.trimmed === true ? `Moved, ${how()}` : Array.isArray(x.adjusted) && x.adjusted.length ? 'Moved, changed' : 'Moved';
+  return null;
+}
+// What a followed version's shots read says against the version before it: that version, the
+// counts that are said, and the shots he liked that are gone or were cut (the engine's
+// lost_liked_shots: `how` removed, or trimmed, its range in its clip changed): how many of each,
+// and the cut ones, each with the shot it is now. null for a version of cut0's own, for one with
+// no version before, and where nothing changed: nothing is then shown.
+// Changed is every shot the engine calls trimmed, adjusted or moved, each counted once, as the
+// engine counts them (a moved shot whose range changed too is counted under moved alone).
+function sinceOf(s) {
+  const before = beforeOf(s?.before);
+  if (!before) return null;
+  const n = (v) => Math.max(0, Math.round(num(v) ?? 0));
+  const removed = (Array.isArray(s.removed_shots) ? s.removed_shots : []).filter((x) => x && typeof x === 'object');
+  const liked = removed.filter((x) => likedOf(x));
+  const lost = (Array.isArray(s.lost_liked_shots) ? s.lost_liked_shots : []).filter((x) => x && typeof x === 'object');
+  const cut = lost.filter((x) => x.how === 'trimmed');
+  const counts = { gone: Math.max(n(s.removed), removed.length), new: n(s.new), changed: n(s.trimmed) + n(s.adjusted) + n(s.moved) };
+  if (!Object.values(counts).some((v) => v > 0)) return null;
+  return { before, gone: [...liked, ...removed.filter((x) => !likedOf(x))], counts, liked: { gone: lost.filter((x) => x.how === 'removed').length, changed: cut.length }, cut };
+}
 
 function readLabels() {
   if (R.labels) return;
@@ -277,6 +422,8 @@ function pickRow(key) {
     dropVideo();
     R.key = key;
     R.chosen = -1;
+    R.goneAt = -1;
+    R.goneOpen = false;
     R.parts_.list.scrollTop = 0;
     R.fresh = performance.now();
   }
@@ -321,20 +468,40 @@ function stopMovie() {
   cancelAnimationFrame(R.raf);
   R.movie = null;
 }
+// Where the movie starts in the film, as the page guesses it where the read does not say: the
+// start of its part. A version's shots may begin some seconds into it and end some seconds before
+// it does.
 // A version picked up from a work folder times its shots from its own start, not the film's: when
 // the first shot starts before the part does, the movie starts at 0.
 const base = () => {
   const at = here()?.node.in ?? 0;
-  const first = shotsHere()[0]?.film_in_s;
+  const first = shotsHere().find(timedShot)?.film_in_s;
   return first != null && first < at - 0.05 ? 0 : at;
 };
+// Where a shot is in the version's movie, from the movie's start: its start and its end in
+// seconds, or null where that is not known (a shot with no time).
+// For a version picked up from a work folder the engine says it (follower.mjs shots): on each shot
+// movie_in_s and movie_out_s, when its file's frames place the shots; and on the read start_s,
+// where the version's first shot stands in its part, and preview_from_s, how far into the part its
+// movie begins, from which a shot's place follows where the shot itself does not carry it. The
+// page's own guess (base) only where the read gives none of these.
+function inMovie(s) {
+  const [a, b] = [num(s?.movie_in_s), num(s?.movie_out_s)];
+  if (a != null && b != null && b >= a) return [a, b];
+  if (!timedShot(s)) return null;
+  const read = readOf(here());
+  const by = read?.start != null ? read.start - read.from : -base();
+  return [s.film_in_s + by, s.film_out_s + by];
+}
+// The shot on screen at a time in the movie; -1 where no shot is listed (before the first, after
+// the last, between two). A shot with no time is never the one on screen: where it is in the
+// movie is not known.
 function shotAt(t) {
-  const at = base() + t;
-  return shotsHere().findIndex((s) => at >= s.film_in_s && at < s.film_out_s);
+  return shotsHere().findIndex((s) => { const m = inMovie(s); return !!m && t >= m[0] - 1e-6 && t < m[1] - 1e-6; });
 }
 function seek(el, i) {
-  const s = shotsHere()[i];
-  const t = s ? Math.max(0, s.film_in_s - base() + 0.001) : 0;
+  const m = inMovie(shotsHere()[i]);
+  const t = m ? Math.max(0, m[0] + 0.001) : 0;
   if (Math.abs(el.currentTime - t) > 0.0005) el.currentTime = t;
 }
 function run(el) {
@@ -349,9 +516,12 @@ function run(el) {
   };
   me.raf = requestAnimationFrame(follow);
 }
+// Space: the movie from the shot in hand (from its start with the version in hand, or with a shot
 function play() {
   const el = shotsHere().length ? videoOf() : null;
   if (!el) return;
+  // A gone shot is not in the movie: with one in hand the movie starts from the version's start.
+  R.goneAt = -1;
   if (R.movie) {
     R.movie.paused = !R.movie.paused;
     if (R.movie.paused) { el.pause(); cancelAnimationFrame(R.raf); } else run(el);
@@ -363,9 +533,24 @@ function play() {
   run(el);
   draw();
 }
+// A shot chosen while the movie is on moves the movie to it. One with no time has no known place
+// in the movie: taking it in hand stops the movie, as taking a gone shot does.
 function choose(i) {
+  if (i >= 0 && R.movie && !inMovie(shotsHere()[i])) stopMovie();
   R.chosen = i;
+  R.goneAt = -1;
   if (R.movie && R.video) seek(R.video.el, i);
+  reveal();
+  draw();
+}
+// A gone shot taken in hand: it is not in the movie, so the movie stops. One that is folded away
+// (past the last one shown in the gone shots' one row) unfolds them all first, so the grid is
+// laid out with it before it is brought into view.
+function chooseGone(j) {
+  stopMovie();
+  R.goneAt = j;
+  R.chosen = -1;
+  if (!R.goneOpen && R.tl && j >= R.tl.shown) { R.goneOpen = true; draw(); }
   reveal();
   draw();
 }
@@ -418,17 +603,26 @@ function draw() {
   // The film's name, then the version in hand as every view's count: its part and name, how many
   // shots, how many of them are not in cut0 when any are (the daemon's own words for a clip it
   // does not hold, said here once for all of them), and how long, once the read has them.
-  const name = !row ? '' : row.node.unplaced ? row.v.label : `${row.node.name} ${row.v.now ? row.v.label.toLowerCase() : row.v.label}`;
+  const name = !row ? '' : row.node.unplaced ? row.name : `${row.node.name} ${row.v.now ? row.name.toLowerCase() : row.name}`;
   const lost = read ? read.list.filter((s) => gapOf(s) === NOT_IN).length : 0;
-  const counts = read && read.list.length ? [plural(read.total, 'shot'), lost ? `${lost} ${NOT_IN}` : null, span(read.dur)].filter(Boolean) : [];
+  const counts = read && read.list.length ? [plural(read.total, 'shot'), lost ? `${lost} ${NOT_IN}` : null].filter(Boolean) : [];
+  // The length, where the read can give one (not for a version with a shot that has no time).
+  const length = read && read.list.length && read.dur != null ? [span(read.dur)] : [];
+  const since = read ? read.since : null;
+  const words = since ? CHANGES.filter(([k]) => since.counts[k] > 0).map(([k, w, fault]) => ({ text: `${since.counts[k]} ${w.toLowerCase()}`, fault: !!fault })) : [];
   const title = h('span', { class: 'frame-title', text: R.title ?? '' });
   const count = h('span', { class: 'sv-count' });
   frameLine(P.top, lay.fr, [title, count], viewsRow('film'));
-  const tries = [[name, ...counts], [row?.v.label ?? '', ...counts], ...(counts.length ? [counts, counts.slice(0, -1)] : [])];
+  const fewer = words.length ? words.map((_, i) => words.slice(0, words.length - i)) : [[]];
+  const tries = [[name, ...counts, ...length, ...words], [row?.name ?? '', ...counts, ...length, ...words], ...(counts.length || words.length ? fewer.flatMap((w) => [[...counts, ...length, ...w], [...counts, ...w]]) : [])];
   for (const t of tries) {
-    count.textContent = t.join(', ');
+    count.replaceChildren();
+    t.forEach((x, i) => count.append(i ? ', ' : '', typeof x === 'string' ? x : x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x.text));
     if (count.getBoundingClientRect().top <= title.getBoundingClientRect().top + 1) break;
   }
+  // Where a gone shot stood in the version before is read from that version's own shots.
+  const from = since ? beforeRow(since.before) : null;
+  if (from) readShots(from.ask);
   R.k.wants.clear();
   drawGroups(lay);
   drawChosen(lay, innerHeight);
@@ -456,7 +650,7 @@ function groupsData() {
         // A version's shots are read once its row is on the page.
         if (open && i < shown) readShots(r.ask);
         const read = readOf(r);
-        return { key: gkey(r), text: r.v.label, count: read ? read.total : null, pale: !!read && !read.list.length,
+        return { key: gkey(r), text: r.name, count: read ? read.total : null, pale: !!read && !read.list.length,
           // The version in the film: a short line in the film's colour at the row's left.
           lead: r.film ? h('span', { class: 'sv-film', 'aria-hidden': 'true' }) : null };
       }),
@@ -482,8 +676,19 @@ function drawGroups(lay) {
 
 // The shots as pictures in Review's grid (review.js drawTiles, the same numbers): as many across as
 // fit at least 64 wide (three to four), 12 apart; each picture at its own shape in a square place,
+// its foot on the row's line; ONE line under it, its time in the film (the pale words "No time"
+// for a shot the read gives none for); the box 8 px above and left
 // of the pictures so the chosen mark is never cut; room under the last row to scroll it clear of
 // the fade. Only the rows in view are on the page, so only they ask for their stills.
+// The shots gone since the version before stand first, each a tile like any other with the word
+// "Gone" where a tile says its time ("Gone, liked" for one he liked); under them one hair line
+// across the grid, and the film's own shots start on a new row. The gone shots take one row at
+// most, so the film starts at one height however many are gone: when more are gone than a row
+// holds, the row's last place holds no tile but the pale words "N more" (the line Settings ends a
+// long stretch of rows with: settings.js drawRows `rest`, settings.css .st-rest), never in hand. A
+// press on it takes the first of the shots folded away, as a press on Settings' line takes the
+// next row, and Right from the last one shown takes that shot too; either unfolds all of them,
+// in rows of their own, until he leaves the version.
 // How far a row's place starts above the box's top edge when a row is brought to the head: the row
 // before it is then wholly out of view (its line ends GAP above the next row) and the row's
 // pictures start clear of the fade there (shots.css, 8 px).
@@ -495,49 +700,93 @@ function drawTiles(lay) {
   Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y - 8}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h + 8}px` });
   const read = readOf(here());
   const list = read ? read.list : [];
+  const gone = read?.since?.gone ?? [];
   // Which version the pictures are of: drawn afresh when it changes.
   if (space.dataset.of !== (R.key ?? '')) { for (const el of R.els.values()) el.remove(); R.els.clear(); space.dataset.of = R.key ?? ''; }
+  const t = tileLay(lay);
+  const { cols, cw, rowH } = t;
+  // How many of the gone shots stand in the grid: all of them when they fit one row or are
+  // unfolded (also when the one in hand would be folded away, after the window changed size);
+  // else a row less one, the last place saying how many more.
+  if (R.goneAt >= cols - 1 && gone.length > cols) R.goneOpen = true;
+  const shown = R.goneOpen || gone.length <= cols ? gone.length : cols - 1;
+  // The rows from the top: the gone shots' rows, then the film's, which start SPLIT lower when
+  // there are gone ones. Where a row's place starts in the list.
+  const goneRows = Math.ceil((shown < gone.length ? shown + 1 : shown) / cols);
+  const rows = goneRows + Math.ceil(list.length / cols);
+  const yOf = (r) => 8 + r * rowH + (goneRows && r >= goneRows ? SPLIT : 0);
+  R.tl = { ...t, goneRows, shown, yOf };
   let empty = space.querySelector(':scope > .sv-empty');
   if (read && !list.length) {
     if (!empty) empty = space.appendChild(h('p', { class: 'sv-pale sv-empty', 'data-empty': 'shots', text: 'No shots recorded for this version' }));
+    // Under the gone shots and their line, when the version before had shots and this one has none.
+    empty.style.marginTop = goneRows ? `${yOf(goneRows) + 2}px` : '';
   } else empty?.remove();
-  const t = tileLay(lay);
-  R.tl = t;
-  const { cols, cw, rowH } = t;
-  const rows = Math.ceil(list.length / cols);
   // Room under the last row for any row to stand at the head, so a row is never cut there.
-  const full = 8 + rows * rowH + FADE - GAP;
+  const at = (r) => Math.max(0, yOf(r) - 8 - HEAD);
+  const full = yOf(rows) + FADE - GAP;
   const most = Math.max(0, full - box.clientHeight);
-  space.style.height = list.length ? `${most > 0 ? Math.max(full, Math.ceil((most + HEAD) / rowH) * rowH - HEAD + box.clientHeight) : full}px` : '';
+  let head = 0;
+  while (most > 0 && at(head) < most) head++;
+  space.style.height = rows ? `${most > 0 ? Math.max(full, at(head) + box.clientHeight) : full}px` : '';
   // A list scrolled from its head fades there too, so no picture is cut by the box's top edge.
   box.classList.toggle('scrolled', box.scrollTop > 0);
-  const from = Math.max(0, Math.floor((box.scrollTop - 8 + GAP) / rowH));
-  const to = Math.min(rows, Math.ceil((box.scrollTop + box.clientHeight - 8) / rowH));
   const seen = new Set();
   let mark = null;
-  for (let r = from; r < to; r++) for (let k = 0; k < cols; k++) {
-    const i = r * cols + k;
-    const s = list[i];
-    if (!s) break;
-    seen.add(i);
-    let el = R.els.get(i);
-    if (!el) {
-      el = h('button', { class: 'sv-tile', type: 'button', 'data-i': String(i), onclick: () => choose(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at', text: stamp(s.film_in_s, read.fine) }));
-      R.els.set(i, el);
-      space.append(el);
+  for (let r = 0; r < rows; r++) {
+    // Only the rows in view.
+    if (yOf(r) + rowH - GAP <= box.scrollTop || yOf(r) >= box.scrollTop + box.clientHeight) continue;
+    const lost = r < goneRows;
+    for (let k = 0; k < cols; k++) {
+      const i = (lost ? r : r - goneRows) * cols + k;
+      if (lost && i >= shown) {
+        // The gone shots folded away, where the next tile would stand: the pale words, centred
+        // where a wide picture stands in its place.
+        if (i === shown && shown < gone.length) {
+          let el = R.els.get('more');
+          if (!el) { el = h('button', { class: 'sv-rest', type: 'button', 'data-rest': 'more', onclick: () => chooseGone(R.tl.shown) }); R.els.set('more', el); space.append(el); }
+          seen.add('more');
+          el.textContent = `${gone.length - shown} more`;
+          const [pw, ph] = sizeIn(cw, null);
+          Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${yOf(r) + cw - ph}px)`, width: `${pw}px`, height: `${ph}px` });
+        }
+        break;
+      }
+      const s = (lost ? gone : list)[i];
+      if (!s) break;
+      const key = lost ? `g${i}` : i;
+      seen.add(key);
+      let el = R.els.get(key);
+      if (!el) {
+        el = lost
+          ? h('button', { class: 'sv-tile gone', type: 'button', 'data-gone': String(i), onclick: () => chooseGone(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at sv-fault', text: likedOf(s) ? 'Gone, liked' : 'Gone' }))
+          : h('button', { class: 'sv-tile', type: 'button', 'data-i': String(i), onclick: () => choose(i) }, h('span', { class: 'sv-pic' }),
+            timedShot(s) ? h('span', { class: 'sv-tile-at', text: stamp(s.film_in_s, read.fine) }) : h('span', { class: 'sv-tile-at pale', 'data-time': 'none', text: NO_TIME }));
+        R.els.set(key, el);
+        space.append(el);
+      }
+      const chosen = i === (lost ? R.goneAt : R.chosen);
+      el.classList.toggle('chosen', chosen);
+      Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${yOf(r)}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
+      const pic = pictureOf(s, `${R.key} ${key}`, true);
+      // A clip cut0 does not hold: the picture's name says so after its time, or after "Gone".
+      if (gapOf(s) === NOT_IN) el.setAttribute('aria-label', `${el.lastChild.textContent}, ${NOT_HELD}`);
+      else el.removeAttribute('aria-label');
+      const [pw, ph] = sizeIn(cw, pic?.img);
+      setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
+      Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
+      el.lastChild.style.top = `${cw + UNDER}px`;
+      if (chosen) mark = { x: 8 + k * (cw + GAP) + (cw - pw) / 2, y: yOf(r) + cw - ph, w: pw, h: ph };
     }
-    el.classList.toggle('chosen', i === R.chosen);
-    Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${8 + r * rowH}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
-    const pic = pictureOf(s, `${R.key} ${i}`, true);
-    if (gapOf(s) === NOT_IN) el.setAttribute('aria-label', `${el.lastChild.textContent}, ${NOT_HELD}`);
-    else el.removeAttribute('aria-label');
-    const [pw, ph] = sizeIn(cw, pic?.img);
-    setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
-    Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
-    el.lastChild.style.top = `${cw + UNDER}px`;
-    if (i === R.chosen) mark = { x: 8 + k * (cw + GAP) + (cw - pw) / 2, y: 8 + r * rowH + cw - ph, w: pw, h: ph };
   }
   for (const [i, el] of R.els) if (!seen.has(i)) { el.remove(); R.els.delete(i); }
+  // The hair line between the gone shots and the film's own, half way between the words under
+  // the one and the pictures of the other, as wide as a row of pictures.
+  let split = space.querySelector(':scope > .sv-split');
+  if (goneRows) {
+    if (!split) split = space.appendChild(h('i', { class: 'sv-split', 'aria-hidden': 'true' }));
+    Object.assign(split.style, { transform: `translate(8px, ${yOf(goneRows) - (GAP + SPLIT) / 2}px)`, width: `${cols * cw + (cols - 1) * GAP}px` });
+  } else split?.remove();
   let m = space.querySelector(':scope > .sv-mark');
   if (mark) {
     if (!m) m = space.appendChild(markEl());
@@ -548,13 +797,13 @@ function drawTiles(lay) {
 // starts, so none is cut through at the top.
 function reveal() {
   const box = R.parts_.list;
-  if (!R.tl || R.chosen < 0) return;
+  if (!R.tl || (R.chosen < 0 && R.goneAt < 0)) return;
   R.fresh = 0;
-  const { rowH, cols } = R.tl;
-  const k = Math.floor(R.chosen / cols);
-  const y = 8 + k * rowH;
+  const { rowH, cols, goneRows, yOf } = R.tl;
+  const k = R.goneAt >= 0 ? Math.floor(R.goneAt / cols) : goneRows + Math.floor(R.chosen / cols);
+  const y = yOf(k);
   // A row brought to the head of the box, clear of the fade there.
-  const at = (j) => Math.max(0, j * rowH - HEAD);
+  const at = (j) => Math.max(0, yOf(j) - 8 - HEAD);
   if (y < box.scrollTop + 8) box.scrollTop = at(k);
   else if (y + rowH + FADE - GAP > box.scrollTop + box.clientHeight) {
     let j = k;
@@ -563,43 +812,97 @@ function reveal() {
   }
 }
 
+// How long a shot is, as the page says it: from its place in the film; for a shot with no time,
+// the length the read gives for it, when it gives one; else nothing.
+const lengthOf = (s) => (timedShot(s) ? span(s.film_out_s - s.film_in_s) : num(s.duration_s) > 0 ? span(s.duration_s) : null);
 // The words on the right. A version: its name, how many shots and how long, its own line (what it
+// does differently and why), its facts, among them what changed against the version before. A
+// shot: what it is, which of how many, why it is there, its facts, among them its change. A gone
+// shot: what it was, and on the small line under that, in the fault colour, since which version
+// it is gone; why it was there, where it stood there and how long it was. Where the read records
+// no reason, that is said, pale; where a line or a reason is kept back until he picks, that is
+// said instead, pale, in the film screen's words. Under the reason of a gone shot he liked, and of a shot of the
+// film he liked that was cut, a second paragraph in the second ink: his own words in quotation
+// marks when the file gives them, else the reporter's sentence as it is; and a fact, Liked, that
 function wordsOf(row) {
   const read = readOf(row);
   const list = read ? read.list : [];
-  const s = R.chosen >= 0 ? list[R.chosen] : null;
+  const g = R.goneAt >= 0 ? read?.since?.gone[R.goneAt] ?? null : null;
+  const s = !g && R.chosen >= 0 ? list[R.chosen] : null;
   const kids = [];
   const facts = [];
   let why;
-  let gone = null;
-  if (s) {
+  let absent = null;
+  // Whether the line or the reason is kept back until he picks.
+  let kept = false;
+  let liked = null;
+  if (g) {
+    const since = beforeName(read.since.before);
+    kids.push(h('p', { class: 'sv-name sv-what', text: said(g.what) ?? (num(g.shot) != null ? `Shot ${g.shot}` : 'Shot') }), h('p', { class: 'sv-fault sv-sub', 'data-gone': 'since', text: since ? `Gone since ${since}` : 'Gone' }));
+    liked = likedWords(g.liked);
+    // A reason kept back until he picks says so, as the version's own line does. A clip cut0 does
+    // not hold says so as a shot of the film does.
+    const lost = gapOf(g) === NOT_IN;
+    why = told(g.why);
+    kept = keptBack(g.why);
+    if (!why && !kept && lost) absent = NOT_HELD;
+    // Where it stood, from the shots of the version before when the page has that version; how
+    // long it was, from its own range in its clip, else from its place there.
+    const was = readOf(beforeRow(read.since.before));
+    const found = was && num(g.shot) != null ? was.list.find((x) => x.index === g.shot) ?? null : null;
+    const old = found && timedShot(found) ? found : null;
+    const [a, b] = [num(g.source_in_s), num(g.source_out_s)];
+    const length = a != null && b != null && b >= a ? b - a : old ? old.film_out_s - old.film_in_s : null;
+    facts.push(['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
+      ['Liked', liked?.by, 'liked'], ['Clip', lost && (why || kept) ? NOT_HELD_FACT : null, 'clip']);
+  } else if (s) {
     kids.push(h('p', { class: 'sv-name sv-what', text: said(s.what) ?? `Shot ${R.chosen + 1}` }), h('p', { class: 'sv-sub', text: `${R.chosen + 1} of ${read.total}` }));
     // A piece cut0 does not have says so, in the daemon's own sentence, where no why is given. So
+    // does a clip cut0 does not hold, in the page's words; where the shot has a why, or one kept
+    // back, as its Clip.
     const lost = gapOf(s) === NOT_IN;
-    why = plain(s.why);
-    if (!why) gone = s.missing ? plain(s.missing_line) : lost ? NOT_HELD : null;
-    const label = lost ? (why ? NOT_HELD_FACT : null) : typeof s.clip === 'string' ? R.labels?.get(s.clip) ?? null : null;
-    facts.push(['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', span(s.film_out_s - s.film_in_s), 'length'], ['Part', plain(s.scene_name), 'part']);
+    why = told(s.why);
+    kept = keptBack(s.why);
+    if (!why && !kept) absent = s.missing ? plain(s.missing_line) : lost ? NOT_HELD : null;
+    const label = lost ? (why || kept ? NOT_HELD_FACT : null) : typeof s.clip === 'string' ? R.labels?.get(s.clip) ?? null : null;
+    // A shot he liked that was cut: the engine lists it among the liked shots that are lost, with
+    // the shot it is now.
+    liked = likedWords(num(s.index) != null ? read.since?.cut.find((x) => x.now?.shot === s.index) : null);
+    facts.push(['Change', changeOf(s, read.frame), 'change'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
     const x = R.extras.get(v.id) ?? R.extras.get(v.branch) ?? {};
-    kids.push(h('p', { class: 'sv-name', text: v.label }), read && list.length ? h('p', { class: 'sv-sub', text: `${plural(read.total, 'shot')}, ${span(read.dur)}` }) : null);
+    kids.push(h('p', { class: 'sv-name', text: row.name }), read && list.length ? h('p', { class: 'sv-sub', text: [plural(read.total, 'shot'), read.dur != null ? span(read.dur) : null].filter(Boolean).join(', ') }) : null);
+    // A version not placed says why in the engine's own sentence, which knows the reason (no part
+    // of that name, more than one, or another); only where the read gives none, the page's own
+    // words: which part its file named, and that the film has none of that name.
     // One picked up from a work folder says its file's own line, as it is now: the reason cut0
     // keeps for it is a copy of the line its file had when first picked up (or the engine's
     // sentence that it gave none), so it does not stand in for the line. One of cut0's own says
     // which way it takes the part and why it was made.
     const way = v.direction ? sentence(v.direction) : null;
-    why = row.node.unplaced ? (v.part ? `No part named ${v.part}` : null) : x.followed ? x.line ?? way : ([way, v.reason && sentence(v.reason)].filter(Boolean).join(' ') || null);
+    why = row.node.unplaced ? (v.line ? sentence(v.line) : v.part ? `No part named ${v.part}` : null) : x.followed ? x.line ?? way : ([way, v.reason && sentence(v.reason)].filter(Boolean).join(' ') || null);
+    kept = !row.node.unplaced && x.kept === true;
     // The version it came after: by its name here when the film has it, else the name its file gave it.
-    const b = x.before;
-    const before = b ? R.parts.flatMap((p) => p.rows).find((r) => b.keys.includes(r.v.branch) || b.keys.includes(r.v.id)) : null;
+    // "After" when its file named that version; "Against" when the file named none and the
+    // engine only compared it with the one read just before it.
+    // Under it, what changed against that version, each count that is not zero, with how many
+    // of the gone and of the changed shots he liked; what is gone in the fault colour, beside
+    // its word.
+    // By: the owner, else the role's name of the lane that made it; with no role's name, no
+    // row (a lane's own name is never shown, so a version not placed, which gives a lane at
+    // most, has no By row).
     // Saved: when a followed version's file last changed (a version not placed gives it as its
     // time), else the date an agent gave the version.
-    facts.push(['After', b ? before?.v.label ?? b.name : null, 'after'], ['By', v.owner ? 'You' : v.writer ?? null, 'by'], ['Saved', dayOf(x.saved ?? v.date), 'saved'], ['From', v.followed || x.followed ? 'Folder' : null, 'from']);
+    const since = read ? read.since : null;
+    facts.push([x.before?.order ? 'Against' : 'After', beforeName(x.before), 'after'],
+      ...(since ? CHANGES.filter(([k]) => since.counts[k] > 0).map(([k, label, fault]) => [label, `${since.counts[k]}${since.liked[k] ? `, ${since.liked[k]} liked` : ''}`, k, fault]) : []),
+      ['By', v.owner ? 'You' : x.by ?? v.writer ?? null, 'by'], ['Saved', dayOf(x.saved ?? v.date), 'saved'], ['From', v.followed || x.followed ? 'Folder' : null, 'from']);
   }
-  kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : gone ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? gone ?? NO_REASON }));
+  kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : kept ? 'hidden' : absent ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? (kept ? KEPT_BACK : absent ?? NO_REASON) }));
+  if (liked) kids.push(h('p', { class: 'sv-sentence sv-liked', 'data-liked': liked.own ? 'his words' : 'reported', text: liked.text }));
   const dl = h('dl', { class: 'sv-rows' });
-  for (const [a, b, id] of facts) if (b) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, text: b }));
+  for (const [a, b, id, fault] of facts) if (b) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: fault ? 'sv-fault' : null, text: b }));
   if (dl.childElementCount) kids.push(dl);
   return kids.filter(Boolean);
 }
@@ -613,14 +916,16 @@ function drawChosen(lay, H) {
   const rw = lay.right.r - lay.right.x;
   if (!row) { P.words.replaceChildren(); P.large.style.display = 'none'; return; }
   const list = shotsHere();
-  const s = R.chosen >= 0 ? list[R.chosen] : null;
+  // The shot in hand: one of the film's, or a gone one.
+  const g = R.goneAt >= 0 ? goneHere()[R.goneAt] ?? null : null;
+  const s = g ?? (R.chosen >= 0 ? list[R.chosen] : null);
   if (list.length) readLabels();
   P.words.replaceChildren(...wordsOf(row));
   // The movie stands in the large place while it is on, and for the version in hand when ready.
-  const movie = (R.movie || R.chosen < 0) ? videoOf(row) : null;
+  const movie = !g && (R.movie || R.chosen < 0) ? videoOf(row) : null;
   // A shot with no picture (a rendered piece, black, a clip cut0 does not hold) is the empty
   // picture, large too.
-  const pic = movie ? { img: movie } : s && gapOf(s) != null ? { img: null } : pictureOf(s ?? list[0], 'large');
+  const pic = movie ? { img: movie } : s && gapOf(s) != null ? { img: null } : pictureOf(s ?? list[0] ?? goneHere()[0], 'large');
   P.large.style.display = pic ? '' : 'none';
   P.large.classList.toggle('movie', !!movie);
   if (!pic) {
@@ -659,7 +964,7 @@ function drawChosen(lay, H) {
 function drawCommands(lay) {
   const cmds = [
     R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Versions' },
-    shotsHere().length > 0 && { id: 'lines', keys: ['←', '→'], label: 'Shots' },
+    shotsHere().length + goneHere().length > 0 && { id: 'lines', keys: ['←', '→'], label: 'Shots' },
     ready(here()) && shotsHere().length > 0 && { id: 'play', keys: ['Space'], label: R.movie && !R.movie.paused ? 'Pause' : 'Play' },
     { id: 'film', keys: ['Esc'], label: 'Film' },
   ].filter(Boolean);
@@ -671,11 +976,40 @@ function command(id) {
   if (id === 'play') return play();
   if (id === 'film') return closeShots();
 }
+// Left and Right. With no shot in hand, Right takes the film's first shot, as it did before there
+// were gone shots to show, and Left takes the first gone shot: each is one press away, and the
+// film is never reached by walking through the gone shots.
+// Among the gone shots Right walks them (a step past the last one shown unfolds them all:
+// chooseGone) and after the last one takes the film's first shot; Left walks back, and from the
+// first one puts no shot in hand again. The words "N more" are never in hand.
+// Among the film's shots Right and Left walk them; Left from the first puts no shot in hand, as
+// it always did, and does not enter the gone shots.
+// While the movie is on only the film's shots are walked (a gone shot is not in the movie), and
+// Left stays on the first, as it always did.
+// A version with gone shots and none of its own: Right takes the first gone shot too.
+// When Left puts no shot in hand the grid goes back to its head, as a version newly chosen
+// stands: the gone shots are then in view with the version, wherever the grid had been scrolled.
 function move(d) {
   const n = shotsHere().length;
-  if (!n) return;
-  const to = clamp(R.chosen + d, R.movie && R.chosen >= 0 ? 0 : -1, n - 1);
-  if (to !== R.chosen) choose(to);
+  const lost = R.movie ? 0 : goneHere().length;
+  if (!n && !lost) return;
+  const none = () => { R.parts_.list.scrollTop = 0; choose(-1); };
+  if (R.goneAt >= 0) {
+    const to = R.goneAt + d;
+    if (to < 0) none();
+    else if (to < lost) chooseGone(to);
+    else if (n) choose(0);
+    return;
+  }
+  if (R.chosen < 0) {
+    if (d > 0 && n) choose(0);
+    else if (lost) chooseGone(0);
+    return;
+  }
+  const to = clamp(R.chosen + d, R.movie ? 0 : -1, n - 1);
+  if (to === R.chosen) return;
+  if (to < 0) none();
+  else choose(to);
 }
 // To the version before or after, opening its part.
 function step(d) {

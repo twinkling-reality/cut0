@@ -31,6 +31,8 @@
   
   --here: var(--film-line);
   --here-tint: #ecf0f8;
+  
+  --fault: #c2410c;
 
   /* Space, on a 4 px base */
   --row: 8px;

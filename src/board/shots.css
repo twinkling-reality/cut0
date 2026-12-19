@@ -25,6 +25,8 @@
 .shots-view .sv-tile .sv-pic { position: absolute; }
 .shots-view .sv-tile-at { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shots-view .sv-tile.chosen .sv-tile-at { color: var(--ink); }
+/* Where a shot has no time: pale, in hand or not. */
+.shots-view .sv-tile .sv-tile-at.pale { color: var(--ink-3); }
 .shots-view .sv-tile .sv-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
   --c: linear-gradient(var(--ink), var(--ink));
   background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
@@ -36,6 +38,12 @@
   .shots-view .sv-tile .sv-pic { transition: none; }
   .shots-view .sv-tile:active .sv-pic { transform: none; }
 }
+
+.shots-view .sv-count .sv-fault, .shots-view .sv-tile .sv-tile-at.sv-fault, .shots-view .sv-rows dd.sv-fault, .shots-view .sv-sub.sv-fault { color: var(--fault); }
+/* The count of the gone shots folded away, in the last place of their row: Settings' line for
+   the rest of a long stretch (settings.css .st-rest), centred where a picture would stand. */
+.shots-view .sv-rest { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.shots-view .sv-split { position: absolute; left: 0; top: 0; height: 0; border-top: 1px solid var(--hair); pointer-events: none; }
 .shots-view .sv-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
 .shots-view .sv-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }
 .shots-view .sv-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
@@ -59,6 +67,8 @@
 .shots-view .sv-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .shots-view .sv-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); user-select: text; -webkit-user-select: text; }
 .shots-view .sv-sentence.pale { color: var(--ink-3); }
+/* What he liked about a shot that is gone or was cut, under its reason: the second ink. */
+.shots-view .sv-sentence.sv-liked { color: var(--ink-2); }
 .shots-view .sv-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .shots-view .sv-rows dt { color: var(--ink-3); }
 .shots-view .sv-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }
