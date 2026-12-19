@@ -32,6 +32,7 @@ import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
 import { projectLedger, parseLedgerQuery } from './ledger.mjs';
 import { shotsOfVersion, parseShotsQuery } from './shots.mjs';
+import { askPoints } from './ask-techniques.mjs';
 import { readExportChecks, parseExportChecksQuery, followMovies } from './export-checks.mjs';
 import { peoplePerMoment, parsePeopleMomentsQuery } from './people-moments.mjs';
 import { speechMetaOfProject, parseSpeechMetaQuery } from './speech-meta.mjs';
@@ -278,10 +279,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   function openAsksOf(project, { lane = null, scene = null } = {}) {
     const role = lane ? store.roleOfLane?.(lane)?.role ?? null : null;
     return store.openAsksFor(project, { lane, role, scene, limit: 100 }).filter((a) => seen(project, a.class)).map((a) => {
+      // The technique it names, with its meaning, and the shot it points at (ask-techniques.mjs).
+      const points = askPoints(store, project, a, { ...reader(), lane });
       const on = a.scene ? ` on ${scenesOf(project).find((s) => s.id === a.scene)?.name ?? a.scene}${a.branch ? ` (${a.branch})` : ''}` : a.branch ? ` on ${a.branch}` : '';
       return {
-        id: a.id, time: a.time, lane: a.lane, role: a.role, scene: a.scene, branch: a.branch, text: a.text, for: a.for, ...(a.shot_back ? { shot_back: shotBack(project, a) } : {}),
-        line: `The owner asks${on}: "${a.text}"${a.for === 'anyone' ? ' No agent is on this part, so it is yours to answer.' : ''} ${a.shot_back ? 'Propose a version that plays the shot.' : `Answer with answers_asks ["${a.id}"] in propose or board_post.`}`,
+        id: a.id, time: a.time, lane: a.lane, role: a.role, scene: a.scene, branch: a.branch, text: a.text, for: a.for, ...(a.shot_back ? { shot_back: shotBack(project, a) } : {}), ...(points ? { techniques: points.techniques, points_at: points.points_at, there_now: points.now, means: points.line } : {}),
+        line: `The owner asks${on}: "${a.text}"${points ? ` ${points.line}` : ''}${a.for === 'anyone' ? ' No agent is on this part, so it is yours to answer.' : ''} ${a.shot_back ? 'Propose a version that plays the shot.' : `Answer with answers_asks ["${a.id}"] in propose or board_post.`}`,
       };
     });
   }
@@ -1083,7 +1086,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       } catch {
         throw new Refusal({ field: 'uri', fix: 'compare address is cut0://compare/<project>/<a>/<b>.' });
       }
-      return { uri, ...compareVersions(store, proj, refA, refB, { reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+      return { uri, ...compareVersions(store, proj, refA, refB, { techniques: true, reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
     }
     if (uri.startsWith('cut0://continuity/')) {
       const qIdx = uri.indexOf('?');
@@ -1163,7 +1166,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ver = sm[2] ? decodeURIComponent(sm[2]) : null;
       } catch { throw new Refusal({ field: 'uri', fix: 'shots address is cut0://shots/<project>[/<version>].' }); }
       const pq = parseShotsQuery(query);
-      return listed('shots', query, pq, ({ limit }) => shotsOfVersion(store, proj, ver ?? pq.version, { limit }, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
+      return listed('shots', query, pq, ({ limit }) => shotsOfVersion(store, proj, ver ?? pq.version, { limit, techniques: true }, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
     }
     if (uri.startsWith('cut0://export-checks/')) {
       const qIdx = uri.indexOf('?');

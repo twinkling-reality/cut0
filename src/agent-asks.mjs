@@ -69,9 +69,25 @@ export function checkAskIds(value, field = 'answers_asks', { askExists = null } 
   return out;
 }
 
+// Where an ask's version stood as it was asked: { s, version?, preview? }, seconds into what played, the
+// version that did, and the preview it was seen in (its own movie may begin later than the version);
+// undefined when the ask gives none.
+export function checkAskAt(input, store, project) {
+  if (input === undefined || input === null) return undefined;
+  const fix = 'at is where the version stood as you asked: { "s": seconds into it, "version": "b12" (optional), "preview": the id of the preview that played (optional) }.';
+  if (typeof input !== 'object' || Array.isArray(input) || typeof input.s !== 'number' || !Number.isFinite(input.s) || input.s < 0 || input.s > 86400) throw new Refusal({ field: 'at', fix });
+  for (const k of Object.keys(input)) if (!['s', 'version', 'preview'].includes(k)) throw new Refusal({ field: `at.${k}`, fix });
+  if (input.preview !== undefined && !(typeof input.preview === 'string' && /^[\w-]{1,80}$/.test(input.preview))) throw new Refusal({ field: 'at.preview', fix });
+  const out = { s: Math.round(input.s * 1e6) / 1e6, ...(input.preview ? { preview: input.preview } : {}) };
+  if (input.version === undefined || input.version === null) return out;
+  const b = typeof input.version === 'string' && /^b\d+$/.test(input.version) ? store.getBranch(input.version) : null;
+  if (!b || b.project !== project) throw new Refusal({ field: 'at.version', fix: `no version ${JSON.stringify(input.version)} in project ${project}.` }, 404);
+  return { ...out, version: b.id };
+}
+
 export function checkAskInput(input, store, project) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Refusal({ field: 'ask', fix: 'send { project, text, lane?, role?, scene?, branch?, class? }.' });
+    throw new Refusal({ field: 'ask', fix: 'send { project, text, lane?, role?, scene?, branch?, at?, class? }.' });
   }
   if (!isStr(input.text) || !input.text.trim() || input.text.length > TEXT_MAX) {
     throw new Refusal({ field: 'text', fix: `text is the owner's ask in plain words, 1 to ${TEXT_MAX} characters.` });
@@ -114,7 +130,7 @@ export function checkAskInput(input, store, project) {
   if (cls !== 'D' && cls !== 'P') {
     throw new Refusal({ field: 'class', fix: 'class is "D" (shared with agents) or "P" (private until share.private is on).' });
   }
-  return { text, lane, role, scene, branch: branch?.id ?? null, cls };
+  return { text, lane, role, scene, branch: branch?.id ?? null, at: checkAskAt(input.at, store, project), cls };
 }
 
 export function applyAgentAsks(db, ev, p) {

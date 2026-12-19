@@ -353,7 +353,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
   function asking(a, say, head) {
     const s = a.shot_back;
     const where = a.scene && a.scene !== FILM ? ` about ${say.part(a.scene)}` : a.branch && !s ? ` about ${say.version(a.branch)}` : '';
-    if (!s) return `${head} asks${where}: ${quoted(a.text)} An answer names it: answers_asks ["${a.id}"] in propose or board_post.`;
+    if (!s) return `${head} asks${where}: ${quoted(a.text)}${a.means ? ` ${a.means}` : ''} An answer names it: answers_asks ["${a.id}"] in propose or board_post.`;
     const own = PUT_BACK.test(a.text) ? '' : saying(a.text);
     if (!s.clip) return `${head} asks for a shot back, of a clip they hold back from agents now.${own}`;
     const { version: lost, after_shot: at } = s.lost_in;

@@ -875,6 +875,7 @@ export function openStore(file, {
           ...(ask.role ? { role: ask.role } : {}),
           ...(ask.scene ? { scene: ask.scene } : {}),
           ...(ask.branch ? { branch: ask.branch } : {}),
+          ...(ask.at ? { at: ask.at } : {}),
           request: requestMeta(request),
         },
       };

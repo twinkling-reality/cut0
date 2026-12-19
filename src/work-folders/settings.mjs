@@ -12,12 +12,15 @@
 // version of its part (follower.mjs). Every folder is off until the owner turns it on, and nothing
 // under a folder is listed or read while it is off. The folder is kept as its real path, class N:
 // it never leaves cut0.
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';
 import { placeFor } from '../claude-code/places.mjs';
 import { folderPlace, realFolder } from '../ingest/place.mjs';
 
 export const SOURCE = 'work-folder';
+// The preview id of the movie beside a followed version's file.
+export const previewId = (id) => `v${crypto.createHash('sha256').update(`${SOURCE}\0${id}`).digest('hex').slice(0, 16)}`;
 const MAX_PATH = 1024;
 // What the owner is told when a folder named by its Claude Code name has no place cut0 knows.
 export const NO_PLACE = "cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.";

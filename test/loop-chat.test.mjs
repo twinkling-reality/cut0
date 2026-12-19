@@ -36,7 +36,8 @@ test('the whole loop: a version saved, its faults heard, put right, a pick heard
   // A script writes the version, as chats often do, and the tool that ran it names the file.
   f.write('opening-v1', f.cut(['boat', 0, 4], ['gull', 1, 5]));
   fs.writeFileSync(path.join(f.work, 'opening-v1-preview.mp4'), 'made up');
-  assert.equal(await cc.ran('node build.mjs', 'wrote opening-v1.json'), '', 'nothing is wrong with it');
+  // Nothing is wrong with it: the chat hears, this once, how a file says where a sound starts.
+  assert.match(await cc.ran('node build.mjs', 'wrote opening-v1.json'), /^cut0 checked b\d+ [^\n]*:\n- When a shot's sound starts [^\n]*$/);
   const one = f.branch('opening-v1');
   assert.ok(one, 'cut0 has the version already');
 

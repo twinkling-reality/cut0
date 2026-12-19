@@ -11,7 +11,6 @@
 //   GET /api/board/explain/clip?project=<id>&clip=<item>[&version=<ref>]
 //   read("cut0://explain/<project>[/<version>][?compare_to=<ref>&clip=<item>]")
 import { readRangeUri } from './time.mjs';
-import fs from 'node:fs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { OWNER } from './store.mjs';
@@ -29,72 +28,15 @@ import { recordUnderHold } from './holds.mjs';
 import { sinceFor } from './version-shots.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { forgettable } from './newest.mjs';
+import { conceptLookup } from './technique-names.mjs';
+import { FOUND } from './techniques.mjs';
+import { shotsOfVersion } from './shots.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const CONCEPTS_FILE = new URL('./concepts.json', import.meta.url);
 const MAX_CACHE = 128;
 
 const CLIP_ROLE_PREDICATES = new Set(['clip.role', 'story.role', 'role', 'beat.role', 'shot.role']);
 const CLIP_ROLE_FACT_KINDS = new Set(['clip_role', 'role', 'story_role', 'beat_role', 'shot_role']);
-
-let staticConceptsCache = null;
-function staticConceptsMap() {
-  if (staticConceptsCache) return staticConceptsCache;
-  const map = new Map();
-  try {
-    const raw = JSON.parse(fs.readFileSync(CONCEPTS_FILE, 'utf8'));
-    for (const c of raw.concepts ?? []) {
-      if (c?.id) map.set(c.id, c);
-    }
-  } catch { /* fallback empty */ }
-  staticConceptsCache = map;
-  return map;
-}
-
-function firstPlainSentence(definition, scopeNote = null) {
-  const def = typeof definition === 'string' ? definition.trim() : '';
-  if (!def) return typeof scopeNote === 'string' && scopeNote.trim() ? scopeNote.trim() : null;
-  const m = /^[^.!?]+[.!?]/.exec(def);
-  return m ? m[0].trim() : def;
-}
-
-function conceptLookup(store) {
-  const byId = new Map();
-  for (const [id, c] of staticConceptsMap()) {
-    byId.set(id, {
-      id,
-      label: c.prefLabel ?? id,
-      plain: firstPlainSentence(c.definition, c.scopeNote),
-      definition: c.definition ?? null,
-      scope_note: c.scopeNote ?? null,
-      uri: `cut0://concept/${id}`,
-    });
-  }
-  for (const row of store.db.prepare('SELECT id, label, data FROM concepts').all()) {
-    let d;
-    try { d = JSON.parse(row.data); } catch { d = {}; }
-    byId.set(row.id, {
-      id: row.id,
-      label: d.prefLabel ?? row.label ?? row.id,
-      plain: firstPlainSentence(d.definition, d.scopeNote),
-      definition: d.definition ?? null,
-      scope_note: d.scopeNote ?? null,
-      uri: `cut0://concept/${row.id}`,
-    });
-  }
-  return (id) => {
-    const k = String(id ?? '').trim().toLowerCase();
-    if (!k) return null;
-    return byId.get(k) ?? {
-      id: k,
-      label: k,
-      plain: null,
-      definition: null,
-      scope_note: null,
-      uri: `cut0://concept/${k}`,
-    };
-  };
-}
 
 function makeProvenanceHelper(store) {
   const roleCache = new Map();
@@ -358,6 +300,21 @@ function collectBranchMethods({ branch, sceneId, steps, links, lookupConcept, by
     }
   }
   return out;
+}
+
+function withMeasured(methods, found, lookupConcept) {
+  const by = new Map();
+  for (const t of found) { if (!by.has(t.concept)) by.set(t.concept, []); by.get(t.concept).push(t); }
+  const place = (t) => ({ ...(t.shots ? { shots: t.shots } : { shot: t.shot }), line: t.line, numbers: t.numbers });
+  const of = (id) => { const list = by.get(id); return { measured: !!list, ...(list ? { count: list.length, first: place(list[0]) } : {}) }; };
+  const said = new Set(methods.map((m) => m.concept));
+  return [
+    ...methods.map((m) => ({ ...m, ...of(m.concept) })),
+    ...FOUND.filter((id) => by.has(id) && !said.has(id)).map((id) => {
+      const c = lookupConcept(id);
+      return { concept: c.id, label: c.label, plain: c.plain, definition: c.definition, scope_note: c.scope_note, uri: c.uri, source: 'measured', by: { kind: 'cut0' }, at: null, ...of(id) };
+    }),
+  ];
 }
 
 function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
@@ -1396,7 +1353,15 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       ?? null;
   };
 
-  const publicArc = arc.map(({ _activeBranch, _critic, ...rest }) => rest);
+  const foundIn = (part) => {
+    const version = versionRef ?? (film.nodes.get(part.id)?.plays === 'pick' ? FILM : part._activeBranch?.id ?? FILM);
+    let read;
+    try { read = shotsOfVersion(store, project, version, { limit: 2000, techniques: true }, reader); } catch (e) { if (e instanceof Refusal) return []; throw e; }
+    const all = read.shots.filter((s) => version !== FILM || part.id === FILM || s.scene === part.id);
+    const here = new Set(all.map((s) => s.index));
+    return [...all.flatMap((s) => (s.techniques ?? []).map((t) => ({ ...t, shot: s.index - all[0].index + 1 }))), ...read.techniques.whole.filter((t) => t.shots.every((n) => here.has(n))).map((t) => ({ ...t, shots: t.shots.map((n) => n - all[0].index + 1) }))];
+  };
+  const publicArc = arc.map(({ _activeBranch, _critic, ...rest }) => ({ ...rest, methods: withMeasured(rest.methods, foundIn({ ...rest, _activeBranch }), lookupConcept) }));
   const totalDuration = round6(arc.reduce((acc, p) => acc + p.duration_s, 0));
   const premise = resolveFilmPremise(store, project, { reader, byOf, sentence });
 

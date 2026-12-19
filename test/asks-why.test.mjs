@@ -57,7 +57,7 @@ const reasons = (ids) => ids.filter((id) => reasonOf(f.d.store.getBranch(id))).l
 
 test('a version file saved without reasons: one line with the form, and the record says the reason once it is written', async () => {
   const one = await f.save('opening-v1', f.cut(['boat', 0, 4], ['gull', 1, 4]), { line: 'a quiet opening' });
-  assert.equal(await step([f.file('opening-v1')]), '', 'nothing is asked of one that gives its reasons');
+  assert.match(await step([f.file('opening-v1')]), /^cut0 checked b\d+ [^\n]*:\n- When a shot's sound starts before its picture [^\n]*$/, 'no reason is asked of one that gives them; how a file says where a sound starts is said once');
   const file = f.write('opening-v2', bare(['boat', 0, 3], ['rope', 1, 4], ['lamp', 2, 5]), { after: 'v1', line: undefined });
   const text = await step([file]);
   const two = f.branch('opening-v2');

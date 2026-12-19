@@ -25,7 +25,8 @@ import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 import { reviewVersion } from './critic.mjs';
 import { briefOpenNotes } from './notes.mjs';
-import { checkTargetLane } from './agent-asks.mjs';
+import { checkAskAt, checkTargetLane } from './agent-asks.mjs';
+import { askPoints } from './ask-techniques.mjs';
 import {
   ENV_KEEP, MANAGED_SETTINGS, FIREWORKS_URL, FIREWORKS_KEY_FILE, ROUTE_LOGIN, KEY_SHAPE,
   managedOf, providerOf, routeOf, fireworksKeyOf, buildChildEnv, inspectRouteProvider,
@@ -120,7 +121,7 @@ export const SYSTEM = {
 
 const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
 
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null, versionAnchor = null, askThread = null, history = [], openNotes = [] }) {
+export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null, versionAnchor = null, askThread = null, history = [], openNotes = [], means = null }) {
   const ph = phaseOf(mode, phase);
   const branchLine = branch && typeof branch === 'object'
     ? `Version: ${branch.id}${branch.label ? ` ("${branch.label}")` : ''}${branch.direction ? `, direction: "${branch.direction}"` : ''} (read cut0://branch/${branch.id})`
@@ -165,7 +166,7 @@ export function promptFor({ mode, phase = null, project, range = null, text, pla
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
     ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(branchLine ? [branchLine] : []), ...(range ? [`Range: ${range}`] : []),
-    'Request:', text,
+    'Request:', text, ...(means ? ['', `What cut0 reads in it: ${means}`] : []),
     ...historyLines,
     ...openNoteLines,
     ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
@@ -1038,8 +1039,12 @@ export function createRunner({
     }
   };
 
+  // A technique the request names, with its meaning, and the shot it points at (ask-techniques.mjs).
+  const meansOf = (r) => askPoints(store, r.project, { text: r.text, scene: r.work?.scene ?? null, branch: r.branch?.id ?? null, at: r.at ?? null }, { owner: false, seen: (_p, cls) => cls === 'D', speechSeen: () => false, shown: () => false })?.line ?? null;
+
   function start(body, internal = {}) {
     const r = check(body);
+    r.at = checkAskAt(body?.at, store, r.project);
     // The session alone starts a run within the saved limit, and nothing above it: raising that one is signed too.
     const saved = costLimit(store.settingsOf(r.project));
     if (r.ownLimit > saved && internal?.agreed !== true && store.hasPasskey()) {
@@ -1077,7 +1082,7 @@ export function createRunner({
       limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(againOf ? { again_of: againOf } : {}),
     }, { cls: 'P', model: r.model });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
-    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider) }));
+    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider), means: meansOf(r) }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     const paid = paidOf(r.provider, r.limitUsd);
     return {

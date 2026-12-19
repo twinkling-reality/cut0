@@ -420,7 +420,7 @@ function readShots(ask) {
     const gone = goneOf(since?.removed ?? [], s?.keeps?.broken, since?.before.keys ?? [], likedOf);
     const more = gone.length - (since?.removed.length ?? 0);
     const counts = since ? { ...since.counts, gone: since.counts.gone + more } : { gone: more, new: 0, changed: 0 };
-    return { list, total: Math.max(total, list.length), dur, fine, frame, start, from: num(s?.preview_from_s) ?? 0, since, gone, counts, shorter: shorterOf(s?.keeps?.broken), lock: lockBroken(s?.keeps) };
+    return { list, total: Math.max(total, list.length), dur, fine, frame, start, from: num(s?.preview_from_s) ?? 0, since, gone, counts, techniques: s?.techniques_changed ?? null, shorter: shorterOf(s?.keeps?.broken), lock: lockBroken(s?.keeps) };
   }, () => me.reads.get(ask) || false).then((x) => {
     if (R !== me || me.asked.get(ask) !== n) return;
     const mine = here()?.ask === ask;
@@ -617,10 +617,20 @@ function inMovie(s) {
 function shotAt(t) {
   return shotsHere().findIndex((s) => { const m = inMovie(s); return !!m && t >= m[0] - 1e-6 && t < m[1] - 1e-6; });
 }
-function seek(el, i) {
-  const m = inMovie(shotsHere()[i]);
-  const t = m ? Math.max(0, m[0] + 0.001) : 0;
-  if (Math.abs(el.currentTime - t) > 0.0005) el.currentTime = t;
+function seek(el, i, from = startOf(i)) {
+  if (Math.abs(el.currentTime - from) > 0.0005) el.currentTime = from;
+}
+const startOf = (i) => { const m = inMovie(shotsHere()[i]); return m ? Math.max(0, m[0] + 0.001) : 0; };
+// Where a shot is played from: its start, or for one whose technique is at its cut (the sound that comes in
+// before the picture) the moment the engine gives for it, some way into the shot before (play_from_s).
+// Until its own picture comes, it stays the shot in hand.
+function playFrom(i) {
+  const s = shotsHere()[i];
+  const start = startOf(i);
+  const from = standOut(usedBy(shotsHere()), s).slice(0, TECHNIQUES).map((t) => num(t.play_from_s)).filter((t) => t != null);
+  const early = from.length && timedShot(s) && inMovie(s) ? Math.max(0, start - Math.max(0, s.film_in_s - Math.min(...from))) : start;
+  R.movie.toward = early < start - 0.01 ? i : null;
+  return early;
 }
 function run(el) {
   el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
@@ -628,13 +638,18 @@ function run(el) {
   const me = R;
   const follow = () => {
     if (R !== me || !me.movie || me.movie.paused) return;
-    const i = shotAt(el.currentTime);
+    const to = me.movie.toward;
+    const early = to != null && el.currentTime < startOf(to) - 0.001;
+    if (!early) me.movie.toward = null;
+    const i = early ? to : shotAt(el.currentTime);
     if (i !== me.chosen) { me.chosen = i; reveal(); draw(); }
     me.raf = requestAnimationFrame(follow);
   };
   me.raf = requestAnimationFrame(follow);
 }
 // Space: the movie from the shot in hand (from its start with the version in hand, or with a shot
+// that has no time; from a little before it where its technique is at its cut), then pause and play
+// on. Where no shot is listed, none is marked and the version is read.
 function play() {
   closePanel();
   if (!shotsHere().length) return;
@@ -647,12 +662,16 @@ function play() {
   R.goneAt = -1;
   if (R.movie) {
     R.movie.paused = !R.movie.paused;
-    if (R.movie.paused) { el.pause(); cancelAnimationFrame(R.raf); } else run(el);
+    if (R.movie.paused) { el.pause(); cancelAnimationFrame(R.raf); } else {
+      // One chosen while it stood still has not been played yet.
+      if (R.chosen >= 0 && Math.abs(el.currentTime - startOf(R.chosen)) < 0.002) seek(el, R.chosen, playFrom(R.chosen));
+      run(el);
+    }
     draw();
     return;
   }
-  R.movie = { paused: false };
-  seek(el, R.chosen);
+  R.movie = { paused: false, toward: null };
+  seek(el, R.chosen, playFrom(R.chosen));
   run(el);
   draw();
 }
@@ -691,7 +710,10 @@ function choose(i) {
   if (i >= 0 && R.movie && !inMovie(shotsHere()[i])) stopMovie();
   R.chosen = i;
   R.goneAt = -1;
-  if (R.movie && R.video) seek(R.video.el, i);
+  if (R.movie && R.video) {
+    R.movie.toward = null;
+    seek(R.video.el, i, R.movie.paused ? startOf(i) : playFrom(i));
+  }
   reveal();
   draw();
 }
@@ -717,6 +739,17 @@ const nameOfBranch = (b) => {
   const at = b && readOf(here())?.since?.before;
   return rowOfBranch(b)?.name ?? (at && at.keys.includes(b) ? at.name : null);
 };
+const TECHNIQUES = 2;
+function techniquesOf(read, s) {
+  const { against = null, changes = [] } = read.techniques ?? {};
+  const named = (line) => (against ? line.replace(` in ${against} `, ` in ${nameOfBranch(against) ?? 'the version before'} `) : line);
+  const words = (label, line) => [{ text: label, name: true }, ` ${plain(named(line))}`];
+  const here = changes.filter((x) => x.shot === s.index);
+  return [
+    ...(Array.isArray(s.techniques) ? s.techniques : []).map((t) => words(t.label, here.find((x) => x.concept === t.concept)?.line ?? t.line)),
+    ...here.filter((x) => !x.now).map((x) => words(`No ${x.label} now`, x.line)),
+  ].slice(0, TECHNIQUES);
+}
 const keptRecord = (id) => R.keeps.kept.find((c) => c.id === id) ?? null;
 // When he kept a shot this version lost or cut short; and that the version changed since, when it is
 // the one he kept the shot from.
@@ -995,7 +1028,8 @@ function draw() {
   drawPanel(lay);
   R.k.askSoon();
 }
-const pieces = (v) => [v].flat().map((x) => (x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x));
+// A text in pieces, the ones in the fault colour marked so, and the name of a technique.
+const pieces = (v) => [v].flat().map((x) => (x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x.name ? h('b', { class: 'sv-named-one', text: x.text }) : x));
 let soon = 0;
 function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
 
@@ -1072,6 +1106,7 @@ function drawTiles(lay) {
   const gone = read?.gone ?? [];
   // Where most are kept the pictures say only their times; the facts say how many.
   const many = mostKept(here(), read) > 0;
+  const used = usedBy(list);
   // Which version the pictures are of: drawn afresh when it changes.
   if (space.dataset.of !== (R.key ?? '')) { for (const el of R.els.values()) el.remove(); R.els.clear(); space.dataset.of = R.key ?? ''; }
   const t = tileLay(lay);
@@ -1142,7 +1177,9 @@ function drawTiles(lay) {
       // "Kept, shorter" may run 8 past its place on each side, 4 beside another such line; where its
       // time does not fit too, the time gives way.
       const beside = his?.short && ((k > 0 && read.shorter.has(list[i - 1]?.index)) || (k < cols - 1 && read.shorter.has(list[i + 1]?.index)));
-      sayTile(el.lastChild, his?.short && lineWidth(`${at} Kept, shorter`) > cw + (beside ? 8 : 16) ? null : at, his);
+      // Its first technique by name, so that the shot that uses one is found with no press.
+      const name = lost || his || !timedShot(s) ? null : plain(standOut(used, s)[0]?.label);
+      sayTile(el.lastChild, his?.short && lineWidth(`${at} Kept, shorter`) > cw + (beside ? 8 : 16) ? null : at, his, name && lineWidth(`${at} ${name}`) <= cw + 8 ? name : null);
       const chosen = i === (lost ? R.goneAt : R.chosen);
       el.classList.toggle('chosen', chosen);
       Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${yOf(r)}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
@@ -1177,13 +1214,19 @@ function lineWidth(text) {
   if (!ink) { ink = document.createElement('canvas').getContext('2d'); ink.font = `500 11px ${getComputedStyle(document.documentElement).getPropertyValue('--face').trim() || 'sans-serif'}`; }
   return ink.measureText(text).width;
 }
+// The techniques that stand out on a shot: none that more than half of the version's shots use, and more
+// than four do. That is how the whole version is cut (to the beat), and is read on the shot in hand.
+const usedBy = (list) => { const n = new Map(); for (const s of list) for (const t of Array.isArray(s.techniques) ? s.techniques : []) n.set(t.concept, (n.get(t.concept) ?? 0) + 1); return { n, most: Math.max(4, list.length / 2) }; };
+const standOut = ({ n, most }, s) => (Array.isArray(s?.techniques) ? s.techniques : []).filter((t) => n.get(t.concept) <= most);
 // The one line under a picture: its time (or that it is gone), then "Kept", and "shorter" in the
-function sayTile(el, at, kept) {
-  const say = `${at ?? ''}|${kept ? (kept.short ? 'shorter' : 'kept') : ''}`;
+// fault colour where this version cuts the kept shot short, else the name of the technique it uses where
+// that fits. Written only when it changes.
+function sayTile(el, at, kept, name = null) {
+  const say = `${at ?? ''}|${kept ? (kept.short ? 'shorter' : 'kept') : name ?? ''}`;
   if (el.dataset.say === say) return;
   el.dataset.say = say;
-  el.classList.toggle('long', !!kept?.short || at === ASKED_BACK);
-  el.replaceChildren(...[at, at && kept && ' ', kept && h('span', { class: 'sv-kept', text: 'Kept' }), kept?.short && ', ', kept?.short && h('span', { class: 'sv-fault', text: 'shorter' })].filter(Boolean));
+  el.classList.toggle('long', !!kept?.short || !!name || at === ASKED_BACK);
+  el.replaceChildren(...[at, at && kept && ' ', kept && h('span', { class: 'sv-kept', text: 'Kept' }), kept?.short && ', ', kept?.short && h('span', { class: 'sv-fault', text: 'shorter' }), name && ' ', name && h('span', { class: 'sv-uses', text: name })].filter(Boolean));
 }
 // Keeps the shot in hand in view, scrolling only as far as it must, to where a row of pictures
 // starts, so none is cut through at the top.
@@ -1270,7 +1313,9 @@ function wordsOf(row) {
     const his = keptHere(row, read, s);
     const lose = his?.short ?? null;
     facts.push(lose ? ['Lost', [...lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `, since ${nameOfBranch(lose.stood.version)}`].filter(Boolean), 'lost'] : ['Change', changeOf(s, read.frame), 'change'],
-      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
+      ...techniquesOf(read, s).map((t, i) => [i ? 'Also' : 'Technique', t, i ? 'also' : 'technique']),
+      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method) ? `${said(s.method).replace(/\.$/, '')} (says its agent)` : null, 'method'],
+      ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
     const x = R.extras.get(v.id) ?? R.extras.get(v.branch) ?? {};
@@ -1327,6 +1372,7 @@ function wordsOf(row) {
   const rows = facts.filter(([, b]) => b?.length);
   // Eight at most at rest, as on the film: where it comes from gives way.
   if (rows.length > 8 && rows.at(-1)[2] === 'from') rows.pop();
+  for (const id of ['also', 'part']) if (rows.length > 8 && rows.some((r) => r[2] === id)) rows.splice(rows.findIndex((r) => r[2] === id), 1);
   for (const [a, b, id] of rows) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: TWO_LINES.has(id) ? 'two' : null }, ...pieces(b)));
   if (dl.childElementCount) kids.push(dl);
   return kids.filter(Boolean);

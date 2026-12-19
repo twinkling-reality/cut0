@@ -47,9 +47,10 @@ const kindOf = (ext) => (VIDEO_EXT.has(ext) ? 'video' : STILL_EXT.has(ext) ? 'im
 
 // What a state of a file plays, in one text: the same text, the same cut. A shot that names no
 // piece (black, a title) is known by what it says. A rendered piece is its file: to say what is inside
+// it changes nothing that is played. Where a shot's sound lies is part of it when the file says so.
 const playKey = (v) => sha(JSON.stringify([
   v.fps ?? null, v.titles ?? null, v.pieces?.map(({ shots: _inside, ...p }) => p) ?? null,
-  (v.shots ?? []).map((s) => [s.media ?? s.asset ?? `nothing named ${s.what ?? ''}`, s.in ?? null, s.out ?? null, s.rec ?? null, s.unusable ? 1 : 0, ...SHOWN.map((k) => s[k] ?? null)]),
+  (v.shots ?? []).map((s) => [s.media ?? s.asset ?? `nothing named ${s.what ?? ''}`, s.in ?? null, s.out ?? null, s.rec ?? null, s.unusable ? 1 : 0, ...SHOWN.map((k) => s[k] ?? null), ...(s.sound_in === undefined && s.sound_out === undefined ? [] : [[s.sound_in ?? null, s.sound_out ?? null]])]),
 ]));
 
 // When something was said: the event that holds it, and the time it was said when a relay wrote it
@@ -338,6 +339,9 @@ function createVersionShots(store) {
   // A state of a file as a cut of cut0's own clips: { ranges, duration_s, refused }. The ranges are
   // what plays when cut0 has every clip and each source range is as long as the shot's place; else
   // there are none, duration_s is the length the file gives, and refused says in plain words what
+  // was wrong when no clip was missing. sounds, beside the ranges and only when the file gives any:
+  // where each shot's own sound starts and ends in its clip, null as far as it is not said.
+  // state: { project, shots, fps?, fcp? }.
   function cutOf(state) {
     const shots = matched(state);
     const place = placeOf(state.project, shots, state.fps ?? null, state.fcp?.sequence ?? null);
@@ -354,7 +358,8 @@ function createVersionShots(store) {
         const r = parseSubject({ asset: s.asset, in: s.in, out: s.out }, { project: state.project, getAsset }, `ranges[${i}]`);
         return { uri: r.subject, asset: r.about.asset, in: r.about.in, out: r.about.out };
       });
-      return { ranges, duration_s: round6(ranges.reduce((n, r) => n + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0)), refused: null };
+      const sounds = shots.map((s) => (s.sound_in === undefined && s.sound_out === undefined ? null : { in: s.sound_in ?? null, out: s.sound_out ?? null }));
+      return { ranges, ...(sounds.some(Boolean) ? { sounds } : {}), duration_s: round6(ranges.reduce((n, r) => n + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0)), refused: null };
     } catch (e) {
       if (!(e instanceof Refusal)) throw e;
       return none(e.problems.map((p) => p.fix).join(' ').slice(0, 600));
@@ -622,6 +627,8 @@ function createVersionShots(store) {
     sync, versions, revision: () => revision,
     clipMatch, clipOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
+    // The state of a file an event holds, as a pin (pinOf) names it.
+    stateOf: (event) => stateAt({ event }),
     playing, played, pinOf, spansOf, filedAt, shownBy, pastShots, changedSince, branchOfOption,
   };
 }

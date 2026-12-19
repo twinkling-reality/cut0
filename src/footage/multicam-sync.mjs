@@ -1,6 +1,7 @@
 import { round6, rangeUri } from '../records.mjs';
 import { overlaps } from '../holds.mjs';
-import { continuityOf } from '../continuity.mjs';
+import { Refusal } from '../refusal.mjs';
+import { shotsOfVersion } from '../shots.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, OPENING_ENV_LABELS, NAT_SOUND_LABELS, round2, round3, labelWays,
 } from './common.mjs';
@@ -237,23 +238,22 @@ export function measureConceptLinks(store, project, { concept = null, limitPerCo
     }
   }
 
+  // What cut0 finds in the film as it plays now (techniques.mjs): the shot it is on, the most telling there first.
   try {
-    const cont = continuityOf(store, project, { reader });
-    for (const cut of cont.beat_sync?.aligned_cuts ?? []) {
-      if (!cut.to_asset) continue;
-      const inS = cut.to_source_in_s ?? 0;
-      push('cut-on-beat', {
-        asset: cut.to_asset,
-        from_s: inS,
-        to_s: round6(inS + 0.5),
-        subject: rangeUri(cut.to_asset, String(inS), String(round6(inS + 0.5))),
-        label: `beat cut at film ${cut.film_at_s}s (${cut.offset_frames} frames${cut.is_downbeat ? ', downbeat' : ''})`,
-        raw: { film_at_s: cut.film_at_s, nearest_beat_s: cut.nearest_beat_s, offset_s: cut.offset_s, offset_frames: cut.offset_frames, is_downbeat: cut.is_downbeat },
-        analyzer: { name: 'cut0.continuity', version: DERIVED_ANALYZER_VERSION },
-        _score: (cut.is_downbeat ? 2 : 1) / (1 + Math.abs(cut.offset_frames ?? 1)),
-      });
+    for (const shot of shotsOfVersion(store, project, 'film', { limit: 2000, techniques: true }, reader).shots) {
+      if (!shot.clip || !(shot.source_out_s > shot.source_in_s)) continue;
+      for (const [k, t] of (shot.techniques ?? []).entries()) {
+        push(t.concept, {
+          asset: shot.clip, from_s: shot.source_in_s, to_s: shot.source_out_s,
+          subject: rangeUri(shot.clip, String(shot.source_in_s), String(shot.source_out_s)),
+          label: `shot ${shot.index} of the film: ${t.line}`,
+          raw: { film_at_s: t.at_s, shot: shot.index, ...t.numbers },
+          analyzer: { name: 'cut0.techniques', version: DERIVED_ANALYZER_VERSION },
+          _score: 1000 - k,
+        });
+      }
     }
-  } catch { /* ignore if project has no scenes/timelines */ }
+  } catch (e) { if (!(e instanceof Refusal)) throw e; /* a project with no film yet */ }
 
   const out = [];
   let totalLinkedConcepts = 0;

@@ -301,7 +301,7 @@ export function createPreviews({
     if (side.kind === 'branch') {
       const b = store.getBranch(side.branch);
       const then = side.state ? shots.played(side.branch, saidWhen(side.state)) : null;
-      return rangesVersion(viewStore, (then ?? b).ranges, { playable, song: b.song, sequence });
+      return rangesVersion(viewStore, (then ?? b).ranges, { playable, song: b.song, sequence, sounds: then?.sounds });
     }
     if (side.kind === 'option') {
       const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);

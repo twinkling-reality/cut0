@@ -127,6 +127,22 @@ out says nothing about it:
 | `speed` | Its speed in percent, as a number or as text (`"50"`, `"50%"`). | `speed`, a number. |
 | `reframe` | Where the picture is centred over the shot: text `"seconds:centre;seconds:centre"` (`"0:0.5;1.5:0.3"`) or a list of `{"at_s", "y", "x"}` with `x` optional. `y` runs from 0 at the top to 1 at the bottom, `x` from 0 at the left to 1 at the right. | `reframe`: a list of `{at_s, y, x}`. |
 
+A shot may say where its own sound starts and ends:
+
+| On a shot | What the file gives | Kept as |
+| --- | --- | --- |
+| `sound_in` | Where its sound starts, in seconds into the clip, like `in`. Smaller than `in` when the sound is heard before the picture is seen (a J-cut). | `sound_in`, a number. |
+| `sound_out` | Where its sound ends, in seconds into the clip, like `out`. Larger than `out` when the sound goes on under the next shot (an L-cut). | `sound_out`, a number. |
+
+Give them on every shot you know them for, also where the sound is cut with the picture (`sound_in` the
+same as `in`): only then can cut0 say that two versions differ in it. Left out, where the sound starts
+or ends is not known, and cut0 says nothing of it, never that there is no J-cut. A value that is no
+number, or that leaves no sound under the picture, is named in `left_out`. When the owner asks for a
+J-cut or an L-cut where the file leaves it out, the ask tells the agent which of the two to give on
+which shot. A chat that [hears cut0 by itself](agents-hear-by-themselves.md) is told of the two once, with
+the first version it saves that gives neither. The movie cut0 makes of a version plays them. See
+[Techniques](../reference/techniques.md).
+
 The version may give three lists, each in the version's own clock (seconds in its movie), and
 may name its edit table:
 

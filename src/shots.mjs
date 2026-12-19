@@ -14,12 +14,18 @@ import { round6 } from './records.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, resolveRef, expandSegments } from './compare.mjs';
+import { createProjectContext, filmForReader, resolveRef, expandSegments, sameShots } from './compare.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { underHold } from './holds.mjs';
 import { rateFor } from './frame-rate.mjs';
 import { forgettable } from './newest.mjs';
 import { facesOfFrame, saliencyOfFrame } from './face-box.mjs';
+import { loadShotSignals } from './shot-signals.mjs';
+import { byShot, ofWhole, countsOf, differences } from './techniques.mjs';
+import { techniquesIn } from './version-techniques.mjs';
+import { seconds } from './time.mjs';
+
+export { loadShotSignals };
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const shotsCache = forgettable();
@@ -47,25 +53,6 @@ function resolvePartOrVersionRef(store, project, rawRef) {
   const hit = rows.find((r) => (r.key && r.key.toLowerCase() === low) || (r.name && r.name.toLowerCase() === low));
   if (hit) return hit.id;
   return ref;
-}
-
-export function loadShotSignals(db, project, assetIds) {
-  const map = new Map();
-  if (!assetIds.size) return map;
-  const ids = [...assetIds];
-  const ph = ids.map(() => '?').join(',');
-  const rows = db.prepare(`
-    SELECT asset, name, value FROM observations
-    WHERE project = ? AND asset IN (${ph}) AND name IN ('vision.frames', 'motion.ydif', 'loudness.momentary')
-    ORDER BY event DESC
-  `).all(project, ...ids);
-  for (const r of rows) {
-    let m = map.get(r.asset);
-    if (!m) { m = new Map(); map.set(r.asset, m); }
-    if (m.has(r.name)) continue;
-    try { m.set(r.name, JSON.parse(r.value)); } catch { /* ignore */ }
-  }
-  return map;
 }
 
 // Compute the best action frame timestamp inside [srcIn, srcOut] for one shot.
@@ -208,7 +195,37 @@ export function parseShotsQuery(q) {
   return { version: version || part || FILM, limit };
 }
 
+// opts.techniques: also what cut0 finds of the editing techniques in it (techniques.mjs), on the shots
+// and for the version as a whole.
 export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, reader = OWNER_READER) {
+  const entry = versionEntry(store, project, versionRaw, reader, !!opts.techniques);
+  const full = opts.techniques ? (entry.told ??= { ...withTechniques(entry.full, entry.read), ...againstBefore(store, project, entry, reader) }) : entry.full;
+  const limit = opts.limit ?? 1000;
+  if (full.shots.length <= limit) return full;
+  return { ...full, shots: full.shots.slice(0, limit) };
+}
+// What cut0 finds at a shot where a technique is not: { line }, or null when it cannot tell.
+export function settledIn(store, project, versionRaw, shot, concept, reader = OWNER_READER) {
+  const x = versionEntry(store, project, versionRaw, reader, true).read.settled.get(shot)?.get(concept);
+  return x ? { line: x.line } : null;
+}
+// For a version made from another: how it differs from that one in its techniques, shot by shot.
+function againstBefore(store, project, entry, reader) {
+  const before = /^b\d+$/.test(entry.full.version) ? store.getBranch(entry.full.version)?.parent ?? null : null;
+  if (!before) return {};
+  try {
+    const was = versionEntry(store, project, before, reader, true);
+    return { techniques_changed: { against: before, changes: differences(was.read, entry.read, sameShots(was.active, entry.active), before).map(changeSaid) } };
+  } catch (e) { if (e instanceof Refusal) return {}; throw e; }
+}
+// A change as it stands with the shots of the newer version.
+export const changeSaid = ({ shot_a: was, shot_b: shot, in_a: before, in_b: now, a: _a, b: _b, ...x }) => ({ ...x, shot, was, before, now });
+export function withTechniques(full, read) {
+  const on = byShot(read);
+  return { ...full, techniques: { counts: countsOf(read), whole: ofWhole(read) }, shots: full.shots.map((s) => (on.has(s.index) && !s.withheld ? { ...s, techniques: on.get(s.index) } : s)) };
+}
+
+function versionEntry(store, project, versionRaw, reader, techniques) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -221,17 +238,17 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
   const head = store.head?.()?.hash ?? null;
   const visKey = `${project}\0${ref}\0${isOwner ? 'owner' : `agent:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}`;
 
-  let fullResult = null;
+  let result = null;
   if (head) {
     let entry = shotsCache.get(store);
     if (!entry || entry.head !== head) {
       entry = { head, byKey: new Map() };
       shotsCache.set(store, entry);
     }
-    fullResult = entry.byKey.get(visKey) ?? null;
+    result = entry.byKey.get(visKey) ?? null;
   }
 
-  if (!fullResult) {
+  if (!result || (techniques && !result.read)) {
     const ctx = createProjectContext(store, project, reader);
     const film = filmForReader(ctx);
     const copyIdx = copyIndexOf(store, project);
@@ -245,6 +262,9 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
     let totalDur = ZERO;
     let resolvedScene = null;
     let resolvedVersion = null;
+    // The version's sound, what lies over it, its transitions and songs, and the parts it is made of.
+    let tl = null;
+    let parts = null;
     const opsCounter = { count: 0 };
 
     if (ref === FILM || /^sc\d+(?:-\d+)?$/.test(ref)) {
@@ -262,20 +282,33 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       };
       walk(top);
       let cursor = ZERO;
+      tl = { audioTracks: [], overlays: [], transitions: [], songs: [] };
+      parts = [];
       for (const n of leaves) {
         const startAt = top.id === FILM ? (n.film_in ?? cursor) : cursor;
         const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
         if (!rate && exp.rate) rate = exp.rate;
         for (const it of exp.items) items.push({ ...it, _version: n.pick?.version?.branch ?? null });
         cursor = startAt.add(exp.duration);
+        for (const k of ['audioTracks', 'overlays', 'transitions']) tl[k].push(...exp[k]);
+        const playing = n.pick?.version?.branch ?? null;
+        parts.push({ at: startAt.toNumber(), end: cursor.toNumber(), version: playing, pinned: n.pick?.pinned ?? null });
+        // The song of the version that plays in the part, for as long as the part lasts.
+        const picked = playing ? (film.branchesById?.get(playing) ?? store.getBranch(playing)) : null;
+        if (picked?.song && (isOwner || reader.seen?.(project, picked.class))) {
+          const filmIn = startAt.add(seconds(picked.song.film_in ?? 0));
+          if (filmIn.cmp(cursor) < 0) tl.songs.push({ asset: picked.song.asset, songIn: seconds(picked.song.song_in ?? 0), filmIn, filmOut: cursor });
+        }
       }
       totalDur = cursor;
+      tl.duration = totalDur;
       resolvedScene = top.id === FILM ? null : top.id;
     } else {
       const resolved = resolveRef(ctx, film, ref, 'version', { scope });
       items = resolved.items;
       rate = resolved.rate;
       totalDur = resolved.duration;
+      tl = resolved;
       resolvedScene = resolved.scene ?? null;
       resolvedVersion = resolved.kind === 'branch' ? resolved.ref : null;
     }
@@ -370,7 +403,7 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       });
     }
 
-    fullResult = {
+    const fullResult = {
       project,
       version: ref,
       scene: resolvedScene,
@@ -385,12 +418,11 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
       line: `${shots.length} shot${shots.length === 1 ? '' : 's'} in film order for ${ref} (${round6(totalDur.toNumber())} s${fps ? ` at ${fps} fps` : ', no frame rate'}).`,
     };
 
-    if (head) shotsCache.get(store)?.byKey.set(visKey, fullResult);
+    const read = techniques ? techniquesIn({ store, project, ctx, film, ref, scene: resolvedScene, tl, active, sigMap, copies: copyIdx, fps: exactRate, parts }) : null;
+    result = { full: fullResult, read, active: read ? active : null, told: null };
+    if (head) shotsCache.get(store)?.byKey.set(visKey, result);
   }
-
-  const limit = opts.limit ?? 1000;
-  if (fullResult.shots.length <= limit) return fullResult;
-  return { ...fullResult, shots: fullResult.shots.slice(0, limit) };
+  return result;
 }
 
 // followed: the work folders (work-folders/follower.mjs), whose versions list their shots as their
@@ -408,7 +440,7 @@ export function createShotsViews({ store, followed = null, keeps, against }) {
       const project = q.get('project');
       checkProjectId(project, 'project');
       const { version, limit } = parseShotsQuery(q);
-      const read = followed?.shots(project, version, { limit }) ?? shotsOfVersion(store, project, version, { limit }, OWNER_READER);
+      const read = followed?.shots(project, version, { limit }) ?? shotsOfVersion(store, project, version, { limit, techniques: true }, OWNER_READER);
       if (!/^b\d+$/.test(String(read.version ?? ''))) return read;
       // What this version does to what the owner keeps, and which kept shots each of its shots holds.
       const view = keeps.viewFor(project);

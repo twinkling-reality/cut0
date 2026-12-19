@@ -153,12 +153,16 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
 // the range; with no read it plays black and silent. A still or a file of unknown length given
 // whole has no length to lay: it is left out. A song under it is not laid in, as its in-point is a
 // film time. notes says what is left out.
-export function rangesVersion(store, ranges, { playable = () => true, song = null, sequence = () => null } = {}) {
+// sounds: for each range, where its own sound starts and ends in its file ({ in, out }, each null where
+// it is with the picture): that sound plays over its own time, under the ranges beside it too, as a
+// split edit of a sequence does.
+export function rangesVersion(store, ranges, { playable = () => true, song = null, sequence = () => null, sounds = null } = {}) {
   let at = ZERO;
   let size = null;
   let rate = null;
   const items = [];
   const notes = [];
+  const apart = [];
   ranges.forEach((x, i) => {
     const r = rangeOf(x);
     const asset = r && ASSET_ID.test(String(r.asset)) ? store.getAsset(r.asset) : null;
@@ -177,9 +181,20 @@ export function rangesVersion(store, ranges, { playable = () => true, song = nul
     else {
       const span = blankItem({ id: String(i + 1), at, end: at.add(to.sub(from)) });
       items.push(asset?.type === 'sequence' ? { ...span, kind: 'sequence', opaque: true, sequence: asset.id } : withFile(span, asset, from, { playable }));
+      if (sounds?.[i] && items.at(-1).sound) apart.push({ it: items.at(-1), asset, from, to, sound: sounds[i] });
     }
     at = at.add(to.sub(from));
   });
+  for (const { it, asset, from, to, sound } of apart) {
+    const a = sound.in === null ? from : seconds(sound.in);
+    const b = qmin(sound.out === null ? to : seconds(sound.out), lengthOf(asset) ?? to);
+    const start = qmax(ZERO, it.at.add(a.sub(from)));
+    const end = qmin(at, it.at.add(b.sub(from)));
+    if (end.cmp(start) <= 0) continue;
+    const part = withFile(blankItem({ id: `${it.id}#sound`, kind: 'component', at: start, end }), asset, from.add(start.sub(it.at)), { playable });
+    items.push({ ...part, picture: false, still: false, splitOf: it.id });
+    Object.assign(it, { sound: false, split: true });
+  }
   if (song) notes.push(`${OWN_SONG} ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`);
   return { kind: 'ranges', rate, size, length: at, items, notes };
 }

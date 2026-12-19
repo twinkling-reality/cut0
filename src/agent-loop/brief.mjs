@@ -126,7 +126,7 @@ export function createBrief({ store, graph, follows, news, carries, aside }) {
 
     const asks = graph.openAsks(project, { lane, scene: on });
     if (asks.length) {
-      const first = note(within(asks.map((a) => `- ${a.id} (${clock(a.time)}): ${a.shot_back ? news.asking(a, say, 'the owner').replace(/^the owner asks for /, '') : quoted(a.text, RULING)}`), share.asks));
+      const first = note(within(asks.map((a) => `- ${a.id} (${clock(a.time)}): ${a.shot_back ? news.asking(a, say, 'the owner').replace(/^the owner asks for /, '') : `${quoted(a.text, RULING)}${a.means ? ` ${a.means}` : ''}`}`), share.asks));
       out.push(`The owner waits for ${plural(asks.length, 'answer')} (answers_asks with its id, in propose or board_post):`, ...first);
       if (asks.length > first.length) out.push(`${asks.length - first.length} more are in lane_resume.`);
     }

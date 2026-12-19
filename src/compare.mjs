@@ -20,6 +20,10 @@ import { round6 } from './records.mjs';
 import { shownIn } from './reasons.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { copyIndexOf } from './copies.mjs';
+import { rateFor } from './frame-rate.mjs';
+import { countsOf, differences } from './techniques.mjs';
+import { techniquesIn } from './version-techniques.mjs';
 import {
   BEAT_TOL_FRAMES, qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts,
   loudnessOnSpan, clipLoudness, collectTimelineBeats, nearestTime, beatTolerance, resolveRef,
@@ -105,6 +109,12 @@ function matchShots(shotsA, shotsB) {
     pairs.push({ id: pairs.length + 1, a: c.a, b: c.b });
   }
   return { pairs, usedA, usedB };
+}
+
+// Which shots of two lists are the same shot, as their places in the two ([1, 1] is the first of both).
+export function sameShots(listA, listB) {
+  const number = (list) => list.map((it, index) => ({ ...it, index }));
+  return matchShots(number(listA), number(listB)).pairs.map((p) => [p.a.index + 1, p.b.index + 1]);
 }
 
 function framesDelta(q, rate) {
@@ -226,7 +236,8 @@ function computeLoudnessForTimeline(ctx, tl) {
 
 // ---------- Public API ----------
 
-export function compareVersions(store, project, refA, refB, { reader } = {}) {
+// techniques: also how the two differ in the techniques cut0 finds in them (version-techniques.mjs).
+export function compareVersions(store, project, refA, refB, { reader, techniques = false } = {}) {
   if (!reader) throw new Error('compareVersions needs a reader');
   checkProjectId(project, 'project');
   const scope = !reader.owner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -381,6 +392,15 @@ export function compareVersions(store, project, refA, refB, { reader } = {}) {
   });
 
   const deltaS = round6(durDeltaQ.toNumber());
+  let found = null;
+  if (techniques) {
+    const copies = copyIndexOf(store, project);
+    const inFilmOrder = (list) => [...list].sort((x, y) => x.at.cmp(y.at) || x.end.cmp(y.end));
+    const [a, b] = [[tlA, inFilmOrder(shotsA)], [tlB, inFilmOrder(shotsB)]].map(([tl, active]) => ({
+      active, read: techniquesIn({ store, project, ctx, film, ref: tl.ref, scene: tl.scene ?? null, tl, active, copies, fps: rateFor(store, project, tl.rate).fps }),
+    }));
+    found = { a: countsOf(a.read), b: countsOf(b.read), changes: differences(a.read, b.read, pairs.map((p) => [a.active.indexOf(p.a) + 1, b.active.indexOf(p.b) + 1]), tlA.kind === 'sequence' ? 'the other' : tlA.ref) };
+  }
   return {
     project,
     a: sideSummary(tlA),
@@ -395,6 +415,7 @@ export function compareVersions(store, project, refA, refB, { reader } = {}) {
     avg_shot_s,
     beat_alignment,
     loudness_delta_lu,
+    ...(found ? { techniques: found } : {}),
     line: `${tlA.ref} vs ${tlB.ref}: ${deltaS >= 0 ? '+' : ''}${deltaS} s, +${clips_added.length} added, -${clips_removed.length} removed, ${clips_reordered.length} reordered, ${clips_trimmed.length} trimmed.`,
   };
 }
@@ -404,7 +425,7 @@ export function createCompare({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/compare') return undefined;
-      return compareVersions(store, q.get('project'), q.get('a'), q.get('b'), { reader: OWNER_READER });
+      return compareVersions(store, q.get('project'), q.get('a'), q.get('b'), { reader: OWNER_READER, techniques: true });
     },
   };
 }

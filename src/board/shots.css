@@ -48,10 +48,14 @@
    place runs a little past it on both sides (14 each), where its neighbours have room. A fact that
    holds a name or an agent's words takes two lines at most, then dots, as on the film. */
 .shots-view .sv-tile .sv-kept { font-weight: 600; color: var(--ink); }
+/* The technique a shot uses, after its time: the first ink, in the line's own weight. */
+.shots-view .sv-tile .sv-uses { color: var(--ink); }
 .shots-view .sv-tile .sv-tile-at.long { left: -14px; right: -14px; }
 .shots-view .sv-named { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
 .shots-view .sv-named .grp-text { flex: 0 1 auto; }
 .shots-view .sv-locked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); font-weight: 400; }
+/* A technique's name before its line (shots.js techniquesOf): the strong weight, as the shot's own name. */
+.shots-view .sv-rows .sv-named-one { margin-right: 4px; font-weight: 600; }
 .shots-view .sv-rows dd.two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 /* The one panel (chapters-ask.js, its look in chapters.css) in the right box. */
 .shots-view .sv-ask { inset: 0; pointer-events: none; }

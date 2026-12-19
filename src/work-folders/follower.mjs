@@ -45,10 +45,13 @@ import { keyIn } from '../own-keys.mjs';
 import { FILE_STATE, saidWhen, versionShotsOf } from '../version-shots.mjs';
 import { shownIn, HIDDEN } from '../reasons.mjs';
 import { NO_LINE, reasonOf } from '../says-why.mjs';
-import { createProjectContext } from '../compare.mjs';
-import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
+import { createProjectContext, filmForReader } from '../compare.mjs';
+import { loadShotSignals, computeActionFrame, computeShotCrop, changeSaid, withTechniques } from '../shots.mjs';
+import { kindsOf } from '../preview-plan.mjs';
+import { differences } from '../techniques.mjs';
+import { filmTimes, knowsSound, techniquesInFile } from '../version-techniques.mjs';
 import { folderNameOf } from '../claude-code/places.mjs';
-import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
+import { SOURCE, previewId, validateWorkFolder, readSwitches } from './settings.mjs';
 import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
@@ -87,7 +90,7 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const versionId = (root, rel) => `wf${sha(`${root}\0${rel}`).slice(0, 12)}`;
-export const previewId = (id) => `v${sha(`${SOURCE}\0${id}`).slice(0, 16)}`;
+export { previewId };
 
 export function createWorkFolders({
   store, dataDir, keyDir = null, previews = null, log = () => {}, everyMs = 2000, settleMs = 250,
@@ -1158,6 +1161,16 @@ export function createWorkFolders({
     };
   }
 
+  // What cut0 finds of the editing techniques in a followed version, kept until the log or a file moves.
+  const techniquesRead = { key: null, map: new Map() };
+  function techniquesOf(v, ctx, film, sigMap = null) {
+    const key = `${store.head().hash}\0${ver}`;
+    if (techniquesRead.key !== key) { techniquesRead.key = key; techniquesRead.map = new Map(); }
+    const p = state.previews[v.id];
+    if (!techniquesRead.map.has(v.id)) techniquesRead.map.set(v.id, techniquesInFile({ store, ctx, film, v, signals: sigMap, movieFps: typeof p?.fps === 'number' && p.fps > 0 ? p.fps : null }));
+    return techniquesRead.map.get(v.id);
+  }
+
   // The shots of a followed version, in the order the file gives them: null when the version asked
   // for is not a followed one (the caller then reads it as any other version).
   const shotsCache = { key: null, map: new Map() };
@@ -1184,22 +1197,14 @@ export function createWorkFolders({
       const fps = place.placed ? place.fps : movieFps;
       // The movie begins this far into the part: at its start unless the file says otherwise.
       const from = v.preview_from_s ?? 0;
-      let at = 0;
-      let stop = null;
+      const { times, length, stop } = filmTimes(list, place);
       const out = list.map((s, i) => {
         const has = timed(s);
-        let filmIn;
-        let filmOut;
+        const [filmIn, filmOut] = times[i];
         let frames = {};
         if (place.placed) {
-          filmIn = round6((s.rec[0] - place.first) / fps);
-          filmOut = round6((s.rec[1] - place.first) / fps);
           frames = { part_in_frame: s.rec[0], part_out_frame: s.rec[1], film_in_frame: s.rec[0] - place.first, film_out_frame: s.rec[1] - place.first, film_frames: s.rec[1] - s.rec[0], fps: round6(fps) };
         } else {
-          filmIn = at === null ? null : round6(at);
-          if (at !== null && has) at += s.out - s.in;
-          else if (at !== null) { at = null; stop = i + 1; }
-          filmOut = at === null ? null : round6(at);
           if (fps && filmIn !== null && filmOut !== null) frames = { film_in_frame: Math.round(filmIn * fps), film_out_frame: Math.round(filmOut * fps), film_frames: Math.max(0, Math.round(filmOut * fps) - Math.round(filmIn * fps)), fps };
         }
         const partIn = place.placed ? round6(s.rec[0] / fps) : null;
@@ -1242,7 +1247,6 @@ export function createWorkFolders({
       const missing = out.filter((s) => s.missing).length;
       const unusable = out.filter((s) => s.unusable).length;
       const absent = missing - unusable;
-      const length = place.placed ? round6((place.last - place.first) / fps) : at === null ? null : round6(at);
       const start = place.placed ? round6(place.first / fps) : null;
       full = {
         project, version: v.branch ?? v.id, scene: v.scene ?? null,
@@ -1266,6 +1270,11 @@ export function createWorkFolders({
           + (since.lost.length ? `; ${likedLine(v, since)}` : '')
           + (since.link.line ? `; ${since.link.line}` : '') + '.',
       };
+      const film = filmForReader(ctx);
+      const read = techniquesOf(v, ctx, film, sigMap);
+      full = withTechniques(full, read);
+      // Against the version before, shot by shot, where both are known.
+      if (since.link.before) full.techniques_changed = { against: since.link.before.branch ?? since.link.before.id, changes: differences(techniquesOf(since.link.before, ctx, film), read, since.link.to.flatMap((j, i) => (j === null ? [] : [[j + 1, i + 1]])), since.link.before.version).map(changeSaid) };
       shotsCache.map.set(v.id, full);
     }
     // Its movie is looked up at each read: a signed address is never handed out stale.
@@ -1389,6 +1398,16 @@ export function createWorkFolders({
         movie: m && m.status !== 'pending' ? { findings: m.total ?? 0, kinds: m.kinds ?? {} } : null,
         kept: parts.kept(project, v),
       };
+    },
+    // Whether a version's file says of no shot where its sound starts or ends, and nothing else tells cut0:
+    // its clips have sound, and no Final Cut project it names holds the same cut.
+    soundUnsaid(project, branch) {
+      const v = ofBranch(branch);
+      if (!v || v.project !== project || v.shots.length < 2 || v.shots.some((s) => s.sound_in !== undefined || s.sound_out !== undefined)) return false;
+      if (!matched(v).some((s) => s.asset && kindsOf(store.getAsset(s.asset)).sound)) return false;
+      if (!v.fcp?.sequence) return true;
+      const ctx = createProjectContext(store, project, OWNER_READER);
+      return !knowsSound(techniquesOf(v, ctx, filmForReader(ctx)));
     },
     unplaced(project) {
       return [...versions.values()].filter((v) => v.project === project && !v.branch).map((v) => ({

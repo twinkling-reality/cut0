@@ -869,7 +869,9 @@ function panelOf(st, ch) {
   let exchanges = [];
   // A verdict shows no exchange: the facts row Verdict beside it says the current one.
   if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: hearsOf(st) });
-  return { about: v && mode !== 'version' ? v.label : node.name, to, exchanges, cost: mode === 'ask' && to.kind === 'cut0' ? costWords(st.cost) : null };
+  // An ask made at a place in what played says which, so that "here" is seen to be it.
+  const at = mode === 'ask' && st.ask.stood ? ` at ${Math.floor(st.ask.stood.s / 60)}:${String(Math.floor(st.ask.stood.s % 60)).padStart(2, '0')}` : '';
+  return { about: `${v && mode !== 'version' ? v.label : node.name}${at}`, to, exchanges, cost: mode === 'ask' && to.kind === 'cut0' ? costWords(st.cost) : null };
 }
 // Who answers, on whose account and up to how much, in the engine's one line (run-cost.mjs), or that none
 // can: nothing while it is being read, and said when it could not be.
@@ -985,7 +987,9 @@ export function readingOf(st, ch, on = null, playing = false) {
     const v = ch.version;
     const state = stateOf(v, ch.part.node, true);
     const exPart = Array.isArray(st.explain?.film?.arc) ? st.explain.film.arc.find((p) => p?.id === ch.part.id) ?? null : null;
-    const methods = Array.isArray(exPart?.methods) ? exPart.methods.map((m) => m?.label || m?.concept).filter(Boolean) : [];
+    const heldBy = exPart?.version?.id ? [v.branch, v.id].includes(exPart.version.id) : true;
+    const named = (Array.isArray(exPart?.methods) ? exPart.methods : []).filter((m) => heldBy || m?.measured === undefined);
+    const methods = [...named.filter((m) => m?.measured !== false), ...named.filter((m) => m?.measured === false)].map((m) => [m?.label || m?.concept, m?.measured === false]).filter(([x]) => x).map(([x, by]) => (by ? `${x} (says its agent)` : x)).slice(0, 4);
     const notes = (Array.isArray(exPart?.open_notes) ? exPart.open_notes : []).filter((n) => typeof n?.text === 'string' && n.text.trim()).sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
     const noteText = notes.length ? `${notes[0].text.trim()}${notes.length > 1 ? ` (and ${notes.length - 1} more)` : ''}` : null;
     const premise = st.explain?.film?.premise;

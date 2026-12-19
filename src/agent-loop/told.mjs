@@ -58,6 +58,7 @@ export function createTold({ db, now = () => Date.now() }) {
     trimWakes: db.prepare('DELETE FROM loop_wakes WHERE n <= (SELECT max(n) FROM loop_wakes) - ?'),
     save: db.prepare('INSERT INTO loop_saves (lane, agent, branch, state, said, time) VALUES (?, ?, ?, ?, ?, ?)'),
     saves: db.prepare('SELECT lane, agent, said FROM loop_saves WHERE branch = ? AND state = ?'),
+    toldOnce: db.prepare('SELECT 1 FROM loop_saves WHERE lane = ? AND instr(said, ?) LIMIT 1'),
     trimSaves: db.prepare('DELETE FROM loop_saves WHERE n <= (SELECT max(n) FROM loop_saves) - ?'),
     show: db.prepare('INSERT INTO loop_shown (lane, hand, place, ref, kind, state, time) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     shown: db.prepare('SELECT 1 FROM loop_shown WHERE ref = ? AND lane = ? AND state >= ? LIMIT 1'),
@@ -115,6 +116,8 @@ export function createTold({ db, now = () => Date.now() }) {
       q.save.run(lane, agent, branch, state, JSON.stringify(keys), iso());
       q.trimSaves.run(MOST_SAVES);
     },
+    // Whether a chat was ever told something by its name, whatever the version it was told it with.
+    everSaid: (lane, key) => !!q.toldOnce.get(lane, JSON.stringify(key)),
     // Who was told of that state: { mine, chat, anyone }. mine: the names of the faults this agent was
     // told, or null when it was told nothing; chat: whether an agent of the same session was.
     toldOf(lane, agent, branch, state) {

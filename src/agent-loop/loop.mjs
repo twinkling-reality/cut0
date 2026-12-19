@@ -45,6 +45,10 @@ const MOST_HELD = 500;
 const HANDED_MS = 5000;
 const BRIEF = 'brief';
 const SEEN = 'seen';
+// How a version's file says where the sound of a shot starts and ends: told to a chat once, beside what
+// cut0 says of a version it saved whose file says neither. SOUND: the name it is kept by as told.
+const SOUND = 'sound';
+const SOUND_WORDS = "When a shot's sound starts before its picture or runs on after it, write sound_in and sound_out. cut0 names the technique from them.";
 const QUIET = Object.freeze({ text: '' });
 const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', why: 'reasons not given', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -219,6 +223,16 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         right ? `${put}${fresh.length ? ' What it finds now:' : ''}` : `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
         ...(same.length ? [`${fresh.length ? '- ' : ''}Still as it was: ${listed(same.map((f) => SAME[f.key] ?? f.key))}.`] : []),
       ].join('\n'));
+    }
+    // In the room the limit leaves after what is wrong, else at the next save.
+    const silent = end || asked || gave.has(SOUND) || told.everSaid(w.lane, SOUND) || whole(looks.length) < SOUND_WORDS.length + 120 ? null
+      : branches.find((id) => given.some((x) => x.startsWith(`${id}@`)) && follows?.soundUnsaid?.(w.project, id));
+    if (silent) {
+      const { head, state } = faults.of(w.project, silent);
+      const at = blocks.findIndex((b) => b.startsWith(`cut0 checked ${head}`) && b.includes('\n'));
+      blocks.splice(at < 0 ? blocks.length : at, at < 0 ? 0 : 1, `${at < 0 ? `cut0 checked ${head}:` : blocks[at]}\n- ${SOUND_WORDS}`);
+      given.push(SOUND);
+      heard.push(() => told.looked(w.lane, w.agent, silent, state, [SOUND]));
     }
     for (const count of counts) count();
     return { text: blocks.join('\n'), gave: given, heard: () => { for (const f of heard) f(); } };

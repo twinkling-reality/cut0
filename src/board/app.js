@@ -850,10 +850,15 @@ on.panelOpen = (mode) => {
   const ch = chosenOf(st);
   const ok = mode === 'answer' || mode === 'comment' ? !!ch?.thing && wordsHere(st, ch.thing).words === mode : mode === 'ask' ? askTarget(st, ch) : mode === 'verdict' ? verdictTarget(ch) : newVersionTarget(ch);
   if (st.gone || !st.read || !ok) return;
+  // An ask made while a version plays or stands still is about that place in it.
+  const p = st.chap.play;
+  const t = mode === 'ask' && p && p.key === ch.key ? p.el.currentTime : 0;
+  const played = [ch?.version?.branch, ch?.version?.id].find((x) => typeof x === 'string' && /^b\d+$/.test(x)) ?? null;
+  const stood = t > 0 ? { s: Math.round(t * 1000) / 1000, ...(played ? { version: played } : {}), ...(p.preview ? { preview: p.preview } : {}) } : null;
   stopChapterPlay();
   // A verdict opens with the current one chosen, its key cap in ink.
   const now = mode === 'verdict' ? VERDICTS.findIndex(([k]) => k === ch.version?.verdict?.status) + 1 : 0;
-  Object.assign(st.ask, { on: true, mode, pick: now || null, line: null, text: '', at: 0, to: 0 });
+  Object.assign(st.ask, { on: true, mode, pick: now || null, line: null, text: '', at: 0, to: 0, stood });
   if (mode === 'ask') readCost();
   draw();
   root.querySelector('.chapter-ask-field')?.focus();
@@ -1002,8 +1007,9 @@ on.askSend = async () => {
   // To the working agent: the owner's op ask_agent. To cut0's own agent: a new run, mode ask, on the
   // part or the version (runner.mjs check).
   const own = st.ask.to === 1;
+  const place = st.ask.stood ? { at: st.ask.stood } : {};
   const { lane } = receiversOf(st, ch)[0];
-  await send(part, text, own, own ? { mode: 'ask', project: st.project, text, ...where } : { op: 'ask_agent', project: st.project, text, ...(lane ? { lane } : {}), ...where });
+  await send(part, text, own, own ? { mode: 'ask', project: st.project, text, ...where, ...place } : { op: 'ask_agent', project: st.project, text, ...(lane ? { lane } : {}), ...where, ...place });
 };
 // One ask on its way: a run of cut0's own, or an op to the agents. What is refused is said under his words.
 async function send(part, text, own, body, more = {}) {

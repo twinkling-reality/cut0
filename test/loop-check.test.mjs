@@ -23,7 +23,11 @@ after(async () => { await f?.d.stop(); });
 
 test('the moment a version is saved: what is wrong, where, in plain words; right again, one line; then nothing', async () => {
   const one = await f.save('opening-v1', f.cut(['boat', 0, 4], ['gull', 1, 4], ['net', 2, 5]));
-  assert.equal(await step(), '', 'nothing is wrong with it yet, and a missing movie can still come');
+  // Nothing is wrong with it yet, and a missing movie can still come. How its file says where the sound of
+  // a shot starts is told to a chat once, with the first version that says nothing of it.
+  const SOUND = "- When a shot's sound starts before its picture or runs on after it, write sound_in and sound_out. cut0 names the technique from them.";
+  assert.deepEqual((await step()).replace(/saved \d\d:\d\d/, 'saved now').split('\n'), [`cut0 checked ${one} (an agent's title: "Opening v1", part ${f.S.Opening}), saved now:`, SOUND]);
+  assert.equal(await step(), '');
   const keep = (await f.owned('keep', { version: one, shot: 2 })).ref;
   await f.owned('rule', { text: 'Shots 4 s or shorter', level: 'work' });
   const rule = f.d.store.checksFor(P).at(-1).id;
@@ -218,4 +222,19 @@ test('a version with no movie beside its file: the owner cannot play it only whe
   };
   assert.deepEqual(await said('dawn-v8', f.cut(['boat', 0, 3], ['net', 1, 3])), { line: '- It has no preview movie beside its file: the owner sees its clips one after the other, and nothing that only the movie has.', plays: true });
   assert.deepEqual(await said('dawn-v9', f.cut(['boat', 0, 3], ['title card', 0, 2])), { line: '- It has no preview movie beside its file, so the owner cannot play it.', plays: false });
+});
+
+test('how a file says where a sound starts is told once to each chat, and to none whose version says it', async () => {
+  const who = await f.chat();
+  const of = (session) => (n) => f.hear(who.token, 'version_faults', { session, cwd: f.work, at: 'step', files: [f.file(n)] });
+  const [first, second] = [of('sound-one'), of('sound-two')];
+  for (const s of ['sound-one', 'sound-two']) await f.hear(who.token, 'session_brief', { session: s });
+  const SOUND = /\n- When a shot's sound starts before its picture/;
+  await f.save('dawn-v20', f.cut(['net', 0, 3], ['boat', 5, 8, { sound_in: 4.5 }], ['net', 4, 6]));
+  assert.doesNotMatch(await first('dawn-v20'), SOUND, 'this one says it already');
+  await f.save('dawn-v21', f.cut(['net', 0, 3], ['boat', 5, 8], ['net', 4, 6]));
+  assert.match(await first('dawn-v21'), SOUND);
+  await f.save('dawn-v22', f.cut(['net', 0, 3], ['boat', 5, 7], ['net', 4, 6]));
+  assert.doesNotMatch(await first('dawn-v22'), SOUND);
+  assert.doesNotMatch(await second('dawn-v22'), SOUND, 'nor to the same chat in another window');
 });

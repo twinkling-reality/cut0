@@ -15,6 +15,9 @@
 // of its part, end not included. fps is the frame rate those frames count in (a number, or text
 // like "24000/1001"); preview_from_s is how far into the part the version's movie begins.
 //
+// A shot's sound_in and sound_out say where its own sound starts and ends, in seconds into the clip
+// like in and out: a sound_in before in is heard before the picture is seen. Each is kept as given;
+//
 // A shot's keep is the file's own mark: it is kept as true when the file gives anything truthy,
 // and given no meaning beyond that. A shot's liked is the writing agent's report that the owner
 // said he liked the shot: a text saying when or where he said it, or { "said", "quote" } with his
@@ -49,7 +52,7 @@ const MAX_NAME = 120;
 const MAX_TEXT = 2000;
 const PREVIEW_TAIL = '-preview';
 const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s', 'titles', 'pieces', 'meant', 'edit_table']);
-const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked', 'trans_out', 'scale', 'speed', 'reframe']);
+const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked', 'trans_out', 'scale', 'speed', 'reframe', 'sound_in', 'sound_out']);
 // How a shot is shown beyond its range: the name the file gives, the name it is kept under, and
 // its reader.
 const SHOWN = [['trans_out', 'transition_out', transitionOf], ['scale', 'scale', scaleOf], ['speed', 'speed', percentOf], ['reframe', 'reframe', reframeOf]];
@@ -118,6 +121,15 @@ function timesFault(tin, tout) {
   if (tout === tin) return `the same in and out (${tin}), so it has no length`;
   return null;
 }
+// Where a shot's own sound starts and ends in its clip, as far as the file says it. One that is no
+// time in the clip, or that leaves no sound under the picture, is not kept but named in bad.
+function soundOf(s, tin, tout) {
+  const [a, b] = [num(s.sound_in), num(s.sound_out)];
+  const crossed = a !== null && b !== null && b <= a;
+  const ok = { sound_in: a !== null && a >= 0 && a < tout && !crossed, sound_out: b !== null && b > tin && !crossed };
+  const given = ['sound_in', 'sound_out'].filter((k) => s[k] !== undefined && s[k] !== null);
+  return { kept: Object.fromEntries(given.filter((k) => ok[k]).map((k) => [k, s[k]])), bad: given.filter((k) => !ok[k]) };
+}
 // What a file reports the owner said he liked about a shot, or null when it gives no such text.
 // It is the agent's report of what the owner said, never the owner's own record.
 function likedOf(v) {
@@ -164,6 +176,8 @@ function shotsOf(list, leftOut, at = 'shots') {
       if (got === null) leftOut.add(`${at}.${name}`);
       else shown[as] = got;
     }
+    const sound = times ? { kept: {}, bad: [] } : soundOf(s, tin, tout);
+    for (const k of sound.bad) leftOut.add(`${at}.${k}`);
     shots.push({
       ...(media ? { media } : {}),
       ...(times ? {} : { in: tin, out: tout }),
@@ -174,6 +188,7 @@ function shotsOf(list, leftOut, at = 'shots') {
       ...(s.keep ? { keep: true } : {}),
       ...(liked ? { liked } : {}),
       ...shown,
+      ...sound.kept,
       ...(stops.length ? { stops } : {}),
       ...(unusable ? { unusable } : {}),
     });

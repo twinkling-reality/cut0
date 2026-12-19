@@ -55,6 +55,8 @@ a design.
   settings that change what agents see.
 - [Story read](reference/story.md): the film as scenes, the threads, the choices and who works
   where, as the board and agents read them; the first cut from Final Cut.
+- [Techniques](reference/techniques.md): the editing techniques cut0 finds in a version by itself, the
+  numbers of each rule and where they come from.
 - [Runs](reference/runs.md): how cut0 starts the agent for Ask and Agent requests.
 - [Listen](reference/listen.md): the `listen` tool, what it measures and what it cannot.
 - [Data and key folders](reference/files.md): what cut0 keeps on disk, and with which modes.

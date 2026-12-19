@@ -4,7 +4,7 @@ import { round6 } from '../records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mjs';
 import { FILM } from '../scenes.mjs';
 import { Q, seconds } from '../time.mjs';
-import { clipLoudness, round2 } from '../compare.mjs';
+import { clipLoudness, round2 } from '../timeline-expand.mjs';
 import { forgettable } from '../newest.mjs';
 
 export const DEFAULT_LOUDNESS_LU = 8;
