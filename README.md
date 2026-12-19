@@ -5,8 +5,9 @@ with content ids, what local analysis measured in it, what agents propose, and w
 decided. Agents read and add to it over MCP. The owner answers on a review board. Edits leave as
 FCPXML for Final Cut Pro.
 
-Everything runs on the owner's Mac. Agents get measurements, ids and `cut0://` addresses, never
-footage, frames or file paths.
+Footage is analysed on the owner's Mac. Agents get what cut0 found and `cut0://` addresses, never the
+footage, a frame of it or a file path. What is said in a clip goes to them, and small stills of it to
+Claude, only if the owner turns that on.
 
 ## Features
 
