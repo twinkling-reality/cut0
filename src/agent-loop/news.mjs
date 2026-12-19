@@ -11,7 +11,7 @@
 // between two turns cost nothing.
 import { FILM } from '../scenes.mjs';
 import { reaches } from '../levels.mjs';
-import { MEASURES, KEPT, LOCKED } from '../learning.mjs';
+import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most decisions one look gathers, and the most reports: the next look goes on from there.
@@ -135,7 +135,7 @@ export function createNews({ store, graph, carries }) {
           const locked = c.measure === LOCKED;
           const gone = p.retire !== undefined;
           if (gone ? !knew(c.event) : c.status !== 'standing') break;
-          const text = d.text && (d.words_class !== 'P' || reader.seen(c.project, 'P')) ? saying(d.text) : '';
+          const text = d.text && reader.seen(c.project, checkWordsClass(db, c)) ? saying(d.text) : '';
           if (kept || locked) {
             if (!here || !mine(d.scene)) break;
             const span = kept ? say.clip({ asset: d.asset, in_s: d.in_s, out_s: d.out_s }) ?? 'a shot of a clip they hold back from agents' : null;

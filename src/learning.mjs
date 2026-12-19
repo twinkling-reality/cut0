@@ -379,6 +379,18 @@ export function applyCheck(db, ev, p) {
   if (p.supersedes) db.prepare("UPDATE checks SET status = 'widened', superseded_by = ? WHERE id = ?").run(ev.ref, p.supersedes);
 }
 
+// The checks of one text follow the rule written with them in one press, with at most a reversal between:
+// how many events before a check that rule may stand.
+export const ONE_PRESS = 8;
+export function checkWordsClass(db, row) {
+  const p = JSON.parse(row.data);
+  if (!p.text) return 'D';
+  if (p.words_class === 'P' || (row.precedent && db.prepare('SELECT class FROM precedents WHERE id = ?').get(row.precedent)?.class === 'P')) return 'P';
+  const beside = db.prepare("SELECT class FROM precedents WHERE project = ? AND event < ? AND event >= ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1")
+    .get(row.project, row.event, row.event - ONE_PRESS, p.text);
+  return beside?.class === 'P' ? 'P' : 'D';
+}
+
 export function checkOut(row) {
   if (!row) return null;
   const p = JSON.parse(row.data);

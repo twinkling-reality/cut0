@@ -7,6 +7,7 @@
 // ever refused for it.
 import { Refusal } from '../refusal.mjs';
 import { FILM } from '../scenes.mjs';
+import { checkWordsClass } from '../learning.mjs';
 import { shotsOfVersion } from '../shots.mjs';
 import { versionResultsOf } from '../version-results.mjs';
 import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } from './words.mjs';
@@ -16,7 +17,7 @@ const MOST_PLACES = 4;
 
 export function createFaults({ store, graph, follows, news, carries }) {
   const { plain, quoted } = safeWords(carries);
-  const q = { check: store.db.prepare('SELECT precedent, data FROM checks WHERE id = ?') };
+  const q = { check: store.db.prepare('SELECT * FROM checks WHERE id = ?') };
   const results = versionResultsOf(store);
 
   // Where shots stand in the version: "shot 3 (0:04.2)". at: when each starts, or null when not known.
@@ -29,7 +30,7 @@ export function createFaults({ store, graph, follows, news, carries }) {
     if (!c) return null;
     const from = c.precedent ? store.getPrecedent(c.precedent) : null;
     const reader = graph.reader();
-    if (from && !reader.seen(from.project, from.class)) return null;
+    if ((from && !reader.seen(from.project, from.class)) || !reader.seen(c.project, checkWordsClass(store.db, c))) return null;
     return JSON.parse(c.data).text ?? (from?.words?.kind === 'verbatim' ? from.words.text : null);
   };
 

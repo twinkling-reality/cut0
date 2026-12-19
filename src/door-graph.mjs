@@ -64,7 +64,7 @@ import { queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject,
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
-import { countersOf, createChecks, MEASURES } from './learning.mjs';
+import { checkWordsClass, countersOf, createChecks, MEASURES } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
@@ -445,14 +445,16 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const rangeShown = (r) => seen(r.project, r.class) && shown({ asset: r.asset, in_s: r.in_s, out_s: r.out_s });
   const refShown = (r) => (r.asset && heldOf(r.asset) ? { ...r, asset: undefined, range: undefined, withheld: HELD.withheld } : r);
   // Where a work sits, each record labelled with its level, as an agent may see it.
+  const checkRow = (id) => store.db.prepare('SELECT * FROM checks WHERE id = ?').get(id);
   function levelsView(project) {
     const l = store.levelsOf(project);
     const refs = l.references;
     // A rule the owner took as a check alone is told here: what it measures, and his own words for it
+    // (never those of a rule this reader may not read).
     const told = (c) => {
-      const p = JSON.parse(store.db.prepare('SELECT data FROM checks WHERE id = ?').get(c.id)?.data ?? '{}');
-      const from = p.precedent ? store.getPrecedent(p.precedent) : null;
-      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(p.text && (!from || seen(from.project, from.class)) ? { text: p.text } : {}) };
+      const row = checkRow(c.id);
+      const { text } = JSON.parse(row?.data ?? '{}');
+      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(text && seen(row.project, checkWordsClass(store.db, row)) ? { text } : {}) };
     };
     return {
       ...l, checks: l.checks.map(told), check_proposals: l.check_proposals.filter((p) => restsOn(store.db, project, p, (a) => store.holdsAct(project, a)).enough).map((p) => citing(project, p)), open_setups: l.open_setups.filter(rangeShown),
@@ -977,8 +979,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/checks\/([^/]+)$/.exec(uri))) {
       store.needProject(m[1]);
       // clip, which the agent needs to comply; never the owner's words on it.
-      const cls = (id) => (typeof id === 'string' ? store.db.prepare('SELECT class FROM precedents WHERE id = ?').get(id)?.class : null);
-      const shownCheck = (c) => citing(m[1], seen(m[1], cls(c.precedent) ?? 'D') ? c : { ...c, text: undefined });
+      const shownCheck = (c) => citing(m[1], !c.text || seen(c.project, checkWordsClass(store.db, checkRow(c.id))) ? c : { ...c, text: undefined });
       return { uri, checks: createChecks({ store }).list(m[1]).map(shownCheck), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
     }
     if (uri === 'cut0://identities') return { uri, identities: store.listIdentities() };

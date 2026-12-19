@@ -3,7 +3,7 @@
 // the film holds: what is nearest to the work goes first, the rest is counted, with one address to read
 // it all at. What it says is what the brief tool says, as the same key may read it.
 import { FILM } from '../scenes.mjs';
-import { MEASURES, KEPT } from '../learning.mjs';
+import { MEASURES, KEPT, checkWordsClass } from '../learning.mjs';
 import { keepsOf } from '../keeps.mjs';
 import { versionPicked } from './news.mjs';
 import { MOST_TITLE, clock, plural, round2, safeWords } from './words.mjs';
@@ -54,8 +54,8 @@ export function createBrief({ store, graph, follows, news, carries }) {
     const ids = new Set(list.map((r) => r.id));
     // A rule taken as a check alone: cut0's own words for it, when no ruling above says it.
     const checks = store.checksFor(project).filter((c) => !c.overridden_here).map((c) => {
-      const d = db.prepare('SELECT precedent, data FROM checks WHERE id = ?').get(c.id);
-      const text = JSON.parse(d?.data ?? '{}').text;
+      const d = db.prepare('SELECT * FROM checks WHERE id = ?').get(c.id);
+      const text = d && reader.seen(d.project, checkWordsClass(db, d)) ? JSON.parse(d.data).text : undefined;
       const from = d?.precedent ? store.getPrecedent(d.precedent) : null;
       if (from && (ids.has(from.id) || !reader.seen(from.project, from.class))) return null;
       if (text && told.has(plain(text).toLowerCase())) return null;

@@ -38,7 +38,7 @@
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
-import { MEASURES, checkDraft, conditionOf, createChecks, droppedOf, suggestionsOf } from './learning.mjs';
+import { MEASURES, ONE_PRESS, checkDraft, conditionOf, createChecks, droppedOf, suggestionsOf } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
 import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
 import { keepsOf } from './keeps.mjs';
@@ -58,7 +58,6 @@ const PICTURES = 60;
 const MAX_SHOTS = 200;
 // How long the press that takes a rule may spend measuring before the rest is left to the next ticks.
 const MEASURE_MS = 1500;
-const BATCH = 8;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const plainWords = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -198,7 +197,7 @@ export function createOwnerRules({ store }) {
   // The precedent a check measures: the one written with it, else the one it says it came from.
   function precedentOfCheck(c) {
     const text = c.data.text;
-    const beside = text ? q.beside.get(c.row.project, c.row.event, c.row.event - BATCH, text)?.id : null;
+    const beside = text ? q.beside.get(c.row.project, c.row.event, c.row.event - ONE_PRESS, text)?.id : null;
     return (beside && headOf(beside)) ?? (c.data.precedent ? headOf(c.data.precedent) : null);
   }
 
@@ -546,13 +545,14 @@ export function createOwnerRules({ store }) {
   // ---------- the owner's one action ----------
 
   const precedent = (project, body) => store.precedentDraft(OWNER, project, body);
-  const check = (project, body) => ({ kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: checkDraft(db, project, body) });
+  // words: P for a check that carries the words of a private rule.
+  const check = (project, body, words = 'D') => ({ kind: 'check', project, ref_prefix: 'q', about: null, class: words, payload: { ...checkDraft(db, project, body), ...(words === 'P' ? { words_class: words } : {}) } });
   const rule = (text, level, rest = {}) => ({ kind: 'rule', text, ...(level !== 'work' ? { level } : {}), ...rest });
   const reversal = (t) => precedent(t.project, { kind: 'reversal', supersedes: [t.id], topics: parse(t.topics) ?? [], ...((t.level ?? 'work') !== 'work' ? { level: t.level } : {}) });
   // A new rule in his words, with the checks its words (or the ones given) make.
   const written = (project, text, level, list, rest = {}, on = {}) => [
     precedent(project, rule(text, level, rest)),
-    ...list.map((m) => check(project, { measure: m.measure, ...m.condition, level, text, ...on })),
+    ...list.map((m) => check(project, { measure: m.measure, ...m.condition, level, text, ...on }, rest.class)),
   ];
   // Each check that goes says which rule went with it, so that taking the drop back brings all of it.
   const dropped = (r) => [...(r.t ? [reversal(r.t)] : []), ...r.qs.map((c) => { const d = check(c.row.project, { retire: c.row.id }); return { ...d, payload: { ...d.payload, rule: r.id } }; })];
@@ -605,7 +605,7 @@ export function createOwnerRules({ store }) {
       out.push(check(c?.row.project ?? home, {
         measure: m.measure, ...m.condition, level: reach, ...on, ...(of ? { precedent: of } : {}), ...(c?.data.asset ? { asset: c.data.asset } : {}),
         ...(c ? { supersedes: c.row.id } : {}),
-      }));
+      }, on.text ? from.class : undefined));
     }
     for (const c of old) out.push(check(c.row.project, { retire: c.row.id }));
     return out;
