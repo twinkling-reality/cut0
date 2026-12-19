@@ -326,6 +326,7 @@ function askLater() {
   clearTimeout(again);
   if (Number.isFinite(due)) again = setTimeout(() => { if (B === me) draw(); }, Math.max(200, due - Date.now() + 20));
 }
+// One img per place and still (two things may be seen in the same one), kept across drawings so a picture does not flash; it fades in when
 // it arrives, at once with Reduce motion.
 function picture(place, key) {
   const url = B.stills.get(key)?.url;
@@ -529,7 +530,7 @@ function drawGrid() {
       const [pw, ph] = sizeIn(cw, src);
       if (src) stillFor(src.key, src.ask);
       const pic = el.firstChild;
-      setPicture(pic, pw, ph, src ? picture('grid', src.key) : null, stillState(src?.key), src?.box ? faceCrop(src.box, src.shape, cw) : null);
+      setPicture(pic, pw, ph, src ? picture(`grid ${item.id}`, src.key) : null, stillState(src?.key), src?.box ? faceCrop(src.box, src.shape, cw) : null);
       Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
       el.lastChild.style.top = `${cw + 6}px`;
     }
