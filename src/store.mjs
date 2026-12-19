@@ -805,7 +805,13 @@ export function openStore(file, {
     if (!Object.hasOwn(own, op)) throw new Refusal({ field: 'op', fix: `op is one of ${Object.keys(own).join(', ')}.` });
     const built = own[op](input, request);
     const time = new Date().toISOString();
-    return (Array.isArray(built) ? built : [built]).map((d) => ({ ...d, time }));
+    const drafts = (Array.isArray(built) ? built : [built]).map((d) => ({ ...d, time }));
+    // What the owner marks private is kept private or refused, never stored where every agent reads it.
+    const kept = { D: 0, P: 1, N: 2 };
+    if (kept[input?.class] > 0 && drafts.some((d) => kept[d.class] < kept[input.class])) {
+      throw new Refusal({ field: 'class', fix: `${op} has nothing that can be kept private: every agent may read it. Leave out class, and write in it only what they may know.` });
+    }
+    return drafts;
   };
   const draftOf = (op, input, request) => draftsOf(op, input, request)[0];
 

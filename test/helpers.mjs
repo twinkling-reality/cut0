@@ -59,7 +59,7 @@ export async function startTestDaemon(name, opts = {}) {
   const { startDaemon } = await import('../src/daemon.mjs');
   const dataDir = opts.dataDir ?? tmpDir(name);
   // Keys of a test daemon sit beside its data folder, never in the owner's Library. The load gate
-  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts });
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts, agent: { command: [process.execPath, '-e', 'process.exit(1)'], ...opts.agent } });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).

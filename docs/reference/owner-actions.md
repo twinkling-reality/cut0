@@ -8,6 +8,10 @@ Every owner action takes two requests from the board page: `POST /api/owner/begi
 and `POST /api/owner/finish` writes them. See [HTTP API](http-api.md#owner-routes-post-board-origin-session).
 A refused action says which field to fix.
 
+An action that takes `class` keeps its words with the owner when sent with `"class": "P"`. One whose
+record every agent reads whatever it says, such as `identity` or `project_title`, is refused when sent
+with it (422, field `class`): nothing marked private is stored as shared.
+
 ## Ops
 
 | Op | What it writes |
