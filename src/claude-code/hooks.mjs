@@ -6,9 +6,12 @@
 //   PostToolUse        after a tool that can write: what is wrong with a version that was saved, by the
 //                      tool itself or by a script it ran; and what the owner decided meanwhile
 //   SubagentStart      the part of the brief a helper needs
+//   Stop, SubagentStop what a version left behind; on Stop, the one line that hands the person what the
+//                      chat made (agent-loop/hand-over.mjs), and the wait that wakes the chat when the
 //                      owner lets a decision of theirs do that (agent-loop/wakes.mjs)
 //
 // What Claude Code gives and takes is in its own documentation (code.claude.com/docs/en/hooks). Nothing
+// the agent's last words only the ids of an address of cut0's.
 import path from 'node:path';
 
 export const WRITERS = 'Write|Edit|MultiEdit|Bash';
@@ -61,6 +64,13 @@ function filesNamed(texts, cwd) {
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 const isId = (v) => typeof v === 'string' && ID.test(v);
 
+// The ids of an address of cut0's in the agent's last words, where Claude Code gives them: of those words
+// nothing else leaves this process, and what it has given the person itself it is not asked to give again.
+function given(h) {
+  const said = typeof h.last_assistant_message === 'string' ? [...h.last_assistant_message.slice(0, MOST_READ).matchAll(/#\/see\/([bdp]\d{1,12}(?:-[bdp]\d{1,12})*)/g)].map((m) => m[1]).join('-').slice(0, 200) : '';
+  return said ? { said } : {};
+}
+
 // What to ask cut0 for an event: { tool, args, limit } or null for nothing.
 export function askFor(h, { wait = false, again = false } = {}) {
   if (!h || typeof h !== 'object' || !isId(h.session_id)) return null;
@@ -74,7 +84,7 @@ export function askFor(h, { wait = false, again = false } = {}) {
     case 'UserPromptSubmit': return { tool: 'turn_news', args: who, limit: 'turn' };
     case 'PostToolUse': {
       const name = String(h.tool_name ?? '');
-      if (HELPERS.split('|').includes(name)) return { tool: 'version_faults', args: { ...here, at: 'end' }, limit: 'step' };
+      if (HELPERS.split('|').includes(name)) return { tool: 'version_faults', args: { ...here, at: 'helper' }, limit: 'step' };
       if (!WRITERS.split('|').includes(name)) return null;
       const own = h.tool_input?.file_path;
       const files = typeof own === 'string' ? (/\.json$/i.test(own) && own.length <= 4096 && (cwd || path.isAbsolute(own)) ? [path.resolve(cwd ?? '/', own)] : [])
@@ -83,7 +93,7 @@ export function askFor(h, { wait = false, again = false } = {}) {
     }
     // Words at the end of a turn keep the agent at work, so one that was kept so already is let go.
     case 'Stop':
-    case 'SubagentStop': return h.stop_hook_active === true ? null : { tool: 'version_faults', args: { ...here, at: 'end' }, limit: 'step' };
+    case 'SubagentStop': return h.stop_hook_active === true ? null : { tool: 'version_faults', args: { ...here, at: 'end', ...given(h) }, limit: 'step' };
     default: return null;
   }
 }

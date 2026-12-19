@@ -104,8 +104,30 @@ as he chose it when its file is saved again, so its own line says "A kept shot i
 film lost the shot (`in_film` in `/api/board/keeps`), and nothing when cut0 cannot tell. A question asked before the version now
 in the film, or about a version since replaced, is read at its part and not offered. A question with
 no asker or no time on record is not shown. Other posts are read at their part (`P`) and take a
-`comment`. The link an agent gets for a post (`/#/p/<id>`) opens the film at it. The Agents view
+`comment`. The Agents view
 lists what waits as the first section of its list; Return there goes to it.
+
+## The address a chat gives
+
+A chat that has made something to look at gives one address for all of it, `/#/see/<ids>`, the ids
+joined by a dash: versions (`b3-b4-b5`), a question (`d7`, `p9`), or both. It holds ids alone, no path,
+no name and no key, and it signs nobody in. `/#/p/<id>` still opens a post.
+
+| What it names | What opens |
+| --- | --- |
+| One version | Its part, that version in hand with what it does and why, among the others |
+| Several versions of a part | The same, with only those beside the one in the film; Up, then Down, shows all |
+| A question | The question with its answers; one that was answered, the answer |
+| Things of several parts | The first; `J` goes on to the next, before anything else that waits |
+| Something that has a newer one | What it names, the line "A newer version has come since", and `J` goes to it |
+| Something cut0 does not hold any more | The film, and one line that says so |
+| A version of no part on the line | Its shots |
+
+`GET /api/board/link?to=b3-b4` (the owner's session) reads the same: `project`, `things`, `gone`,
+`newer` and `line`.
+
+Opened in a browser that is not signed in, the page says how to sign in, and goes on to the address by
+itself once that is done, in this tab or another.
 
 ## A film with nothing in it
 

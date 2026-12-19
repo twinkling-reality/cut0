@@ -254,7 +254,9 @@ export function createDoorTools({
   const filmOf = (ctx) => boundOf(ctx) ?? scopeOf(store, ctx.lane)?.project ?? store.workOfLane(ctx.lane)?.project ?? lastFilm.get(ctx.lane)?.project
     ?? store.lastCheckpoint(ctx.lane)?.project ?? lastPost.get(ctx.lane)?.project ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
   // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
-  const loop = createAgentLoop({ store, graph, need, filmOf, follows: workFolders, keyDir, carries, log, timing: loopTiming });
+  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, keyDir, carries, log, timing: loopTiming });
+  // What a chat with no hooks gives the person of what it has just made (agent-loop/hand-over.mjs).
+  const handed = (ctx, project, records) => (records.branches?.length || records.decisions?.length || records.version_states?.length ? loop.offer(ctx.lane, project) : {});
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
   // may not read it (a run's, or one capped to class D).
   const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') || !graph.ofFilm(ctx.lane, project) ? null : heardNew(store.db, project, ctx.lane));
@@ -763,6 +765,7 @@ export function createDoorTools({
         committed: totalCount,
         ids,
         ...(listKeys.length ? { records } : {}),
+        ...handed(ctx, a.project, records),
         ...rulesIn(standing),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
         ...measured.reply,
@@ -835,7 +838,7 @@ export function createDoorTools({
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+        ids, ...(lists.length ? { records } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
         line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${open?.line ?? ''}`,
       };
     },
@@ -919,7 +922,7 @@ export function createDoorTools({
       if (proxies.length) postNotes.push(`making ${proxies.length === 1 ? 'a proxy' : `${proxies.length} proxies`} (${[...new Set(proxies.flatMap((f) => f.reasons))].join(', ')})`);
       if (p.supersedes) postNotes.push(`folds ${p.supersedes} under it`);
       const left = input.answers_asks === undefined ? null : stillOpen(store, input.answers_asks);
-      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}` };
+      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}` };
     },
 
     board_inbox(ctx, a = {}) {

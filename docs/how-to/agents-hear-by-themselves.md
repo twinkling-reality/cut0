@@ -32,7 +32,7 @@ key ends, so paste the new line in its folder and restart it.
 | it starts, or its history was shortened | the brief: who it is here, your standing rules, what has to stay, what waits for you | 3 s |
 | you send a message | what you decided since it last heard, each thing once | 1.5 s |
 | it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, shots with no reason | 1.5 s |
-| its turn ends | the same, and whether the preview movie is missing | 1.5 s |
+| its turn ends | the same, whether the preview movie is missing, and [the line for you](#what-the-chat-tells-you) | 1.5 s |
 | a helper of it starts or ends | the helper gets your rules and what has to stay, and hears of its own versions; the chat hears what the helper left | 3 s, 1.5 s |
 
 What does not fit comes with the next answers, your rules, noes, picks and asks first. More than five shots
@@ -49,6 +49,20 @@ with cut0's tools. What an agent or a file wrote is always said to be theirs, ne
 In the desktop app, a chat started in a worktree reads the settings of the main checkout: run
 `hooks add` there.
 
+## What the chat tells you
+
+When a turn made something you can look at, the chat ends its answer with one line and one address:
+
+```
+Three versions of Opening are ready to compare: http://localhost:4756/#/see/b3-b4-b5
+```
+
+The address opens cut0 on exactly that ([what it opens](../reference/board.md#the-address-a-chat-gives)).
+Each thing is told once: new versions, a version that was saved again, a question only you can settle.
+Several are one line. A turn with nothing new to look at has no such line, and neither has a version
+that is still being made, or that the chat replaced itself before its turn was over. A helper tells the
+chat that started it, and only that chat tells you.
+
 ## Any other agent
 
 Give its program the chat's key in `CUT0_LANE_TOKEN`, and have it run three commands and put what they
@@ -59,12 +73,14 @@ print in front of the model:
 | a session starts, or its history was shortened | `cut0 brief --session <id>` |
 | before each turn | `cut0 inbox --session <id>` |
 | after a step that may have saved a version | `cut0 check --at step --session <id> <files>` |
-| at the end of a turn | `cut0 check --at end --session <id>` |
+| at the end of a turn | `cut0 check --at end --session <id>`: what is wrong, and the line for you |
 
 - `<id>` is any name that stays the same for one conversation, so that nothing is told twice.
 - A helper adds `--helper <its id>` to each; `cut0 brief --helper` by hand prints the part a parent can
   pass on.
 - Each prints nothing when there is nothing to say, and ends within the times above.
+- An agent that runs none of them has the line for you in the answer of `propose` (`for_person`), with all
+  it has made in that turn.
 - `cut0 check <file or version>` with no `--at` says everything about one version, as often as it is asked.
 
 The three are also calls on the JSON API ([the calls](../reference/http-api.md#what-a-chat-hears-by-itself)).

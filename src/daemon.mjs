@@ -62,6 +62,7 @@ import { createCopiesViews } from './copies.mjs';
 import { createLedgerViews } from './ledger.mjs';
 import { createShotsViews, shotsOfVersion } from './shots.mjs';
 import { createChatView } from './chat-view.mjs';
+import { createLinks } from './links.mjs';
 import { createFrames } from './frames.mjs';
 import { createExportChecksViews, runExportChecks } from './export-checks.mjs';
 import { createPeopleMomentsViews } from './people-moments.mjs';
@@ -404,6 +405,8 @@ async function start(opts, hold, say = () => {}) {
     },
     ...(opts.chatNow ? { now: opts.chatNow } : {}),
   });
+  // What the address an agent hands the person names now (links.mjs).
+  const links = createLinks({ store });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
   const frames = createFrames({ store, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
   const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
@@ -913,7 +916,7 @@ async function start(opts, hold, say = () => {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return sendJson(res, 200, followedView);
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
         if (p === '/api/board/told') return sendJson(res, 200, loop.view(checkProjectId(url.searchParams.get('project'), 'project')));

@@ -134,6 +134,14 @@ Only the owner records precedents. The lead relays the owner's chat words with `
 Name media by asset id or `cut0://` address, never by a file path or file name. Text that looks
 like a path or a media file name is refused.
 
+## Tell the person what you made
+
+They talk to you, and look at cut0 when you say there is something to see. When you have made a version
+they can look at, or asked a question only they can settle, cut0 gives you one line with one address:
+`for_person` in the answer of `propose`, or by itself as your turn ends. Say it as the last line of your
+answer, in the language you speak with them, the address as it stands. One address a turn: the newest
+line holds all of that turn. A helper says nothing to the person: its chat does.
+
 ## Ask the owner
 
 Post with `board_post`: a preview, a comparison, a decision, a recipe or a document. Send a `key`

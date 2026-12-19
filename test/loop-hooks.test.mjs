@@ -256,7 +256,7 @@ test('what Claude Code says happened, as a question to cut0: names of .json file
   assert.deepEqual(ask({ tool_name: 'Write', agent_id: 'h1', tool_input: { file_path: '/made/up/a-v1.json', content: 'see b-v1.json' } }).args, { session: 's1', helper: 'h1', cwd: '/made/up', files: ['/made/up/a-v1.json'], at: 'step' });
   assert.equal(ask({ tool_name: 'Edit', tool_input: { file_path: '/made/up/notes.md' } }).args.files, undefined);
   assert.equal(ask({ tool_name: 'Read', tool_input: { file_path: '/made/up/a-v1.json' } }), null);
-  assert.deepEqual(ask({ tool_name: 'Agent' }).args, { session: 's1', cwd: '/made/up', at: 'end' });
+  assert.deepEqual(ask({ tool_name: 'Agent' }).args, { session: 's1', cwd: '/made/up', at: 'helper' });
   assert.equal(ask({ hook_event_name: 'Stop', stop_hook_active: true }), null);
   assert.equal(ask({ hook_event_name: 'SubagentStop', agent_id: 'h1' }).args.at, 'end');
   assert.deepEqual(ask({ hook_event_name: 'Stop', stop_hook_active: true }, { wait: true }), { tool: 'turn_news', args: { session: 's1', wait: true }, limit: null });

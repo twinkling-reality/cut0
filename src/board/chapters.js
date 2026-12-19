@@ -208,7 +208,9 @@ export function chosenOf(st) {
   const p = st.row.parts?.[c.chosen];
   if (!p) return null;
   const node = p.node;
-  const own = versionsOf(node);
+  // The versions an address compares (linked.js) stand alone beside the one in the film.
+  const all = versionsOf(node);
+  const own = c.only?.length ? { ...all, list: all.list.filter((v) => v === all.row || c.only.includes(v.branch)) } : all;
   const here = (st.waiting ?? []).filter((x) => x.part === p.id && !x.version);
   const asked = here.find((x) => x.key === c.thing) ?? (c.thing ? postThing(st, c.thing) : null) ?? here.find((x) => !x.stale) ?? here[0] ?? null;
   // His answer standing keeps the row it was given over. At a version that waits the row is the versions,
@@ -216,7 +218,7 @@ export function chosenOf(st) {
   const atVersion = c.focus !== 'film' && ofVersion(c.done?.key ?? c.thing);
   const held = c.focus === 'answers' && own.list.length && !c.done ? holdThing(st, own.list[clamp(c.pick, 0, own.list.length - 1)], p) : null;
   const heldPlays = picturesOf(held);
-  const pictures = heldPlays.length ? heldPlays : atVersion ? [] : picturesOf(c.done ? postThing(st, c.done.key) ?? answeredThing(node, c.done.key) : asked);
+  const pictures = heldPlays.length ? heldPlays : atVersion || c.only ? [] : picturesOf(c.done ? postThing(st, c.done.key) ?? answeredThing(node, c.done.key) : asked);
   const { row, others, list } = pictures.length ? { row: null, others: pictures, list: pictures } : own;
   const down = c.focus !== 'film' && list.length > 0;
   const pick = down ? clamp(heldPlays.length ? c.answer : c.pick, 0, list.length - 1) : 0;

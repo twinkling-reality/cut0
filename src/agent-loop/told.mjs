@@ -24,7 +24,10 @@ CREATE INDEX IF NOT EXISTS loop_told_lane ON loop_told (lane, time);
 CREATE TABLE IF NOT EXISTS loop_saves (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, agent TEXT NOT NULL, branch TEXT NOT NULL, state INTEGER NOT NULL, said TEXT NOT NULL, time TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS loop_saves_state ON loop_saves (branch, state);
 CREATE TABLE IF NOT EXISTS loop_wakes (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS loop_wakes_lane ON loop_wakes (lane, time);`);
+CREATE INDEX IF NOT EXISTS loop_wakes_lane ON loop_wakes (lane, time);
+CREATE TABLE IF NOT EXISTS loop_shown (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, hand TEXT NOT NULL, place INTEGER NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, state INTEGER NOT NULL, time TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS loop_shown_ref ON loop_shown (ref, lane);
+CREATE INDEX IF NOT EXISTS loop_shown_hand ON loop_shown (hand);`);
   ready.add(db);
 }
 
@@ -53,6 +56,9 @@ export function createTold({ db, now = () => Date.now() }) {
     save: db.prepare('INSERT INTO loop_saves (lane, agent, branch, state, said, time) VALUES (?, ?, ?, ?, ?, ?)'),
     saves: db.prepare('SELECT lane, agent, said FROM loop_saves WHERE branch = ? AND state = ?'),
     trimSaves: db.prepare('DELETE FROM loop_saves WHERE n <= (SELECT max(n) FROM loop_saves) - ?'),
+    show: db.prepare('INSERT INTO loop_shown (lane, hand, place, ref, kind, state, time) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    shown: db.prepare('SELECT 1 FROM loop_shown WHERE ref = ? AND lane = ? AND state >= ? LIMIT 1'),
+    trimShown: db.prepare('DELETE FROM loop_shown WHERE n <= (SELECT max(n) FROM loop_shown) - ?'),
   };
   const iso = () => new Date(now()).toISOString();
   let puts = 0;
@@ -92,6 +98,13 @@ export function createTold({ db, now = () => Date.now() }) {
       q.trimWakes.run(MOST_TOLD);
       return true;
     },
+    // What a chat handed the person with one address (hand-over.mjs), in the order of it, and whether it did
+    show(lane, hand, things) {
+      const at = iso();
+      things.forEach((x, i) => q.show.run(lane, hand, i + 1, x.ref, x.kind, x.state, at));
+      q.trimShown.run(MOST_SAVES);
+    },
+    shownOnce: (lane, ref, state) => !!q.shown.get(ref, lane, state),
     // A state of a version an agent was told of, with the faults it was told, by their names.
     looked(lane, agent, branch, state, keys) {
       q.save.run(lane, agent, branch, state, JSON.stringify(keys), iso());

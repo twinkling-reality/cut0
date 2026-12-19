@@ -102,7 +102,7 @@ test('its address opens the same clips on the board, in order, and they play the
   try {
     // Without the owner's session it shows nothing of the film, and says the way in.
     await tab.navigate(open);
-    assert.match(await until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /Open the board with the link cut0 printed.* Then open this address again\.$/);
+    assert.match(await until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /not signed in to cut0 yet.* board-link .* this page then goes on by itself\.$/);
     await tab.send('Network.setExtraHTTPHeaders', { headers: { 'x-cut0-session': d.ownerSession } });
     await tab.navigate('about:blank');
     await tab.navigate(open);

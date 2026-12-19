@@ -22,11 +22,12 @@ import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
+import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
 const api = createApi();
-const NO_SESSION = 'Open the board with the link cut0 printed when it started. cut0 board-link prints a fresh one.';
+const NO_SESSION = 'This browser is not signed in to cut0 yet. In the folder cut0 is in, run node bin/cut0.mjs board-link and open the address it prints: this page then goes on by itself.';
 
 const st = {
   project: null, read: null, explain: null, title: null, canSignIn: false, signInNote: null, film: normalize(null), said: '', gone: false, live: createLive(),
@@ -67,7 +68,7 @@ const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPi
 // What waits, from the reads as they stand, on the parts drawn.
 function rewait(parts = st.row.parts ?? []) {
   for (const p of st.posts.values()) p.at = sceneOfPost(st.film, parts, p);
-  st.waiting = waitingOf({ film: st.film, parts, runs: st.runs, posts: [...st.posts.values()], listens: st.listens, keeps: st.keeps, read: st.read, asks: st.asks, rule: st.rule, title: st.title }).filter((x) => !st.sent.has(x.key));
+  st.waiting = linked.waiting(waitingOf({ film: st.film, parts, runs: st.runs, posts: [...st.posts.values()], listens: st.listens, keeps: st.keeps, read: st.read, asks: st.asks, rule: st.rule, title: st.title }).filter((x) => !st.sent.has(x.key)));
   agentsViewChanged();
 }
 // A post as a read gives it: kept by its id, the one it replaces marked, its pictures ready to show.
@@ -96,7 +97,7 @@ function gone(e) {
 }
 function draw() {
   if (st.gone && !opens()) {
-    if (!st.canSignIn) return only(root, `${NO_SESSION}${new URLSearchParams(location.search).has('shown') ? ' Then open this address again.' : ''}`);
+    if (!st.canSignIn) { waitForHim(); return only(root, NO_SESSION); }
     return only(root, st.signInNote || 'Sign in with your passkey to open the board.', {
       label: 'Sign in with passkey',
       onClick: async () => {
@@ -506,7 +507,7 @@ const inRow = (ch, i) => (ch.ofHeld ? { focus: 'answers', pick: st.chap.pick, an
 // behind. `stay`: the same thing in hand (its versions, its pictures).
 function goTo(where, stay = false) {
   stopChapterPlay();
-  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null, again: null }, stay ? {} : { thing: null, loose: null }, where);
+  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null, again: null }, stay ? {} : { thing: null, loose: null, only: null }, where);
   st.said = '';
 }
 // The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
@@ -596,7 +597,7 @@ function chapterDo(id) {
   // Down goes into the chosen part's versions, at the one in the film; Up goes back to the film.
   // From a version that waits, Down goes on to what its question plays, and Up comes back to it.
   if (id === 'down') { if (shown.has('down')) { goTo(ch.down ? { focus: 'answers', pick: st.chap.pick } : { focus: 'versions' }, true); draw(); } return; }
-  if (id === 'up') { if (shown.has('up')) { goTo(ch.ofHeld ? { focus: 'versions', pick: st.chap.pick } : ofVersion(st.chap.thing) ? { thing: null } : {}, true); draw(); } return; }
+  if (id === 'up') { if (shown.has('up')) { goTo(ch.ofHeld ? { focus: 'versions', pick: st.chap.pick } : ofVersion(st.chap.thing) ? { thing: null, only: null } : { only: null }, true); draw(); } return; }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
   if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); st.chap.pick = 0; on.choose(ch.part.node.id, ch.version); } return; }
   if (id === 'why') { if (shown.has('why')) { st.chap.why = !st.chap.why; draw(); } return; }
@@ -675,10 +676,11 @@ function goNext(pointer = false) {
   if (x.kind === 'rule') st.chap.passed.add(x.key);
   goThing(x.key, x.kind === 'post' ? x.of.id : null, pointer);
 }
-const waitingRows = () => st.waiting.filter((x) => !x.stale).map((x) => ({ key: x.key, place: x.place, question: wordsHere(st, x).question, who: x.who, time: x.time, label: nextLabel(x) }));
+const waitingRows = () => st.waiting.filter((x) => !x.stale && x.kind !== 'link').map((x) => ({ key: x.key, place: x.place, question: wordsHere(st, x).question, who: x.who, time: x.time, label: nextLabel(x) }));
 function goKey(key) { const x = st.waiting.find((y) => y.key === key); if (x) goThing(key, x.kind === 'post' ? x.of.id : null, true); }
 // To one thing, by its key: its part chosen (a held version: that version), or the film's own words.
 function goThing(key, post = null, pointer = false) {
+  if (linked.goKey(key)) return;
   const x = st.waiting.find((y) => y.key === key) ?? null;
   const at = x ? x.part : post ? partOf(st.film, st.row.parts ?? [], st.posts.get(post)?.at) : null;
   if (!x && !(post && st.posts.has(post))) return;
@@ -712,6 +714,35 @@ addEventListener('keydown', (ev) => {
 }, true);
 // A press with the pointer: as its key, with the brackets travelling.
 on.chapter = (id) => (id === 'next' ? goNext(true) : chapterDo(id));
+// What an address an agent gave opens (linked.js): versions at their part, side by side where it names
+// several; a question where it waits, or as he answered it; a post.
+const linked = createLinked({
+  read: (path) => api.read(path),
+  ways: {
+    say, waits() { rowOut(); draw(); },
+    versions(scene, ids) {
+      const i = st.row.parts.findIndex((p) => p.id === scene);
+      goView('film');
+      if (st.ask.on) on.askCancel();
+      if (i >= 0) goTo({ chosen: i, focus: 'versions', only: ids.length > 1 ? ids : [] });
+      const k = i >= 0 ? chosenOf(st).list.findIndex((v) => ids.includes(v.branch)) : -1;
+      // A version of no part on the line: its shots.
+      if (k < 0) { if (i >= 0) goTo({ chosen: i }); draw(); return goView('shots', ids[0]); }
+      st.chap.pick = k;
+      draw();
+      camera.show(`part:${scene}`);
+    },
+    question(x) {
+      const key = `question:${x.ids[0]}`;
+      if (st.waiting.some((y) => y.key === key)) return goThing(key);
+      const i = st.row.parts.findIndex((p) => p.id === partOf(st.film, st.row.parts, x.scene));
+      goView('film');
+      goTo({ ...(i >= 0 ? { chosen: i } : { loose: key }), ...(x.answer ? { done: { key, label: x.answer.label ?? 'Answered', question: x.question, time: x.answer.time, change: false } } : {}) });
+      draw();
+    },
+    async post(id) { await readPost(id); goThing(`post:${id}`, id); },
+  },
+});
 // The views in the top line's row, in its order; one is added here as each comes in and opens. One
 // view at a time over the film: going to another closes the one open, going to FILM closes it alone;
 // leaving FILM stops its play and sends its ask back.
@@ -990,14 +1021,17 @@ function typedBack() {
   draw();
 }
 
+const clean = () => history.replaceState(null, '', location.pathname + location.search);
 async function bootBoard() {
   await openFilm();
-  if (linked && st.project) { await readPost(linked); goThing(`post:${linked}`, linked); }
+  if (linked.ids) clean();
+  // An address an agent gave (linked.js) opens on what it names.
+  if (linked.ids && st.project) await linked.open();
   // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
   const link = new URLSearchParams(location.search);
   if (link.get('shown')) goView('shown', link.get('shown'));
   else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
-  else if (!linked) typedBack();
+  else if (!linked.ids) typedBack();
   live();
   // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
   for (const name of ['library', 'breakdown', 'review', 'techniques', 'agents-view', 'settings', 'shots']) sheet(name);
@@ -1005,10 +1039,12 @@ async function bootBoard() {
 // The film on the screen: the one named (made here a moment ago), else the one that opens by itself.
 async function openFilm(made = null) {
   const state = await api.read('/api/board/state');
-  const post = linked ? await api.read(`/api/board/post/${linked}`).catch(() => null) : null;
+  // An address an agent gave opens the film its things are in. The address a chat gives names only what
+  // was shown there: cut0 says which project that is.
+  const there = await linked.read();
   const link = new URLSearchParams(location.search);
   const shown = link.get('shown');
-  const asked = made ?? post?.project ?? link.get('project') ?? (shown ? (await api.read(`/api/board/shown?${new URLSearchParams({ shown })}`).catch(() => null))?.project : null);
+  const asked = made ?? there?.project ?? link.get('project') ?? (shown ? (await api.read(`/api/board/shown?${new URLSearchParams({ shown })}`).catch(() => null))?.project : null);
   const list = Array.isArray(state.projects) ? state.projects : [];
   const holds = (p) => Object.values(p?.assets ?? {}).some((n) => n > 0);
   const newest = (a, b) => String(b.time ?? '').localeCompare(String(a.time ?? ''));
@@ -1055,19 +1091,48 @@ function live() {
     if (st.live.apply(msg).reread || heard) { rereadSoon(); techniquesChanged(); }
   });
 }
-let linked = null;
-const postIn = (hash) => /^#\/p\/(p\d+)$/.exec(hash)?.[1] ?? null;
-addEventListener('hashchange', () => { const id = postIn(location.hash); if (!id || !st.read) return; history.replaceState(null, '', location.pathname + location.search); readPost(id).then(() => goThing(`post:${id}`, id)); });
+// The address opened while the page is there: on its own film at once, on another by opening it again.
+addEventListener('hashchange', async () => {
+  const ids = idsIn(location.hash);
+  if (!ids || !st.read) return;
+  linked.take(ids);
+  const there = await linked.read();
+  if (there?.project && there.project !== st.project) return location.reload();
+  clean();
+  await linked.open();
+});
+let signing = null;
+function waitForHim() {
+  if (signing) return;
+  signing = setInterval(async () => {
+    if (document.hidden) return;
+    const s = await api.status().catch(() => null);
+    if (!s?.signed_in || !signing) return;
+    clearInterval(signing);
+    signing = null;
+    st.gone = false;
+    takeLinked();
+    bootBoard().catch(() => only(root, 'The board could not be opened.'));
+  }, 2000);
+}
 async function start() {
   const code = new URLSearchParams(location.hash.slice(1)).get('code');
-  linked = postIn(location.hash);
-  history.replaceState(null, '', location.pathname + location.search);
+  linked.take(idsIn(location.hash));
+  // The address of a thing stays until it is open, so that the page can be opened again before he signed in.
+  if (!linked.ids) clean();
   let signed = false;
   if (code) signed = await api.open(code).then(() => true, () => false);
   if (!signed) {
     const s = await api.status().catch(() => null);
-    if (!s?.signed_in) { st.gone = true; st.canSignIn = !!s?.can_passkey_signin; return draw(); }
+    if (!s?.signed_in) {
+      if (linked.ids) keepLinked(linked.ids);
+      st.gone = true;
+      st.canSignIn = !!s?.can_passkey_signin;
+      return draw();
+    }
   }
+  // Signed in with a link of its own: on to the address he had opened before he was.
+  if (code && !linked.ids) linked.take(takeLinked());
   await bootBoard();
 }
 start().catch(() => only(root, 'The board could not be opened.'));

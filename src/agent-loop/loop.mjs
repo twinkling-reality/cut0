@@ -16,9 +16,11 @@ import { createNews } from './news.mjs';
 import { createFaults } from './faults.mjs';
 import { createBrief } from './brief.mjs';
 import { createWakes } from './wakes.mjs';
+import { createHandOver } from './hand-over.mjs';
 import { fitting, listed, plural, safeWords, MOST_TITLE } from './words.mjs';
 import { moreLine } from './ask.mjs';
 import { readKey } from './connection.mjs';
+import { idsOf } from '../links.mjs';
 
 // The most characters of a turn's news, of a version's faults as a step ends, and of them when asked.
 const MOST_NEWS = 1800;
@@ -26,6 +28,8 @@ const DAY_MS = 24 * 3600000;
 // How long a session counts as at work in a folder, and how long a version nobody named waits there.
 const BESIDE_MS = 30 * 60000;
 const UNNAMED_MS = 60000;
+// How long what a chat with no hooks made counts as one turn of its.
+const TURN_MS = 30 * 60000;
 const MOST_FAULTS = 1200;
 const MOST_ASKED = 4000;
 // Several presses of the owner's in a row are told as one thing between two steps.
@@ -52,7 +56,7 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
-export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
+export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
   const { plain, quoted, clean } = safeWords(carries);
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
@@ -60,6 +64,7 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
   const news = createNews({ store, graph, carries });
   const faults = createFaults({ store, graph, follows, news, carries });
   const brief = createBrief({ store, graph, follows, news, carries });
+  const hands = createHandOver({ store, told, origin, carries });
   const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
   const outside = AsyncLocalStorage.snapshot();
@@ -190,14 +195,50 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
     return { text: blocks.join('\n'), gave: given, heard: () => { for (const f of heard) f(); } };
   }
 
-  function ofItsTurn(w, cwd) {
+  const saved = (w, cwd) => mine(w, follows?.changedSince?.(w.project, w.began, cwd) ?? []).filter((v) => {
+    const t = told.toldOf(w.lane, w.agent, v.branch, v.state);
+    return !(w.helper ? t.anyone && !t.mine : t.anyone && !t.chat);
+  });
+  // Those it has to answer for as its turn ends: the newest of each part.
+  function newestOf(list) {
     const parts = new Map();
-    for (const v of mine(w, follows?.changedSince?.(w.project, w.began, cwd) ?? [])) {
-      const t = told.toldOf(w.lane, w.agent, v.branch, v.state);
-      if (w.helper ? t.anyone && !t.mine : t.anyone && !t.chat) continue;
-      parts.set(store.getBranch(v.branch)?.scene ?? v.branch, v);
-    }
+    for (const v of list) parts.set(store.getBranch(v.branch)?.scene ?? v.branch, v);
     return [...parts.values()].slice(-MOST_VERSIONS).map((v) => v.branch);
+  }
+
+  // What the chat has to give the person as its turn ends, in one line with one address (hand-over.mjs):
+  // { text, heard }. said: the ids of the addresses that stand in its answer already, which it gave by itself.
+  const LEAD = { alone: 'New for the person to look at. Say only this line to them now', after: 'Then end your answer to the person with this line, and say before it what you left as it is' };
+  function handOver(w, { files = [], said = [], after = false } = {}) {
+    if (w.helper || /^run-/.test(w.lane)) return null;
+    const things = hands.fresh({ project: w.project, lane: w.lane, since: w.session ? w.began : Math.min(w.began, keyMade.get(w.lane)?.event ?? 0), files });
+    const given = things.filter((x) => said.includes(x.ref));
+    const rest = things.filter((x) => !said.includes(x.ref));
+    if (given.length) store.atomic(() => told.show(w.lane, randomUUID(), given));
+    if (!rest.length) return null;
+    return {
+      text: `${LEAD[after ? 'after' : 'alone']}, in the language you speak with them, the address as it stands:\n${hands.give(w.project, rest).line}`,
+      heard: () => told.show(w.lane, randomUUID(), rest),
+    };
+  }
+  // The same for a chat whose program runs no hooks: in the answer that took what it made, all of its turn
+  // so far in one line, so that it has one address to give. Its turn is over once it asks what it left
+  // behind or what was decided since, or has made nothing for a while.
+  const turns = new Map(); // a chat: { hand, at, things }
+  const SAY = 'As you end your turn, give the person this line, the last of your answer, in the language you speak with them, the address as it stands. It stands for every such line you were given before in this turn.';
+  function offer(lane, project) {
+    if (/^run-/.test(lane) || readKey(keyDir, lane)) return null;
+    const fresh = hands.fresh({ project, lane, since: keyMade.get(lane)?.event ?? 0 });
+    if (!fresh.length) return null;
+    const open = turns.get(lane);
+    const turn = open?.project === project && now() - open.at < TURN_MS ? open : { hand: randomUUID(), project, things: [] };
+    turns.delete(lane);
+    turns.set(lane, turn);
+    if (turns.size > MOST_HELD) turns.delete(turns.keys().next().value);
+    turn.at = now();
+    turn.things = hands.standing([...turn.things.filter((x) => !fresh.some((y) => y.ref === x.ref)), ...fresh]);
+    store.atomic(() => told.show(lane, turn.hand, fresh));
+    return { for_person: { ...hands.give(project, turn.things), say: SAY } };
   }
   // Two chats may work in one folder, and cut0 cannot see which of them a script's file came from. The
   // one whose step names the file is its writer. A version nobody named is told to a chat that is alone
@@ -228,6 +269,7 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
       if (bad.length) throw new Refusal(bad);
       need(ctx, 'read');
       if (a.heard !== undefined) return settle(ctx.lane, a.heard);
+      turns.delete(ctx.lane);
       if (a.wait === true) return waitFor(ctx, a);
       const w = who(ctx, a);
       if (!w) return QUIET;
@@ -241,14 +283,18 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
 
     // What is wrong with a version. With files (and at left out), each as it stands now; at "step",
     // after a tool that may have written one: what changed since this agent last heard, and what the
+    // owner decided meanwhile; at "end", what it leaves behind, and what it has for the person to look at;
+    // at "helper", what a helper of its that has ended left behind. said: the ids of an address of cut0's
+    // that stands in its answer already.
     version_faults(ctx, a = {}) {
-      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cwd', 'at'], { what: 'version_faults' });
+      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cwd', 'at', 'said'], { what: 'version_faults' });
       if (bad.length) throw new Refusal(bad);
       const text = (s) => typeof s === 'string' && s.length > 0 && s.length <= 4096;
       if (a.files !== undefined && !(Array.isArray(a.files) && a.files.length <= MOST_FILES && a.files.every(text))) throw new Refusal({ field: 'files', fix: `files is a list of up to ${MOST_FILES} file paths.` });
       if (a.cwd !== undefined && !text(a.cwd)) throw new Refusal({ field: 'cwd', fix: 'cwd is the folder the agent works in.' });
       if (a.version !== undefined && !/^b\d+$/.test(a.version)) throw new Refusal({ field: 'version', fix: 'version is the id of a version, such as b12.' });
-      if (a.at !== undefined && !['step', 'end'].includes(a.at)) throw new Refusal({ field: 'at', fix: 'at is "step" or "end", or left out.' });
+      if (a.at !== undefined && !['step', 'helper', 'end'].includes(a.at)) throw new Refusal({ field: 'at', fix: 'at is "step", "helper" or "end", or left out.' });
+      if (a.said !== undefined && !(typeof a.said === 'string' && a.said.length <= 200)) throw new Refusal({ field: 'said', fix: 'said is the ids of the cut0 address in your answer to the person, such as b3-b4.' });
       const w = who(ctx, a);
       if (!w) return a.at ? QUIET : { text: 'cut0 does not know which film this is about: no film is given to this key yet.' };
       if (a.session) wakes.began(w.lane, w.session);
@@ -272,11 +318,15 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
         const c = checked(w, named, { gave });
         return answer(w, join(b.text, ...wrong, c.text), () => { b.heard(); c.heard(); }, [BRIEF, ...c.gave]);
       }
-      if (a.at === 'end') {
+      if (a.at !== 'step') {
         works(w, a.cwd, named);
         outside(() => follows?.lookAgain?.());
-        const c = checked(w, ofItsTurn(w, a.cwd), { end: true });
-        return c.text ? answer(w, c.text, c.heard) : QUIET;
+        if (a.at === 'end') turns.delete(w.lane);
+        const files = saved(w, a.cwd);
+        const c = checked(w, newestOf(files), { end: true });
+        // Its own turn is over, not only a helper's: what it made is the person's to look at.
+        const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!c.text }) : null;
+        return c.text || given ? answer(w, join(c.text, given?.text), () => { c.heard(); given?.heard(); }) : QUIET;
       }
       works(w, a.cwd, named);
       const since = mine(w, follows?.changedSince?.(w.project, w.saves, a.cwd) ?? []);
@@ -364,7 +414,7 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
   }
 
   return {
-    tools, view, moved: wakes.moved, stop: wakes.stop,
+    tools, view, offer, moved: wakes.moved, stop: wakes.stop,
     // What an agent read for itself, through board_inbox or lane_resume, is heard as well.
     read(lane, items) {
       const fresh = items.filter((x) => x.author === 'owner' && !x.withheld && Number.isInteger(x.event) && !told.heardBy(x.event).some((h) => h.lane === lane));

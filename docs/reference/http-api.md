@@ -67,7 +67,7 @@ words are what the same token gets through the other tools, and no more.
 | --- | --- | --- |
 | `session_brief` | `session`, `helper?`, `again?` | The brief at the start of a session or of a helper. `again`: a session that goes on, so only what is new. |
 | `turn_news` | `session`, `helper?`, `wait?` | What the owner decided since this session last heard. `wait`: hold the call until a decision of the owner's is to wake the chat, where [`chat_wakes`](owner-actions.md) is on. `again: true` says to ask once more, `spent: true` that the day's number is used up, `off: true` that it is off or the token has ended. |
-| `version_faults` | `session`, `helper?`, `cwd?`, `files?`, `at?`, or `version?` | What is wrong with the versions of `files`, and with those this session saved. `at`: `step` or `end`; without it, all of it. |
+| `version_faults` | `session`, `helper?`, `cwd?`, `files?`, `at?`, `said?`, or `version?` | What is wrong with the versions of `files`, and with those this session saved; without `at`, all of it. `at`: `step` after a tool; `helper` when a helper has ended; `end` when the turn ends, which also gives the [line for the person](../how-to/agents-hear-by-themselves.md#what-the-chat-tells-you) when there is something new to look at. `said`: the ids of such an address that stands in the answer already (`b3-b4`). |
 
 Once the words are in front of the model, send `turn_news {heard: <the answer's heard>}`. What was never
 said to be heard is told again; to another `step` of the same session only after five seconds, as several
