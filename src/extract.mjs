@@ -125,8 +125,21 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs, signal } = 
 }
 
 // The kernel's path of a descriptor this process holds, as lsof reads it (the same vnode path); null
+// when it cannot tell. lsof writes a letter outside ASCII as its bytes (\xc3\xa9) and a backslash twice:
+// those are turned back, and the name is taken only when it leads to the very file that is open. A name
+// with anything else escaped in it stays as it came and does not resolve, so it is never taken as inside.
 const LSOF = '/usr/sbin/lsof';
-function lsofPath(fd) {
+export function plainLsofName(name) {
+  if (!/\\/.test(name)) return name;
+  if (/\\(?!\\|x[0-9a-f]{2})/.test(name.replace(/\\\\/g, ''))) return null;
+  const bytes = [];
+  for (const [, slash, hex, plain] of name.matchAll(/(\\\\)|\\x([0-9a-f]{2})|([^\\])/gu)) bytes.push(slash ? Buffer.from('\\') : hex ? Buffer.from(hex, 'hex') : Buffer.from(plain));
+  return Buffer.concat(bytes).toString('utf8');
+}
+function sameFile(fd, file) {
+  try { const a = fs.fstatSync(fd, { bigint: true }); const b = fs.statSync(file, { bigint: true }); return a.dev === b.dev && a.ino === b.ino; } catch { return false; }
+}
+export function lsofPath(fd) {
   return new Promise((resolve) => {
     if (!Number.isInteger(fd) || fd < 0 || !fs.existsSync(LSOF)) return resolve(null);
     const child = spawn(LSOF, ['-n', '-a', '-p', String(process.pid), '-d', String(fd), '-Fn'], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -137,7 +150,10 @@ function lsofPath(fd) {
     child.on('close', () => {
       clearTimeout(timer);
       const names = out.split('\n').filter((l) => l.startsWith('n'));
-      resolve(names.length === 1 && names[0].length > 1 ? names[0].slice(1) : null);
+      if (names.length !== 1 || names[0].length < 2) return resolve(null);
+      const told = names[0].slice(1);
+      const plain = plainLsofName(told);
+      resolve(plain !== null && plain !== told && sameFile(fd, plain) ? plain : told);
     });
   });
 }
